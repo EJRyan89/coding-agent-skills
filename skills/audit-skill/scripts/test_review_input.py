@@ -17,7 +17,7 @@ import tempfile
 import unittest
 from collections.abc import Iterator
 from contextlib import redirect_stdout
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import override
 from unittest import mock
 
@@ -763,6 +763,19 @@ class RepositoryPathTests(unittest.TestCase):
         repository = review_input.Repository(named, resolved)
         line = f"CUE {named.as_posix()}/skills/a/SKILL.md 3 x {resolved.as_posix()}/skills/a/b.md\nNEXT"
         self.assertEqual("CUE skills/a/SKILL.md 3 x skills/a/b.md NEXT", repository(line))
+
+    def test_an_outside_path_is_named_from_the_snapshot_when_it_shares_one_folder(self) -> None:
+        outside = skill_inventory.OUTSIDE_SNAPSHOT
+        for root, path, named in (
+            ("/work/source", "/work/agents", "../agents"),
+            ("/work/a/source", "/work/agents/x.md", "../../agents/x.md"),
+        ):
+            with self.subTest(path=path):
+                repository = review_input.Repository(PurePosixPath(root), PurePosixPath(root))
+                self.assertEqual(f"{named} {outside}", repository.stated(f"{path} {outside}"))
+        # The filesystem's root alone is no folder shared, so the path is named by none.
+        repository = review_input.Repository(PurePosixPath("/work/source"), PurePosixPath("/work/source"))
+        self.assertEqual(outside, repository.stated(f"/elsewhere/agents {outside}"))
 
     def test_the_snapshot_s_place_is_taken_out_in_both_of_windows_forms(self) -> None:
         named = PureWindowsPath("C:\\work\\named\\source")
