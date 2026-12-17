@@ -522,6 +522,7 @@ class FilesystemOperationTests(unittest.TestCase):
 
             with (
                 self.subTest(failure=failure),
+                mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS),
                 mock.patch.object(os, "lstat", side_effect=lstat),
                 mock.patch.object(fsops, "_remove_tree") as removed_tree,
                 self.assertRaises(OSError) as raised,
@@ -539,6 +540,82 @@ class FilesystemOperationTests(unittest.TestCase):
         with mock.patch("os.unlink", side_effect=failure), self.assertRaises(OSError) as raised:
             fsops.remove(tree)
         self.assertIs(failure, raised.exception)
+
+    def held_open(self, name: str, refusals: int | None) -> list[str]:
+        """Make os.unlink refuse to delete a file called `name` with WinError 5, as Windows does while another process
+        holds it open without delete sharing: its first `refusals` calls, or every call when None, then delete it.
+        Returns the name of each call, made by the tree's removal and by the read-only retry alike; no wait sleeps."""
+        real_unlink = os.unlink
+        calls: list[str] = []
+
+        def unlink(path: Any, *rest: Any, **options: Any) -> None:
+            if Path(os.fspath(path)).name == name:
+                calls.append(name)
+                if refusals is None or len(calls) <= refusals:
+                    raise PermissionError(errno.EACCES, "Access is denied", os.fspath(path))
+            real_unlink(path, *rest, **options)
+
+        _patch(self, mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS))
+        _patch(self, mock.patch("os.unlink", side_effect=unlink))
+        return calls
+
+    def tree_beside_a_neighbour(self) -> tuple[Path, Path]:
+        """A tree whose removal deletes one file before it meets `held.txt`, and a neighbour of the same name prefix
+        outside it, which a removal tried again must never reach."""
+        tree = self.root / "skill"
+        (tree / "a").mkdir(parents=True)
+        (tree / "a" / "first.txt").write_text("first\n", encoding="utf-8")
+        (tree / "z").mkdir()
+        (tree / "z" / "held.txt").write_text("held\n", encoding="utf-8")
+        neighbour = self.root / "skill-neighbour"
+        neighbour.mkdir()
+        (neighbour / "held.txt").write_text("kept\n", encoding="utf-8")
+        return tree, neighbour
+
+    def test_remove_tries_again_while_another_process_holds_a_file_in_the_tree_open(self) -> None:
+        tree, neighbour = self.tree_beside_a_neighbour()
+        # Each try asks twice: the tree's removal, then the read-only retry after its chmod. Two tries are refused.
+        calls = self.held_open("held.txt", 4)
+        fsops.remove(tree)
+        self.assertEqual(5, len(calls))
+        self.assertFalse(os.path.lexists(tree))
+        self.assertEqual("kept\n", (neighbour / "held.txt").read_text(encoding="utf-8"))
+
+    def test_remove_tries_a_file_again_while_another_process_holds_it_open(self) -> None:
+        path = self.root / "held.txt"
+        path.write_text("held\n", encoding="utf-8")
+        calls = self.held_open("held.txt", 2)
+        fsops.remove(path)
+        self.assertEqual(3, len(calls))
+        self.assertFalse(os.path.lexists(path))
+
+    def test_remove_raises_the_last_refusal_once_every_wait_is_spent_and_continues_only_inside_the_tree(self) -> None:
+        tree, neighbour = self.tree_beside_a_neighbour()
+        calls = self.held_open("held.txt", None)
+        with self.assertRaises(PermissionError) as raised:
+            fsops.remove(tree)
+        # One try, and one more after each wait, each asking twice.
+        self.assertEqual(2 * (len(NO_WAITS) + 1), len(calls))
+        # The refusal names the held file, or, where rmtree's descriptor-based walk renames it, the folder holding it.
+        self.assertIn(Path(os.fspath(raised.exception.filename)).name, ("held.txt", "z"))
+        # The first try deleted what it reached before the held file; the held file stays, and nothing outside.
+        self.assertFalse((tree / "a").exists())
+        self.assertEqual("held\n", (tree / "z" / "held.txt").read_text(encoding="utf-8"))
+        self.assertEqual("kept\n", (neighbour / "held.txt").read_text(encoding="utf-8"))
+
+    def test_remove_raises_a_failure_other_than_a_refusal_at_once(self) -> None:
+        path = self.root / "gone.txt"
+        path.write_text("gone\n", encoding="utf-8")
+        failure = FileNotFoundError(errno.ENOENT, "No such file or directory", str(path))
+        unlink = mock.Mock(side_effect=failure)
+        with (
+            mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS),
+            mock.patch("os.unlink", unlink),
+            self.assertRaises(FileNotFoundError) as raised,
+        ):
+            fsops.remove(path)
+        self.assertIs(failure, raised.exception)
+        self.assertEqual(1, unlink.call_count)
 
     def test_write_atomic_removes_its_temporary_file_when_the_replace_is_refused_after_every_wait(self) -> None:
         target = self.root / "info.json"

@@ -56,8 +56,8 @@ def move(source: Path, destination: Path) -> None:
     record another deployment took meanwhile back only while nothing is in its place. The rename refuses an existing
     destination itself, atomically: Windows' own rename does, and on macOS and Linux the C library's no-replace rename
     (`_rename_refusing_existing`). Where that rename is missing or refused (NO_REPLACE_UNAVAILABLE), move keeps the
-    check-then-rename it made before, unchanged: platform_support refuses an existing destination before the
-    platform's rename, so a destination made between the check and the rename is replaced, a known defect of the
+    check-then-rename it made before: on each try platform_support refuses an existing destination before the
+    platform's rename, so a destination made between a try's check and its rename is replaced, a known defect of the
     fallback, whose issue the decision in docs/design.md links. That defect predates the no-replace rename, which
     removes it wherever it exists. Keeping the fallback, rather than refusing to move, is the maintainer's decision of
     2026-12-15, which docs/design.md records.
@@ -170,8 +170,13 @@ def make_directories(path: Path) -> None:
 
 
 def _retry_writable(function: Callable[[str], object], name: str, error: BaseException) -> None:
-    """Retry a deletion that failed on a read-only file once, after making it writable; re-raise anything else."""
-    if not isinstance(error, PermissionError):
+    """Retry a deletion that failed on a read-only file once, after making it writable; re-raise anything else.
+
+    Only a deletion, os.unlink or os.rmdir, is retried. shutil.rmtree's descriptor-based walk, which macOS and Linux
+    use, hands a failure raised here to this handler again as one of reading the folder (os.scandir, os.open, os.lstat),
+    and that is raised as it came, never retried by calling the read on the folder after making the folder writable, so
+    a refused deletion inside a tree reaches `remove`'s waits on every platform."""
+    if not isinstance(error, PermissionError) or function not in (os.unlink, os.rmdir):
         raise error
     try:
         Path(name).chmod(Path(name).stat().st_mode | stat.S_IWRITE)
@@ -189,7 +194,18 @@ def remove(path: Path) -> None:
 
     A read-only file, which Windows will not delete, is made writable and deleted. A path whose stat fails raises that
     OSError, never returning as though nothing were there to delete.
+
+    A removal refused with PermissionError, as Windows refuses to delete a file another process holds open without
+    delete sharing, is tried again after atomic_file's short waits (`while_refused`), on every platform, as `move`'s
+    rename is; after the last wait it raises that error, and any other error at once. Each try starts again from
+    `path`, judged afresh, so a try after a tree's removal stopped partway deletes only what is left under `path`, and
+    a link found there is unlinked, never followed.
     """
+    while_refused(lambda: _remove_once(path))
+
+
+def _remove_once(path: Path) -> None:
+    """One try of `remove`."""
     if platform_support.is_link_or_junction(path):
         try:
             path.unlink()
