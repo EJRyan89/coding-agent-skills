@@ -287,9 +287,7 @@ class ReservationLookalikeTests(RecoveryTestCase):
             start = "A copy of alpha the deployer was checking before deleting it could not go back beside it"
             unhashable = checking
         foreseen, printed = self.recovered_warnings(unhashable if holds == "unhashable" else None)
-        for lines in (foreseen, printed):
-            self.assertEqual(1, sum(line.startswith(f"  WARNING: {start}") for line in lines), lines)
-            self.assertFalse(any("An empty folder was left at" in line for line in lines), lines)
+        self.assert_named_as_a_copy(foreseen, printed, start)
         self.assertEqual(foreseen, printed)
 
     # A folder holding only a .pyc hashes as an empty one, but it is a copy.
