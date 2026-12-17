@@ -615,6 +615,22 @@ class LeftOutPathTests(GuardFixture):
                 write_manifest(self.source, **fields)
                 with self.assertRaisesRegex(snapshot_manifest.RuntimeContractError, named):
                     snapshot_manifest.unread_paths(self.source)
+        # The refusal names the manifest field and the path as written, and says why, so the entry can be found.
+        for fields, named in (
+            ({"excluded_paths": {"assets\\logo.png": "big"}}, "excluded_paths.assets\\logo.png"),
+            ({"excluded_paths": {"assets/logo.png:x": "big"}}, "excluded_paths.assets/logo.png:x"),
+            ({"fetchable": {"lib\\a.py": "c" * 40}}, "fetchable.lib\\a.py"),
+            ({"fetchable": {"lib/a:b.py": "c" * 40}}, "fetchable.lib/a:b.py"),
+        ):
+            with self.subTest(named=named):
+                write_manifest(self.source, **fields)
+                with self.assertRaises(snapshot_manifest.RuntimeContractError) as raised:
+                    snapshot_manifest.unread_paths(self.source)
+                self.assertEqual(
+                    f"Source snapshot metadata is invalid: source-snapshot.json.{named} holds a backslash or a colon,"
+                    " which Windows reads as a separator, a drive, or a stream",
+                    str(raised.exception),
+                )
         (self.source / "source-snapshot.json").write_text("{", encoding="utf-8")
         with self.assertRaises(snapshot_manifest.RuntimeContractError):
             snapshot_manifest.unread_paths(self.source)
