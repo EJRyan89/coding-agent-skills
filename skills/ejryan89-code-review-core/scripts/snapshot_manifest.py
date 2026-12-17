@@ -130,17 +130,29 @@ def unread_paths(root: Path) -> dict[str, str]:
     snapshot can fetch but prepare did not write, as NOT_FETCHED. A reader judging the snapshot, such as audit-skill's
     review input, takes such a path as unread rather than missing. The manifest is read as `snapshot_paths` reads it,
     and each reason and blob id must be a string, so a manifest that cannot be read, or a map that is no path-to-string
-    mapping, raises RuntimeContractError rather than give fewer unread paths."""
+    mapping, raises RuntimeContractError rather than give fewer unread paths. A path holding a backslash or a colon,
+    which git allows outside Windows, raises it too: Windows reads either as a separator, a drive, or a stream, so a
+    reader there could not match the path it names."""
     metadata, _ = _read_snapshot_metadata(root)
     _, excluded, fetchable = _snapshot_maps(metadata)
     unread = {
-        path: READ.string(reason, f"{SOURCE_SNAPSHOT_MANIFEST}.excluded_paths.{path}")
+        _unread_path(path, "excluded_paths"): READ.string(reason, f"{SOURCE_SNAPSHOT_MANIFEST}.excluded_paths.{path}")
         for path, reason in excluded.items()
     }
     for path, blob in fetchable.items():
         READ.string(blob, f"{SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_FETCHABLE}.{path}")
-        unread[path] = NOT_FETCHED
+        unread[_unread_path(path, SNAPSHOT_FETCHABLE)] = NOT_FETCHED
     return unread
+
+
+def _unread_path(path: str, field: str) -> str:
+    """`path` as `unread_paths` gives it, refused with RuntimeContractError when it holds a backslash or a colon."""
+    if "\\" in path or ":" in path:
+        raise RuntimeContractError(
+            f"Source snapshot metadata is invalid: {SOURCE_SNAPSHOT_MANIFEST}.{field}.{path} holds a backslash or a"
+            " colon, which Windows reads as a separator, a drive, or a stream"
+        )
+    return path
 
 
 def held_path(relative: str, form: str) -> str:

@@ -3,7 +3,8 @@
 Under `skill_inventory.confined`, every read TREE_READ_ALLOWED sanctions outside the examined folder is judged against
 the snapshot before anything stats, resolves, opens, or lists it, a path the snapshot's manifest lists but holds no
 file at is unread rather than missing, and no process starts. A spy over the file system's reads raises on a path
-outside the snapshot, so a refusal must come before the read, and one over the process starts raises on any.
+outside the snapshot, so a refusal must come before the read, and one over the process starts raises on any. The read
+spy counts the reads the code under judgment makes, never a tool's, such as coverage.py's while it measures the suite.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import tempfile
 import unittest
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, nullcontext, redirect_stdout, suppress
-from pathlib import Path
+from pathlib import Path, PurePath
 from types import FrameType
 from typing import Any, ClassVar, override
 from unittest import mock
@@ -39,6 +40,7 @@ import snapshot_manifest
 import tree_reader
 from path_containment import within
 from skill_inventory import Withheld, confined
+from suite_names import is_suite_name
 
 # Where the source tree keeps the fixture skill's trigger scenarios, as skill_inventory names the folder.
 SCENARIOS = (skill_inventory.TRIGGER_SCENARIOS / "alpha").as_posix()
@@ -86,6 +88,30 @@ def lexical(path: object) -> str | None:
     return os.path.normcase(os.path.normpath(os.path.abspath(text)))  # noqa: PTH100 - text only; resolving would read it
 
 
+def judged(filename: str) -> bool:
+    """Whether code from `filename` is under judgment: a module of a skill's scripts, never one of its suites. The
+    frame tests read names as text alone, since a stat inside the spy would be spied on."""
+    path = PurePath(filename)
+    return path.parent.name == "scripts" and "skills" in path.parts and not is_suite_name(path.name)
+
+
+def read_by_a_tool() -> bool:
+    """Whether the read under way is a tool's: walking out from the read, a frame of neither the standard library nor
+    the code under judgment nor this suite comes before any of the latter two, as coverage.py's does when its tracer
+    resolves a file it first sees, a lazily imported codec's among them, which no audit asked for. A standard library
+    frame is told by its module's name, since its file's path may be spelled through a link."""
+    frame: FrameType | None = sys._getframe(2)
+    while frame is not None:
+        filename = frame.f_code.co_filename
+        if judged(filename) or filename == __file__:
+            return False
+        module = str(frame.f_globals.get("__name__", "")).partition(".")[0]
+        if module not in sys.stdlib_module_names:
+            return True
+        frame = frame.f_back
+    return False
+
+
 @contextmanager
 def read_spy(root: Path) -> Iterator[list[str]]:
     """Raise SpyFired for a read of any path that is neither in `root` nor a folder above it, as resolving a path in it
@@ -101,7 +127,7 @@ def read_spy(root: Path) -> Iterator[list[str]]:
     def watched(real: Callable[..., Any]) -> Callable[..., Any]:
         def call(path: object, *arguments: object, **options: object) -> object:
             text = lexical(path)
-            if text is not None and not allowed(text):
+            if text is not None and not allowed(text) and not read_by_a_tool():
                 fired.append(text)
                 raise SpyFired(text)
             return real(path, *arguments, **options)
@@ -171,6 +197,7 @@ FORMS: dict[str, Callable[[Path, Path], Path]] = {
     "extended-length": lambda root, _: root / "\\\\?\\C:\\x",
     "device": lambda root, _: root / "\\\\.\\C:\\x",
     "network-share": lambda root, _: root / "\\\\host\\share\\x",
+    "stream": lambda root, _: root / "x.md::$DATA",
 }
 # A drive-relative form, which Windows joins to a root on the same drive as a name inside it, and every other platform
 # refuses by its text.
@@ -300,6 +327,27 @@ class OutsideReadTests(SnapshotTestCase):
             skill_inventory.defined_agents(self.outside / "x")
         self.assertEqual([], fired)
 
+    def test_a_tool_reading_while_the_audit_runs_is_no_read_of_the_audit(self) -> None:
+        # A tool that runs inside the audit's calls, as coverage.py's tracer resolves each file it first sees and
+        # mutmut's trampoline records each call, reads from a frame of its own, outside the standard library and every
+        # skill's scripts; the spy counts only a read the code under judgment makes.
+        skill = self.skill("Run it.\n")
+        tool = self.top / "site-packages" / "tool" / "tracer.py"
+        source = "import linecache, os\ndef traced(real, outside):\n"
+        source += "    def call(*arguments, **options):\n"
+        source += "        os.path.realpath(outside)\n        linecache.getline(outside, 1)\n"
+        source += "        return real(*arguments, **options)\n    return call\n"
+        namespace: dict[str, Any] = {"__name__": "tool.tracer"}
+        exec(compile(source, str(tool), "exec"), namespace)  # noqa: S102 - a tool's frame, compiled from a fixed text
+        wrapped = namespace["traced"](skill_inventory.category, str(self.outside / "x.md"))
+        with (
+            confined(self.root, {}),
+            read_spy(self.root) as fired,
+            mock.patch.object(skill_inventory, "category", wrapped),
+        ):
+            self.assertIn("FILE main", " ".join(skill_inventory.inventory(skill.parent)))
+        self.assertEqual([], fired)
+
     def test_confinement_is_held_only_while_its_block_runs(self) -> None:
         with confined(self.root, {}):
             with self.assertRaises(Withheld):
@@ -394,7 +442,7 @@ class UnreadTests(SnapshotTestCase):
                 f"SCRIPT_UNREAD {shown} 4 " + "${CLAUDE_SKILL_DIR}/scripts/big.py file-size-limit",
                 f"SCRIPT_UNREAD {shown} 5 " + "${CLAUDE_SKILL_DIR}/scripts/later.py not fetched",
                 f"SCRIPT_MISSING {shown} 5 " + "${CLAUDE_SKILL_DIR}/scripts/gone.py",
-                "WITHHELD status-lines ${CLAUDE_SKILL_DIR}/scripts/big.py file-size-limit",
+                "WITHHELD status-lines skills/alpha/scripts/big.py file-size-limit",
             ],
             lines,
         )
@@ -533,9 +581,10 @@ class InFolderTests(SnapshotTestCase):
 
 
 class WalkedReadTests(SnapshotTestCase):
-    """A walk under a review's confinement is withheld only by an unread file its caller reads, by the caller's own
-    predicate. Each file a caller of the walk opens is one its predicate takes, so a predicate narrower than what the
-    caller reads, which would let an unread file of that kind go unnoticed, fails here."""
+    """A walk under a review's confinement is withheld by an unread file its caller reads, and only by one: an unread
+    file of each kind a command's walks read withholds the command, so a predicate the code passes that is narrower
+    than what its caller reads fails here, and each file a caller of a walk opens is one its predicate takes, so one
+    that reads more than its predicate fails here too."""
 
     # Each function that reads the files a walk of the skill folder gives, by the predicate its walk is judged by, None
     # for one judged by every file.
@@ -559,6 +608,35 @@ class WalkedReadTests(SnapshotTestCase):
         }
         # scanned_files passes its walk on to its callers, which read it.
         self.assertEqual(callers - {"scanned_files"}, set(self.readers()))
+
+    def test_an_unread_file_of_each_kind_a_command_reads_withholds_it(self) -> None:
+        # Each command and an unread file of a kind only the walk it reaches reads: inventory sizes every file, scan
+        # and status read the skill's Markdown, and tools also reads a subagent's settings from JSON and Python.
+        cases = {
+            "inventory": ("assets/big.png", "references/big.txt", "references/big.md"),
+            "scan": ("references/big.md",),
+            "status": ("references/big.md",),
+            "tools": ("references/big.md", "data/big.json", "data/big.py"),
+        }
+        skill = self.skill("Run it.\n")
+        folder = skill.parent
+        write(folder / "references" / "kept.md", "Kept.\n")
+        commands: dict[str, Callable[[], list[str]]] = {
+            "inventory": lambda: skill_inventory.inventory(folder),
+            "scan": lambda: skill_inventory.scan([folder]),
+            "status": lambda: skill_inventory.status_lines(folder),
+            "tools": lambda: skill_inventory.tools(skill),
+        }
+        for command, names in cases.items():
+            for name in names:
+                unread = f"skills/alpha/{name}"
+                with self.subTest(command=command, unread=name), confined(self.root, {unread: "file-size-limit"}):
+                    try:
+                        lines = commands[command]()
+                    except Withheld as refused:
+                        self.assertEqual(f"{unread} file-size-limit", refused.stated)
+                    else:
+                        self.assertIn(unread, " ".join(line for line in lines if line.startswith("WITHHELD")))
 
     def test_each_file_a_walks_caller_opens_is_one_its_predicate_takes(self) -> None:
         skill = self.skill(
@@ -758,6 +836,13 @@ class WithheldTests(SnapshotTestCase):
                     (skill_inventory.LINKED_IN_SNAPSHOT, "docs/a.md"), (raised.exception.reason, raised.exception.path)
                 )
 
+    def test_a_stream_of_an_unread_file_is_refused_rather_than_judged_absent(self) -> None:
+        # Windows opens big.md::$DATA as big.md itself, which the snapshot leaves unread, where the name as written is
+        # no path the manifest lists.
+        with confined(self.root, {"docs/big.md": "file-size-limit"}), self.assertRaises(Withheld) as raised:
+            skill_inventory.outside_bytes(self.root / "docs" / "big.md::$DATA")
+        self.assertEqual("docs/big.md::$DATA", raised.exception.path)
+
     def test_a_link_state_that_cannot_be_read_withholds_the_path(self) -> None:
         write(self.root / "docs" / "a.md", "A.\n")
         denied = PermissionError(13, "denied")
@@ -786,7 +871,7 @@ class WithheldTests(SnapshotTestCase):
             [
                 "OUTSIDE_UNREAD SKILL.md:4 ../../docs/guide.md file-size limit",
                 f"SCRIPT_UNREAD {skill.as_posix()} 4 " + "${CLAUDE_SKILL_DIR}/scripts/big.py too big",
-                "WITHHELD status-lines ${CLAUDE_SKILL_DIR}/scripts/big.py too big",
+                "WITHHELD status-lines skills/alpha/scripts/big.py too big",
             ],
             [line for line in lines if line.startswith(("OUTSIDE_UNREAD", "SCRIPT_UNREAD", "WITHHELD"))],
         )

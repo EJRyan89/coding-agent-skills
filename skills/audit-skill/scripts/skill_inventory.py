@@ -102,16 +102,17 @@ read the paths a file names this one way.
 Review confinement: a review's input measures a pull request's skill inside `confined`, which holds every read
 TREE_READ_ALLOWED sanctions to the pull request's source snapshot, and the command line never enters it. There each
 such read is judged by its text first (`confine`), and a path outside the snapshot, a Windows drive, rooted, device, or
-network-share form on any platform, a path a symbolic link or junction lies on, and a path the snapshot's manifest lists
-but holds no file at are each refused as Withheld, never read as missing; the repository root is the snapshot's; and
-pwsh never starts, so a PowerShell script's commands are withheld. The skill's own folder, and each it depends on, is
-read through a SnapshotReader, which judges each read the same way, and withholds a listing or a walk that would miss
-a file the snapshot leaves unread. A Markdown file outside the folder so refused is OUTSIDE_UNREAD <file>:<line>
-<reference> <reason>, and a script a command runs so refused is SCRIPT_UNREAD <file> <line> <script> <reason>. A
-refusal in the runtime support lines, the comparison of the status lines, or the trigger scenario lines withholds that
-bucket whole as WITHHELD <bucket> <path> <reason>, naming the path it refuses, and any other refusal ends the
-measurement it is part of. Stated limit: a link is refused only where a path is resolved, so a link a stat or an open
-follows elsewhere is followed; the snapshot a review writes holds none.
+network-share form on any platform, a path holding a colon, which names a stream on Windows, a path a symbolic link or
+junction lies on, and a path the snapshot's manifest lists but holds no file at are each refused as Withheld, never
+read as missing; the repository root is the snapshot's; and pwsh never starts, so a PowerShell script's commands are
+withheld. The skill's own folder, and each it depends on, is read through a SnapshotReader, which judges each read the
+same way, and withholds a listing or a walk that would miss a file the snapshot leaves unread. A Markdown file outside
+the folder so refused is OUTSIDE_UNREAD <file>:<line> <reference> <reason>, and a script a command runs so refused is
+SCRIPT_UNREAD <file> <line> <script> <reason>. A refusal in the runtime support lines, the comparison of the status
+lines, or the trigger scenario lines withholds that bucket whole as WITHHELD <bucket> <path> <reason>, naming the path
+in the snapshot it refuses, and any other refusal ends the measurement it is part of. Stated limit: a link is refused
+only where a path is resolved, so a link a stat or an open follows elsewhere is followed; the snapshot a review writes
+holds none.
 
 Token estimate: ceil(prose_chars / 4 + code_chars / 3), in characters of the UTF-8 text. Every
 character of a helper script or data file is code. In Markdown, lines inside fenced code blocks,
@@ -1189,6 +1190,9 @@ class InputError(ValueError):
 OUTSIDE_SNAPSHOT = "outside the source snapshot"
 # Why it refuses a path whose way down from the snapshot a symbolic link or junction lies on.
 LINKED_IN_SNAPSHOT = "a symbolic link or junction lies on its path, which a review never follows"
+# Why it refuses a path below the root that holds a colon: Windows reads one as a drive or a file's stream, as
+# big.md::$DATA opens big.md, so the name as written is no path the snapshot's manifest lists.
+COLON_IN_SNAPSHOT = "a colon in its path names a drive or a stream on Windows, which a review never reads"
 # Why it refuses to parse a PowerShell script, or a Bash script's PowerShell command: pwsh is a process, which a review
 # never starts. A refusal names the script after it, which is PowerShell or starts it.
 POWERSHELL_UNPARSED = "PowerShell, not parsed in a review"
@@ -1230,7 +1234,8 @@ class Confinement:
         """Where `path` lies in the snapshot, by its text alone and normalized as text, as a `/`-separated path, empty
         for the root itself; Withheld when it lies outside the root, as named or as resolved, or when
         path_containment's `written_refusal` refuses what lies below it, which judges Windows' drive, drive-relative,
-        rooted, device, and network-share forms as text on every platform."""
+        rooted, device, and network-share forms as text on every platform, or when it holds a colon, which names a
+        stream on Windows (COLON_IN_SNAPSHOT)."""
         for tree in dict.fromkeys((self.root, self.resolved)):
             inside = relative_within(path, tree)
             if inside is not None:
@@ -1243,6 +1248,8 @@ class Confinement:
         refused = written_refusal(text)
         if refused is not None:
             raise Withheld(refused, text)
+        if ":" in text:
+            raise Withheld(COLON_IN_SNAPSHOT, text)
         return text
 
     def judge(self, path: Path) -> str:
@@ -5343,10 +5350,10 @@ def command_scripts(
 ) -> tuple[list[Path], list[str], list[str]]:
     """The scripts the Markdown's commands run, as `command_script_names` names them: those that exist, and a
     SCRIPT_MISSING line for each command naming one that does not, or, under a review's confinement, a SCRIPT_UNREAD
-    line for one it refuses, with each such script as written and why. A script named in the skill folder that a link
-    leads out of is passed over (`passed_over`). A directory in a script's place raises file_presence's NotAFile, and a
-    stat that fails raises its OSError; a name the platform cannot hold, such as one with a `?` on Windows, names no
-    file, so it is missing."""
+    line for one it refuses, with each such script as written and why, and each refusal's path and reason. A script
+    named in the skill folder that a link leads out of is passed over (`passed_over`). A directory in a script's place
+    raises file_presence's NotAFile, and a stat that fails raises its OSError; a name the platform cannot hold, such as
+    one with a `?` on Windows, names no file, so it is missing."""
     found: list[Path] = []
     missing: list[str] = []
     unread: list[str] = []
@@ -5358,7 +5365,7 @@ def command_scripts(
             resolved = opened_path(script) if present else None
         except Withheld as refused:
             missing.append(f"SCRIPT_UNREAD {posix(path)} {line} {text} {flat_text(refused.reason)}")
-            unread.append(f"{text} {refused.reason}")
+            unread.append(refused.stated)
             continue
         if resolved is not None:
             found.append(resolved)

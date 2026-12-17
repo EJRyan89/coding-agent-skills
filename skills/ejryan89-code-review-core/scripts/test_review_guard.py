@@ -599,15 +599,21 @@ class LeftOutPathTests(GuardFixture):
         self.assertEqual({}, snapshot_manifest.unread_paths(self.source))
         # An exclusion is never assumed: a manifest that cannot be read, or a map that is no path-to-string mapping,
         # raises rather than give fewer unread paths.
-        for case, fields in (
-            ("an exclusion reason that is no string", {"excluded_paths": {"assets/logo.png": 1}}),
-            ("exclusions that are no object", {"excluded_paths": ["assets/logo.png"]}),
-            ("a fetchable blob id that is no string", {"fetchable": {"lib/fetched.py": None}}),
-            ("fetchable paths that are no object", {"fetchable": ["lib/fetched.py"]}),
+        # A path holding a backslash or a colon, which git allows outside Windows, is refused too: Windows reads either
+        # as a separator, a drive, or a stream, so a reader there could not tell the path it names.
+        for case, fields, named in (
+            ("an exclusion reason that is no string", {"excluded_paths": {"assets/logo.png": 1}}, "assets/logo.png"),
+            ("exclusions that are no object", {"excluded_paths": ["assets/logo.png"]}, "excluded_paths"),
+            ("a fetchable blob id that is no string", {"fetchable": {"lib/fetched.py": None}}, "lib/fetched.py"),
+            ("fetchable paths that are no object", {"fetchable": ["lib/fetched.py"]}, "fetchable"),
+            ("an exclusion holding a backslash", {"excluded_paths": {"assets\\logo.png": "big"}}, "assets\\\\logo"),
+            ("an exclusion holding a colon", {"excluded_paths": {"assets/logo.png:x": "big"}}, "assets/logo.png:x"),
+            ("a fetchable path holding a backslash", {"fetchable": {"lib\\a.py": "c" * 40}}, "lib\\\\a.py"),
+            ("a fetchable path holding a colon", {"fetchable": {"lib/a:b.py": "c" * 40}}, "lib/a:b.py"),
         ):
             with self.subTest(case=case):
                 write_manifest(self.source, **fields)
-                with self.assertRaises(snapshot_manifest.RuntimeContractError):
+                with self.assertRaisesRegex(snapshot_manifest.RuntimeContractError, named):
                     snapshot_manifest.unread_paths(self.source)
         (self.source / "source-snapshot.json").write_text("{", encoding="utf-8")
         with self.assertRaises(snapshot_manifest.RuntimeContractError):
