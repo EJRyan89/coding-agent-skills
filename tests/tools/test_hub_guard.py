@@ -3912,6 +3912,25 @@ class UnderstoodSetTests(GuardTestCase):
             with self.subTest(command=command):
                 self.assertIsNone(self.bash(command, self.tree))
 
+    def test_a_ref_a_linked_worktree_writes_is_its_own_however_the_write_reaches_it(self) -> None:
+        # Refs live in the store a guarded hub shares with its worktrees, but the guard judges a call by the checkout
+        # whose HEAD, index, and tree it writes, so a worktree's ref writes are its own, a limit the contract states:
+        # run there, aimed there with -C from elsewhere, or pushed there by send-pack or receive-pack, which name the
+        # worktree as their repository.
+        tree = self.tree.as_posix()
+        for command, cwd in (
+            ("git update-ref refs/heads/main HEAD", self.tree),
+            ("git push . HEAD:main", self.tree),
+            (f'git -C "{tree}" update-ref refs/heads/main HEAD', self.root),
+            (f'git -C "{tree}" push . HEAD:main', self.root),
+            (f'git send-pack "{tree}" main', self.root),
+            (f'git receive-pack "{tree}"', self.root),
+            (f'git send-pack "{tree}" main', self.tree),
+            (f'git receive-pack "{tree}"', self.tree),
+        ):
+            with self.subTest(command=command, cwd=cwd):
+                self.assertIsNone(self.bash(command, cwd))
+
     def test_send_pack_s_repository_is_judged_as_a_file_it_writes(self) -> None:
         # send-pack updates the refs and objects of the repository it names, and runs its hooks.
         hub, other = self.hub.as_posix(), (self.root / "other.git").as_posix()

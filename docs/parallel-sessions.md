@@ -925,9 +925,9 @@ Within what it reads, it judges only what the text shows, so these too are left 
   `export` would;
 - a work tree set in a repository's own configuration: the guard judges such a call by the checkout it runs in;
 - a ref moved from another checkout to an object the hub's store holds, such as `git update-ref refs/heads/main` run in
-  a worktree: refs live in the store every worktree shares, and the guard judges a call by the checkout whose `HEAD`,
-  index, and tree it writes; a worktree call given another store or view of objects is refused, as the bullet on what
-  the environment has git write says.
+  a worktree, or a `send-pack` or `receive-pack` naming a worktree as its repository: refs live in the store every
+  worktree shares, and the guard judges a call by the checkout whose `HEAD`, index, and tree it writes; a worktree
+  call given another store or view of objects is refused, as the bullet on what the environment has git write says.
 
 The guard reads Bash 4 and later's grammar, with one exception it reads both ways and refuses. A command substitution,
 or one in an unquoted here-document's body, holding a `case` whose pattern's `)` no `(` opens is read two ways: Bash 4
