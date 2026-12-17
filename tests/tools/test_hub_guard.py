@@ -6935,6 +6935,8 @@ BRACE_LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_
         ('{a,"/d/x"}', None, "/d/"),
         ('{"/xy/z",}', None, "/xy"),
         ('{"//server/share/x/y",}', None, "//server/share/"),
+        # A share whose two separators differ, which Windows reads as a share as it does two of one kind.
+        ('{"/\\server\\share\\x\\y",}', None, "/\\server\\share\\"),
         ("{a,~/x}", "/h/me", "/h/me"),
         ("{a,~/x}", None, "."),
         ('{"C:/x",}', None, "C:/"),
