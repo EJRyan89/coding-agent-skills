@@ -73,7 +73,7 @@ class TreeRefused(OSError):
         self.reason = reason
 
 
-class _RefusedForAMoment(Exception):
+class _RefusedForAMoment(OSError):
     """A read of a replaced file refused with an error the replace may give for a moment, carrying the reader's own
     `FileRefused`, raised by `TreeReader.contents` alone so only its own read is tried again."""
 
