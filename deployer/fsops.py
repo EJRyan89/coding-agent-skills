@@ -65,9 +65,21 @@ def move(source: Path, destination: Path) -> None:
     A destination that is the source's own entry, as the same path, a case-only variant of it on a case-insensitive
     volume, or a hard link to it, is refused on macOS and Linux as the check refuses it, where renamex_np would rename
     onto it; Windows' own rename lets a case-only rename through, as it did.
+
+    A rename refused with PermissionError, as Windows refuses to rename an item while another process holds it, or a
+    file inside it, open without delete sharing, is tried again after atomic_file's short waits (`while_refused`), on
+    every platform, as `write_atomic`'s replace is; after the last wait it raises that error, and any other error at
+    once, so every caller meets a refusal throughout as it met one before. In the fallback each try checks again
+    before its rename, so the wait never widens the window between a check and its rename, and a destination made
+    while the move waits is refused.
     """
     if _rename_refusing_existing(source, destination):
         return
+    while_refused(lambda: _check_then_rename(source, destination))
+
+
+def _check_then_rename(source: Path, destination: Path) -> None:
+    """One try of the fallback: platform_support's check for an existing destination, then the platform's rename."""
     platform_support.refuse_existing_destination(destination)
     try:
         source.rename(destination)
@@ -96,6 +108,13 @@ def _rename_refusing_existing(source: Path, destination: Path) -> bool:
     except OSError:
         return False
     _refuse_own_entry(source, destination)
+    return while_refused(lambda: _call_no_replace_rename(renaming, source, destination))
+
+
+def _call_no_replace_rename(renaming: ctypes_bindings.NoReplaceRename, source: Path, destination: Path) -> bool:
+    """One call of the no-replace rename `renaming` holds, answered as `_rename_refusing_existing` says; `move` tries
+    it again while it raises PermissionError (EACCES), so each try raises the audit event again."""
+    encoded_source, encoded_destination = os.fsencode(source), os.fsencode(destination)
     sys.audit("os.rename", source, destination, -1, -1)
     if renaming.renamex_np is not None:
         renamed = renaming.renamex_np(encoded_source, encoded_destination, ctypes_bindings.RENAME_EXCL)

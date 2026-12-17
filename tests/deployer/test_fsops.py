@@ -223,8 +223,97 @@ class FilesystemOperationTests(unittest.TestCase):
         )
         self.assertIsNone(raised.exception.__cause__)
 
+    def refused_rename(self, refusals: int) -> list[Path]:
+        """Make Path.rename, the rename Windows moves with, refuse its first `refusals` tries with WinError 5, as
+        Windows does while another process holds the item or a file inside it open, then rename; returns the sources
+        it was asked to rename, one for each try. No no-replace rename is available, as on Windows, and the rename
+        refuses an existing destination itself, so nothing is checked before it."""
+        real_rename = Path.rename
+        tries: list[Path] = []
+
+        def rename(path: Path, target: Path) -> Path:
+            tries.append(path)
+            if len(tries) <= refusals:
+                raise PermissionError(errno.EACCES, "Access is denied", str(path), None, str(target))
+            return real_rename(path, target)
+
+        _patch(self, mock.patch.object(ctypes_bindings, "no_replace_rename", side_effect=OSError("none here")))
+        _patch(self, mock.patch.object(platform_support, "RENAME_REPLACES", False))
+        _patch(self, mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS))
+        _patch(self, mock.patch.object(Path, "rename", rename))
+        return tries
+
+    def test_move_tries_its_rename_again_while_another_process_holds_the_item_open(self) -> None:
+        tries = self.refused_rename(2)
+        _, source, _ = self.move_targets()[1]
+        fsops.move(source, self.root / "moved-skill")
+        self.assertEqual([source] * 3, tries)
+        self.assertFalse(source.exists())
+        self.assertEqual("new-skill\n", (self.root / "moved-skill" / "SKILL.md").read_text(encoding="utf-8"))
+
+    def test_move_raises_the_last_refusal_once_every_wait_is_spent_and_moves_nothing(self) -> None:
+        tries = self.refused_rename(len(NO_WAITS) + 1)
+        _, source, _ = self.move_targets()[1]
+        before = self.held(source)
+        with self.assertRaises(PermissionError) as raised:
+            fsops.move(source, self.root / "moved-skill")
+        # One try, and one more after each wait.
+        self.assertEqual([source] * (len(NO_WAITS) + 1), tries)
+        self.assertEqual(
+            (str(source), str(self.root / "moved-skill")), (raised.exception.filename, raised.exception.filename2)
+        )
+        self.assertEqual(before, self.held(source))
+        self.assertFalse((self.root / "moved-skill").exists())
+
+    def test_each_try_of_the_fallback_checks_again_before_its_rename(self) -> None:
+        # Where the rename replaces, as a POSIX rename does and Path.replace stands for here, a destination another
+        # program makes while the move waits between tries is refused by the next try's check, never replaced: the
+        # wait never widens the window between a check and its rename.
+        source, destination = self.root / "source.txt", self.root / "destination.txt"
+        source.write_text("the run's copy\n", encoding="utf-8")
+        tries: list[Path] = []
+
+        def rename(path: Path, target: Path) -> Path:
+            tries.append(path)
+            if len(tries) == 1:
+                target.write_text("another program's file\n", encoding="utf-8")
+                raise PermissionError(errno.EACCES, "Access is denied", str(path), None, str(target))
+            return path.replace(target)
+
+        checked = mock.Mock(wraps=platform_support.refuse_existing_destination)
+        with (
+            mock.patch.object(ctypes_bindings, "no_replace_rename", side_effect=OSError("none here")),
+            mock.patch.object(platform_support, "RENAME_REPLACES", True),
+            mock.patch.object(platform_support, "refuse_existing_destination", checked),
+            mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS),
+            mock.patch.object(Path, "rename", rename),
+            self.assertRaises(FileExistsError) as raised,
+        ):
+            fsops.move(source, destination)
+        self.assertEqual(str(destination), raised.exception.filename)
+        self.assertEqual([source], tries)
+        self.assertEqual([mock.call(destination)] * 2, checked.call_args_list)
+        self.assertEqual("another program's file\n", destination.read_text(encoding="utf-8"))
+        self.assertEqual("the run's copy\n", source.read_text(encoding="utf-8"))
+
+    def test_move_raises_a_failure_other_than_a_refusal_at_once(self) -> None:
+        tries = self.refused_rename(0)
+        with self.assertRaises(FileNotFoundError):
+            fsops.move(self.root / "nothing", self.root / "moved")
+        self.assertEqual([self.root / "nothing"], tries)
+
+    def test_the_no_replace_rename_is_tried_again_while_it_is_refused(self) -> None:
+        _patch(self, mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS))
+        _patch(self, mock.patch.object(ctypes_bindings, "errno_after", return_value=errno.EACCES))
+        refused_twice = mock.Mock(side_effect=[-1, -1, 0])
+        renaming = ctypes_bindings.NoReplaceRename(renamex_np=refused_twice, renameat2=None)
+        with mock.patch.object(ctypes_bindings, "no_replace_rename", return_value=renaming):
+            fsops.move(self.root / "source", self.root / "destination")
+        self.assertEqual(3, refused_twice.call_count)
+
     def test_a_no_replace_rename_s_other_failure_is_raised_as_os_rename_raises_it(self) -> None:
         with (
+            mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS),
             mock.patch.object(ctypes_bindings, "no_replace_rename", return_value=self.unavailable_rename(errno.EACCES)),
             self.assertRaises(PermissionError) as raised,
         ):
