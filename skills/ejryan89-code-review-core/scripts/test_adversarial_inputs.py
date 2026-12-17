@@ -2201,15 +2201,7 @@ class SuiteConditionFileTests(AdversarialFixture):
     @override
     def setUp(self) -> None:
         super().setUp()
-        config = json.loads(self.config_path.read_text(encoding="utf-8"))
-        config["repositories"][REPOSITORY]["reviewer"] = {
-            "id": "team",
-            "protocol_version": 1,
-            "trusted_ref": None,
-            "scope": "repository",
-            "manifest_path": "review/specialists.json",
-        }
-        write_config(config, self.config_path)
+        self.use_team_reviewer()
         deployed = self.root / "deployed skills"
         self.owner = deployed / "audit-skill" / "scripts"
         self.owner.mkdir(parents=True)
@@ -2225,6 +2217,68 @@ class SuiteConditionFileTests(AdversarialFixture):
         ):
             patch.start()
             self.addCleanup(patch.stop)
+
+    def use_team_reviewer(self) -> None:
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        config["repositories"][REPOSITORY]["reviewer"] = {
+            "id": "team",
+            "protocol_version": 1,
+            "trusted_ref": None,
+            "scope": "repository",
+            "manifest_path": "review/specialists.json",
+        }
+        write_config(config, self.config_path)
+
+    SCENARIO = "evals/demo/description/scenario.json"
+
+    def snapshot_with_reads(self, reads: list[str] | None) -> dict[str, Any]:
+        """The source snapshot prepare writes for a pull request that changes a skill folder, under a manifest whose
+        suite condition declares `reads`, or none, in a repository that keeps a trigger scenario, an agent's
+        settings, a file its configuration excludes, and an unrelated document, none of them changed."""
+        self.configure(exclude=["secret/**"])
+        self.use_team_reviewer()
+        condition: dict[str, Any] = {"script": "suite:skill-audit"}
+        if reads is not None:
+            condition["reads"] = reads
+        manifest = {**self.MANIFEST, "conditions": {"skill-audit": condition}}
+        reviewer = files({"review/specialists.json": json.dumps(manifest).encode("utf-8")})
+        kept = files(
+            {
+                self.SCENARIO: b'{"mode": "trigger"}\n',
+                ".claude/settings.json": b"{}\n",
+                "secret/notes.txt": b"kept out\n",
+                "docs/other.md": b"Other.\n",
+            }
+        )
+        base = {**BASE, **reviewer, **kept}
+        self.pull_request({**base, **files({"skills/demo/SKILL.md": b"---\nname: demo\n---\n"})}, base)
+        ready = self.prepare()
+        self.assertIn("skill-audit", [role["id"] for role in ready["roles"]])
+        snapshot: dict[str, Any] = json.loads(
+            (ready["run"] / "source" / "source-snapshot.json").read_text(encoding="utf-8")
+        )
+        return snapshot
+
+    def test_a_suite_condition_with_no_reads_of_its_own_leaves_the_trigger_scenarios_unfetched(self) -> None:
+        # The suite's reads name no repository's scenario folder, so one the manifest does not declare is listed for
+        # a reviewer to fetch and never written for the condition, which states it unread.
+        snapshot = self.snapshot_with_reads(None)
+        self.assertNotIn(self.SCENARIO, snapshot["source_hashes"])
+        self.assertIn(self.SCENARIO, snapshot["fetchable"])
+
+    def test_a_suite_condition_s_reads_add_to_the_suite_s_and_fetch_only_what_the_snapshot_holds(self) -> None:
+        # Even a pattern that matches every path chooses only among the files the snapshot holds: an agent's settings
+        # and a file the configuration excludes stay out, written nowhere and listed nowhere.
+        snapshot = self.snapshot_with_reads(["evals/*/description/**", "**"])
+        self.assertIn(self.SCENARIO, snapshot["source_hashes"])
+        self.assertIn("docs/other.md", snapshot["source_hashes"])
+        self.assertEqual(
+            {".claude/settings.json": "agent-instruction", "secret/notes.txt": "configured"},
+            {path: snapshot["excluded_paths"][path] for path in (".claude/settings.json", "secret/notes.txt")},
+        )
+        for path in (".claude/settings.json", "secret/notes.txt"):
+            self.assertNotIn(path, snapshot["source_hashes"])
+            self.assertNotIn(path, snapshot.get("fetchable", []))
 
     def test_a_suite_condition_runs_its_deployed_owner_and_quotes_a_skill_folder_only_into_its_bounded_file(
         self,

@@ -277,7 +277,8 @@ class SuiteCondition(NamedTuple):
     `owner` is the skill that ships it, which this skill cannot import, since the owner depends on it: the run starts
     `entry` from the owner's scripts folder by its path, under the condition protocol, and never puts that folder on
     sys.path. `hashed` names the owner's scripts the record identifies it by, the entry and what measures. `reads` are
-    the snapshot paths it reads, declared by the suite so a manifest cannot narrow them. A specialist it runs follows
+    the snapshot paths it reads in any repository, declared by the suite so a manifest cannot narrow them; a manifest's
+    own `reads` add the paths only that repository keeps, such as its trigger scenarios. A specialist it runs follows
     the suite profile of the same name and no other."""
 
     owner: str
@@ -296,7 +297,6 @@ SUITE_CONDITIONS = {
             "deploy-meta/**",
             "agents/**",
             "docs/runtime-prompts/**",
-            "tests/fixtures/skill-evals/*/description/**",
             ".claude-plugin/**",
             "source.json",
         ),
@@ -774,11 +774,9 @@ def _validate_specialists(value: dict[str, Any]) -> dict[str, Any]:
                 raise RuntimeContractError(
                     f"{path}.script names no suite condition: {script!r}; the suite ships {shipped}"
                 )
-            if "reads" in condition:
-                raise RuntimeContractError(f"{path}.reads: the suite declares what {script} reads, so leave reads out")
             normalized_conditions[name] = {"script": script}
-            continue
-        normalized_conditions[name] = {"script": _safe_relative_path(script, f"{path}.script")}
+        else:
+            normalized_conditions[name] = {"script": _safe_relative_path(script, f"{path}.script")}
         if "reads" in condition:
             # Matched as snapshot_exclude globs are (`glob_matcher`), so validated as they are.
             normalized_conditions[name]["reads"] = validate_glob_patterns(

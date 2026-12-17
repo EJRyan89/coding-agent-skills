@@ -4977,12 +4977,12 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
         value = manifest()
         value["specialists"].append(dict(self.SKILL_AUDIT))
         value["conditions"]["skill-audit"] = {"script": "suite:skill-audit"}
+        # No repository's own folders: where a repository keeps its trigger scenarios is its manifest's to say.
         reads = [
             "**/skills/**",
             "deploy-meta/**",
             "agents/**",
             "docs/runtime-prompts/**",
-            "tests/fixtures/skill-evals/*/description/**",
             ".claude-plugin/**",
             "source.json",
         ]
@@ -4993,6 +4993,26 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
         self.assertEqual(
             ["global.json", *reads],
             rs.condition_reads(validate_adapter_manifest(value), ["src/A.cs", "plugins/p/skills/demo/x.py"]),
+        )
+
+    def test_a_manifest_s_reads_add_to_a_suite_condition_s_and_never_replace_them(self) -> None:
+        value = manifest()
+        value["specialists"].append(dict(self.SKILL_AUDIT))
+        value["conditions"]["skill-audit"] = {
+            "script": "suite:skill-audit",
+            "reads": ["evals/*/description/**", "source.json"],
+        }
+        self.assertEqual(
+            [
+                "**/skills/**",
+                "deploy-meta/**",
+                "agents/**",
+                "docs/runtime-prompts/**",
+                ".claude-plugin/**",
+                "source.json",
+                "evals/*/description/**",
+            ],
+            rs.condition_reads(validate_adapter_manifest(value), ["skills/demo/SKILL.md"]),
         )
 
     def test_a_local_manifest_needs_no_script_beside_it_for_a_suite_condition(self) -> None:

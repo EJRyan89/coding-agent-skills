@@ -2201,6 +2201,16 @@ MANIFEST_ACCEPTED: list[tuple[str, Callable[[], dict[str, Any]], ManifestMutatio
         _skill_audit("audit"),
         _skill_audit_result("audit"),
     ),
+    (
+        # A repository names where it keeps what the suite's script reads beyond the suite's own reads.
+        "a suite condition whose manifest adds reads of its own",
+        _specialists_manifest,
+        _both(_skill_audit(), _put(("conditions", "skill-audit", "reads"), ["evals/*/description/**"])),
+        {
+            **_skill_audit_result(),
+            "conditions": {"skill-audit": {"script": "suite:skill-audit", "reads": ["evals/*/description/**"]}},
+        },
+    ),
 ]
 
 # Manifests validate_adapter_manifest refuses: (name, build, mutation, error, message).
@@ -2624,14 +2634,20 @@ MANIFEST_REJECTED: list[tuple[str, Callable[[], dict[str, Any]], ManifestMutatio
             ("that names the owning skill", "suite:audit-skill"),
         )
     ),
-    (
-        "a suite condition that declares what it reads",
-        _specialists_manifest,
-        _both(_skill_audit(), _put(("conditions", "skill-audit", "reads"), ["**/skills/**"])),
-        RuntimeContractError,
-        f"{SPECIALISTS}.conditions.skill-audit.reads: the suite declares what suite:skill-audit reads, "
-        "so leave reads out",
-    ),
+    *[
+        (
+            f"a suite condition read {label}",
+            _specialists_manifest,
+            _both(_skill_audit(), _put(("conditions", "skill-audit", "reads"), [pattern])),
+            F,
+            f"{SPECIALISTS}.conditions.skill-audit.reads[0] must be {GLOB_RULE}, found {found}",
+        )
+        for label, pattern, found in (
+            ("that leaves the snapshot", "../outside/**", 'string "../outside/**"'),
+            ("from the root of the machine", "/etc/**", 'string "/etc/**"'),
+            ("that names the snapshot's root", "./**", 'string "./**"'),
+        )
+    ],
     *(
         (
             f"the skill-audit profile {label}",

@@ -683,8 +683,9 @@ def condition_reads(
         if specialist["when"] is None or not _matched(specialist, changed, renamed):
             continue
         condition = manifest["conditions"][specialist["when"]]
+        # A suite condition reads the suite's own patterns, and those its manifest adds, never in their place.
         reads = (
-            list(suite_condition(condition["script"]).reads)
+            [*suite_condition(condition["script"]).reads, *condition.get("reads", [])]
             if is_suite_condition(condition)
             else condition.get("reads")
         )
