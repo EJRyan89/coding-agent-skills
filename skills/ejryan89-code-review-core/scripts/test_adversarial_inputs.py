@@ -2175,10 +2175,8 @@ class ConditionFileTests(AdversarialFixture):
         self.assertEqual("APPROVED", self.recorded_verdict(ready))
 
 
-class SuiteConditionFileTests(AdversarialFixture):
-    """The suite's `suite:skill-audit` condition runs audit-skill's script from where that skill is deployed, never a
-    copy the pull request holds, and what it quotes of the author's skill folders reaches the skill-audit specialist
-    only as the bounded file the prompt names untrusted."""
+class SuiteConditionFixture(AdversarialFixture):
+    """A repository whose team reviewer's manifest adds the suite's skill-audit specialist and its condition."""
 
     MANIFEST: ClassVar[dict[str, Any]] = {
         **ConditionFileTests.MANIFEST,
@@ -2202,6 +2200,44 @@ class SuiteConditionFileTests(AdversarialFixture):
     def setUp(self) -> None:
         super().setUp()
         self.use_team_reviewer()
+
+    def use_team_reviewer(self) -> None:
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        config["repositories"][REPOSITORY]["reviewer"] = {
+            "id": "team",
+            "protocol_version": 1,
+            "trusted_ref": None,
+            "scope": "repository",
+            "manifest_path": "review/specialists.json",
+        }
+        write_config(config, self.config_path)
+
+    def prepare_skill_change(
+        self, head: Entries, *, kept: Entries | None = None, reads: list[str] | None = None, exclude: Sequence[str] = ()
+    ) -> dict[str, Any]:
+        """Prepare a pull request that adds `head` to a base holding `kept`, under a manifest whose suite condition
+        declares `reads`, or none."""
+        if exclude:
+            self.configure(exclude=exclude)
+            self.use_team_reviewer()
+        condition: dict[str, Any] = {"script": "suite:skill-audit"}
+        if reads is not None:
+            condition["reads"] = reads
+        manifest = {**self.MANIFEST, "conditions": {"skill-audit": condition}}
+        reviewer = files({"review/specialists.json": json.dumps(manifest).encode("utf-8")})
+        base = {**BASE, **reviewer, **(kept or {})}
+        self.pull_request({**base, **head}, base)
+        return self.prepare()
+
+
+class SuiteConditionFileTests(SuiteConditionFixture):
+    """The suite's `suite:skill-audit` condition runs audit-skill's script from where that skill is deployed, never a
+    copy the pull request holds, and what it quotes of the author's skill folders reaches the skill-audit specialist
+    only as the bounded file the prompt names untrusted."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
         deployed = self.root / "deployed skills"
         self.owner = deployed / "audit-skill" / "scripts"
         self.owner.mkdir(parents=True)
@@ -2218,30 +2254,12 @@ class SuiteConditionFileTests(AdversarialFixture):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def use_team_reviewer(self) -> None:
-        config = json.loads(self.config_path.read_text(encoding="utf-8"))
-        config["repositories"][REPOSITORY]["reviewer"] = {
-            "id": "team",
-            "protocol_version": 1,
-            "trusted_ref": None,
-            "scope": "repository",
-            "manifest_path": "review/specialists.json",
-        }
-        write_config(config, self.config_path)
-
     SCENARIO = "evals/demo/description/scenario.json"
 
     def snapshot_with_reads(self, reads: list[str] | None) -> dict[str, Any]:
         """The source snapshot prepare writes for a pull request that changes a skill folder, under a manifest whose
         suite condition declares `reads`, or none, in a repository that keeps a trigger scenario, an agent's
         settings, a file its configuration excludes, and an unrelated document, none of them changed."""
-        self.configure(exclude=["secret/**"])
-        self.use_team_reviewer()
-        condition: dict[str, Any] = {"script": "suite:skill-audit"}
-        if reads is not None:
-            condition["reads"] = reads
-        manifest = {**self.MANIFEST, "conditions": {"skill-audit": condition}}
-        reviewer = files({"review/specialists.json": json.dumps(manifest).encode("utf-8")})
         kept = files(
             {
                 self.SCENARIO: b'{"mode": "trigger"}\n',
@@ -2250,9 +2268,8 @@ class SuiteConditionFileTests(AdversarialFixture):
                 "docs/other.md": b"Other.\n",
             }
         )
-        base = {**BASE, **reviewer, **kept}
-        self.pull_request({**base, **files({"skills/demo/SKILL.md": b"---\nname: demo\n---\n"})}, base)
-        ready = self.prepare()
+        head = files({"skills/demo/SKILL.md": b"---\nname: demo\n---\n"})
+        ready = self.prepare_skill_change(head, kept=kept, reads=reads, exclude=["secret/**"])
         self.assertIn("skill-audit", [role["id"] for role in ready["roles"]])
         snapshot: dict[str, Any] = json.loads(
             (ready["run"] / "source" / "source-snapshot.json").read_text(encoding="utf-8")

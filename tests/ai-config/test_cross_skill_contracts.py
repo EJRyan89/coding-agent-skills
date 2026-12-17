@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -36,6 +37,7 @@ import runtime_support
 from module_assignments import assigned_names, sole_assignment
 from module_closure import copy_with_imports, imports_of
 from review_config import COMPUTED_DASHBOARD_STATES
+from test_adversarial_inputs import SuiteConditionFixture, files
 
 from deployer import platform_support
 
@@ -1275,3 +1277,47 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertTrue((REPOSITORY_ROOT / "skills/ejryan89-code-review-core/references/generic-reviewer.md").is_file())
         self.assertNotIn("C:/GitHub", combined)
         self.assertNotIn("C:\\GitHub", combined)
+
+
+class SkillAuditConditionTests(SuiteConditionFixture):
+    """review-prs' suite:skill-audit condition, audit-skill's review_input.py as this checkout holds it, run by core's
+    prepare on the source snapshot core writes: the two skills' halves of one protocol, held together."""
+
+    METADATA = files({"deploy-meta/demo.json": b"{}\n"})
+    # A grant audit-skill measures on the frontmatter line that holds it.
+    UNSCOPED = b"---\nname: demo\ndescription: Demo. Use it when asked.\nallowed-tools: Bash(*)\n---\nRun it.\n"
+    SCENARIO = "tests/fixtures/skill-evals/demo/description/scenario.json"
+
+    def given(self, ready: dict[str, Any]) -> list[str]:
+        given: Path = ready["run"] / "work" / "skill-audit.condition.txt"
+        return given.read_text(encoding="utf-8").splitlines()
+
+    def test_the_condition_opens_its_route_with_what_it_measured_on_an_added_line(self) -> None:
+        ready = self.prepare_skill_change(files({"skills/demo/SKILL.md": self.UNSCOPED}), kept=self.METADATA)
+        self.assertEqual(["skill-audit", "generic-review"], [role["id"] for role in ready["roles"]])
+        given = self.given(ready)
+        self.assertEqual("SKILL skills/demo added", given[0])
+        self.assertIn("UNSCOPED_ALLOWED Bash(*)", given)
+
+    def test_the_condition_closes_its_route_by_its_stated_line_when_nothing_it_measured_was_added(self) -> None:
+        # Core refuses an exit 1 without the line CLOSED <reason> as a failed condition, so a close here is the
+        # owner's stated one, and the route costs no reviewer.
+        clean = b"---\nname: demo\ndescription: Demo. Use it when asked to demo.\n---\nSay hello.\n"
+        kept = {**self.METADATA, **files({"skills/demo/SKILL.md": clean})}
+        ready = self.prepare_skill_change(files({"skills/demo/notes.md": b"Notes.\n"}), kept=kept)
+        self.assertEqual(["generic-review"], [role["id"] for role in ready["roles"]])
+
+    def test_a_trigger_scenario_the_manifest_does_not_read_is_stated_unaudited_never_missing(self) -> None:
+        kept = {**self.METADATA, **files({self.SCENARIO: b'{"mode": "trigger", "requests": ["a"]}\n'})}
+        ready = self.prepare_skill_change(files({"skills/demo/SKILL.md": self.UNSCOPED}), kept=kept)
+        given = self.given(ready)
+        self.assertIn(f"UNAUDITED skills/demo listing: {self.SCENARIO} not fetched", given)
+        self.assertEqual([], [line for line in given if line.startswith(("NO_TRIGGER_SCENARIO", "TRIGGER_SCENARIO"))])
+
+    def test_a_trigger_scenario_the_manifest_reads_is_measured(self) -> None:
+        kept = {**self.METADATA, **files({self.SCENARIO: b'{"mode": "trigger", "requests": ["a"]}\n'})}
+        reads = ["tests/fixtures/skill-evals/*/description/**"]
+        ready = self.prepare_skill_change(files({"skills/demo/SKILL.md": self.UNSCOPED}), kept=kept, reads=reads)
+        given = self.given(ready)
+        self.assertIn(f"TRIGGER_SCENARIO {self.SCENARIO} 1 0", given)
+        self.assertEqual([], [line for line in given if line.startswith("UNAUDITED")])

@@ -1027,6 +1027,17 @@ class ChangedSelectionFixtures(unittest.TestCase):
                 direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
                 self.assertIn(CROSS_SKILL_SUITE, {relative(suite) for suite in direct})
 
+    def test_a_change_to_audit_skill_s_scripts_selects_the_cross_skill_suite_that_runs_its_review_input(self) -> None:
+        # The cross-skill suite runs audit-skill's review_input.py, and through it skill_inventory.py, as core's suite
+        # condition, a process it imports nothing of, so it reaches them by naming each, narrow and wide runs alike.
+        files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
+        suites = regression_suites()
+        for path in ("skills/audit-skill/scripts/review_input.py", "skills/audit-skill/scripts/skill_inventory.py"):
+            with self.subTest(path=path):
+                self.assertIn(CROSS_SKILL_SUITE, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
+                direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
+                self.assertIn(CROSS_SKILL_SUITE, {relative(suite) for suite in direct})
+
     def test_a_new_module_selects_the_suites_that_scan_the_code_for_readers_and_refusals_in_this_repository(
         self,
     ) -> None:
