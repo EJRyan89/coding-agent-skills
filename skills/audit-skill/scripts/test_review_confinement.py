@@ -643,6 +643,20 @@ class InFolderTests(SnapshotTestCase):
                     call()
                 with confined(self.root, {"skills/alpha/scripts/big.py": "binary"}), self.assertRaises(Withheld):
                     call()
+        # A read of a file another process replaces is judged as any other, so `replaced` never reads past the
+        # snapshot: a file there is read, and withheld once the snapshot leaves it unread.
+        swapped = folder / "swapped.py"
+        write(swapped, "pass\n")
+        replaced_reads: dict[str, Callable[[], object]] = {
+            "present": lambda: reader.present(swapped, replaced=True),
+            "contents": lambda: reader.contents(swapped, replaced=True),
+        }
+        for read, call in replaced_reads.items():
+            with self.subTest(read=read, replaced=True):
+                with confined(self.root, {}):
+                    self.assertIn(call(), (True, b"pass\n"))
+                with confined(self.root, {"skills/alpha/scripts/swapped.py": "binary"}), self.assertRaises(Withheld):
+                    call()
         # A walk is withheld only by an unread file its caller reads, never by one in a folder it skips.
         # A walk below a folder whose name casefolding lengthens, as ß folds to ss, still reads each unread file's own
         # name: a.md, which a slice at the folded length would cut to .md, a name no Markdown predicate takes.
