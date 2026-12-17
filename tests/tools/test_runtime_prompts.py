@@ -366,6 +366,7 @@ class RuntimePromptsTestCase(unittest.TestCase):
                 "review-insights/synthesis.txt",
                 "review-prs/copilot-entrypoint.txt",
                 "review-prs/generic-review.txt",
+                "review-prs/skill-audit.txt",
                 "review-repository/reader-change.txt",
                 "review-repository/sibling-spellings.txt",
             ],

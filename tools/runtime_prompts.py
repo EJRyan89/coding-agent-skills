@@ -20,7 +20,8 @@ files. This tool renders the prompts of the roles it samples from the repository
 does, with no model and no network, in a throwaway folder under the system temporary directory, and keeps each as
 docs/runtime-prompts/<skill>/<role>.txt, where `skill_inventory.py scan` measures it. RENDERERS names the skills and
 each renderer the roles it samples: every role a review-prs or review-document fixture run writes a prompt for, with
-review-prs' prompt for the bounded Copilot CLI host, review-insights' synthesis, and of review-repository the
+review-prs' skill-audit specialist, from the scenario whose new skill its condition measures, and its prompt for the
+bounded Copilot CLI host, review-insights' synthesis, and of review-repository the
 sibling-spellings and reader-change specialists, the prompts that skill adds to, as `review_repository` says. The
 throwaway folder reads as <temp> and this checkout as <source>, so a sample names no machine's paths and renders the
 same everywhere; its paths are therefore shorter than a real run's, and its estimate slightly low.
@@ -74,6 +75,8 @@ SCENARIOS = REPOSITORY_ROOT / "tests" / "fixtures" / "skill-evals" / "review-prs
 REVIEWER_SCENARIOS = REPOSITORY_ROOT / "tests" / "fixtures" / "skill-evals" / "review-repository"
 # The pull request review-prs samples, which its generic reviewer reviews.
 PULL_FIXTURE = SCENARIOS / "clean-change"
+# The pull request whose new skill the suite's skill-audit specialist audits, from the measurements it is given.
+SKILL_FIXTURE = SCENARIOS / "skill-audit-grants"
 # The design document review-document samples, reviewed whole by the design-review specialist.
 DESIGN_DOCUMENT = SCENARIOS / "design-clean" / "head" / "docs" / "design" / "export-download-links.md"
 WRITE_HINT = "run python tools/runtime_prompts.py --write"
@@ -115,6 +118,7 @@ def _prepared_prompts(fixture: Path, directory: Path) -> dict[str, str]:
 def review_prs(directory: Path) -> dict[str, str]:
     return {
         **_prepared_prompts(PULL_FIXTURE, directory),
+        "skill-audit": _prepared_prompts(SKILL_FIXTURE, directory)["skill-audit"],
         "copilot-entrypoint": copilot_entrypoint(directory / "copilot"),
     }
 
