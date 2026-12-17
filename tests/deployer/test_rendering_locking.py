@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import file_lock
+import file_presence
 import process_identity
 from bash_agreement import assert_value_quoted, rendered_fragments
 from harness import (
@@ -1586,6 +1587,76 @@ class LockTests(DeployerTestCase):
         self.assertIn(warning, self.deploy_ok("--all", "--dry-run").output)
         self.assertIn(warning, self.deploy_ok("--all").output)
         self.assertTrue((aside / "info.json").is_file())
+        self.assertTrue((self.skills_dir / "alpha" / "SKILL.md").is_file())
+
+    def test_an_empty_folder_a_move_aside_reserved_is_removed_without_a_warning(self) -> None:
+        # fsops.move's fallback reserves the aside name with an empty folder before its rename; a run killed between
+        # the two leaves that folder, which holds nothing of any record. The dry run says nothing of it and changes
+        # nothing, and the deployment, holding the file lock, removes each, the one after a record kept included; one
+        # holding anything is still named, on the error stream.
+        self.fixture()
+        deployer_dir = self.home / ".claude" / "deployer"
+        reserved = [
+            deployer_dir / ".deploy.lock.stale.1001-2002-abc",
+            deployer_dir / ".deploy.lock.stale.5005-6006-def",
+        ]
+        for folder in reserved:
+            folder.mkdir(parents=True)
+        kept = deployer_dir / ".deploy.lock.stale.4141"
+        self.write(kept / "info.json", json.dumps({"pid": 4141, "token": "older-token", "start_time": 1}))
+        warning = (
+            f"WARNING: An earlier deployment left a lock moved aside at {forward(kept)}. "
+            "Delete it once no deployment is running.\n"
+        )
+        for arguments in (("--all", "--dry-run"), ("--all",)):
+            with self.subTest(arguments=arguments):
+                result = self.deploy_ok(*arguments)
+                self.assertIn(warning, result.stderr)
+                for folder in reserved:
+                    self.assertNotIn(forward(folder), result.output)
+        self.assertEqual([], [folder for folder in reserved if folder.exists()])
+        self.assertTrue((kept / "info.json").is_file())
+        self.assertTrue((self.skills_dir / "alpha" / "SKILL.md").is_file())
+
+    def test_an_aside_folder_whose_listing_fails_is_named_and_kept(self) -> None:
+        # Whether it is empty cannot be told, so it is no reservation: it is named as a record left aside is, by the
+        # dry run and the deployment alike, and nothing removes it.
+        self.fixture()
+        aside = self.home / ".claude" / "deployer" / ".deploy.lock.stale.1001-2002-abc"
+        aside.mkdir(parents=True)
+        real_listed = file_presence.listed
+
+        def unlistable(folder: Path) -> list[Path]:
+            if folder == aside:
+                raise PermissionError(errno.EACCES, "Access is denied", str(folder))
+            return real_listed(folder)
+
+        warning = (
+            f"WARNING: An earlier deployment left a lock moved aside at {forward(aside)}. "
+            "Delete it once no deployment is running.\n"
+        )
+        for arguments in (("--all", "--dry-run"), ("--all",)):
+            with self.subTest(arguments=arguments), mock.patch.object(file_presence, "listed", unlistable):
+                self.assertIn(warning, self.deploy_ok(*arguments).output)
+        self.assertTrue(aside.is_dir())
+        self.assertTrue((self.skills_dir / "alpha" / "SKILL.md").is_file())
+
+    def test_an_empty_aside_folder_that_cannot_be_removed_is_named_and_kept(self) -> None:
+        self.fixture()
+        aside = self.home / ".claude" / "deployer" / ".deploy.lock.stale.1001-2002-abc"
+        aside.mkdir(parents=True)
+        refusal = OSError(errno.EBUSY, "Device or resource busy", str(aside))
+        with mock.patch.object(fsops, "remove_empty_folder", side_effect=refusal) as removal:
+            result = self.deploy_ok("--all")
+        removal.assert_called_once_with(aside)
+        self.assertEqual(
+            1,
+            result.stderr.count(
+                f"WARNING: An earlier deployment left a lock moved aside at {forward(aside)}. "
+                "Delete it once no deployment is running.\n"
+            ),
+        )
+        self.assertTrue(aside.is_dir())
         self.assertTrue((self.skills_dir / "alpha" / "SKILL.md").is_file())
 
     def test_a_record_whose_stat_fails_is_refused_with_the_reason(self) -> None:
