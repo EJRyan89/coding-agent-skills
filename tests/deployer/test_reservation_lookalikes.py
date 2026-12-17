@@ -18,6 +18,7 @@ from harness import RECOVERS, backup_entry, forward, install_entry
 from test_recovery_migration import RecoveryTestCase
 
 from deployer import hashing, journal
+from deployer.errors import DeployError
 from deployer.recovery_io import PreviewIO
 
 RUN = "20260101-000000-look"
@@ -225,3 +226,82 @@ class ReservationLookalikeTests(RecoveryTestCase):
         self.assertEqual(
             "previous alpha, edited after the kill\n", (transient / "SKILL.md").read_text(encoding="utf-8")
         )
+
+    def committed_with(self, transient_holds: str, checking_holds: str) -> tuple[Path, Path]:
+        """A committed run of alpha whose displaced copy was changed after the plan read it. transient_holds and
+        checking_holds say what stands at its transient and checking names: "" for nothing, "empty" for a folder holding
+        no file, "pyc" for one holding only a .pyc the hash leaves out, and "copy" for one holding a file."""
+        self.deployed(("alpha", "Alpha content"))
+        transient, checking = self.skills_dir / "alpha.deploying-bak", self.skills_dir / ".alpha.deploying-chk"
+        self.write(transient / "SKILL.md", "previous alpha\n")
+        backup_hash = hashing.hash_path(transient)
+        installed = hashing.hash_path(self.skills_dir / "alpha")
+        self.commit(RUN)
+        (transient / "SKILL.md").unlink()
+        transient.rmdir()
+        for path, holds in ((transient, transient_holds), (checking, checking_holds)):
+            if holds:
+                path.mkdir()
+            if holds == "pyc":
+                self.write(path / "__pycache__" / "x.cpython-315.pyc", "compiled\n")
+            elif holds == "copy":
+                self.write(path / "SKILL.md", "previous alpha, edited\n")
+        self.write_journal(RUN, backup_entry("alpha", backup_hash), install_entry("alpha", installed))
+        return transient, checking
+
+    def recovered_warnings(self, unhashable: Path | None = None) -> tuple[list[str], list[str]]:
+        """The warnings the dry run's preview gives for the run and those its recovery prints, with hashing refusing
+        unhashable, should it be given."""
+        real = hashing.hash_path
+
+        def hash_path(path: Path) -> str:
+            if path == unhashable:
+                raise DeployError("ERROR: Cannot hash it")
+            return real(path)
+
+        with mock.patch.object(hashing, "hash_path", side_effect=hash_path):
+            [pending] = [pending for pending in journal.pending_runs(self.paths) if pending.run_id == RUN]
+            result = self.deploy("--all", changes_home=RECOVERS)
+        foreseen = [line for line in pending.lines if line.startswith("  WARNING: ")]
+        printed = [line for line in result.output.splitlines() if line.startswith("  WARNING: ")]
+        return foreseen, printed
+
+    def assert_named_as_a_copy(self, foreseen: list[str], printed: list[str], start: str) -> None:
+        """One warning that starts with start, in the preview and in recovery alike, and none of an empty folder."""
+        for lines in (foreseen, printed):
+            self.assertEqual(1, sum(line.startswith(f"  WARNING: {start}") for line in lines), lines)
+            self.assertFalse(any("An empty folder was left at" in line for line in lines), lines)
+
+    def named_as_a_copy(self, at: str, holds: str) -> None:
+        """Recovery of a run whose copy at `at`, its transient or its checking name, is a folder holding as `holds` says
+        and cannot be moved on: under .backups, where a folder stands, or back beside its item, where a copy stands.
+        With holds "unhashable", the folder holds no file but hashing it fails. The one warning about it names it a
+        copy kept, in the preview and in recovery alike, never an empty folder to remove."""
+        content = "empty" if holds == "unhashable" else holds
+        if at == "transient":
+            transient, _ = self.committed_with(content, "")
+            (self.skills_dir / ".backups" / RUN / "alpha").mkdir(parents=True)
+            start, unhashable = "alpha's previous copy is kept at ", transient
+        else:
+            _, checking = self.committed_with("copy", content)
+            start = "A copy of alpha the deployer was checking before deleting it could not go back beside it"
+            unhashable = checking
+        foreseen, printed = self.recovered_warnings(unhashable if holds == "unhashable" else None)
+        for lines in (foreseen, printed):
+            self.assertEqual(1, sum(line.startswith(f"  WARNING: {start}") for line in lines), lines)
+            self.assertFalse(any("An empty folder was left at" in line for line in lines), lines)
+        self.assertEqual(foreseen, printed)
+
+    # A folder holding only a .pyc hashes as an empty one, but it is a copy.
+    def test_a_copy_holding_only_what_the_hash_leaves_out_that_stays_beside_its_item_is_named_a_copy(self) -> None:
+        self.named_as_a_copy("transient", "pyc")
+
+    def test_a_copy_holding_only_what_the_hash_leaves_out_kept_from_its_checking_name_is_named_a_copy(self) -> None:
+        self.named_as_a_copy("checking", "pyc")
+
+    # A folder whose hashing fails cannot be told to hold no file, so it is named a copy, as every folder was before.
+    def test_a_copy_whose_read_fails_that_stays_beside_its_item_is_named_a_copy(self) -> None:
+        self.named_as_a_copy("transient", "unhashable")
+
+    def test_a_copy_whose_read_fails_kept_from_its_checking_name_is_named_a_copy(self) -> None:
+        self.named_as_a_copy("checking", "unhashable")
