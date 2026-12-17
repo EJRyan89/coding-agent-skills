@@ -3917,9 +3917,15 @@ class UnderstoodSetTests(GuardTestCase):
             (f'git send-pack "{local}{hub}" main', "deny"),
             (f'git send-pack "{local}{hub}/.git" main', "deny"),
             (f'git send-pack "{local}{other}" main', None),
+            # send-pack resolves no remote's name and applies no `url.<base>.insteadOf` rewrite, so a bare word is the
+            # path it spells from where git starts: the hub's own name, from the folder holding it, is the hub.
+            (f'git -C "{self.hub.parent.as_posix()}" send-pack "{self.hub.name}" main', "deny"),
+            ("git send-pack origin main", None),
         ):
             with self.subTest(command=command):
                 self.assertEqual(expected, self.bash(command, self.tree))
+                if expected:
+                    self.assertIn("`git send-pack`", self.reason)
         # Any other form names a repository the guard cannot place, which may be the hub's, so while a hub is guarded
         # it is refused: a file URL with a host or a `%` git may decode, another URL, an scp-like `<host>:<path>`, and
         # a remote helper's `<transport>::<address>`, which may run a command.

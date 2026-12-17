@@ -500,13 +500,14 @@ The configuration's limits:
   (`GIT_DEFAULT_WRITES`), and `bundle create`, `clone`, `index-pack`, `init`, `init-db`, `interpret-trailers`,
   `mailinfo`, `merge-file`, `pack-objects`, `send-pack`, `worktree add`, and `worktree move` at a path an operand
   names (`GIT_OPERAND_WRITERS`), each judged the same way: `send-pack` updates the refs and objects of the repository
-  it names and runs that repository's hooks. A `file:///` repository with no `%` is judged as the path after
-  `file://`; any other with a `:` before its first `/`, a drive letter's aside, is a URL, an scp-like `host:path`, or
-  a `<transport>::` form the guard cannot place, so it is refused while a hub is guarded. Each row of that table
-  names the operands it writes, the options whose value is the next word, which is then no operand, the boolean
-  mode that must be on for it to write at all, as `interpret-trailers --in-place`, and the options with which it
-  prints instead, as `merge-file -p`. A
-  word that is another option's value, as the second word of `merge-file -L -p`, is never a mode; a mode is read
+  it names and runs that repository's hooks. Its repository is read as written, since send-pack resolves no remote's
+  name and applies no `url.<base>.insteadOf` rewrite: a bare word is the path it spells, and a `file:///` repository
+  with no `%` is judged as the path after `file://`; any other with a `:` before its first `/`, a drive letter's
+  aside, is a URL, an scp-like `host:path`, or a `<transport>::` form the guard cannot place, so it is refused while a
+  hub is guarded. Each row of that table names the operands it writes, the options whose value is the next word,
+  which is then no operand, the boolean mode that must be on for it to write at all, as
+  `interpret-trailers --in-place`, and the options with which it prints instead, as `merge-file -p`. A word that is
+  another option's value, as the second word of `merge-file -L -p`, is never a mode; a mode is read
   exactly or abbreviated, the last of it and its `--no-` form deciding. `apply --unsafe-paths` lets a
   patch write at the paths the patch names, which the guard does not read (`GIT_UNREAD_MODES`, whose row names
   `apply`'s options with a value as a writer's does), so it is refused while a hub is guarded. `format-patch` takes
