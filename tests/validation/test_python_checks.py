@@ -6111,9 +6111,47 @@ def test_git_separator_policy_reads_every_name_listing_its_catalogue_names(call:
         pytest.param('["log", "--name-only", "--no-merges", "-z"]', False, id="log -z after flags"),
         pytest.param('["show", "--name-only", "--decorate-refs", "-z"]', True, id="show --decorate-refs takes -z"),
         pytest.param('["show", "--name-only", "-z", "HEAD"]', False, id="show -z after --name-only"),
+        # The last of -z and --no-null, and of -q and --no-quiet, decides, in either order and after a bundle.
+        pytest.param('["status", "--porcelain", "-z", "--no-null"]', True, id="status --no-null cancels -z"),
+        pytest.param('["status", "--porcelain", "--no-null", "-z"]', False, id="status -z after --no-null"),
+        pytest.param('["grep", "-l", "--null", "--no-null", "x"]', True, id="grep --no-null cancels --null"),
+        pytest.param('["grep", "-l", "--no-null", "--null", "x"]', False, id="grep --null after --no-null"),
+        pytest.param('["ls-files", "-vz", "--no-null"]', True, id="ls-files --no-null cancels a bundle's z"),
+        pytest.param('["ls-files", "--no-null", "-vz"]', False, id="ls-files a bundle's z after --no-null"),
+        pytest.param('["check-ignore", "-q", "--no-quiet", "a"]', True, id="check-ignore --no-quiet cancels -q"),
+        pytest.param('["check-ignore", "--no-quiet", "-q", "a"]', False, id="check-ignore -q after --no-quiet"),
+        pytest.param('["diff-index", "--quiet", "--no-quiet", "HEAD"]', True, id="diff-index --no-quiet cancels"),
+        # After a word the tables do not know, a word git may read as --no-null cancels -z, as any abbreviation.
+        pytest.param('["status", "--porcelain", "-z", "--no-nu"]', True, id="status abbreviated --no-null"),
+        pytest.param('["ls-files", "-z", "--bogus", "--no-null"]', True, id="ls-files --no-null after unknown"),
+        pytest.param('["ls-files", "-z", "--bogus", "--others"]', False, id="ls-files no cancel after unknown"),
+        pytest.param('["ls-files", "-z", "--bogus", "--", "--no-null"]', False, id="ls-files --no-null path"),
+        pytest.param('["ls-files", "-z", pattern, "--no-null"]', True, id="ls-files --no-null after run-time"),
     ],
 )
 def test_git_separator_policy_reads_a_listing_s_words_as_git_does(call: str, refused: bool) -> None:
+    source = f"def listing(client, pattern):\n    client.output({call})\n"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"skills/alpha/scripts/alpha.py": source})
+        found = python_checks.git_separator_problems(root, sorted(root.rglob("*.py")))
+    assert [problem.split(" ", 1)[0] for problem in found] == (["skills/alpha/scripts/alpha.py:2"] if refused else [])
+
+
+# A format is read where the same reading of the words finds it: an option's value is no format, a word after `--`
+# is a path, and a format known only at run time is not read, so the word after it is never taken for one.
+@pytest.mark.parametrize(
+    ("call", "refused"),
+    [
+        pytest.param('["log", "--format=%H %s"]', True, id="log format joined by a space"),
+        pytest.param('["log", "-S", "--format=%H %s"]', False, id="log -S takes the word as its value"),
+        pytest.param('["log", "--", "--format=%H %s"]', False, id="log reads a word after -- as a path"),
+        pytest.param('["log", "--bogus", "--format=%H %s"]', True, id="log format after an unknown option"),
+        pytest.param('["for-each-ref", "--format", "%(refname) %(objectname)"]', True, id="for-each-ref format"),
+        pytest.param('["for-each-ref", "--format", pattern, "%(refname) %(objectname)"]', False, id="run-time format"),
+    ],
+)
+def test_git_separator_policy_reads_a_format_where_git_reads_one(call: str, refused: bool) -> None:
     source = f"def listing(client, pattern):\n    client.output({call})\n"
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
@@ -6130,7 +6168,8 @@ def test_git_separator_policy_names_an_unknown_option_and_the_table_to_add_it_to
         found = python_checks.git_separator_problems(root, sorted(root.rglob("*.py")))
     assert found == [
         "skills/alpha/scripts/alpha.py:2 lists names with git ls-files after '--bogus', which "
-        "GIT_LISTING_OPTIONS does not know as an option, so whether git reads a later -z or -q is unknown; add it to "
+        "GIT_LISTING_OPTIONS does not know as an option, so whether git reads a later -z or -q, or --no-null or "
+        "--no-quiet cancelling one, is unknown; add it to "
         "GIT_LISTING_OPTIONS['ls-files'] in tests/validation/python_checks.py as `git ls-files -h` lists it, or use "
         "GitClient.names, or pass -z before it, or state why in GIT_SEPARATOR_ALLOWED"
     ]
