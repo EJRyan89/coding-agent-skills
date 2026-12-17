@@ -488,7 +488,8 @@ def keep_backup(
     something already be there, the copy stays beside its item, a warning says why, and None is returned. `source` is
     where the copy stands when that is not its transient backup name: its checking name, when it changed while the
     deployer was deleting it and could not go back beside its item. The warning names that place, never a deletion
-    name.
+    name, and calls what stands there an empty folder, never a copy, when it holds no file (_holds_no_file), as
+    fsops.move's reservation does.
 
     The run is committed, so its items stay, and no check before the commit covers what changes between it and this
     move. Every one of these ends the same way, after the commit as in recovery: the copy is never deleted, the run
@@ -506,12 +507,37 @@ def keep_backup(
         io.relocate(transient, destination)
     except (DeployError, OSError) as exc:
         reason = exc.lines[0].removeprefix("ERROR: ") if isinstance(exc, DeployError) else exc.strerror or str(exc)
-        io.warn(
-            f"{item}'s previous copy is kept at {platform_support.normalize(transient)}, since it could not be moved "
-            f"to {kept_at}: {reason}. Move it out of the root after checking it. {see_recovery('Backups')}"
-        )
+        if _holds_no_file(io, transient):
+            io.warn(
+                f"An empty folder was left at {platform_support.normalize(transient)}, since it could not be moved to "
+                f"{kept_at}: {reason}. {EMPTY_FOLDER_LEFT}"
+            )
+        else:
+            io.warn(
+                f"{item}'s previous copy is kept at {platform_support.normalize(transient)}, since it could not be "
+                f"moved to {kept_at}: {reason}. Move it out of the root after checking it. {see_recovery('Backups')}"
+            )
         return None
     return kept_at
+
+
+# What a warning of a folder holding no file says of it, rather than that a copy was kept: what fsops.move's
+# reservation of a folder's destination leaves when a kill comes before its rename, which recovery never removes.
+EMPTY_FOLDER_LEFT = "It holds no file, so it is safe to remove."
+
+
+def _holds_no_file(io: RecoveryIO, path: Path) -> bool:
+    """Whether a folder itself, never a link, stands at path holding no file, not even one the hash leaves out, as
+    fsops.move's reservation does; a read that fails is no such folder, so the warning names a copy as before."""
+    try:
+        return (
+            not io.is_link_or_junction(path)
+            and io.is_directory(path, other_is_absent=True)
+            and io.hash_present(path) == hashing.tree_hash({})
+            and not io.left_out(path)
+        )
+    except RECOVERY_FAILURES:
+        return False
 
 
 def finish_backup(
@@ -684,8 +710,14 @@ def _settle_checked_backup(
     try:
         io.relocate(checking, _item_path(paths, entry, BACKUP_SUFFIX))
     except OSError as error:
+        empty = _holds_no_file(io, checking)
         kept_at = keep_backup(io, paths, run_id, entry, before_move, checking)
-        if kept_at is not None:
+        if kept_at is not None and empty:
+            io.warn(
+                f"An empty folder was left at {kept_at}, moved there from {checking_name(item)} since it could not go "
+                f"back beside {item}: {error.strerror or error}. {EMPTY_FOLDER_LEFT}"
+            )
+        elif kept_at is not None:
             io.warn(
                 f"A copy of {item} the deployer was checking before deleting it could not go back beside it: "
                 f"{error.strerror or error}. It was kept at {kept_at}."

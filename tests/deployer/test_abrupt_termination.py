@@ -15,7 +15,6 @@ kill leaves what the child wrote in the operating system's cache, which the next
 
 from __future__ import annotations
 
-import errno
 import json
 import os
 import queue
@@ -472,18 +471,26 @@ def test_a_run_killed_reserving_a_checking_name_after_its_commit_keeps_the_empty
     deployer: Deployment,
 ) -> None:
     """The kill leaves alpha's displaced copy beside its item and an empty folder at its checking name. Recovery finds
-    the folder there and cannot put it back beside the item, where the copy stands, so it keeps the folder under
-    .backups and says so; it deletes the copy, unchanged and not kept, as the run decided."""
+    the folder there and cannot put it back beside the item, where the copy stands, so it moves the folder under
+    .backups and says an empty folder was left there, never that a copy was kept; it deletes the copy, unchanged and not
+    kept, as the run decided."""
     before = prepare(deployer)
     run, killed = kill_at(deployer, RESERVED_AFTER_COMMIT["a displaced copy's checking name is reserved"], *KILLED_RUN)
     committed = deployer.manifest_file.read_bytes()
-    warning = (
-        "A copy of alpha the deployer was checking before deleting it could not go back beside it: "
-        f"{os.strerror(errno.EEXIST)}. It was kept at .backups/{run}/alpha."
+    # The reason between them is the platform's wording of the refused move, which recovery and its preview read alike.
+    opening = (
+        f"  WARNING: An empty folder was left at .backups/{run}/alpha, moved there from {checking_name('alpha')} since "
+        "it could not go back beside alpha: "
     )
-    assert_previewed(deployer, run, True, (warning,))
+    closing = ". It holds no file, so it is safe to remove."
+    [pending] = [pending for pending in previewed_recovery(deployer.paths) if pending.run_id == run]
+    assert pending.recoverable
+    foreseen = [line for line in pending.lines if line.startswith(opening)]
     recovered = recover(deployer, killed)
-    assert f"  WARNING: {warning}" in recovered.output.splitlines()
+    printed = [line for line in recovered.output.splitlines() if line.startswith(opening)]
+    assert len(printed) == 1, recovered.output
+    assert printed[0].endswith(closing)
+    assert foreseen == printed
     assert deployer.manifest_file.read_bytes() == committed
     kept = deployer.skills_dir / ".backups" / run
     assert sorted(path.name for path in kept.iterdir()) == ["alpha", "beta"]

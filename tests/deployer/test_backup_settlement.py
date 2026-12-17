@@ -124,12 +124,13 @@ ROWS = {
 # `warnings` the start of each warning the recovery after the kill gives, which the dry run's preview gives alike.
 RESERVED_ROWS = {
     # The copy stays beside its item, where the run deletes it, unchanged and not kept; the empty folder at its
-    # checking name cannot go back beside the item, where the copy stood, so it is kept under .backups instead.
+    # checking name cannot go back beside the item, where the copy stood, so it goes under .backups instead, and the
+    # warning says an empty folder was left there, never that a copy was kept.
     "unkept unchanged, killed reserving its checking name": Row(
         retain=False,
         fault="kill reserving checking",
         ends="deleted",
-        warnings=("A copy of alpha the deployer was checking before deleting it could not go back beside it",),
+        warnings=(f"An empty folder was left at .backups/{RUN}/alpha, moved there from {CHECKING} since it",),
     ),
     "unkept unchanged, killed reserving its deletion name": Row(
         retain=False, fault="kill reserving deletion", ends="deleted"
@@ -143,7 +144,7 @@ RESERVED_ROWS = {
         ends="kept",
         warnings=(
             "A copy of alpha the deployer was checking before deleting it could not go back beside it",
-            "alpha's previous copy is kept at",
+            "An empty folder was left at ",
         ),
     ),
     # The copy cannot move under .backups, where the empty folder stands, so it stays beside its item.
@@ -328,6 +329,10 @@ class SettlementTests(DeployerTestCase):
                     self.assertEqual(len(row.warnings), len(warnings), warnings)
                     for start, warning in zip(row.warnings, warnings, strict=True):
                         self.assertTrue(warning.startswith(start), warning)
+                        # A warning of what holds no file says so, never that a copy was kept there.
+                        if start.startswith("An empty folder"):
+                            self.assertTrue(warning.endswith(". It holds no file, so it is safe to remove."), warning)
+                            self.assertNotIn("copy", warning)
 
     def settled_beside_a_reservation(
         self, row: Row, settle: Callable[[dict[str, Any]], None]
@@ -627,10 +632,11 @@ class SettlementTests(DeployerTestCase):
                         fsops.remove(self.skills_dir)
                         fsops.remove(self.staging_run(RUN))
 
+    @unittest.skipIf(sys.platform == "win32", "Windows' own rename reserves nothing, so no reservation stands beside")
     def test_an_empty_copy_beside_an_empty_reservation_is_kept(self) -> None:
         # A backup of an item the user emptied is an empty folder. A kill at its put-back from the checking name
         # leaves it there and the move's empty reservation at the transient name: nothing tells the two apart, and
-        # recovery removes neither, so the copy itself is kept.
+        # recovery removes neither, so the copy itself is kept. Only macOS and Linux reserve, so only they reach this.
         for retain in (True, False):
             with self.subTest(retain=retain):
                 self.checking.mkdir(parents=True)
