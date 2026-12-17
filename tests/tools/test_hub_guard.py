@@ -3254,6 +3254,14 @@ class WriteGuardTests(GuardTestCase):
     if not platform_support.WINDOWS:
         # Windows makes a symbolic link only with a privilege a test cannot count on.
 
+        def test_a_pattern_through_a_link_to_a_folder_holding_the_hub_is_refused(self) -> None:
+            # The folder before the wildcard is a link whose target holds the hub, so a match may lie in it.
+            link = self.root / "link to the hub's parent"
+            link.symlink_to(self.hub.parent, target_is_directory=True)
+            command = f'echo x > "{link.as_posix()}"/Re*/README.md'
+            self.assertEqual("deny", self.bash(command, self.tree))
+            self.assertIn(f"which holds the guarded hub {self.hub}", self.reason)
+
         def test_a_write_through_a_link_that_exists_is_judged_by_what_the_link_names(self) -> None:
             readme = self.hub / "README.md"
             linked_file = self.root / "linked-readme"
@@ -3898,15 +3906,36 @@ class UnderstoodSetTests(GuardTestCase):
     def test_send_pack_s_repository_is_judged_as_a_file_it_writes(self) -> None:
         # send-pack updates the refs and objects of the repository it names, and runs its hooks.
         hub, other = self.hub.as_posix(), (self.root / "other.git").as_posix()
+        # A file URL's path follows `file://`; a drive's path follows a slash of its own, as `file:///C:/x`.
+        local = "file://" if hub.startswith("/") else "file:///"
         for command, expected in (
             (f'git send-pack "{hub}" main', "deny"),
             (f'git send-pack "{hub}/.git" main', "deny"),
             (f'git send-pack --remote origin "{hub}" main', "deny"),
             (f'git send-pack "{other}" main', None),
             (f'git send-pack --remote "{hub}" "{other}" main', None),
+            (f'git send-pack "{local}{hub}" main', "deny"),
+            (f'git send-pack "{local}{hub}/.git" main', "deny"),
+            (f'git send-pack "{local}{other}" main', None),
         ):
             with self.subTest(command=command):
                 self.assertEqual(expected, self.bash(command, self.tree))
+        # Any other form names a repository the guard cannot place, which may be the hub's, so while a hub is guarded
+        # it is refused: a file URL with a host or a `%` git may decode, another URL, an scp-like `<host>:<path>`, and
+        # a remote helper's `<transport>::<address>`, which may run a command.
+        for command in (
+            f'git send-pack "file://{"" if local == "file:///" else "localhost"}{hub}" main',
+            f'git send-pack "file:{hub}" main',
+            f'git send-pack "{local}{hub.replace(" ", "%20")}" main',
+            f'git send-pack "{local}{other.replace("o", "%6F")}" main',
+            f'git send-pack "localhost:{hub}" main',
+            f'git send-pack "ssh://localhost/{hub.lstrip("/")}" main',
+            f'git send-pack "https://example.com/{hub.lstrip("/")}" main',
+            "git send-pack 'ext::sh -c touch% x' main",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn("`git send-pack` writes a file the text does not settle", self.reason)
 
     def test_a_substitution_and_a_here_document_are_read_as_what_they_run_and_as_data(self) -> None:
         for command, cwd, expected in (

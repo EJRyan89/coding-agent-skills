@@ -135,14 +135,16 @@ class OperandWriter:
     first is the first of its operands it writes, and count how many from there, None for every one after it,
     counted after its own subcommand's word where the table's key names one; valued are the options that take the
     next word as their value, so that word is no operand; modes are the boolean options of which the last given must
-    be on for it to write at all, as an in-place mode; and stdout are the options with which it writes no operand,
-    printing instead. An empty modes writes without one."""
+    be on for it to write at all, as an in-place mode; stdout are the options with which it writes no operand,
+    printing instead; and repository says each operand it writes names a repository, which git also takes as a URL
+    (repository_path). An empty modes writes without one."""
 
     first: int = 0
     count: int | None = None
     valued: frozenset[str] = frozenset()
     modes: frozenset[str] = frozenset()
     stdout: frozenset[str] = frozenset()
+    repository: bool = False
 
 
 # The git subcommands that write a file at a path an operand names, each keyed by its name, or by its name and the
@@ -198,10 +200,14 @@ GIT_OPERAND_WRITERS: dict[str, OperandWriter] = {
         ),
         stdout=frozenset({"--stdout"}),
     ),
-    "send-pack": OperandWriter(count=1, valued=frozenset({"--exec", "--push-option", "--receive-pack", "--remote"})),
+    "send-pack": OperandWriter(
+        count=1, valued=frozenset({"--exec", "--push-option", "--receive-pack", "--remote"}), repository=True
+    ),
     "worktree add": OperandWriter(count=1, valued=frozenset({"-b", "-B", "--reason"})),
     "worktree move": OperandWriter(first=1, count=1),
 }
+# A drive's letter and colon, as `C:` opens a Windows path.
+DRIVE_LETTER = re.compile(r"[A-Za-z]:")
 GIT_OPERAND_SUBCOMMANDS = frozenset(key.split(" ")[0] for key in GIT_OPERAND_WRITERS)
 # The subcommands that write a file at a path a file they read names, in a mode their boolean option turns on, so the
 # path is one the text does not settle: apply's --unsafe-paths lets a patch's own paths lie outside the work tree. Each
@@ -2138,7 +2144,25 @@ def operand_writes(writer: OperandWriter, arguments: Sequence[Word], writing: fr
     ):
         return []
     end = None if writer.count is None else writer.first + writer.count
-    return operands[writer.first : end]
+    written = operands[writer.first : end]
+    return [repository_path(operand) for operand in written] if writer.repository else written
+
+
+def repository_path(value: Word) -> Word:
+    """The path a repository operand names, read as git reads a transport's `[<host>:]<directory>`: a path git takes
+    as local, with no `:` before its first separator or with a drive, as written; a `file:///` URL holding no `%`, as
+    the path after `file://`, a drive's after the slash before it; and None, a place the text does not settle, for
+    every other form: another URL, a `file:` URL with a host or a `%` git may decode, an scp-like `<host>:<path>`,
+    and a remote helper's `<transport>::<address>`, which may run a command. A host is never placed, since any name
+    may reach this machine."""
+    if value is None:
+        return None
+    if value.startswith("file:///") and "%" not in value:
+        path = value[len("file://") :]
+        return path[1:] if DRIVE_LETTER.fullmatch(path[1:3]) and Path(path[1:3]).drive else path
+    # Git for Windows also ends the host at a backslash; reading up to the first slash alone only refuses more.
+    head = value.split("/", 1)[0]
+    return None if ":" in head and not Path(head).drive else value
 
 
 def stdout_given(arguments: Sequence[Word]) -> bool:
