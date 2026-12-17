@@ -4012,34 +4012,29 @@ def alternative_root(tail: bash_syntax.Word, home: str | None) -> str | None:
     """The root a brace alternative at a word's start may name a path on, given the word's parts from its first
     expansion on, all text: Bash expands a brace to each alternative, joined to the text after the brace, and then a
     `~` that starts a word, so an alternative after an unquoted `{` or `,` whose first two characters, quoted or not,
-    read on past its brace (alternative_starts), start with a separator lies below the root of the path it starts,
-    read to its fourth separator, which ends a `//<server>/<share>/` root, as a plain target's path names it (a Git
-    Bash drive's `/d/`, a share's, or the drive the command runs on), a `~` below the home folder's, and a drive below
+    read on past its brace (BraceWord.starts), start with a separator lies below the root of the path it starts, read
+    to its fourth separator, which ends a `//<server>/<share>/` root, as a plain target's path names it (a Git Bash
+    drive's `/d/`, a share's, or the drive the command runs on), a `~` below the home folder's, and a drive below
     that drive's root; None where no alternative starts a path. A `{` or `,` that starts no alternative, one after
     other text, is taken as one, which only refuses more. Of several such alternatives, the first decides the root,
-    and of an alternative's several starts, the first in order; paths an alternative starts on several roots raise
-    ValueError, refused as a reader that fails is."""
-    characters = tuple((character, part.quoted) for part in tail.parts for character in part.text)
-    found = brace_expansions(characters)
-    for index, (character, quoted) in enumerate(characters):
-        if quoted or character not in "{,":
-            continue
-        # A brace expansion's `{` is read from itself, so its sequence's items are read as its alternatives are.
-        position = index if character == "{" and index in found else index + 1
-        enclosing = tuple(sorted(start for start, brace in found.items() if start < position <= brace.close))
-        for following in sorted(alternative_starts(characters, found, position, enclosing)):
-            if following[:1] in SEPARATORS:
-                paths = alternative_starts(characters, found, position, enclosing, ROOT_READ, ROOT_SEPARATORS)
-                roots = {pattern_root(path) for path in paths if path[:1] in SEPARATORS}
-                if len(roots) > 1:
-                    # Only a target Bash makes more than one word of, which it refuses as ambiguous, or a number
-                    # sequence, read by its first and last items, starts paths on several roots.
-                    raise ValueError("a brace's alternatives start paths on more than one root")
-                return roots.pop()
-            if following[:1] == "~":
-                return pattern_root(home or ".")
-            if DRIVE_LETTER.fullmatch(following):
-                return pattern_root(f"{following}/")
+    and of an alternative's several starts, the first in order. Where an alternative's paths lie on several roots, or
+    the brace expansions make more than WORDS_READ starts, each of which leaves a target Bash refuses as an ambiguous
+    redirection, the match is judged below the root of the drive the command runs on, as an expansion that may hold
+    any names is (pattern_match)."""
+    word = BraceWord(tuple((character, part.quoted) for part in tail.parts for character in part.text))
+    try:
+        for position, stack in word.alternatives():
+            for following in sorted(word.starts(position, stack, 2, 0)):
+                if following[:1] in SEPARATORS:
+                    paths = word.starts(position, stack, ROOT_READ, ROOT_SEPARATORS)
+                    roots = {pattern_root(path) for path in paths if path[:1] in SEPARATORS}
+                    return roots.pop() if len(roots) == 1 else pattern_root(".")
+                if following[:1] == "~":
+                    return pattern_root(home or ".")
+                if DRIVE_LETTER.fullmatch(following):
+                    return pattern_root(f"{following}/")
+    except TooManyWords:
+        return pattern_root(".")
     return None
 
 
@@ -4053,7 +4048,8 @@ SEQUENCE = re.compile(r"([A-Za-z])\.\.([A-Za-z])(?:\.\.[-+]?\d+)?|(-?\d+)\.\.(-?
 SEPARATORS = frozenset({"/", "\\"})
 ROOT_SEPARATORS = 4
 ROOT_READ = 1024
-# How many words' starts a brace expansion may make before it is refused unread, as a reader that fails is.
+# How many starts a word's brace expansions may make before its match is judged below the root of the drive the
+# command runs on (alternative_root).
 WORDS_READ = 4096
 
 
@@ -4082,21 +4078,26 @@ def brace_expansions(characters: tuple[tuple[str, bool], ...]) -> dict[int, Brac
     found: dict[int, BraceExpansion] = {}
     for start, close in pairs.items():
         commas: list[int] = []
+        nested = False
         index = start + 1
         while index < close:
             character, quoted = characters[index]
             if not quoted and index in pairs:
                 index = pairs[index]
+                nested = True
             elif not quoted and character == ",":
                 commas.append(index)
             index += 1
-        inner = characters[start + 1 : close]
+        if commas:
+            found[start] = BraceExpansion(close, tuple(commas), None)
+            continue
+        # A sequence expression holds no brace, so a pair holding one is read as empty, which none is, and each
+        # character of the word is read for one at most once.
+        inner = () if nested else characters[start + 1 : close]
         sequence = (
             None if any(quoted for _, quoted in inner) else SEQUENCE.fullmatch("".join(each for each, _ in inner))
         )
-        if commas:
-            found[start] = BraceExpansion(close, tuple(commas), None)
-        elif sequence is not None and sequence[1]:
+        if sequence is not None and sequence[1]:
             first, last = sorted((ord(sequence[1]), ord(sequence[2])))
             found[start] = BraceExpansion(close, (), tuple(map(chr, range(first, last + 1))))
         elif sequence is not None:
@@ -4104,52 +4105,93 @@ def brace_expansions(characters: tuple[tuple[str, bool], ...]) -> dict[int, Brac
     return found
 
 
-def alternative_starts(
-    characters: tuple[tuple[str, bool], ...],
-    found: dict[int, BraceExpansion],
-    index: int,
-    enclosing: tuple[int, ...],
-    length: int = 2,
-    separators: int = 0,
-) -> frozenset[str]:
-    """The start of each word Bash may make from a word's characters, read from index inside the brace expansions
-    enclosing names by their `{`, outermost first: its first length characters, or fewer where the word ends or, when
-    separators is given, where so many separators are read. An alternative ends at its brace's `,` or `}`, past which
-    the text after the brace follows, and a brace expansion read on the way gives each of its alternatives or items.
-    Raises ValueError where the starts number more than WORDS_READ."""
+class TooManyWords(Exception):
+    """A word's brace expansions make more than WORDS_READ starts."""
 
-    def counted(words: Iterable[str]) -> frozenset[str]:
-        found_words = frozenset(words)
-        if len(found_words) > WORDS_READ:
-            raise ValueError(f"a brace expansion makes more than {WORDS_READ} words")
-        return found_words
 
-    @functools.cache
-    def starts(index: int, enclosing: tuple[int, ...], need: int, left: int) -> frozenset[str]:
-        if need == 0 or (separators and left == 0) or index == len(characters):
-            return frozenset({""})
-        character, quoted = characters[index]
-        brace = None if quoted else found.get(index)
+class BraceWord:
+    """A word's characters, each with whether it is quoted, and its brace expansions (brace_expansions), read for the
+    start of each word Bash may make from them (starts). A point of the word lies inside a stack of brace expansions,
+    numbered once each: 0 is none, and any other names its innermost expansion's `{` (inner) and the stack around it
+    (outer), so a point is held in the same small space however deep its braces nest."""
+
+    def __init__(self, characters: tuple[tuple[str, bool], ...]) -> None:
+        self.characters = characters
+        self.found = brace_expansions(characters)
+        self.inner = [-1]
+        self.outer = [0]
+        self.stacks: dict[tuple[int, int], int] = {}
+        self.read: dict[tuple[int, int, int, int, int], frozenset[str]] = {}
+
+    def inside(self, outer: int, start: int) -> int:
+        """The number of the stack holding the expansion whose `{` is at start inside the stack outer."""
+        number = self.stacks.setdefault((outer, start), len(self.inner))
+        if number == len(self.inner):
+            self.inner.append(start)
+            self.outer.append(outer)
+        return number
+
+    def alternatives(self) -> Iterator[tuple[int, int]]:
+        """Each point after an unquoted `{` or `,` an alternative may start at, in order, with its stack: a brace
+        expansion's `{` is read from itself, so its sequence's items are read as its alternatives are."""
+        stack = 0
+        for index, (character, quoted) in enumerate(self.characters):
+            while stack and self.found[self.inner[stack]].close < index:
+                stack = self.outer[stack]
+            if not quoted and character in "{,":
+                # No expansion closes at a `{` or a `,`, so the point after one lies inside the stack it does.
+                yield (index if character == "{" and index in self.found else index + 1), stack
+            if index in self.found:
+                stack = self.inside(stack, index)
+
+    def steps(self, point: tuple[int, int, int, int, int]) -> list[tuple[str, tuple[int, int, int, int, int]]] | None:
+        """The text a point's starts begin with and the point each goes on from; None where a start ends there."""
+        index, stack, need, left, separators = point
+        if need == 0 or (separators and left == 0) or index == len(self.characters):
+            return None
+        character, quoted = self.characters[index]
+        brace = None if quoted else self.found.get(index)
         if brace is not None and brace.items is not None:
-            return counted(
-                item[:need] + rest
-                for item in brace.items
-                for rest in starts(brace.close + 1, enclosing, need - len(item[:need]), left - (item in SEPARATORS))
-            )
-        if brace is not None:
-            return counted(
-                frozenset[str]().union(
-                    *(starts(each + 1, (*enclosing, index), need, left) for each in (index, *brace.commas))
+            return [
+                (
+                    item[:need],
+                    (brace.close + 1, stack, need - len(item[:need]), left - (item in SEPARATORS), separators),
                 )
-            )
-        inner = found[enclosing[-1]] if enclosing and not quoted else None
+                for item in brace.items
+            ]
+        if brace is not None:
+            inside = self.inside(stack, index)
+            return [("", (each + 1, inside, need, left, separators)) for each in (index, *brace.commas)]
+        inner = self.found[self.inner[stack]] if stack and not quoted else None
         if inner is not None and (index == inner.close or index in inner.commas):
-            return starts(inner.close + 1, enclosing[:-1], need, left)
-        return counted(
-            character + rest for rest in starts(index + 1, enclosing, need - 1, left - (character in SEPARATORS))
-        )
+            return [("", (inner.close + 1, self.outer[stack], need, left, separators))]
+        return [(character, (index + 1, stack, need - 1, left - (character in SEPARATORS), separators))]
 
-    return starts(index, enclosing, length, separators)
+    def starts(self, index: int, stack: int, length: int, separators: int) -> frozenset[str]:
+        """The start of each word Bash may make, read from index inside stack: its first length characters, or fewer
+        where the word ends or, when separators is not 0, where so many separators are read. An alternative ends at its
+        brace's `,` or `}`, past which the text after the brace follows, and a brace expansion read on the way gives
+        each of its alternatives or items. Each point is read once, without recursion, so a brace nested however deep
+        is read; raises TooManyWords where a point's starts number more than WORDS_READ."""
+        wanted = (index, stack, length, separators, separators)
+        # Every point a point goes on from lies further along the word, so each is read before the one it completes.
+        pending = [wanted]
+        while pending:
+            point = pending[-1]
+            if point in self.read:
+                pending.pop()
+                continue
+            following = self.steps(point)
+            unread = [each for _, each in following or () if each not in self.read]
+            if unread:
+                pending.extend(unread)
+                continue
+            words = frozenset(text + rest for text, each in following or () for rest in self.read[each])
+            if len(words) > WORDS_READ:
+                raise TooManyWords(f"a brace expansion makes more than {WORDS_READ} words")
+            self.read[point] = words if following is not None else frozenset({""})
+            pending.pop()
+        return self.read[wanted]
 
 
 def may_climb(name: str) -> bool:

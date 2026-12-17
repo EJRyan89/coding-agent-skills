@@ -4342,6 +4342,24 @@ class UnderstoodSetTests(GuardTestCase):
             with self.subTest(command=command):
                 self.assertIsNone(self.bash(command, self.tree))
 
+    def test_a_brace_target_on_no_one_root_leaves_the_rest_of_the_command_judged(self) -> None:
+        # A target on several roots, or making more starts than are read, which Bash refuses as ambiguous and runs the
+        # next command after, and a brace nested past Python's recursion limit, are read, so the command's later
+        # calls and redirections are judged, from outside every hub as from inside one.
+        hub = self.hub.as_posix()
+        letters = "{" + ",".join(BRACE_LETTERS) + "}"
+        nested = "{," * 1500 + "x" + "}" * 1500
+        for target in ("{/a,//b}", letters + letters, nested):
+            for later in (f'git -C "{hub}" commit -m x', f'echo y > "{hub}/README.md"'):
+                for cwd in (self.root, self.tree):
+                    command = f"echo x > {target}; {later}"
+                    with self.subTest(target=target[:20], later=later, cwd=cwd):
+                        self.assertEqual("deny", self.bash(command, cwd))
+                        self.assertNotIn("The guard failed reading", self.reason)
+        # A brace nested past the limit is read to the hub its alternative names.
+        self.assertEqual("deny", self.bash(f'echo x > {"{," * 1500}"{hub}/README.md"{"}" * 1500}', self.tree))
+        self.assertIn(f"which holds the guarded hub {self.hub}", self.reason)
+
     def test_a_brace_alternative_starting_with_a_tilde_lies_below_the_home_folder_s_root(self) -> None:
         # The root an alternative starting `~` lies below is the root of the home folder the command's shell takes,
         # which is another drive's on Windows when the home folder lies on one.
@@ -6871,6 +6889,10 @@ def test_a_pattern_s_matches_lie_in_or_below_its_folder_unless_a_name_may_climb_
     assert (Path(expected_folder), expected[1]) == (Path(folder), matches)
 
 
+# Single characters a brace's alternatives may be, unquoted, more of them than the square root of the starts read.
+BRACE_LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_+@%"
+
+
 # A brace alternative at a word's start, nothing before it, with the folder whose root it lies below: a separator's
 # path, read to its fourth separator, which ends a `//<server>/<share>/` root, so a Git Bash drive's `/d/` or a share
 # names the root as a plain target's path does, a `~`'s, which is the home given or else the folder the command runs
@@ -6920,6 +6942,11 @@ def test_a_pattern_s_matches_lie_in_or_below_its_folder_unless_a_name_may_climb_
         # A path read through a number sequence's item, whole.
         ('{"//server/share",}{10..10}/x/y', None, "//server/share10/"),
         ('{"//server/share",}{10..10..1}/x/y', None, "//server/share10/"),
+        # A `,` inside a nested brace, read from as a start after other text, which only refuses more, through the
+        # braces it lies inside.
+        ("{x{a,C},}:y", None, "C:/"),
+        # As many starts as are read, which are read.
+        ("{" + ",".join(BRACE_LETTERS[:64]) + "}{" + ",".join(BRACE_LETTERS[:64]) + "}", None, None),
     ],
 )
 def test_a_brace_alternative_s_root_is_the_root_of_the_path_it_starts(
@@ -6941,22 +6968,38 @@ def test_a_separator_s_alternative_is_read_for_its_root_to_a_length_however_its_
         assert hub_guard.alternative_root(tail, None) == "root of //10"
 
 
-# Paths on several roots, which only a target Bash makes several words of starts, and more words than are read: each
-# raises, refused as a reader that fails is while a hub is in view.
+# Paths on several roots, and more starts than are read, as in the first two of the first alternative's or the path of
+# a separator's, each of which only a target Bash makes several words of, and refuses, holds: the match is judged
+# below the root of the drive the command runs on, as an expansion that may hold any names is.
 @pytest.mark.parametrize(
-    ("target", "message"),
+    "target",
     [
-        ('{"/a","/b"}', "on more than one root"),
-        ('{"/",}{A..z}{A..z}{A..z}', f"more than {hub_guard.WORDS_READ} words"),
+        '{"/a","/b"}',
+        "{/a,//b}",
+        '{"/",}{A..z}{A..z}{A..z}',
+        "{" + ",".join(BRACE_LETTERS) + "}{" + ",".join(BRACE_LETTERS) + "}",
     ],
 )
-def test_a_brace_alternative_s_root_is_refused_unread_where_it_cannot_be_one(target: str, message: str) -> None:
+def test_a_brace_alternative_s_root_is_the_drive_s_where_it_cannot_be_one(target: str) -> None:
     tail = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
-    with (
-        mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"),
-        pytest.raises(ValueError, match=message),
-    ):
-        hub_guard.alternative_root(tail, None)
+    with mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"):
+        assert hub_guard.alternative_root(tail, None) == "root of ."
+
+
+# A brace nested deeper, a run of braces longer, and a name longer than Python's recursion limit, each read whole.
+@pytest.mark.parametrize(
+    ("target", "folder"),
+    [
+        ("{," * 1500 + '"/x"' + "}" * 1500, "/x"),
+        ("{,}" * 2000 + "/x", "/x"),
+        ('{"/",}' + "a" * 1100 + "/b", "/" + "a" * (1024 - 1)),
+    ],
+    ids=["nested", "run", "long name"],
+)
+def test_a_brace_alternative_is_read_however_deep_or_long_its_word(target: str, folder: str) -> None:
+    tail = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
+    with mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"):
+        assert hub_guard.alternative_root(tail, None) == f"root of {folder}"
 
 
 @functools.cache
