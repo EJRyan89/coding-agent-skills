@@ -5050,6 +5050,14 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
         plan = self.build(root, "work-no-skills")
         self.assertNotIn("skill-audit", [role["id"] for role in plan["roles"]])
 
+    @staticmethod
+    def closing_script(statement: str) -> str:
+        """A suite condition that runs `statement`, with `output` its output file, then exits 1, closing its route."""
+        return (
+            "import os, subprocess, sys\nfrom pathlib import Path\n"
+            f"output = os.environ['CODE_REVIEW_CONDITION_OUTPUT']\n{statement}\nsys.exit(1)\n"
+        )
+
     def test_a_suite_condition_closes_only_when_it_states_why(self) -> None:
         # A crash before main, as an import that fails, or a lookup that ends the process, exits 1 as a deliberate
         # close does; only the CLOSED line its file holds tells them apart.
@@ -5058,6 +5066,13 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
         work.mkdir()
         diff = Path(self.request_args["diff_path"])
         diff.write_text("diff --git a/README.md b/README.md\n", encoding="utf-8")
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "closed.txt").write_bytes(b"CLOSED why\n")
+        unstated = (
+            "^Condition script closed its route without stating why, as a suite condition must: "
+            "suite:skill-audit: exit code 1$"
+        )
         cases = (
             ("a stated close", SKILL_AUDIT_DOUBLE, False, None),
             (
@@ -5096,6 +5111,30 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
                 "import sys\nprint('FAILED boom')\nsys.exit(2)\n",
                 None,
                 "^Condition script failed: suite:skill-audit: FAILED boom$",
+            ),
+            *(
+                (name, self.closing_script(f"Path(output).write_bytes({body!r})"), expected, message)
+                for name, body, expected, message in (
+                    ("a close with a line after its statement", b"CLOSED why\nSKILL x\n", None, unstated),
+                    ("a close whose word runs into its reason", b"CLOSEDwhy\n", None, unstated),
+                    ("a close that is not UTF-8", b"CLOSED why \xff\n", None, unstated),
+                    # The bound is 4 KiB, line end included, the most audit-skill's review input writes.
+                    ("a close of the most a statement holds", b"CLOSED " + b"x" * 4088 + b"\n", False, None),
+                    ("a close one byte past it", b"CLOSED " + b"x" * 4089 + b"\n", None, unstated),
+                )
+            ),
+            # Last, since nothing unlinks a junction: a link to a file that states a close is not the condition's own
+            # statement. On Windows, where a symbolic link needs a privilege, a junction, which any user can make.
+            (
+                "a close through a link",
+                self.closing_script(
+                    "if sys.platform == 'win32':\n"
+                    f"    subprocess.run(['cmd', '/c', 'mklink', '/J', output, {str(elsewhere)!r}], check=True)\n"
+                    "else:\n"
+                    f"    os.symlink({str(elsewhere / 'closed.txt')!r}, output)"
+                ),
+                None,
+                unstated,
             ),
         )
         for name, script, expected, message in cases:

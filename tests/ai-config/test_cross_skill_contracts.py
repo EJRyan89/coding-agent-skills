@@ -35,6 +35,7 @@ import review_pipeline
 import review_run
 import review_runtime
 import review_source
+import review_specialists
 import runtime_support
 from module_assignments import assigned_names, sole_assignment
 from module_closure import closure, copy_with_imports, imports_of
@@ -1393,6 +1394,19 @@ class SkillAuditConditionTests(SuiteConditionFixture):
         given = self.given(ready)
         self.assertIn(f"UNAUDITED skills/demo listing: {self.SCENARIO} not fetched", given)
         self.assertEqual([], [line for line in given if line.startswith(("NO_TRIGGER_SCENARIO", "TRIGGER_SCENARIO"))])
+
+    def test_the_longest_close_the_input_writes_is_one_core_accepts_as_stated(self) -> None:
+        # review_input.py cuts its CLOSED line to its bound, as for a skill deep in an agent folder, and core refuses a
+        # close longer than its own bound as unstated, failing the review: the two bounds are one contract.
+        sys.path.insert(0, str(sibling_scripts("audit-skill")))
+        import review_input
+
+        self.assertEqual(4096, review_input.CLOSED_LINE_BYTES)
+        self.assertEqual(4096, review_specialists.CLOSED_LINE_BYTES)
+        output = self.root / "closed.txt"
+        output.write_bytes(review_input.closed("AGENT_FOLDER " + "deep/" * 1000).encode("utf-8"))
+        self.assertEqual(4096, output.stat().st_size)
+        self.assertTrue(review_specialists._stated_close(output))
 
     def test_a_trigger_scenario_the_manifest_reads_is_measured(self) -> None:
         kept = {**self.METADATA, **files({self.SCENARIO: b'{"mode": "trigger", "requests": ["a"]}\n'})}
