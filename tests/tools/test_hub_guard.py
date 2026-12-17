@@ -6976,8 +6976,8 @@ BRACE_LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_
         # A `,` inside a nested brace, read from as a start after other text, which only refuses more, through the
         # braces it lies inside.
         ("{x{a,C},}:y", None, "C:/"),
-        # As many starts as are read, which are read, in a word long enough to hold them (STARTS_HELD).
-        ("{" + ",".join(BRACE_LETTERS[:64]) + "}{" + ",".join(BRACE_LETTERS[:64]) + "}" + "x" * 1024, None, None),
+        # As many starts as are read, which are read, in a word long enough for the work (WORK_READ).
+        ("{" + ",".join(BRACE_LETTERS[:64]) + "}{" + ",".join(BRACE_LETTERS[:64]) + "}" + "x" * 2048, None, None),
     ],
 )
 def test_a_brace_alternative_s_root_is_the_root_of_the_path_it_starts(
@@ -7117,7 +7117,7 @@ def test_a_brace_target_s_points_read_are_bounded_by_its_length() -> None:
         mock.patch.object(hub_guard.BraceWord, "steps", counted),
     ):
         assert hub_guard.alternative_root(tail, None) == "root of ."
-    assert calls <= 2 * hub_guard.POINTS_READ * (len(target) + 1)
+    assert calls <= 2 * hub_guard.WORK_READ * (len(target) + 1)
 
 
 # Long alternatives of different lengths before braces that make many words of each: a separator's path is read to
@@ -7142,7 +7142,73 @@ def test_a_brace_target_s_starts_held_are_bounded_by_its_length(start: str) -> N
     ):
         assert hub_guard.alternative_root(tail, None) == "root of ."
     held = sum(len(starts) for starts in words[0].read.values())
-    assert held <= hub_guard.STARTS_HELD * (len(target) + 1)
+    assert held <= 2 * hub_guard.WORK_READ * (len(target) + 1)
+
+
+# A number of so many digits, a `{1..<digits>}` sequence, whose item a share's read joins to each start after it.
+BRACE_DIGITS = "".join(str((index * 7) % 10) for index in range(1000))
+
+
+# Every shape a brace target has made the reader's work outgrow the time it is given in: many commas, many short
+# alternatives, deep nesting, alternatives of many lengths, long alternatives before braces making many words, a share
+# read on through a long name, long number items joined to many starts, and many long starts spelled. The reader's
+# work, every step it takes from a point and each start it goes on to, and each character it joins to a start or
+# spells, is counted from outside it, never timed or weighed, and stays within one budget in proportion to the word's
+# length, past which the match is judged below the root of the drive the command runs on.
+@pytest.mark.parametrize(
+    "target",
+    [
+        "{" + "," * 20000 + "/x}",
+        "{" + "a," * 10000 + "/x}",
+        "{," * 1500 + '"/x"' + "}" * 1500,
+        '{"//",}{' + ",".join("a" * length for length in range(1, 201)) + "}{" + "," * 2000 + "}",
+        '{"/",}{' + ",".join(letter * (300 + index) for index, letter in enumerate("abcd")) + "}" + "{a,b}" * 8,
+        '{"//",}{' + ",".join(letter * (300 + index) for index, letter in enumerate("abcd")) + "}" + "{a,b}" * 8,
+        '{"//",}' + "a" * 1100 + "/b",
+        '{"//",}{' + ",".join(f"{{1..{BRACE_DIGITS}}}" + "{a,b}" * 8 for _ in range(3)) + "}",
+        '{"//",}{' + ",".join(BRACE_LETTERS[:32]) + "}{" + ",".join(BRACE_LETTERS[:64]) + "}" + "a" * 3000,
+    ],
+    ids=[
+        "commas",
+        "short alternatives",
+        "nested",
+        "lengths",
+        "long alternatives",
+        "long shares",
+        "long share",
+        "numbers",
+        "spelled shares",
+    ],
+)
+def test_a_brace_target_s_reading_work_is_bounded_by_its_length(target: str) -> None:
+    tail = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
+    work = 0
+    steps, joined, spelled = hub_guard.BraceWord.steps, hub_guard.BraceWord.joined, hub_guard.BraceWord.spelled
+
+    def counted_steps(self: hub_guard.BraceWord, point: tuple[int, int, int, int, int]) -> Any:
+        nonlocal work
+        following = steps(self, point)
+        work += 1 + sum(1 + len(each) for each, _ in following or ())
+        return following
+
+    def counted_joined(self: hub_guard.BraceWord, each: str, rest: int) -> int:
+        nonlocal work
+        work += 1 + len(each)
+        return joined(self, each, rest)
+
+    def counted_spelled(self: hub_guard.BraceWord, number: int) -> str:
+        nonlocal work
+        spelling = spelled(self, number)
+        work += 1 + len(spelling)
+        return spelling
+
+    with (
+        mock.patch.object(hub_guard.BraceWord, "steps", counted_steps),
+        mock.patch.object(hub_guard.BraceWord, "joined", counted_joined),
+        mock.patch.object(hub_guard.BraceWord, "spelled", counted_spelled),
+    ):
+        hub_guard.alternative_root(tail, None)
+    assert work <= 2 * hub_guard.WORK_READ * (len(target) + 1)
 
 
 @functools.cache

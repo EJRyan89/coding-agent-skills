@@ -644,8 +644,8 @@ The configuration's limits:
   a path too; an alternative starting with a separator lies below the root its path names, a Git Bash drive's `/d/`
   or a share's `//<server>/<share>/`, as a plain target's path does, read only as far as that root. A brace is read
   however deep it nests, in work and memory that grow with the word's length, and alternatives whose paths name
-  several roots, or braces that make more starts, or more points to read or starts to hold for each character, than
-  the guard reads, which only a target making several words reaches, are judged below the root of the drive the
+  several roots, or braces that make more starts, or cost more work for each character, than the guard reads, which
+  only a target making several words reaches, are judged below the root of the drive the
   command runs on, as an expansion that may hold any names is, and the rest of the command is read on: Git Bash, the
   shell on Windows, refuses such a target as an ambiguous redirection, and zsh, which writes each of its words, runs
   where that root is `/`, below which every path lies. Each target is judged with every link
