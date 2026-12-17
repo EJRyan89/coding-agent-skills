@@ -592,13 +592,24 @@ def _after_blanks(line: str, position: int) -> int:
     return position + len(rest) - len(rest.lstrip(" \t"))
 
 
-def parse_index(path: Path) -> tuple[list[dict[str, str]], list[str]]:
-    """The index's entries and lines, none when no index is there, read through a reader bound to the store holding
-    it; a directory or anything else in its place raises NotAFile, an OSError, rather than reading as an empty index."""
+def read_index(path: Path) -> bytes | None:
+    """The index's bytes, or None when no index is there, read through a reader bound to the store holding it; a
+    directory or anything else in its place raises NotAFile, an OSError, rather than reading as no index.
+
+    reindex --write replaces the index through atomic_file, another session's while this one reads it among them, so
+    the check and the read are of a replaced file: on Windows, where the replace may hide the name for a moment, an
+    index there throughout is never read as none."""
     reader = TreeReader(path.parent)
-    if not reader.present(path):
+    if not reader.present(path, replaced=True):
+        return None
+    return reader.contents(path, replaced=True)
+
+
+def index_of(data: bytes | None) -> tuple[list[dict[str, str]], list[str]]:
+    """The entries and lines of an index's bytes, none for no index."""
+    if data is None:
         return [], []
-    lines = text_lines(memory_text(reader, path))
+    lines = text_lines(decoded_text(data))
     entries = [{"line": str(index + 1), **entry} for index, entry in sorted(index_entries(lines).items())]
     return entries, lines
 
@@ -613,7 +624,12 @@ def target_identity(memory_dir: Path, file: str) -> str:
 def memory_text(reader: TreeReader, path: Path) -> str:
     """The text of a file `reader` reads, within its bound and from a regular file only, decoded as UTF-8 with each
     undecodable byte replaced and each line break read as a newline, as `Path.read_text` reads one."""
-    text = reader.contents(path).decode("utf-8", errors="replace")
+    return decoded_text(reader.contents(path))
+
+
+def decoded_text(data: bytes) -> str:
+    """A file's bytes decoded as UTF-8 with each undecodable byte replaced and each line break read as a newline."""
+    text = data.decode("utf-8", errors="replace")
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
@@ -1116,9 +1132,10 @@ def audit(
     now = time.time() if now is None else now
     store = TreeReader(memory_dir)
     index_path = memory_dir / INDEX_NAME
-    entries, index_lines = parse_index(index_path)
-    index_exists = store.present(index_path)
-    index_bytes = store.status(index_path).st_size if index_exists else 0
+    index_data = read_index(index_path)
+    entries, index_lines = index_of(index_data)
+    index_exists = index_data is not None
+    index_bytes = len(index_data) if index_data is not None else 0
     indexed_files = Counter(target_identity(memory_dir, entry["target"]) for entry in entries)
     candidates, others = memory_entries(memory_dir)
     unreadable = {target_identity(memory_dir, name): (name, problem) for name, problem in others}
@@ -1218,10 +1235,9 @@ def derived_hook(body: str) -> str:
 
 
 def index_text(path: Path) -> str:
-    """The index's text as written, its line breaks kept, read through a reader bound to the store holding it, or
-    empty when no index is there."""
-    reader = TreeReader(path.parent)
-    return reader.contents(path).decode("utf-8", errors="replace") if reader.present(path) else ""
+    """The index's text as written, its line breaks kept, as read_index reads it, or empty when no index is there."""
+    data = read_index(path)
+    return data.decode("utf-8", errors="replace") if data is not None else ""
 
 
 def reindex(memory_dir: Path) -> dict[str, Any]:
@@ -1720,7 +1736,7 @@ def store_refusal(memory_dir: Path) -> str | None:
     if root:
         return f"{memory_dir} is inside the skills directory {root}; name the memory directory resolve printed"
     try:
-        present = TreeReader(memory_dir).present(memory_dir / INDEX_NAME)
+        present = TreeReader(memory_dir).present(memory_dir / INDEX_NAME, replaced=True)
     except OSError as exc:
         return f"{memory_dir} is not a memory directory: its {INDEX_NAME} cannot be read: {reason(exc)}"
     if not present:
