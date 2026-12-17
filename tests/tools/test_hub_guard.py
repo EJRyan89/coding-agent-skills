@@ -4043,6 +4043,14 @@ class UnderstoodSetTests(GuardTestCase):
                     self.assertIn("`git send-pack` writes", self.reason)
                     self.assertIn("a file of a guarded hub", self.reason)
 
+    @unittest.skipIf(sys.platform == "win32", "a Windows name holds no `:`, so no folder is named `c:`")
+    def test_send_pack_reads_a_file_url_s_letter_and_colon_as_a_drive_only_where_the_system_has_drives(self) -> None:
+        # A file URL's path is the absolute one after `file://`, `/c:/<name>` here, where `c:` is no drive: never the
+        # path `c:/<name>` from where git starts, here a link to the folder that holds the hub.
+        (self.root / "c:").symlink_to(self.root, target_is_directory=True)
+        command = f'git -C "{self.root.as_posix()}" send-pack "file:///c:/{self.hub.name}" main'
+        self.assertIsNone(self.bash(command, self.tree))
+
     def test_a_substitution_and_a_here_document_are_read_as_what_they_run_and_as_data(self) -> None:
         for command, cwd, expected in (
             (f'echo "$(git -C "{self.hub}" switch feat/demo)"', self.tree, "deny"),
@@ -4226,6 +4234,18 @@ class UnderstoodSetTests(GuardTestCase):
         self.assertIsNone(self.bash('echo x > "$TMP/out.txt"', self.tree, environment))
         self.assertEqual("hub\n", (self.hub / "README.md").read_text(encoding="utf-8"))
 
+    def test_a_temporary_folder_s_variable_is_joined_to_the_text_after_it(self) -> None:
+        # The variable's value and each piece after it make one path, a pattern's folder included, here the hub's.
+        environment = {**self.environment, "TMP": self.root.as_posix()}
+        for command, opening in (
+            (f'echo x > "$TMP/{self.hub.name}/README.md"', "redirects its output into"),
+            (f'echo x > "$TMP/{self.hub.name}"/*.md', "the file a pattern matches in"),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree, environment))
+                self.assertIn(opening, self.reason)
+                self.assertIn(f"{self.hub}", self.reason)
+
     def test_a_brace_expansion_s_target_is_judged_as_a_glob_s_whether_or_not_a_quoted_part_splits_it(self) -> None:
         # Bash expands a redirection's target to the one word it writes, so `.git/{"HEAD",}` writes .git/HEAD, as
         # `.git/{HEAD,}` does, and `README["."]md` matches README.md.
@@ -4260,7 +4280,7 @@ class UnderstoodSetTests(GuardTestCase):
             with self.subTest(command=command):
                 self.assertEqual(expected, self.bash(command, self.tree))
         self.bash(f'echo x > "{root}"/Re*/README.md', self.tree)
-        self.assertIn(f"which holds the guarded hub {self.hub}", self.reason)
+        self.assertIn(f"which holds the guarded hub {self.hub}, so a match may lie in the hub.", self.reason)
 
     def test_a_pattern_whose_match_may_climb_out_of_its_folder_is_judged_by_its_drive_s_root(self) -> None:
         # The tree lies three folders below the hub. A `..` after the first wildcard, a name starting with `.` that
@@ -6813,6 +6833,9 @@ def test_a_climbing_pattern_s_root_is_the_drive_of_the_directory_it_is_read_from
         ("a/*/b", ("a/", hub_guard.Matches.BELOW)),
         ('a/{"b",}/c', ("a/", hub_guard.Matches.BELOW)),
         ("a/.*/b", ("/", hub_guard.Matches.BELOW)),
+        # A first name in the folder the command runs in, and a `..` a quoted `.` splits, may climb as well.
+        (".*/b", ("/", hub_guard.Matches.BELOW)),
+        ('*/"."./b', ("/", hub_guard.Matches.BELOW)),
         ("a/*/../b", ("/", hub_guard.Matches.BELOW)),
         ('a/*/"$x"', ("/", hub_guard.Matches.BELOW)),
         ("a/*/..", ("a/", hub_guard.Matches.BELOW)),
@@ -6850,6 +6873,7 @@ def test_a_pattern_s_matches_lie_in_or_below_its_folder_unless_a_name_may_climb_
         ("{a,~/x}", None, "."),
         ('{"C:/x",}', None, "C:/"),
         ("{,C:x}", None, "C:/"),
+        ("{,c:x}", None, "c:/"),
         ("{a,b}", None, None),
         ('{"a/C:",}', None, None),
     ],
