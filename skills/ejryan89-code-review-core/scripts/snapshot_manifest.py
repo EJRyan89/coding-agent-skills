@@ -34,6 +34,9 @@ SOURCE_SNAPSHOT_FIELDS = frozenset({"schema_version", "repository", "source_comm
 # A lazy snapshot's manifest also lists, by blob id, each path it can hold that prepare did not write; review_source.py
 # writes one when a reviewer asks for it.
 SNAPSHOT_FETCHABLE = "fetchable"
+# Why `unread_paths` names a path a lazy snapshot can fetch: it is listed, but nothing is written there until a
+# reviewer asks for it.
+NOT_FETCHED = "not fetched"
 # The changed documents the snapshot holds as extracted text rather than their committed bytes, with their format.
 SNAPSHOT_EXTRACTED = "extracted"
 # The code files kept in agent-configuration folders the snapshot holds as text, each by its repository path with the
@@ -119,6 +122,37 @@ def configured_exclusions(root: Path) -> frozenset[str]:
     metadata, _ = _read_snapshot_metadata(root)
     _, excluded, _ = _snapshot_maps(metadata)
     return frozenset(path for path, reason in excluded.items() if reason == CONFIGURED_EXCLUSION)
+
+
+def unread_paths(root: Path) -> dict[str, str]:
+    """The paths the snapshot at `root` lists but holds no file at, spelled as its manifest records them, each with why
+    a reader finds nothing there: each path `excluded_paths` leaves out, with its recorded reason, and each path a lazy
+    snapshot can fetch but prepare did not write, as NOT_FETCHED. A reader judging the snapshot, such as audit-skill's
+    review input, takes such a path as unread rather than missing. The manifest is read as `snapshot_paths` reads it,
+    and each reason and blob id must be a string, so a manifest that cannot be read, or a map that is no path-to-string
+    mapping, raises RuntimeContractError rather than give fewer unread paths. A path holding a backslash or a colon,
+    which git allows outside Windows, raises it too: Windows reads either as a separator, a drive, or a stream, so a
+    reader there could not match the path it names."""
+    metadata, _ = _read_snapshot_metadata(root)
+    _, excluded, fetchable = _snapshot_maps(metadata)
+    unread = {
+        _unread_path(path, "excluded_paths"): READ.string(reason, f"{SOURCE_SNAPSHOT_MANIFEST}.excluded_paths.{path}")
+        for path, reason in excluded.items()
+    }
+    for path, blob in fetchable.items():
+        READ.string(blob, f"{SOURCE_SNAPSHOT_MANIFEST}.{SNAPSHOT_FETCHABLE}.{path}")
+        unread[_unread_path(path, SNAPSHOT_FETCHABLE)] = NOT_FETCHED
+    return unread
+
+
+def _unread_path(path: str, field: str) -> str:
+    """`path` as `unread_paths` gives it, refused with RuntimeContractError when it holds a backslash or a colon."""
+    if "\\" in path or ":" in path:
+        raise RuntimeContractError(
+            f"Source snapshot metadata is invalid: {SOURCE_SNAPSHOT_MANIFEST}.{field}.{path} holds a backslash or a"
+            " colon, which Windows reads as a separator, a drive, or a stream"
+        )
+    return path
 
 
 def held_path(relative: str, form: str) -> str:
