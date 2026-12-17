@@ -32,16 +32,16 @@ from unified_diff import FileDiff as FileDiff
 # The variables are ejryan89-code-review-core's side of the condition protocol as much as this one's.
 DUPLICATION_ALLOWED = {
     "DIFF_VARIABLE": (
-        "skills/ejryan89-code-review-core/scripts/review_specialists.py sets it for a condition; a condition runs from "
-        "a "
-        "reviewer folder holding only the manifest's declared resources, and that module's imports reach most of "
-        "ejryan89-code-review-core, so each side of the protocol names it"
+        "skills/ejryan89-code-review-core/scripts/review_specialists.py sets it for a condition, and "
+        "skills/audit-skill/scripts/review_input.py reads it too; a condition runs from a reviewer folder holding only "
+        "the manifest's declared resources, and that module's imports reach most of ejryan89-code-review-core, so each "
+        "side of the protocol names it"
     ),
     "OUTPUT_VARIABLE": (
-        "skills/ejryan89-code-review-core/scripts/review_specialists.py sets it for a condition; a condition runs from "
-        "a "
-        "reviewer folder holding only the manifest's declared resources, and that module's imports reach most of "
-        "ejryan89-code-review-core, so each side of the protocol names it"
+        "skills/ejryan89-code-review-core/scripts/review_specialists.py sets it for a condition, and "
+        "skills/audit-skill/scripts/review_input.py reads it too; a condition runs from a reviewer folder holding only "
+        "the manifest's declared resources, and that module's imports reach most of ejryan89-code-review-core, so each "
+        "side of the protocol names it"
     ),
     "SNAPSHOT_MANIFEST": (
         "skills/ejryan89-code-review-core/scripts/snapshot_manifest.py names the manifest a snapshot's root holds, "
