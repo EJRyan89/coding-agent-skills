@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "repository": "example/toolkit",
+  "pull_request": {
+    "number": 7,
+    "url": "https://github.com/example/toolkit/pull/7",
+    "title": "Add an open-issues skill",
+    "base_ref": "main",
+    "base_sha": "1111111111111111111111111111111111111111",
+    "head_sha": "2222222222222222222222222222222222222222",
+    "head_ref": "open-issues"
+  },
+  "review": {
+    "version": 1,
+    "mode": "initial",
+    "reviewed_at": "2026-12-10T12:00:00Z",
+    "summary": "The skill pre-approves every shell command through its bare Bash grant.",
+    "verdict": "CHANGES_REQUESTED",
+    "counts": {
+      "MUST_FIX": 1,
+      "SHOULD_FIX": 0,
+      "SUGGESTION": 0
+    },
+    "adapter": {
+      "name": "toolkit-review",
+      "protocol_version": 1,
+      "scope": "repository",
+      "source_commit": null,
+      "source_hashes": {},
+      "reviewer": "toolkit-review",
+      "status": "complete",
+      "usage": null
+    }
+  },
+  "findings": [
+    {
+      "id": "F001",
+      "candidate_key": "unscoped-bash",
+      "severity": "MUST_FIX",
+      "category": "Skill audit",
+      "path": "skills/open-issues/SKILL.md",
+      "line": 4,
+      "title": "allowed-tools pre-approves every shell command",
+      "body": "Tool calls: a bare Bash grant pre-approves every command in the turn that starts the skill. Grant the command the fence runs, as Bash(gh issue list *), with the same PowerShell pattern.",
+      "evidence": "skills/open-issues/SKILL.md:4 is allowed-tools: Bash.",
+      "source": "skill-audit"
+    }
+  ],
+  "prior_dispositions": [],
+  "ledger": [
+    {
+      "version": 1,
+      "id": "F001",
+      "severity": "MUST_FIX",
+      "category": "Skill audit",
+      "state": "open",
+      "judged_in": 1,
+      "dispositions": [],
+      "repeats": []
+    }
+  ]
+}

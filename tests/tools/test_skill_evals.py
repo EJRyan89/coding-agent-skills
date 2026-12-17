@@ -1862,6 +1862,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 "skill-audit-grants": "initial",
                 "skill-audit-clean": "initial",
                 "skill-audit-re-review": "re-review",
+                "skill-audit-still-present": "re-review",
             },
             {name: scenario.mode for name, scenario in self.scenarios.items()},
         )
@@ -3106,7 +3107,8 @@ class Pipeline:
                 result["findings"] = [item for item in result["findings"] if item["path"] in files[role["id"]]]
             if role["id"] in owns:
                 # It judges only the prior findings its role owns, as check holds it to: a role that shares its files,
-                # as the skill-audit specialist does, owns none, and the file's owner judges and repeats them.
+                # as the skill-audit specialist does, owns only a prior finding in its own category, and the file's
+                # owner judges and repeats the rest.
                 owned = owns[role["id"]]
                 result["prior_dispositions"] = [
                     item for item in result["prior_dispositions"] if item["finding_id"] in owned
@@ -4439,6 +4441,7 @@ class EvaluateTests(unittest.TestCase):
             "skill-audit-clean",
             "skill-audit-grants",
             "skill-audit-re-review",
+            "skill-audit-still-present",
             "typescript-guidance",
         ]
         self.assertEqual([[scenario, model] for scenario in scenarios for model in skill_evals_records.MODELS], ended)
@@ -4452,6 +4455,7 @@ class EvaluateTests(unittest.TestCase):
             "skill-audit-clean": audited,
             "skill-audit-grants": audited,
             "skill-audit-re-review": audited,
+            "skill-audit-still-present": audited,
         }
         self.assertIn("REVIEWER haiku claude-haiku-5-5", lines)
         self.assertEqual(
@@ -4486,6 +4490,7 @@ class EvaluateTests(unittest.TestCase):
                 "| skill-audit-clean | 2/2 | 2/2 | 2/2 |",
                 "| skill-audit-grants | 3/3 | 3/3 | 3/3 |",
                 "| skill-audit-re-review | 4/4 | 4/4 | 4/4 |",
+                "| skill-audit-still-present | 4/4 | 4/4 | 4/4 |",
                 "| typescript-guidance | 3/3 | 3/3 | 3/3 |",
                 "",
                 "```text",
@@ -4500,9 +4505,10 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.exists())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | claude-haiku-5-5 | high | none | 34/34 | 1 | clean-change 2/2, design-clean 2/2, "
+            "| review-prs | haiku | claude-haiku-5-5 | high | none | 38/38 | 1 | clean-change 2/2, design-clean 2/2, "
             "design-gaps 5/5, planted-defects 5/5, re-review 8/8, skill-audit-clean 2/2, skill-audit-grants 3/3, "
-            "skill-audit-re-review 4/4, typescript-guidance 3/3 | claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
+            "skill-audit-re-review 4/4, skill-audit-still-present 4/4, "
+            "typescript-guidance 3/3 | claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
             written,
         )
         self.assertEqual(
@@ -4687,7 +4693,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.is_dir())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
-        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/34 |", written)
+        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/38 |", written)
         self.assertEqual(
             ["| alpha | one | opus | 1 | 2026-01-01 | agrees |"], evaluation_results.samples_table(written)[2]
         )
@@ -4746,7 +4752,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("REVIEWER haiku none", lines)
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/34 | 1 | the run recorded no review |",
+            "| review-prs | haiku | not run | high | none | 0/38 | 1 | the run recorded no review |",
             self.results.read_text(encoding="utf-8"),
         )
 
@@ -4838,7 +4844,7 @@ class EvaluateTests(unittest.TestCase):
         )
         results = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/34 | 1 "
+            "| review-prs | haiku | not run | high | none | 0/38 | 1 "
             "| the run recorded no review; Claude Code exited with code 1; "
             "denied 1 command |",
             results,

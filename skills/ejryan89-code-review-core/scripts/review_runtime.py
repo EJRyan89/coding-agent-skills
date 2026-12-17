@@ -219,7 +219,8 @@ SPECIALIST_KEYS = {"id", "category", "profile", "include", "exclude", "resources
 # Either may be null, which validates to an absent key, so a maintainer can keep both keys in the manifest and set or
 # clear them without removing them; the configuration's own `reviewer_effort` takes null the same way.
 # `shares_files`, when true, has the specialist review its matched files beside whoever else reviews them: its matches
-# take no file from the generic reviewer, skip none when its condition is closed, and own no prior finding or comment.
+# take no file from the generic reviewer, skip none when its condition is closed, and own no comment and no prior
+# finding but a prior finding in its own category, as review_specialists' `_own_categories` names them.
 # `title_types`, conventional-commit types from TITLE_TYPES, routes the specialist only to a pull request whose title
 # opens with one of them, as `title_type` reads it. The author writes the title, so a specialist that uses it shares
 # its files, and a title of another type takes no file's review away.

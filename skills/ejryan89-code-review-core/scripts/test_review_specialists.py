@@ -4163,6 +4163,73 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         self.assertEqual([], assembled["findings"])
 
 
+class PriorOwnerTests(unittest.TestCase):
+    """Which role a re-review hands each prior finding: the specialist that owns its file, else the generic reviewer,
+    unless it is a prior finding in its own category of a specialist that shares its files and runs in this review.
+    The owner's repeat of such a finding would be of another category, and the record would unlink it."""
+
+    SKILL = "skills/a/SKILL.md"
+    AUDIT: ClassVar[dict[str, Any]] = {"id": "skill-audit", "category": "Skill audit", "shares_files": True}
+
+    def owners(
+        self,
+        categories: Sequence[str],
+        specialists: Sequence[dict[str, Any]],
+        routes: Mapping[str, list[str]],
+        *,
+        finding_categories: list[str] | None = None,
+    ) -> dict[str, list[str]]:
+        """The role each prior finding on SKILL, one of each category, goes to, by ID; the generic reviewer's as
+        `generic`. A comment on SKILL goes to the file's owner whatever its findings do."""
+        manifest: dict[str, Any] = {"specialists": [{"shares_files": False, **item} for item in specialists]}
+        if finding_categories is not None:
+            manifest["finding_categories"] = finding_categories
+        findings = [{"id": f"F{index}", "path": self.SKILL, "category": name} for index, name in enumerate(categories)]
+        request = {"prior_findings": findings, "github_comments": [{"id": 7, "path": self.SKILL}]}
+        assigned, comments, unowned, unowned_comments = rs._assign(request, manifest, dict(routes))
+        self.comment_owner = next((i for i, items in comments.items() if items), None) or (
+            "generic" if unowned_comments else None
+        )
+        found = {identity: [item["id"] for item in items] for identity, items in assigned.items() if items}
+        return {**found, **({"generic": [item["id"] for item in unowned]} if unowned else {})}
+
+    def test_a_running_sharing_specialist_is_handed_a_prior_finding_in_its_own_category(self) -> None:
+        owners = self.owners(["Skill audit", "skill AUDIT", "Correctness"], [self.AUDIT], {"skill-audit": [self.SKILL]})
+        self.assertEqual({"skill-audit": ["F0", "F1"], "generic": ["F2"]}, owners)
+        self.assertEqual("generic", self.comment_owner, "a comment still goes to the file's owner")
+
+    def test_one_that_does_not_run_leaves_its_prior_finding_with_the_file_s_owner(self) -> None:
+        docs = {"id": "docs-review", "category": "Documentation"}
+        owners = self.owners(["Skill audit"], [self.AUDIT, docs], {"docs-review": [self.SKILL]})
+        self.assertEqual({"docs-review": ["F0"]}, owners)
+        self.assertEqual("docs-review", self.comment_owner)
+
+    def test_shared_finding_categories_leave_every_prior_finding_with_the_file_s_owner(self) -> None:
+        # Every role then reports in the manifest's categories, so the owner's repeat keeps its link.
+        owners = self.owners(
+            ["Skill audit"], [self.AUDIT], {"skill-audit": [self.SKILL]}, finding_categories=["Skill audit"]
+        )
+        self.assertEqual({"generic": ["F0"]}, owners)
+
+    def test_a_category_two_running_sharing_specialists_hold_is_neither_s_own(self) -> None:
+        twin = {"id": "skill-cost", "category": "SKILL AUDIT", "shares_files": True}
+        routes = {"skill-audit": [self.SKILL], "skill-cost": [self.SKILL]}
+        self.assertEqual({"generic": ["F0"]}, self.owners(["Skill audit"], [self.AUDIT, twin], routes))
+
+    def test_a_category_a_role_that_owns_files_holds_is_not_a_sharing_specialist_s_own(self) -> None:
+        owning = {"id": "grants-review", "category": "Skill audit"}
+        routes = {"skill-audit": [self.SKILL], "grants-review": ["skills/b/SKILL.md"]}
+        self.assertEqual({"generic": ["F0"]}, self.owners(["Skill audit"], [self.AUDIT, owning], routes))
+        general = {**self.AUDIT, "category": "general"}
+        self.assertEqual({"generic": ["F0"]}, self.owners(["General"], [general], {"skill-audit": [self.SKILL]}))
+
+    def test_a_sharing_specialist_is_never_handed_another_s_prior_finding(self) -> None:
+        docs = {"id": "docs-review", "category": "Documentation", "shares_files": True}
+        routes = {"skill-audit": [self.SKILL], "docs-review": [self.SKILL]}
+        owners = self.owners(["Documentation", "Skill audit", "Security"], [self.AUDIT, docs], routes)
+        self.assertEqual({"docs-review": ["F0"], "skill-audit": ["F1"], "generic": ["F2"]}, owners)
+
+
 class SharingSpecialistTests(SpecialistFixture, unittest.TestCase):
     """compat-review shares its files: src/Generated/B.cs, which csharp-review excludes and compat-review alone
     matches, still reaches the generic reviewer, whether compat-review's condition opens or not."""

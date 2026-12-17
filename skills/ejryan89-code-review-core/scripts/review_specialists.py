@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -146,6 +147,7 @@ CONDITION_OUTPUT_VARIABLE = "CODE_REVIEW_CONDITION_OUTPUT"
 CONDITION_FILE_BYTES = 32 * 1024
 # A suite condition that closes its route writes the one line `CLOSED <reason>` to its file, at most this long.
 CLOSED_WORD = "CLOSED "
+GENERIC_CATEGORY = "General"  # the category of the generic reviewer's findings
 CLOSED_LINE_BYTES = 4 * 1024
 # Each way a role may write a severity, as the record spells it or in words, as in MUST FIX, and the severity it is.
 SEVERITY: dict[str, Severity] = {
@@ -1921,19 +1923,46 @@ def _give_condition_files(
         role["condition"] = {"name": name, "file": str(given), "bytes": size, "given": len(kept)}
 
 
+def _own_categories(manifest: dict[str, Any], routes: dict[str, list[str]]) -> dict[str, str]:
+    """The specialist that shares its files and runs in this review, by the category, letter case aside, that is its
+    own: one no other such specialist, no specialist that owns its files and runs, and not the generic reviewer
+    holds. None when the manifest's finding categories apply to every role, since each then reports in them."""
+    if manifest.get("finding_categories"):
+        return {}
+    running = [specialist for specialist in manifest["specialists"] if specialist["id"] in routes]
+    sharing = [specialist for specialist in running if specialist.get("shares_files")]
+    held = Counter(specialist["category"].casefold() for specialist in sharing)
+    taken = {GENERIC_CATEGORY.casefold()} | {
+        specialist["category"].casefold() for specialist in running if not specialist.get("shares_files")
+    }
+    return {
+        specialist["category"].casefold(): specialist["id"]
+        for specialist in sharing
+        if held[specialist["category"].casefold()] == 1 and specialist["category"].casefold() not in taken
+    }
+
+
 def _assign(
-    request: dict[str, Any], routes: dict[str, list[str]], sharing: set[str]
+    request: dict[str, Any], manifest: dict[str, Any], routes: dict[str, list[str]]
 ) -> tuple[
     dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]], list[dict[str, Any]], list[dict[str, Any]]
 ]:
     """Prior findings and open review comments by the specialist that owns their file, then the unowned ones. A
-    specialist in `sharing` shares its files, so it owns none, and their items go to whoever else reviews them."""
+    specialist that shares its files owns none, and their items go to whoever else reviews them, but for a prior
+    finding in its own category (`_own_categories`), which it is handed: the owner's repeat of it would be of
+    another category, which the record unlinks, and only it reads what it measured."""
+    sharing = {specialist["id"] for specialist in manifest["specialists"] if specialist.get("shares_files")}
+    own = _own_categories(manifest, routes)
 
     def owner_of(item: dict[str, Any]) -> str | None:
         path = item.get("path")
         return next(
             (i for i, files in routes.items() if i not in sharing and isinstance(path, str) and path in files), None
         )
+
+    def finding_owner(finding: dict[str, Any]) -> str | None:
+        category = finding.get("category")
+        return own.get(category.casefold()) if isinstance(category, str) else None
 
     # Prior findings and open review comments go to the specialist that owns their file; the rest to the
     # generic reviewer, which only gives dispositions when specialists cover the change.
@@ -1942,7 +1971,7 @@ def _assign(
     unowned: list[dict[str, Any]] = []
     unowned_comments: list[dict[str, Any]] = []
     for finding in request.get("prior_findings") or []:
-        owner = owner_of(finding)
+        owner = finding_owner(finding) or owner_of(finding)
         (assigned[owner] if owner else unowned).append(finding)
     for comment in request.get("github_comments") or []:
         owner = owner_of(comment)
@@ -2053,7 +2082,7 @@ def _generic_role(
         files = reviewed or (changed if not matched else [p for p in changed if p in paths] or changed)
         role = {
             "id": GENERIC_SPECIALIST,
-            "category": "General",
+            "category": GENERIC_CATEGORY,
             "profile": None,
             "instructions": str(generic_instructions),
             "files": files,
@@ -2300,8 +2329,7 @@ def build_plan(
         Path(request["diff_path"]),
         request["pull_request"]["title"],
     )
-    sharing = {specialist["id"] for specialist in manifest["specialists"] if specialist.get("shares_files")}
-    assigned, assigned_comments, unowned, unowned_comments = _assign(request, routes, sharing)
+    assigned, assigned_comments, unowned, unowned_comments = _assign(request, manifest, routes)
     notes: list[str] = []
     roles = _specialist_roles(
         manifest,
