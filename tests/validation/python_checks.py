@@ -48,7 +48,11 @@ from call_tables import (
     TextOpener,
 )
 from gh_shorthands import GH_VALUE_SHORTHANDS, shorthands
-from git_client import GLOBAL_VALUE_OPTIONS
+from git_client import (
+    GLOBAL_VALUE_OPTIONS,
+    GREP_VALUED_LONG,
+    GREP_VALUED_SHORT,
+)
 from github_client import LIMIT_OPTIONS
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job
 from memoized_walk import MemoizedWalk
@@ -119,6 +123,10 @@ COMMANDS_ALLOWED = {
 INDIRECTION_ALLOWED = {
     "_standard_class": "looks the built-in or standard-library class a policy reads up by the qualified name the code "
     "under check gives it, and imports only a standard-library module",
+}
+# The strings that spell gh's --limit, by the scope that holds them, and why each is no gh listing.
+GH_LIMIT_ALLOWED = {
+    "LOG_VALUED": "holds git log's -L, the line range option, which takes a value; no gh call reads it",
 }
 
 
@@ -4626,6 +4634,59 @@ GIT_NAME_LISTINGS: dict[str, frozenset[str]] = {
 GIT_NUL_OPTIONS = frozenset({"-z", "--null"})
 # The options that make a listing print no name, as `check-ignore -q` and `diff-index --quiet` answer by their status.
 GIT_SILENT_OPTIONS = frozenset({"-q", "--quiet"})
+# The options that cancel each: a later --no-null makes a listing end names with newlines again, and a later
+# --no-quiet makes it print them; git reads the last of each pair.
+GIT_NUL_CANCELS = frozenset({"--no-null"})
+GIT_SILENT_CANCELS = frozenset({"--no-quiet"})
+GIT_NEGATION = "--no-"
+
+
+# What each listing's options are, so its words are read as git reads them and an option's value is never read as
+# -z, --null, -q, or --quiet: `valued`, each option that takes the next word, or a short one the rest of its bundle,
+# as its value, and `flags`, each option that takes none. Each entry is spelled as `git <subcommand> -h` lists it. A
+# valued table is the whole list -h gives, except for the diff and log family, whose -h shows only the common diff
+# options (and log's own): the rest of their valued options, such as --author, --grep, -n, -G, and --output, are
+# unknown here. A flags table holds only the flags the repository's listings put before -z or -q. An option neither
+# table knows, before -z, stops the reading, so the call is refused rather than read as NUL-separated: a git that adds a
+# valued option makes the policy refuse more, never miss, and so does a short option that takes only the rest of its
+# bundle, as grep's -O, or grep's ( and ), which end its options as its pattern would. -z, --null, -q, and --quiet
+# are flags of every listing.
+@dataclass(frozen=True)
+class ListingOptions:
+    valued: frozenset[str]
+    flags: frozenset[str]
+
+
+# The diff family's names-listing options, as DIFF_NAME_OPTIONS, and the valued options `git diff -h` shows.
+DIFF_FLAGS = DIFF_NAME_OPTIONS | {"--no-renames"}
+DIFF_VALUED = frozenset({"-l", "-O", "-S"})
+LOG_VALUED = DIFF_VALUED | {"-L", "--decorate-refs", "--decorate-refs-exclude"}
+GIT_LISTING_OPTIONS: dict[str, ListingOptions] = {
+    "check-attr": ListingOptions(frozenset({"--source"}), frozenset()),
+    "check-ignore": ListingOptions(frozenset(), frozenset({"--no-index"})),
+    "diff": ListingOptions(DIFF_VALUED, DIFF_FLAGS),
+    "diff-files": ListingOptions(DIFF_VALUED, DIFF_FLAGS),
+    "diff-index": ListingOptions(DIFF_VALUED, DIFF_FLAGS),
+    "diff-tree": ListingOptions(DIFF_VALUED, DIFF_FLAGS | {"-r"}),
+    # git grep's valued options are git_client's, held there once for every reader of a grep's words.
+    "grep": ListingOptions(
+        GREP_VALUED_LONG | {f"-{letter}" for letter in GREP_VALUED_SHORT},
+        frozenset({"--no-color", "--no-column", "-F", "-I", "-l", "-n"}),
+    ),
+    "log": ListingOptions(LOG_VALUED, DIFF_FLAGS | {"--no-merges"}),
+    "ls-files": ListingOptions(
+        frozenset({"-x", "--exclude", "-X", "--exclude-from", "--exclude-per-directory", "--with-tree", "--format"}),
+        frozenset({"--cached", "--exclude-standard", "--others", "-s", "-v"}),
+    ),
+    "ls-tree": ListingOptions(frozenset({"--format"}), frozenset({"--name-only", "-r"})),
+    "show": ListingOptions(LOG_VALUED, DIFF_FLAGS),
+    "status": ListingOptions(frozenset(), frozenset({"--porcelain"})),
+    "worktree": ListingOptions(frozenset({"--expire"}), frozenset({"--porcelain"})),
+}
+GIT_LISTING_TABLE = "GIT_LISTING_OPTIONS"
+# The listings whose options end at the first word that is none, as git grep's end at its pattern; the others read an
+# option after a revision or a path, as parse-options and setup_revisions do.
+GIT_OPTIONS_END_AT_ARGUMENT = frozenset({"grep"})
 # The listings that do nothing without an argument after the subcommand, so a sequence that gives none, as a label
 # beside an error does, is no such command.
 GIT_ARGUMENT_LISTINGS = frozenset({"check-attr", "check-ignore", "grep"})
@@ -4714,9 +4775,10 @@ def _literal(node: ast.expr) -> object:
     return node.value if isinstance(node, ast.Constant) else None
 
 
-def _git_command(elements: Sequence[ast.expr]) -> tuple[str, list[str]] | None:
-    """The git subcommand a sequence of arguments starts, and the strings after it, or None when it starts none: the
-    first string that is not git itself, an option of git's own, or that option's value."""
+def _git_words(elements: Sequence[ast.expr]) -> tuple[str, list[str | None]] | None:
+    """The git subcommand a sequence of arguments starts, and every word after it, None for one known only at run
+    time, or None when it starts none: the first string that is not git itself, an option of git's own, or that
+    option's value."""
     strings = [(element.value if isinstance(element, ast.Constant) else None) for element in elements]
     index = 0
     while index < len(strings):
@@ -4725,28 +4787,141 @@ def _git_command(elements: Sequence[ast.expr]) -> tuple[str, list[str]] | None:
             index += 2
             continue
         if isinstance(value, str) and value != "git" and not value.startswith("-"):
-            return value, [later for later in strings[index + 1 :] if isinstance(later, str)]
+            return value, [later if isinstance(later, str) else None for later in strings[index + 1 :]]
         index += 1
     return None
 
 
-def _lists_names(command: str, options: list[str]) -> bool:
-    """Whether a git command with these options lists names."""
+class _ListingRead(NamedTuple):
+    """The options git reads in a listing's words: whether the last of -z and its cancelling --no-null leaves each
+    name ended with NUL, whether the last of -q and --no-quiet leaves it printing none, each format a --format or
+    --pretty gives (None for one known only at run time), and, where the reading stopped at a word neither of the
+    listing's tables knows, that word as a message names it."""
+
+    nul: bool
+    silent: bool
+    formats: list[str | None]
+    unknown: str | None
+
+
+def _short_bundle(word: str, table: ListingOptions, nul: bool, silent: bool) -> tuple[bool, bool, bool, bool]:
+    """How git reads a bundle of short options, as `-rz` or `-xz`, after `nul` and `silent`: whether -z is then in
+    force, whether -q is, whether a valued letter ends it with nothing after, so the next word is its value, and
+    whether a letter the table does not know stops the reading. A valued letter takes the rest of the bundle as its
+    value, so `-xz` is -x given z."""
+    for place, letter in enumerate(word[1:], start=1):
+        option = f"-{letter}"
+        if option in table.valued:
+            return nul, silent, place == len(word) - 1, False
+        if option in GIT_NUL_OPTIONS:
+            nul = True
+        elif option in GIT_SILENT_OPTIONS:
+            silent = True
+        elif option not in table.flags:
+            return nul, silent, False, True
+    return nul, silent, False, False
+
+
+def _may_cancel(word: str, option: str) -> bool:
+    """Whether git may read `word` as `--no-<option>`, which cancels it: that spelling or any abbreviation of it, as
+    parse-options takes an unambiguous prefix, `--no-` alone included."""
+    name = word.partition("=")[0]
+    return name.startswith(GIT_NEGATION) and option.startswith(name.removeprefix(GIT_NEGATION))
+
+
+def _format_word(word: str) -> tuple[str, str | None] | None:
+    """The format option a word names, and the format after its `=`, if any; None for any other word."""
+    name, equals, value = word.partition("=")
+    if name not in GIT_FORMAT_OPTIONS:
+        return None
+    return name, value if equals else None
+
+
+def _tail_formats(words: Sequence[str | None]) -> list[str | None]:
+    """Each format among the words after the reading stopped, up to `--`, read as any of them may be one: a format
+    option's value after its `=`, or the word after it, which is None when only run time knows it."""
+    formats: list[str | None] = []
+    for index, word in enumerate(words):
+        if word == "--":
+            break
+        if word is not None and (named := _format_word(word)) is not None:
+            formats.append(named[1] if named[1] is not None else next(iter(words[index + 1 :]), None))
+    return formats
+
+
+def _read_listing(command: str, words: Sequence[str | None]) -> _ListingRead:
+    """The options git reads in a listing's words, left to right, to `--`, to the first argument of a listing whose
+    options end at one, or to the end, the last of -z and --no-null and of -q and --no-quiet deciding each. The reading
+    stops at the first word GIT_LISTING_OPTIONS does not know as an option, a word known only at run time among them,
+    as _stopped_reading reads the rest."""
+    table = GIT_LISTING_OPTIONS.get(command, ListingOptions(frozenset(), frozenset()))
+    nul = silent = False
+    formats: list[str | None] = []
+    index = 0
+    while index < len(words):
+        word = words[index]
+        if word == "--":
+            break
+        if word is not None and (not word.startswith("-") or word == "-"):
+            if command in GIT_OPTIONS_END_AT_ARGUMENT:
+                break
+        elif word is None:
+            return _stopped_reading(nul, silent, formats, words[index:])
+        elif word in GIT_NUL_OPTIONS or word in GIT_NUL_CANCELS:
+            nul = word in GIT_NUL_OPTIONS
+        elif word in GIT_SILENT_OPTIONS or word in GIT_SILENT_CANCELS:
+            silent = word in GIT_SILENT_OPTIONS
+        elif word.startswith("--"):
+            taken = _long_option(word, words[index + 1 : index + 2], table, formats)
+            if taken is None:
+                return _stopped_reading(nul, silent, formats, words[index:])
+            index += taken
+        elif word not in table.flags:
+            nul, silent, takes_next, unknown = _short_bundle(word, table, nul, silent)
+            if unknown:
+                return _stopped_reading(nul, silent, formats, words[index:])
+            index += takes_next
+        index += 1
+    return _ListingRead(nul, silent, formats, None)
+
+
+def _long_option(
+    word: str, following: Sequence[str | None], table: ListingOptions, formats: list[str | None]
+) -> int | None:
+    """How many words after a long option git takes as its value, 0 or 1, adding to `formats` the format a --format or
+    --pretty gives, or None for an option the table does not know: a value after `=` is the word's own, and an option
+    the table knows as valued takes the next word."""
+    named = _format_word(word)
+    if "=" in word:
+        if named is not None:
+            formats.append(named[1])
+        return 0
+    if word in table.valued:
+        if named is not None:
+            formats.append(next(iter(following), None))
+        return 1
+    return 0 if word in table.flags else None
+
+
+def _stopped_reading(nul: bool, silent: bool, formats: list[str | None], rest: Sequence[str | None]) -> _ListingRead:
+    """The reading of a listing stopped at `rest`'s first word: no option after it is read as given, since that word
+    may take the next as its value; a word from it to `--` that git may read as --no-null or --no-quiet leaves -z or
+    -q as not given, since it may be the option; and each --format or --pretty there is read as a format."""
+    literal = [word for word in rest if word is not None]
+    ending = literal.index("--") if "--" in literal else len(literal)
+    nul = nul and not any(_may_cancel(word, "null") for word in literal[:ending])
+    silent = silent and not any(_may_cancel(word, "quiet") for word in literal[:ending])
+    first = rest[0]
+    unknown = "a word known only at run time" if first is None else repr(first)
+    return _ListingRead(nul, silent, formats + _tail_formats(rest), unknown)
+
+
+def _lists_names(command: str, options: list[str], silent: bool) -> bool:
+    """Whether a git command with these options lists names, given whether git reads one that makes it print none."""
     listing = GIT_NAME_LISTINGS.get(command)
-    if listing is None or GIT_SILENT_OPTIONS & set(options) or (command in GIT_ARGUMENT_LISTINGS and not options):
+    if listing is None or silent or (command in GIT_ARGUMENT_LISTINGS and not options):
         return False
     return not listing or any(option.split("=", 1)[0] in listing for option in options)
-
-
-def _git_formats(options: list[str]) -> Iterator[str]:
-    """Each format among a git command's options."""
-    for index, option in enumerate(options):
-        name, equals, value = option.partition("=")
-        if name not in GIT_FORMAT_OPTIONS:
-            continue
-        text = value if equals else next(iter(options[index + 1 :]), None)
-        if text is not None:
-            yield text.removeprefix(GIT_FORMAT_PREFIXES[0]).removeprefix(GIT_FORMAT_PREFIXES[1])
 
 
 def _format_joint(text: str) -> str | None:
@@ -4763,17 +4938,30 @@ def _format_joint(text: str) -> str | None:
 
 def _separator_refusal(elements: Sequence[ast.expr]) -> str | None:
     """Why a sequence of arguments reads git output split on a byte the data can hold, or None when it does not."""
-    started = _git_command(elements)
+    started = _git_words(elements)
     if started is None:
         return None
-    command, options = started
-    if _lists_names(command, options) and not GIT_NUL_OPTIONS & set(options):
+    command, words = started
+    options = [word for word in words if word is not None]
+    read = _read_listing(command, words)
+    if _lists_names(command, options, read.silent) and not read.nul:
+        if read.unknown is not None:
+            return (
+                f"lists names with git {command} after {read.unknown}, which {GIT_LISTING_TABLE} does not know as "
+                f"an option, so whether git reads a later -z or -q, or --no-null or --no-quiet cancelling one, is "
+                f"unknown; add it to "
+                f"{GIT_LISTING_TABLE}[{command!r}] in tests/validation/python_checks.py as `git {command} -h` lists "
+                f"it, or use GitClient.names, or pass -z before it, or state why in {GIT_SEPARATOR_ALLOWANCE}"
+            )
         return (
             f"lists names with git {command} without -z, so git quotes one holding a non-ASCII byte or a newline; "
             f"use GitClient.names, or pass -z and split on NUL, or state why in {GIT_SEPARATOR_ALLOWANCE}"
         )
     if command in GIT_FORMAT_COMMANDS:
-        for text in _git_formats(options):
+        for text in read.formats:
+            if text is None:
+                continue
+            text = text.removeprefix(GIT_FORMAT_PREFIXES[0]).removeprefix(GIT_FORMAT_PREFIXES[1])
             if (joint := _format_joint(text)) is not None:
                 return (
                     f"joins the fields of a git {command} format with {joint!r}, which a name or a message can hold; "
@@ -4905,7 +5093,7 @@ class _GitOutputs:
                 elements += bound
             else:
                 elements.append(argument)
-        started = _git_command(elements)
+        started = _git_words(elements)
         # A call names git by its function, or by its first argument: the literal "git", or a name or attribute that
         # says git, such as `run_tool([git, "--exec-path"])` given the path the locator found.
         first = elements[0] if elements else None

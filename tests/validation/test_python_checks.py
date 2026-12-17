@@ -6057,6 +6057,200 @@ def test_git_separator_policy_reads_every_name_listing_its_catalogue_names(call:
     assert [problem.split(" ", 1)[0] for problem in found] == (["skills/alpha/scripts/alpha.py:2"] if refused else [])
 
 
+# A name listing's words read as git reads them: an option's value is never read as -z, --null, -q, or
+# --quiet, a short bundle's valued letter takes the bundle's rest, `--` and grep's pattern end the options, and an
+# option the policy's table does not know before -z refuses the call, since its value could be the -z.
+@pytest.mark.parametrize(
+    ("call", "refused"),
+    [
+        pytest.param('["grep", "-l", "-e", "-z", "pattern"]', True, id="grep -e takes -z as its pattern"),
+        pytest.param('["grep", "-l", "-e", "-q", "pattern"]', True, id="grep -e takes -q as its pattern"),
+        pytest.param('["grep", "-l", "--max-count", "-z", "x"]', True, id="grep --max-count takes -z"),
+        pytest.param('["grep", "-l", "-ez", "pattern"]', True, id="grep -ez is -e given z"),
+        pytest.param('["grep", "-l", "pattern", "-z"]', True, id="grep reads no option after its pattern"),
+        pytest.param('["grep", "--bogus", "-z", "pattern"]', True, id="grep unknown option before -z"),
+        pytest.param('["grep", "-l", "(", "-z", "pattern"]', True, id="grep reads no option after a group"),
+        pytest.param('["grep", "-l", "-Oless", "-z", "x"]', True, id="grep -O is unknown, so refused"),
+        pytest.param('["ls-files", pattern, "-z"]', True, id="ls-files run-time word before -z"),
+        pytest.param('["ls-files", "-z", pattern]', False, id="ls-files run-time word after -z"),
+        pytest.param('["grep", "-l", "-e", pattern, "-z"]', False, id="grep -z after -e and its value"),
+        pytest.param('["grep", "--no-color", "-lz", "pattern"]', False, id="grep -z in a bundle of flags"),
+        pytest.param('["ls-files", "-x", "-z"]', True, id="ls-files -x takes -z"),
+        pytest.param('["ls-files", "--exclude-from", "-z"]', True, id="ls-files --exclude-from takes -z"),
+        pytest.param('["ls-files", "-xz"]', True, id="ls-files -xz is -x given z"),
+        pytest.param('["ls-files", "--bogus", "-z"]', True, id="ls-files unknown option before -z"),
+        pytest.param('["ls-files", "--", "-z"]', True, id="ls-files reads -z after -- as a path"),
+        pytest.param('["ls-files", "-x", "pattern", "-z"]', False, id="ls-files -z after -x and its value"),
+        pytest.param('["ls-files", "--exclude=pattern", "-xpattern", "-z"]', False, id="ls-files stuck values"),
+        pytest.param('["ls-files", "--others", "-vsz"]', False, id="ls-files -z in a bundle of flags"),
+        pytest.param('["ls-tree", "--format", "-z", "HEAD"]', True, id="ls-tree --format takes -z"),
+        pytest.param('["ls-tree", "--bogus", "-z", "HEAD"]', True, id="ls-tree unknown option before -z"),
+        pytest.param('["ls-tree", "-r", "--name-only", "-z", "HEAD"]', False, id="ls-tree -z after flags"),
+        pytest.param('["check-attr", "--source", "-z", "eol", "--", "a"]', True, id="check-attr --source takes -z"),
+        pytest.param('["check-attr", "--bogus", "-z", "eol", "--", "a"]', True, id="check-attr unknown option"),
+        pytest.param('["check-attr", "--source", "HEAD", "-z", "eol", "--", "a"]', False, id="check-attr -z after"),
+        pytest.param('["check-ignore", "--bogus", "-q", "a"]', True, id="check-ignore unknown option before -q"),
+        pytest.param('["check-ignore", "--no-index", "-q", "a"]', False, id="check-ignore -q after a flag"),
+        pytest.param('["status", "--bogus", "-z", "--porcelain"]', True, id="status unknown option before -z"),
+        pytest.param('["status", "--porcelain", "-z"]', False, id="status -z after --porcelain"),
+        pytest.param('["worktree", "list", "--porcelain", "--expire", "-z"]', True, id="worktree --expire takes -z"),
+        pytest.param('["worktree", "list", "--bogus", "-z", "--porcelain"]', True, id="worktree unknown option"),
+        pytest.param('["worktree", "list", "--porcelain", "-z"]', False, id="worktree list -z"),
+        pytest.param('["diff", "--name-only", "-S", "-z"]', True, id="diff -S takes -z"),
+        pytest.param('["diff", "--name-only", "--bogus", "-z"]', True, id="diff unknown option before -z"),
+        pytest.param('["diff", "--name-only", "-S", "x", "-z"]', False, id="diff -z after -S and its value"),
+        pytest.param('["diff-files", "-O", "-z"]', True, id="diff-files -O takes -z"),
+        pytest.param('["diff-files", "-Oorder", "-z"]', False, id="diff-files -z after a stuck -O"),
+        pytest.param('["diff-index", "-l", "-z", "HEAD"]', True, id="diff-index -l takes -z"),
+        pytest.param('["diff-index", "-S", "--quiet", "HEAD"]', True, id="diff-index -S takes --quiet"),
+        pytest.param('["diff-index", "--raw", "-z", "HEAD"]', False, id="diff-index -z after --raw"),
+        pytest.param('["diff-tree", "-r", "-S", "-z", "HEAD"]', True, id="diff-tree -S takes -z"),
+        pytest.param('["diff-tree", "-rS", "-z", "HEAD"]', True, id="diff-tree -rS takes -z"),
+        pytest.param('["diff-tree", "-rz", "HEAD"]', False, id="diff-tree -z in a bundle of flags"),
+        pytest.param('["log", "--name-only", "-L", "-z"]', True, id="log -L takes -z"),
+        pytest.param('["log", "--name-only", "--no-merges", "-z"]', False, id="log -z after flags"),
+        pytest.param('["show", "--name-only", "--decorate-refs", "-z"]', True, id="show --decorate-refs takes -z"),
+        pytest.param('["show", "--name-only", "-z", "HEAD"]', False, id="show -z after --name-only"),
+        # The last of -z and --no-null, and of -q and --no-quiet, decides, in either order and after a bundle.
+        pytest.param('["status", "--porcelain", "-z", "--no-null"]', True, id="status --no-null cancels -z"),
+        pytest.param('["status", "--porcelain", "--no-null", "-z"]', False, id="status -z after --no-null"),
+        pytest.param('["grep", "-l", "--null", "--no-null", "x"]', True, id="grep --no-null cancels --null"),
+        pytest.param('["grep", "-l", "--no-null", "--null", "x"]', False, id="grep --null after --no-null"),
+        pytest.param('["ls-files", "-vz", "--no-null"]', True, id="ls-files --no-null cancels a bundle's z"),
+        pytest.param('["ls-files", "--no-null", "-vz"]', False, id="ls-files a bundle's z after --no-null"),
+        pytest.param('["check-ignore", "-q", "--no-quiet", "a"]', True, id="check-ignore --no-quiet cancels -q"),
+        pytest.param('["check-ignore", "--no-quiet", "-q", "a"]', False, id="check-ignore -q after --no-quiet"),
+        pytest.param('["diff-index", "--quiet", "--no-quiet", "HEAD"]', True, id="diff-index --no-quiet cancels"),
+        # After a word the tables do not know, a word git may read as --no-null cancels -z, as any abbreviation.
+        pytest.param('["status", "--porcelain", "-z", "--no-nu"]', True, id="status abbreviated --no-null"),
+        pytest.param('["ls-files", "-z", "--bogus", "--no-null"]', True, id="ls-files --no-null after unknown"),
+        pytest.param('["ls-files", "-z", "--bogus", "--others"]', False, id="ls-files no cancel after unknown"),
+        pytest.param('["ls-files", "-z", "--bogus", "--", "--no-null"]', False, id="ls-files --no-null path"),
+        pytest.param('["ls-files", "-z", pattern, "--no-null"]', True, id="ls-files --no-null after run-time"),
+        # A q in a bundle is -q, read before a letter the table does not know, which cannot take it as its value.
+        pytest.param('["check-ignore", "-qv", "a"]', False, id="check-ignore -q in a bundle"),
+        pytest.param('["check-ignore", "-v", "a"]', True, id="check-ignore a bundle without q"),
+        # After the reading stops, a word git may read as --no-quiet cancels an earlier -q.
+        pytest.param('["check-ignore", "-q", "--bogus", "--no-qui", "a"]', True, id="--no-quiet after unknown"),
+        pytest.param('["check-ignore", "-q", "--bogus", "a"]', False, id="check-ignore -q before unknown"),
+        # A word known only by its type is read as run time, and a bundle or option whose letters the tables know keeps
+        # -z and -q, given before it or after it.
+        pytest.param('["ls-files", b"-z"]', True, id="ls-files a bytes word is read as run time"),
+        pytest.param('["check-ignore", "-q", pattern]', False, id="check-ignore -q before a run-time word"),
+        pytest.param('["ls-files", "-sv", "-z"]', False, id="ls-files -z after a bundle of flags"),
+        pytest.param('["ls-files", "-z", "-sv"]', False, id="ls-files -z before a bundle of flags"),
+        pytest.param('["ls-files", "-z", "-t"]', False, id="ls-files -z before an unknown short option"),
+        pytest.param('["diff", "--name-only", "--quiet", "-R"]', False, id="diff --quiet before an unknown short"),
+        pytest.param('["ls-files", "--exclude=x", "-z"]', False, id="ls-files -z after a stuck long value"),
+        pytest.param('["diff", "--name-only", "-z", "--bogus", "--no-renames"]', False, id="--no-renames cancels none"),
+        pytest.param('["grep", "-l", "-", "-z"]', True, id="grep reads - as its pattern"),
+    ],
+)
+def test_git_separator_policy_reads_a_listing_s_words_as_git_does(call: str, refused: bool) -> None:
+    source = f"def listing(client, pattern):\n    client.output({call})\n"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"skills/alpha/scripts/alpha.py": source})
+        found = python_checks.git_separator_problems(root, sorted(root.rglob("*.py")))
+    assert [problem.split(" ", 1)[0] for problem in found] == (["skills/alpha/scripts/alpha.py:2"] if refused else [])
+
+
+# A format is read where the same reading of the words finds it: an option's value is no format, a word after `--`
+# is a path, and a format known only at run time is not read, so the word after it is never taken for one.
+@pytest.mark.parametrize(
+    ("call", "refused"),
+    [
+        pytest.param('["log", "--format=%H %s"]', True, id="log format joined by a space"),
+        pytest.param('["log", "-S", "--format=%H %s"]', False, id="log -S takes the word as its value"),
+        pytest.param('["log", "--", "--format=%H %s"]', False, id="log reads a word after -- as a path"),
+        pytest.param('["log", "--bogus", "--format=%H %s"]', True, id="log format after an unknown option"),
+        pytest.param('["for-each-ref", "--format", "%(refname) %(objectname)"]', True, id="for-each-ref format"),
+        pytest.param('["for-each-ref", "--format", pattern, "%(refname) %(objectname)"]', False, id="run-time format"),
+        pytest.param('["log", "--bogus", "--", "--format=%H %s"]', False, id="log path after unknown and --"),
+        pytest.param('["log", "--decorate-refs", "%an %s"]', False, id="log --decorate-refs takes a pattern"),
+        pytest.param('["log", "--bogus", "--format", pattern, "--format=%H %s"]', True, id="format after run-time"),
+    ],
+)
+def test_git_separator_policy_reads_a_format_where_git_reads_one(call: str, refused: bool) -> None:
+    source = f"def listing(client, pattern):\n    client.output({call})\n"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"skills/alpha/scripts/alpha.py": source})
+        found = python_checks.git_separator_problems(root, sorted(root.rglob("*.py")))
+    assert [problem.split(" ", 1)[0] for problem in found] == (["skills/alpha/scripts/alpha.py:2"] if refused else [])
+
+
+def test_git_separator_policy_names_an_unknown_option_and_the_table_to_add_it_to() -> None:
+    source = 'def listing(client):\n    client.output(["ls-files", "--bogus", "-z"])\n'
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"skills/alpha/scripts/alpha.py": source})
+        found = python_checks.git_separator_problems(root, sorted(root.rglob("*.py")))
+    assert found == [
+        "skills/alpha/scripts/alpha.py:2 lists names with git ls-files after '--bogus', which "
+        "GIT_LISTING_OPTIONS does not know as an option, so whether git reads a later -z or -q, or --no-null or "
+        "--no-quiet cancelling one, is unknown; add it to "
+        "GIT_LISTING_OPTIONS['ls-files'] in tests/validation/python_checks.py as `git ls-files -h` lists it, or use "
+        "GitClient.names, or pass -z before it, or state why in GIT_SEPARATOR_ALLOWED"
+    ]
+
+
+# A word known only at run time is named as one, and `--` ends the options, so a listing without -z before it is
+# refused for that, never for `--` as an unknown option.
+@pytest.mark.parametrize(
+    ("call", "reason"),
+    [
+        pytest.param(
+            '["ls-files", pattern]',
+            "lists names with git ls-files after a word known only at run time, which GIT_LISTING_OPTIONS",
+            id="run-time word",
+        ),
+        pytest.param('["ls-files", "--", "a"]', "lists names with git ls-files without -z, so git quotes", id="--"),
+    ],
+)
+def test_git_separator_policy_names_what_stopped_its_reading(call: str, reason: str) -> None:
+    source = f"def listing(client, pattern):\n    client.output({call})\n"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"skills/alpha/scripts/alpha.py": source})
+        found = python_checks.git_separator_problems(root, sorted(root.rglob("*.py")))
+    assert [problem.split(" ", 1)[1][: len(reason)] for problem in found] == [reason]
+
+
+def test_git_listing_options_hold_what_git_h_lists() -> None:
+    # Each valued option as `git <subcommand> -h` lists it, `--[no-]exclude-from <file>` or `-l<n>`, and each flag the
+    # repository's listings put before -z, as -h lists it too.
+    diff_valued = {"-l", "-O", "-S"}
+    log_valued = diff_valued | {"-L", "--decorate-refs", "--decorate-refs-exclude"}
+    diff_flags = {"--name-only", "--name-status", "--raw", "--numstat", "--no-renames"}
+    grep_valued = {"--max-count", "--max-depth", "--threads", "--context", "--after-context", "--before-context"}
+    expected = {
+        "check-attr": ({"--source"}, set()),
+        "check-ignore": (set(), {"--no-index"}),
+        "diff": (diff_valued, diff_flags),
+        "diff-files": (diff_valued, diff_flags),
+        "diff-index": (diff_valued, diff_flags),
+        "diff-tree": (diff_valued, diff_flags | {"-r"}),
+        "grep": (
+            grep_valued | {"-e", "-f", "-A", "-B", "-C", "-m"},
+            {"--no-color", "--no-column", "-F", "-I", "-l", "-n"},
+        ),
+        "log": (log_valued, diff_flags | {"--no-merges"}),
+        "ls-files": (
+            {"-x", "--exclude", "-X", "--exclude-from", "--exclude-per-directory", "--with-tree", "--format"},
+            {"--cached", "--exclude-standard", "--others", "-s", "-v"},
+        ),
+        "ls-tree": ({"--format"}, {"--name-only", "-r"}),
+        "show": (log_valued, diff_flags),
+        "status": (set(), {"--porcelain"}),
+        "worktree": ({"--expire"}, {"--porcelain"}),
+    }
+    tables = {
+        name: (set(options.valued), set(options.flags)) for name, options in python_checks.GIT_LISTING_OPTIONS.items()
+    }
+    assert tables == expected
+
+
 # The forms the shared call resolution, validation_support.resolved_call, reads for every policy that uses it: a name
 # bound to a getattr of a constant name or a functools.partial, a `**` of a literal dict, of a dict() call, or of a name
 # bound to one, `builtins.X`, an assignment expression, a tuple target, and a with target. Each source marks the line
