@@ -10,12 +10,15 @@ deployment is also held to the dry run's preview of its recovery (RecoveryTestCa
 from __future__ import annotations
 
 import sys
+from pathlib import Path
+from unittest import mock
 
 import pytest
 from harness import RECOVERS, backup_entry, forward, install_entry
 from test_recovery_migration import RecoveryTestCase
 
-from deployer import hashing
+from deployer import hashing, journal
+from deployer.recovery_io import PreviewIO
 
 RUN = "20260101-000000-look"
 
@@ -172,3 +175,53 @@ class ReservationLookalikeTests(RecoveryTestCase):
         self.assertEqual(inode, kept.stat().st_ino)
         self.assertEqual([], list(kept.iterdir()))
         self.assertEqual("something else\n", (transient / "SKILL.md").read_text(encoding="utf-8"))
+
+    def committed_beside_an_empty_checking_name(self, edited: bool) -> Path:
+        """A committed run killed as it reserved alpha's checking name, to judge its displaced copy there: the copy
+        stays beside its item, unchanged or, with edited, changed by the user after the kill."""
+        self.deployed(("alpha", "Alpha content"))
+        transient = self.skills_dir / "alpha.deploying-bak"
+        self.write(transient / "SKILL.md", "previous alpha\n")
+        backup_hash = hashing.hash_path(transient)
+        installed = hashing.hash_path(self.skills_dir / "alpha")
+        self.commit(RUN)
+        (self.skills_dir / ".alpha.deploying-chk").mkdir()
+        if edited:
+            self.write(transient / "SKILL.md", "previous alpha, edited after the kill\n")
+        self.write_journal(RUN, backup_entry("alpha", backup_hash), install_entry("alpha", installed))
+        return transient
+
+    def preview_says(self) -> list[str]:
+        """The progress lines the dry run's preview of recovery would print, which it otherwise drops."""
+        said: list[str] = []
+        with mock.patch.object(PreviewIO, "say", lambda _io, line: said.append(line)):
+            journal.pending_runs(self.paths)
+        return said
+
+    def test_an_empty_folder_moved_from_the_checking_name_is_never_called_a_preserved_backup(self) -> None:
+        """Recovery moves the empty folder at alpha's checking name under .backups and deletes the copy beside the
+        item, unchanged and not kept, as the run decided: it says an empty folder was left there, never that a backup
+        was preserved, and the preview says the same."""
+        self.committed_beside_an_empty_checking_name(edited=False)
+        self.assertEqual([], [line for line in self.preview_says() if "Preserved backup" in line])
+        result = self.deploy("--all", changes_home=RECOVERS)
+        self.assertEqual(0, result.code, result.output)
+        self.assertNotIn("Preserved backup", result.output)
+        lines = result.output.splitlines()
+        self.assertEqual(
+            1, sum(line.startswith(f"  WARNING: An empty folder was left at .backups/{RUN}/alpha") for line in lines)
+        )
+        self.assertEqual([], list((self.skills_dir / ".backups" / RUN / "alpha").iterdir()))
+
+    def test_an_edited_copy_beside_its_item_is_named_and_never_said_to_be_preserved_elsewhere(self) -> None:
+        """The user edited alpha's displaced copy after the kill, so recovery keeps it; it cannot go under .backups,
+        where the empty folder from the checking name now stands, so it stays beside its item, as a warning says, and
+        nothing says a backup was preserved under .backups, which would lead a user to delete the only edited copy."""
+        transient = self.committed_beside_an_empty_checking_name(edited=True)
+        self.assertEqual([], [line for line in self.preview_says() if "Preserved backup" in line])
+        result = self.deploy("--all", changes_home=RECOVERS)
+        self.assertNotIn("Preserved backup", result.output)
+        self.assertIn(f"  WARNING: alpha's previous copy is kept at {forward(transient)}", result.output)
+        self.assertEqual(
+            "previous alpha, edited after the kill\n", (transient / "SKILL.md").read_text(encoding="utf-8")
+        )

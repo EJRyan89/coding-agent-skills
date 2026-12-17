@@ -482,7 +482,7 @@ def test_a_run_killed_reserving_a_checking_name_after_its_commit_keeps_the_empty
         f"  WARNING: An empty folder was left at .backups/{run}/alpha, moved there from {checking_name('alpha')} since "
         "it could not go back beside alpha: "
     )
-    closing = ". It holds no file, so it is safe to remove."
+    closing = ". It holds no file. If you did not make it, remove it and rerun."
     [pending] = [pending for pending in previewed_recovery(deployer.paths) if pending.run_id == run]
     assert pending.recoverable
     foreseen = [line for line in pending.lines if line.startswith(opening)]
@@ -491,6 +491,8 @@ def test_a_run_killed_reserving_a_checking_name_after_its_commit_keeps_the_empty
     assert len(printed) == 1, recovered.output
     assert printed[0].endswith(closing)
     assert foreseen == printed
+    # The folder moved under .backups is no backup, so nothing says one was preserved there.
+    assert "Preserved backup: alpha" not in recovered.output
     assert deployer.manifest_file.read_bytes() == committed
     kept = deployer.skills_dir / ".backups" / run
     assert sorted(path.name for path in kept.iterdir()) == ["alpha", "beta"]

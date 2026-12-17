@@ -460,6 +460,70 @@ class FilesystemOperationTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(destination))
         self.assertEqual("the run's copy\n", (source / "SKILL.md").read_text(encoding="utf-8"))
 
+    def test_a_rename_refused_as_another_entry_took_the_reservation_is_raised_naming_the_destination(self) -> None:
+        # Each errno a rename onto the reservation gives once another entry took its place, a reservation that cannot
+        # then be removed: the refusal names the destination, as the check does, never the rename's own error.
+        for number in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOTDIR, errno.EISDIR):
+            with self.subTest(errno.errorcode[number]):
+                self.root = Path(tempfile.mkdtemp(dir=self.root))
+                source, destination = self.fallback_for_a_folder()
+                taken = OSError(number, "taken", str(source), None, str(destination))
+                with (
+                    mock.patch.object(platform_support, "RENAME_REPLACES", True),
+                    mock.patch.object(Path, "rename", side_effect=taken),
+                    mock.patch.object(fsops, "remove_empty_folder", side_effect=OSError(errno.ENOTEMPTY, "kept")),
+                    self.assertRaises(FileExistsError) as raised,
+                ):
+                    fsops.move(source, destination)
+                self.assertIsNot(taken, raised.exception)
+                self.assertEqual(
+                    (errno.EEXIST, str(destination), None),
+                    (raised.exception.errno, raised.exception.filename, raised.exception.filename2),
+                )
+                self.assertEqual("the run's copy\n", (source / "SKILL.md").read_text(encoding="utf-8"))
+
+    def test_a_reservation_that_cannot_be_made_leaves_the_fallback_to_move_or_raise_as_before(self) -> None:
+        # A missing parent: the fallback's check and rename raise what they raised before reserving, naming the source
+        # and the destination.
+        source, _ = self.fallback_for_a_folder()
+        destination = self.root / "missing" / "moved-skill"
+        failures: list[tuple[type[OSError], object, object]] = []
+        for replaces in (False, True):
+            with (
+                mock.patch.object(platform_support, "RENAME_REPLACES", replaces),
+                self.assertRaises(OSError) as raised,
+            ):
+                fsops.move(source, destination)
+            failures.append((type(raised.exception), raised.exception.filename, raised.exception.filename2))
+        self.assertEqual([(FileNotFoundError, str(source), str(destination))] * 2, failures)
+        # A reservation refused for another reason: the fallback moves the folder.
+        refused = PermissionError(errno.EACCES, "Access is denied", str(self.root / "moved-skill"))
+        with (
+            mock.patch.object(platform_support, "RENAME_REPLACES", True),
+            mock.patch.object(fsops, "reserve_folder", side_effect=refused),
+        ):
+            fsops.move(source, self.root / "moved-skill")
+        self.assertFalse(source.exists())
+        self.assertEqual("the run's copy\n", (self.root / "moved-skill" / "SKILL.md").read_text(encoding="utf-8"))
+
+    def test_an_empty_folder_whose_removal_is_refused_is_removed_once_the_refusal_passes(self) -> None:
+        _patch(self, mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS))
+        folder = self.root / "reserved"
+        folder.mkdir()
+        real_rmdir = Path.rmdir
+        tries: list[Path] = []
+
+        def rmdir(path: Path) -> None:
+            tries.append(path)
+            if len(tries) == 1:
+                raise PermissionError(errno.EACCES, "Access is denied", str(path))
+            real_rmdir(path)
+
+        with mock.patch.object(Path, "rmdir", rmdir):
+            fsops.remove_empty_folder(folder)
+        self.assertEqual([folder, folder], tries)
+        self.assertFalse(os.path.lexists(folder))
+
     def test_a_file_source_is_never_reserved_for(self) -> None:
         _patch(self, mock.patch.object(ctypes_bindings, "no_replace_rename", side_effect=OSError("none here")))
         source = self.root / "agent.md"

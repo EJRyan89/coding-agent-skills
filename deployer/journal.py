@@ -522,8 +522,9 @@ def keep_backup(
 
 
 # What a warning of a folder holding no file says of it, rather than that a copy was kept: what fsops.move's
-# reservation of a folder's destination leaves when a kill comes before its rename, which recovery never removes.
-EMPTY_FOLDER_LEFT = "It holds no file, so it is safe to remove."
+# reservation of a folder's destination leaves when a kill comes before its rename, which recovery never removes. It
+# may be the user's own emptied copy too, so the warning claims neither that it is the deployer's nor that it is safe.
+EMPTY_FOLDER_LEFT = "It holds no file. If you did not make it, remove it and rerun."
 
 
 def _holds_no_file(io: RecoveryIO, path: Path) -> bool:
@@ -692,9 +693,10 @@ def _settle_checked_backup(
     there, so backup_disposition reads it as it now is: one that changed there is kept, never deleted unread. When it
     cannot go back, since something stands at the transient backup name or the move fails, it is kept under .backups
     by keep_backup from where it stands, whose warning names that place should it stay there, and where it was kept is
-    returned, else None. The run is committed, so a checking name whose stat fails fails nothing: a warning names it,
-    and _delete_backup's rename onto it is refused while anything stands there, so the backup is kept beside its
-    item rather than judged there."""
+    returned, else None. A folder holding no file kept there is named as an empty folder left there and never returned,
+    so nothing calls it a preserved backup. The run is committed, so a checking name whose stat fails fails nothing: a
+    warning names it, and _delete_backup's rename onto it is refused while anything stands there, so the backup is kept
+    beside its item rather than judged there."""
     item = entry["item"]
     checking = _checking_path(paths, entry)
     try:
@@ -717,7 +719,9 @@ def _settle_checked_backup(
                 f"An empty folder was left at {kept_at}, moved there from {checking_name(item)} since it could not go "
                 f"back beside {item}: {error.strerror or error}. {EMPTY_FOLDER_LEFT}"
             )
-        elif kept_at is not None:
+            # No copy was kept there, so the place is never returned as one.
+            return None
+        if kept_at is not None:
             io.warn(
                 f"A copy of {item} the deployer was checking before deleting it could not go back beside it: "
                 f"{error.strerror or error}. It was kept at {kept_at}."

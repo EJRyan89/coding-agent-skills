@@ -331,7 +331,10 @@ class SettlementTests(DeployerTestCase):
                         self.assertTrue(warning.startswith(start), warning)
                         # A warning of what holds no file says so, never that a copy was kept there.
                         if start.startswith("An empty folder"):
-                            self.assertTrue(warning.endswith(". It holds no file, so it is safe to remove."), warning)
+                            self.assertTrue(
+                                warning.endswith(". It holds no file. If you did not make it, remove it and rerun."),
+                                warning,
+                            )
                             self.assertNotIn("copy", warning)
 
     def settled_beside_a_reservation(
