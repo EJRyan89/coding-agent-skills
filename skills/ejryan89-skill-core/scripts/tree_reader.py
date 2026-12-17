@@ -52,8 +52,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import file_presence
-from atomic_file import is_read_only
-from dotnet_solution import decode_text, entry_key, lexical_absolute, read_bounded, refusal
+from atomic_file import is_read_only, present_when_replaced, read_refusals, while_refused
+from dotnet_solution import FileRefused, decode_text, entry_key, lexical_absolute, read_bounded, refusal
 from folder_walk import SKIPPED_FOLDERS, LeadsOutside, Walk, followed_inside, walk_files
 from folders_up import folders_up
 from link_probe import is_link_or_junction
@@ -71,6 +71,15 @@ class TreeRefused(OSError):
         super().__init__(f"{path} cannot be examined: {reason}")
         self.path = path
         self.reason = reason
+
+
+class _RefusedForAMoment(Exception):
+    """A read of a replaced file refused with an error the replace may give for a moment, carrying the reader's own
+    `FileRefused`, raised by `TreeReader.contents` alone so only its own read is tried again."""
+
+    def __init__(self, refused: FileRefused) -> None:
+        super().__init__(str(refused))
+        self.refused = refused
 
 
 class TreeReader:
@@ -117,9 +126,15 @@ class TreeReader:
             raise TreeRefused(path, refused)
         return path
 
-    def present(self, path: Path, *, other_is_absent: bool = False) -> bool:
-        """`file_presence.is_present` of a judged path: whether a regular file is there, following links."""
-        return file_presence.is_present(self.judged(path), other_is_absent=other_is_absent)
+    def present(self, path: Path, *, other_is_absent: bool = False, replaced: bool = False) -> bool:
+        """`file_presence.is_present` of a judged path: whether a regular file is there, following links. For a file
+        the caller says another process `replaced` through `atomic_file`, `atomic_file.present_when_replaced`'s:
+        nothing there is waited out on Windows, where the replace may hide the name for a moment, so a file there
+        throughout is never taken for none."""
+        judged = self.judged(path)
+        if replaced:
+            return present_when_replaced(judged, other_is_absent=other_is_absent)
+        return file_presence.is_present(judged, other_is_absent=other_is_absent)
 
     def folder(self, path: Path, *, other_is_absent: bool = False) -> bool:
         """`file_presence.is_directory` of a judged path: whether a folder is there, following links."""
@@ -176,9 +191,28 @@ class TreeReader:
         """`atomic_file.is_read_only` of a judged path: whether it, or the file a link there leads to, is read-only."""
         return is_read_only(self.judged(path))
 
-    def contents(self, path: Path) -> bytes:
-        """The bytes of the regular file a judged path leads to, within `dotnet_solution.read_bounded`'s bound."""
-        return read_bounded(self.judged(path))
+    def contents(self, path: Path, *, replaced: bool = False) -> bytes:
+        """The bytes of the regular file a judged path leads to, within `dotnet_solution.read_bounded`'s bound. For a
+        file the caller says another process `replaced` through `atomic_file`, a read refused with one of the errors
+        `atomic_file.read_refusals(replaced=True)` names, a name hidden for a moment or an open Windows refuses while
+        the replace holds the old file, is tried again after `atomic_file.while_refused`'s waits, and the last try's
+        `FileRefused` is raised once they are spent. Any other refusal is raised at once."""
+        judged = self.judged(path)
+        if not replaced:
+            return read_bounded(judged)
+
+        def read() -> bytes:
+            try:
+                return read_bounded(judged)
+            except FileRefused as refused:
+                if isinstance(refused.error, read_refusals(replaced=True)):
+                    raise _RefusedForAMoment(refused) from None
+                raise
+
+        try:
+            return while_refused(read, _RefusedForAMoment)
+        except _RefusedForAMoment as moment:
+            raise moment.refused from None
 
     def text(self, path: Path) -> str:
         """The text of an MSBuild, solution, or configuration file at a judged path, as `dotnet_solution.read_text`

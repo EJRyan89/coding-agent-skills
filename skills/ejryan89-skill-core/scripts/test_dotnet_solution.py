@@ -256,6 +256,24 @@ class BoundedReadTests(unittest.TestCase):
             if reason is not None:
                 self.assertEqual(reason, refused.exception.reason)
 
+    def test_a_refusal_the_system_gave_keeps_its_error_and_prints_as_before(self) -> None:
+        # The error lets a caller that reads a file another process replaces tell a name hidden for a moment from
+        # any other refusal; the message and the suppressed context are as they were, so no printed line moves.
+        missing = self.root / "Missing.sln"
+        with self.assertRaises(FileRefused) as refused:
+            read_bounded(missing)
+        error = refused.exception.error
+        self.assertIsInstance(error, FileNotFoundError)
+        assert error is not None
+        self.assertEqual(f"{missing} cannot be read: {error.strerror}", str(refused.exception))
+        self.assertEqual(error.strerror, refused.exception.reason)
+        self.assertIsNone(refused.exception.__cause__)
+        self.assertTrue(refused.exception.__suppress_context__)
+        # A refusal of the reader's own, such as of a folder, holds no error of the system's.
+        with self.assertRaises(FileRefused) as folder:
+            read_bounded(self.root)
+        self.assertIsNone(folder.exception.error)
+
     def test_a_solution_above_the_bound_is_refused_never_read_as_one_that_lists_no_project(self) -> None:
         for name, text in (("Harbor.sln", SLN), ("Harbor.slnx", SLNX)):
             solution = self.root / name

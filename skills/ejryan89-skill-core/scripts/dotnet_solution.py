@@ -44,12 +44,15 @@ READ_LIMIT_BYTES = 64 * 1024 * 1024
 
 class FileRefused(OSError):
     """A file `read_bounded` did not read: `path` and `reason`, which the message joins as `<path> cannot be read:
-    <reason>`. It is an `OSError`, so a caller that reports a file it cannot read reports this one the same way."""
+    <reason>`. It is an `OSError`, so a caller that reports a file it cannot read reports this one the same way.
+    `error` is the system's error that refused the read, or None for a refusal of the reader's own, so a caller that
+    reads a file another process replaces can tell a name hidden for a moment from any other refusal."""
 
-    def __init__(self, path: Path, reason: str) -> None:
+    def __init__(self, path: Path, reason: str, error: OSError | None = None) -> None:
         super().__init__(f"{path} cannot be read: {reason}")
         self.path = path
         self.reason = reason
+        self.error = error
 
 
 def read_bounded(path: Path) -> bytes:
@@ -67,7 +70,7 @@ def read_bounded(path: Path) -> bytes:
     except FileRefused:
         raise
     except OSError as error:
-        raise FileRefused(path, error.strerror or str(error)) from None
+        raise FileRefused(path, error.strerror or str(error), error) from None
     if len(data) > READ_LIMIT_BYTES:
         raise FileRefused(path, too_large)
     return data

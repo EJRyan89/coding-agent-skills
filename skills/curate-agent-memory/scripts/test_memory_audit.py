@@ -4406,6 +4406,63 @@ class JsonFileDecodingTests(unittest.TestCase):
         )
 
 
+class ReplacedIndexTests(unittest.TestCase):
+    """MEMORY.md, which another session's reindex --write replaces through atomic_file while this one reads it: a name
+    Windows hides for a moment during the replace is waited out, at the check and at the read, so an index there
+    throughout is never read as none. Holds on every platform, by injected absences, with no wait taking time."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.memory_dir = Path(temporary.name) / "memory"
+        write(self.memory_dir / "beta.md", memory("Beta", "Beta body."))
+        write(self.memory_dir / "alpha.md", memory("Alpha", "Alpha body."))
+        # The user's own order and heading, which a rebuild from no index would lose.
+        self.index = write(
+            self.memory_dir / memory_audit.INDEX_NAME,
+            "# Kept heading\n\n- [Beta](beta.md) — second by name, first here\n- [Alpha](alpha.md) — hook\n",
+        )
+
+    def test_an_index_hidden_for_a_moment_is_read_as_the_index_there(self) -> None:
+        expected = (
+            memory_audit.parse_index(self.index),
+            memory_audit.index_text(self.index),
+            memory_audit.reindex(self.memory_dir)["content"],
+            memory_audit.audit(self.memory_dir)["index"],
+        )
+        self.assertIn("# Kept heading", expected[2])
+        # passing 0 hides the name from the check, passing 1 from the read after a check that found it.
+        for passing in (0, 1):
+            for tries in (1, 5):
+                with self.subTest(passing=passing, tries=tries):
+                    with hidden_for_a_moment(self.index, tries, passing=passing):
+                        found = memory_audit.parse_index(self.index)
+                    with hidden_for_a_moment(self.index, tries, passing=passing):
+                        text = memory_audit.index_text(self.index)
+                    with hidden_for_a_moment(self.index, tries, passing=passing):
+                        content = memory_audit.reindex(self.memory_dir)["content"]
+                    with hidden_for_a_moment(self.index, tries, passing=passing):
+                        index = memory_audit.audit(self.memory_dir)["index"]
+                    self.assertEqual(expected, (found, text, content, index))
+
+    def test_a_store_whose_index_is_hidden_for_a_moment_is_a_memory_directory(self) -> None:
+        for tries in (1, 5):
+            with self.subTest(tries=tries), hidden_for_a_moment(self.index, tries) as waits:
+                self.assertIsNone(memory_audit.store_refusal(self.memory_dir))
+            self.assertEqual(BACK_OFF[:tries], waits)
+
+    def test_an_index_missing_throughout_is_none_once_the_back_off_is_spent(self) -> None:
+        with hidden_for_a_moment(self.index, None) as waits:
+            self.assertEqual(([], []), memory_audit.parse_index(self.index))
+        self.assertEqual(BACK_OFF, waits)
+        with hidden_for_a_moment(self.index, None):
+            self.assertEqual("", memory_audit.index_text(self.index))
+        with hidden_for_a_moment(self.index, None):
+            refusal = memory_audit.store_refusal(self.memory_dir)
+        self.assertEqual(f"{self.memory_dir} is not a memory directory: it holds no MEMORY.md", refusal)
+
+
 class ReplacedManifestTests(unittest.TestCase):
     """The deployer's manifest, which a deployment replaces while this skill may read it: a name Windows hides for a
     moment during the replace is waited out, at the check and at the read, never read as no manifest. Holds on every

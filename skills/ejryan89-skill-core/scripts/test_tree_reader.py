@@ -15,10 +15,12 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import atomic_file
 import file_presence
 import folder_walk
-from dotnet_solution import refusal, same_path
+from dotnet_solution import FileRefused, refusal, same_path
 from folder_walk import LINKED, LINKED_OUT_REASON, LINKED_REASON, LOOP, LOOP_REASON, NotEntered
+from test_atomic_file import BACK_OFF, hidden_for_a_moment, without_waits
 from test_folder_walk import link_folder, reached, recording, remove_link
 from tree_reader import CLIMBS_OUT, TreeReader, TreeRefused
 
@@ -315,6 +317,81 @@ class LeadsOutFileLinkTests(TreeReaderCase):
         with mock.patch.object(folder_walk, "LINK_LIMIT", 0):
             self.assertIsNotNone(self.reader.refusal(chain))
             self.assertFalse(self.reader.leads_out(chain))
+
+
+class ReplacedReadTests(TreeReaderCase):
+    """present and contents given `replaced`, of a file another process replaces through atomic_file, whose name
+    Windows may hide for a moment and whose open Windows may refuse while the replace holds the old file. Holds on
+    every platform, by injected absences and refusals, with no wait taking time."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.path = self.root / "Lib" / "Lib.csproj"
+
+    def test_a_file_hidden_for_a_moment_is_present_when_replaced(self) -> None:
+        for tries in (1, 5):
+            with self.subTest(tries=tries), hidden_for_a_moment(self.path, tries) as waits:
+                self.assertTrue(self.reader.present(self.path, replaced=True))
+            self.assertEqual(BACK_OFF[:tries], waits)
+
+    def test_a_file_missing_throughout_is_absent_once_the_waits_are_spent(self) -> None:
+        with hidden_for_a_moment(self.path, None) as waits:
+            self.assertFalse(self.reader.present(self.path, replaced=True))
+        self.assertEqual(BACK_OFF, waits)
+
+    def test_without_replaced_a_hidden_name_reads_as_absent_at_once(self) -> None:
+        with hidden_for_a_moment(self.path, 1) as waits:
+            self.assertFalse(self.reader.present(self.path))
+        self.assertEqual([], waits)
+
+    def test_a_read_that_meets_a_hidden_name_is_tried_again(self) -> None:
+        # The read stats the file before it opens it, so the hidden name meets the read itself.
+        for tries in (1, 5):
+            with self.subTest(tries=tries), hidden_for_a_moment(self.path, tries) as waits:
+                self.assertEqual(b"<Project />\n", self.reader.contents(self.path, replaced=True))
+            self.assertEqual(BACK_OFF[:tries], waits)
+
+    def test_a_read_refused_while_a_windows_replace_holds_the_file_is_tried_again(self) -> None:
+        without_waits(self)
+        real_open = Path.open
+        refusals: list[Path] = []
+
+        def open_refused_twice(path: Path, *args: Any, **kwargs: Any) -> Any:
+            if path == self.path and len(refusals) < 2:
+                refusals.append(path)
+                raise PermissionError(13, "access denied", str(path))
+            return real_open(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", open_refused_twice):
+            self.assertEqual(b"<Project />\n", self.reader.contents(self.path, replaced=True))
+        self.assertEqual(2, len(refusals))
+
+    def test_a_read_missing_throughout_raises_the_reader_s_refusal_once_the_waits_are_spent(self) -> None:
+        with hidden_for_a_moment(self.path, None) as waits, self.assertRaises(FileRefused) as refused:
+            self.reader.contents(self.path, replaced=True)
+        self.assertIsInstance(refused.exception.error, FileNotFoundError)
+        self.assertEqual(BACK_OFF, waits)
+
+    def test_without_replaced_a_read_that_meets_a_hidden_name_is_refused_at_once(self) -> None:
+        with hidden_for_a_moment(self.path, 1) as waits, self.assertRaises(FileRefused):
+            self.reader.contents(self.path)
+        self.assertEqual([], waits)
+
+    def test_a_refusal_no_wait_clears_is_raised_at_once(self) -> None:
+        with mock.patch.object(atomic_file, "time", mock.Mock()) as clock, self.assertRaises(FileRefused) as refused:
+            self.reader.contents(self.root / "Lib", replaced=True)
+        self.assertIsNone(refused.exception.error)
+        clock.sleep.assert_not_called()
+
+    def test_replaced_never_lets_a_path_leading_outside_through(self) -> None:
+        out = self.link(self.outside / "sub", "Out")
+        touched: list[tuple[str, bool]] = []
+        with recording(touched):
+            for read in (self.reader.present, self.reader.contents):
+                with self.subTest(read=read.__name__), self.assertRaises(TreeRefused):
+                    read(out / "Deep.csproj", replaced=True)
+        self.assertEqual([], reached(touched, [out], self.outside))
 
 
 class FolderLinkTests(TreeReaderCase):
