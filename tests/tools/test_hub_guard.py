@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import functools
 import io
 import itertools
@@ -6884,9 +6885,14 @@ def test_a_climbing_pattern_s_root_is_the_drive_of_the_directory_it_is_read_from
         ('a/*/"$x"', ("/", hub_guard.Matches.BELOW)),
         ("a/*/..", ("a/", hub_guard.Matches.BELOW)),
         # A brace at the word's start whose alternative starts a path of its own lies below a root.
-        ('{"/x",}/y', ("/", hub_guard.Matches.BELOW)),
-        ("{,/x}", ("/", hub_guard.Matches.BELOW)),
-        ('{{,"/x"},}', ("/", hub_guard.Matches.BELOW)),
+        ('{"/xy",}/zz', ("/", hub_guard.Matches.BELOW)),
+        ("{,/xy}", ("/", hub_guard.Matches.BELOW)),
+        ('{{,"/xy"},}', ("/", hub_guard.Matches.BELOW)),
+        # A Git Bash drive's `/x`, the root of drive X: on Windows and `/` elsewhere, as a plain target's path reads,
+        # and two drives' paths, which lie on two roots, judged below the root of the drive the command runs on.
+        ("{,/x}", ("root of /x", hub_guard.Matches.BELOW)),
+        ('{{,"/x"},}', ("root of /x", hub_guard.Matches.BELOW)),
+        ('{"/x",}/y', ("root of .", hub_guard.Matches.BELOW)),
         ("{a,~/x}", ("/", hub_guard.Matches.BELOW)),
         ('x{"/y",}', (".", hub_guard.Matches.BELOW)),
         ("{a,b}.txt", (".", hub_guard.Matches.IN_FOLDER)),
@@ -6903,8 +6909,13 @@ def test_a_pattern_s_matches_lie_in_or_below_its_folder_unless_a_name_may_climb_
     tail = bash_syntax.Word("", (bash_syntax.Part("text", word.parts[part].text[offset:]), *word.parts[part + 1 :]))
     folder, matches = hub_guard.pattern_match(head, tail, None)
     # A climbing pattern is judged by the root of its folder's drive, as the drive of a/ reads, a path's either way it
-    # spells its separators.
-    expected_folder = hub_guard.pattern_root("a/") if expected[0] == "/" else expected[0]
+    # spells its separators; a root named as the root of a path is the one the platform reads it on.
+    if expected[0] == "/":
+        expected_folder = hub_guard.pattern_root("a/")
+    elif expected[0].startswith("root of "):
+        expected_folder = hub_guard.pattern_root(expected[0].removeprefix("root of "))
+    else:
+        expected_folder = expected[0]
     assert (Path(expected_folder), expected[1]) == (Path(folder), matches)
 
 
@@ -7019,6 +7030,92 @@ def test_a_brace_alternative_is_read_however_deep_or_long_its_word(target: str, 
     tail = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
     with mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"):
         assert hub_guard.alternative_root(tail, None) == f"root of {folder}"
+
+
+class CountedReads(tuple):  # type: ignore[type-arg]  # a tuple of any items, as the reader's tuples are
+    """A tuple that counts the items a reader visits in it: each item an index, an iteration, a membership test, or a
+    slice reaches, the slice's included."""
+
+    visited = 0
+
+    @override
+    def __getitem__(self, key: Any) -> Any:
+        found = super().__getitem__(key)
+        CountedReads.visited += len(found) if isinstance(key, slice) else 1
+        return found
+
+    @override
+    def __iter__(self) -> Iterator[Any]:
+        for item in super().__iter__():
+            CountedReads.visited += 1
+            yield item
+
+    @override
+    def __contains__(self, item: object) -> bool:
+        CountedReads.visited += len(self)
+        return super().__contains__(item)
+
+
+@pytest.fixture
+def counted_reads() -> Iterator[type[CountedReads]]:
+    CountedReads.visited = 0
+    yield CountedReads
+    CountedReads.visited = 0
+
+
+# The reader visits a brace's commas a bounded number of times however many the brace holds, and each character of a
+# word's nested braces at most a few times when it reads them for a sequence: a reader that scans the commas at each
+# comma, or each pair's characters, does work that grows as their square. The work is counted, never timed.
+@pytest.mark.parametrize("item", ["", "a"])
+def test_a_brace_s_commas_are_read_a_bounded_number_of_times_however_many(
+    item: str, counted_reads: type[CountedReads]
+) -> None:
+    commas = 2000
+    tail = bash_syntax.simple_commands("echo {" + f"{item}," * commas + "/x}")[0].words[1]
+    original = hub_guard.brace_expansions
+
+    def counted(characters: tuple[tuple[str, bool], ...]) -> dict[int, hub_guard.BraceExpansion]:
+        return {
+            start: dataclasses.replace(brace, commas=counted_reads(brace.commas))
+            for start, brace in original(characters).items()
+        }
+
+    with (
+        mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"),
+        mock.patch.object(hub_guard, "brace_expansions", counted),
+    ):
+        assert hub_guard.alternative_root(tail, None) == "root of /x"
+    assert counted_reads.visited <= 8 * commas
+
+
+def test_nested_braces_are_read_for_a_sequence_once_each(counted_reads: type[CountedReads]) -> None:
+    depth = 2000
+    characters = counted_reads((character, False) for character in "{" * depth + "a..b" + "}" * depth)
+    found = hub_guard.brace_expansions(characters)
+    assert found[depth - 1].items == ("a", "b")
+    assert counted_reads.visited <= 8 * len(characters)
+
+
+# A brace whose alternatives start paths of many lengths, followed by one of many alternatives, which makes as many
+# words as their product, each a target Bash refuses as ambiguous: the points the reader reads are bounded by the
+# word's length, past which the match is judged below the root of the drive the command runs on.
+def test_a_brace_target_s_points_read_are_bounded_by_its_length() -> None:
+    target = '{"/",}{' + ",".join("a" * length for length in range(1, 201)) + "}{" + "," * 2000 + "}"
+    tail = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
+    original = hub_guard.BraceWord.steps
+    calls = 0
+
+    def counted(self: hub_guard.BraceWord, point: tuple[int, int, int, int, int]) -> Any:
+        nonlocal calls
+        calls += 1
+        return original(self, point)
+
+    with (
+        mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"),
+        mock.patch.object(hub_guard.BraceWord, "steps", counted),
+    ):
+        assert hub_guard.alternative_root(tail, None) == "root of ."
+    assert calls <= 2 * hub_guard.POINTS_READ * (len(target) + 1)
 
 
 @functools.cache

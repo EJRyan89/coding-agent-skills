@@ -4018,7 +4018,8 @@ def alternative_root(tail: bash_syntax.Word, home: str | None) -> str | None:
     that drive's root; None where no alternative starts a path. A `{` or `,` that starts no alternative, one after
     other text, is taken as one, which only refuses more. Of several such alternatives, the first decides the root,
     and of an alternative's several starts, the first in order. Where an alternative's paths lie on several roots, or
-    the brace expansions make more than WORDS_READ starts, each of which leaves a target Bash refuses as an ambiguous
+    the brace expansions make more than WORDS_READ starts or more points than are read (BraceWord.starts), each of
+    which leaves a target Bash refuses as an ambiguous
     redirection, the match is judged below the root of the drive the command runs on, as an expansion that may hold
     any names is (pattern_match)."""
     word = BraceWord(tuple((character, part.quoted) for part in tail.parts for character in part.text))
@@ -4051,6 +4052,9 @@ ROOT_READ = 1024
 # How many starts a word's brace expansions may make before its match is judged below the root of the drive the
 # command runs on (alternative_root).
 WORDS_READ = 4096
+# How many points of a word BraceWord reads for each of its characters: a word that makes one word reads a few, and
+# only braces making many words, each a different length, which Bash refuses as an ambiguous target, need more.
+POINTS_READ = 8
 
 
 @dataclass(frozen=True)
@@ -4106,7 +4110,7 @@ def brace_expansions(characters: tuple[tuple[str, bool], ...]) -> dict[int, Brac
 
 
 class TooManyWords(Exception):
-    """A word's brace expansions make more than WORDS_READ starts."""
+    """A word's brace expansions make more than WORDS_READ starts, or more points than BraceWord reads."""
 
 
 class BraceWord:
@@ -4122,6 +4126,10 @@ class BraceWord:
         self.outer = [0]
         self.stacks: dict[tuple[int, int], int] = {}
         self.read: dict[tuple[int, int, int, int, int], frozenset[str]] = {}
+        # The `{` of the expansion whose alternative each comma and `}` ends, so a point finds its end at once.
+        self.ends = {end: start for start, brace in self.found.items() for end in (*brace.commas, brace.close)}
+        # How many points are read at most, in proportion to the word's length, past which TooManyWords is raised.
+        self.most = POINTS_READ * (len(characters) + 1)
 
     def inside(self, outer: int, start: int) -> int:
         """The number of the stack holding the expansion whose `{` is at start inside the stack outer."""
@@ -4162,9 +4170,8 @@ class BraceWord:
         if brace is not None:
             inside = self.inside(stack, index)
             return [("", (each + 1, inside, need, left, separators)) for each in (index, *brace.commas)]
-        inner = self.found[self.inner[stack]] if stack and not quoted else None
-        if inner is not None and (index == inner.close or index in inner.commas):
-            return [("", (inner.close + 1, self.outer[stack], need, left, separators))]
+        if stack and not quoted and self.ends.get(index) == self.inner[stack]:
+            return [("", (self.found[self.inner[stack]].close + 1, self.outer[stack], need, left, separators))]
         return [(character, (index + 1, stack, need - 1, left - (character in SEPARATORS), separators))]
 
     def starts(self, index: int, stack: int, length: int, separators: int) -> frozenset[str]:
@@ -4172,7 +4179,8 @@ class BraceWord:
         where the word ends or, when separators is not 0, where so many separators are read. An alternative ends at its
         brace's `,` or `}`, past which the text after the brace follows, and a brace expansion read on the way gives
         each of its alternatives or items. Each point is read once, without recursion, so a brace nested however deep
-        is read; raises TooManyWords where a point's starts number more than WORDS_READ."""
+        is read; raises TooManyWords where a point's starts number more than WORDS_READ, or the points read more than
+        POINTS_READ for each character of the word, as only braces making many words, each a different length, need."""
         wanted = (index, stack, length, separators, separators)
         # Every point a point goes on from lies further along the word, so each is read before the one it completes.
         pending = [wanted]
@@ -4189,6 +4197,8 @@ class BraceWord:
             words = frozenset(text + rest for text, each in following or () for rest in self.read[each])
             if len(words) > WORDS_READ:
                 raise TooManyWords(f"a brace expansion makes more than {WORDS_READ} words")
+            if len(self.read) >= self.most:
+                raise TooManyWords(f"a brace expansion has more than {POINTS_READ} points to read for each character")
             self.read[point] = words if following is not None else frozenset({""})
             pending.pop()
         return self.read[wanted]

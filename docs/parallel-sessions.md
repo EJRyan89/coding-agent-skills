@@ -642,10 +642,11 @@ The configuration's limits:
   that path lies on; an alternative is read on past its brace into the text after it, and through a brace or a
   sequence expression such as `{C..C}` there, as Bash joins them, so `> {x,}"/<path>"` and `> {"C",}":/<path>"` start
   a path too; an alternative starting with a separator lies below the root its path names, a Git Bash drive's `/d/`
-  or a share's `//<server>/<share>/`, as a plain target's path does. A brace is read however deep it nests, and
-  alternatives whose paths name several roots, or braces that make more starts than the guard reads, each a target
-  Bash refuses as an ambiguous redirection, are judged below the root of the drive the command runs on, as an
-  expansion that may hold any names is, and the rest of the command is read on. Each target is judged with every link
+  or a share's `//<server>/<share>/`, as a plain target's path does. A brace is read however deep it nests, in work
+  that grows with the word's length, and alternatives whose paths name several roots, or braces that make more starts,
+  or more points to read for each character, than the guard reads, each a target Bash refuses as an ambiguous
+  redirection, are judged below the root of the drive the command runs on, as an expansion that may hold any names
+  is, and the rest of the command is read on. Each target is judged with every link
   on the way to it followed, so a link that already leads into a hub leads the write there.
 - **PowerShell.** A PowerShell command is read by PowerShell's own parser, not by a second hand-written grammar,
   statement by statement as Bash's commands are, when every node type in its tree is one `POWERSHELL_UNDERSTOOD`
