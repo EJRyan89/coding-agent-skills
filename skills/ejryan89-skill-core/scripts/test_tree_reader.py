@@ -340,6 +340,12 @@ class ReplacedReadTests(TreeReaderCase):
             self.assertFalse(self.reader.present(self.path, replaced=True))
         self.assertEqual(BACK_OFF, waits)
 
+    def test_something_else_there_reads_as_absent_when_replaced_only_under_other_is_absent(self) -> None:
+        folder = self.path.parent
+        self.assertFalse(self.reader.present(folder, other_is_absent=True, replaced=True))
+        with self.assertRaises(file_presence.NotAFile):
+            self.reader.present(folder, replaced=True)
+
     def test_without_replaced_a_hidden_name_reads_as_absent_at_once(self) -> None:
         with hidden_for_a_moment(self.path, 1) as waits:
             self.assertFalse(self.reader.present(self.path))

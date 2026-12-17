@@ -2169,6 +2169,11 @@ class ReindexTests(unittest.TestCase):
         self.index.write_bytes("# Café notes 設計\n".encode() + b"Kept \xff line\n")
         self.assertEqual("# Café notes 設計\nKept � line\n", memory_audit.reindex(self.memory_dir)["content"])
 
+    def test_the_index_s_entries_read_as_utf8_replacing_an_undecodable_byte(self) -> None:
+        self.index.write_bytes("# Café 設計\n".encode() + b"- [Kept](kept.md) \xff hook\n")
+        _, lines = memory_audit.index_of(memory_audit.read_index(self.index))
+        self.assertEqual(["# Café 設計", "- [Kept](kept.md) � hook"], lines)
+
     def test_no_index_reads_as_none_and_a_directory_in_its_place_raises(self) -> None:
         self.index.unlink()
         self.assertEqual("", memory_audit.reindex(self.memory_dir)["content"])
@@ -2496,7 +2501,7 @@ class ReindexTests(unittest.TestCase):
             '- [Titled](titled.md "A title") — titled hook\n'
         )
         write(self.index, original)
-        entries, _ = memory_audit.parse_index(self.index)
+        entries, _ = memory_audit.index_of(memory_audit.read_index(self.index))
         self.assertEqual(
             [("1", "my%20rule.md", "my rule.md"), ("2", "<pointed rule.md>", "pointed rule.md")],
             [(entry["line"], entry["file"], entry["target"]) for entry in entries],
@@ -2513,7 +2518,7 @@ class ReindexTests(unittest.TestCase):
         write(self.memory_dir / "rule.md", "Body.\n")
         original = "- [Rule](  rule.md \t) — kept hook\n- [Tabbed](\trule.md) — duplicate\n"
         write(self.index, original)
-        entries, _ = memory_audit.parse_index(self.index)
+        entries, _ = memory_audit.index_of(memory_audit.read_index(self.index))
         self.assertEqual([("rule.md", "rule.md")] * 2, [(entry["file"], entry["target"]) for entry in entries])
         report = memory_audit.audit(self.memory_dir)
         self.assertEqual(([], []), (report["unindexed_files"], report["index"]["missing_files"]))
@@ -2599,13 +2604,13 @@ class ReindexTests(unittest.TestCase):
         ):
             with self.subTest(target=target):
                 write(self.index, f"- [Title]({target}) — hook (detail)\n")
-                entries, _ = memory_audit.parse_index(self.index)
+                entries, _ = memory_audit.index_of(memory_audit.read_index(self.index))
                 self.assertEqual(1, len(entries))
                 self.assertEqual(target, entries[0]["file"])
                 self.assertEqual(decoded, entries[0]["target"])
                 self.assertEqual("hook (detail)", entries[0]["hook"])
                 write(self.index, memory_audit.index_line("Title", decoded, "hook"))
-                generated, _ = memory_audit.parse_index(self.index)
+                generated, _ = memory_audit.index_of(memory_audit.read_index(self.index))
                 self.assertEqual(decoded, generated[0]["target"])
         for line in (
             "- [Unclosed](decision(cache.md) — hook",
@@ -2615,7 +2620,7 @@ class ReindexTests(unittest.TestCase):
         ):
             with self.subTest(line=line):
                 write(self.index, line + "\n")
-                self.assertEqual([], memory_audit.parse_index(self.index)[0])
+                self.assertEqual([], memory_audit.index_of(memory_audit.read_index(self.index))[0])
                 self.assertEqual(line + "\n", memory_audit.reindex(self.memory_dir)["content"])
                 self.assertEqual(["UNCHANGED"], self.reindex("--write"))
 
@@ -3061,12 +3066,12 @@ class MemoryStoreGuardTests(unittest.TestCase):
         self.assertEqual(before, self.snapshot())
         self.assertTrue((directory / "MEMORY.md").is_dir())
 
-    def test_parse_index_raises_for_a_directory_in_the_index_place_and_reads_no_index_as_empty(self) -> None:
+    def test_the_index_read_raises_for_a_directory_in_its_place_and_reads_no_index_as_empty(self) -> None:
         index = self.root / "MEMORY.md"
-        self.assertEqual(([], []), memory_audit.parse_index(index))
+        self.assertEqual(([], []), memory_audit.index_of(memory_audit.read_index(index)))
         index.mkdir()
         with self.assertRaises(NotAFile):
-            memory_audit.parse_index(index)
+            memory_audit.index_of(memory_audit.read_index(index))
 
     def test_a_directory_inside_a_skills_directory_is_refused_and_left_alone(self) -> None:
         for root in (self.home / ".claude" / "skills", self.home / ".agents" / "skills", self.skills_root):
@@ -4426,7 +4431,7 @@ class ReplacedIndexTests(unittest.TestCase):
 
     def test_an_index_hidden_for_a_moment_is_read_as_the_index_there(self) -> None:
         expected = (
-            memory_audit.parse_index(self.index),
+            memory_audit.index_of(memory_audit.read_index(self.index)),
             memory_audit.index_text(self.index),
             memory_audit.reindex(self.memory_dir)["content"],
             memory_audit.audit(self.memory_dir)["index"],
@@ -4437,7 +4442,7 @@ class ReplacedIndexTests(unittest.TestCase):
             for tries in (1, 5):
                 with self.subTest(passing=passing, tries=tries):
                     with hidden_for_a_moment(self.index, tries, passing=passing):
-                        found = memory_audit.parse_index(self.index)
+                        found = memory_audit.index_of(memory_audit.read_index(self.index))
                     with hidden_for_a_moment(self.index, tries, passing=passing):
                         text = memory_audit.index_text(self.index)
                     with hidden_for_a_moment(self.index, tries, passing=passing):
@@ -4454,7 +4459,7 @@ class ReplacedIndexTests(unittest.TestCase):
 
     def test_an_index_missing_throughout_is_none_once_the_back_off_is_spent(self) -> None:
         with hidden_for_a_moment(self.index, None) as waits:
-            self.assertEqual(([], []), memory_audit.parse_index(self.index))
+            self.assertEqual(([], []), memory_audit.index_of(memory_audit.read_index(self.index)))
         self.assertEqual(BACK_OFF, waits)
         with hidden_for_a_moment(self.index, None):
             self.assertEqual("", memory_audit.index_text(self.index))
@@ -4760,7 +4765,7 @@ def test_a_delimiter_is_three_hyphens_and_yaml_whitespace_alone(separator: str) 
 def test_an_index_line_breaks_only_where_commonmark_breaks_one(separator: str, tmp_path: Path) -> None:
     line = f"- [A](a.md) — first{separator}- [B](b.md) — forged"
     index = write(tmp_path / "MEMORY.md", f"{line}\n")
-    entries, lines = memory_audit.parse_index(index)
+    entries, lines = memory_audit.index_of(memory_audit.read_index(index))
     assert lines == [line]
     assert [(entry["line"], entry["target"]) for entry in entries] == [("1", "a.md")]
 

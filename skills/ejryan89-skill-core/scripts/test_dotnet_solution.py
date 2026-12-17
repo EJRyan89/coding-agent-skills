@@ -274,6 +274,15 @@ class BoundedReadTests(unittest.TestCase):
             read_bounded(self.root)
         self.assertIsNone(folder.exception.error)
 
+    def test_a_system_refusal_with_no_strerror_is_named_by_its_message(self) -> None:
+        held = self.root / "Held.sln"
+        held.write_text("", encoding="utf-8")
+        error = OSError("the reason the open gave")
+        with mock.patch.object(Path, "open", side_effect=error), self.assertRaises(FileRefused) as refused:
+            read_bounded(held)
+        self.assertEqual("the reason the open gave", refused.exception.reason)
+        self.assertIs(error, refused.exception.error)
+
     def test_a_solution_above_the_bound_is_refused_never_read_as_one_that_lists_no_project(self) -> None:
         for name, text in (("Harbor.sln", SLN), ("Harbor.slnx", SLNX)):
             solution = self.root / name

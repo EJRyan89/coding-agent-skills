@@ -614,11 +614,6 @@ def index_of(data: bytes | None) -> tuple[list[dict[str, str]], list[str]]:
     return entries, lines
 
 
-def parse_index(path: Path) -> tuple[list[dict[str, str]], list[str]]:
-    """The index's entries and lines, none when no index is there, as read_index reads it."""
-    return index_of(read_index(path))
-
-
 def target_identity(memory_dir: Path, file: str) -> str:
     """Compare targets relative to the store, without ./ prefixes and folding case where the store's file system does,
     as a reader bound to the store keys them (`TreeReader.key`): a target no link leads out of the store by its
