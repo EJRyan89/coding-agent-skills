@@ -6133,6 +6133,17 @@ def test_git_separator_policy_reads_every_name_listing_its_catalogue_names(call:
         # After the reading stops, a word git may read as --no-quiet cancels an earlier -q.
         pytest.param('["check-ignore", "-q", "--bogus", "--no-qui", "a"]', True, id="--no-quiet after unknown"),
         pytest.param('["check-ignore", "-q", "--bogus", "a"]', False, id="check-ignore -q before unknown"),
+        # A word known only by its type is read as run time, and a bundle or option whose letters the tables know keeps
+        # -z and -q, given before it or after it.
+        pytest.param('["ls-files", b"-z"]', True, id="ls-files a bytes word is read as run time"),
+        pytest.param('["check-ignore", "-q", pattern]', False, id="check-ignore -q before a run-time word"),
+        pytest.param('["ls-files", "-sv", "-z"]', False, id="ls-files -z after a bundle of flags"),
+        pytest.param('["ls-files", "-z", "-sv"]', False, id="ls-files -z before a bundle of flags"),
+        pytest.param('["ls-files", "-z", "-t"]', False, id="ls-files -z before an unknown short option"),
+        pytest.param('["diff", "--name-only", "--quiet", "-R"]', False, id="diff --quiet before an unknown short"),
+        pytest.param('["ls-files", "--exclude=x", "-z"]', False, id="ls-files -z after a stuck long value"),
+        pytest.param('["diff", "--name-only", "-z", "--bogus", "--no-renames"]', False, id="--no-renames cancels none"),
+        pytest.param('["grep", "-l", "-", "-z"]', True, id="grep reads - as its pattern"),
     ],
 )
 def test_git_separator_policy_reads_a_listing_s_words_as_git_does(call: str, refused: bool) -> None:
@@ -6155,6 +6166,9 @@ def test_git_separator_policy_reads_a_listing_s_words_as_git_does(call: str, ref
         pytest.param('["log", "--bogus", "--format=%H %s"]', True, id="log format after an unknown option"),
         pytest.param('["for-each-ref", "--format", "%(refname) %(objectname)"]', True, id="for-each-ref format"),
         pytest.param('["for-each-ref", "--format", pattern, "%(refname) %(objectname)"]', False, id="run-time format"),
+        pytest.param('["log", "--bogus", "--", "--format=%H %s"]', False, id="log path after unknown and --"),
+        pytest.param('["log", "--decorate-refs", "%an %s"]', False, id="log --decorate-refs takes a pattern"),
+        pytest.param('["log", "--bogus", "--format", pattern, "--format=%H %s"]', True, id="format after run-time"),
     ],
 )
 def test_git_separator_policy_reads_a_format_where_git_reads_one(call: str, refused: bool) -> None:
@@ -6179,6 +6193,28 @@ def test_git_separator_policy_names_an_unknown_option_and_the_table_to_add_it_to
         "GIT_LISTING_OPTIONS['ls-files'] in tests/validation/python_checks.py as `git ls-files -h` lists it, or use "
         "GitClient.names, or pass -z before it, or state why in GIT_SEPARATOR_ALLOWED"
     ]
+
+
+# A word known only at run time is named as one, and `--` ends the options, so a listing without -z before it is
+# refused for that, never for `--` as an unknown option.
+@pytest.mark.parametrize(
+    ("call", "reason"),
+    [
+        pytest.param(
+            '["ls-files", pattern]',
+            "lists names with git ls-files after a word known only at run time, which GIT_LISTING_OPTIONS",
+            id="run-time word",
+        ),
+        pytest.param('["ls-files", "--", "a"]', "lists names with git ls-files without -z, so git quotes", id="--"),
+    ],
+)
+def test_git_separator_policy_names_what_stopped_its_reading(call: str, reason: str) -> None:
+    source = f"def listing(client, pattern):\n    client.output({call})\n"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"skills/alpha/scripts/alpha.py": source})
+        found = python_checks.git_separator_problems(root, sorted(root.rglob("*.py")))
+    assert [problem.split(" ", 1)[1][: len(reason)] for problem in found] == [reason]
 
 
 def test_git_listing_options_hold_what_git_h_lists() -> None:

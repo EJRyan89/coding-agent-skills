@@ -4792,15 +4792,6 @@ def _git_words(elements: Sequence[ast.expr]) -> tuple[str, list[str | None]] | N
     return None
 
 
-def _git_command(elements: Sequence[ast.expr]) -> tuple[str, list[str]] | None:
-    """The git subcommand a sequence of arguments starts, and the strings after it, or None when it starts none."""
-    started = _git_words(elements)
-    if started is None:
-        return None
-    command, words = started
-    return command, [word for word in words if word is not None]
-
-
 class _ListingRead(NamedTuple):
     """The options git reads in a listing's words: whether the last of -z and its cancelling --no-null leaves each
     name ended with NUL, whether the last of -q and --no-quiet leaves it printing none, each format a --format or
@@ -5102,7 +5093,7 @@ class _GitOutputs:
                 elements += bound
             else:
                 elements.append(argument)
-        started = _git_command(elements)
+        started = _git_words(elements)
         # A call names git by its function, or by its first argument: the literal "git", or a name or attribute that
         # says git, such as `run_tool([git, "--exec-path"])` given the path the locator found.
         first = elements[0] if elements else None
