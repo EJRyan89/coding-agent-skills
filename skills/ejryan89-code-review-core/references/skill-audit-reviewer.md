@@ -16,11 +16,14 @@ Each skill starts with `SKILL <folder> added|changed`, `added` when this change 
 
 A line is in the file only because the place it names is an added line of this change. That place is where you anchor:
 
-- `<path> <line>` after the word, as `CUE`, `AGENT_UNDEFINED`, `SUBAGENT_MODEL`, and `PINNED_SUBAGENT` print: that line of that file.
+- `<path> <line>` after the word, as `CUE`, `BASH_UNREADABLE`, `AGENT_UNDEFINED`, `AGENT_UNDECLARED`, `UNGUARDED_SUBAGENT`, `RUNTIME_PROMPT`, `RUNTIME_PROMPT_UNSAMPLED`, `SUBAGENT_MODEL`, `SUBAGENT_EFFORT`, and `PINNED_SUBAGENT` print: that line of that file.
 - `<path>:<line>` after the word, as `NESTED_REFERENCE`, `DUPLICATE_BLOCK`, `INLINED_HELPER`, and the `OUTSIDE_*` words print: that line of that file, below the skill's folder.
-- `<line>` after the word, as `EXPANDS` prints, or `<tool> <line>`, as `UNGRANTED`, `GRANTED_REPOSITORY_CODE`, and `MISSING_ALLOWED` print: that line of the skill's `SKILL.md`.
-- No line, as the `*_ALLOWED` words, `INTERNAL_LISTED`, `DESCRIPTION`, `DESCRIPTION_LEAD`, `INVOCATION`, `MODEL`, and `NO_TRIGGER_SCENARIO`: the added frontmatter line the finding is about; for `RUNTIME_OVERCLAIMED`, that line or the added line of the skill's metadata.
-- A whole file, as `BODY_OVER_500_LINES` for the `SKILL.md` and `DOC_NO_TOC` for the file it names: an added line of that file.
+- `<line>` after the word, as `EXPANDS` prints: that line of the skill's `SKILL.md`.
+- `<tool> <line>` after the word, as `UNGRANTED`, `GRANTED_REPOSITORY_CODE`, and `MISSING_ALLOWED` print: that line of the skill's `SKILL.md`.
+- No line, as `UNSCOPED_ALLOWED`, `UNPAIRED_ALLOWED`, `SIBLING_FOLDER_ALLOWED`, `OPEN_PATH_ALLOWED`, `NO_SCRIPT_ALLOWED`, `IDLE_ALLOWED`, `UNUSED_ALLOWED`, `HIDDEN_ALLOWED`, `INTERNAL_LISTED`, `DESCRIPTION`, `DESCRIPTION_LEAD`, `INVOCATION`, `MODEL`, and `NO_TRIGGER_SCENARIO`: the added frontmatter line the finding is about.
+- A frontmatter or metadata line, as `RUNTIME_OVERCLAIMED`: the added frontmatter line the finding is about, or the added line of the skill's metadata.
+- The whole `SKILL.md`, as `BODY_OVER_500_LINES`: an added line of it.
+- A whole file, as `DOC_NO_TOC` for the file it names: an added line of that file.
 
 Every other word, such as `TOTAL`, `ALLOWED`, `USED`, `IMPLIED`, `RUNTIME`, `AGENT`, or `TRIGGER_SCENARIO`, is context kept beside those lines; never anchor a finding on it alone.
 

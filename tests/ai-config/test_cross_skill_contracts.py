@@ -6,6 +6,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import fnmatch
+import inspect
 import io
 import json
 import os
@@ -1292,31 +1293,51 @@ class CrossSkillContractTests(unittest.TestCase):
 
 # How the skill-audit profile head says each kind of line is anchored, by the opening of its paragraph, and the forms
 # review_input.py's ANCHORS reads those lines' words by.
+# Each paragraph of the skill-audit profile's head that says where a finding is anchored, by its lead, and the one form
+# review_input.py's ANCHORS keeps its words by; CONTEXT_LEAD's paragraph names words kept only as context.
 PROFILE_ANCHOR_FORMS = {
-    "- `<path> <line>` after the word": {"path-line"},
-    "- `<path>:<line>` after the word": {"path:line"},
-    "- `<line>` after the word": {"skill-file-line", "tool-line"},
-    "- No line": {"frontmatter", "frontmatter-or-metadata"},
-    "- A whole file": {"skill-file", "document"},
-    "Every other word": {"context"},
+    "- `<path> <line>` after the word": "path-line",
+    "- `<path>:<line>` after the word": "path:line",
+    "- `<line>` after the word": "skill-file-line",
+    "- `<tool> <line>` after the word": "tool-line",
+    "- No line, as": "frontmatter",
+    "- A frontmatter or metadata line, as": "frontmatter-or-metadata",
+    "- The whole `SKILL.md`, as": "skill-file",
+    "- A whole file, as": "document",
 }
+CONTEXT_LEAD = "Every other word"
+# The words only audit-skill's status-line comparison prints, which the review input does not run yet: it calls scan
+# with compare_status=False, which the profile test pins, so the profile names none of them.
+STATUS_COMPARISON_WORDS = frozenset(
+    {"UNPRINTED", "EXIT_MISMATCH", "EXIT_UNREAD", "SCRIPT_MISSING", "SCRIPT_UNREAD", "UNEXPLAINED", "UNREAD_EXIT"}
+)
 
 
-def profile_anchor_problems(text: str, anchors: dict[str, str]) -> list[str]:
-    """Each word the profile head names in a paragraph about an anchor form that review_input.py reads by another
-    form, or does not read; a word with `*` stands for each word it matches."""
+def profile_anchor_problems(text: str, anchors: dict[str, str], unprinted: frozenset[str] = frozenset()) -> list[str]:
+    """Where the profile head and review_input.py's ANCHORS disagree, both ways: a word a paragraph names that ANCHORS
+    keeps by another form, or does not keep; a word in the context paragraph that ANCHORS anchors; and a word ANCHORS
+    keeps by a paragraph's form that the paragraph does not name, unless the input never prints it (`unprinted`). A
+    word with `*` stands for each word of ANCHORS it matches."""
     found = []
+    named: dict[str, set[str]] = {form: set() for form in PROFILE_ANCHOR_FORMS.values()}
     for line in text.splitlines():
-        forms = next((forms for lead, forms in PROFILE_ANCHOR_FORMS.items() if line.startswith(lead)), None)
-        if forms is None:
+        form = next((form for lead, form in PROFILE_ANCHOR_FORMS.items() if line.startswith(lead)), None)
+        if form is None and not line.startswith(CONTEXT_LEAD):
             continue
-        for word in re.findall(r"`([A-Z][A-Z_*]*)`", line):
-            matched = [name for name in anchors if fnmatch.fnmatchcase(name, word)] or [word]
-            found += [
-                f"{name} is anchored by {anchors.get(name)} in review_input.py, not as {line[:40]!r} says"
-                for name in matched
-                if anchors.get(name) not in forms
-            ]
+        for word in re.findall(r"`([A-Z0-9_*]*[A-Z][A-Z0-9_*]*)`", line):
+            matched = [name for name in anchors if fnmatch.fnmatchcase(name, word)]
+            if not matched:
+                found.append(f"{word} is named in {line[:40]!r}, and review_input.py keeps no such word")
+            for name in matched:
+                if form is None and anchors[name] != "context":
+                    found.append(f"{name} is anchored by {anchors[name]} in review_input.py, not context")
+                elif form is not None and anchors[name] != form:
+                    found.append(f"{name} is anchored by {anchors[name]} in review_input.py, not as {line[:40]!r} says")
+                elif form is not None:
+                    named[form].add(name)
+    for form, words in named.items():
+        expected = {name for name, kept in anchors.items() if kept == form} - unprinted
+        found += [f"{name}, anchored by {form}, is named in no paragraph about it" for name in sorted(expected - words)]
     return found
 
 
@@ -1342,8 +1363,14 @@ class SkillAuditConditionTests(SuiteConditionFixture):
 
         profile = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/references/skill-audit-reviewer.md"
         text = profile.read_text(encoding="utf-8")
-        self.assertEqual(set(PROFILE_ANCHOR_FORMS), {lead for lead in PROFILE_ANCHOR_FORMS if lead in text})
-        self.assertEqual([], profile_anchor_problems(text, dict(review_input.ANCHORS)))
+        leads = [*PROFILE_ANCHOR_FORMS, CONTEXT_LEAD]
+        self.assertEqual(dict.fromkeys(leads, 1), {lead: text.count(f"\n{lead}") for lead in leads})
+        # Every anchored form has its paragraph but the one whose words only the status comparison prints.
+        printed = {form for word, form in review_input.ANCHORS.items() if word not in STATUS_COMPARISON_WORDS}
+        self.assertEqual(set(review_input.ANCHORED_FORMS) & printed, set(PROFILE_ANCHOR_FORMS.values()))
+        self.assertIn("compare_status=False", inspect.getsource(review_input))
+        anchors = dict(review_input.ANCHORS)
+        self.assertEqual([], profile_anchor_problems(text, anchors, STATUS_COMPARISON_WORDS))
 
     def test_the_condition_opens_its_route_with_what_it_measured_on_an_added_line(self) -> None:
         ready = self.prepare_skill_change(files({"skills/demo/SKILL.md": self.UNSCOPED}), kept=self.METADATA)
