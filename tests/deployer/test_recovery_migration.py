@@ -17,7 +17,7 @@ import types
 import unittest
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, ClassVar, get_args, override
+from typing import Any, ClassVar, cast, get_args, override
 from unittest import mock
 
 import file_presence
@@ -3922,3 +3922,28 @@ class RunIdTests(RecoveryTestCase):
         self.assertIn(forward(unreadable), result.output)
         # The draw fails the run, before it renders, rather than the check of its backup folder before the first write.
         self.assertNotIn("Rendered and validated.", result.output)
+
+
+class StagedPathTests(DeployerTestCase):
+    RUN = "20260101-000000-stag"
+
+    def test_an_install_entry_names_the_folder_the_run_staged_its_copy_in(self) -> None:
+        # A rollback reclaims the empty folder fsops.move reserved an install's destination with only while the staged
+        # copy is still at its source, which is where the run staged it: staging/<run-id>/<kind's staging folder>.
+        for kind in KINDS:
+            with self.subTest(kind=kind.key):
+                record = journal.Journal(self.staging_run(self.RUN) / "journal.jsonl", self.RUN)
+                record.create()
+                record.install(kind.root, "alpha", ZERO_HASH)
+                [entry] = [line for line in record.entries if line["op"] == "install"]
+                self.assertEqual(
+                    self.paths.staging_root / self.RUN / kind.staging / "alpha",
+                    journal._staged_path(self.paths, self.RUN, entry),
+                )
+                fsops.remove(self.staging_run(self.RUN))
+
+    def test_an_install_entry_under_a_label_an_earlier_version_wrote_names_no_staged_folder(self) -> None:
+        for label in ("staging-adapters", "staging-wrappers"):
+            with self.subTest(label=label):
+                entry = install_entry("alpha", ZERO_HASH, "agents") | {"from": f"{label}/alpha"}
+                self.assertIsNone(journal._staged_path(self.paths, self.RUN, cast(journal.InstallEntry, entry)))

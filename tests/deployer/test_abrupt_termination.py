@@ -62,15 +62,18 @@ RECOVERS = "recovery finishes or undoes the killed run before the cancellation"
 # A child deployment: argv[1] is this checkout, argv[2] the fixture source, argv[3] its home, argv[4] the fsops function
 # to stop after, or "none", argv[5] the pattern its call must match, and the rest deploy.py's arguments. The deployer's
 # own output goes to standard error, so standard output carries only the STOPPED line. A call is described as the
-# pattern reads it: a journal entry by its op, root, and item, and a path by its POSIX form.
+# pattern reads it: a journal entry by its op, root, and item, and a path by its POSIX form. A child that stops after
+# fsops.reserve_folder moves as a file system without the C library's no-replace rename does, so each folder it moves
+# is reserved first, as fsops.move's fallback reserves it on macOS and Linux.
 CHILD = r"""
-import io, json, os, re, sys
+import errno, io, json, os, re, sys
 from contextlib import redirect_stdout
 from pathlib import Path
 checkout, source, home, function, pattern, *arguments = sys.argv[1:]
 sys.path.insert(0, checkout)
 from deployer import fsops, pipeline
 from deployer.paths import Paths
+import ctypes_bindings
 
 def describe(arguments):
     if function == "append_line":
@@ -89,6 +92,11 @@ def stopping(real):
         return result
     return wrapped
 
+def unavailable():
+    raise OSError(errno.ENOSYS, "no no-replace rename here")
+
+if function == "reserve_folder":
+    ctypes_bindings.no_replace_rename = unavailable
 if function != "none":
     setattr(fsops, function, stopping(getattr(fsops, function)))
 with redirect_stdout(sys.stderr):
@@ -115,6 +123,17 @@ def moved(source: str, destination: str) -> Boundary:
     return Boundary("move", f"{source} -> .*{destination}$")
 
 
+def reserved(destination: str) -> Boundary:
+    """The empty folder fsops.move's fallback makes at a destination ending in destination, a POSIX path pattern,
+    before it renames a folder onto it: a kill here leaves the folder still at its source and an empty one at its
+    destination."""
+    return Boundary("reserve_folder", f"{destination}$")
+
+
+# Only macOS and Linux reserve a folder's destination: Windows' own rename refuses an existing one.
+ONLY_RESERVED_THERE = pytest.mark.skipif(sys.platform == "win32", reason="Windows' rename reserves nothing")
+
+
 # The killed run, from the home the setup leaves, in the order it makes its changes: it removes delta and its adapter,
 # updates alpha, replaces the user's change to beta, whose copy it keeps under .backups, installs gamma and its adapter,
 # and updates the agent.
@@ -127,6 +146,12 @@ BEFORE_COMMIT = {
     "an install entry is journaled": journaled("install", "gamma", "agents"),
     "the last item is installed": moved(r"/\.claude-agents/reviewer\.md", r"/\.claude/agents/reviewer\.md"),
 }
+# Each reservation before the run's manifest commit, which recovery rolls back.
+RESERVED_BEFORE_COMMIT = {
+    "a removed copy's name beside it is reserved": reserved(f"/\\.claude/skills/{re.escape(transient_name('delta'))}"),
+    "the replaced copy's name beside it is reserved": reserved(f"/\\.claude/skills/{BETA_AWAY}"),
+    "an installed skill's name is reserved": reserved(r"/\.claude/skills/gamma"),
+}
 # Each boundary from the manifest commit on, which recovery finishes.
 AFTER_COMMIT = {
     "the manifest is committed": Boundary("write_atomic", r"/\.deploy-manifest\.json$"),
@@ -137,6 +162,14 @@ AFTER_COMMIT = {
     "the kept copy's move is journaled": journaled("preserve", "beta"),
     "the kept copy is moved under .backups": moved(BETA_AWAY, r"/\.backups/[^/]+/beta"),
     "the journal is deleted": Boundary("remove", f"/{re.escape(JOURNAL_FILE)}$"),
+}
+
+
+# Each reservation from the manifest commit on, which recovery finishes.
+RESERVED_AFTER_COMMIT = {
+    "a displaced copy's checking name is reserved": reserved(re.escape(checking_name("alpha"))),
+    "a displaced copy's deletion name is reserved": reserved(re.escape(deletion_name("alpha"))),
+    "the kept copy's name under .backups is reserved": reserved(r"/\.backups/[^/]+/beta"),
 }
 
 
@@ -315,8 +348,20 @@ def assert_deployed(deployed: Deployment, before: Before) -> None:
 
 @pytest.mark.parametrize("name", list(BEFORE_COMMIT))
 def test_a_run_killed_before_its_commit_is_rolled_back_and_deployed_again(deployer: Deployment, name: str) -> None:
+    assert_rolled_back_and_deployed_again(deployer, BEFORE_COMMIT[name])
+
+
+@ONLY_RESERVED_THERE
+@pytest.mark.parametrize("name", list(RESERVED_BEFORE_COMMIT))
+def test_a_run_killed_at_a_reservation_before_its_commit_is_rolled_back_and_deployed_again(
+    deployer: Deployment, name: str
+) -> None:
+    assert_rolled_back_and_deployed_again(deployer, RESERVED_BEFORE_COMMIT[name])
+
+
+def assert_rolled_back_and_deployed_again(deployer: Deployment, boundary: Boundary) -> None:
     before = prepare(deployer)
-    run, killed = kill_at(deployer, BEFORE_COMMIT[name], *KILLED_RUN)
+    run, killed = kill_at(deployer, boundary, *KILLED_RUN)
     recovered = recover(deployer, killed)
     deployer.assert_lines(
         recovered.output, f"Recovering uncommitted run {run} (rolling back)...", "  Recovery complete."
@@ -336,18 +381,30 @@ def test_a_run_killed_before_its_commit_is_rolled_back_and_deployed_again(deploy
 
 @pytest.mark.parametrize("name", list(AFTER_COMMIT))
 def test_a_run_killed_after_its_commit_is_finished(deployer: Deployment, name: str) -> None:
+    assert_finished(deployer, AFTER_COMMIT[name])
+
+
+@ONLY_RESERVED_THERE
+@pytest.mark.parametrize("name", list(RESERVED_AFTER_COMMIT))
+def test_a_run_killed_at_a_reservation_after_its_commit_is_finished(deployer: Deployment, name: str) -> None:
+    assert_finished(deployer, RESERVED_AFTER_COMMIT[name])
+
+
+def assert_finished(deployer: Deployment, boundary: Boundary) -> None:
     before = prepare(deployer)
-    run, killed = kill_at(deployer, AFTER_COMMIT[name], *KILLED_RUN)
+    run, killed = kill_at(deployer, boundary, *KILLED_RUN)
     assert deployer.manifest()["last_run_id"] == run
     committed = deployer.manifest_file.read_bytes()
     recovered = recover(deployer, killed)
-    if AFTER_COMMIT[name].function != "remove":
+    if boundary.function != "remove":
         deployer.assert_lines(
             recovered.output, f"Recovering committed run {run} (completing finalization)...", "  Recovery complete."
         )
     assert deployer.manifest_file.read_bytes() == committed
     assert_deployed(deployer, before)
-    assert (deployer.skills_dir / ".backups" / run / "beta").is_dir()
+    # Nothing but beta's displaced copy is kept, and recovery warns of nothing it left.
+    assert [path.name for path in (deployer.skills_dir / ".backups" / run).iterdir()] == ["beta"]
+    assert [line for line in recovered.output.splitlines() if "WARNING" in line and "Stale lock" not in line] == []
     assert_recovery_repeats(deployer)
     redeployed = deployer.deploy_ok(*KILLED_RUN)
     assert list(deployer.report_groups(redeployed.output, "DEPLOYED")) == ["UNCHANGED"]
@@ -367,11 +424,35 @@ def test_a_run_killed_after_its_commit_is_finished(deployer: Deployment, name: s
 def test_a_rollback_killed_partway_is_finished_by_the_next_recovery(
     deployer: Deployment, source: str, destination: str
 ) -> None:
+    pattern = source if source.startswith("/") else re.escape(source)
+    assert_rollback_finished(deployer, moved(pattern, re.escape(destination)))
+
+
+@ONLY_RESERVED_THERE
+@pytest.mark.parametrize(
+    "destination",
+    [
+        # The rollback's move of what the run installed to its checking name: this kill leaves beta at its path.
+        checking_name("beta"),
+        # Its move from there to a deletion name: this kill leaves beta at its checking name.
+        deletion_name("beta"),
+        # Its move of the copy the run replaced back to the item's path, once the installed copy is deleted.
+        "beta",
+    ],
+    ids=["its checking name", "its deletion name", "its own name"],
+)
+def test_a_rollback_killed_at_a_reservation_is_finished_by_the_next_recovery(
+    deployer: Deployment, destination: str
+) -> None:
+    assert_rollback_finished(deployer, reserved(f"/\\.claude/skills/{re.escape(destination)}"))
+
+
+def assert_rollback_finished(deployer: Deployment, boundary: Boundary) -> None:
     before = prepare(deployer)
     run, _ = kill_at(deployer, BEFORE_COMMIT["the last item is installed"], *KILLED_RUN)
-    pattern = source if source.startswith("/") else re.escape(source)
-    run_child(deployer, moved(pattern, re.escape(destination)), changes_home=RECOVERS)
-    assert not (deployer.skills_dir / "beta").exists()
+    run_child(deployer, boundary, changes_home=RECOVERS)
+    if boundary.function == "move":
+        assert not (deployer.skills_dir / "beta").exists()
     assert [path.name for path in deployer.paths.staging_root.iterdir()] == [run]
     recovered = recover(deployer, holder(deployer))
     deployer.assert_lines(
@@ -381,12 +462,26 @@ def test_a_rollback_killed_partway_is_finished_by_the_next_recovery(
     assert_recovery_repeats(deployer)
 
 
-def test_a_finalization_killed_partway_is_finished_by_the_next_recovery(deployer: Deployment) -> None:
+@pytest.mark.parametrize(
+    "boundary",
+    [
+        # Recovery keeps the displaced copy of beta under .backups; this kill leaves it there with the journal
+        # unfinished.
+        AFTER_COMMIT["the kept copy is moved under .backups"],
+        # This kill leaves it beside its item, with an empty folder of the move's own under .backups.
+        pytest.param(
+            RESERVED_AFTER_COMMIT["the kept copy's name under .backups is reserved"], marks=ONLY_RESERVED_THERE
+        ),
+    ],
+    ids=["moved", "reserved"],
+)
+def test_a_finalization_killed_partway_is_finished_by_the_next_recovery(
+    deployer: Deployment, boundary: Boundary
+) -> None:
     before = prepare(deployer)
     run, _ = kill_at(deployer, AFTER_COMMIT["the manifest is committed"], *KILLED_RUN)
     committed = deployer.manifest_file.read_bytes()
-    # Recovery keeps the displaced copy of beta under .backups; this kill leaves it there with the journal unfinished.
-    run_child(deployer, AFTER_COMMIT["the kept copy is moved under .backups"], changes_home=RECOVERS)
+    run_child(deployer, boundary, changes_home=RECOVERS)
     assert [path.name for path in deployer.paths.staging_root.iterdir()] == [run]
     recovered = recover(deployer, holder(deployer))
     deployer.assert_lines(
@@ -421,3 +516,22 @@ def test_a_rollback_killed_after_it_restored_an_adopted_copy_keeps_that_copy_on_
     )
     assert tree_state(deployer.home) == home
     assert_recovery_repeats(deployer)
+
+
+@ONLY_RESERVED_THERE
+def test_a_stale_lock_s_removal_killed_at_its_reservation_leaves_nothing_the_next_recovery_names(
+    deployer: Deployment,
+) -> None:
+    before = prepare(deployer)
+    run, killed = kill_at(deployer, BEFORE_COMMIT["the last item is installed"], *KILLED_RUN)
+    # The next deployment judges the killed run's lock stale and moves it aside; this kill leaves it in its place, and
+    # the empty folder reserving its name aside.
+    run_child(deployer, reserved(r"/\.deploy\.lock\.stale\.[^/]+"), changes_home=RECOVERS)
+    assert holder(deployer) == killed
+    recovered = recover(deployer, killed)
+    deployer.assert_lines(
+        recovered.output, f"Recovering uncommitted run {run} (rolling back)...", "  Recovery complete."
+    )
+    assert "moved aside" not in recovered.output
+    assert not list(deployer.paths.deployer_dir.glob(".deploy.lock.stale.*"))
+    assert tree_state(deployer.home) == before.home

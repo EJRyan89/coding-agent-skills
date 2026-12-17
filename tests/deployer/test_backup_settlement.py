@@ -10,6 +10,8 @@ from __future__ import annotations
 import ast
 import contextlib
 import errno
+import sys
+import unittest
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -18,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any, cast, override
 from unittest import mock
 
+import ctypes_bindings
 import file_presence
 from harness import REPOSITORY_ROOT, DeployerTestCase, backup_entry, make_directory_link
 
@@ -50,6 +53,9 @@ class Row:
     # write a file into the copy the moment before its rename, as an editor or Python may; "kill checking" ends the
     # process once the copy is at its checking name, and "kill checking written" writes into it there before the
     # recovery runs; "kill keeping" ends the process as the copy is moved under .backups, after the move is journaled.
+    # "kill reserving" and a place, "checking", "deletion", "beside", or "kept", moves as a file system without the
+    # C library's no-replace rename does, and ends the process once fsops.move has reserved that place with an empty
+    # folder of its own, before its rename.
     fault: str = ""
     # Where the copy ends: "kept" under .backups, "beside" its item, "deleting" for what is left of it at its deletion
     # name, or "deleted".
@@ -107,6 +113,26 @@ ROWS = {
     ),
     "unkept changed, killed as it is kept": Row(
         retain=False, changed=True, fault="kill keeping", warnings=("alpha changed after run",)
+    ),
+}
+
+
+# The rows of a settlement killed between a folder's reservation and its rename, which only macOS and Linux make.
+RESERVED_ROWS = {
+    "unkept unchanged, killed reserving its checking name": Row(
+        retain=False, fault="kill reserving checking", ends="deleted"
+    ),
+    "unkept unchanged, killed reserving its deletion name": Row(
+        retain=False, fault="kill reserving deletion", ends="deleted"
+    ),
+    # Written into the moment before its rename, as "written" is, so it goes back beside its item from its checking
+    # name, the reservation the kill comes after.
+    "unkept unchanged, written into, killed reserving its place beside its item": Row(
+        retain=False, fault="kill reserving beside", warnings=("alpha changed after run",)
+    ),
+    "kept unchanged, killed reserving its place under .backups": Row(retain=True, fault="kill reserving kept"),
+    "unkept changed, killed reserving its place under .backups": Row(
+        retain=False, changed=True, fault="kill reserving kept", warnings=("alpha changed after run",)
     ),
 }
 
@@ -177,6 +203,7 @@ class SettlementTests(DeployerTestCase):
 
         with ExitStack() as stack:
             stack.enter_context(mock.patch.object(DISK, "warn", side_effect=warnings.append))
+            self.killed_reserving(stack, row.fault)
             if row.fault == "stat":
                 failure = PermissionError(errno.EACCES, "Access is denied")
                 stack.enter_context(mock.patch.object(journal, "backup_unchanged", side_effect=failure))
@@ -184,9 +211,28 @@ class SettlementTests(DeployerTestCase):
                 stack.enter_context(mock.patch.object(fsops, "remove", side_effect=remove))
             if row.fault in ("hold", "hold deletion", "kill checking", "kill checking written", "kill keeping"):
                 stack.enter_context(mock.patch.object(fsops, "move", side_effect=move))
-            if row.fault in ("written", "written pyc"):
+            if row.fault in ("written", "written pyc", "kill reserving beside"):
                 stack.enter_context(mock.patch.object(hashing, "left_out", side_effect=left_out))
             yield warnings
+
+    def killed_reserving(self, stack: ExitStack, fault: str) -> None:
+        """For a "kill reserving" fault, move as a file system without the C library's no-replace rename does, so
+        fsops.move reserves each folder's destination first, and end the process once it has reserved the place the
+        fault names; nothing for any other fault."""
+        if not fault.startswith("kill reserving "):
+            return
+        reserving = {"checking": self.checking, "deletion": self.deletion, "beside": self.transient}
+        killed_at = reserving.get(fault.removeprefix("kill reserving "), self.destination)
+        real_reserve = fsops.reserve_folder
+
+        def reserve_folder(path: Path) -> None:
+            real_reserve(path)
+            if path == killed_at:
+                raise Killed
+
+        unavailable = OSError(errno.ENOSYS, "no no-replace rename here")
+        stack.enter_context(mock.patch.object(ctypes_bindings, "no_replace_rename", side_effect=unavailable))
+        stack.enter_context(mock.patch.object(fsops, "reserve_folder", side_effect=reserve_folder))
 
     def finalize(self, entry: dict[str, Any]) -> None:
         record = journal.Journal(self.staging_run(RUN) / "journal.jsonl", RUN)
@@ -239,7 +285,14 @@ class SettlementTests(DeployerTestCase):
         return ends, warnings
 
     def test_finalization_and_recovery_settle_each_backup_alike(self) -> None:
-        for case, row in ROWS.items():
+        self.assert_settled_alike(ROWS)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows' own rename reserves nothing")
+    def test_a_settlement_killed_at_a_reservation_is_settled_by_recovery_alike(self) -> None:
+        self.assert_settled_alike(RESERVED_ROWS)
+
+    def assert_settled_alike(self, rows: dict[str, Row]) -> None:
+        for case, row in rows.items():
             for path, settle in (("finalization", self.finalize), ("recovery", self.recover)):
                 with self.subTest(case=case, path=path):
                     ends, warnings = self.settled(row, settle)

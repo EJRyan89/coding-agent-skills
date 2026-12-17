@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 import file_presence
+import link_probe
 from path_containment import within
 
 from . import fsops, hashing, platform_support
@@ -42,9 +43,11 @@ class RecoveryIO(Protocol):
     def left_out(self, path: Path) -> tuple[str, ...]: ...
     def matching(self, folder: Path, pattern: str) -> list[Path]: ...
     def canonical_directory(self, path: Path) -> str: ...
+    def is_empty_folder(self, path: Path) -> bool: ...
     # fsops.move, named apart from it since the write policy reads a .move(target) on any receiver as Path.move.
     def relocate(self, source: Path, destination: Path) -> None: ...
     def remove(self, path: Path) -> None: ...
+    def remove_empty_folder(self, path: Path) -> None: ...
     def make_directories(self, path: Path) -> None: ...
     def warn(self, message: str) -> None: ...
     def report(self, lines: Sequence[str]) -> None: ...
@@ -59,6 +62,13 @@ def kind_on_disk(path: Path) -> Kind:
         return "a file" if file_presence.is_present(path) else "nothing"
     except file_presence.NotAFile:
         return "something else"
+
+
+def empty_folder_on_disk(path: Path) -> bool:
+    """Whether a folder itself, never a link to one, stands at path holding nothing, as fsops.move's reservation of a
+    folder's destination does until the rename replaces it. A path whose stat fails is no such folder, and a folder
+    whose listing fails raises that OSError."""
+    return link_probe.is_plain_directory(path) and not file_presence.listed(path)
 
 
 def hash_on_disk(path: Path) -> str | None:
@@ -96,11 +106,17 @@ class DiskIO:
     def canonical_directory(self, path: Path) -> str:
         return platform_support.canonical_directory(path)
 
+    def is_empty_folder(self, path: Path) -> bool:
+        return empty_folder_on_disk(path)
+
     def relocate(self, source: Path, destination: Path) -> None:
         fsops.move(source, destination)
 
     def remove(self, path: Path) -> None:
         fsops.remove(path)
+
+    def remove_empty_folder(self, path: Path) -> None:
+        fsops.remove_empty_folder(path)
 
     def make_directories(self, path: Path) -> None:
         fsops.make_directories(path)
@@ -268,6 +284,29 @@ class PreviewIO:
         )
         return sorted(result)
 
+    def is_empty_folder(self, path: Path) -> bool:
+        """Whether a folder itself stands at path holding nothing once the preview's changes are made: one the preview
+        made, or one on disk, each with what the preview moved into it, made in it, or took from it."""
+        found = self._found(path, follow=False)
+        if found.disk is None:
+            if not found.made:
+                return False
+            held: set[str] = set()
+        elif empty_folder_on_disk(found.disk):
+            held = set()
+        elif link_probe.is_plain_directory(found.disk):
+            held = {self._key(path / entry.name) for entry in file_presence.listed(found.disk)}
+        else:
+            return False
+        folder_key = self._key(path)
+        for entry in self._changed.values():
+            if self._key(entry.path.parent) == folder_key:
+                if entry.origin is not None or entry.made:
+                    held.add(self._key(entry.path))
+                else:
+                    held.discard(self._key(entry.path))
+        return not held
+
     def canonical_directory(self, path: Path) -> str:
         nearest = self._nearest(path)
         if nearest is None:
@@ -315,6 +354,13 @@ class PreviewIO:
         self._set(source, _Entry(source))
 
     def remove(self, path: Path) -> None:
+        self._set(path, _Entry(path))
+
+    def remove_empty_folder(self, path: Path) -> None:
+        """Remove an empty folder as fsops.remove_empty_folder does, refusing one that holds anything with the
+        platform's OSError."""
+        if not self.is_empty_folder(path):
+            raise OSError(errno.ENOTEMPTY, os.strerror(errno.ENOTEMPTY), os.fspath(path))
         self._set(path, _Entry(path))
 
     def make_directories(self, path: Path) -> None:

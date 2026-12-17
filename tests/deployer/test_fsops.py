@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, override
 from unittest import mock
@@ -37,6 +38,10 @@ def _record(event: str, arguments: tuple[object, ...]) -> None:
 
 
 sys.addaudithook(_record)
+
+
+# Only macOS and Linux reserve a folder's destination: Windows' own rename refuses an existing destination.
+ONLY_RESERVED_HERE = unittest.skipIf(sys.platform == "win32", "Windows' own rename reserves nothing")
 
 
 def _patch(test: unittest.TestCase, patcher: Any) -> None:
@@ -264,6 +269,213 @@ class FilesystemOperationTests(unittest.TestCase):
         )
         self.assertEqual(before, self.held(source))
         self.assertFalse((self.root / "moved-skill").exists())
+
+    def fallback_for_a_folder(self) -> tuple[Path, Path]:
+        """Force the fallback, with no no-replace rename, as a file system without the flag does, and give a folder to
+        move and a free destination beside it."""
+        _patch(self, mock.patch.object(ctypes_bindings, "no_replace_rename", side_effect=OSError("none here")))
+        _patch(self, mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS))
+        source = self.root / "new-skill"
+        source.mkdir()
+        (source / "SKILL.md").write_text("the run's copy\n", encoding="utf-8")
+        return source, self.root / "moved-skill"
+
+    def another_program_at_the_rename(self, act: Callable[[Path], None]) -> list[Path]:
+        """Make the platform's rename run `act` on the destination first, as another program writing there just before
+        it, then rename; returns each source it was asked to rename."""
+        real_rename = Path.rename
+        tries: list[Path] = []
+
+        def rename(path: Path, target: Path) -> Path:
+            tries.append(path)
+            if len(tries) == 1:
+                act(target)
+            return real_rename(path, target)
+
+        _patch(self, mock.patch.object(Path, "rename", rename))
+        return tries
+
+    @ONLY_RESERVED_HERE
+    def test_a_folder_made_into_after_the_check_is_refused_and_both_are_kept(self) -> None:
+        # #4082: another program writes into the destination's name between the check and the rename. The fallback
+        # holds the name with an empty folder of its own first, so the write lands inside it and the rename, which
+        # replaces only an empty folder, refuses.
+        source, destination = self.fallback_for_a_folder()
+
+        def writes_inside(target: Path) -> None:
+            target.mkdir(parents=True, exist_ok=True)  # as a program making its folder does: ours is already there
+            (target / "theirs.txt").write_text("another program's file\n", encoding="utf-8")
+
+        self.another_program_at_the_rename(writes_inside)
+        with self.assertRaises(FileExistsError) as raised:
+            fsops.move(source, destination)
+        self.assertEqual((errno.EEXIST, str(destination)), (raised.exception.errno, raised.exception.filename))
+        self.assertEqual("another program's file\n", (destination / "theirs.txt").read_text(encoding="utf-8"))
+        self.assertEqual(["theirs.txt"], [path.name for path in destination.iterdir()])
+        self.assertEqual("the run's copy\n", (source / "SKILL.md").read_text(encoding="utf-8"))
+
+    @ONLY_RESERVED_HERE
+    def test_a_file_put_in_place_of_the_reserved_folder_is_refused_and_both_are_kept(self) -> None:
+        source, destination = self.fallback_for_a_folder()
+
+        def replaces_the_reservation(target: Path) -> None:
+            target.rmdir()
+            target.write_text("another program's file\n", encoding="utf-8")
+
+        self.another_program_at_the_rename(replaces_the_reservation)
+        with self.assertRaises(FileExistsError) as raised:
+            fsops.move(source, destination)
+        self.assertEqual((errno.EEXIST, str(destination)), (raised.exception.errno, raised.exception.filename))
+        self.assertEqual("another program's file\n", destination.read_text(encoding="utf-8"))
+        self.assertEqual("the run's copy\n", (source / "SKILL.md").read_text(encoding="utf-8"))
+
+    @ONLY_RESERVED_HERE
+    def test_a_folder_destination_is_held_by_a_folder_of_the_moves_own_until_the_rename(self) -> None:
+        source, destination = self.fallback_for_a_folder()
+        seen: list[tuple[bool, list[str]]] = []
+        made: list[BaseException] = []
+
+        def another_program_makes_it(target: Path) -> None:
+            seen.append((target.is_dir(), [path.name for path in target.iterdir()]))
+            try:
+                target.mkdir()
+            except FileExistsError as refused:
+                made.append(refused)
+
+        tries = self.another_program_at_the_rename(another_program_makes_it)
+        checked = mock.Mock(wraps=platform_support.refuse_existing_destination)
+        with mock.patch.object(platform_support, "refuse_existing_destination", checked):
+            fsops.move(source, destination)
+        self.assertEqual([(True, [])], seen)
+        self.assertEqual(1, len(made))
+        self.assertEqual([source], tries)
+        checked.assert_not_called()
+        self.assertFalse(source.exists())
+        self.assertEqual("the run's copy\n", (destination / "SKILL.md").read_text(encoding="utf-8"))
+
+    def test_a_folder_destination_already_there_is_refused_naming_it(self) -> None:
+        for shape in ("empty folder", "folder", "file", "link to nothing"):
+            with self.subTest(shape):
+                self.root = Path(tempfile.mkdtemp(dir=self.root))
+                source, destination = self.fallback_for_a_folder()
+                if shape == "empty folder":
+                    destination.mkdir()
+                elif shape == "folder":
+                    destination.mkdir()
+                    (destination / "SKILL.md").write_text("old\n", encoding="utf-8")
+                elif shape == "file":
+                    destination.write_text("old\n", encoding="utf-8")
+                elif platform_support.WINDOWS:
+                    continue
+                else:
+                    destination.symlink_to(self.root / "nowhere")
+                before = sorted(path.name for path in self.root.iterdir())
+                with (
+                    mock.patch.object(platform_support, "RENAME_REPLACES", True),
+                    self.assertRaises(FileExistsError) as raised,
+                ):
+                    fsops.move(source, destination)
+                self.assertEqual((errno.EEXIST, str(destination)), (raised.exception.errno, raised.exception.filename))
+                self.assertEqual(before, sorted(path.name for path in self.root.iterdir()))
+                self.assertEqual("the run's copy\n", (source / "SKILL.md").read_text(encoding="utf-8"))
+
+    def test_a_missing_source_folder_is_named_with_its_destination_and_nothing_is_reserved(self) -> None:
+        _, destination = self.fallback_for_a_folder()
+        missing = self.root / "gone"
+        with (
+            mock.patch.object(platform_support, "RENAME_REPLACES", True),
+            self.assertRaises(FileNotFoundError) as raised,
+        ):
+            fsops.move(missing, destination)
+        self.assertEqual((str(missing), str(destination)), (raised.exception.filename, raised.exception.filename2))
+        self.assertFalse(os.path.lexists(destination))
+
+    @ONLY_RESERVED_HERE
+    def test_a_file_system_that_cannot_rename_onto_an_empty_folder_falls_back_to_the_check_and_the_rename(self) -> None:
+        # SMB, WSL's drvfs, and some FUSE file systems refuse to rename a folder onto an empty one. The reservation is
+        # removed and the move makes the check and the rename it made before, once.
+        source, destination = self.fallback_for_a_folder()
+        real_rename = Path.rename
+        tries: list[bool] = []
+
+        def rename(path: Path, target: Path) -> Path:
+            tries.append(target.exists())
+            if target.exists():
+                raise OSError(errno.EEXIST, os.strerror(errno.EEXIST), str(path), None, str(target))
+            return real_rename(path, target)
+
+        checked = mock.Mock(wraps=platform_support.refuse_existing_destination)
+        with (
+            mock.patch.object(Path, "rename", rename),
+            mock.patch.object(platform_support, "refuse_existing_destination", checked),
+        ):
+            fsops.move(source, destination)
+        self.assertEqual([True, False], tries)
+        self.assertEqual([mock.call(destination)], checked.call_args_list)
+        self.assertFalse(source.exists())
+        self.assertEqual("the run's copy\n", (destination / "SKILL.md").read_text(encoding="utf-8"))
+
+    @ONLY_RESERVED_HERE
+    def test_a_refused_rename_onto_the_reservation_is_tried_again_inside_the_one_reservation(self) -> None:
+        source, destination = self.fallback_for_a_folder()
+        real_rename = Path.rename
+        tries: list[Path] = []
+
+        def rename(path: Path, target: Path) -> Path:
+            tries.append(path)
+            if len(tries) <= 2:
+                raise PermissionError(errno.EACCES, "Access is denied", str(path), None, str(target))
+            return real_rename(path, target)
+
+        reserved = mock.Mock(wraps=fsops.reserve_folder)
+        with mock.patch.object(Path, "rename", rename), mock.patch.object(fsops, "reserve_folder", reserved):
+            fsops.move(source, destination)
+        self.assertEqual([mock.call(destination)], reserved.call_args_list)
+        self.assertEqual([source] * 3, tries)
+        self.assertEqual("the run's copy\n", (destination / "SKILL.md").read_text(encoding="utf-8"))
+
+    @ONLY_RESERVED_HERE
+    def test_a_refusal_whose_reservation_cannot_be_removed_is_raised_at_once_and_never_tried_again(self) -> None:
+        source, destination = self.fallback_for_a_folder()
+        refusal = PermissionError(errno.EACCES, "Access is denied", str(source), None, str(destination))
+        rename = mock.Mock(side_effect=refusal)
+        kept = OSError(errno.EBUSY, "Device or resource busy", str(destination))
+        with (
+            mock.patch.object(Path, "rename", rename),
+            mock.patch.object(fsops, "remove_empty_folder", side_effect=kept),
+            self.assertRaises(PermissionError) as raised,
+        ):
+            fsops.move(source, destination)
+        self.assertIs(refusal, raised.exception)
+        # The tries inside the one reservation, and no fallback after its removal failed.
+        self.assertEqual(len(NO_WAITS) + 1, rename.call_count)
+        self.assertEqual("the run's copy\n", (source / "SKILL.md").read_text(encoding="utf-8"))
+
+    @ONLY_RESERVED_HERE
+    def test_a_refusal_throughout_removes_the_reservation_and_falls_back_once(self) -> None:
+        source, destination = self.fallback_for_a_folder()
+        refusal = PermissionError(errno.EACCES, "Access is denied", str(source), None, str(destination))
+        rename = mock.Mock(side_effect=refusal)
+        with mock.patch.object(Path, "rename", rename), self.assertRaises(PermissionError) as raised:
+            fsops.move(source, destination)
+        self.assertIs(refusal, raised.exception)
+        # The tries onto the reservation, then the fallback's tries once it was removed.
+        self.assertEqual(2 * (len(NO_WAITS) + 1), rename.call_count)
+        self.assertFalse(os.path.lexists(destination))
+        self.assertEqual("the run's copy\n", (source / "SKILL.md").read_text(encoding="utf-8"))
+
+    def test_a_file_source_is_never_reserved_for(self) -> None:
+        _patch(self, mock.patch.object(ctypes_bindings, "no_replace_rename", side_effect=OSError("none here")))
+        source = self.root / "agent.md"
+        source.write_text("agent\n", encoding="utf-8")
+        reserved = mock.Mock(wraps=fsops.reserve_folder)
+        with (
+            mock.patch.object(platform_support, "RENAME_REPLACES", True),
+            mock.patch.object(fsops, "reserve_folder", reserved),
+        ):
+            fsops.move(source, self.root / "moved.md")
+        reserved.assert_not_called()
+        self.assertEqual("agent\n", (self.root / "moved.md").read_text(encoding="utf-8"))
 
     def test_each_try_of_the_fallback_checks_again_before_its_rename(self) -> None:
         # Where the rename replaces, as a POSIX rename does and Path.replace stands for here, a destination another

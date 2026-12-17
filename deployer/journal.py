@@ -499,6 +499,7 @@ def keep_backup(
     kept_at = f".backups/{run_id}/{item}"
     try:
         destination = prepare_backup_destination(io, paths, run_id, item, root)
+        _reclaim(io, destination, transient)
         if io.is_occupied(destination):
             raise DeployError(f"ERROR: Something is already at {platform_support.normalize(destination)}")
         if before_move is not None:
@@ -630,6 +631,27 @@ def _free_deletion_name(io: RecoveryIO, deletion: Path, item: str) -> Path:
             return spare
 
 
+def _reclaim(io: RecoveryIO, destination: Path, *sources: Path) -> None:
+    """Remove the empty folder fsops.move reserves a folder's destination with, where a kill between the reservation
+    and the rename left it: while destination holds a folder itself with nothing in it and one of the moves a step
+    makes to destination still has its copy at its source. An empty folder holds nothing of anyone's, so the step then
+    reads destination as the move left it before its reservation. Nothing is removed otherwise, and a failure to read
+    or remove raises its OSError for the step."""
+    if io.is_empty_folder(destination) and any(io.is_occupied(source) for source in sources):
+        io.remove_empty_folder(destination)
+
+
+def _staged_path(paths: Paths, run_id: str, entry: InstallEntry) -> Path | None:
+    """Where the run staged the copy an install entry moves into its root: the staging folder its root's label names,
+    below the run's own staging folder. None for an entry an earlier version wrote under a label no folder had
+    (LEGACY_STAGING)."""
+    item = entry["item"]
+    label = ROOT_PREFIXES[entry_root(entry)][1]
+    if entry["from"] != f"{label}/{item}":
+        return None
+    return paths.staging_root / run_id / label.removeprefix("staging").lstrip("/") / item
+
+
 def _checking_path(paths: Paths, entry: JournalEntry) -> Path:
     return root_directory(paths, entry_root(entry)) / checking_name(entry["item"])
 
@@ -671,7 +693,11 @@ def _settle_checked_backup(
     item rather than judged there."""
     item = entry["item"]
     checking = _checking_path(paths, entry)
+    transient = _item_path(paths, entry, BACKUP_SUFFIX)
     try:
+        # A kill between a move's reservation and its rename: to the checking name, or back beside the item.
+        _reclaim(io, checking, transient)
+        _reclaim(io, transient, checking)
         if not io.is_occupied(checking):
             return None
     except OSError as error:
@@ -682,7 +708,7 @@ def _settle_checked_backup(
         )
         return None
     try:
-        io.relocate(checking, _item_path(paths, entry, BACKUP_SUFFIX))
+        io.relocate(checking, transient)
     except OSError as error:
         kept_at = keep_backup(io, paths, run_id, entry, before_move, checking)
         if kept_at is not None:
@@ -821,7 +847,7 @@ def _complete_committed(io: RecoveryIO, paths: Paths, run_id: str, entries: list
     return "settled" if reconciled else "unreconciled"
 
 
-def _undo_install(io: RecoveryIO, paths: Paths, entry: InstallEntry, backup_hash: str | None) -> bool:
+def _undo_install(io: RecoveryIO, paths: Paths, run_id: str, entry: InstallEntry, backup_hash: str | None) -> bool:
     """Remove what the run installed; backup_hash is the hash of the copy it replaced, if it replaced one.
 
     A copy an earlier attempt left at the item's checking name, killed while judging it there, is first put back at
@@ -849,6 +875,12 @@ def _undo_install(io: RecoveryIO, paths: Paths, entry: InstallEntry, backup_hash
     target = _item_path(paths, entry)
     checking = _checking_path(paths, entry)
     deletion = _deletion_path(paths, entry)
+    transient = _item_path(paths, entry, BACKUP_SUFFIX)
+    staged = _staged_path(paths, run_id, entry)
+    # A kill between a move's reservation and its rename: the install, the put-back from the checking name, or the
+    # backup's restore to the item's path, and the move to the checking name.
+    _reclaim(io, target, checking, transient, *([] if staged is None else [staged]))
+    _reclaim(io, checking, target)
     if io.is_occupied(checking):
         if io.is_occupied(target):
             io.warn(f"Both {item} and {checking_name(item)} exist during rollback")
@@ -862,7 +894,6 @@ def _undo_install(io: RecoveryIO, paths: Paths, entry: InstallEntry, backup_hash
         # A kill partway through deleting the copy left the rest of it at its deletion name.
         _finish_deletion(io, deletion)
         return True
-    transient = _item_path(paths, entry, BACKUP_SUFFIX)
     if actual == backup_hash and (
         not io.is_occupied(transient)
         or (backup_hash == entry["staged_hash"] and _hash_existing(io, transient) != backup_hash)
@@ -940,6 +971,9 @@ def _restore_backup(io: RecoveryIO, paths: Paths, entry: BackupEntry) -> bool:
     item = entry["item"]
     target = _item_path(paths, entry)
     transient = _item_path(paths, entry, BACKUP_SUFFIX)
+    # A kill between a move's reservation and its rename: the run's move of the item aside, or this step's move back.
+    _reclaim(io, transient, target)
+    _reclaim(io, target, transient)
     transient_exists = io.is_occupied(transient)
     target_exists = io.is_occupied(target)
     if transient_exists and not target_exists and io.is_occupied(_checking_path(paths, entry)):
@@ -969,6 +1003,9 @@ def _undo_preserve(io: RecoveryIO, paths: Paths, run_id: str, entry: PreserveEnt
         _report(io, exc)
         return False
     transient = _item_path(paths, entry, BACKUP_SUFFIX)
+    # A kill between a move's reservation and its rename: the run's move under .backups, or this step's move back.
+    _reclaim(io, destination, transient)
+    _reclaim(io, transient, destination)
     if io.is_occupied(destination) and not io.is_occupied(transient):
         io.relocate(destination, transient)
     return True
@@ -985,7 +1022,7 @@ def _roll_back(io: RecoveryIO, paths: Paths, run_id: str, entries: list[JournalE
         match entry["op"]:
             case "install":
                 backup_hash = replaced.get((entry_root(entry), entry["item"]))
-                step = functools.partial(_undo_install, io, paths, entry, backup_hash)
+                step = functools.partial(_undo_install, io, paths, run_id, entry, backup_hash)
             case "backup":
                 step = functools.partial(_restore_backup, io, paths, entry)
             case "preserve":

@@ -310,7 +310,9 @@ class PendingRunPreviewTests(RecoveryTestCase):
         self.assertNotIn("Dropped the unterminated last line", result.output)
         self.assertTrue(journal_file.is_file())
 
-    def reads_what_it_changed(self, io: RecoveryIO, paths: object, entry: object, backup_hash: object) -> bool:
+    def reads_what_it_changed(
+        self, io: RecoveryIO, paths: object, run_id: object, entry: object, backup_hash: object
+    ) -> bool:
         """A step in _undo_install's place that reads a folder after making one inside it, which the preview cannot."""
         io.make_directories(self.skills_dir / "made")
         return io.hash_present(self.skills_dir) is not None
@@ -418,6 +420,44 @@ class PreviewIOTests(unittest.TestCase):
         self.preview.relocate(moved, self.alpha)
         self.assertEqual(hashing.hash_path(self.alpha), self.preview.hash_present(self.alpha))
         self.assertFalse(self.preview.is_occupied(moved))
+
+    def test_an_empty_folder_is_read_and_removed_as_the_disk_would_be_after_the_preview_s_changes(self) -> None:
+        # fsops.move's reservation, an empty folder itself, is what recovery reclaims. The preview answers as the disk
+        # would after its own writes: a folder it made, one on disk emptied or filled by what it moved, and never a
+        # file, a link to a folder, or nothing.
+        empty = self.root / "reserved"
+        empty.mkdir()
+        (self.root / "notes.md").write_text("notes\n", encoding="utf-8")
+        make_directory_link(self.root / "linked", empty)
+        self.laid_out()
+        for path, held in (
+            (empty, True),
+            (self.alpha, False),
+            (self.root / "notes.md", False),
+            (self.root / "linked", False),
+            (self.root / "gone", False),
+        ):
+            with self.subTest(path=path.name):
+                self.assertEqual(held, DISK.is_empty_folder(path))
+                self.assertEqual(held, self.preview.is_empty_folder(path))
+        made = self.root / "made"
+        self.preview.make_directories(made)
+        self.assertTrue(self.preview.is_empty_folder(made))
+        # What the preview moves in fills a folder, and what it moves out empties one.
+        self.preview.relocate(self.alpha / "SKILL.md", empty / "SKILL.md")
+        self.assertFalse(self.preview.is_empty_folder(empty))
+        self.assertTrue(self.preview.is_empty_folder(self.alpha))
+        self.preview.relocate(empty / "SKILL.md", made / "SKILL.md")
+        self.assertFalse(self.preview.is_empty_folder(made))
+        self.assertTrue(self.preview.is_empty_folder(empty))
+        # Its removal refuses a folder that holds anything, as rmdir does, and leaves nothing where an empty one stood.
+        with self.assertRaises(OSError) as refused:
+            self.preview.remove_empty_folder(made)
+        self.assertEqual(errno.ENOTEMPTY, refused.exception.errno)
+        self.assertTrue(self.preview.is_occupied(made))
+        self.preview.remove_empty_folder(empty)
+        self.assertFalse(self.preview.is_occupied(empty))
+        self.assertFalse(self.preview.is_empty_folder(empty))
 
     def test_a_file_read_as_a_folder_is_named_by_its_kind_unless_the_caller_takes_it_for_none(self) -> None:
         # As on disk: the destination check names a file where a root stands as no directory, never as missing, and

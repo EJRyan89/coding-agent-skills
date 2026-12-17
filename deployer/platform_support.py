@@ -464,11 +464,12 @@ RENAME_REPLACES = sys.platform != "win32"
 def refuse_existing_destination(destination: Path) -> None:
     """Raise FileExistsError for an existing destination where a rename onto it would replace it.
 
-    `fsops.move` asks it only where the C library's no-replace rename cannot be made. Windows' rename refuses an
-    existing destination itself, atomically, so nothing is checked there. Elsewhere any existing destination, a broken
-    link included, is refused before the rename; a destination created between the check and the rename is still
-    replaced, a known defect of the fallback, whose issue the move decision in docs/design.md links. A destination
-    whose stat fails raises that OSError, so the rename never replaces what it could not see.
+    `fsops.move` asks it only where the C library's no-replace rename cannot be made, for a file, and for a folder
+    whose destination it could not reserve. Windows' rename refuses an existing destination itself, atomically, so
+    nothing is checked there. Elsewhere any existing destination, a broken link included, is refused before the rename;
+    a destination created between the check and the rename is still replaced, a known defect of the fallback, whose
+    issue the move decisions in docs/design.md link. A destination whose stat fails raises that OSError, so the rename
+    never replaces what it could not see.
     """
     if RENAME_REPLACES and file_presence.is_occupied(destination):
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), os.fspath(destination))
