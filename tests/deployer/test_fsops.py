@@ -532,6 +532,43 @@ class FilesystemOperationTests(unittest.TestCase):
             removed_tree.assert_not_called()
             self.assertEqual("kept\n", (tree / "SKILL.md").read_text(encoding="utf-8"))
 
+    def test_remove_raises_a_folder_it_cannot_list_as_a_permission_error_and_touches_nothing_outside(self) -> None:
+        # A folder in the tree that refuses its listing, as one the user locked does: rmtree opens it (os.open, its
+        # descriptor-based walk on macOS and Linux) or lists it (os.scandir, its walk on Windows). The refusal is raised
+        # as the PermissionError it is, an OSError every caller of remove handles, never retried by calling the listing
+        # again, which raised a TypeError there before.
+        tree, neighbour = self.tree_beside_a_neighbour()
+        (tree / "locked").mkdir()
+        (tree / "locked" / "kept.txt").write_text("locked\n", encoding="utf-8")
+        real_open, real_scandir = os.open, os.scandir
+
+        def refused(path: object) -> bool:
+            return isinstance(path, (str, os.PathLike)) and Path(os.fspath(path)).name == "locked"
+
+        # Each stand-in takes the arguments the real call takes, flags required, so a call the real one refuses fails.
+        def opening(path: Any, flags: int, *rest: Any, **options: Any) -> int:
+            if refused(path):
+                raise PermissionError(errno.EACCES, "Permission denied", os.fspath(path))
+            return real_open(path, flags, *rest, **options)
+
+        def listing(path: Any = ".") -> Any:
+            if refused(path):
+                raise PermissionError(errno.EACCES, "Permission denied", os.fspath(path))
+            return real_scandir(path)
+
+        before = self.held(neighbour)
+        with (
+            mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS),
+            mock.patch("os.open", side_effect=opening),
+            mock.patch("os.scandir", side_effect=listing),
+            self.assertRaises(PermissionError) as raised,
+        ):
+            fsops.remove(tree)
+        self.assertIsInstance(raised.exception, OSError)
+        self.assertEqual("locked", Path(os.fspath(raised.exception.filename)).name)
+        self.assertEqual("locked\n", (tree / "locked" / "kept.txt").read_text(encoding="utf-8"))
+        self.assertEqual(before, self.held(neighbour))
+
     def test_remove_still_raises_what_clearing_read_only_cannot_fix(self) -> None:
         tree = self.root / "skill"
         (tree / "scripts").mkdir(parents=True)
