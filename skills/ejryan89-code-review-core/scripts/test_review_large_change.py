@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import review_pipeline as rp
 import review_runtime
 import review_snapshot
+from git_client import GitClient
 from github_client import CommandResult
 from review_archive import pull_directory
 from review_documents import document_format
@@ -701,7 +702,7 @@ class CheckoutDiffTests(LargeChangeFixture):
             def stderr(self) -> str:
                 return LONG_OUTPUT
 
-        class Client(review_snapshot.GitClient):
+        class Client(GitClient):
             # The diff's stream alone fails; every other git call runs as it does.
             @contextlib.contextmanager
             def stream(self, arguments: Sequence[str], **options: Any) -> Any:
