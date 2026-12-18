@@ -30,6 +30,7 @@ from review_specialists import render_entrypoint_prompt
 from test_job_tree import SHORT_LIMIT_SECONDS, FailingKernel, SignalledTree, ended
 from test_review_archive import unstatable
 from test_review_io import LONE_SURROGATE, REPEATED_KEY_JSON, REPEATED_KEY_REASON, STEERED_KEY, UNPARSEABLE_JSON
+from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
 HEAD = "b" * 40
 SOURCE = b"class Example {}\n"
@@ -422,6 +423,11 @@ REFUSED: list[tuple[str, Mutation, Outcome]] = [
         "a version run that fails",
         _change("version", ProcessResult(1, "", "error: no\nauthentication\n")),
         (RuntimeContractError, "Cannot determine GitHub Copilot CLI version: error: no authentication", 1, None),
+    ),
+    (
+        "a version run that fails at length",
+        _change("version", ProcessResult(1, "", LONG_OUTPUT)),
+        (RuntimeContractError, f"Cannot determine GitHub Copilot CLI version: {CUT_REASON}", 1, None),
     ),
     (
         "a version run that fails silently",

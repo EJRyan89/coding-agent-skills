@@ -35,7 +35,7 @@ from agent_configuration import is_agent_instruction_path
 from device_names import is_reserved_device_name
 from diff_paths import MAX_SEGMENT_UNITS, snapshot_path, unsafe_snapshot_name
 from executable_locator import find_executable
-from flat_text import flat_text
+from flat_text import flat_text, reason_line
 from git_client import OBJECT_NAME as GIT_OBJECT_ID
 from git_client import (
     GitClient,
@@ -1081,9 +1081,9 @@ def git_in(checkout: Path, runner: Runner, *arguments: str) -> GitResult:
 
 
 def git_reason(arguments: Sequence[str], result: GitResult) -> str:
-    """Why a git command that ran failed, on one line: git's stderr, or, when it printed none, the subcommand and the
-    exit code, as git_client's failure_message gives them."""
-    return flat_text(failure_message(arguments, result))
+    """Why a git command that ran failed, on one bounded line, as `reason_line` gives it: git's stderr, or, when it
+    printed none, the subcommand and the exit code, as git_client's failure_message gives them."""
+    return reason_line(failure_message(arguments, result))
 
 
 # A full object id, alone or peeled to a kind: what it names cannot change while the object exists.
@@ -1155,11 +1155,11 @@ class PrepareGitRunner:
 
 def _run_git(checkout: Path, runner: Runner, *arguments: str) -> str:
     """What git printed on stdout, whole, so a name it lists keeps every character; a one-line answer is read through
-    git_client.output_line. A failure is named by git's stderr on one line, its first stdout line when it printed no
-    stderr, or the subcommand and the exit code when it printed neither."""
+    git_client.output_line. A failure is named by git's stderr on one bounded line, as `reason_line` gives it, its first
+    stdout line when it printed no stderr, or the subcommand and the exit code when it printed neither."""
     result = git_in(checkout, runner, *arguments)
     if result.returncode != 0:
-        detail = flat_text(result.stderr) or flat_text(output_line(result.stdout)) or git_reason(arguments, result)
+        detail = reason_line(result.stderr) or reason_line(output_line(result.stdout)) or git_reason(arguments, result)
         raise RuntimeContractError(output_bytes(detail).decode("utf-8", "replace"))
     return result.stdout
 
@@ -2178,7 +2178,7 @@ def _batch_blob_size(stdout: GitStream, blob: str) -> int:
     if not header:
         # Git ended before it answered, as it does on a checkout it cannot read: its reason is the failure.
         code = stdout.wait()
-        reason = flat_text(stdout.stderr()) or f"exit code {code}"
+        reason = reason_line(stdout.stderr()) or f"exit code {code}"
         raise RuntimeContractError(f"git cat-file ended before it answered {blob}: {reason}")
     fields = header.split()
     if len(fields) == 2 and fields[1] == b"missing":
@@ -2221,7 +2221,8 @@ def git_blob_reader(checkout: Path, blobs: Sequence[str]) -> Generator[bytes, No
             if stream.read(1):
                 raise RuntimeContractError("git cat-file printed more than it was asked for")
             if (code := stream.wait()) != 0:
-                raise RuntimeContractError(f"git cat-file failed: {flat_text(stream.stderr()) or f'exit code {code}'}")
+                reason = reason_line(stream.stderr()) or f"exit code {code}"
+                raise RuntimeContractError(f"git cat-file failed: {reason}")
     except GitError as exc:
         raise RuntimeContractError(str(exc)) from exc
     finally:
@@ -2879,7 +2880,7 @@ def search_source(
                 matches.append((path, number, _match_text(found)))
             status = stream.wait()
             if status not in {0, 1}:  # 1 is no match
-                raise RuntimeContractError(flat_text(stream.stderr()) or f"git grep failed with exit code {status}")
+                raise RuntimeContractError(reason_line(stream.stderr()) or f"git grep failed with exit code {status}")
             _require_whole_search(stream)
     except GitError as exc:
         raise RuntimeContractError(str(exc)) from exc
@@ -2891,7 +2892,7 @@ def _require_whole_search(stream: GitStream) -> None:
     on, exiting 0 when another file matched and 1 when none did, so its status alone would report a result over fewer
     files than it was asked to search. Its matches go to stdout, so any line on stderr fails the search, as one the
     search cannot tell from such an error. Checked at the match limit too, for the errors printed by then."""
-    errors = flat_text(stream.stderr())
+    errors = reason_line(stream.stderr())
     if errors:
         raise RuntimeContractError(f"git grep could not search every file: {errors}")
 

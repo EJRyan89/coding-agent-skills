@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import json_writer
 from diff_paths import HUNK_HEADER, header_text, quote
-from flat_text import flat_text
+from flat_text import flat_text, reason_line
 from git_client import GitClient, GitError, Runner
 from github_client import GitHubError, replace_undecodable
 from path_keys import path_key
@@ -215,9 +215,8 @@ def _checkout_diff(
                 raise PipelineError(f"{over}, and its diff in {checkout} is over {MAX_DIFF_BYTES:,} bytes")
             status = stream.wait()
             if status != 0:
-                raise PipelineError(
-                    f"{over}, and git diff failed in {checkout}: {stream.stderr().strip() or f'exit code {status}'}"
-                )
+                reason = reason_line(stream.stderr()) or f"exit code {status}"
+                raise PipelineError(f"{over}, and git diff failed in {checkout}: {reason}")
     except GitError as exc:
         raise PipelineError(f"{over}, and git diff failed in {checkout}: {exc}") from exc
     return replace_undecodable(raw.decode("utf-8", "surrogateescape"))

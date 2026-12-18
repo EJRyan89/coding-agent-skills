@@ -3915,10 +3915,20 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         ):
             self.plan()
         self.assertEqual(
-            "Condition script failed: tools/window.py: eeeeeeeeeeeeeeee\n"
+            "Condition script failed: tools/window.py: eeeeeeeeeeeeeeee "
             "[output cut: 99984 bytes past the first 16 not kept]",
             str(raised.exception),
         )
+
+    def test_a_condition_script_s_long_error_is_its_reason_on_one_line_keeping_its_end(self) -> None:
+        # A traceback names its error last, so the reason keeps the last 500 characters, "..." marking the cut.
+        self.use_condition(
+            "import sys\nsys.stderr.write('frame\\n' * 100 + 'ValueError: boom\\n')\nsys.exit(2)\n", "traceback"
+        )
+        with self.assertRaises(rs.SpecialistError) as raised:
+            self.plan()
+        said = ("frame " * 100 + "ValueError: boom")[-500:].lstrip()
+        self.assertEqual(f"Condition script failed: tools/window.py: ...{said}", str(raised.exception))
 
     def test_a_condition_script_reads_no_stdin_of_the_reviews(self) -> None:
         self.use_condition(

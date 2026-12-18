@@ -27,7 +27,7 @@ import versions
 from atomic_file import present_when_replaced
 from bounded_process import run_bounded, without_repository_variables
 from executable_locator import COPILOT_LABEL, COPILOT_PROGRAM_INSTALL, ShellScriptsOnly, find_only_program
-from flat_text import flat_text
+from flat_text import flat_text, reason_line
 from git_client import GitClient, GitError
 from job_tree import JobRefused, process_tree
 from path_containment import resolved_path, strictly_resolved_path, within
@@ -709,10 +709,11 @@ def _copilot_version(
     runner: Runner, executable: str, execution_directory: Path, environment: Mapping[str, str], diagnostic_path: Path
 ) -> versions.Version:
     """The version the bounded `--version` run names, once the run succeeded and the version is at least the minimum.
-    A failed run is named with the reason it gave: its stderr on one line, or its exit code when it printed none."""
+    A failed run is named with the reason it gave: its stderr on one bounded line, as `reason_line` gives it, or its
+    exit code when it printed none."""
     version_result = _run_bounded(runner, [executable, "--version"], execution_directory, environment, diagnostic_path)
     if version_result.returncode != 0:
-        reason = flat_text(version_result.stderr) or f"exit code {version_result.returncode}"
+        reason = reason_line(version_result.stderr) or f"exit code {version_result.returncode}"
         raise RuntimeContractError(f"Cannot determine GitHub Copilot CLI version: {reason}")
     version = parse_copilot_version(version_result.stdout)
     if version < MINIMUM_COPILOT_CLI_VERSION:

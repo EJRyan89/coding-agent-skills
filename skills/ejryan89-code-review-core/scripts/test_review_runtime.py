@@ -54,6 +54,11 @@ from test_review_archive import unstatable
 from test_review_records import field_pattern
 from test_review_runtime_validation import directory_link
 
+# What a failed command printed at length, over many lines, and the reason it gives: one line, cut after its first
+# 500 characters with "..." marking the cut.
+LONG_OUTPUT = "error: x\n" * 200
+CUT_REASON = ("error: x " * 200)[:500].rstrip() + "..."
+
 
 class RuntimeContractTests(unittest.TestCase):
     @staticmethod
@@ -415,6 +420,16 @@ class RuntimeContractTests(unittest.TestCase):
         with self.assertRaises(RuntimeContractError) as raised:
             review_runtime._run_git(Path("checkout"), runner, "rev-parse", "HEAD")
         self.assertEqual("caf�", str(raised.exception))
+
+    def test_a_git_failure_s_long_output_is_its_reason_on_one_line_cut_after_500_characters(self) -> None:
+        for name, result in (
+            ("stderr", GitResult(128, "", LONG_OUTPUT)),
+            ("a long first line of stdout", GitResult(128, LONG_OUTPUT.replace("\n", " "), "")),
+        ):
+            with self.subTest(name), self.assertRaises(RuntimeContractError) as raised:
+                review_runtime._run_git(Path("checkout"), mock.Mock(return_value=result), "rev-parse", "HEAD")
+            self.assertEqual(CUT_REASON, str(raised.exception))
+        self.assertEqual(CUT_REASON, review_runtime.git_reason(["fetch"], GitResult(128, "", LONG_OUTPUT)))
 
     def test_source_snapshot_uses_exact_head_and_excludes_agent_instructions(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -1867,6 +1882,13 @@ class BatchFailureTests(unittest.TestCase):
             "git cat-file failed: error: one error: two", self.read(answered, 2, "error: one\nerror: two\n")
         )
         self.assertEqual("git cat-file failed: exit code 2", self.read(answered, 2, ""))
+
+    def test_a_batch_s_long_stderr_is_its_reason_on_one_line_cut_after_500_characters(self) -> None:
+        answered = f"{self.BLOB} blob 2\na\n\n".encode("ascii")
+        self.assertEqual(f"git cat-file failed: {CUT_REASON}", self.read(answered, 2, LONG_OUTPUT))
+        self.assertEqual(
+            f"git cat-file ended before it answered {self.BLOB}: {CUT_REASON}", self.read(b"", 128, LONG_OUTPUT)
+        )
 
 
 class DestinationStatTests(unittest.TestCase):
