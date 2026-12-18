@@ -28,10 +28,16 @@ from dotnet_solution import (
     read_text,
     refusal,
     same_path,
-    solution_projects,
 )
 from test_folder_walk import link_folder, reached, recording, remove_link
 from xml_reader import XmlRefused
+
+
+def read_project_keys(solution: Path, tree: Path) -> set[str]:
+    """The `project_keys` of the solution's own text, read as dotnet-format reads it, so a .slnx that cannot be read
+    raises `XmlRefused` and a file `read_bounded` refuses `FileRefused`, never a solution that lists no project."""
+    return project_keys(read_text(solution), solution, tree)
+
 
 SLN = (
     "Microsoft Visual Studio Solution File, Format Version 12.00\r\n"
@@ -92,7 +98,7 @@ class SolutionReaderTests(unittest.TestCase):
                 same_path(self.root / "Solution Items"),
                 same_path(self.root / "src/Harbor.Core/Harbor.Core.csproj"),
             },
-            solution_projects(solution, self.root),
+            read_project_keys(solution, self.root),
         )
 
     def test_an_entry_outside_the_tree_is_keyed_by_its_text_listing_no_folder_outside(self) -> None:
@@ -114,7 +120,7 @@ class SolutionReaderTests(unittest.TestCase):
         solution.write_text(text, encoding="utf-8")
         touched: list[tuple[str, bool]] = []
         with recording(touched):
-            keys = solution_projects(solution, tree)
+            keys = read_project_keys(solution, tree)
         expected = {
             same_path(tree / "App" / "App.csproj"),
             str(outside / "Other" / "Other.csproj"),
@@ -166,7 +172,7 @@ class SolutionReaderTests(unittest.TestCase):
             ["src\\Harbor.Web\\Harbor.Web.csproj", "src/Harbor.Core/Harbor.Core.csproj"],
             read_listed_projects(solution),
         )
-        self.assertEqual(2, len(solution_projects(solution, self.root)))
+        self.assertEqual(2, len(read_project_keys(solution, self.root)))
 
     def test_a_slnx_it_cannot_read_is_refused_and_an_empty_one_lists_nothing(self) -> None:
         solution = self.root / "Harbor.slnx"
@@ -176,12 +182,12 @@ class SolutionReaderTests(unittest.TestCase):
         ):
             with self.subTest(reason=reason or "malformed"):
                 solution.write_text(text, encoding="utf-8")
-                for reader in (read_listed_projects, lambda path: solution_projects(path, self.root)):
+                for reader in (read_listed_projects, lambda path: read_project_keys(path, self.root)):
                     with self.assertRaises(XmlRefused) as refused:
                         reader(solution)
                     self.assertIn(reason, str(refused.exception))
         solution.write_text("<Solution />", encoding="utf-8")
-        self.assertEqual(([], set()), (read_listed_projects(solution), solution_projects(solution, self.root)))
+        self.assertEqual(([], set()), (read_listed_projects(solution), read_project_keys(solution, self.root)))
 
     def test_is_solution_matches_either_suffix_in_any_case(self) -> None:
         self.assertTrue(is_solution(Path("Harbor.SLN")))
@@ -288,7 +294,7 @@ class BoundedReadTests(unittest.TestCase):
             solution = self.root / name
             solution.write_text(text, encoding="utf-8")
             with mock.patch.object(dotnet_solution, "READ_LIMIT_BYTES", 8):
-                for reader in (read_listed_projects, lambda path: solution_projects(path, self.root)):
+                for reader in (read_listed_projects, lambda path: read_project_keys(path, self.root)):
                     with self.subTest(solution=name, reader=reader.__name__), self.assertRaises(FileRefused) as refused:
                         reader(solution)
                     self.assertIn("larger than the reader's bound of 8 bytes", refused.exception.reason)

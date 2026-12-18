@@ -10,5 +10,27 @@
     "key: a",
     "  \u00a0 b",
     "---"
+  ],
+  "#3808 trailing spaces on a folded block scalar's line": [
+    "---",
+    "key: >",
+    "  a  ",
+    "  b",
+    "---"
+  ],
+  "#3808 a trailing tab on a folded block scalar's line": [
+    "---",
+    "key: >",
+    "  a\t",
+    "  b",
+    "---"
+  ],
+  "#3808 an empty line before a folded block scalar's first text": [
+    "---",
+    "key: >",
+    "",
+    "  a",
+    "  b",
+    "---"
   ]
 }

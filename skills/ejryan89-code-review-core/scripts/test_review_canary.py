@@ -612,15 +612,46 @@ class FixtureChangeTests(unittest.TestCase):
             pass
         self.assertEqual([], list(self.temporary.iterdir()))
 
-    def test_a_tree_is_walked_from_its_listings_alone_into_sorted_posix_paths(self) -> None:
+    def test_a_tree_is_walked_with_one_entry_stat_each_into_sorted_posix_paths(self) -> None:
         tree = self.root / "tree"
         write_tree(tree, {"b.txt": b"", "a/z.txt": b"", "a/b c/y.txt": b"", "a.txt": b""})
         (tree / "empty").mkdir()
+        entry_stats: list[tuple[str, dict[str, object]]] = []
+        real_scandir = os.scandir
+
+        class CountedEntry:
+            """A listing's entry that records each call of its own stat, which os.lstat and os.stat never see."""
+
+            def __init__(self, entry: os.DirEntry[str]) -> None:
+                self.entry, self.name, self.path = entry, entry.name, entry.path
+
+            def stat(self, **options: object) -> os.stat_result:
+                entry_stats.append((self.path, options))
+                return self.entry.stat(follow_symlinks=False)
+
+        class CountedListing:
+            def __init__(self, folder: str) -> None:
+                self.listing = real_scandir(folder)
+
+            def __enter__(self) -> list[CountedEntry]:
+                return [CountedEntry(entry) for entry in self.listing.__enter__()]
+
+            def __exit__(self, *details: object) -> None:
+                self.listing.__exit__(*details)
+
         with (
             mock.patch.object(os, "lstat", wraps=os.lstat) as lstat,
             mock.patch.object(os, "stat", wraps=os.stat) as stat,
+            mock.patch.object(os, "scandir", CountedListing),
         ):
             files = review_canary._tree_files(tree)
+        # Each entry is examined by its own DirEntry.stat, without following a link, once: Windows answers it from
+        # the listing, and Linux and macOS with one lstat.
+        listed = ["a", "a/b c", "a/b c/y.txt", "a/z.txt", "a.txt", "b.txt", "empty"]
+        self.assertEqual(
+            sorted((str(tree.joinpath(*name.split("/"))), {"follow_symlinks": False}) for name in listed),
+            sorted(entry_stats),
+        )
         self.assertEqual(
             [
                 ("a.txt", tree / "a.txt"),
@@ -631,7 +662,7 @@ class FixtureChangeTests(unittest.TestCase):
             files,
         )
         # Path.is_dir may stat the root, with or without follow_symlinks, or ask the platform directly; no entry below
-        # it is examined by a call.
+        # it is examined by os.lstat or os.stat.
         self.assertEqual(
             ([tree], []),
             (

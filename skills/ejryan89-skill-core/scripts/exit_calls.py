@@ -1,8 +1,9 @@
 """The one reading of what ends a Python program with a code: the calls that exit, the keyword each takes its code by,
 and the code an argument gives whatever the program holds. A reader compares a call with EXIT_CALLS by the dotted name
-the module's imports resolve it to (ejryan89-skill-core's python_names), never by its last part, which a method such
-as `smtp.quit()` shares. A call's code is read here as Python reads the call: call_code gives each code its arguments
-fix, a call Python refuses for its arguments included, and exit_argument the one expression it exits with otherwise.
+the module's imports resolve it to (ejryan89-skill-core's python_names), given through exit_name, so
+`builtins.SystemExit` is SystemExit, never by its last part, which a method such as `smtp.quit()` shares. A call's
+code is read here as Python reads the call: call_code gives each code its arguments fix, a call Python refuses for its
+arguments included, and exit_argument the one expression it exits with otherwise.
 
 Validation's exit tables (`tests/validation/exit_tables.py`) and its script-results policy
 (`tests/validation/skill_scripts.py`) read a script's exits by it, and so does audit-skill's inventory
@@ -26,6 +27,13 @@ NO_CODE = 0
 MESSAGE_CODE = 1
 # What an exit call Python refuses for its arguments exits with: the TypeError it raises, uncaught, exits 1.
 REFUSED_CALL_CODE = 1
+
+
+def exit_name(dotted: str) -> str:
+    """The name an exit reader compares with EXIT_CALLS and SYSTEM_EXIT for a dotted name the module's imports resolve
+    a call or a raise to: `builtins.SystemExit` as SystemExit, which it is, as `builtins.exit` is exit, which EXIT_CALLS
+    names by both spellings, and any other as it is."""
+    return SYSTEM_EXIT if dotted == f"builtins.{SYSTEM_EXIT}" else dotted
 
 
 def code_keyword(function: str) -> str | None:

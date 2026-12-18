@@ -57,7 +57,7 @@ from console import INTERRUPTED_EXIT
 from device_names import is_reserved_device_name
 from diff_paths import DRIVE
 from duplication import SKILL_CORE_SCRIPTS
-from exit_calls import EXIT_CALLS, call_code, exit_argument
+from exit_calls import EXIT_CALLS, call_code, exit_argument, exit_name
 from fsops_platform import CHECKED_TEMPORARY_DIRECTORY, TEMPORARY_DIRECTORY_CALL, write_destinations, write_nodes
 from gh_shorthands import GH_VALUE_SHORTHANDS, shorthands
 from git_subcommands import UNREAD_PART, powershell_program
@@ -2052,7 +2052,7 @@ def _unguarded_main_lines(tree: ast.Module, aliases: dict[str, str]) -> list[int
             continue
         call = statement.value if isinstance(statement, ast.Expr) else getattr(statement, "exc", None)
         runs: list[ast.expr] = [call] if isinstance(call, ast.expr) else []
-        if isinstance(call, ast.Call) and qualified_name(call.func, aliases) in EXIT_CALLS:
+        if isinstance(call, ast.Call) and exit_name(qualified_name(call.func, aliases)) in EXIT_CALLS:
             runs = [
                 given.value if isinstance(given, ast.Starred) else given
                 for given in [*call.args, *(keyword.value for keyword in call.keywords)]
@@ -2674,7 +2674,7 @@ def _contract_breaches(tree: ast.Module, locate: exit_constants.Locate) -> list[
                 (node.lineno, breach)
                 for breach in _call_breaches(node, resolver, parsers, id(node) in in_handler, holders.get(id(node)))
             ]
-            function = resolver.name(node.func)
+            function = exit_name(resolver.name(node.func))
             code = (
                 exit_argument(node, function) if function in EXIT_CALLS and call_code(node, function) is None else None
             )

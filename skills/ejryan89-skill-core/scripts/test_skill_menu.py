@@ -152,6 +152,8 @@ def test_read_menu_leaves_out_the_sidecar_beside_a_metadata_file_and_reads_any_o
         ([], {}, "source.json is not a JSON object"),
         ({"id": "no-slash"}, {}, "names no source ID"),
         ({"id": "Owner/Repo"}, {}, "names no source ID"),
+        # An ID of the right form that is too long is refused by its length, as the deployer refuses it.
+        ({"id": "o/" + "r" * 127}, {}, r"source\.json names a source ID that exceeds 128 characters$"),
         ({"id": "owner/repo"}, {"alpha": []}, "alpha.json is not a JSON object"),
         ({"id": "owner/repo"}, {"alpha": {"skill_deps": ["ghost"]}}, "has no metadata for: ghost"),
         ({"id": "owner/repo", "bundles": {"pair": {"members": ["ghost"]}}}, {}, "has no metadata for: ghost"),
@@ -189,6 +191,12 @@ def test_read_menu_refuses_a_source_it_cannot_read(
         (root / "source.json").unlink()
     with pytest.raises(skill_menu.MenuError, match=problem):
         skill_menu.read_menu(root)
+
+
+def test_read_menu_takes_a_source_id_of_the_longest_length_the_deployer_takes(tmp_path: Path) -> None:
+    # 128 characters is the longest ID the deployer takes; one more is refused, as the test above shows.
+    longest = "o/" + "r" * 126
+    assert skill_menu.read_menu(write_source(tmp_path / "source", {"id": longest}, {})).source_id == longest
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
