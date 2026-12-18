@@ -4437,6 +4437,21 @@ class UnderstoodSetTests(GuardTestCase):
                 self.assertIn("`git shell -c` runs a command its words name", self.reason)
         self.assertIsNone(self.bash("git shell", self.tree))
 
+    def test_git_remote_ext_s_command_is_one_its_words_run(self) -> None:
+        # The ext:: remote helper starts the command its address names, git-receive-pack naming any repository among
+        # them, so given an operand it is refused while a hub is guarded, as a running option is.
+        hub = self.hub.as_posix()
+        for command in (
+            f"git remote-ext x \"git-receive-pack '{hub}'\"",
+            f"git-remote-ext x \"git-receive-pack '{hub}'\"",
+            "git remote-ext origin 'git-upload-pack .'",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn("runs a command its words name", self.reason)
+                self.assertIn("`git remote-ext ", self.reason)
+        self.assertIsNone(self.bash("git remote-ext", self.tree))
+
     def test_a_git_program_started_by_its_dashed_name_is_read_as_its_git_subcommand(self) -> None:
         # git installs each of its commands as `git-<name>` under `git --exec-path`, where `git-<name>` runs as
         # `git <name>` does, taking none of git's own options.
@@ -5576,6 +5591,25 @@ class PowerShellUnderstoodSetTests(GuardTestCase):
             (f"git-receive-pack '{hub}'", self.tree),
             ("git-commit --% -m x", self.hub),
             ("env git-commit -m x", self.hub),
+            # Before --%, from a worktree, where only the dashed name is read as git.
+            ("git-push origin --% %H%", self.tree),
+            # An assignment before a dashed program, read where env wraps it.
+            ("env GIT_DIR=x git-status", self.tree),
+            # A tree the reader does not follow, where only a command's git call is read.
+            ("& { git-commit -m x }", self.hub),
+            ("try { git-commit -m x } catch {}", self.hub),
+            ("function f { git-commit -m x }; f", self.hub),
+            ("$null = git-commit -m x", self.hub),
+            (". { git-commit -m x }", self.hub),
+            ("& { & git-commit -m x }", self.hub),
+            ("while ($false) { git-commit -m x }", self.hub),
+            ("switch (1) { 1 { git-commit -m x } }", self.hub),
+            (f"& {{ git-receive-pack '{hub}' }}", self.tree),
+            (f"& {{ git-push '{hub}' main }}", self.tree),
+            (f"$null = git-push '{hub}' main", self.tree),
+            (f"function f {{ git-push '{hub}' main }}; f", self.tree),
+            (f"try {{ git-push '{hub}' main }} catch {{}}", self.tree),
+            (f"[void](git-receive-pack '{hub}')", self.tree),
         ):
             with self.subTest(command=command, cwd=cwd):
                 self.assertEqual("deny", self.powershell(command, cwd))
@@ -6785,6 +6819,8 @@ class ContractListTests(unittest.TestCase):
             for subcommand, options in hub_guard.GIT_RUNNING_OPTIONS.items()
         }
         self.assertEqual(entries(spellings), sorted(running))
+        operands = contract_names("`GIT_RUNNING_OPERANDS` names given an operand, the command line it starts:", ", the")
+        self.assertEqual(sorted(hub_guard.GIT_RUNNING_OPERANDS), sorted(operands))
         sections = contract_names("every setting of a section `GIT_SECTIONS_UNDERSTOOD` names (", ")")
         self.assertEqual(sorted(hub_guard.GIT_SECTIONS_UNDERSTOOD), sorted(sections))
         # format-patch writes there only without --stdout, which the list names beside it.
