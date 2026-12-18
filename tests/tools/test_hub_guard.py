@@ -162,14 +162,29 @@ KEPT_STEPS = (
     "Write the configuration in a command of its own.",
     "or pull with `git pull --ff-only origin main`.",
 )
-# The refusals that judge no call's place: the guard failing, and a fast-forward whose refs it could not list.
+# The steps a refusal of a command the guard could not read ends with, by what failed: Bash's grammar, the nesting
+# limit, a pwsh that is not there, and a pwsh that did not finish.
+BASH_SYNTAX_STEP = (
+    "If the shell would refuse it too, fix its syntax; otherwise write it in plain Bash with literal words, as "
+    "zsh-only syntax such as `{ ... }` without `;` or a glob qualifier is not read, and run it again."
+)
+NESTED_STEP = "Write it with substitutions and shells nested no more than 4 deep, and run it again."
+PWSH_MISSING_STEP = "Install PowerShell 7 (pwsh) so the guard can read PowerShell commands, or run it from a terminal."
+PWSH_UNFINISHED_STEP = "Run it again, as shorter commands if it is long."
+# The refusals that judge no call's place: the guard failing, or not reading the command, and a fast-forward whose refs
+# it could not list.
 UNJUDGED = (
     "The guard failed reading this command",
+    "The guard could not read this command",
     "`git merge --ff-only origin/main` is refused: the guard could not",
 )
 ELSEWHERE_STEPS = (
     "Write the git call with literal words and run it again; the guard's contract in docs/parallel-sessions.md lists "
     "what it reads.",
+    BASH_SYNTAX_STEP,
+    NESTED_STEP,
+    PWSH_MISSING_STEP,
+    PWSH_UNFINISHED_STEP,
     "Write the directory into the command itself, as `git -C <dir>` or `cd <dir> &&`, and run it again.",
     HUB_ELSEWHERE_STEP,
     "Write out the git call it stands for and run it again.",
@@ -869,17 +884,26 @@ class EndToEndTests(GuardTestCase):
                     self.enable(value)
                     self.assertEqual(expected, self.both(event))
 
-    def test_bash_nested_deeper_than_the_reader_follows_is_allowed_with_a_note_alike_in_its_own_process(self) -> None:
+    def test_bash_nested_deeper_than_the_reader_follows_is_refused_where_it_may_run_git_alike_in_its_own_process(
+        self,
+    ) -> None:
         # Bash reads this text, and the reader does not (tests/tools/test_bash_syntax.py holds both), so the event is
-        # handed over as text, past the check that Bash and the reader agree. What lies past the nesting limit is a
-        # part the guard does not read.
-        nested = "$( " * 300 + "git commit -m x" + " )" * 300
-        for command in (nested, "git status"):
+        # handed over as text, past the check that Bash and the reader agree. A text the guard could not read is refused
+        # where it may run git, and allowed with a note otherwise.
+        for command, expected in (
+            ("$( " * 300 + "git commit -m x" + " )" * 300, "deny"),
+            ("$( " * 300 + "echo x" + " )" * 300, None),
+            ("git status", None),
+        ):
             with self.subTest(command=command[:30]):
                 event = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(self.hub)}
-                self.assertIsNone(self.both(json.dumps(event)))
+                self.assertEqual(expected, self.both(json.dumps(event)))
                 self.assertNotIn("hub guard skipped", self.stderr)
-        event = {"tool_name": "Bash", "tool_input": {"command": nested}, "cwd": str(self.hub)}
+        event = {
+            "tool_name": "Bash",
+            "tool_input": {"command": "$( " * 300 + "echo x" + " )" * 300},
+            "cwd": str(self.hub),
+        }
         self.both(json.dumps(event))
         self.assertIn("nests deeper than the reader follows", self.stderr)
 
@@ -902,15 +926,15 @@ class EndToEndTests(GuardTestCase):
         self,
     ) -> None:
         # Bash runs whatever a substitution in an unquoted here-document's body holds, so one the reader refuses leaves
-        # the command unread, allowed with a note; a git write beside the here-document is still judged.
+        # the command unread, refused where it may run git; a git write beside the here-document is still judged.
         for command in (
             "cat <<EOF\n$(if [ -n x ]; then git commit -m x; fi })\nEOF",
             "cat <<EOF\n$(for x in a; { git commit -m x; })\nEOF",
         ):
             with self.subTest(command=command):
                 event = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(self.hub)}
-                self.assertIsNone(self.both(json.dumps(event)))
-                self.assertIn("Bash would not read it as written, or the guard cannot", self.stderr)
+                self.assertEqual("deny", self.both(json.dumps(event)))
+                self.assertIn("Bash would not read it as written, or the guard cannot", self.reason)
         for command in ("cat <<EOF\n$(if)\nEOF\ngit commit -m x", "git commit -m x; cat <<EOF\n$(fi)\nEOF"):
             with self.subTest(command=command):
                 event = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(self.hub)}
@@ -944,15 +968,61 @@ class ReaderFailureTests(GuardTestCase):
                 self.assertEqual("deny", self.shell(tool, "git commit -m x", self.hub))
                 self.assertIn(f"The guard failed reading this command ({type(error).__name__}: ", self.reason)
                 self.assertEqual("deny", self.shell(tool, "echo done", self.hub))
-                self.assertIsNone(self.shell(tool, "git commit -m x", self.outside()))
+                # With no hub in view, a failure is refused where the text may run git or write a file, and allowed
+                # with a note otherwise.
+                self.assertEqual("deny", self.shell(tool, "git commit -m x", self.outside()))
+                self.assertEqual(
+                    f"The guard failed reading this command ({type(error).__name__}: {error}), and it holds the word "
+                    f"git, which may run git or write a file, so it is refused. {hub_guard.REWRITE_IT}",
+                    self.reason,
+                )
+                self.assertIsNone(self.shell(tool, "echo done", self.outside()))
                 self.assertIn(f"hub guard skipped: {type(error).__name__}: ", self.stderr)
 
-    def test_an_error_before_the_guarded_hubs_in_view_are_known_is_allowed_with_a_note(self) -> None:
+    def test_an_error_before_the_guarded_hubs_in_view_are_known_is_refused_where_the_text_may_run_git(self) -> None:
         with mock.patch.object(hub_guard, "hubs_in_view", side_effect=RuntimeError("no hubs")):
-            for tool in ("Bash", "PowerShell"):
+            for tool in ("Bash", "Monitor", "PowerShell"):
                 with self.subTest(tool=tool):
-                    self.assertIsNone(self.shell(tool, "git commit -m x", self.hub))
+                    self.assertEqual("deny", self.shell(tool, "git commit -m x", self.hub))
+                    self.assertEqual(
+                        "The guard failed reading this command (RuntimeError: no hubs), and it holds the word git, "
+                        f"which may run git or write a file, so it is refused. {hub_guard.REWRITE_IT}",
+                        self.reason,
+                    )
+                    self.assertEqual("deny", self.shell(tool, "echo x > notes.txt", self.hub))
+                    self.assertIsNone(self.shell(tool, "echo done", self.hub))
                     self.assertEqual("hub guard skipped: RuntimeError: no hubs\n", self.stderr)
+
+    def test_a_reader_s_failure_with_no_hub_in_view_is_refused_where_the_text_may_run_git_or_write(self) -> None:
+        # ReadingTimeout, RecursionError, MemoryError, and a ValueError, each raised inside a tool's reader with no
+        # guarded hub in view: refused for each spelling the scan reads as git, gh, a redirection, or an escape.
+        outside = self.outside()
+        for tool, target, name in (
+            ("Bash", bash_syntax, "parse"),
+            ("Monitor", hub_guard.BashReader, "read_list"),
+            ("PowerShell", hub_guard, "powershell_events"),
+        ):
+            for error in (
+                hub_guard.ReadingTimeout("the reading time ended"),
+                RecursionError("maximum recursion depth exceeded"),
+                MemoryError(),
+                ValueError("the reader broke"),
+            ):
+                with mock.patch.object(target, name, side_effect=error):
+                    for command, trigger in (
+                        (f'git -C "{self.hub}" commit -m x', "the word git"),
+                        (f'echo y > "{self.hub}/README.md"', "a redirection `>`"),
+                        ("g''it commit -m x", "the word git"),
+                        ("git-commit -m x", "the word git"),
+                        ("gh pr checkout 1", "the word gh"),
+                        ("$'\\x67'it commit -m x", "an ANSI-C string `$'`"),
+                    ):
+                        with self.subTest(tool=tool, error=type(error).__name__, command=command):
+                            self.assertEqual("deny", self.shell(tool, command, outside))
+                            self.assertIn(f"and it holds {trigger}, which may run git or write a file", self.reason)
+                    for command in ("echo hi", "ls"):
+                        with self.subTest(tool=tool, error=type(error).__name__, command=command):
+                            self.assertIsNone(self.shell(tool, command, outside))
 
     def test_an_error_reading_a_shell_alias_is_a_part_of_the_command_the_guard_cannot_read(self) -> None:
         self.git(self.hub, "config", "alias.save", "!git commit -m x")
@@ -980,8 +1050,260 @@ class ReaderFailureTests(GuardTestCase):
                         f"while a hub is guarded. {hub_guard.REWRITE_IT} {hub_guard.DENY_REASON}",
                         self.reason,
                     )
-                    self.assertIsNone(self.shell(tool, "git commit -m x", self.outside()))
+                    # With no hub in view, refused where the text may run git or write a file.
+                    self.assertEqual("deny", self.shell(tool, "git commit -m x", self.outside()))
+                    self.assertEqual(
+                        "The guard failed reading this command (RuntimeError: the judge broke), and it holds the word "
+                        f"git, which may run git or write a file, so it is refused. {hub_guard.REWRITE_IT}",
+                        self.reason,
+                    )
+                    self.assertIsNone(self.shell(tool, "echo done", self.outside()))
                     self.assertIn("hub guard skipped: RuntimeError: the judge broke", self.stderr)
+
+
+class FailedReadScanTests(unittest.TestCase):
+    """What the guard looks for in a command it could not read: a word Bash may run as git or gh, a redirection that
+    may write a file, or an escape that may spell any letter (hub_guard.may_write)."""
+
+    def test_the_scan_finds_git_gh_a_redirection_and_an_escape_in_every_spelling(self) -> None:
+        for text, trigger in (
+            ("git status", "the word git"),
+            ("/usr/bin/git status", "the word git"),
+            ("''git status", "the word git"),
+            ("\\git status", "the word git"),
+            ("X=1 git status", "the word git"),
+            ("g''it status", "the word git"),
+            ('"g"it status', "the word git"),
+            ("g\\it status", "the word git"),
+            ('g$""it status', "the word git"),
+            ("g$''it status", "an ANSI-C string `$'`"),
+            ("g`it status", "the word git"),
+            ("g\\\r\nit status", "the word git"),
+            ("git-commit -m x", "the word git"),
+            ("git.exe status", "the word git"),
+            ("GIT status", "the word git"),
+            ("${a}git status", "the word git"),
+            ("git${a} status", "the word git"),
+            ("git$a status", "the word git"),
+            ("git", "the word git"),
+            ("echo x\ngit status", "the word git"),
+            ("echo x\r\ngit status", "the word git"),
+            ("echo `git status`", "the word git"),
+            ("x`git status`", "the word git"),
+            ("git\nx", "the word git"),
+            ("echo .git", "the word git"),
+            ("git --git-dir=x status", "the word git"),
+            ("echo --git-dir", "the word git"),
+            ("gh pr checkout 1", "the word gh"),
+            ("x;gh pr checkout 1", "the word gh"),
+            ("G\\H pr checkout 1", "the word gh"),
+            ("echo x > out.txt", "a redirection `>`"),
+            ("echo x >> out.txt", "a redirection `>`"),
+            ("echo x &> out.txt", "a redirection `>`"),
+            ("echo x >&out.txt", "a redirection `>`"),
+            ("echo x >/dev/nullx", "a redirection `>`"),
+            ("echo x >/dev/null/x", "a redirection `>`"),
+            ("echo x 2>&1x", "a redirection `>`"),
+            ("echo x >&-x", "a redirection `>`"),
+            ("echo x >", "a redirection `>`"),
+            ("echo x >&", "a redirection `>`"),
+            ("a->b", "a redirection `>`"),
+            ('echo "a -> b"', "a redirection `>`"),
+            ("$'\\x67'it status", "an ANSI-C string `$'`"),
+            ("`u{67}it status", "a PowerShell escape `` `u{ ``"),
+            ("`U{67}it status", "a PowerShell escape `` `u{ ``"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(trigger, hub_guard.may_write(text))
+
+    def test_the_scan_passes_over_words_holding_git_or_gh_and_redirections_that_write_no_file(self) -> None:
+        for text in (
+            "",
+            "echo hi",
+            'echo "unclosed',
+            "echo github digit legit gitignore",
+            "echo through high right length",
+            "echo $xgit $git_dir",
+            "echo g it",
+            "echo x 2>&1",
+            "echo x >&2; echo y",
+            "echo x >&-",
+            "echo x >/dev/null",
+            "echo x 2> /dev/null | cat",
+            "echo x &>/dev/null && echo y",
+            "(echo x >/dev/null)",
+            "echo x 2>&1|cat",
+            "echo x >/dev/null\techo",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(hub_guard.may_write(text))
+
+    def test_each_spelling_the_scan_reads_as_git_or_gh_is_one_bash_runs_it_for(self) -> None:
+        # A stub git and gh first on PATH, never the real ones, each leaving a mark when Bash runs it.
+        with tempfile.TemporaryDirectory() as folder:
+            stubs = Path(folder) / "bin"
+            stubs.mkdir()
+            for name in ("git", "gh"):
+                stub = stubs / name
+                stub.write_text(f'#!/bin/sh\n: > "$STUB_MARKS/{name}"\n', encoding="utf-8")
+                stub.chmod(0o755)
+            marks = Path(folder) / "marks"
+            for text, ran in (
+                ("g''it status", "git"),
+                ('g$""it status', "git"),
+                ("g$''it status", "git"),
+                ("${a}git status", "git"),
+                ("git${a} status", "git"),
+                ("git$a status", "git"),
+                ("true x\ngit status", "git"),
+                ("echo `git status`", "git"),
+                ("true x`git status`", "git"),
+                ("$'\\x67'it status", "git"),
+                ("G\\H pr checkout 1" if platform_support.WINDOWS else "g\\h pr checkout 1", "gh"),
+            ):
+                with self.subTest(text=text):
+                    shutil.rmtree(marks, ignore_errors=True)
+                    marks.mkdir()
+                    path = os.pathsep.join([platform_support.normalize(stubs), os.environ.get("PATH", "")])
+                    platform_support.run_tool(
+                        [bash_agreement.find_bash(), "-c", text],
+                        {"PATH": path, "STUB_MARKS": platform_support.normalize(marks)},
+                    )
+                    self.assertTrue((marks / ran).exists(), f"Bash did not run {ran} for {text!r}")
+                    self.assertIsNotNone(hub_guard.may_write(text))
+
+    def test_the_scan_reads_each_character_once(self) -> None:
+        steps = 0
+
+        class Counted(str):
+            @override
+            def __iter__(self) -> Iterator[str]:
+                nonlocal steps
+                for character in str.__iter__(self):
+                    steps += 1
+                    yield character
+
+        for run in ("g", "gi", "\\", "'", '"', "$", "`", "2>&1 ", "> /dev/null ", "`u", "x\n"):
+            text = run * 5000
+            with self.subTest(run=run):
+                steps = 0
+                self.assertIsNone(hub_guard.may_write(Counted(text)))
+                self.assertEqual(len(text), steps)
+
+    def test_the_characters_the_scan_reads_are_pinned(self) -> None:
+        self.assertEqual(frozenset("'\"\\`$\r\n"), hub_guard.SCAN_JOINERS)
+        self.assertEqual(frozenset("`$\r\n"), hub_guard.SCAN_BREAKS)
+        self.assertEqual(
+            frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"), hub_guard.SCAN_WORD_CHARACTERS
+        )
+        self.assertEqual(frozenset(" \t;|&)\n"), hub_guard.SCAN_TERMINATORS)
+        self.assertEqual("/dev/null", hub_guard.SCAN_NULL_DEVICE)
+
+
+class FailedReadTests(GuardTestCase):
+    """A command the guard could not read is refused where its text may run git or write a file (hub_guard.may_write),
+    whether or not a guarded hub is in view, and allowed with a note otherwise."""
+
+    def shell(self, tool: str, command: str, cwd: Path) -> str | None:
+        # Handed over as text: Bash and the reader do not agree on a text the reader cannot read.
+        return self.decision(json.dumps({"tool_name": tool, "tool_input": {"command": command}, "cwd": str(cwd)}))
+
+    def test_a_text_bash_would_not_read_or_the_guard_cannot_is_refused_where_it_may_run_git_or_write(self) -> None:
+        hub = self.hub
+        for command, cwd, trigger in (
+            # Bash runs the first line before it reports the second.
+            (f'git -C "{hub}" commit -m x\n)', self.tree, "the word git"),
+            ("${x:-" * 2000 + "}" * 2000 + f'; git -C "{hub}" commit -m x', self.tree, "the word git"),
+            (f"bash -c 'git -C \"{hub}\" commit -m x\n)'", self.tree, "the word git"),
+            # zsh's own syntax, which the guard reads as Bash does.
+            ("{ git status }", self.tree, "the word git"),
+            ("for f (a b) git add $f", self.tree, "the word git"),
+            ("ls *(.) > out.txt", self.tree, "a redirection `>`"),
+            # What the shell refuses too.
+            ("git commit -m 'don't'", self.tree, "the word git"),
+            # Extended globs, which the grammar does not read, Bash expanding each to the hub's path.
+            (f'shopt -s extglob\ngit -C "{hub.parent}"/@("{hub.name}") commit -m x', self.tree, "the word git"),
+            ("shopt -s extglob\necho x > @(README.md)", hub, "a redirection `>`"),
+            ("shopt -s extglob\necho x > !(x)", hub, "a redirection `>`"),
+            ("shopt -s extglob\necho x > +(README.md)", hub, "a redirection `>`"),
+        ):
+            for tool in ("Bash", "Monitor"):
+                with self.subTest(tool=tool, command=command[:60], cwd=cwd.name):
+                    self.assertEqual("deny", self.shell(tool, command, cwd))
+                    self.assertTrue(
+                        self.reason.startswith("The guard could not read this command (Bash would not read it as "),
+                        self.reason,
+                    )
+                    self.assertIn(
+                        f"), and it holds {trigger}, which may run git or write a file, so it is", self.reason
+                    )
+                    self.assertTrue(self.reason.endswith(BASH_SYNTAX_STEP if cwd == self.tree else HUB_STEP))
+
+    def test_substitutions_and_shells_nested_past_the_limit_are_refused_where_they_may_run_git(self) -> None:
+        for command in (
+            "$( " * 5 + "git commit -m x" + " )" * 5,
+            "$( " * 4 + "pwsh -Command 'git commit -m x'" + " )" * 4,
+            "echo $( " * 6 + "echo x > notes.txt" + " )" * 6,
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertTrue(self.reason.endswith(NESTED_STEP), self.reason)
+                self.assertIn("nest more than 4 deep", self.reason)
+        self.assertIsNone(self.bash("$( " * 5 + "echo x" + " )" * 5, self.tree))
+
+    def test_a_shell_nested_past_the_limit_in_powershell_is_refused_where_it_may_run_git(self) -> None:
+        def quoted(text: str) -> str:
+            return "'" + text.replace("'", "''") + "'"
+
+        nested = "git commit -m x"
+        for _ in range(5):
+            nested = f"pwsh -Command {quoted(nested)}"
+        self.assertEqual("deny", self.powershell(nested, self.tree))
+        self.assertIn("nest more than 4 deep", self.reason)
+        self.assertEqual("deny", self.powershell(f"bash -c {quoted(nested)}", self.tree))
+
+    def test_a_failed_read_holding_neither_git_nor_a_write_stays_allowed_with_its_note(self) -> None:
+        for command in ('echo "unclosed', "echo hi )", "ls *(.)", "{ ls }", "echo x >/dev/null )"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.shell("Bash", command, self.tree))
+                self.assertIn("hub guard could not judge part of the command: Bash would not read it", self.stderr)
+
+    def test_a_powershell_command_pwsh_could_not_read_is_refused_where_it_may_run_git_or_write(self) -> None:
+        outside = self.root / "not-a-repository"
+        outside.mkdir(exist_ok=True)
+        cut = Finished(0, b'{"events": [', b"")
+        listed = Finished(0, b"[]", b"")
+        for failing, patch, step in (
+            ("not found", mock.patch.object(platform_support, "find_pwsh", return_value=None), PWSH_MISSING_STEP),
+            (
+                "not started",
+                mock.patch.object(hub_guard, "run_bounded", side_effect=OSError("no pwsh")),
+                PWSH_MISSING_STEP,
+            ),
+            (
+                "timed out",
+                mock.patch.object(hub_guard, "run_bounded", side_effect=subprocess.TimeoutExpired("pwsh", 1)),
+                PWSH_UNFINISHED_STEP,
+            ),
+            ("cut", mock.patch.object(hub_guard, "run_bounded", return_value=cut), PWSH_UNFINISHED_STEP),
+            ("not its object", mock.patch.object(hub_guard, "run_bounded", return_value=listed), PWSH_UNFINISHED_STEP),
+        ):
+            with patch:
+                for cwd in (self.tree, outside):
+                    with self.subTest(failing=failing, cwd=cwd.name):
+                        self.assertEqual("deny", self.powershell("git commit -m x", cwd))
+                        self.assertTrue(self.reason.startswith("The guard could not read this command ("), self.reason)
+                        self.assertIn("and it holds the word git, which may run git or write a file", self.reason)
+                        self.assertTrue(self.reason.endswith(step), self.reason)
+                        self.assertEqual("deny", self.powershell("Write-Output x > notes.txt", cwd))
+                        self.assertIsNone(self.powershell("Get-ChildItem", cwd))
+        # A command holding a lone surrogate has no JSON form to hand pwsh. The hook refuses to read such an event, so
+        # only a caller of the reader meets one.
+        reading = hub_guard.Reading(self.environment, "git commit -m \udcff")
+        self.assertIsNone(hub_guard.powershell_events(reading.text, reading))
+        self.assertIsNotNone(reading.failed)
+        self.assertTrue(str(reading.failed).startswith("('could not hand pwsh the command ("), reading.failed)
+        self.assertEqual(hub_guard.REWRITE_IT, reading.failed[1] if reading.failed else None)
 
 
 class EventEncodingTests(GuardTestCase):
@@ -1056,14 +1378,22 @@ class ReadingBoundTests(GuardTestCase):
             )
             self.assertEqual("deny", self.decision(json.dumps(self.event("echo done", self.hub))))
             # A reading cut short before the lookups of the places it names, in either reader, with no hub of the
-            # session's own in view, is allowed with a note: no place it names was looked up as a hub's.
+            # session's own in view, is refused where the text may run git or write a file, since no place it names was
+            # looked up as a hub's, and allowed with a note otherwise.
             outside = self.root / "not-a-repository"
             outside.mkdir()
             environment = {name: value for name, value in self.environment.items() if name != "CLAUDE_PROJECT_DIR"}
             for tool in ("Bash", "PowerShell"):
                 with self.subTest(tool=tool):
                     command = f'git -C "{self.hub}" commit -m x'
-                    self.assertIsNone(self.decision(json.dumps(self.event(command, outside, tool)), environment))
+                    self.assertEqual("deny", self.decision(json.dumps(self.event(command, outside, tool)), environment))
+                    self.assertEqual(
+                        "The guard failed reading this command (ReadingTimeout: the guard did not finish reading it "
+                        "within 0 seconds), and it holds the word git, which may run git or write a file, so it is "
+                        f"refused. {hub_guard.REWRITE_IT}",
+                        self.reason,
+                    )
+                    self.assertIsNone(self.decision(json.dumps(self.event("echo done", outside, tool)), environment))
                     self.assertIn("hub guard skipped: ReadingTimeout: the guard did not finish reading it", self.stderr)
                     self.assertEqual("deny", self.decision(json.dumps(self.event(command, self.hub, tool))))
 
@@ -1191,16 +1521,19 @@ class ReadingBoundTests(GuardTestCase):
                 if expected is not None:
                     self.assertIn("ReadingTimeout: the guard did not finish reading it within 15 seconds", self.reason)
 
-    def test_a_reading_time_that_runs_out_after_the_lookups_finish_with_no_hub_in_view_is_allowed_with_a_note(
+    def test_a_reading_time_that_runs_out_after_the_lookups_finish_with_no_hub_in_view_is_refused_where_it_may_write(
         self,
     ) -> None:
-        # Every place was looked up and none is a guarded hub's, so a timeout in judging leaves no hub in view.
+        # Every place was looked up and none is a guarded hub's, so a timeout in judging leaves no hub in view: the
+        # command is refused where its text may run git or write a file, and allowed with a note otherwise.
         outside = self.root / "outside"
         outside.mkdir()
         environment = {name: value for name, value in self.environment.items() if name != "CLAUDE_PROJECT_DIR"}
         timeout = hub_guard.ReadingTimeout("the guard did not finish reading it within 15 seconds")
         with mock.patch.object(hub_guard, "denied", side_effect=timeout):
-            self.assertIsNone(self.decision(self.event("git status", outside), environment))
+            self.assertEqual("deny", self.decision(self.event("git status", outside), environment))
+            self.assertIn("), and it holds the word git, which may run git or write a file", self.reason)
+            self.assertIsNone(self.decision(self.event("echo done", outside), environment))
         self.assertIn("hub guard skipped: ReadingTimeout: the guard did not finish reading it", self.stderr)
 
     def test_a_lookup_while_judging_ends_with_the_reading_time(self) -> None:
@@ -3758,7 +4091,7 @@ class PowerShellGuardTests(GuardTestCase):
         self.assertEqual("deny", self.powershell(f"Set-Content '{notes}' GIT_WORK_TREE; git commit -m x", self.hub))
         self.assertIn(WRITES.format("commit"), self.reason)
 
-    def test_a_powershell_command_pwsh_cannot_read_is_allowed_with_a_note(self) -> None:
+    def test_a_powershell_command_pwsh_cannot_find_is_refused_where_it_may_run_git(self) -> None:
         git = shutil.which("git")
         if git is None:
             self.fail("git is not on PATH")
@@ -3772,7 +4105,12 @@ class PowerShellGuardTests(GuardTestCase):
         environment = {**self.environment, "PATH": path}
         for cwd in (self.hub, self.tree):
             with self.subTest(cwd=str(cwd)):
-                self.assertIsNone(self.powershell("git switch feat/demo", cwd, environment))
+                self.assertEqual("deny", self.powershell("git switch feat/demo", cwd, environment))
+                self.assertIn(
+                    "(could not find pwsh to read a PowerShell command), and it holds the word git", self.reason
+                )
+                self.assertTrue(self.reason.endswith((PWSH_MISSING_STEP, HUB_STEP)), self.reason)
+                self.assertIsNone(self.powershell("Get-ChildItem", cwd, environment))
                 self.assertIn("could not find pwsh", self.stderr)
 
 
@@ -4271,6 +4609,9 @@ class UnderstoodSetTests(GuardTestCase):
         outside.mkdir(exist_ok=True)
         hub = self.hub.as_posix()
         for command in (
+            # Bash 4 and later refuse this text, where the `#` comments out the close, so it is also a command the guard
+            # could not read that holds git, refused wherever it runs.
+            "cd /tmp && echo $(case x in a) $(git push) #;; esac)",
             f"cd '{hub}' && echo $(case x in a) $(git push) #;; esac)",
             f"cd '{hub}'; echo $(case x in a) $(git push) #;; esac)",
             f"cd '{hub}'\necho $(case x in a) $(git push) #;; esac)",
@@ -4285,13 +4626,10 @@ class UnderstoodSetTests(GuardTestCase):
         command = f"cat <<EOF\n$(cat <(case x in x) ; git -C '{hub}' push #;; esac))\n)\nEOF"
         with self.subTest(command=command):
             self.assertEqual("deny", self.bash(command, outside))
-        # Neither reading reaches a hub here, and a pattern a `(` opens is read alike, so these stay allowed.
-        for command in (
-            "cd /tmp && echo $(case x in a) $(git push) #;; esac)",
-            f"cd '{hub}' && echo $(case x in (a) git status;; esac)",
-        ):
-            with self.subTest(command=command):
-                self.assertIsNone(self.bash(command, outside))
+        # A pattern a `(` opens is read alike by both, so this stays allowed.
+        command = f"cd '{hub}' && echo $(case x in (a) git status;; esac)"
+        with self.subTest(command=command):
+            self.assertIsNone(self.bash(command, outside))
 
     def test_git_in_arithmetic_a_for_header_or_after_an_arithmetic_function_is_read(self) -> None:
         switch = f'git -C "{self.hub}" switch feat/demo'
@@ -4827,13 +5165,15 @@ class UnderstoodSetTests(GuardTestCase):
         self.assertEqual("deny", self.powershell(f"env -C {quoted(str(self.tree))} git commit -m x", self.hub))
         self.assertIn(UNPLACED.format("commit"), self.reason)
         self.assertIsNone(self.powershell("env git commit -m x", self.tree))
-        # PowerShell's start-ups are read to the nesting limit and no deeper.
-        for levels, expected in ((hub_guard.NESTING_LIMIT, "deny"), (hub_guard.NESTING_LIMIT + 1, None)):
+        # PowerShell's start-ups are read to the nesting limit and no deeper; one past it is a part the guard could not
+        # read, refused where the command may run git or write a file.
+        for levels, unread in ((hub_guard.NESTING_LIMIT, False), (hub_guard.NESTING_LIMIT + 1, True)):
             command = "git commit -m x"
             for _ in range(levels):
                 command = f"pwsh -c {quoted(command)}"
             with self.subTest(levels=levels):
-                self.assertEqual(expected, self.powershell(command, self.hub))
+                self.assertEqual("deny", self.powershell(command, self.hub))
+                self.assertEqual(unread, "nest more than 4 deep" in self.reason)
         # Without --%, a script a word the text does not settle holds, and a script read from standard input, are not
         # read, and no script is read with the text after --% standing in for a word. The command itself is read
         # through SHELL_READERS, which the spy does not see, so it sees only the start-up's script.

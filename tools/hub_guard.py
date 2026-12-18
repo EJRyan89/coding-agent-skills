@@ -899,6 +899,37 @@ REWRITE_IT = (
     "Write the git call with literal words and run it again; the guard's contract in docs/parallel-sessions.md lists "
     "what it reads."
 )
+# The steps a refusal of a command the guard could not read ends with (Reading.could_not_read), by what it could not
+# read: Bash the grammar refuses, nesting past NESTING_LIMIT, a pwsh it could not find or start, and a pwsh that did not
+# finish reading or whose reading it could not take.
+BASH_SYNTAX_IT = (
+    "If the shell would refuse it too, fix its syntax; otherwise write it in plain Bash with literal words, as "
+    "zsh-only syntax such as `{ ... }` without `;` or a glob qualifier is not read, and run it again."
+)
+NESTED_IT = f"Write it with substitutions and shells nested no more than {NESTING_LIMIT} deep, and run it again."
+NESTED_REASON = f"substitutions and shells nest more than {NESTING_LIMIT} deep, and the rest is not read"
+PWSH_MISSING_IT = "Install PowerShell 7 (pwsh) so the guard can read PowerShell commands, or run it from a terminal."
+PWSH_UNFINISHED_IT = "Run it again, as shorter commands if it is long."
+# What may_write looks for in a command the guard could not read. The characters that may stand between the letters of
+# a program's name Bash runs as one word: quotes, a backslash, a `$` before an empty quoted string or expansion, a
+# backquote's substitution, and a line continuation, Git Bash's `\<CR><LF>` included.
+SCAN_JOINERS = frozenset("'\"\\`$\r\n")
+# Of those, the ones that may also end a word or begin one: a backquote begins and ends a substitution, a line ends a
+# command, and a `$` begins an expansion that may be empty.
+SCAN_BREAKS = frozenset("`$\r\n")
+# The characters a name holds, so that git or gh beside one is part of a longer word, as in github or digit.
+SCAN_WORD_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
+# What ends a redirection's target: a blank, an operator, a newline, or the end of the text.
+SCAN_TERMINATORS = frozenset(" \t;|&)\n")
+SCAN_BLANKS = frozenset(" \t")
+SCAN_DIGITS = frozenset("0123456789")
+# The one file a redirection may name that writes nothing.
+SCAN_NULL_DEVICE = "/dev/null"
+GIT_TRIGGER = "the word git"
+GH_TRIGGER = "the word gh"
+REDIRECTION_TRIGGER = "a redirection `>`"
+ANSI_C_TRIGGER = "an ANSI-C string `$'`"
+CODE_POINT_TRIGGER = "a PowerShell escape `` `u{ ``"
 
 
 # The strings that spell gh's --limit, by the scope that holds them, and why each is no gh listing.
@@ -1160,8 +1191,9 @@ class Write:
 @dataclass
 class Reading:
     """What the guard read from one command: the git calls it makes, in order, the files its redirections write, the
-    parts of a git call's own words the guard does not settle, which are refused while a guarded hub is in view, and
-    notes on what it passed over. Any other part it does not read is allowed."""
+    parts of a git call's own words the guard does not settle, which are refused while a guarded hub is in view, the
+    first part it could not read, which refuses the command where its text may run git or write a file, and notes on
+    what it passed over. Any other part it does not read is allowed."""
 
     environment: Mapping[str, str]
     text: str = ""
@@ -1177,11 +1209,21 @@ class Reading:
     # The step a refusal of the command ends with, by where the session's own directory is (closing_step): looked up
     # with the hubs in view, before the command is read, so a refusal at the reading's deadline needs no lookup.
     closing: str = DENY_REASON
+    # Why the guard could not read part of the command, and the step a refusal ends with, the first such part's: the
+    # command is refused where its text may run git or write a file (failed_read_refusal). None where it read it all.
+    failed: tuple[str, str] | None = None
 
     def cannot_read(self, what: str) -> None:
         """A part of a git call's own words the guard does not settle: refused while a guarded hub is in view."""
         if what not in self.unread:
             self.unread.append(what)
+
+    def could_not_read(self, reason: str, step: str) -> None:
+        """A part of the command the guard could not read, which Bash may run all the same: noted, and the command
+        refused where its whole text may run git or write a file, whether or not a guarded hub is in view."""
+        self.notes.append(reason)
+        if self.failed is None:
+            self.failed = (reason, step)
 
     def time_left(self) -> float:
         """The seconds left of the reading time; past it, raises ReadingTimeout, which the hook refuses as a failure
@@ -3478,7 +3520,7 @@ class BashReader:
 
     def read_text(self, text: str, directory: Directory) -> Directory:
         if self.depth > NESTING_LIMIT:
-            self.reading.notes.append(f"substitutions nest more than {NESTING_LIMIT} deep, and the rest is not read")
+            self.reading.could_not_read(NESTED_REASON, NESTED_IT)
             return UNKNOWN
         if isinstance(text, bash_syntax.Source) and text.bare_case:
             # Bash 3.2 ends the substitution at the pattern's `)` and runs the rest of the line in the shell around it,
@@ -3491,7 +3533,11 @@ class BashReader:
             # have closed early and run past.
             if exc.bare_case or exc.holds_bare_case:
                 self.reading.cannot_read(BARE_CASE)
-            self.reading.notes.append(f"Bash would not read it as written, or the guard cannot ({exc})")
+            # Bash runs the lines before one it refuses, and the grammar refuses some text Bash reads, so what the guard
+            # could not read may run.
+            self.reading.could_not_read(
+                f"Bash would not read it as written, or the guard cannot ({exc})", BASH_SYNTAX_IT
+            )
             return UNKNOWN
         return self.read_list(tree, directory)
 
@@ -3775,6 +3821,8 @@ class BashReader:
                 self.nested().read_text(script, directory)
         elif program in POWERSHELL_PROGRAMS and self.depth < NESTING_LIMIT:
             read_powershell_start(program, arguments, directory.cwd, self.reading, self.depth + 1)
+        elif program in POWERSHELL_PROGRAMS:
+            self.reading.could_not_read(NESTED_REASON, NESTED_IT)
 
     def read_wrapped(
         self, wrapper: str, arguments: list[Word], directory: Directory, prefixes: list[tuple[str, Word]]
@@ -4462,7 +4510,7 @@ def powershell_events(command: str, reading: Reading) -> dict[str, Any] | None:
     """
     pwsh = platform_support.find_pwsh(reading.environment.get("PATH", ""))
     if pwsh is None:
-        reading.notes.append("could not find pwsh to read a PowerShell command")
+        reading.could_not_read("could not find pwsh to read a PowerShell command", PWSH_MISSING_IT)
         return None
     try:
         # A command holding a lone surrogate has no JSON form, which json_writer refuses here.
@@ -4478,22 +4526,26 @@ def powershell_events(command: str, reading: Reading) -> dict[str, Any] | None:
             tree=process_tree(hidden_window=True),
         )
     except subprocess.TimeoutExpired:
-        reading.notes.append(f"pwsh did not read the command in what was left of the guard's {READING_SECONDS} seconds")
+        reading.could_not_read(
+            f"pwsh did not read the command in what was left of the guard's {READING_SECONDS} seconds",
+            PWSH_UNFINISHED_IT,
+        )
         return None
     except OSError as exc:
-        reading.notes.append(f"could not start pwsh ({exc})")
+        reading.could_not_read(f"could not start pwsh ({exc})", PWSH_MISSING_IT)
         return None
     except json_writer.JsonWriteRefused as exc:
-        reading.notes.append(f"could not hand pwsh the command ({exc})")
+        reading.could_not_read(f"could not hand pwsh the command ({exc})", REWRITE_IT)
         return None
     try:
         output = json_reader.loads(result.stdout.decode("utf-8", "replace"))
     except ValueError:
+        # Output cut at POWERSHELL_OUTPUT_LIMIT is not JSON either.
         reason = reason_line(result.stderr.decode("utf-8", "replace")) or f"exit code {result.returncode}"
-        reading.notes.append(f"pwsh could not read the command ({reason})")
+        reading.could_not_read(f"pwsh could not read the command ({reason})", PWSH_UNFINISHED_IT)
         return None
     if not isinstance(output, dict):
-        reading.notes.append("pwsh answered with something other than the reader's object")
+        reading.could_not_read("pwsh answered with something other than the reader's object", PWSH_UNFINISHED_IT)
         return None
     if "error" in output:
         # PowerShell parses a whole script before it runs any of it, so a command that does not parse runs
@@ -4830,6 +4882,11 @@ class PowerShellReader:
         else:
             self.read_native_program(words, directory, stopped=False)
 
+    def past_nesting_limit(self, program: str) -> None:
+        """A shell or a PowerShell started past NESTING_LIMIT, whose script is a part the guard could not read."""
+        if program in command_wrappers.SCRIPT_SHELLS or program in POWERSHELL_PROGRAMS:
+            self.reading.could_not_read(NESTED_REASON, NESTED_IT)
+
     def read_native_program(
         self, words: list[Word], directory: Directory, stopped: bool, tail: str | None = None
     ) -> None:
@@ -4866,6 +4923,7 @@ class PowerShellReader:
         elif program == "gh":
             read_gh(arguments, directory, self.reading)
         elif self.depth >= NESTING_LIMIT:
+            self.past_nesting_limit(program)
             if stopped:
                 read_git([None], directory.cwd, self.reading)
         elif program in command_wrappers.SCRIPT_SHELLS:
@@ -4983,6 +5041,93 @@ def reached_hubs(reading: Reading, found: set[Path] | None = None) -> set[Path]:
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# A command the guard could not read
+
+
+def may_write(text: str) -> str | None:
+    """What in a command the guard could not read may run git or write a file, named for its refusal, or None: a word
+    Bash runs as git or gh in any spelling the readers settle to one (git_words), a redirection other than a
+    duplication (`2>&1`, `>&-`) or one to /dev/null, or an escape that may spell any letter. One pass over the text,
+    reading each character once, so a text the guard could not read in time is scanned in a time its length bounds.
+
+    A word is git when its letters stand with only SCAN_JOINERS between them, and no SCAN_WORD_CHARACTERS stand just
+    before or after it but across a SCAN_BREAKS character: github, digit, and $xgit are not, while `git`, g''it,
+    ${a}git, and a git after a newline are. A `>` quoted as text matches too, since telling it from a redirection
+    needs the grammar that could not read the text."""
+    word = ""  # The letters of git or gh met so far, folded.
+    word_before = False  # Whether the last character that is no joiner was a word character.
+    broken = False  # Whether a break stands since that character.
+    previous = before = ""  # The two characters before this one, for the escapes.
+    redirection = ""  # How much of a `>`'s target has been read: "", ">", "&", "digits", "blank", "null", "end".
+    null = 0  # How much of SCAN_NULL_DEVICE a "null" target has matched.
+    for character in text:
+        if previous == "$" and character == "'":
+            return ANSI_C_TRIGGER
+        if before == "`" and previous in ("u", "U") and character == "{":
+            return CODE_POINT_TRIGGER
+        before, previous = previous, character
+        if redirection:
+            redirection, null = redirection_step(redirection, null, character)
+            if redirection == REDIRECTION_TRIGGER:
+                return REDIRECTION_TRIGGER
+        elif character == ">":
+            redirection = ">"
+        if character in SCAN_JOINERS:
+            broken = broken or character in SCAN_BREAKS
+            continue
+        in_word = character in SCAN_WORD_CHARACTERS
+        if word in ("git", "gh"):
+            if broken or not in_word:
+                return GIT_TRIGGER if word == "git" else GH_TRIGGER
+            word = ""
+        elif word == "g" and character in ("i", "I", "h", "H"):
+            word = "gi" if character in ("i", "I") else "gh"
+        elif word == "gi" and character in ("t", "T"):
+            word = "git"
+        else:
+            word = "g" if character in ("g", "G") and (broken or not word_before) else ""
+        word_before, broken = in_word, False
+    if word in ("git", "gh"):
+        return GIT_TRIGGER if word == "git" else GH_TRIGGER
+    return None if redirection in ("", "digits", "end") else REDIRECTION_TRIGGER
+
+
+def redirection_step(state: str, null: int, character: str) -> tuple[str, int]:
+    """The state of may_write's reading of a `>`'s target after one more character: "" where the target ended as one
+    that writes no file, and REDIRECTION_TRIGGER where it may write one."""
+    if state == ">" and character == "&":
+        return "&", 0
+    if state in (">", "blank") and character in SCAN_BLANKS:
+        return "blank", 0
+    if state in (">", "blank") and character == SCAN_NULL_DEVICE[0]:
+        return "null", 1
+    if state in ("&", "digits") and character in SCAN_DIGITS:
+        return "digits", 0
+    if state == "&" and character == "-":
+        return "end", 0
+    if state == "null" and character == SCAN_NULL_DEVICE[null]:
+        return ("end", 0) if null + 1 == len(SCAN_NULL_DEVICE) else ("null", null + 1)
+    if state in ("digits", "end") and character in SCAN_TERMINATORS:
+        return "", 0
+    return REDIRECTION_TRIGGER, 0
+
+
+def failed_read_refusal(reading: Reading) -> str | None:
+    """Why a command with a part the guard could not read is refused: its text may run git or write a file (may_write),
+    and the guard cannot tell that it does not, whether or not a guarded hub is in view."""
+    if reading.failed is None:
+        return None
+    trigger = may_write(reading.text)
+    if trigger is None:
+        return None
+    reason, step = reading.failed
+    return (
+        f"The guard could not read this command ({reason}), and it holds {trigger}, which may run git or write a file, "
+        f"so it is refused. {step}"
+    )
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # The hook
 
 
@@ -5013,6 +5158,28 @@ def closed(reason: str, closing: str) -> str:
     return f"{reason} {closing}" if closing else reason
 
 
+def failure_refusal(exc: Exception, hub_in_view: bool, command: str | None) -> str | None:
+    """Why a command the guard failed to read or judge is refused, or None where it is allowed with a note.
+
+    Where a guarded hub is in view, or a lookup of the places the command names was cut short, it is refused, whether a
+    reader fails on nesting past Python's recursion limit or on any other error: a guard that fails may have missed a
+    git call it reads, which is unlike a part of the command it does not read. With none in view, or none known yet, it
+    is refused where the command's text may run git or write a file (may_write), which may reach a guarded hub the
+    guard has not looked up."""
+    if hub_in_view:
+        return (
+            f"The guard failed reading this command ({type(exc).__name__}: {exc}), so it is refused while a hub is "
+            f"guarded. {REWRITE_IT}"
+        )
+    trigger = None if command is None else may_write(command)
+    if trigger is None:
+        return None
+    return (
+        f"The guard failed reading this command ({type(exc).__name__}: {exc}), and it holds {trigger}, which may run "
+        f"git or write a file, so it is refused. {REWRITE_IT}"
+    )
+
+
 def guard(stream: str) -> int:
     # The command and the guarded hubs in view, known before the command is read, so that a reader or a judgment that
     # fails leaves a command the guard cannot read; None until then.
@@ -5027,6 +5194,9 @@ def guard(stream: str) -> int:
     # The step a refusal ends with (closing_step): until the session's own directory is looked up, none, so a refusal
     # then ends with the steps that hold wherever the session is, never the claim that it is in the hub.
     closing = ""
+    # A shell tool's command, once the event is known to name one, so that a failure before its hubs in view are known
+    # still refuses one that may run git or write a file.
+    command: str | None = None
     try:
         event = json_reader.loads(stream)
         tool = event.get("tool_name", "")
@@ -5050,7 +5220,8 @@ def guard(stream: str) -> int:
         elif tool in SHELL_READERS and not isinstance(tool_input.get("command"), str):
             print(f"hub guard skipped: the {tool} event names no command", file=sys.stderr)
         elif tool in SHELL_READERS:
-            reading = start_reading(tool_input["command"], cwd, environment)
+            command = tool_input["command"]
+            reading = start_reading(command, cwd, environment)
             hubs = set(reading.context_hubs)
             closing = reading.closing
             in_view = (reading.text, hubs)
@@ -5058,22 +5229,16 @@ def guard(stream: str) -> int:
             looking_up = True
             reached_hubs(reading, hubs)
             looking_up = False
-            reason = denied(reading, hubs)
+            reason = denied(reading, hubs) or failed_read_refusal(reading)
             refused = None if reason is None else closed(reason, closing)
             for note in reading.notes:
                 print(f"hub guard could not judge part of the command: {note}", file=sys.stderr)
     except Exception as exc:  # noqa: BLE001 - a broken guard must not block every tool; the regression suite pins what it refuses
         cut_short = looking_up and isinstance(exc, (ReadingTimeout, GitError))
-        if in_view is None or not (in_view[1] or cut_short):
+        failed = failure_refusal(exc, bool(in_view and in_view[1]) or cut_short, command)
+        if failed is None:
             print(f"hub guard skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
             return 0
-        # Where a guarded hub is in view, a command the guard failed to read or judge is refused, whether a reader fails
-        # on nesting past Python's recursion limit or on any other error: a guard that fails may have missed a git call
-        # it reads, which is unlike a part of the command it does not read.
-        failed = (
-            f"The guard failed reading this command ({type(exc).__name__}: {exc}), so it is refused while a hub is "
-            f"guarded. {REWRITE_IT}"
-        )
         refused = closed(failed, closing)
     if refused is not None:
         # A reason JSON cannot carry, such as one naming a path whose name decoded to a lone surrogate, gives way to
