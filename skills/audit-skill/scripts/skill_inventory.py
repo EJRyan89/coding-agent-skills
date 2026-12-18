@@ -3547,12 +3547,6 @@ def import_target(statement: ast.AST, name: str) -> str | None:
     return None
 
 
-def builtin_spelling(dotted: str) -> str:
-    """A dotted name as the exit readers compare it with exit_calls' EXIT_CALLS: `builtins.SystemExit` as SystemExit,
-    which it is, as `builtins.exit` is exit, and any other as it is."""
-    return exit_calls.SYSTEM_EXIT if dotted == f"builtins.{exit_calls.SYSTEM_EXIT}" else dotted
-
-
 class NameScopes:
     """Where each name a script reads is bound, as Python resolves it: the function, lambda, class, or module whose own
     bindings hold the name, a `global` or a `nonlocal` statement moving a binding to the scope it names, and a class
@@ -3772,7 +3766,7 @@ class CallTargets:
             found = [text, *(f"{module}.{text}" for module in self.names.stars if module)]
         else:
             found = [qualified_name(node, {root.id: target}) for target in self.imports[key] if target]
-        return list(dict.fromkeys(map(builtin_spelling, found)))
+        return list(dict.fromkeys(map(exit_calls.exit_name, found)))
 
     def dotted(self, node: ast.expr) -> str:
         """The first dotted name `resolved` gives, or "" for none."""
@@ -4130,10 +4124,10 @@ class ExitSites:
         if root is None:
             return frozenset(), True
         qualified = qualified_name(node, {})
-        written = builtin_spelling(qualified)
+        written = exit_calls.exit_name(qualified)
         rest = qualified[len(root.id) :]
         starred = {
-            builtin_spelling(f"{star}.{root.id}") + rest
+            exit_calls.exit_name(f"{star}.{root.id}") + rest
             for star in self.scopes.stars
             if star is not None and standard_module(star) and f"{star}.{root.id}" in exit_calls.EXIT_CALLS
         }
@@ -4150,7 +4144,7 @@ class ExitSites:
         if key not in self.targets:
             self.targets[key] = frozenset(import_target(each.node, root.id) for each in self.scopes.sites[key])
         names = frozenset(
-            written if target is None else builtin_spelling(target + rest) for target in self.targets[key]
+            written if target is None else exit_calls.exit_name(target + rest) for target in self.targets[key]
         )
         if starred and owner is self.tree:
             return names | starred, False

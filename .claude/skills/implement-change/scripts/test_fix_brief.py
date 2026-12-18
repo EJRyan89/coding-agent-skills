@@ -22,6 +22,8 @@ import lessons_patterns
 import private_folder
 from git_client import GitClient, GitResult
 from github_client import CommandResult, GitHubClient
+from implementation_profile import CONTRACT_FILES_HEADING
+from markdown_sections import markdown_section
 
 REPOSITORY = Path(__file__).resolve().parents[4]
 # A catalogue of one pattern, whose heading stands at line 5 and whose one form a fixture file holds.
@@ -1006,3 +1008,19 @@ def test_contract_entries_are_the_section_s_prose_spans_on_their_lines(tmp_path:
         (5, "tools/", "tools/reader.py"),
         (11, "docs/a.md", "docs/a.md"),
     ]
+
+
+def test_contract_entries_end_where_markdown_section_ends_the_section(tmp_path: Path) -> None:
+    # The section ends where markdown_section ends it, the one end rule: at an indented `## ` heading, a `# ` heading,
+    # and an empty `## ` heading, as CommonMark reads each, and not at a `## ` line a blockquote holds. Each end
+    # follows a paragraph, since an indented line after a list item and a blank line continues the item.
+    (tmp_path / "docs").mkdir()
+    profile = tmp_path / "docs" / "implementing-changes.md"
+    for end in ("  ## Other", "# Top", "## "):
+        with_end = f"# Implementing changes\n\n## Contract files\n\n`a.py` holds it.\n\n{end}\n\n- `b.py`.\n"
+        profile.write_text(with_end, encoding="utf-8")
+        assert fix_brief.contract_entries(tmp_path, ["a.py", "b.py"]) == [(5, "a.py", "a.py")], end
+        assert markdown_section(with_end, CONTRACT_FILES_HEADING) == "\n`a.py` holds it.\n"
+    quoted = "## Contract files\n\n- `a.py`;\n\n> ## Quoted\n\n- `b.py`.\n\n## Next\n\n- `c.py`.\n"
+    profile.write_text(quoted, encoding="utf-8")
+    assert fix_brief.contract_entries(tmp_path, ["a.py", "b.py", "c.py"]) == [(3, "a.py", "a.py"), (7, "b.py", "b.py")]
