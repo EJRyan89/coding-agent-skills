@@ -819,9 +819,12 @@ def source_contract(run: str, role: str) -> str:
     """The input contract's rule for a lazy snapshot, naming the role's two source commands."""
     script = "<core>/scripts/review_source.py"
     return (
-        "- SOURCE_ROOT starts with only the changed files and the analyzer settings, so a file missing\n"
-        "  there may still be in the head commit. To read any other file, run this command with its\n"
-        "  repository-relative path in place of <path>, then Read the file it prints:\n"
+        "- SOURCE_ROOT starts with only the changed files, the analyzer settings, and every file whose\n"
+        "  path holds a $, so a file missing there may still be in the head commit. It holds a code file\n"
+        "  kept in an agent folder in source-snapshot-text, with each agent folder's dot spelled dot-:\n"
+        "  .claude/hooks/a.py as source-snapshot-text/dot-claude/hooks/a.py. To read any other file,\n"
+        "  run this command with its repository-relative path in place of <path>, then Read the file it\n"
+        "  prints:\n"
         f'  {PYTHON} -B "{script}" source-file --run "{run}" --role "{role}" --path=\'<path>\'\n'
         "  It prints SOURCE_FILE <file>, EXCLUDED <path> <reason> for a file left out of the review\n"
         "  (judge it from the diff), or FAILED when the commit has no such file. To search the code,\n"

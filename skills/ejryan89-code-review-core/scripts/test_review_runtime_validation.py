@@ -2199,7 +2199,7 @@ MANIFEST_ACCEPTED: list[tuple[str, Callable[[], dict[str, Any]], ManifestMutatio
         ),
     ),
     (
-        # It reads only what the lazy snapshot holds anyway: the changed files and the analyzer settings.
+        # It reads only what the lazy snapshot holds anyway: the changed files, the analyzer settings, and the $ paths.
         "a condition that declares it reads no other path",
         _specialists_manifest,
         _put(("conditions", "window", "reads"), []),

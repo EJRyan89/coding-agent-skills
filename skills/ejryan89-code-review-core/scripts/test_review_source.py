@@ -29,6 +29,7 @@ import bash_syntax
 import git_client
 import review_guard
 import review_runtime
+import review_snapshot
 import review_source
 import whole_number
 from executable_locator import find_program
@@ -795,6 +796,41 @@ class CitedFileTests(LazySnapshotFixture):
                     commit=commit,
                     staging=self.run_directory,
                 )
+
+
+class DollarPathSizeTests(LazySnapshotFixture):
+    ROUTE: ClassVar[bytes] = b"export const loader = () => null\n"
+    EXTRA: ClassVar[dict[str, bytes]] = {"src/route.$id.tsx": ROUTE}
+
+    def test_a_path_holding_a_dollar_sign_is_written_up_front_so_its_bytes_count_toward_the_size_limit(self) -> None:
+        # A lazy snapshot once listed such a file to fetch, and only a fetch counted its bytes. prepare now writes it
+        # up front (#3345), so a lazy snapshot its dollar-sign files take past the size limit is refused, as one
+        # written whole is, and leaves nothing behind.
+        written = len(CHANGED.encode()) + len(b"[tool.ruff]\nline-length = 120\n") + len(self.ROUTE)
+        upfront = review_snapshot.lazy_upfront(())
+        for limit in (written - 1, written):
+            destination = self.root / f"limit-{limit}"
+            with self.subTest(limit=limit), mock.patch.object(review_runtime, "MAX_SOURCE_SNAPSHOT_BYTES", limit):
+
+                def snapshot(destination: Path = destination) -> dict[str, Any]:
+                    return materialize_source_snapshot(
+                        self.checkout,
+                        REPOSITORY,
+                        self.head,
+                        destination,
+                        changed_paths=["src/changed.py"],
+                        upfront=upfront,
+                    )
+
+                if limit < written:
+                    with self.assertRaisesRegex(RuntimeContractError, "Source snapshot exceeds the size limit"):
+                        snapshot()
+                    self.assertFalse(destination.exists())
+                else:
+                    metadata = snapshot()
+                    self.assertIn("src/route.$id.tsx", metadata["source_hashes"])
+                    self.assertNotIn("src/route.$id.tsx", metadata["fetchable"])
+                    self.assertEqual(self.ROUTE, (destination / "src" / "route.$id.tsx").read_bytes())
 
 
 class SearchTests(LazySnapshotFixture):
