@@ -6978,6 +6978,13 @@ BRACE_LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_
         # A `,` inside a nested brace, read from as a start after other text, which only refuses more, through the
         # braces it lies inside.
         ("{x{a,C},}:y", None, "C:/"),
+        # A path an inner brace starts, where the outer brace's alternatives start none, ends with the outer brace's
+        # alternative, after a brace before it too; and a `{` that opens no expansion is read from the point after it.
+        ('{x{a,"/d"},b}', None, "/d"),
+        ('{x{a,b}{c,"/d"},e}', None, "/d"),
+        ('x{"/d/x"}', None, "/d/"),
+        # A number's first and last items each start a share of their own, so its shares are several.
+        ('{"//",}{9..10}/x', None, "."),
         # As many starts as are read, which are read, in a word long enough for the work (WORK_READ).
         ("{" + ",".join(BRACE_LETTERS[:64]) + "}{" + ",".join(BRACE_LETTERS[:64]) + "}" + "x" * 2048, None, None),
     ],
