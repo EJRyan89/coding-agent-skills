@@ -152,8 +152,9 @@ def verify_reviewer(state: RunState) -> None:
 
 
 def _materialized_hashes(state: RunState) -> dict[str, str]:
-    """The hashes of the files under the run's reviewer root and of its suite profiles, each checked against the file
-    again, refusing a file the root holds that its materialization does not list; none without a reviewer root."""
+    """The hashes of the files under the run's reviewer root, of its suite profiles, and of its suite conditions'
+    scripts, each checked against the file again, refusing a file the root holds that its materialization does not
+    list; none without a reviewer root."""
     if state["reviewer_root"] is None:
         return {}
     root = Path(state["reviewer_root"])
@@ -165,7 +166,7 @@ def _materialized_hashes(state: RunState) -> dict[str, str]:
     added = sorted(_snapshot_files(root) - {*metadata["source_hashes"], MATERIALIZATION_FILE})
     if added:
         raise SpecialistError(f"files it does not list: {', '.join(added)}")
-    return {**metadata["source_hashes"], **metadata.get("suite_profiles", {})}
+    return {**metadata["source_hashes"], **metadata.get("suite_profiles", {}), **metadata.get("suite_conditions", {})}
 
 
 def with_results(plan: dict[str, Any], results: Mapping[str, Path] | None) -> dict[str, Any]:

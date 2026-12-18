@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -99,11 +100,15 @@ from review_runtime import (
     SnapshotFull,
     cited_file,
     declared_reviewer_files,
+    is_suite_condition,
     match_cut,
     require_snapshot_source,
     specialist_inputs,
+    suite_condition,
+    suite_condition_files,
+    suite_condition_hashes,
+    suite_profile_hashes,
     suite_profile_path,
-    suite_profiles,
     title_type,
     validate_adapter_manifest,
     verify_source_snapshot,
@@ -140,6 +145,10 @@ CONDITION_OUTPUT_VARIABLE = "CODE_REVIEW_CONDITION_OUTPUT"
 # author's diff and head, such as the passages of documents that name a changed file, and a reviewer that reads it
 # carries it on every later turn, so it is cut here rather than left to fill the reviewer's context.
 CONDITION_FILE_BYTES = 32 * 1024
+# A suite condition that closes its route writes the one line `CLOSED <reason>` to its file, at most this long.
+CLOSED_WORD = "CLOSED "
+GENERIC_CATEGORY = "General"  # the category of the generic reviewer's findings
+CLOSED_LINE_BYTES = 4 * 1024
 # Each way a role may write a severity, as the record spells it or in words, as in MUST FIX, and the severity it is.
 SEVERITY: dict[str, Severity] = {
     spelling: severity for severity in SEVERITIES for spelling in (severity, severity.replace("_", " "))
@@ -468,11 +477,24 @@ def load_materialized_manifest(reviewer_root: Path) -> tuple[dict[str, Any], str
     # the hash taken when the reviewer was materialized. Prepare, each inline hand-out, check, and finalize all run
     # this check (review_dispatch.verify_reviewer), so a deployment that changed it before then fails the pull request.
     suite = READ.json_object(materialization.get("suite_profiles", {}), "materialization.suite_profiles")
-    if set(suite) != set(suite_profiles(manifest)):
+    try:
+        profiles = suite_profile_hashes(manifest)
+        conditions = suite_condition_hashes(manifest)
+    except RuntimeContractError as exc:
+        raise SpecialistError(str(exc)) from exc
+    if set(suite) != set(profiles):
         raise SpecialistError("Reviewer materialization suite profiles do not match the manifest")
     for profile, expected in suite.items():
-        if hashlib.sha256(suite_profile_path(profile).read_bytes()).hexdigest() != expected:
+        if profiles[profile] != expected:
             raise SpecialistError(f"Suite profile does not match its materialized hash: {profile}")
+    # A suite condition's scripts run from where their owner is deployed, so they are held to the hashes taken when
+    # the reviewer was materialized the same way, before any of them runs.
+    scripts = READ.json_object(materialization.get("suite_conditions", {}), "materialization.suite_conditions")
+    if set(scripts) != set(conditions):
+        raise SpecialistError("Reviewer materialization suite conditions do not match the manifest")
+    for script, expected in scripts.items():
+        if conditions[script] != expected:
+            raise SpecialistError(f"Suite condition script does not match its materialized hash: {script}")
     return manifest, READ.hex_digest(materialization.get("source_commit"), "materialization.source_commit", 40, 64)
 
 
@@ -488,7 +510,13 @@ def evaluate_condition(
     can hold to end what it starts, is ended and fails the review. One whose processes could not be ended fails it
     too, saying that it started and they may still run, never that it could not run.
     """
-    path = reviewer_root.joinpath(*PurePosixPath(script).parts)
+    suite = script.startswith(SUITE_PROFILE_PREFIX)
+    try:
+        path = next(iter(suite_condition_files(script).values())) if suite else None
+    except RuntimeContractError as exc:
+        raise SpecialistError(str(exc)) from exc
+    if path is None:
+        path = reviewer_root.joinpath(*PurePosixPath(script).parts)
     environment = {
         **non_interactive_environment(),
         CONDITION_DIFF_VARIABLE: str(diff_file),
@@ -512,13 +540,38 @@ def evaluate_condition(
         ) from exc
     except OSError as exc:
         raise SpecialistError(f"Condition script could not run: {script}: {exc}") from exc
+    stderr, stdout = (stream.decode("utf-8", "replace").strip() for stream in (process.stderr, process.stdout))
+    detail = stderr or stdout or f"exit code {process.returncode}"
     if process.returncode == 0:
         return True
     if process.returncode == 1:
+        if suite and not _stated_close(output):
+            raise SpecialistError(
+                f"Condition script closed its route without stating why, as a suite condition must: {script}: {detail}"
+            )
         return False
-    stderr, stdout = (stream.decode("utf-8", "replace").strip() for stream in (process.stderr, process.stdout))
-    detail = stderr or stdout or f"exit code {process.returncode}"
     raise SpecialistError(f"Condition script failed: {script}: {detail}")
+
+
+def _stated_close(output: Path) -> bool:
+    """Whether a suite condition that exited 1 wrote, as all its file holds, the one line `CLOSED <reason>`: the proof
+    that it closed its route on purpose. Python exits 1 too on an exception at import, before the script's own
+    handling can run, and a sibling lookup that ends the process exits 1 on purpose, so the exit alone would close a
+    route that a failure should fail."""
+    try:
+        status = output.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(status.st_mode) or status.st_size > CLOSED_LINE_BYTES:
+        return False
+    try:
+        text = output.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return False
+    except OSError as exc:
+        raise SpecialistError(f"Condition output cannot be read: {output.name}: {exc.strerror or exc}") from exc
+    line = text.removesuffix("\n")
+    return line.startswith(CLOSED_WORD) and bool(line.removeprefix(CLOSED_WORD).strip()) and "\n" not in line
 
 
 def condition_output(path: Path) -> tuple[bytes, int] | None:
@@ -631,7 +684,13 @@ def condition_reads(
     for specialist in manifest["specialists"]:
         if specialist["when"] is None or not _matched(specialist, changed, renamed):
             continue
-        reads = manifest["conditions"][specialist["when"]].get("reads")
+        condition = manifest["conditions"][specialist["when"]]
+        # A suite condition reads the suite's own patterns, and those its manifest adds, never in their place.
+        reads = (
+            [*suite_condition(condition["script"]).reads, *condition.get("reads", [])]
+            if is_suite_condition(condition)
+            else condition.get("reads")
+        )
         if reads is None:
             return None
         patterns.extend(pattern for pattern in reads if pattern not in patterns)
@@ -1864,19 +1923,52 @@ def _give_condition_files(
         role["condition"] = {"name": name, "file": str(given), "bytes": size, "given": len(kept)}
 
 
+def _own_categories(manifest: dict[str, Any], routes: dict[str, list[str]]) -> dict[str, str]:
+    """The specialist that shares its files and runs in this review, by the category, letter case aside, that is its
+    own: one no other such specialist that runs, no specialist in the manifest that owns its files, running or not,
+    and not the generic reviewer holds, so it is never handed a finding another role raised. Empty when the
+    manifest's finding categories apply to every role, since each then reports in them."""
+    if manifest.get("finding_categories"):
+        return {}
+    sharing = [
+        specialist
+        for specialist in manifest["specialists"]
+        if specialist.get("shares_files") and specialist["id"] in routes
+    ]
+    held = Counter(specialist["category"].casefold() for specialist in sharing)
+    taken = {GENERIC_CATEGORY.casefold()} | {
+        specialist["category"].casefold()
+        for specialist in manifest["specialists"]
+        if not specialist.get("shares_files")
+    }
+    return {
+        specialist["category"].casefold(): specialist["id"]
+        for specialist in sharing
+        if held[specialist["category"].casefold()] == 1 and specialist["category"].casefold() not in taken
+    }
+
+
 def _assign(
-    request: dict[str, Any], routes: dict[str, list[str]], sharing: set[str]
+    request: dict[str, Any], manifest: dict[str, Any], routes: dict[str, list[str]]
 ) -> tuple[
     dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]], list[dict[str, Any]], list[dict[str, Any]]
 ]:
     """Prior findings and open review comments by the specialist that owns their file, then the unowned ones. A
-    specialist in `sharing` shares its files, so it owns none, and their items go to whoever else reviews them."""
+    specialist that shares its files owns none, and their items go to whoever else reviews them, but for a prior
+    finding in its own category (`_own_categories`), which it is handed: the owner's repeat of it would be of
+    another category, which the record unlinks, and only it reads what it measured."""
+    sharing = {specialist["id"] for specialist in manifest["specialists"] if specialist.get("shares_files")}
+    own = _own_categories(manifest, routes)
 
     def owner_of(item: dict[str, Any]) -> str | None:
         path = item.get("path")
         return next(
             (i for i, files in routes.items() if i not in sharing and isinstance(path, str) and path in files), None
         )
+
+    def finding_owner(finding: dict[str, Any]) -> str | None:
+        category = finding.get("category")
+        return own.get(category.casefold()) if isinstance(category, str) else None
 
     # Prior findings and open review comments go to the specialist that owns their file; the rest to the
     # generic reviewer, which only gives dispositions when specialists cover the change.
@@ -1885,7 +1977,7 @@ def _assign(
     unowned: list[dict[str, Any]] = []
     unowned_comments: list[dict[str, Any]] = []
     for finding in request.get("prior_findings") or []:
-        owner = owner_of(finding)
+        owner = finding_owner(finding) or owner_of(finding)
         (assigned[owner] if owner else unowned).append(finding)
     for comment in request.get("github_comments") or []:
         owner = owner_of(comment)
@@ -1996,7 +2088,7 @@ def _generic_role(
         files = reviewed or (changed if not matched else [p for p in changed if p in paths] or changed)
         role = {
             "id": GENERIC_SPECIALIST,
-            "category": "General",
+            "category": GENERIC_CATEGORY,
             "profile": None,
             "instructions": str(generic_instructions),
             "files": files,
@@ -2243,8 +2335,7 @@ def build_plan(
         Path(request["diff_path"]),
         request["pull_request"]["title"],
     )
-    sharing = {specialist["id"] for specialist in manifest["specialists"] if specialist.get("shares_files")}
-    assigned, assigned_comments, unowned, unowned_comments = _assign(request, routes, sharing)
+    assigned, assigned_comments, unowned, unowned_comments = _assign(request, manifest, routes)
     notes: list[str] = []
     roles = _specialist_roles(
         manifest,

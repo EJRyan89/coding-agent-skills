@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import fnmatch
+import inspect
 import io
 import json
 import os
@@ -15,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -30,11 +33,14 @@ import review_batches
 import review_guard
 import review_pipeline
 import review_run
+import review_runtime
 import review_source
+import review_specialists
 import runtime_support
 from module_assignments import assigned_names, sole_assignment
-from module_closure import copy_with_imports, imports_of
+from module_closure import closure, copy_with_imports, imports_of
 from review_config import COMPUTED_DASHBOARD_STATES
+from test_adversarial_inputs import SuiteConditionFixture, files
 
 from deployer import platform_support
 
@@ -171,6 +177,35 @@ class CrossSkillContractTests(unittest.TestCase):
                     module.write_text(source, encoding="utf-8")
                     with self.assertRaises(AssertionError):
                         literal_assignment(module, "NAMES")
+
+    def test_review_prs_deploys_the_owner_of_every_condition_the_suite_ships(self) -> None:
+        # Core starts a suite condition's script from its owner's folder beside it and cannot declare the owner, which
+        # depends on core; review-prs, whose reviewer manifests name the condition, declares it, so every deployment
+        # of review-prs carries the script its reviewers run.
+        owners = {name: condition.owner for name, condition in review_runtime.SUITE_CONDITIONS.items()}
+        self.assertEqual({"skill-audit": "audit-skill"}, owners)
+        closure: set[str] = set()
+        pending = ["review-prs"]
+        while pending:
+            name = pending.pop()
+            if name not in closure:
+                closure.add(name)
+                metadata = json.loads((REPOSITORY_ROOT / "deploy-meta" / f"{name}.json").read_text(encoding="utf-8"))
+                pending.extend(metadata.get("skill_deps", []))
+        self.assertIn("audit-skill", closure)
+        self.assertLessEqual(set(owners.values()), closure)
+        core = json.loads((REPOSITORY_ROOT / "deploy-meta" / "ejryan89-code-review-core.json").read_text("utf-8"))
+        self.assertNotIn("audit-skill", core["skill_deps"], "audit-skill depends on core, so core never declares it")
+
+    def test_a_suite_condition_is_identified_by_every_module_of_its_owner_it_runs(self) -> None:
+        # The record names a suite condition by the hashes of its owner's scripts, and a run refuses a script changed
+        # since prepare, so a module of the owner's folder the entry imports and the list leaves out could change
+        # between prepare and the run, or across a redeploy, with the record still naming the same condition.
+        for name, condition in review_runtime.SUITE_CONDITIONS.items():
+            scripts = sibling_scripts(condition.owner)
+            with self.subTest(condition=name):
+                run = closure(condition.entry.removesuffix(".py"), scripts=scripts)
+                self.assertEqual(sorted(f"{module}.py" for module in run), sorted(condition.hashed))
 
     def test_runtime_compatibility_keeps_skill_tool_mapping(self) -> None:
         contract = (REPOSITORY_ROOT / "skills/runtime-compatibility.md").read_text(encoding="utf-8-sig")
@@ -1255,3 +1290,128 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertTrue((REPOSITORY_ROOT / "skills/ejryan89-code-review-core/references/generic-reviewer.md").is_file())
         self.assertNotIn("C:/GitHub", combined)
         self.assertNotIn("C:\\GitHub", combined)
+
+
+# How the skill-audit profile head says each kind of line is anchored, by the opening of its paragraph, and the forms
+# review_input.py's ANCHORS reads those lines' words by.
+# Each paragraph of the skill-audit profile's head that says where a finding is anchored, by its lead, and the one form
+# review_input.py's ANCHORS keeps its words by; CONTEXT_LEAD's paragraph names words kept only as context.
+PROFILE_ANCHOR_FORMS = {
+    "- `<path> <line>` after the word": "path-line",
+    "- `<path>:<line>` after the word": "path:line",
+    "- `<line>` after the word": "skill-file-line",
+    "- `<tool> <line>` after the word": "tool-line",
+    "- No line, as": "frontmatter",
+    "- A frontmatter or metadata line, as": "frontmatter-or-metadata",
+    "- The whole `SKILL.md`, as": "skill-file",
+    "- A whole file, as": "document",
+}
+CONTEXT_LEAD = "Every other word"
+# The words only audit-skill's status-line comparison prints, which the review input does not run yet: it calls scan
+# with compare_status=False, which the profile test pins, so the profile names none of them.
+STATUS_COMPARISON_WORDS = frozenset(
+    {"UNPRINTED", "EXIT_MISMATCH", "EXIT_UNREAD", "SCRIPT_MISSING", "SCRIPT_UNREAD", "UNEXPLAINED", "UNREAD_EXIT"}
+)
+
+
+def profile_anchor_problems(text: str, anchors: dict[str, str], unprinted: frozenset[str] = frozenset()) -> list[str]:
+    """Where the profile head and review_input.py's ANCHORS disagree, both ways: a word a paragraph names that ANCHORS
+    keeps by another form, or does not keep; a word in the context paragraph that ANCHORS anchors; and a word ANCHORS
+    keeps by a paragraph's form that the paragraph does not name, unless the input never prints it (`unprinted`). A
+    word with `*` stands for each word of ANCHORS it matches."""
+    found = []
+    named: dict[str, set[str]] = {form: set() for form in PROFILE_ANCHOR_FORMS.values()}
+    for line in text.splitlines():
+        form = next((form for lead, form in PROFILE_ANCHOR_FORMS.items() if line.startswith(lead)), None)
+        if form is None and not line.startswith(CONTEXT_LEAD):
+            continue
+        for word in re.findall(r"`([A-Z0-9_*]*[A-Z][A-Z0-9_*]*)`", line):
+            matched = [name for name in anchors if fnmatch.fnmatchcase(name, word)]
+            if not matched:
+                found.append(f"{word} is named in {line[:40]!r}, and review_input.py keeps no such word")
+            for name in matched:
+                if form is None and anchors[name] != "context":
+                    found.append(f"{name} is anchored by {anchors[name]} in review_input.py, not context")
+                elif form is not None and anchors[name] != form:
+                    found.append(f"{name} is anchored by {anchors[name]} in review_input.py, not as {line[:40]!r} says")
+                elif form is not None:
+                    named[form].add(name)
+    for form, words in named.items():
+        expected = {name for name, kept in anchors.items() if kept == form} - unprinted
+        found += [f"{name}, anchored by {form}, is named in no paragraph about it" for name in sorted(expected - words)]
+    return found
+
+
+class SkillAuditConditionTests(SuiteConditionFixture):
+    """review-prs' suite:skill-audit condition, audit-skill's review_input.py as this checkout holds it, run by core's
+    prepare on the source snapshot core writes: the two skills' halves of one protocol, held together."""
+
+    METADATA = files({"deploy-meta/demo.json": b"{}\n"})
+    # A grant audit-skill measures on the frontmatter line that holds it.
+    UNSCOPED = b"---\nname: demo\ndescription: Demo. Use it when asked.\nallowed-tools: Bash(*)\n---\nRun it.\n"
+    SCENARIO = "tests/fixtures/skill-evals/demo/description/scenario.json"
+
+    def given(self, ready: dict[str, Any]) -> list[str]:
+        given: Path = ready["run"] / "work" / "skill-audit.condition.txt"
+        return given.read_text(encoding="utf-8").splitlines()
+
+    def test_the_profile_head_anchors_each_word_as_the_condition_keeps_it(self) -> None:
+        # The specialist anchors a finding where the profile says a word's line points, and the condition kept the line
+        # by the form ANCHORS gives it, so a word the two read differently is a finding on a line the change never
+        # added.
+        sys.path.insert(0, str(sibling_scripts("audit-skill")))
+        import review_input
+
+        profile = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/references/skill-audit-reviewer.md"
+        text = profile.read_text(encoding="utf-8")
+        leads = [*PROFILE_ANCHOR_FORMS, CONTEXT_LEAD]
+        self.assertEqual(dict.fromkeys(leads, 1), {lead: text.count(f"\n{lead}") for lead in leads})
+        # Every anchored form has its paragraph but the one whose words only the status comparison prints.
+        printed = {form for word, form in review_input.ANCHORS.items() if word not in STATUS_COMPARISON_WORDS}
+        self.assertEqual(set(review_input.ANCHORED_FORMS) & printed, set(PROFILE_ANCHOR_FORMS.values()))
+        self.assertIn("compare_status=False", inspect.getsource(review_input))
+        anchors = dict(review_input.ANCHORS)
+        self.assertEqual([], profile_anchor_problems(text, anchors, STATUS_COMPARISON_WORDS))
+
+    def test_the_condition_opens_its_route_with_what_it_measured_on_an_added_line(self) -> None:
+        ready = self.prepare_skill_change(files({"skills/demo/SKILL.md": self.UNSCOPED}), kept=self.METADATA)
+        self.assertEqual(["skill-audit", "generic-review"], [role["id"] for role in ready["roles"]])
+        given = self.given(ready)
+        self.assertEqual("SKILL skills/demo added", given[0])
+        self.assertIn("UNSCOPED_ALLOWED Bash(*)", given)
+
+    def test_the_condition_closes_its_route_by_its_stated_line_when_nothing_it_measured_was_added(self) -> None:
+        # Core refuses an exit 1 without the line CLOSED <reason> as a failed condition, so a close here is the
+        # owner's stated one, and the route costs no reviewer.
+        clean = b"---\nname: demo\ndescription: Demo. Use it when asked to demo.\n---\nSay hello.\n"
+        kept = {**self.METADATA, **files({"skills/demo/SKILL.md": clean})}
+        ready = self.prepare_skill_change(files({"skills/demo/notes.md": b"Notes.\n"}), kept=kept)
+        self.assertEqual(["generic-review"], [role["id"] for role in ready["roles"]])
+
+    def test_a_trigger_scenario_the_manifest_does_not_read_is_stated_unaudited_never_missing(self) -> None:
+        kept = {**self.METADATA, **files({self.SCENARIO: b'{"mode": "trigger", "requests": ["a"]}\n'})}
+        ready = self.prepare_skill_change(files({"skills/demo/SKILL.md": self.UNSCOPED}), kept=kept)
+        given = self.given(ready)
+        self.assertIn(f"UNAUDITED skills/demo listing: {self.SCENARIO} not fetched", given)
+        self.assertEqual([], [line for line in given if line.startswith(("NO_TRIGGER_SCENARIO", "TRIGGER_SCENARIO"))])
+
+    def test_the_longest_close_the_input_writes_is_one_core_accepts_as_stated(self) -> None:
+        # review_input.py cuts its CLOSED line to its bound, as for a skill deep in an agent folder, and core refuses a
+        # close longer than its own bound as unstated, failing the review: the two bounds are one contract.
+        sys.path.insert(0, str(sibling_scripts("audit-skill")))
+        import review_input
+
+        self.assertEqual(4096, review_input.CLOSED_LINE_BYTES)
+        self.assertEqual(4096, review_specialists.CLOSED_LINE_BYTES)
+        output = self.root / "closed.txt"
+        output.write_bytes(review_input.closed("AGENT_FOLDER " + "deep/" * 1000).encode("utf-8"))
+        self.assertEqual(4096, output.stat().st_size)
+        self.assertTrue(review_specialists._stated_close(output))
+
+    def test_a_trigger_scenario_the_manifest_reads_is_measured(self) -> None:
+        kept = {**self.METADATA, **files({self.SCENARIO: b'{"mode": "trigger", "requests": ["a"]}\n'})}
+        reads = ["tests/fixtures/skill-evals/*/description/**"]
+        ready = self.prepare_skill_change(files({"skills/demo/SKILL.md": self.UNSCOPED}), kept=kept, reads=reads)
+        given = self.given(ready)
+        self.assertIn(f"TRIGGER_SCENARIO {self.SCENARIO} 1 0", given)
+        self.assertEqual([], [line for line in given if line.startswith("UNAUDITED")])

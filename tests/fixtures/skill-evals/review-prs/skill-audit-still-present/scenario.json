@@ -1,0 +1,11 @@
+{
+  "skill": "review-prs",
+  "mode": "re-review",
+  "prior": "prior.json",
+  "expectations": [
+    {"kind": "disposition", "entry": "v1:F001", "disposition": "still_present"},
+    {"kind": "repeats", "path": "skills/open-issues/SKILL.md", "lines": [4], "entry": "v1:F001"},
+    {"kind": "ledger", "addressed": 0, "still_present": 1},
+    {"kind": "verdict", "verdict": "CHANGES_REQUESTED"}
+  ]
+}

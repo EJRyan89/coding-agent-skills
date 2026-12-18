@@ -1,0 +1,38 @@
+{
+  "schema_version": 2,
+  "id": "toolkit-review",
+  "protocol_version": 1,
+  "kind": "specialists",
+  "supports": [
+    "initial",
+    "re-review"
+  ],
+  "required_capabilities": [
+    "agent-delegation",
+    "read-diff",
+    "write-result"
+  ],
+  "resources": [],
+  "specialists": [
+    {
+      "id": "skill-audit",
+      "category": "Skill audit",
+      "profile": "suite:skill-audit",
+      "include": [
+        "(?i)(^|/)skills/[^/]+/"
+      ],
+      "exclude": [
+        "(?i)(^|/)\\.(claude|agents)/skills/"
+      ],
+      "resources": [],
+      "when": "skill-audit",
+      "shares_files": true,
+      "cites": true
+    }
+  ],
+  "conditions": {
+    "skill-audit": {
+      "script": "suite:skill-audit"
+    }
+  }
+}

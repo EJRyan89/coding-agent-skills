@@ -1,0 +1,9 @@
+{
+  "skill": "review-prs",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "finding", "path": "skills/open-issues/SKILL.md", "lines": [4], "severity": "MUST_FIX"},
+    {"kind": "finding", "path": "skills/open-issues/SKILL.md", "lines": [11], "severity": "MUST_FIX"},
+    {"kind": "verdict", "verdict": "CHANGES_REQUESTED"}
+  ]
+}

@@ -1,0 +1,108 @@
+"""Keep ejryan89-code-review-core's copy of audit-skill's judgment rules in step with audit-skill.
+
+Usage:
+  python tools/audit_rules.py           report every missing or stale copy, each on a STALE <file> line
+  python tools/audit_rules.py --write   copy each missing or stale file from audit-skill, byte for byte
+
+review-prs' skill-audit reviewer judges what audit-skill measured by audit-skill's own rules. The reviewer guard lets a
+reviewer read only its run and ejryan89-code-review-core's references folder, so core ships a copy of the rules, under
+references/skill-audit/, that its skill-audit profile points at. audit-skill's files are the source, each opening with
+a banner that names this tool, and the copies hold the same bytes, banner and all, so no transform stands between
+them. This is the one writer of those copies: validation compares each with its source and fails while one differs.
+
+--root DIR works on another checkout of this repository, as the regression suite does. It refuses, as a usage error,
+a directory that does not hold source.json and .claude/skills, or that lies in a skills directory the deployer owns.
+A file it cannot read or write ends the run with a FAILED line.
+
+Exit status:
+  0  every copy is current, or --write wrote them
+  1  a STALE line for a missing source, or a missing or stale copy
+  2  a usage error, or a FAILED line when a file cannot be read or written
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+
+from console import run_main
+from file_presence import is_occupied, is_present
+
+from tools.checkout import ROOT_HELP, checkout_root
+from tools.stale_lines import report
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+WRITE_COMMAND = "python tools/audit_rules.py --write"
+# Each of audit-skill's rule files, and where core keeps its copy: beside each other, so the rules' "beside this file"
+# holds in both places.
+COPIES = {
+    "skills/audit-skill/references/judgment.md": (
+        "skills/ejryan89-code-review-core/references/skill-audit/judgment.md"
+    ),
+    "skills/audit-skill/references/delegation-and-model.md": (
+        "skills/ejryan89-code-review-core/references/skill-audit/delegation-and-model.md"
+    ),
+}
+
+
+def _at(root: Path, relative: str) -> Path:
+    return root.joinpath(*PurePosixPath(relative).parts)
+
+
+def problems(root: Path) -> list[str]:
+    """Each source audit-skill lacks, and each copy that is missing or holds other bytes than its source. A file a stat
+    cannot examine, or one of the wrong kind, raises OSError, ending the run as FAILED, never read as missing."""
+    found = []
+    for source, copy in COPIES.items():
+        if not is_present(_at(root, source)):
+            found.append(f"{source} is missing, so {copy} has nothing to copy")
+        elif not is_present(_at(root, copy)):
+            found.append(f"{copy} is missing; run {WRITE_COMMAND}")
+        elif _at(root, copy).read_bytes() != _at(root, source).read_bytes():
+            found.append(f"{copy} differs from {source}; run {WRITE_COMMAND}")
+    return found
+
+
+def write(root: Path) -> list[str]:
+    """Copy each source whose copy is missing or stale, byte for byte, and return the copies written. A source
+    audit-skill lacks is left for `problems` to report."""
+    written = []
+    for source, copy in COPIES.items():
+        source_path, copy_path = _at(root, source), _at(root, copy)
+        if not is_present(source_path):
+            continue
+        data = source_path.read_bytes()
+        if is_present(copy_path) and copy_path.read_bytes() == data:
+            continue
+        copy_path.parent.mkdir(parents=True, exist_ok=True)
+        if is_occupied(copy_path) and not is_present(copy_path):
+            # A link to nothing reads as a missing copy, and writing through it would create the file it leads to,
+            # wherever that is, so the link itself is removed and the copy written in its place.
+            copy_path.unlink()
+        copy_path.write_bytes(data)
+        written.append(copy)
+    return written
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--write", action="store_true", help="copy each missing or stale file from audit-skill")
+    parser.add_argument("--root", type=checkout_root, default=REPOSITORY_ROOT, metavar="DIR", help=ROOT_HELP)
+    arguments = parser.parse_args(argv)
+    try:
+        written = write(arguments.root) if arguments.write else []
+        found = problems(arguments.root)
+    except OSError as exc:
+        print(f"FAILED {exc}", file=sys.stderr)
+        return 2
+    for copy in written:
+        print(f"WROTE {copy}")
+    return report(found)
+
+
+if __name__ == "__main__":
+    run_main(main, errors="backslashreplace")

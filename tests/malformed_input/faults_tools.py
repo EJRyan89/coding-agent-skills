@@ -360,6 +360,17 @@ DRIVERS: list[Driver] = [
         from_checkout=True,
     ),
     Driver(
+        "tools/audit_rules.py",
+        "",
+        ("--write",),
+        inputs=(
+            "{checkout}/skills/audit-skill/references/judgment.md",
+            "{checkout}/skills/audit-skill/references/delegation-and-model.md",
+        ),
+        from_checkout=True,
+        outputs=("{checkout}/skills/ejryan89-code-review-core/references/skill-audit",),
+    ),
+    Driver(
         "tools/skill_evals.py",
         "",
         ("review-prs", "--scenario", "clean-change", "--model", "haiku"),
