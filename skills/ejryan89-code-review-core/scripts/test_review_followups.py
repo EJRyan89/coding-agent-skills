@@ -42,6 +42,7 @@ from skill_roots import sibling_scripts
 from test_private_folder import judged_folder_calls, recording_temporary_folders
 from test_review_archive import unlistable, unstatable
 from test_review_config_validation import native
+from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 
@@ -243,6 +244,14 @@ class GitHubSnapshotTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeContractError, "boom"):
                 review_runtime.materialize_source_snapshot_from_github("owner/repo", HEAD, destination, fetcher=failing)
             self.assertFalse(destination.exists())
+
+    def test_a_tarball_download_s_long_reason_is_given_on_one_line_cut_after_500_characters(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            downloader = ScriptedDownloader([CommandResult(1, "", LONG_OUTPUT)], content=tarball({"a.txt": b"a\n"}))
+            github = github_client.GitHubClient(serving("{}"), sleeper=lambda seconds: None, downloader=downloader)
+            with self.assertRaises(RuntimeContractError) as raised:
+                review_runtime.github_tarball_fetcher("owner/repo", HEAD, Path(temporary) / "source.tar.gz", github)
+        self.assertEqual(f"Cannot download owner/repo@{HEAD}: {CUT_REASON}", str(raised.exception))
 
     def test_tarball_download_failures_are_contract_errors_and_rate_limits_are_retried(self) -> None:
         limited = CommandResult(1, "", "gh: API rate limit exceeded (HTTP 403)")
@@ -1101,6 +1110,11 @@ class EnumerateBatchTests(unittest.TestCase):
         with self.reviewed_on_base():
             entry = self.enumerate()
         self.assertEqual([1], [pull["number"] for pull in entry["eligible"]])
+
+    def test_a_listing_gh_fails_at_length_fails_the_repository_on_one_line_cut_after_500_characters(self) -> None:
+        with mock.patch.object(self, "runner", return_value=CommandResult(1, "", LONG_OUTPUT)):
+            entry = self.enumerate()
+        self.assertEqual((False, CUT_REASON), (entry["complete"], entry["error"]))
 
     def test_a_failure_every_call_would_meet_fails_the_repository_and_keeps_its_watermark(self) -> None:
         self.watermark("2026-03-01")

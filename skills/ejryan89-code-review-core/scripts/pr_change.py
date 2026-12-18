@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+from flat_text import reason_line
 from github_client import GitHubError
 from review_github import READ, GitHubClient, read_merge_base_commit
 from review_io import NETWORK_WORKERS, map_in_order
@@ -66,9 +67,10 @@ class ComparisonError(RuntimeError):
     call's error."""
 
     def __init__(self, pull: str, error: GitHubError) -> None:
-        super().__init__(f"{pull} {error}")
+        reason = reason_line(str(error))
+        super().__init__(f"{pull} {reason}")
         self.pull = pull
-        self.reason = str(error)
+        self.reason = reason
 
 
 def tree_modes(tree: object) -> dict[str, str] | None:

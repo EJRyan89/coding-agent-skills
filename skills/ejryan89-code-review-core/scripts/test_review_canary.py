@@ -29,6 +29,7 @@ from review_canary import FixtureError, FixtureFieldError, fixture_change, valid
 from review_operation import PULL_FIELDS, validate_canary_pull
 from test_atomic_file import attached_volume
 from test_review_archive import unstatable
+from test_review_runtime import CUT_REASON, LONG_OUTPUT
 from test_review_runtime_validation import directory_link
 from typed_fields import FieldError
 
@@ -830,3 +831,12 @@ class GitLabelTests(unittest.TestCase):
         repository = review_canary._Repository(Path("r"), run)
         with self.assertRaisesRegex(FixtureError, r"^git write-tree failed for the fixture: fatal: no$"):
             repository.git("-c", "a=b", "write-tree")
+
+    def test_a_failed_fixture_git_call_s_long_stderr_is_its_reason_on_one_line_cut_after_500_characters(self) -> None:
+        def run(command: Sequence[str], timeout: float) -> git_client.GitResult:
+            return git_client.GitResult(1, "", LONG_OUTPUT)
+
+        repository = review_canary._Repository(Path("r"), run)
+        with self.assertRaises(FixtureError) as raised:
+            repository.git("write-tree")
+        self.assertEqual(f"git write-tree failed for the fixture: {CUT_REASON}", str(raised.exception))

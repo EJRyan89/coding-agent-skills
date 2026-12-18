@@ -43,6 +43,7 @@ from test_review_io import UNPARSEABLE_JSON
 from test_review_record_validation import ROOT_ADAPTER
 from test_review_record_validation import _record as record_fixture
 from test_review_records import field_pattern
+from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 
@@ -997,6 +998,32 @@ class ReviewerRootTests(unittest.TestCase):
             str(caught.exception),
         )
 
+    def test_git_s_long_stderr_is_the_reason_on_one_line_cut_after_500_characters(self) -> None:
+        def failing(command: Any, timeout: float) -> GitResult:
+            return GitResult(128, "", LONG_OUTPUT)
+
+        def failing_after_the_top(command: Any, timeout: float) -> GitResult:
+            if "--show-toplevel" in command:
+                return GitResult(0, f"{self.rules.as_posix()}\n", "")
+            return GitResult(128, "", LONG_OUTPUT)
+
+        with self.assertRaises(ConfigurationError) as caught:
+            review_config.check_reviewer_ref_names(validate_config(self.config(self.rules)), failing)
+        self.assertEqual(
+            f"repositories.example/one.reviewer: trusted_ref refs/heads/main cannot be checked: {CUT_REASON}",
+            str(caught.exception),
+        )
+        with self.assertRaises(ConfigurationError) as caught:
+            review_config.reviewer_root_commit(self.rules, "refs/heads/main", failing)
+        self.assertEqual(
+            f"reviewer_root {self.rules} is not a Git checkout git can read: {CUT_REASON}", str(caught.exception)
+        )
+        with self.assertRaises(ConfigurationError) as caught:
+            review_config.reviewer_root_commit(self.rules, "refs/heads/main", failing_after_the_top)
+        self.assertRegex(
+            str(caught.exception), f"^trusted_ref refs/heads/main cannot be read .+: {re.escape(CUT_REASON)}$"
+        )
+
     def test_a_reviewer_without_a_trusted_ref_starts_no_git_for_it(self) -> None:
         def refuse(command: Any, timeout: float) -> GitResult:
             raise AssertionError(f"unexpected git call: {command}")
@@ -1295,6 +1322,19 @@ class LocalManifestTests(unittest.TestCase):
         ):
             review_config.check_local_manifests(config, self.root / "config.json")
         self.assertEqual(f"{prefix}{self.checkout}: denied", str(caught.exception))
+
+    def test_git_s_long_stderr_refuses_the_manifest_on_one_line_cut_after_500_characters(self) -> None:
+        manifest = self.root / "manifests" / "manifest.json"
+
+        def failing(command: Any, timeout: float) -> GitResult:
+            return GitResult(128, "", LONG_OUTPUT)
+
+        prefix = f"repositories.example/one.reviewer: manifest {manifest} cannot be checked against checkout_path "
+        with self.assertRaises(ConfigurationError) as caught:
+            review_config.check_local_manifests(
+                validate_config(self.config(manifest)), self.root / "config.json", failing
+            )
+        self.assertEqual(f"{prefix}{self.checkout}: {CUT_REASON}", str(caught.exception))
 
     def test_only_reviewers_with_a_local_manifest_are_checked(self) -> None:
         # The generic reviewer, a skill run alone, and a default manifest no folder can hold start no git.

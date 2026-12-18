@@ -79,6 +79,7 @@ from test_review_documents import (
     word_document,
 )
 from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON, STEERED_KEY
+from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
 # Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
 DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
@@ -3155,6 +3156,7 @@ class ReReviewTests(PipelineFixture):
             pull_number=12,
             review_version=1,
             finding_id="F001",
+            review_sha256=payload_hash(archived_record(self.archive, 12)),
         )
         self.push({"app/service.py": "def total(items):\n    return sum(items or [])  # unchanged\n"})
         ready = self.prepare(re_review=True, scope="full")
@@ -3185,6 +3187,50 @@ class ReReviewTests(PipelineFixture):
         self.assertEqual(
             "RF-000001 holds: every caller converts the total to float.", record["prior_dispositions"][0]["rationale"]
         )
+
+    def test_a_flag_left_from_a_restarted_archive_reaches_no_re_review_s_reviewer(self) -> None:
+        # The archive starts again, so its new v1 F001 is another finding than the one a flag was written on: only a
+        # flag naming the archived v1 by its record's hash reaches the reviewer, never one naming the lost review or
+        # one naming no review at all.
+        self.record_initial_review()
+        lost = payload_hash(archived_record(self.archive, 12))
+        shutil.rmtree(pull_directory(self.archive, REPOSITORY, 12))
+        ready = self.prepare()
+        self.write_role_result(ready["roles"][0], findings=[{**self.finding(), "body": "Another finding."}])
+        rp.finalize(ready["run"])
+        archived = payload_hash(archived_record(self.archive, 12))
+        self.assertNotEqual(lost, archived)
+        for body, review_sha256 in (("Left from the lost review.", lost), ("Names no review.", None)):
+            add_flag(
+                self.flags_path,
+                category="false-positive",
+                body=body,
+                repository=REPOSITORY,
+                pull_number=12,
+                review_version=1,
+                finding_id="F001",
+                review_sha256=review_sha256,
+            )
+        add_flag(
+            self.flags_path,
+            category="noise",
+            body="Names this review.",
+            repository=REPOSITORY,
+            pull_number=12,
+            review_version=1,
+            finding_id="F001",
+            review_sha256=archived,
+        )
+        self.push({"app/service.py": "def total(items):\n    return sum(items or [])  # unchanged\n"})
+        ready = self.prepare(re_review=True, scope="full")
+        request = json.loads(Path(ready["request_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(
+            [{"id": "RF-000003", "category": "noise", "rationale": "Names this review."}],
+            request["prior_findings"][0]["flags"],
+        )
+        prompt = Path(ready["roles"][0]["prompt_file"]).read_text(encoding="utf-8")
+        self.assertNotIn("Left from the lost review.", prompt)
+        self.assertNotIn("Names no review.", prompt)
 
     def test_a_must_fix_a_flag_says_is_wrong_and_the_re_review_keeps_gives_its_own_verdict(self) -> None:
         ready = self.prepare()
@@ -8536,6 +8582,20 @@ class DocumentBaseRefusalTests(PipelineFixture):
             )
         self.assertEqual([blob], reads)
 
+    def test_prepare_notes_a_base_blob_git_refuses_at_length_on_one_line_cut_after_500_characters(self) -> None:
+        blob = self.changed_document(word_document(paragraph("Scope", style="Titre1"), paragraph("Keep one queue.")))
+        original = self.services.git
+
+        def unreadable_base(arguments: Sequence[str], timeout: float) -> GitResult:
+            if list(arguments[-3:]) == ["cat-file", "blob", blob]:
+                return GitResult(1, "", LONG_OUTPUT)
+            return original(arguments, timeout)
+
+        # The note's reason, git's own cut once already, is cut again where the whole passes 500 characters.
+        whole = f"The checkout did not return blob {blob}: {CUT_REASON}"
+        with mock.patch.object(self.services, "git", unreadable_base):
+            self.assert_base_refused(f"it could not be read: {whole[:500].rstrip()}...")
+
     def test_prepare_notes_an_oversized_base_and_shows_every_head_line_as_added(self) -> None:
         buffer = io.BytesIO(word_document(paragraph("Scope", style="Titre1"), paragraph("Keep one queue.")))
         with zipfile.ZipFile(buffer, "a", zipfile.ZIP_STORED) as package:
@@ -9363,6 +9423,16 @@ class LocalCommitTests(unittest.TestCase):
         with self.assertRaisesRegex(review_run.PipelineError, pattern):
             review_snapshot.ensure_local_commit(Path("C:/checkout"), "have", "refs/pull/1/head", runner)
         self.assertFalse(any("fetch" in call for call in calls), calls)
+
+    def test_a_commit_git_cannot_look_up_at_length_is_named_on_one_line_cut_after_500_characters(self) -> None:
+        def runner(arguments: Sequence[str], timeout: float) -> GitResult:
+            return GitResult(128, "", LONG_OUTPUT)
+
+        with self.assertRaises(review_run.PipelineError) as raised:
+            review_snapshot.ensure_local_commit(Path("C:/checkout"), "have", "refs/pull/1/head", runner)
+        self.assertEqual(
+            f"git cannot tell whether {Path('C:/checkout')} holds commit have: {CUT_REASON}", str(raised.exception)
+        )
 
     def test_fetches_into_one_checkout_are_serialized_and_not_repeated(self) -> None:
         present: set[str] = set()

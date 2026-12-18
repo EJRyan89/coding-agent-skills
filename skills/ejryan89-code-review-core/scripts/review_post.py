@@ -95,6 +95,7 @@ from review_records import (
     validate_adapter_result,
     validate_record_pair,
 )
+from review_run import failure_reason
 from review_specialists import parse_unified_diff
 from review_vocabularies import SEVERITIES, SEVERITY_SECTIONS
 
@@ -382,7 +383,7 @@ def posted(client: GitHubClient, repository: str, pull: int, review: int, chosen
         held = client.posted_review_comments(repository, pull, review)
     except GitHubError as exc:
         return [
-            f"UNLISTED the pending review was created, but its comments' node IDs were not read: {flat_text(str(exc))}"
+            "UNLISTED the pending review was created, but its comments' node IDs were not read: " + failure_reason(exc)
         ]
     lines = []
     unmatched = []
@@ -451,7 +452,7 @@ def main(arguments: list[str] | None = None, runner: Runner = subprocess_runner)
         client = GitHubClient(runner)
         lines = review(args, config, client) if args.command == "review" else edit(args, config, client)
     except (GitHubError, ArchiveError, PersistenceError, private_folder.UnsafeFolderError, OSError, ValueError) as exc:
-        print(f"FAILED {flat_text(str(exc))}")
+        print(f"FAILED {flat_text(failure_reason(exc))}")
         return 1
     print("\n".join(single_line(line) for line in lines))
     return 0

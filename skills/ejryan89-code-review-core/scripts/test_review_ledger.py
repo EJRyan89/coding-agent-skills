@@ -1252,7 +1252,12 @@ class LedgerReportTests(unittest.TestCase):
         # The resolved flag names version 3's repeat of the entry raised in version 1, so the entry carries it;
         # a flag on another pull request or on no finding reaches no reviewer, and an unflagged entry has no key.
         records = review_fixture.commit_fixture(self.archive)
-        flags = [flag(1, 3, "F001", status="resolved"), flag(2, 3, "F002", number=13), flag(3, None, None)]
+        reviews = {record["review"]["version"]: payload_hash(record) for record in records}
+        flags = [
+            anchor(flag(1, 3, "F001", status="resolved"), reviews),
+            anchor(flag(2, 3, "F002", number=13), reviews),
+            flag(3, None, None),
+        ]
         carried = {item["id"]: item for item in carried_findings(records, flags)}
         self.assertEqual(["v1:F001", "v3:F002"], sorted(carried))
         self.assertEqual(
@@ -1267,6 +1272,15 @@ class LedgerReportTests(unittest.TestCase):
                 for item in carried_findings(records, flags)
             ],
         )
+        # A flag that names its review by no hash, as one written before flags did, or by another review's hash, as
+        # one left from an archive that started again does, reaches no reviewer, as it sets nothing aside.
+        for stale in (
+            {**flags[0], "review_sha256": None},
+            {key: value for key, value in flags[0].items() if key != "review_sha256"},
+            {**flags[0], "review_sha256": "2" * 64},
+        ):
+            with self.subTest(stale=stale.get("review_sha256", "absent")):
+                self.assertEqual(carried_findings(records), carried_findings(records, [stale]))
 
 
 def blocking_must_fix() -> list[LedgerEntry]:

@@ -32,6 +32,7 @@ import private_folder
 from analyzer_config import roslyn_lower
 from bounded_process import non_interactive_environment, run_bounded
 from diff_paths import COPY_HEADERS, HUNK_HEADER, DiffPathError, git_line_path, header_path, unquote
+from flat_text import reason_line
 from job_tree import TreeNotEnded, process_tree
 from review_analyzers import (
     CONFIGURED_RULE,
@@ -551,7 +552,11 @@ def evaluate_condition(
         ) from exc
     except OSError as exc:
         raise SpecialistError(f"Condition script could not run: {script}: {exc}") from exc
-    stderr, stdout = (stream.decode("utf-8", "replace").strip() for stream in (process.stderr, process.stdout))
+    # A script states its error last, as a traceback does, so a long reason keeps the end of the output the runner
+    # kept: its first CONDITION_OUTPUT_BYTES, and the runner's note of the cut past them.
+    stderr, stdout = (
+        reason_line(stream.decode("utf-8", "replace"), end=True) for stream in (process.stderr, process.stdout)
+    )
     detail = stderr or stdout or f"exit code {process.returncode}"
     if process.returncode == 0:
         return True

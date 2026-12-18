@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import github_client
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
@@ -744,3 +745,39 @@ def test_a_relative_start_falls_back_to_the_resolved_script(monkeypatch: pytest.
     monkeypatch.chdir(scripts)
     with mock.patch.object(sys, "argv", ["review_pipeline.py", "prepare"]):
         assert review_run.command_script("review_source.py") == str(scripts / "review_source.py")
+
+
+# gh's stderr as a gateway that fails every call states it, and the line it gives cut after 500 characters.
+GATEWAY = "HTTP 502: Bad Gateway\n" * 30
+GATEWAY_CUT = ("HTTP 502: Bad Gateway " * 30)[:500].rstrip() + "..."
+
+
+def failing_gh(arguments: list[str]) -> github_client.GitHubError:
+    """The error the GitHub client raises for `gh <arguments>` when every call fails with GATEWAY."""
+    client = github_client.GitHubClient(
+        lambda command: github_client.CommandResult(1, "", GATEWAY), sleeper=lambda seconds: None
+    )
+    with pytest.raises(github_client.GitHubError) as raised:
+        client.json(arguments)
+    return raised.value
+
+
+def test_a_gh_failure_s_reason_cuts_its_stderr_and_keeps_the_notes_after_it_whole() -> None:
+    # The notes the client adds after gh's stderr say what to do next, so a long stderr never cuts them away.
+    read = failing_gh(["api", "repos/o/r/pulls/1"])
+    assert review_run.failure_reason(read) == f"{GATEWAY_CUT} (gave up after 2 retries)"
+    post = failing_gh(["api", "-X", "POST", "repos/o/r/pulls/1/reviews", "--input", "-"])
+    assert review_run.failure_reason(post) == (
+        f"{GATEWAY_CUT} (the outcome of this POST request is unknown: GitHub may have applied it, so check before "
+        "repeating it)"
+    )
+
+
+def test_a_gh_failure_whose_stderr_only_resembles_a_note_is_cut_whole() -> None:
+    error = github_client.GitHubError(GATEWAY + "(gave up after many retries)")
+    assert review_run.failure_reason(error) == GATEWAY_CUT
+
+
+def test_a_script_s_own_error_is_its_reason_whole_however_long() -> None:
+    own = "x " * 400
+    assert review_run.failure_reason(review_run.PipelineError(own)) == own

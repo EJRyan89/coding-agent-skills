@@ -44,7 +44,7 @@ from review_config import ConfigurationError, write_config
 from review_flags import add_flag
 from review_github import GitHubClient
 from review_operation import ReviewOperationError
-from review_records import Comment, build_record, validate_adapter_result
+from review_records import Comment, build_record, payload_hash, validate_adapter_result
 from review_reviewers import MissingSkillError
 from review_runtime import RuntimeContractError
 from review_specialists import parse_unified_diff, patch_fingerprints
@@ -2169,6 +2169,8 @@ class HistoryTests(PrepareFixture):
     """What the archive decides: a skip, a re-review's prior findings and scope, and a legacy review's supersession."""
 
     def flag_prior(self) -> None:
+        """Flag the seeded review's finding, naming that review by its archived record, as flag-review-finding does."""
+        record = json.loads((pull_directory(self.archive, REPOSITORY, NUMBER) / "review.json").read_text("utf-8"))
         add_flag(
             self.flags_path,
             category="false-positive",
@@ -2177,6 +2179,7 @@ class HistoryTests(PrepareFixture):
             pull_number=NUMBER,
             review_version=1,
             finding_id="F001",
+            review_sha256=payload_hash(record),
         )
 
     def test_a_re_review_needs_an_earlier_review(self) -> None:

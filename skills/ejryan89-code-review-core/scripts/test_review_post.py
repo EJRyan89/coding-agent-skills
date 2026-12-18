@@ -28,6 +28,7 @@ from github_client import CommandResult, GitHubError
 from review_config import write_config
 from review_github import UPDATE_COMMENT_MUTATION, GitHubClient, PendingComment, pending_review_payload
 from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON
+from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
 REPOSITORY = "example/one"
 PULL = "12"
@@ -308,6 +309,37 @@ class PostFixture(unittest.TestCase):
         )
 
 
+class FailingAtLength(FakeGitHub):
+    """gh failing every call with a long stderr, as gh states an error it meets."""
+
+    @override
+    def __call__(self, command: Sequence[str]) -> CommandResult:
+        self.calls.append(list(command))
+        return CommandResult(1, "", LONG_OUTPUT)
+
+
+class FailingWritesAtLength(FakeGitHub):
+    """gh as FakeGitHub answers it, except that every write fails as a gateway does, with a long stderr."""
+
+    @override
+    def __call__(self, command: Sequence[str]) -> CommandResult:
+        if "--input" in command:
+            self.calls.append(list(command))
+            return CommandResult(1, "", "HTTP 502: Bad Gateway\n" * 30)
+        return super().__call__(command)
+
+
+class FailingAfterThePost(FakeGitHub):
+    """gh as FakeGitHub answers it, except that the read of the posted review's comments fails with a long stderr."""
+
+    @override
+    def __call__(self, command: Sequence[str]) -> CommandResult:
+        if list(command[1:3]) == ["api", "graphql"]:
+            self.calls.append(list(command))
+            return CommandResult(1, "", LONG_OUTPUT)
+        return super().__call__(command)
+
+
 class PostTests(PostFixture):
     def test_without_post_it_drafts_every_comment_and_writes_nothing_to_github(self) -> None:
         github = FakeGitHub()
@@ -386,6 +418,20 @@ class PostTests(PostFixture):
             lines[-3:],
         )
         self.assertEqual(1, len(github.writes()), github.calls)
+
+    def test_a_read_that_fails_at_length_after_the_post_names_it_on_one_line_cut_after_500_characters(self) -> None:
+        github = FailingAfterThePost()
+        code, lines = self.review(github, "--version", "3", "--post", self.digest("F001"), "F001")
+        self.assertEqual(0, code, lines)
+        self.assertEqual(
+            f"UNLISTED the pending review was created, but its comments' node IDs were not read: {CUT_REASON}",
+            lines[-1],
+        )
+
+    def test_a_gh_failure_at_length_is_its_reason_on_one_line_cut_after_500_characters(self) -> None:
+        github = FailingAtLength()
+        code, lines = self.review(github, "--version", "3", "F001")
+        self.assertEqual((1, [f"FAILED {CUT_REASON}"]), (code, lines))
 
     def test_a_read_that_fails_after_the_post_still_prints_pending_and_names_the_failure(self) -> None:
         github = FakeGitHub(failing_reads=True)
@@ -557,6 +603,17 @@ class PostTests(PostFixture):
         self.assertEqual(1, len(lines), lines)
         self.assertTrue(lines[0].startswith("FAILED HTTP 502: Bad Gateway"), lines)
         self.assertIn("the outcome of this POST request is unknown", lines[0])
+        self.assertEqual(1, len(github.writes()), github.calls)
+
+    def test_a_post_whose_answer_is_lost_at_length_still_ends_saying_its_outcome_is_unknown(self) -> None:
+        # The note is what tells the user to check the pull request before posting again, so gh's long stderr
+        # is cut before it and the note is kept whole.
+        _, draft = self.review(FakeGitHub(), "--version", "3", "F001")
+        github = FailingWritesAtLength()
+        code, lines = self.review(github, "--version", "3", "--post", draft[-1][7:], "F001")
+        cut = ("HTTP 502: Bad Gateway " * 30)[:500].rstrip() + "..."
+        note = "(the outcome of this POST request is unknown: GitHub may have applied it, so check before repeating it)"
+        self.assertEqual((1, [f"FAILED {cut} {note}"]), (code, lines))
         self.assertEqual(1, len(github.writes()), github.calls)
 
     def test_a_sent_review_whose_answer_cannot_be_read_says_it_was_sent(self) -> None:

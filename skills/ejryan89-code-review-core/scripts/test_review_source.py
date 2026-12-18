@@ -51,6 +51,7 @@ from review_runtime import (
 )
 from test_review_documents import paragraph, word_document
 from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON
+from test_review_runtime import CUT_REASON, LONG_OUTPUT
 from test_review_runtime_validation import directory_link
 
 REPOSITORY = "example/one"
@@ -1014,6 +1015,8 @@ class SearchErrorTests(LazySnapshotFixture):
             ),
             (ScriptedStream([], 2, "fatal: one\nfatal: two\n"), "fatal: one fatal: two"),
             (ScriptedStream([], 2, ""), "git grep failed with exit code 2"),
+            (ScriptedStream([], 0, LONG_OUTPUT), f"git grep could not search every file: {CUT_REASON}"),
+            (ScriptedStream([], 2, LONG_OUTPUT), CUT_REASON),
         ):
             with self.subTest(message), self.assertRaises(RuntimeContractError) as raised:
                 self.scripted_search(self.checkout, self.source, stream)

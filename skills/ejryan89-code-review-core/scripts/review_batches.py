@@ -29,7 +29,7 @@ from review_operation import (
     validate_pull,
 )
 from review_records import RE_REVIEW_SCOPES, RecordError
-from review_run import EXPECTED_ERRORS, READ, PipelineError, Services, load_run, run_dispatch
+from review_run import EXPECTED_ERRORS, READ, PipelineError, Services, failure_reason, load_run, run_dispatch
 from review_runtime import RUNTIME_CAPABILITIES
 from review_state import StateError, default_state_path, load_state, update_state
 from skill_roots import skills_directory_holding
@@ -190,7 +190,7 @@ def enumerate_batch(
             StateError,
             OSError,
         ) as exc:
-            entry["error"] = str(exc)
+            entry["error"] = failure_reason(exc)
         return entry
 
     for repository, (entry, _) in zip(selected, map_in_order(listing, selected), strict=True):
