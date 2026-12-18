@@ -5,7 +5,7 @@ allowed-tools: Bash
 ---
 # Open issues
 
-List the fifty most recently opened issues, then group them by label:
+List the fifty most recently opened issues, then group them by label, an issue with several labels under each of them and one with none under Unlabeled:
 
 ```bash
 gh issue list --repo "$REPOSITORY" --state open --limit 50
