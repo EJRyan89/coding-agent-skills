@@ -5,7 +5,8 @@ subset of YAML that skill and agent frontmatter uses. Values come back as text, 
 `true` is the string "true". A key's value may be:
 
 - a plain, double-quoted, or single-quoted scalar, including one continued on indented lines;
-- a literal (`|`) or folded (`>`) block scalar, with clip, strip (`-`), or keep (`+`) chomping; or
+- a literal (`|`) or folded (`>`) block scalar, with clip, strip (`-`), or keep (`+`) chomping, each of its lines
+  keeping its trailing spaces and tabs, which YAML reads as its content; or
 - a block sequence (`- item`) or flow sequence (`[a, "b"]`) of one-line scalars.
 
 Reading a key whose value has any other form, such as a nested mapping, a flow mapping, an anchor, an alias, a tag, or
@@ -254,9 +255,10 @@ def _trim(lines: list[str]) -> list[str]:
     return lines[:end]
 
 
-def _fold(lines: list[str]) -> str:
+def _fold(lines: list[str], *, keep_trailing: bool = False) -> str:
     """Join lines as YAML folds them: a line break becomes a space, and each empty line a newline. A line is empty, and
-    loses the blanks around its text, by YAML's blanks alone."""
+    loses the blanks around its text, by YAML's blanks alone; with `keep_trailing`, as a folded block scalar's line,
+    whose trailing spaces and tabs are its content, it keeps those after its text."""
     text, blanks = "", 0
     for line in lines:
         if not line.strip(BLANKS):
@@ -264,7 +266,7 @@ def _fold(lines: list[str]) -> str:
             continue
         if text:
             text += "\n" * blanks if blanks else " "
-        text += line.strip(BLANKS)
+        text += line.lstrip(BLANKS) if keep_trailing else line.strip(BLANKS)
         blanks = 0
     return text
 
@@ -432,7 +434,7 @@ def _block_scalar(style: str, chomping: str, following: list[str]) -> str:
     if style == ">":
         if any(line[:1] in (" ", "\t") for line in body):
             raise FrontmatterError("a folded block scalar with more-indented lines is not supported")
-        text = _fold(body)
+        text = _fold(body, keep_trailing=True)
     else:
         text = "\n".join(body)
     if chomping == "-":

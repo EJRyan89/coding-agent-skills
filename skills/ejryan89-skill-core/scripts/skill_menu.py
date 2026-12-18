@@ -392,12 +392,12 @@ def read_menu(root: Path) -> SourceMenu:
     """The menu of the source tree at root: its ID and bundles from source.json, and each skill's from its metadata."""
     document = _json_object(root / SOURCE_FILE)
     source_id = document.get("id")
-    if (
-        not isinstance(source_id, str)
-        or not SOURCE_ID_PATTERN.fullmatch(source_id)
-        or len(source_id) > SOURCE_ID_MAX_LENGTH
-    ):
+    if not isinstance(source_id, str) or not SOURCE_ID_PATTERN.fullmatch(source_id):
         raise MenuError(f"{(root / SOURCE_FILE).as_posix()} names no source ID of the form <owner>/<repository>")
+    if len(source_id) > SOURCE_ID_MAX_LENGTH:
+        raise MenuError(
+            f"{(root / SOURCE_FILE).as_posix()} names a source ID that exceeds {SOURCE_ID_MAX_LENGTH} characters"
+        )
     menu = SourceMenu(source_id)
     for path in _metadata_files(root / METADATA_FOLDER):
         menu.skills[path.stem] = _entry(path, _json_object(path))

@@ -197,9 +197,10 @@ def _tree_files(root: Path) -> list[tuple[str, Path]]:
     macOS writes on a FAT, exFAT, or SMB volume on its own and the fixture's author never did, is left out, as
     ejryan89-skill-core's `apple_double.is_sidecar` judges it; any other `._` file, one it cannot read included, stays.
 
-    Each entry is judged from the metadata its folder's listing already holds, reparse flag included, so the walk
-    makes no file-system call per entry, but for opening the header of a `._<name>` file beside `<name>`, and the
-    POSIX path is built as a string rather than through pathlib."""
+    Each entry is judged from one stat of its own, without following a link, `DirEntry.stat`, reparse flag included:
+    Windows answers it from the folder's listing, and Linux and macOS with one `lstat` per entry. The walk makes no
+    other file-system call per entry, but for opening the header of a `._<name>` file beside `<name>`, and the POSIX
+    path is built as a string rather than through pathlib."""
     file_presence.require(
         root, FixtureError, f"The fixture has no {root.name}/ tree", f"The fixture's {root.name}/ tree", folder=True
     )

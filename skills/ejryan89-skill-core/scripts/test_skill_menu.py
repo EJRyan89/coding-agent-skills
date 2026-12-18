@@ -152,6 +152,8 @@ def test_read_menu_leaves_out_the_sidecar_beside_a_metadata_file_and_reads_any_o
         ([], {}, "source.json is not a JSON object"),
         ({"id": "no-slash"}, {}, "names no source ID"),
         ({"id": "Owner/Repo"}, {}, "names no source ID"),
+        # An ID of the right form that is too long is refused by its length, as the deployer refuses it.
+        ({"id": "o/" + "r" * 127}, {}, r"source\.json names a source ID that exceeds 128 characters$"),
         ({"id": "owner/repo"}, {"alpha": []}, "alpha.json is not a JSON object"),
         ({"id": "owner/repo"}, {"alpha": {"skill_deps": ["ghost"]}}, "has no metadata for: ghost"),
         ({"id": "owner/repo", "bundles": {"pair": {"members": ["ghost"]}}}, {}, "has no metadata for: ghost"),

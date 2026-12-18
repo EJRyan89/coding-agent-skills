@@ -43,7 +43,7 @@ from pathlib import Path
 
 import exit_constants
 import file_presence
-from exit_calls import EXIT_CALLS, NO_CODE, SYSTEM_EXIT, call_code, exit_argument
+from exit_calls import EXIT_CALLS, NO_CODE, SYSTEM_EXIT, call_code, exit_argument, exit_name
 from exit_status_table import TableUnreadable, exit_table
 from path_containment import within
 from python_names import type_parameter_names
@@ -272,7 +272,7 @@ def _falls_through(body: list[ast.stmt], aliases: dict[str, str]) -> bool:
     return not (
         isinstance(last, ast.Expr)
         and isinstance(last.value, ast.Call)
-        and qualified_name(last.value.func, aliases) in EXIT_CALLS - {SYSTEM_EXIT}
+        and exit_name(qualified_name(last.value.func, aliases)) in EXIT_CALLS - {SYSTEM_EXIT}
     )
 
 
@@ -913,7 +913,7 @@ class CodeReader:
             for node in _own_nodes(function):
                 if isinstance(node, ast.Raise) and node.exc is not None and not isinstance(node.exc, ast.Call):
                     # A SystemExit raised as the class, with no code, exits 0.
-                    if qualified_name(node.exc, module.aliases) == SYSTEM_EXIT:
+                    if exit_name(qualified_name(node.exc, module.aliases)) == SYSTEM_EXIT:
                         self.reading.codes.add(NO_CODE)
                     continue
                 if not isinstance(node, ast.Call):
@@ -921,7 +921,7 @@ class CodeReader:
                 for keyword in node.keywords:
                     if keyword.arg == ERROR_CODE and (numbers := self.error_code(module, keyword.value)) is not None:
                         self.error_codes |= numbers
-                name = qualified_name(node.func, module.aliases)
+                name = exit_name(qualified_name(node.func, module.aliases))
                 if name in EXIT_CALLS:
                     self.exits(node, name, self.scope(module, function, (), None))
                 elif isinstance(node.func, ast.Attribute) and (

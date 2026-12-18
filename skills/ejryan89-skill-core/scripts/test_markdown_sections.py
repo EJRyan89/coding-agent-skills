@@ -279,11 +279,28 @@ class MarkdownSectionTests(unittest.TestCase):
         self.assertEqual("first  ", markdown_section(text, "## One"))
         self.assertIsNone(markdown_section(text, "## Missing"))
 
-    def test_only_a_second_level_heading_ends_the_section_and_comments_are_preserved(self) -> None:
-        text = "## One\n### Inner\n<!-- comment -->\n# Title\n##Two\n ## Two\nkept\t\n## End \t\noutside"
-        self.assertEqual(
-            "### Inner\n<!-- comment -->\n# Title\n##Two\n ## Two\nkept\t", markdown_section(text, "## One")
-        )
+    def test_only_a_first_or_second_level_heading_ends_the_section_and_comments_are_preserved(self) -> None:
+        text = "## One\n### Inner\n<!-- comment -->\n##Two\n#Two\nkept\t\n## End \t\noutside"
+        self.assertEqual("### Inner\n<!-- comment -->\n##Two\n#Two\nkept\t", markdown_section(text, "## One"))
+
+    def test_the_section_ends_at_every_first_or_second_level_heading_document_headings_reads(self) -> None:
+        # CommonMark's ATX heading: up to three spaces of indentation, a space or a tab after the `#` run, and an
+        # optional closing run; the first line of each is the section's end, as document_headings reads it.
+        for end in ("# Top", " ## Two", "   ## Two", "##\tTwo", "#\tTop", "## Two ##", "##  Two"):
+            with self.subTest(end=end):
+                text = f"## Upgrade note\n\nNone\n\n{end}\nX\n"
+                self.assertEqual("\nNone\n", markdown_section(text, "## Upgrade note"))
+                self.assertIn(4, [index for index, _ in document_headings(text.split("\n"))])
+        # Four spaces after a paragraph's text continue it, and after a blank line open indented code: no heading.
+        self.assertEqual("first\n    ## Two\nX", markdown_section("## One\nfirst\n    ## Two\nX", "## One"))
+        self.assertEqual("\n    ## Two\nX", markdown_section("## One\n\n    ## Two\nX", "## One"))
+        # A section that starts at a third-level heading still runs to the next of level 1 or 2.
+        self.assertEqual("a\n### Next\nb", markdown_section("### One\na\n### Next\nb\n # Top\nc", "### One"))
+
+    def test_the_heading_a_section_starts_at_is_one_document_headings_reads(self) -> None:
+        # A `## ` line an indented code block holds, after a heading, is the block's text, never the section's start.
+        self.assertIsNone(markdown_section("# Title\n    ## One\nnot a section", "    ## One"))
+        self.assertEqual("first", markdown_section("# Title\n    ## One\nx\n## One\nfirst", "## One"))
 
     def test_a_second_level_line_inside_a_fence_is_neither_the_heading_nor_the_end(self) -> None:
         text = "```\n## One\nfenced\n```\n## One\nfirst\n~~~text\n## not a heading\n~~~\nlast\n## End\noutside"
@@ -1422,7 +1439,7 @@ def test_a_block_s_lines_are_kept_as_written_and_its_text_may_leave_a_list_item_
 
 def test_top_level_sections_run_from_each_heading_of_a_level_to_the_next_of_that_level() -> None:
     # A heading a list item, a quote, or a fence holds is its container's text, and one of another level, deeper or
-    # higher, is the section's, as markdown_section ends a section only at the next `## `.
+    # higher, is the section's.
     document = [
         "# Title",  # 0
         "## One",  # 1

@@ -417,6 +417,19 @@ class TemporaryDirectoryTests(unittest.TestCase):
         with mock.patch.object(private_folder, "user_id", return_value=None):
             self.assertEqual(given, private_folder.temporary_directory())
 
+    def test_a_path_that_is_not_a_folder_is_refused_and_a_missing_one_raised_with_or_without_user_ids(self) -> None:
+        file = self.root / "file"
+        file.write_bytes(b"")
+        missing = self.root / "missing"
+        for user in (None, private_folder.user_id()):
+            with self.subTest(user=user), mock.patch.object(private_folder, "user_id", return_value=user):
+                shown = file if user is None else Path(os.path.realpath(file))
+                with self.assertRaises(private_folder.UnsafeTemporaryDirectoryError) as raised:
+                    private_folder.temporary_directory(str(file))
+                self.assertEqual(f"the temporary directory {shown} is not a folder", str(raised.exception))
+                with self.assertRaises(FileNotFoundError):
+                    private_folder.temporary_directory(str(missing))
+
 
 @unittest.skipIf(sys.platform == "win32", "Windows has no user ids, so no folder above it is judged")
 class TemporaryDirectoryCommandTests(unittest.TestCase):
@@ -470,6 +483,11 @@ class TemporaryDirectoryCommandTests(unittest.TestCase):
                 (1, f"FAILED the temporary directory {own} cannot be examined: Permission denied\n"),
                 self.run_command(str(own)),
             )
+
+    def test_a_file_in_place_of_the_folder_is_refused_naming_it(self) -> None:
+        file = self.root / "hosts"
+        file.write_bytes(b"")
+        self.assertEqual((1, f"FAILED the temporary directory {file} is not a folder\n"), self.run_command(str(file)))
 
     def test_a_folder_one_line_cannot_hold_as_it_is_is_refused(self) -> None:
         for name in (

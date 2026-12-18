@@ -287,9 +287,9 @@ def document_headings(lines: list[str]) -> list[tuple[int, re.Match[str]]]:
 
 def top_level_sections(lines: list[str], level: int) -> list[tuple[int, re.Match[str], int]]:
     """Each heading of `level` that document_headings gives, as its line's index, its ATX_HEADING match, and the index
-    of the line its section ends before: the next such heading of the same level, or the document's end, as
-    markdown_section ends a section at the next `## `. A heading of another level is the section's text, and so is a
-    heading-shaped line a code block, a list item, or a blockquote holds, as GitHub renders it."""
+    of the line its section ends before: the next such heading of the same level, or the document's end. A heading of
+    another level is the section's text, and so is a heading-shaped line a code block, a list item, or a blockquote
+    holds, as GitHub renders it; markdown_section instead ends a section at the next heading of level 1 or 2."""
     starts = [(index, heading) for index, heading in document_headings(lines) if len(heading.group("marks")) == level]
     ends = [index for index, _ in starts[1:]] + [len(lines)] if starts else []
     return [(index, heading, end) for (index, heading), end in zip(starts, ends, strict=True)]
@@ -901,26 +901,28 @@ def prose_code_spans(lines: list[str]) -> list[tuple[int, str]]:
     return [(index, span.text) for index, line in enumerate(lines) if index not in code for span in code_spans(line)]
 
 
-def markdown_section(text: str, heading: str) -> str | None:
-    """The lines under the first exact heading, ignoring its trailing spaces and tabs, up to the next `## ` heading.
+# The deepest level of heading that ends a section markdown_section reads: a heading of level 1 or 2.
+SECTION_END_LEVEL = 2
 
-    A line inside a fenced code block is the block's text, as GitHub renders it, so it is neither the heading nor the
-    section's end: a section whose body holds a fenced `## ` line runs past it. A line a list item or a blockquote
-    holds never starts with `## `, its marker or its indentation coming first, so it is neither either, as
-    top_level_sections reads it. Its lines end where CommonMark ends
-    one, at CR, LF, or CRLF, and each becomes LF; body whitespace and comments are otherwise preserved. None means
-    the heading is absent.
+
+def markdown_section(text: str, heading: str) -> str | None:
+    """The lines under the first heading `document_headings` reads whose line is exactly `heading`, ignoring its
+    trailing spaces and tabs, up to the next heading of level 1 or 2 it reads, whatever its indentation, the space or
+    tab after its `#` run, or its closing run, as CommonMark reads an ATX heading.
+
+    A heading-shaped line a code block, fenced or indented, a list item, or a blockquote holds is its container's
+    text, as GitHub renders it, so it is neither the heading nor the section's end: a section whose body holds such a
+    `## ` line runs past it, as top_level_sections reads it. A heading of level 3 or deeper is the section's text,
+    whatever level `heading` is. Its lines end where CommonMark ends one, at CR, LF, or CRLF, and each becomes LF;
+    body whitespace and comments are otherwise preserved. None means the heading is absent.
     """
     lines = LINE_BREAK.split(text)
-    fenced = {index for fence in find_fences(lines) for index in fence.lines()}
-    start = next(
-        (index + 1 for index, line in enumerate(lines) if index not in fenced and line.rstrip(LINE_END) == heading),
-        None,
-    )
+    headings = document_headings(lines)
+    start = next((index + 1 for index, _ in headings if lines[index].rstrip(LINE_END) == heading), None)
     if start is None:
         return None
     end = next(
-        (index for index in range(start, len(lines)) if index not in fenced and lines[index].startswith("## ")),
+        (index for index, found in headings if index >= start and len(found.group("marks")) <= SECTION_END_LEVEL),
         len(lines),
     )
     return "\n".join(lines[start:end])

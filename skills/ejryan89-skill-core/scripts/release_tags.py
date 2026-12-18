@@ -26,9 +26,9 @@ commit, such as for a commit the repository does not hold.
 
 The --naming form prints `RELEASE <tag>` for each release tag that names the commit, in release order, or `NO_RELEASE`
 when none does; it prints `FAILED <reason>` when git cannot read the tags naming it, such as for a commit the
-repository does not hold.
+repository does not hold, the reason starting with the git command that failed, `git for-each-ref` or `git rev-parse`.
 
-The second form prints `RAISES` when the release tag `<target>` raises the breaking component, the major, or the minor
+The --raises form prints `RAISES` when the release tag `<target>` raises the breaking component, the major, or the minor
 while the major is 0, above the release tag `<current>`, and `WITHIN` when it does not; `<current>` may be `untagged`,
 a commit no release reaches, counted as v0.0.0. It prints `FAILED <reason>` when either is not a release tag.
 
@@ -43,14 +43,15 @@ Exit status:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import versions
 from console import run_main
 from flat_text import flat_text, single_line
-from git_client import GitClient, GitError, output_lines
+from git_client import GitClient, GitError, GitErrorKind, output_lines
 
 TAGS = "refs/tags/"
 RELEASE_PREFIX = "v"
@@ -92,6 +93,28 @@ def last_release(client: GitClient, repository: str | Path, commit: str) -> str 
     return highest_release(line.removeprefix(TAGS) for line in output_lines(listed))
 
 
+class CommandFailed(GitError):
+    """A GitError of the git command `command` names, `for-each-ref` or `rev-parse`, whose message is the reason alone,
+    so a caller that shows the message, such as the deployer, shows what it showed before and the command line names
+    the command that failed."""
+
+    def __init__(
+        self, command: str, message: str, *, kind: GitErrorKind = "git", returncode: int | None = None
+    ) -> None:
+        super().__init__(message, kind=kind, returncode=returncode)
+        self.command = command
+
+
+@contextlib.contextmanager
+def _failing_as(command: str) -> Iterator[None]:
+    """Raise each GitError the block raises again as a CommandFailed of `command`, with its message, its kind, and
+    git's exit code."""
+    try:
+        yield
+    except GitError as error:
+        raise CommandFailed(command, str(error), kind=error.kind, returncode=error.returncode) from error
+
+
 def releases_naming(client: GitClient, repository: str | Path, commit: str) -> list[str]:
     """The release tags that name the commit, each peeled through any tag objects to it, in release order.
 
@@ -106,12 +129,15 @@ def releases_naming(client: GitClient, repository: str | Path, commit: str) -> l
 
     Raises GitError when git cannot read them, a commit the repository does not hold or a release tag whose target it
     lost among the causes, since the commit is peeled before the tags are matched with it, and which commit a broken
-    release tag names is unknown, so no pin's owner is guessed from the others.
+    release tag names is unknown, so no pin's owner is guessed from the others. A failure of a git command is a
+    CommandFailed naming it; an answer of the wrong shape is a GitError whose message names the command.
     """
-    listed = client.output(["for-each-ref", f"--format={PEEL_FORMAT}", RELEASE_TAGS], directory=repository)
-    named = client.commit_of(commit, directory=repository)
+    with _failing_as("for-each-ref"):
+        listed = client.output(["for-each-ref", f"--format={PEEL_FORMAT}", RELEASE_TAGS], directory=repository)
+    with _failing_as("rev-parse"):
+        named = client.commit_of(commit, directory=repository)
     if named is None:
-        raise GitError(f"{flat_text(commit)} names no commit in {flat_text(str(repository))}")
+        raise CommandFailed("rev-parse", f"{flat_text(commit)} names no commit in {flat_text(str(repository))}")
     # Each release tag with its order and the object it peels to, and each still behind a tag object, to peel.
     releases: list[tuple[versions.Version, str, str]] = []
     nested: list[tuple[versions.Version, str]] = []
@@ -130,7 +156,8 @@ def releases_naming(client: GitClient, repository: str | Path, commit: str) -> l
             releases.append((order, name, peeled_name or object_name))
     if nested:
         peels = [f"{TAGS}{name}^{{}}" for _, name in nested]
-        peeled = output_lines(client.output(["rev-parse", "--revs-only", *peels], directory=repository))
+        with _failing_as("rev-parse"):
+            peeled = output_lines(client.output(["rev-parse", "--revs-only", *peels], directory=repository))
         if len(peeled) != len(nested):
             raise GitError(f"git rev-parse answered {len(peeled)} object names for {len(nested)} nested release tags")
         releases += [(order, name, target) for (order, name), target in zip(nested, peeled, strict=True)]
@@ -162,8 +189,11 @@ def _compare(current: str, target: str) -> int:
 def _list_naming(repository: Path, commit: str) -> int:
     try:
         found = releases_naming(GitClient(), repository, commit)
+    except CommandFailed as error:
+        print(f"FAILED {flat_text(f'git {error.command}: {error}')}")
+        return 1
     except GitError as error:
-        print(f"FAILED git for-each-ref: {flat_text(str(error))}")
+        print(f"FAILED {flat_text(str(error))}")
         return 1
     for name in found:
         print(single_line(f"RELEASE {name}"))
