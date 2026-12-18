@@ -861,13 +861,13 @@ class DiffAndRoutingTests(unittest.TestCase):
         # are unsafe the new one is named, as before.
         first = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x\n+y\n"
         last = "diff --git a/c.py b/d.py\nsimilarity index 100%\ncopy from c.py\ncopy to d.py\n"
-        for refused, named in (
+        for left_out, named in (
             ("diff --git a/x b/ok.py\nrename from ../x\nrename to ok.py\n", "../x"),
             ("diff --git a/x b/ok.py\ncopy from ../x\ncopy to ok.py\n", "../x"),
             ("diff --git a/x b/y\nrename from ../x\nrename to ../y\n", "../y"),
         ):
-            with self.subTest(refused=refused):
-                parsed, unsafe = rs.split_unified_diff(first + refused + last)
+            with self.subTest(left_out=left_out):
+                parsed, unsafe = rs.split_unified_diff(first + left_out + last)
                 self.assertEqual((["a.py", "d.py"], [named]), (list(parsed), unsafe))
                 # The last block keeps the empty line the text's final line break leaves, as every last block does.
                 self.assertEqual((first, last + "\n"), (parsed["a.py"]["block"], parsed["d.py"]["block"]))
