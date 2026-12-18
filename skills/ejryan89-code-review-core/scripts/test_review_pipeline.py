@@ -78,6 +78,7 @@ from test_review_documents import (
     without_pdftotext,
     word_document,
 )
+from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON, STEERED_KEY
 
 # Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
 DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
@@ -2079,6 +2080,9 @@ class RetryFileTests(PipelineFixture):
         invalid("result file is missing")  # the first attempt's, while it is current
         first = self.current(ready)
         claim(first)
+        Path(first["result_file"]).write_bytes(REPEATED_KEY_JSON)
+        invalid(f"result file is not valid JSON: {REPEATED_KEY_REASON}")
+        self.assertNotIn(STEERED_KEY, self.run_main(*validate)[1])
         Path(first["result_file"]).write_text("{", encoding="utf-8")
         invalid("result file is not valid JSON")
         code, out, _ = self.run_main("check", "--run", str(run))

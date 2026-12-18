@@ -39,6 +39,7 @@ from review_io import (
     ResourceLock,
     atomic_write_json,
     atomic_write_text,
+    content_reason,
     parse_json,
     read_diff,
     read_json,
@@ -763,5 +764,7 @@ def _require_copilot_result(result: ProcessResult, staging_path: Path, diagnosti
     try:
         parsed = parse_json(staging_path.read_text(encoding="utf-8-sig"))
     except (OSError, *CONTENT_ERRORS) as exc:
-        raise RuntimeContractError(f"GitHub Copilot CLI result is not valid JSON: {exc}") from exc
+        raise RuntimeContractError(
+            f"GitHub Copilot CLI result is not valid JSON: {content_reason(exc)}; see {staging_path}"
+        ) from exc
     READ.json_object(parsed, "adapter-result")

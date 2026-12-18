@@ -150,6 +150,16 @@ def parse_json(text: str) -> Any:
     return value
 
 
+def content_reason(error: BaseException) -> str:
+    """Why one of CONTENT_ERRORS refused a file's content, in words that quote none of it. json_reader's refusal of a
+    repeated key quotes the key, and a reviewer or a model writes the results the pipeline reads, steered by the pull
+    request under review, so the key is left out; each other refusal names a position, a byte, or a constant, never
+    the content's text, and is given as it is."""
+    if isinstance(error, json_reader.JsonRefused) and error.repeated_key is not None:
+        return "the JSON repeats a key in one object"
+    return str(error)
+
+
 def record_present(path: Path, *, replaced: bool = False) -> bool:
     """Whether a file is at `path`, for a reader that takes nothing there for no record: False only when nothing is,
     and a FileUnreadable naming the path and the reason, in read_json's words, when something else is there or the
@@ -185,7 +195,7 @@ def read_json(path: Path, *, maximum_bytes: int = 4 * 1024 * 1024, replaced: boo
     except OSError as exc:
         raise FileUnreadable(f"Cannot read valid JSON from {path}: {exc}") from exc
     except CONTENT_ERRORS as exc:
-        raise PersistenceError(f"Cannot read valid JSON from {path}: {exc}") from exc
+        raise PersistenceError(f"Cannot read valid JSON from {path}: {content_reason(exc)}") from exc
 
 
 def open_shared(path: Path) -> IO[bytes]:

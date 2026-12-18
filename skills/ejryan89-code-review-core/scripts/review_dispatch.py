@@ -45,7 +45,15 @@ from review_hosts import (
     staging_path,
     write_outcome,
 )
-from review_io import CONTENT_ERRORS, PersistenceError, atomic_write_json, atomic_write_text, read_diff, read_json
+from review_io import (
+    CONTENT_ERRORS,
+    PersistenceError,
+    atomic_write_json,
+    atomic_write_text,
+    content_reason,
+    read_diff,
+    read_json,
+)
 from review_languages import LanguageError, verify_guidance
 from review_operation import prior_severities
 from review_records import DiffRead, RecordError, unread_lines, validate_adapter_result
@@ -273,7 +281,7 @@ def _entrypoint_result(identity: str, path: Path) -> tuple[Any, str | None]:
         return read_json(path), None
     except PersistenceError as exc:
         if isinstance(exc.__cause__, CONTENT_ERRORS):
-            return None, f"{identity}: result file is not valid JSON: {exc.__cause__}"
+            return None, f"{identity}: result file is not valid JSON: {content_reason(exc.__cause__)}"
         return None, f"{identity}: result file could not be read, as one past the size bound or one refused"
 
 

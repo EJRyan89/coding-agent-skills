@@ -51,6 +51,7 @@ from review_io import (
     atomic_write_bytes,
     atomic_write_json,
     atomic_write_text,
+    content_reason,
     parse_json,
     read_diff,
     read_json,
@@ -246,7 +247,8 @@ INT_PARSE_ALLOWED = {
 def split_unified_diff(text: str) -> tuple[dict[str, dict[str, Any]], list[str]]:
     """The parsed diff of every safe path, as `parse_unified_diff` returns it, and each path `reviewable_path` rejects,
     once, in diff order. A rejected path's block is left out whole: no reviewer prompt, work file, or link may
-    carry its name, so no reviewer is given the file.
+    carry its name, so no reviewer is given the file. A renamed or a copied file is judged by both its paths, as
+    `unified_diff.read_files` judges it, and one whose earlier path is rejected is left out by that path.
 
     It reads the diff gh and git write, which opens on a `diff --git` line: text before the first such line, a
     byte-order mark included, is no file's."""
@@ -364,19 +366,21 @@ def _numbered_hunk_line(line: str, new_line: int, added: dict[int, str]) -> tupl
 
 
 def _finish_diff_block(files: dict[str, dict[str, Any]], unsafe: list[str], current: dict[str, Any] | None) -> None:
-    """Add a finished block to its path's entry: a path given twice gets both blocks, in order. A block whose path
-    is unsafe only adds that path to `unsafe`."""
+    """Add a finished block to its path's entry: a path given twice gets both blocks, in order. A block any of whose
+    paths is unsafe only adds that path to `unsafe`, the new one first, as `unified_diff.read_files` names it: a
+    renamed or a copied file's old path reaches routing through `renamed_from`, and its block names it."""
     if current is None:
         return
     path = current["new"] or current["old"] or current["header"]
     if path is None:
         raise SpecialistError("Diff block without a resolvable path")
-    safe = reviewable_path(path)
-    if safe is None:
-        if path not in unsafe:
-            unsafe.append(path)
+    sides = (path, current["old"])
+    refused = next((side for side in sides if side is not None and reviewable_path(side) is None), None)
+    if refused is not None:
+        if refused not in unsafe:
+            unsafe.append(refused)
         return
-    entry = files.setdefault(safe, {"block": "", "numbered": "", "added": {}})
+    entry = files.setdefault(path, {"block": "", "numbered": "", "added": {}})
     entry["block"] += "\n".join(current["lines"]) + "\n"
     entry["numbered"] += "\n".join(current["numbered"]) + "\n"
     entry["added"].update(current["added"])
@@ -2726,7 +2730,7 @@ def load_role_result(
     try:
         value = parse_json(path.read_text(encoding="utf-8-sig"))
     except CONTENT_ERRORS as exc:
-        raise SpecialistError(f"{name}: result file is not valid JSON: {exc}") from exc
+        raise SpecialistError(f"{name}: result file is not valid JSON: {content_reason(exc)}") from exc
     root = f"{name}: specialist-result"
     result = READ.json_object(value, root)
     summary = READ.string(result.get("summary"), f"{root}.summary")

@@ -29,7 +29,7 @@ from review_runtime import RuntimeContractError, RuntimeContractFieldError, stam
 from review_specialists import render_entrypoint_prompt
 from test_job_tree import SHORT_LIMIT_SECONDS, FailingKernel, SignalledTree, ended
 from test_review_archive import unstatable
-from test_review_io import LONE_SURROGATE, UNPARSEABLE_JSON
+from test_review_io import LONE_SURROGATE, REPEATED_KEY_JSON, REPEATED_KEY_REASON, UNPARSEABLE_JSON
 
 HEAD = "b" * 40
 SOURCE = b"class Example {}\n"
@@ -491,7 +491,7 @@ REFUSED: list[tuple[str, Mutation, Outcome]] = [
         (
             RuntimeContractError,
             "GitHub Copilot CLI result is not valid JSON: Expecting property name enclosed in double quotes: line 1 "
-            "column 2 (char 1)",
+            "column 2 (char 1); see {staging}",
             2,
             REVIEW_LOG,
         ),
@@ -502,7 +502,19 @@ REFUSED: list[tuple[str, Mutation, Outcome]] = [
         (
             RuntimeContractError,
             "GitHub Copilot CLI result is not valid JSON: 'utf-8' codec can't decode byte 0xff in position 0: invalid "
-            "start byte",
+            "start byte; see {staging}",
+            2,
+            REVIEW_LOG,
+        ),
+    ),
+    # The model writes the result, and the pull request under review steers it: the refusal names the staging file
+    # to read, never the key's text.
+    (
+        "a result that repeats a key",
+        _change("writes", REPEATED_KEY_JSON),
+        (
+            RuntimeContractError,
+            f"GitHub Copilot CLI result is not valid JSON: {REPEATED_KEY_REASON}; see {{staging}}",
             2,
             REVIEW_LOG,
         ),

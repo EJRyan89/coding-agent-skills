@@ -86,7 +86,7 @@ from review_github import (
     request_text,
     write_request,
 )
-from review_io import PersistenceError
+from review_io import PersistenceError, content_reason
 from review_records import (
     FINDING_ID,
     cited_place,
@@ -257,7 +257,10 @@ def file_request(value: Any, repository: str, pull: int) -> tuple[str, int]:
 
 def file_findings(path: Path, repository: str, pull: int, names: list[str]) -> tuple[str, list[Chosen]]:
     """The head a reviewer result was measured at, and each chosen finding of it by candidate key."""
-    value = json_reader.read_file(path)
+    try:
+        value = json_reader.read_file(path)
+    except json_reader.CONTENT_ERRORS as exc:
+        raise PostError(f"the findings file {path} is not valid JSON: {content_reason(exc)}") from exc
     expected_repository, expected_pull = file_request(value, repository, pull)
     head = value.get("head_sha") if isinstance(value, dict) else None
     result = validate_adapter_result(

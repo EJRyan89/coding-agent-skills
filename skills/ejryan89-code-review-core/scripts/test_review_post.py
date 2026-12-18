@@ -27,6 +27,7 @@ import test_review_fixture
 from github_client import CommandResult, GitHubError
 from review_config import write_config
 from review_github import UPDATE_COMMENT_MUTATION, GitHubClient, PendingComment, pending_review_payload
+from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON
 
 REPOSITORY = "example/one"
 PULL = "12"
@@ -989,6 +990,16 @@ class PostTests(PostFixture):
                 self.assertEqual(1, code, lines)
                 self.assertTrue(lines[0].startswith("FAILED "), lines)
                 self.assertEqual([], github.calls)
+
+    def test_a_findings_file_that_repeats_a_key_is_refused_without_its_text(self) -> None:
+        path = self.root / "report.findings.json"
+        path.write_bytes(REPEATED_KEY_JSON)
+        github = FakeGitHub()
+        code, lines = self.review(github, "--findings-file", str(path), "A001")
+        self.assertEqual(
+            (1, [f"FAILED the findings file {path} is not valid JSON: {REPEATED_KEY_REASON}"]), (code, lines)
+        )
+        self.assertEqual([], github.calls)
 
     def test_a_finding_longer_than_github_takes_is_refused(self) -> None:
         github = FakeGitHub()

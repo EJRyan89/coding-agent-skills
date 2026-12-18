@@ -37,6 +37,7 @@ from review_runtime import (
     write_adapter_request,
 )
 from test_job_tree import SHORT_LIMIT_SECONDS, FailingKernel, SignalledTree, ended
+from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON
 from test_steps_in_proportion import reading_steps
 
 DIFF = (
@@ -839,6 +840,31 @@ class DiffAndRoutingTests(unittest.TestCase):
         text = "diff --git a/../x b/../x\n--- a/../x\n+++ b/../x\n@@ -1 +1 @@\n+y\n"
         self.assertEqual(({}, ["../x"]), rs.split_unified_diff(text))
         self.assertEqual({}, rs.parse_unified_diff(text))
+
+    def test_a_renamed_or_copied_file_whose_old_path_is_unsafe_is_excluded_by_that_path(self) -> None:
+        # Each kind of path reviewable_path refuses, as git quotes it on a rename's or a copy's `from` line: a
+        # backslash, a control character, a `..` segment, and an absolute path. The file is left out whole, so
+        # routing never reads the old path, and the old path is the one named, as unified_diff.read_files names it.
+        refused = {'"src/a\\\\b.py"': "src/a\\b.py", '"src/a\\001b.py"': "src/a\x01b.py"}
+        refused |= {"src/../evil.py": "src/../evil.py", "/abs/x.py": "/abs/x.py"}
+        for kind in ("rename", "copy"):
+            for written, old in refused.items():
+                with self.subTest(kind=kind, old=old):
+                    text = (
+                        f"diff --git a/src/old.py b/src/ok.py\nsimilarity index 100%\n{kind} from {written}\n"
+                        f"{kind} to src/ok.py\n"
+                    )
+                    parsed, unsafe = rs.split_unified_diff(text)
+                    self.assertEqual(({}, [old]), (parsed, unsafe))
+                    self.assertEqual({}, rs.renamed_from(parsed))
+        # A safe file beside it is kept; an unsafe new side is the one named, as before, when both are unsafe.
+        text = (
+            "diff --git a/x b/y\nrename from ../x\nrename to ../y\n"
+            "diff --git a/a.py b/b.py\nrename from a.py\nrename to b.py\n"
+        )
+        parsed, unsafe = rs.split_unified_diff(text)
+        self.assertEqual((["b.py"], ["../y"]), (list(parsed), unsafe))
+        self.assertEqual({"b.py": ["a.py"]}, rs.renamed_from(parsed))
 
     def test_routing_honors_excludes_and_conditions_lazily(self) -> None:
         normalized = validate_adapter_manifest(manifest())
@@ -2372,6 +2398,16 @@ class FindingCategoryTests(unittest.TestCase):
             self.assertEqual(1, len(rs.load_role_result(accepted, added)["findings"]))
             undeclared = self.role(root, "csharp-review", [self.finding(category="Anything")])
             self.assertEqual(1, len(rs.load_role_result(undeclared, added)["findings"]), "without them, unchecked")
+
+    def test_a_result_that_repeats_a_key_is_refused_without_its_text(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            role = self.role(Path(temporary), "csharp-review", [])
+            Path(role["result_file"]).write_bytes(REPEATED_KEY_JSON)
+            with self.assertRaises(rs.SpecialistError) as raised:
+                rs.load_role_result(role, {})
+            self.assertEqual(
+                f"csharp-review: result file is not valid JSON: {REPEATED_KEY_REASON}", str(raised.exception)
+            )
 
     def test_several_roles_keep_their_own_summaries_and_a_combined_summary_without_markup(self) -> None:
         request = {"repository": "example/one", "pull_number": 7, "pull_request": {"head_sha": "b" * 40}}
