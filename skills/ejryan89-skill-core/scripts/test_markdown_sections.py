@@ -296,6 +296,8 @@ class MarkdownSectionTests(unittest.TestCase):
         self.assertEqual("\n    ## Two\nX", markdown_section("## One\n\n    ## Two\nX", "## One"))
         # A section that starts at a third-level heading still runs to the next of level 1 or 2.
         self.assertEqual("a\n### Next\nb", markdown_section("### One\na\n### Next\nb\n # Top\nc", "### One"))
+        # A heading on the line right after the section's own ends it there, so the section is empty.
+        self.assertEqual("", markdown_section("## One\n## Two\nx", "## One"))
 
     def test_the_section_ends_at_an_empty_first_or_second_level_heading_as_commonmark_reads_one(self) -> None:
         # CommonMark reads a `#` run with nothing after it but spaces or tabs as an empty heading, which GitHub renders

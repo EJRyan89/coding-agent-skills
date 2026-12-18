@@ -311,6 +311,16 @@ class LastReleaseTests(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertTrue(output.startswith("FAILED git for-each-ref answered "), output)
 
+    def test_a_failure_labelled_with_its_git_command_keeps_the_class_of_failure_git_gave(self) -> None:
+        # A git that did not finish is a timeout, which GitError.answered reads as no answer about the tags.
+        def runner(command: Sequence[str], timeout: float) -> GitResult:
+            raise GitError("git for-each-ref did not finish", kind="timeout")
+
+        with self.assertRaises(release_tags.CommandFailed) as raised:
+            releases_naming(GitClient(runner), self.root, "HEAD")
+        self.assertEqual(("for-each-ref", "timeout"), (raised.exception.command, raised.exception.kind))
+        self.assertFalse(raised.exception.answered)
+
     def test_a_peel_that_answers_another_count_of_names_raises_never_reads_as_no_release(self) -> None:
         nested = "\0".join(("2" * 40, "3" * 40, "tag", "refs/tags/v1.0.0"))
         with self.assertRaises(GitError):

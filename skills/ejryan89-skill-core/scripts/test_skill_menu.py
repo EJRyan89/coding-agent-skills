@@ -193,6 +193,12 @@ def test_read_menu_refuses_a_source_it_cannot_read(
         skill_menu.read_menu(root)
 
 
+def test_read_menu_takes_a_source_id_of_the_longest_length_the_deployer_takes(tmp_path: Path) -> None:
+    # 128 characters is the longest ID the deployer takes; one more is refused, as the test above shows.
+    longest = "o/" + "r" * 126
+    assert skill_menu.read_menu(write_source(tmp_path / "source", {"id": longest}, {})).source_id == longest
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
 def test_read_menu_refuses_a_metadata_entry_whose_stat_fails_with_its_own_error(tmp_path: Path) -> None:
     # A link to itself fails its stat with ELOOP, which is_metadata_file raises rather than pass the entry over.
