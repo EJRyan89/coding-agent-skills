@@ -543,7 +543,8 @@ The configuration's limits:
   `push --exec`, `push --receive-pack`, `rebase --exec`, `rebase -x`, `send-pack --exec`,
   `send-pack --receive-pack`, and `shell -c`. So is a `bisect` or `submodule` action outside the ones
   `git_client.PLAIN_ACTIONS` lists, as `bisect run` and `submodule foreach` are. `shell -c` is among them because its
-  command may be `git-receive-pack` naming any repository. A word the text does not settle may be any of these options,
+  command may be `git-receive-pack` naming any repository. So is a subcommand `GIT_RUNNING_OPERANDS` names given an
+  operand, the command line it starts: `remote-ext`, the `ext::` remote helper. A word the text does not settle may be any of these options,
   so one given to a subcommand these tables name, or to one `GIT_OUTPUT_SUBCOMMANDS` names as taking `--output`, is
   refused while a hub is guarded; a word after `--` is not. `tests/tools/test_hub_guard_git_options.py` holds to
   these tables every option the installed git's `git <subcommand> -h` lists with a path for its value or names as a
@@ -938,6 +939,9 @@ Within what it reads, it judges only what the text shows, so these too are left 
 - a `push` to a remote by its name, or with no repository, whose configured URL, after any `url.<base>.insteadOf`
   or `pushInsteadOf` rewrite, names a guarded hub: the guard reads the name as the path it spells from where git
   starts, and no code in this repository configures a remote that names its hub;
+- git started with a dashed name as its `argv[0]`, as `exec -a git-receive-pack git <repository>` or `env --argv0`,
+  which git runs as that dashed program: the guard reads the call as `git` with the words after it, and no code in
+  this repository starts git under another name;
 - a ref moved from another checkout to an object the hub's store holds, such as `git update-ref refs/heads/main` run in
   a worktree, or a `send-pack` or `receive-pack` naming a worktree as its repository: refs live in the store every
   worktree shares, and the guard judges a call by the checkout whose `HEAD`, index, and tree it writes; a worktree
