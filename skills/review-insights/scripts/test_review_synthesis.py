@@ -35,6 +35,7 @@ from review_records import Finding, ReviewRecord, build_record, write_record_pai
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_review_archive import unstatable
 from test_review_insights import DECIDED_AT, LINE_BREAKS, LITERAL, MARKUP, UNTRUSTED, InsightFixture, covered, record
+from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON, STEERED_KEY
 
 # The command name the skills' scripts write for Python into the commands they hand an agent.
 PYTHON = "python" if sys.platform == "win32" else "python3"
@@ -2314,6 +2315,20 @@ class GuardTests(SynthesisFixture):
         self.assertEqual((1, True), (code, lines[0].startswith("FAILED Cannot read the synthesis result: ")), lines)
         self.assertEqual(1, self.attempt())
         self.assertEqual(self.SPENT, self.decide("Write", file_path=str(result), content="{}"))
+
+    def test_a_result_that_repeats_a_key_is_refused_without_its_text(self) -> None:
+        # The agent writes the result, so a key it repeats is its own text: the refusal the session reads names none of
+        # it, at the agent's self-check and at recording alike.
+        result = self.claimed_result()
+        result.write_bytes(REPEATED_KEY_JSON)
+        refusal = (
+            f"FAILED Cannot read the synthesis result: Cannot read valid JSON from {result}: {REPEATED_KEY_REASON}"
+        )
+        code, out, _ = self.synthesize(self.json_path, result, "--check")
+        self.assertEqual((1, [refusal]), (code, out.splitlines()))
+        self.assertEqual((1, [refusal]), self.record(result))
+        self.assertNotIn(STEERED_KEY.split("\n")[0], out)
+        self.assertEqual(1, self.attempt())
 
     def test_a_result_read_that_fails_spends_the_attempt_so_only_a_fresh_agent_s_result_is_recorded(self) -> None:
         # Recording cannot tell a read refused for a moment from a result the agent never finished, so it judges the

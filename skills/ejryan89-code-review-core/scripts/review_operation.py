@@ -357,8 +357,8 @@ def commit_adapter_result(
     changed document whose extracted text the reviewers read, each line's place in the document, which a finding on
     that line records as its `location`."""
     report = report or ReportInputs()
-    request = read_json(request_path)
-    result_value = read_json(result_path)
+    request = read_json(request_path, reviewer_written=True)
+    result_value = read_json(result_path, reviewer_written=True)
     prior_ids = _ids(request.get("prior_findings", []), "request.prior_findings")
     result = validate_adapter_result(
         result_value,

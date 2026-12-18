@@ -29,7 +29,7 @@ from review_runtime import RuntimeContractError, RuntimeContractFieldError, stam
 from review_specialists import render_entrypoint_prompt
 from test_job_tree import SHORT_LIMIT_SECONDS, FailingKernel, SignalledTree, ended
 from test_review_archive import unstatable
-from test_review_io import LONE_SURROGATE, UNPARSEABLE_JSON
+from test_review_io import LONE_SURROGATE, REPEATED_KEY_JSON, REPEATED_KEY_REASON, STEERED_KEY, UNPARSEABLE_JSON
 
 HEAD = "b" * 40
 SOURCE = b"class Example {}\n"
@@ -299,6 +299,11 @@ REFUSED: list[tuple[str, Mutation, Outcome]] = [
         (RuntimeContractError, "Copilot diagnostic path must be absolute", 0, None),
     ),
     (
+        "a request that repeats a key",
+        _change("request_text", REPEATED_KEY_JSON.decode()),
+        (RuntimeContractError, f"Copilot request source snapshot is invalid: {REPEATED_KEY_REASON}", 0, None),
+    ),
+    (
         "a request that is not JSON",
         _change("request_text", "{"),
         (
@@ -491,7 +496,7 @@ REFUSED: list[tuple[str, Mutation, Outcome]] = [
         (
             RuntimeContractError,
             "GitHub Copilot CLI result is not valid JSON: Expecting property name enclosed in double quotes: line 1 "
-            "column 2 (char 1)",
+            "column 2 (char 1); see {staging}",
             2,
             REVIEW_LOG,
         ),
@@ -502,7 +507,19 @@ REFUSED: list[tuple[str, Mutation, Outcome]] = [
         (
             RuntimeContractError,
             "GitHub Copilot CLI result is not valid JSON: 'utf-8' codec can't decode byte 0xff in position 0: invalid "
-            "start byte",
+            "start byte; see {staging}",
+            2,
+            REVIEW_LOG,
+        ),
+    ),
+    # The model writes the result, and the pull request under review steers it: the refusal names the staging file
+    # to read, never the key's text.
+    (
+        "a result that repeats a key",
+        _change("writes", REPEATED_KEY_JSON),
+        (
+            RuntimeContractError,
+            f"GitHub Copilot CLI result is not valid JSON: {REPEATED_KEY_REASON}; see {{staging}}",
             2,
             REVIEW_LOG,
         ),
@@ -972,6 +989,23 @@ class CopilotHostTests(unittest.TestCase):
             with self.subTest(name):
                 self.assert_refused(mutation(Copilot()), outcome)
 
+    def test_a_result_that_cannot_be_read_names_its_staging_file_once(self) -> None:
+        # The read's own error names the file, so the refusal adds no pointer to it.
+        copilot = Copilot()
+        paths = self.materialize(copilot)
+        refusal = PermissionError(13, "in use", str(paths["staging"]))
+        read = Path.read_text
+
+        def refused(path: Path, *arguments: Any, **options: Any) -> str:
+            if path == paths["staging"]:
+                raise refusal
+            return read(path, *arguments, **options)
+
+        with mock.patch.object(Path, "read_text", refused):
+            raised = self.call(copilot, paths)[1]
+        self.assertIs(RuntimeContractError, type(raised), raised)
+        self.assertEqual(f"GitHub Copilot CLI result is not valid JSON: {refusal}", str(raised))
+
     def test_a_request_or_result_the_parser_refuses_is_refused_as_invalid(self) -> None:
         for reason, content in {**UNPARSEABLE_JSON, "a lone surrogate": LONE_SURROGATE}.items():
             with self.subTest(file="result", reason=reason):
@@ -1023,10 +1057,11 @@ MATERIALIZATION_KINDS: list[tuple[str, Any, str]] = [
         {key: value for key, value in _materialization().items() if key != "adapter_id"},
         "materialization must be an object with field adapter_id, found an object without it",
     ),
+    # A reviewer outside the guard can rewrite the record, so the refusal counts the fields it adds and names none.
     (
         "a record with an unknown field",
-        _materialization(extra=1),
-        'materialization must be an object of known fields, found unknown field "extra"',
+        _materialization(**{STEERED_KEY: 1}),
+        "materialization must be an object of known fields, found an unknown field",
     ),
     (
         "a schema version that is a string",
@@ -1110,6 +1145,12 @@ class MaterializationRecordTests(unittest.TestCase):
                 (self.root / "materialization.json").write_bytes(content)
                 with self.assertRaisesRegex(RuntimeContractError, r"\AReviewer materialization metadata is invalid: ."):
                     review_hosts.materialized_reviewer_entrypoint(self.root)
+
+    def test_a_record_that_repeats_a_key_is_refused_without_its_text(self) -> None:
+        (self.root / "materialization.json").write_bytes(REPEATED_KEY_JSON)
+        with self.assertRaises(RuntimeContractError) as raised:
+            review_hosts.materialized_reviewer_entrypoint(self.root)
+        self.assertEqual(f"Reviewer materialization metadata is invalid: {REPEATED_KEY_REASON}", str(raised.exception))
 
     def test_each_field_of_the_wrong_kind_is_refused(self) -> None:
         for name, record, message in MATERIALIZATION_KINDS:

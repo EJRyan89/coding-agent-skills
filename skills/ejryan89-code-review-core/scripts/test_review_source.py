@@ -50,6 +50,7 @@ from review_runtime import (
     verify_source_snapshot,
 )
 from test_review_documents import paragraph, word_document
+from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON
 from test_review_runtime_validation import directory_link
 
 REPOSITORY = "example/one"
@@ -417,7 +418,7 @@ class LazySnapshotTests(LazySnapshotFixture):
             ),
             (
                 {**original, "extra": {}},
-                'source-snapshot.json must be an object of known fields, found unknown field "extra"',
+                "source-snapshot.json must be an object of known fields, found an unknown field",
             ),
         ):
             with self.subTest(manifest=message):
@@ -1634,6 +1635,18 @@ class CommandTests(LazySnapshotFixture):
                 self.assertEqual(
                     f"the review run {self.run_directory} could not be read: {message}", str(caught.exception)
                 )
+
+    def test_a_request_that_repeats_a_key_is_refused_without_its_text(self) -> None:
+        # A reviewer outside the guard can rewrite the run's request, so a key it repeats is its text.
+        request = self.run_directory / "request.json"
+        request.write_bytes(REPEATED_KEY_JSON)
+        with self.assertRaises(review_source.SourceError) as caught:
+            review_source._run(self.run_directory, "generic-review")
+        self.assertEqual(
+            f"the review run {self.run_directory} could not be read: Cannot read valid JSON from {request}: "
+            f"{REPEATED_KEY_REASON}",
+            str(caught.exception),
+        )
 
     def test_a_run_of_another_schema_version_serves_neither_command_and_names_why(self) -> None:
         # A run an earlier release prepared is one this release judges no reviewer of, so neither command reads its

@@ -150,6 +150,16 @@ def parse_json(text: str) -> Any:
     return value
 
 
+def content_reason(error: BaseException) -> str:
+    """Why one of CONTENT_ERRORS refused a file's content, in words that quote none of it. json_reader's refusal of a
+    repeated key quotes the key, and a reviewer or a model writes the results the pipeline reads, steered by the pull
+    request under review, so the key is left out; each other refusal names a position, a byte, or a constant, never
+    the content's text, and is given as it is."""
+    if isinstance(error, json_reader.JsonRefused) and error.repeated_key is not None:
+        return "the JSON repeats a key in one object"
+    return str(error)
+
+
 def record_present(path: Path, *, replaced: bool = False) -> bool:
     """Whether a file is at `path`, for a reader that takes nothing there for no record: False only when nothing is,
     and a FileUnreadable naming the path and the reason, in read_json's words, when something else is there or the
@@ -162,7 +172,9 @@ def record_present(path: Path, *, replaced: bool = False) -> bool:
         raise FileUnreadable(f"Cannot read valid JSON from {path}: {exc}") from exc
 
 
-def read_json(path: Path, *, maximum_bytes: int = 4 * 1024 * 1024, replaced: bool = False) -> Any:
+def read_json(
+    path: Path, *, maximum_bytes: int = 4 * 1024 * 1024, replaced: bool = False, reviewer_written: bool = False
+) -> Any:
     """The value the JSON file at `path` holds, as parse_json reads it, or a PersistenceError naming why it is too large
     or not valid JSON, and a FileUnreadable when it cannot be read. The size check's stat and the read are tried again
     together, after `atomic_file.while_refused`'s short waits, while either is refused with one of
@@ -170,7 +182,12 @@ def read_json(path: Path, *, maximum_bytes: int = 4 * 1024 * 1024, replaced: boo
     replace of the file through `atomic_file`, such as a concurrent run's write of the batch state or the dashboard's
     tracker record, may be refused while the replace runs, or, for a file the caller says another process `replaced`,
     find its name absent for a moment. A file not marked `replaced` that is absent is unreadable at once. Every try
-    reads the whole file."""
+    reads the whole file.
+
+    The refusal of content not valid JSON gives the parser's own words, a repeated key's name included, which the
+    maintainer needs to find it in a file of their own. For a file the caller says a reviewer wrote, `reviewer_written`,
+    or one a reviewer outside the guard can rewrite, such as a run's request or materialization record, whose
+    text the pull request under review can steer, it gives `content_reason`, which quotes none of the file."""
 
     def read() -> str:
         size = path.stat().st_size
@@ -185,7 +202,8 @@ def read_json(path: Path, *, maximum_bytes: int = 4 * 1024 * 1024, replaced: boo
     except OSError as exc:
         raise FileUnreadable(f"Cannot read valid JSON from {path}: {exc}") from exc
     except CONTENT_ERRORS as exc:
-        raise PersistenceError(f"Cannot read valid JSON from {path}: {exc}") from exc
+        reason = content_reason(exc) if reviewer_written else str(exc)
+        raise PersistenceError(f"Cannot read valid JSON from {path}: {reason}") from exc
 
 
 def open_shared(path: Path) -> IO[bytes]:

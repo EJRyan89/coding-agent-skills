@@ -27,6 +27,7 @@ from review_records import (
     validate_record_pair,
     write_record_pair,
 )
+from test_review_io import STEERED_KEY
 
 Mutation = Callable[[Any], Any]
 Key = str | int
@@ -522,6 +523,12 @@ def _missing(path: str, field: str) -> str:
 def _unknown(path: str, *fields: str) -> str:
     names = ", ".join(f'"{field}"' for field in fields)
     return f"{path} must be an object of known fields, found unknown field{'s' if len(fields) > 1 else ''} {names}"
+
+
+def _counted(path: str, count: int = 1) -> str:
+    """A reviewer's result refused for fields it adds, which it chooses, so they are counted and never named."""
+    found = "an unknown field" if count == 1 else f"{count} unknown fields"
+    return f"{path} must be an object of known fields, found {found}"
 
 
 def _dotted(path: tuple[Key, ...]) -> str:
@@ -2348,7 +2355,7 @@ def _disposition_faults(label: str, key: str, item: dict[str, Any], identifier: 
             _missing(f"{path}[0]", "rationale"),
             {},
         ),
-        (f"{label} disposition field unknown", given([{**item, "extra": 1}]), F, _unknown(f"{path}[0]", "extra"), {}),
+        (f"{label} disposition field unknown", given([{**item, "extra": 1}]), F, _counted(f"{path}[0]"), {}),
         (f"{label} disposition ID not a string", given([{**item, key: 1}]), F, _wrong(f"{path}[0].{key}", TEXT, 1), {}),
         (f"{label} disposition ID duplicated", given([item, item]), R, unique, listed),
         *(
@@ -2430,15 +2437,9 @@ REJECTED_RESULTS: list[ResultCase] = [
     ),
     ("result not an object", _replace([]), F, "adapter-result must be an object, found an array", {}),
     ("result null", _replace(None), F, "adapter-result must be an object, found null", {}),
-    ("unknown field", _set(("extra",), 1), F, _unknown("adapter-result", "extra"), {}),
-    (
-        "unknown fields, sorted",
-        _chain(_set(("zeta",), 1), _set(("alpha",), 1)),
-        F,
-        _unknown("adapter-result", "alpha", "zeta"),
-        {},
-    ),
-    ("a record field", _set(("ledger",), []), F, _unknown("adapter-result", "ledger"), {}),
+    ("unknown field", _set(("extra",), 1), F, _counted("adapter-result"), {}),
+    ("unknown fields, counted", _chain(_set(("zeta",), 1), _set(("alpha",), 1)), F, _counted("adapter-result", 2), {}),
+    ("a record field", _set(("ledger",), []), F, _counted("adapter-result"), {}),
     ("protocol_version 2", _set(("protocol_version",), 2), R, "Unsupported adapter protocol version", {}),
     (
         "protocol_version string",
@@ -2533,7 +2534,7 @@ REJECTED_RESULTS: list[ResultCase] = [
         "finding field unknown",
         _set((*RESULT_FINDING, "id"), "F001"),
         F,
-        _unknown("adapter-result.findings[0]", "id"),
+        _counted("adapter-result.findings[0]"),
         {},
     ),
     *(
@@ -2728,7 +2729,7 @@ REJECTED_RESULTS: list[ResultCase] = [
 # touches its own field or replaces what a check before it would read, so any suffix can be applied at once.
 RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
     ("object", _replace([]), F, "adapter-result must be an object, found an array"),
-    ("unknown fields", _set(("extra",), 1), F, _unknown("adapter-result", "extra")),
+    ("unknown fields", _set(("extra",), 1), F, _counted("adapter-result")),
     (
         "protocol kind",
         _set(("protocol_version",), "1"),
@@ -2758,7 +2759,7 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         F,
         'adapter-result.findings[0] must be an object, found string "key-a"',
     ),
-    ("finding fields", _set((*RESULT_FINDING, "extra"), 1), F, _unknown("adapter-result.findings[0]", "extra")),
+    ("finding fields", _set((*RESULT_FINDING, "extra"), 1), F, _counted("adapter-result.findings[0]")),
     (
         "candidate key",
         _set((*RESULT_FINDING, "candidate_key"), ""),
@@ -2773,6 +2774,12 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         f"adapter-result.findings[0].title must be {TITLE_KIND}, found an empty string",
     ),
     ("analyzer", _set((*RESULT_FINDING, "analyzer"), {}), F, f"adapter-result.findings[0].analyzer {ANALYZER_MISSING}"),
+    (
+        "cited kind",
+        _set((*RESULT_FINDING, "cited"), 1),
+        F,
+        "adapter-result.findings[0].cited must be an object, found integer 1",
+    ),
     (
         "severity",
         _set((*RESULT_FINDING, "severity"), "LOW"),
@@ -2887,6 +2894,15 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         _set(("ci_dispositions",), [{"check": "K1", "reviewer": "a", "disposition": "reported", "finding": "key-z"}]),
         R,
         "Review adapter-result.ci_dispositions[0] reports K1 as a finding it does not name",
+    ),
+    (
+        "ci disposition field unknown, counted",
+        _set(
+            ("ci_dispositions",),
+            [{"check": "K1", "reviewer": "a", "disposition": "unrelated", "rationale": "Flaky.", STEERED_KEY: 1}],
+        ),
+        F,
+        _counted("adapter-result.ci_dispositions[0]"),
     ),
     ("usage", _set(("usage",), []), F, "adapter-result.usage must be an object or null, found an array"),
 ]
