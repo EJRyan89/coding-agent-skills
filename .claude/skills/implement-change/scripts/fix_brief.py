@@ -105,7 +105,7 @@ from git_client import GitClient, GitError
 from github_client import GitHubClient, GitHubError, subprocess_runner
 from implementation_profile import CONTRACT_FILES_HEADING, PROFILE
 from lessons_catalogue import CATALOGUE, CatalogueError
-from markdown_sections import code_block_lines, prose_code_spans
+from markdown_sections import prose_code_spans, section_lines
 from path_containment import posix_within
 from text_lines import text_lines
 
@@ -334,13 +334,10 @@ def contract_entries(root: Path, paths: Sequence[str]) -> list[tuple[int, str, s
         lines = text_lines(profile.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, file_presence.NotAFile) as error:
         raise BriefError(f"cannot read {PROFILE}: {flat_text(str(error))}") from error
-    fenced = code_block_lines(lines)
-    prose = [index for index in range(len(lines)) if index not in fenced]
-    start = next((index for index in prose if lines[index].rstrip() == CONTRACT_FILES_HEADING), None)
-    if start is None:
+    section = section_lines(lines, CONTRACT_FILES_HEADING)
+    if section is None:
         return None
-    end = next((index for index in prose if index > start and lines[index].startswith("## ")), len(lines))
-    spans = [(index, span.strip()) for index, span in prose_code_spans(lines) if start < index < end]
+    spans = [(index, span.strip()) for index, span in prose_code_spans(lines) if index in section]
     # A span is read as a path is, so `./tools/` and `tools\` hold what `tools/` does.
     return [
         (index + 1, place, path)

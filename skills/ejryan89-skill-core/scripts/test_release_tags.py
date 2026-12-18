@@ -13,11 +13,13 @@ import unittest
 from collections.abc import Sequence
 from pathlib import Path
 from typing import override
+from unittest import mock
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import release_tags
 from git_client import GitClient, GitError, GitResult, subprocess_runner
 from release_tags import breaking_component, highest_release, is_release_tag, last_release, main, releases_naming
 
@@ -75,6 +77,22 @@ def answering(for_each_ref: str, rev_parse: str) -> GitClient:
         if "rev-parse" in command:
             return GitResult(0, rev_parse, "")
         raise AssertionError(f"unexpected git command: {command}")
+
+    return GitClient(runner)
+
+
+def refusing(word: str, for_each_ref: str) -> GitClient:
+    """A GitClient whose git fails, as git fails with `fatal: refused`, the command holding `word`, names the commit by
+    forty 1s, answers `for-each-ref` as given and an unverified `rev-parse` with one name, and refuses nothing else."""
+
+    def runner(command: Sequence[str], timeout: float) -> GitResult:
+        if word in command:
+            return GitResult(128, "", "fatal: refused\n")
+        if "for-each-ref" in command:
+            return GitResult(0, for_each_ref, "")
+        if "--verify" in command:
+            return GitResult(0, "1" * 40 + "\n", "")
+        return GitResult(0, "1" * 40 + "\n", "")
 
     return GitClient(runner)
 
@@ -144,9 +162,12 @@ class LastReleaseTests(unittest.TestCase):
             self.git("tag", tag)
         return self.git("rev-parse", "HEAD")
 
-    def run_main(self, *arguments: str) -> tuple[int, str]:
+    def run_main(self, *arguments: str, client: GitClient | None = None) -> tuple[int, str]:
         output = io.StringIO()
-        with contextlib.redirect_stdout(output):
+        with (
+            contextlib.redirect_stdout(output),
+            mock.patch.object(release_tags, "GitClient", return_value=client or GitClient()),
+        ):
             code = main(list(arguments))
         return code, output.getvalue()
 
@@ -213,8 +234,8 @@ class LastReleaseTests(unittest.TestCase):
             releases_naming(GitClient(), self.root, "0" * 40)
         code, output = self.run_main("--naming", str(self.root), "0" * 40)
         self.assertEqual(1, code)
-        self.assertTrue(output.startswith("FAILED git for-each-ref: "), output)
-        self.assertEqual(1, len(output.splitlines()), output)
+        # `rev-parse` is what answers that the commit is not there, so the line names it, not `for-each-ref`.
+        self.assertEqual(f"FAILED git rev-parse: {'0' * 40} names no commit in {self.root}\n", output)
 
     def test_a_release_behind_any_number_of_tag_objects_is_listed_on_a_git_that_peels_one_level(self) -> None:
         # A release, a tag of it, and a tag of that all name the commit; a release tag of a tree, and a tag of that,
@@ -264,6 +285,41 @@ class LastReleaseTests(unittest.TestCase):
     def test_a_tag_listing_that_is_not_its_fields_raises_never_reads_as_no_release(self) -> None:
         with self.assertRaises(GitError):
             releases_naming(answering(f"{'1' * 40} refs/tags/v1.0.0\n", ""), self.root, "HEAD")
+
+    def test_each_failure_of_releases_naming_is_labelled_with_the_git_command_that_failed(self) -> None:
+        nested = "\0".join(("2" * 40, "3" * 40, "tag", "refs/tags/v1.0.0")) + "\n"
+        # The peel of a release tag behind a tag object, `--revs-only`, is a `rev-parse` too. The error's message stays
+        # git's reason alone, as the deployer shows it; the command line names the command.
+        for failing, command in (
+            ("for-each-ref", "for-each-ref"),
+            ("--verify", "rev-parse"),
+            ("--revs-only", "rev-parse"),
+        ):
+            with self.subTest(failing=failing):
+                with self.assertRaises(release_tags.CommandFailed) as raised:
+                    releases_naming(refusing(failing, nested), self.root, "HEAD")
+                self.assertEqual((command, 128), (raised.exception.command, raised.exception.returncode))
+                self.assertFalse(str(raised.exception).startswith("git "), str(raised.exception))
+                code, output = self.run_main("--naming", str(self.root), "HEAD", client=refusing(failing, nested))
+                self.assertEqual(1, code)
+                self.assertTrue(output.startswith(f"FAILED git {command}: "), output)
+                self.assertEqual(1, len(output.splitlines()), output)
+        # An answer of the wrong shape names its command in its own message, printed as it is.
+        code, output = self.run_main(
+            "--naming", str(self.root), "HEAD", client=answering(f"{'1' * 40} refs/tags/v1\n", "")
+        )
+        self.assertEqual(1, code)
+        self.assertTrue(output.startswith("FAILED git for-each-ref answered "), output)
+
+    def test_a_failure_labelled_with_its_git_command_keeps_the_class_of_failure_git_gave(self) -> None:
+        # A git that did not finish is a timeout, which GitError.answered reads as no answer about the tags.
+        def runner(command: Sequence[str], timeout: float) -> GitResult:
+            raise GitError("git for-each-ref did not finish", kind="timeout")
+
+        with self.assertRaises(release_tags.CommandFailed) as raised:
+            releases_naming(GitClient(runner), self.root, "HEAD")
+        self.assertEqual(("for-each-ref", "timeout"), (raised.exception.command, raised.exception.kind))
+        self.assertFalse(raised.exception.answered)
 
     def test_a_peel_that_answers_another_count_of_names_raises_never_reads_as_no_release(self) -> None:
         nested = "\0".join(("2" * 40, "3" * 40, "tag", "refs/tags/v1.0.0"))

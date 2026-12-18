@@ -987,6 +987,29 @@ class SkillScriptsFixtures(unittest.TestCase):
                 script_contract_problems(mark_skills(root)),
             )
 
+    def test_script_contract_policy_reads_system_exit_under_the_name_builtins_gives_it(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "skills/alpha/scripts/run.py": "import builtins\n"
+                    "from builtins import SystemExit as Stop\n"
+                    "def main(value):\n"
+                    "    if value:\n"
+                    "        raise builtins.SystemExit(4)\n"
+                    "    raise Stop(5)\n",
+                },
+            )
+            doc = '"Script results" in docs/adding-a-skill.md'
+            self.assertEqual(
+                [
+                    f"skills/alpha/scripts/run.py:5 exits 4; scripts exit only 0, 1, or 2; see {doc}",
+                    f"skills/alpha/scripts/run.py:6 exits 5; scripts exit only 0, 1, or 2; see {doc}",
+                ],
+                script_contract_problems(mark_skills(root)),
+            )
+
     def test_script_contract_policy_reads_print_under_the_name_builtins_gives_it(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -2609,6 +2632,10 @@ class SkillScriptsFixtures(unittest.TestCase):
                 "skills/demo/scripts/os_exit.py": f"import os\n\n\n{body}os._exit(status=main())\n",
                 # Python runs an argument before it refuses a keyword the call does not take, so main runs here too.
                 "skills/demo/scripts/refused.py": f"{body}exit(status=main())\n",
+                # builtins.SystemExit is SystemExit, which runs main as its argument before it is raised.
+                "skills/demo/scripts/builtin_raise.py": (
+                    f"import builtins\n\n\n{body}raise builtins.SystemExit(main())\n"
+                ),
                 "skills/demo/scripts/control.py": f'{body}if __name__ == "__main__":\n    main()\n',
                 "skills/demo/scripts/good.py": f"from console import run_main\n\n\n{body}"
                 'if "__main__" == __name__:\n    run_main(main)\n',
@@ -2623,6 +2650,7 @@ class SkillScriptsFixtures(unittest.TestCase):
             )
             self.assertEqual(
                 [
+                    f"skills/demo/scripts/builtin_raise.py:8 {unguarded}",
                     f"skills/demo/scripts/control.py:5 {late}",
                     f"skills/demo/scripts/in_try.py:6 {late}",
                     f"skills/demo/scripts/keyword.py:8 {unguarded}",

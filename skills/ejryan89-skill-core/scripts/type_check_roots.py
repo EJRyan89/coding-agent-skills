@@ -7,8 +7,8 @@ tests/validation/python_checks.py builds its jobs from these, and the implement-
 names, from the same reading, the jobs that check the files a change touches, so the command it prints runs the jobs
 continuous integration runs, and its local checks run those jobs again as on Windows through PLATFORM_VARIABLE. A
 change to a file that configures or pins every check, or to a module other roots import, reaches every job instead, as
-`every_job_reasons` says. Every function is given the repository's root or its `pyproject.toml`, and finds neither
-itself.
+`every_job_reasons` says. A function that needs the repository's root or its `pyproject.toml` is given it, and none
+finds either itself.
 """
 
 from __future__ import annotations
@@ -87,10 +87,14 @@ def type_check_skill_roots(root: Path) -> list[Path]:
 
 
 def _tool_paths(pyproject: Path, table: str, key: str) -> list[str] | None:
-    """The list of strings `pyproject`'s [tool.<table>] holds under `key`, or None when it holds no such list. A file
-    that cannot be read, or is not UTF-8 TOML, raises OSError, UnicodeDecodeError, or tomllib's TOMLDecodeError."""
-    configured = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-    values = configured.get("tool", {}).get(table, {}).get(key)
+    """The list of strings `pyproject`'s [tool.<table>] holds under `key`, or None when it holds no such list, a
+    `tool` or `tool.<table>` that is not a table included. A file that cannot be read, or is not UTF-8 TOML, raises
+    OSError, UnicodeDecodeError, or tomllib's TOMLDecodeError."""
+    values: object = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    for name in ("tool", table, key):
+        if not isinstance(values, dict):
+            return None
+        values = values.get(name)
     if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
         return None
     return values

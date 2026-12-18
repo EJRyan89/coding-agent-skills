@@ -162,13 +162,6 @@ def entry_key(path: Path, tree: Path) -> str:
     return str(absolute)
 
 
-def solution_projects(solution: Path, tree: Path) -> set[str]:
-    """The `entry_key` in `tree` of each project a solution lists, as `project_keys` keys them; a .slnx that cannot be
-    read raises `XmlRefused`, and a file `read_bounded` refuses `FileRefused`, as `read_listed_projects` does, so it
-    is never taken for a solution that lists no project."""
-    return project_keys(read_text(solution), solution, tree)
-
-
 def project_keys(text: str, solution: Path, tree: Path) -> set[str]:
     """The `entry_key` in `tree` of each project the text of `solution` lists, for a caller that read the text itself,
     so an entry outside the tree, or that a link leads out of it, is compared by its text and no folder outside the

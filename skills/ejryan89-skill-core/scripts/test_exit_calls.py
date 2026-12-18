@@ -26,6 +26,23 @@ class ExitCallTests(unittest.TestCase):
             exit_calls.EXIT_CALLS,
         )
 
+    def test_an_exit_reader_compares_builtins_system_exit_as_system_exit_and_every_other_name_as_it_is(self) -> None:
+        # Python's SystemExit and builtins.SystemExit are one class, as exit and builtins.exit are one function, which
+        # EXIT_CALLS names by both spellings.
+        self.assertEqual(exit_calls.SYSTEM_EXIT, exit_calls.exit_name("builtins.SystemExit"))
+        for name in (
+            "SystemExit",
+            "builtins.exit",
+            "builtins.quit",
+            "sys.exit",
+            "os._exit",
+            "smtp.quit",
+            "x.SystemExit",
+            "",
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(name, exit_calls.exit_name(name))
+
     def test_os_exit_takes_its_code_as_status_sys_exit_and_system_exit_by_position_alone_and_the_rest_as_code(
         self,
     ) -> None:

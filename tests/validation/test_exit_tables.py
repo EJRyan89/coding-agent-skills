@@ -1142,6 +1142,22 @@ def test_a_row_continues_on_lines_indented_further_and_130_may_be_named() -> Non
             {0, 1, 20},
         ),
         ("import os\ndef main() -> int:\n    helper()\n    return 0\ndef helper():\n    os._exit(21)\n", {0, 1, 21}),
+        # builtins.SystemExit is SystemExit, raised with a code or as the class, by whatever name the imports give it.
+        (
+            "import builtins\ndef main() -> int:\n    helper()\n    return 0\ndef helper():\n"
+            "    raise builtins.SystemExit(22)\n",
+            {0, 1, 22},
+        ),
+        (
+            "from builtins import SystemExit as Stop\ndef main() -> int:\n    helper()\n    return 0\n"
+            "def helper():\n    raise Stop(23)\n",
+            {0, 1, 23},
+        ),
+        (
+            "import builtins\ndef main() -> int:\n    helper()\n    return 5\ndef helper():\n"
+            "    raise builtins.SystemExit\n",
+            {0, 1, 5},
+        ),
         ("import sys\ndef main() -> int:\n    helper()\n    return 5\ndef helper():\n    sys.exit('no')\n", {1, 5}),
         (
             "import sys\nLATE = 18\ndef main() -> int:\n    helper()\n    return 5\ndef helper():\n"

@@ -48,7 +48,8 @@ Usage:
 
 It prints `TEMPORARY_DIRECTORY <path>`, the folder `temporary_directory` hands back for `<folder>`, by default the
 temporary directory, for every temporary file the script makes to lie in, or `FAILED <reason>` when it cannot
-examine the folder, as when it does not exist, or refuses it, as it does a path that one line cannot hold as it is: one
+examine the folder, as when it does not exist, or refuses it, as it does a path that is not a folder, such as a file,
+and a path that one line cannot hold as it is: one
 holding a line break or another control character, which a line shows as a space, or an invisible character, such
 as a zero-width joiner or a Hangul filler, which a line shows as its escape, or one ending in whitespace, which a line
 drops. A Bash script names the folder its `mktemp` template uses, since Python passes over a `TMPDIR` that does not
@@ -220,10 +221,11 @@ def temporary_directory(folder: str | None = None) -> Path:
     folder that is not sticky lets another account rename a folder above it and put a tree of its own in its place,
     the run's folder and all, between a write and a read. Linux's default `/tmp` and macOS's per-user temporary
     directory pass. On Windows the temporary directory is under the user's profile and is returned as given. On every
-    platform it is also refused when `prints_as_is` refuses it, since a caller prints the folder or file it makes there
-    and an agent passes the printed path back to a later step, which would then name another folder. The refusal is an
-    UnsafeTemporaryDirectoryError, an OSError, and an OSError from a stat is let through, as for a `folder` given in
-    place of the temporary directory, as a Bash script names the one its `mktemp` uses, that does not exist."""
+    platform it is also refused when it is not a folder, such as a file, and when `prints_as_is` refuses it, since a
+    caller prints the folder or file it makes there and an agent passes the printed path back to a later step, which
+    would then name another folder. The refusal is an UnsafeTemporaryDirectoryError, an OSError, and an OSError from a
+    stat is let through, on every platform, as for a `folder` given in place of the temporary directory, as a Bash
+    script names the one its `mktemp` uses, that does not exist."""
     temporary = Path(tempfile.gettempdir() if folder is None else folder)
     user = user_id()
     if user is not None:
@@ -235,6 +237,10 @@ def temporary_directory(folder: str | None = None) -> Path:
                 f"{reason}; set {TEMPORARY_VARIABLE} to a folder of this user's own below folders no other account "
                 "can write"
             )
+    # A stat through every link, whose OSError, a missing folder's included, reaches the caller as one it could not
+    # examine: a file in its place would fail only later, in the caller's own mkdtemp or mktemp.
+    if not stat.S_ISDIR(temporary.stat().st_mode):
+        raise UnsafeTemporaryDirectoryError(f"the temporary directory {temporary} is not a folder")
     if not prints_as_is(str(temporary)):
         raise UnsafeTemporaryDirectoryError(
             f"the temporary directory {str(temporary)!r} holds a character a line shows only as a space or an escape, "

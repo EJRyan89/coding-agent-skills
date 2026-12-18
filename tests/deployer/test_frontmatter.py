@@ -83,6 +83,39 @@ class ScalarTests(unittest.TestCase):
             with self.subTest(block=block):
                 self.assertEqual(expected, parse(block).value("key"))
 
+    def test_a_folded_block_scalars_lines_keep_their_trailing_blanks_as_yaml_reads_them(self) -> None:
+        # Each expected value is Ruby's YAML (Psych): a folded line's trailing spaces and tabs are its content, kept
+        # before the space a folded line break becomes, while a plain or quoted scalar's continuation drops them.
+        cases = {
+            "key: >\n  a  \n  b": "a   b\n",
+            "key: >\n  a\t\n  b": "a\t b\n",
+            "key: >\n  a  \n\n  b": "a  \nb\n",
+            "key: >-\n  a  ": "a  ",
+            "key: >+\n  a \n": "a \n\n",
+            "key: |\n  a  \n  b": "a  \nb\n",
+            "key: a  \n  b": "a b",
+            'key: "a  \n  b"': "a b",
+        }
+        for block, expected in cases.items():
+            with self.subTest(block=block):
+                self.assertEqual(expected, parse(block).value("key"))
+
+    def test_a_folded_block_scalars_leading_empty_lines_are_each_a_newline_as_yaml_reads_them(self) -> None:
+        # Each expected value is Ruby's YAML (Psych): an empty line before a folded scalar's first text is a newline,
+        # as it is in a literal one, and only a line break between two lines of text becomes a space.
+        cases = {
+            "key: >\n\n  a\n": "\na\n",
+            "key: >-\n\n  a\n": "\na",
+            "key: >+\n\n\n  a\n  b": "\n\na b\n",
+            "key: >\n\n\n  a\n\n  b\n": "\n\na\nb\n",
+            "key: >\n  \n  a\n": "\na\n",
+            "key: >\n\n  a  \n  b\n": "\na   b\n",
+            "key: |\n\n  a\n": "\na\n",
+        }
+        for block, expected in cases.items():
+            with self.subTest(block=block):
+                self.assertEqual(expected, parse(block).value("key"))
+
 
 class SequenceTests(unittest.TestCase):
     def test_flow_and_block_sequences(self) -> None:

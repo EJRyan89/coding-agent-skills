@@ -126,6 +126,10 @@ class StrictListTests(unittest.TestCase):
             "[tool.validation]\n",
             '[tool.validation]\nmypy-strict = "tools"\n',
             '[tool.validation]\nmypy-strict = ["tools", 1]\n',
+            # A level that is not a table holds no such list either, never an AttributeError.
+            "tool = 1\n",
+            "[tool]\nvalidation = 1\n",
+            '[tool]\nvalidation = ["tools"]\n',
         ):
             with self.subTest(text=text):
                 self.assertIsNone(self.read(text))
@@ -188,7 +192,13 @@ class EveryJobTests(unittest.TestCase):
         )
 
     def test_a_mypy_path_missing_or_naming_a_folder_from_elsewhere_is_none(self) -> None:
-        for text in ("", '[tool.mypy]\nmypy_path = "x"\n', '[tool.mypy]\nmypy_path = ["skills/core/scripts"]\n'):
+        for text in (
+            "",
+            '[tool.mypy]\nmypy_path = "x"\n',
+            '[tool.mypy]\nmypy_path = ["skills/core/scripts"]\n',
+            'tool = "x"\n',
+            '[tool]\nmypy = "x"\n',
+        ):
             with self.subTest(text=text):
                 self.assertIsNone(self.folders(text))
 
