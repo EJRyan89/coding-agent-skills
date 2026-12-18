@@ -328,8 +328,10 @@ The `languages.json` of the suite's `references/languages/` folder, and of a con
 A condition must finish within `CONDITION_TIMEOUT_SECONDS` in `review_specialists.py`. A script that exceeds that
 deadline is killed and waited for, and fails the review with `Condition script timed out: <script>` before any
 reviewer plan is written. A refused `prepare` leaves no published run. A script reads no stdin, and its output goes
-to files, of which at most `CONDITION_OUTPUT_BYTES` a stream is kept for a failure's detail, which ends by naming
-how many bytes past that were cut. It runs in a process tree, a Windows job object or elsewhere a process group, so every process it
+to files, of which at most `CONDITION_OUTPUT_BYTES` (64 KiB) a stream is kept, ending with a note naming how many
+bytes past that were cut. A failure's detail is the end of what was kept of its stderr, or of its stdout when it
+wrote no stderr, on one line: its last `REASON_CHARACTERS` (500, in `flat_text.py`) characters, `...` marking the
+cut, since a traceback names its error last. It runs in a process tree, a Windows job object or elsewhere a process group, so every process it
 started, but for one that leaves a process group by starting a session or group of its own, is ended when it exits or
 is killed, and none holds the review waiting. It writes its file in a throwaway folder, which is removed,
 with anything a condition left there, before the plan writes anything. Only the file of a condition that opened is

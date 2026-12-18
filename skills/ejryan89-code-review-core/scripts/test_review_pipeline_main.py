@@ -1263,6 +1263,31 @@ class PrepareTests(RunListCase):
         self.assertEqual(self.runs_line(unread=True), out.getvalue())
         self.assertEqual([], prepare.calls)
 
+    def test_gh_s_long_stderr_reading_the_run_list_is_cut_after_500_characters(self) -> None:
+        # Each FAILED line of the prepare loop gives an expected error through failure_reason, as a pull request's does.
+        self.write_list([], [{"kind": "pull", "target": "example/app#1"}])
+        self.stub("prepare")
+        self.stub("load_run_list", effect=raising(GitHubError(LONG_OUTPUT.strip())))
+        self.assertEqual(
+            (1, f"FAILED {CUT_REASON}\n{self.runs_line(unread=True)}", ""),
+            self.run_main("prepare", "--runs", str(self.run_list)),
+        )
+
+    def test_gh_s_long_stderr_while_preparing_a_group_is_cut_after_500_characters(self) -> None:
+        self.write_list([], [{"kind": "pull", "target": "example/app#1"}])
+        self.stub("_prepare_group", effect=raising(GitHubError(LONG_OUTPUT.strip())))
+        code, out, _ = self.run_main("prepare", "--runs", str(self.run_list))
+        self.assertEqual((1, f"FAILED {CUT_REASON}"), (code, out.splitlines()[0]), out)
+
+    def test_gh_s_long_stderr_while_marking_is_cut_after_500_characters(self) -> None:
+        self.stub("prepare", ready("example/app#3", "run three"))
+        self.stub("remove_run")
+        self.stub("mark_dispatched", effect=raising(GitHubError(LONG_OUTPUT.strip())))
+        self.assertEqual(
+            (1, f"FAILED example/app#3 {CUT_REASON}\n" + self.runs_line(), ""),
+            self.run_main("prepare", "--pull", "example/app#3"),
+        )
+
     def test_a_run_list_inside_a_skills_directory_is_refused(self) -> None:
         self.write_list([])
         holding = self.stub("skills_directory_holding", Path("skills root"), module=review_batches)
@@ -1483,6 +1508,17 @@ class RunListTests(MainCase):
             self.run_main("unfinalized", "--run", "run a", "--run", "run b", "--run", "run c"),
         )
         self.assertEqual([((Path("run a"),), {}), ((Path("run b"),), {}), ((Path("run c"),), {})], stub.calls)
+
+    def test_gh_s_long_stderr_on_a_run_s_failed_line_is_cut_after_500_characters(self) -> None:
+        failing = raising(GitHubError(LONG_OUTPUT.strip()))
+        for command, name in (
+            ("unfinalized", "unfinalized_selector"),
+            ("check", "check_run"),
+            ("finalize", "finalize"),
+        ):
+            with self.subTest(command=command):
+                self.stub(name, effect=failing)
+                self.assertEqual((1, f"FAILED run a {CUT_REASON}\n", ""), self.run_main(command, "--run", "run a"))
 
     def test_unfinalized_outcomes(self) -> None:
         cases: list[tuple[dict[Path, Any], tuple[int, str, str]]] = [

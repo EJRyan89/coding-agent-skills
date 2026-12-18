@@ -1538,7 +1538,7 @@ def _publish_prepared(result: dict[str, Any], failure_label: str | Path, record:
             # Other pulls may have taken longer; every reviewer starts from publication, not preparation.
             mark_dispatched(result["run"])
         except EXPECTED_ERRORS as exc:
-            reason = str(exc)
+            reason = failure_reason(exc)
             try:
                 remove_run(result["run"])
             except OSError as cleanup_error:
@@ -1638,7 +1638,7 @@ def _read_run_list(path: Path) -> dict[str, Any] | None:
             print(single_line(INTERRUPTED_LINE), flush=True)
             raise SystemExit(INTERRUPTED_EXIT) from None
         except EXPECTED_ERRORS as exc:
-            print(single_line(f"FAILED {exc}"))
+            print(single_line(f"FAILED {failure_reason(exc)}"))
             return None
         read = True
         return runs
@@ -1706,7 +1706,7 @@ def _run_prepare(args: argparse.Namespace, services: Services | None) -> int:
             print(single_line(INTERRUPTED_LINE), flush=True)
             raise SystemExit(INTERRUPTED_EXIT) from None
         except EXPECTED_ERRORS as exc:
-            print(single_line(f"FAILED {exc}"))
+            print(single_line(f"FAILED {failure_reason(exc)}"))
     finally:
         print(single_line(f"RUNS {path} pending={written[0]}{UNWRITTEN_MARK if unwritten[0] else ''}"), flush=True)
     return 1 if failed else 0
@@ -1838,7 +1838,7 @@ def _run_unfinalized(args: argparse.Namespace, services: Services | None) -> int
         try:
             selector = unfinalized_selector(run)
         except EXPECTED_ERRORS as exc:
-            print(single_line(f"FAILED {run} {exc}"))
+            print(single_line(f"FAILED {run} {failure_reason(exc)}"))
             failed = True
             continue
         if selector is not None:
@@ -1880,7 +1880,7 @@ def _run_check(args: argparse.Namespace, services: Services | None) -> int:
         try:
             outcome = check_run(run, services)
         except EXPECTED_ERRORS as exc:
-            print(single_line(f"FAILED {run} {exc}"))
+            print(single_line(f"FAILED {run} {failure_reason(exc)}"))
             entry["status"] = "failed"
             failed = True
             continue
@@ -1912,7 +1912,7 @@ def _run_finalize(args: argparse.Namespace, services: Services | None) -> int:
         try:
             result = finalize(run, services)
         except EXPECTED_ERRORS as exc:
-            print(single_line(f"FAILED {run} {exc}"))
+            print(single_line(f"FAILED {run} {failure_reason(exc)}"))
             entry["status"] = "failed"
             failed = True
             continue
