@@ -1168,6 +1168,14 @@ class FailedReadScanTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(hub_guard.may_write(text))
 
+    def test_the_scan_reads_letters_as_written_not_as_a_brace_expansion_makes_them(self) -> None:
+        # A stated limit of the contract: Bash expands each of these to a word git, and the scan, which reads the
+        # letters as the text writes them, finds none; a git written whole beside a brace it does find.
+        for text in ("gi{t,} status", "{g,}it status", "g{i,x}t status", "gi{s..u} status"):
+            with self.subTest(text=text):
+                self.assertIsNone(hub_guard.may_write(text))
+        self.assertEqual("the word git", hub_guard.may_write("{git,} status"))
+
     def test_each_spelling_the_scan_reads_as_git_or_gh_is_one_bash_runs_it_for(self) -> None:
         # A stub git and gh first on PATH, never the real ones, each leaving a mark when Bash runs it.
         with tempfile.TemporaryDirectory() as folder:
@@ -1290,6 +1298,27 @@ class FailedReadTests(GuardTestCase):
                 self.assertIn("nest more than 4 deep", self.reason)
         self.assertIsNone(self.bash("$( " * 5 + "echo x" + " )" * 5, self.tree))
 
+    def test_a_command_with_two_parts_the_guard_could_not_read_is_refused_for_the_first(self) -> None:
+        # could_not_read keeps the first part it meets, whichever of the two stands first, and the command is
+        # refused for it, with its step; the second part is not what the reason names. Outside any repository, so
+        # that no guarded hub is in view and only the failed read refuses it.
+        outside = self.root / "not-a-repository"
+        outside.mkdir(exist_ok=True)
+        braced = "echo ${ git status; }"
+        nested = "$( " * 5 + "git commit -m x" + " )" * 5
+        braced_reason = "Bash 5.3 runs the command after `${` and a blank in the current shell"
+        nested_reason = "nest more than 4 deep"
+        for command, first, second, step in (
+            (f"{braced}; {nested}", braced_reason, nested_reason, BASH_SYNTAX_STEP),
+            (f"{nested}; {braced}", nested_reason, braced_reason, NESTED_STEP),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, outside))
+                self.assertTrue(self.reason.startswith("The guard could not read this command ("), self.reason)
+                self.assertIn(first, self.reason)
+                self.assertNotIn(second, self.reason)
+                self.assertTrue(self.reason.endswith(step), self.reason)
+
     def test_a_shell_nested_past_the_limit_in_powershell_is_refused_where_it_may_run_git(self) -> None:
         def quoted(text: str) -> str:
             return "'" + text.replace("'", "''") + "'"
@@ -1313,6 +1342,19 @@ class FailedReadTests(GuardTestCase):
         cut = Finished(0, b'{"events": [', b"")
         listed = Finished(0, b"[]", b"")
         unlisted = Finished(0, b'{"statements": []}', b"")
+        # A tree whose statements leave out one of its commands, which the reader would read from where it does not
+        # run, or not at all.
+        unreached = Finished(
+            0,
+            json.dumps(
+                {
+                    "nodes": ["ScriptBlockAst", "CommandAst"],
+                    "commands": [{"elements": [{"kind": "word", "text": "git"}, {"kind": "word", "text": "commit"}]}],
+                    "statements": [],
+                }
+            ).encode("utf-8"),
+            b"",
+        )
         for failing, patch, step in (
             ("not found", mock.patch.object(platform_support, "find_pwsh", return_value=None), PWSH_MISSING_STEP),
             (
@@ -1330,6 +1372,11 @@ class FailedReadTests(GuardTestCase):
             (
                 "without its lists",
                 mock.patch.object(hub_guard, "run_bounded", return_value=unlisted),
+                PWSH_UNFINISHED_STEP,
+            ),
+            (
+                "a command no statement reaches",
+                mock.patch.object(hub_guard, "run_bounded", return_value=unreached),
                 PWSH_UNFINISHED_STEP,
             ),
         ):

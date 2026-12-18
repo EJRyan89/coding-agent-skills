@@ -227,6 +227,8 @@ class NodeCatalogueTests(unittest.TestCase):
             with self.subTest(statements=statements):
                 reading = self.read(["ScriptBlockAst", "CommandAst"], commands, statements)
                 self.assertEqual(notes, reading.notes)
+                # A part of the command the guard could not read, refused where the text may run git or write.
+                self.assertEqual((UNLISTED, hub_guard.PWSH_UNFINISHED_IT) if notes else None, reading.failed)
                 [call] = reading.calls
                 self.assertEqual(place, call.place.start)
 
@@ -274,6 +276,7 @@ class NodeCatalogueTests(unittest.TestCase):
             with self.subTest(statement=statement):
                 reading = self.read(["ScriptBlockAst", "CommandAst"], commands, [statement])
                 self.assertEqual([UNLISTED], reading.notes)
+                self.assertEqual((UNLISTED, hub_guard.PWSH_UNFINISHED_IT), reading.failed)
                 [call] = reading.calls
                 self.assertIsNone(call.place.start)
         # Listed whole: in the stage, the git call runs before the pipeline's Set-Location, where the command started;

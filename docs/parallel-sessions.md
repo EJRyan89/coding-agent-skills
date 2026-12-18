@@ -776,7 +776,10 @@ PowerShell's typographic ones (U+2018 to U+201E) among them, a backslash, a `$`,
 its letters, and no letter, digit, or `_` just before or after it but across one of those, so a Windows path as
 `C:\tools\git.exe` holds git; a `>`, quoted or not, but for a duplication, as
 `2>&1` or `>&-`, and one to `/dev/null`; or an ANSI-C string's `$'` or PowerShell's `` `u{ `` escape, either of which
-may spell any letter. So `github`, `digit`, and `$xgit` hold no git, while `.git` and `--git-dir` do. The refusal names
+may spell any letter. So `github`, `digit`, and `$xgit` hold no git, while `.git` and `--git-dir` do. The scan reads
+letters as the text writes them, not as a brace expansion makes them, so `gi{t,}`, `{g,}it`, `g{i,x}t`, and
+`gi{s..u}`, each of which Bash expands to a word git, hold no git for it, while `{git,}` does, since a `{` is no
+letter. The refusal names
 what the guard could not read and what the text holds, and asks for the syntax to be fixed or the command written in
 plain Bash with literal words, for pwsh 7 to be installed, or for the command to be run again; a command it could not
 read whose text holds none of them is allowed with a note on stderr.
@@ -985,8 +988,8 @@ the shell itself, an ANSI-C string that spells what Bash then reads as syntax or
 git call beside it is read. With no hub in view, such a word or body, and a function named past a `#` right after a CR, are
 parts of the command the guard could not read, refused where its text may run git or write a file. What it does not reach:
 
-- a backquote's body inside text the grammar refuses, which it never reads, so a case pattern in it is not marked;
-  the text is a command the guard could not read, refused where it may run git or write a file;
+- a backquote's body inside text the grammar refuses, which it never reads, so a case pattern in it is not marked,
+  though the whole text is then a command the guard could not read, refused where it may run git or write a file;
 - a here-document inside `$( )` whose body holds a `)` no `(` opens, as `x=$(cat <<'EOF'` with `) ; git push` on its
   next line, which Bash 3.2 reads as the substitution's end;
 - a git call in a substitution that is the whole command inside a group, subshell, `if`, or loop, as

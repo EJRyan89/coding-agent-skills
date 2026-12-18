@@ -4615,8 +4615,11 @@ def read_powershell_tree(output: dict[str, Any], cwd: Path | None, reading: Read
     if followed and isinstance(statements, list) and not reader.reaches_every_command(statements):
         # A command no statement lists would go unread, as a chain inside an expression once did, and one a statement
         # does not place beside its pipeline would be read from where it does not run, so the tree is read as one the
-        # reader does not follow.
-        reading.notes.append("the reader's statements do not list every PowerShell command where it runs")
+        # reader does not follow: a part of the command the guard could not read, refused where the text may run git
+        # or write a file, whether or not a guarded hub is in view.
+        reading.could_not_read(
+            "the reader's statements do not list every PowerShell command where it runs", PWSH_UNFINISHED_IT
+        )
         followed = False
     if not followed or not isinstance(statements, list):
         moves = any(reader.effect(command) is not Effect.NOTHING for command in commands)
