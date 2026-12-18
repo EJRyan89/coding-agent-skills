@@ -5206,12 +5206,14 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
                 )
             ),
             # Last, since nothing unlinks a junction: a link to a file that states a close is not the condition's own
-            # statement. On Windows, where a symbolic link needs a privilege, a junction, which any user can make.
+            # statement. On Windows, where a symbolic link needs a privilege, a junction, which any user can make;
+            # mklink's report of it is kept off the script's output, which the refusal names.
             (
                 "a close through a link",
                 self.closing_script(
                     "if sys.platform == 'win32':\n"
-                    f"    subprocess.run(['cmd', '/c', 'mklink', '/J', output, {str(elsewhere)!r}], check=True)\n"
+                    f"    subprocess.run(['cmd', '/c', 'mklink', '/J', output, {str(elsewhere)!r}], check=True,"
+                    " stdout=subprocess.DEVNULL)\n"
                     "else:\n"
                     f"    os.symlink({str(elsewhere / 'closed.txt')!r}, output)"
                 ),
