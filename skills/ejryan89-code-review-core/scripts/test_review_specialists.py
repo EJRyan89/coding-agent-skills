@@ -2436,6 +2436,19 @@ class FindingCategoryTests(unittest.TestCase):
                 rs._load_request(request)
             self.assertEqual(f"Cannot read valid JSON from {request}: {REPEATED_KEY_REASON}", str(read.exception))
 
+    def test_a_materialization_record_or_request_of_another_kind_is_refused_naming_its_field(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "materialization.json").write_text(json.dumps({"manifest": []}), encoding="utf-8")
+            with self.assertRaises(rs.SpecialistFieldError) as raised:
+                rs.load_materialized_manifest(root)
+            self.assertEqual("materialization.manifest must be an object, found an array", str(raised.exception))
+            request = root / "request.json"
+            request.write_text("[]", encoding="utf-8")
+            with self.assertRaises(rs.SpecialistFieldError) as raised:
+                rs._load_request(request)
+            self.assertEqual("request must be an object, found an array", str(raised.exception))
+
     def test_several_roles_keep_their_own_summaries_and_a_combined_summary_without_markup(self) -> None:
         request = {"repository": "example/one", "pull_number": 7, "pull_request": {"head_sha": "b" * 40}}
         with tempfile.TemporaryDirectory() as temporary:

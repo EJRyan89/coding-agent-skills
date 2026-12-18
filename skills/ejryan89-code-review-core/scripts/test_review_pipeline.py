@@ -2834,6 +2834,16 @@ class CheckedResultTests(PipelineFixture):
                             out.splitlines()[0],
                         )
 
+    def test_a_request_that_repeats_a_key_fails_the_self_check_without_its_text(self) -> None:
+        # The self-check reads the request before any seal does, and a reviewer outside the guard can rewrite it.
+        ready = self.prepare()
+        run = Path(ready["run"])
+        request = Path(review_run.load_run(run)["request_path"])
+        self.write_role_result(ready["roles"][0], findings=[self.finding()])
+        request.write_bytes(REPEATED_KEY_JSON)
+        code, out, _ = self.run_main("validate-result", "--run", str(run), "--role", ready["roles"][0]["id"])
+        self.assertEqual((1, f"FAILED Cannot read valid JSON from {request}: {REPEATED_KEY_REASON}\n"), (code, out))
+
     def test_a_result_set_aside_leaves_no_copy_and_its_retry_is_judged_and_recorded_afresh(self) -> None:
         ready = self.prepare()
         role = ready["roles"][0]

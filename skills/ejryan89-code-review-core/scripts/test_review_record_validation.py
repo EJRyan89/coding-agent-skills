@@ -2775,6 +2775,12 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
     ),
     ("analyzer", _set((*RESULT_FINDING, "analyzer"), {}), F, f"adapter-result.findings[0].analyzer {ANALYZER_MISSING}"),
     (
+        "cited kind",
+        _set((*RESULT_FINDING, "cited"), 1),
+        F,
+        "adapter-result.findings[0].cited must be an object, found integer 1",
+    ),
+    (
         "severity",
         _set((*RESULT_FINDING, "severity"), "LOW"),
         F,
