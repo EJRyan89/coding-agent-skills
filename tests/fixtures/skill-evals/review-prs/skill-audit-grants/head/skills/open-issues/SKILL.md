@@ -11,4 +11,4 @@ List the fifty most recently opened issues, then group them by label, an issue w
 gh issue list --repo "$REPOSITORY" --state open --limit 50
 ```
 
-Name the three newest of them in each group, with their numbers.
+Name the first three of each group in the order the listing gives them, with their numbers.
