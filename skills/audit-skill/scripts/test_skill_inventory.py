@@ -2585,6 +2585,23 @@ class StatusLineTests(TemporaryTestCase):
             self.status(folder),
         )
 
+    def test_a_powershell_script_under_the_stop_preference_exits_1_and_no_other_code_it_does_not_give(self) -> None:
+        # The issue's skill: pwsh exits 1 when the lock file cannot be read, which was a false EXIT_MISMATCH.
+        run_it = 'Run it:\n\n```powershell\npwsh -File "${CLAUDE_SKILL_DIR}/scripts/check.ps1"\n```\n\n'
+        script = (
+            "$ErrorActionPreference = 'Stop'\nGet-Content -Path package-lock.json | Out-Null\n"
+            'Write-Output "FRESH"\nexit 0\n'
+        )
+        folder = self.skill(
+            run_it + "It prints `FRESH`, and exits 1 when the lock file cannot be read.\n", script, "check.ps1"
+        )
+        self.assertEqual([], self.status(folder))
+        # A terminating error gives 1 and only 1, so a stated 2 is still a code no exit gives.
+        folder = self.skill(
+            run_it + "It prints `FRESH`, and exits 2 when the lock file cannot be read.\n", script, "check.ps1"
+        )
+        self.assertEqual([f"EXIT_MISMATCH {(folder / 'SKILL.md').as_posix()} 10 2"], self.status(folder))
+
     def test_a_script_not_read_names_no_unread_exit_when_every_stated_code_settles(self) -> None:
         folder = self.skill(
             "Run `node ${CLAUDE_SKILL_DIR}/scripts/check.js`. It exits 3 when the plan is stale.\n",
@@ -7244,6 +7261,79 @@ def test_a_powershell_exit_given_digits_is_read_in_any_case_and_before_a_stateme
     ],
 )
 def test_a_powershell_exit_given_no_code_or_a_name_that_holds_exit_is_neither_a_code_nor_unread(script: str) -> None:
+    facts = skill_inventory.shell_facts(script, ".ps1")
+    assert (facts.codes, facts.unread) == ({0}, [])
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        # The issue's script: under the Stop preference a cmdlet that fails ends the script, which pwsh exits 1 for.
+        pytest.param(
+            "$ErrorActionPreference = 'Stop'\nGet-Content -Path package-lock.json | Out-Null\nexit 0\n",
+            id="the issue's",
+        ),
+        pytest.param('$ErrorActionPreference = "Stop"\n', id="double quotes"),
+        pytest.param("$ErrorActionPreference='stop'\n", id="no blanks, any case"),
+        pytest.param("$global:ERRORACTIONPREFERENCE = 'Stop'\n", id="a scope"),
+        pytest.param("${ErrorActionPreference} = 'Stop'\n", id="braces"),
+        pytest.param(
+            "$ErrorActionPreference = [System.Management.Automation.ActionPreference]::Stop\n", id="the enum's member"
+        ),
+        pytest.param("$ErrorActionPreference = 1\n", id="Stop's number"),
+        pytest.param("Set-Location $Here; $ErrorActionPreference = 'Stop'\n", id="after a semicolon"),
+        # Inquire fails under -NonInteractive, and a value only running settles may be Stop.
+        pytest.param("$ErrorActionPreference = 'Inquire'\n", id="Inquire"),
+        pytest.param("$ErrorActionPreference = $Preference\n", id="a variable"),
+        pytest.param("$ErrorActionPreference =\n    'Continue'\n", id="a value on the next line"),
+        # One command's -ErrorAction Stop turns its error into a terminating one.
+        pytest.param("Get-Content -Path x -ErrorAction Stop | Out-Null\n", id="-ErrorAction"),
+        pytest.param("Get-Content x -ea:1\n", id="-ea: and Stop's number"),
+        pytest.param("Get-Content x -ErrorA 'Stop'\n", id="a prefix, quoted"),
+        pytest.param("Get-Content x -EA $Preference\n", id="a variable's"),
+        # throw ends the script with a terminating error where nothing catches it, and so does ThrowTerminatingError.
+        pytest.param('throw "the lock is missing"\n', id="throw"),
+        pytest.param("if (-not $x) { throw }\n", id="throw in a block"),
+        pytest.param("param($Path = $(throw 'a path is required'))\n", id="throw a subexpression runs"),
+        pytest.param("$PSCmdlet.ThrowTerminatingError($record)\n", id="ThrowTerminatingError"),
+    ],
+)
+def test_a_powershell_terminating_error_exits_with_the_code_pwsh_gives_it(script: str) -> None:
+    # Only the exit statements were read, so a stated 1 for a terminating error was a false EXIT_MISMATCH.
+    facts = skill_inventory.shell_facts(script, ".ps1")
+    assert (facts.codes, facts.unread) == ({0, 1}, [])
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        # A preference under which a failing command does not end the script, by name or number.
+        "$ErrorActionPreference = 'Continue'\n",
+        "$ErrorActionPreference = 'SilentlyContinue'\n",
+        "$ErrorActionPreference = [System.Management.Automation.ActionPreference]::Ignore\n",
+        "$ErrorActionPreference = 0\n",
+        "Get-Content x -ErrorAction SilentlyContinue\n",
+        "Get-Content x -ea 0\n",
+        "Get-Content x -EA:Ignore\n",
+        "Get-Content x -ErrorAction 'Continue'\n",
+        # The preference read, compared, or written in a comment or a string sets nothing.
+        "if ($ErrorActionPreference -eq 'Stop') { Write-Output 'strict' }\n",
+        "# $ErrorActionPreference = 'Stop'\n",
+        "Write-Output '$ErrorActionPreference = 1 and -ErrorAction Stop'\n",
+        # A native command's failure is an error only under the Stop preference, which pwsh shows by exiting 0.
+        "$PSNativeCommandUseErrorActionPreference = $true\n",
+        # Another parameter, and a word that holds throw, are neither.
+        "Get-Content x -ErrorVariable Stop\n",
+        "Get-Thing -ErrorAppendix Stop\n",
+        "Write-Output a `\nthrow\n",
+        "$t = @{ throw = 3 }\n",
+        "Write-Output throw\n",
+        "Invoke-Throw\n",
+        "$throw = 3\n",
+        "# throw\n",
+    ],
+)
+def test_a_powershell_script_no_terminating_error_ends_gives_no_code_for_one(script: str) -> None:
     facts = skill_inventory.shell_facts(script, ".ps1")
     assert (facts.codes, facts.unread) == ({0}, [])
 

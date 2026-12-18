@@ -268,8 +268,11 @@ a loop, a pipeline, an `&&` list, or any other command. A PowerShell script is r
 comments, without pwsh: its exit keyword in any case where a statement starts, outside strings, and
 `[Environment]::Exit` and `$host.SetShouldExit` anywhere outside strings; an exit given anything but digits, as `exit
 $rc`, `Exit 3.5`, or `[Environment]::Exit($rc)`, an exit inside an expanding string's `$(...)`, and an
-`Invoke-Expression`, `iex`, or `[scriptblock]::Create` argument are unread exits. A script a command runs whose suffix
-is none of `.py`, `.sh`, `.bash`, and `.ps1`, as one a `.js`, `.mjs`, `.cjs`, or `.ts` path names, is not read. Each
+`Invoke-Expression`, `iex`, or `[scriptblock]::Create` argument are unread exits; and it exits 1, as pwsh ends a
+script a terminating error ends, where it sets `$ErrorActionPreference` or gives a command `-ErrorAction` other than
+Continue, SilentlyContinue, or Ignore, or throws, by a `throw` where a statement starts or a ThrowTerminatingError
+call. A script a command runs whose suffix is none of `.py`, `.sh`, `.bash`, and `.ps1`, as one a `.js`, `.mjs`,
+`.cjs`, or `.ts` path names, is not read. Each
 status word its text holds may be one it prints and may start a line it prints, at the line where it first appears, each
 word's start a non-word character follows may be completed at run time, and its exit is unread, on its first line, as
 `<the whole .<suffix> script, not read>`, or `<the whole script, not read>` for one with no suffix. UNPRINTED <file>
@@ -851,6 +854,22 @@ POWERSHELL_INVOKED = re.compile(
     r"(?i)(?:(?<![\w$-])(?:invoke-expression|iex)(?![\w-])"
     r"|\[(?:system\.management\.automation\.)?scriptblock\]::create(?!\w))[^;|}\r\n]*"
 )
+# What ends a PowerShell script with a terminating error, which pwsh exits 1 for where nothing catches it, in a line
+# of a script's statements: an assignment to $ErrorActionPreference, under any scope and in braces or not, after which
+# a command that fails raises one, the value read from where it ends; a parameter -ErrorAction, by its alias -ea or a
+# prefix of its name from -ErrorA, which raises one where its command fails, its value read from where it ends; the
+# throw keyword where a statement starts, as POWERSHELL_EXIT reads exit, or after `(`, which runs it; and a call of
+# ThrowTerminatingError.
+POWERSHELL_PREFERENCE = re.compile(r"(?i)\$\{?(?:(?:global|script|local|private):)?erroractionpreference\}?\s*=")
+POWERSHELL_ERROR_ACTION = re.compile(r"(?i)(?<![^\s(])-(?P<name>ea|errora[a-z]*)(?![\w-]):?")
+POWERSHELL_THROW = re.compile(r"(?i)(?P<lead>^|[;{}=(]|&&|\|\|)\s*throw(?![\w-])(?!\s*=)")
+POWERSHELL_THROW_CALL = re.compile(r"(?i)\.\s*ThrowTerminatingError\s*\(")
+# The ErrorAction values under which an error ends no script, by name and by number, in case-folded text, and the
+# enum member a value may name one by.
+POWERSHELL_CONTINUING = frozenset({"continue", "silentlycontinue", "ignore", "2", "0", "4"})
+POWERSHELL_PREFERENCE_MEMBER = re.compile(
+    r"(?i)\[\s*(?:system\s*\.\s*management\s*\.\s*automation\s*\.\s*)?actionpreference\s*\]\s*::\s*(\w+)"
+)
 # What the statements view of a PowerShell script masks an expanding string's text with, and a verbatim one's.
 POWERSHELL_EXPANDING = "~"
 POWERSHELL_VERBATIM = "_"
@@ -887,7 +906,9 @@ EXIT_CALL_NAMES = frozenset(name.rpartition(".")[2] for name in exit_calls.EXIT_
 # 2.
 RUN_MAIN_CODES = frozenset({1, 130})
 USAGE_CODE = 2
-# What every Python script may exit with: an exception it does not catch ends it with 1.
+# What every Python script may exit with: an exception it does not catch ends it with 1, as pwsh ends a PowerShell
+# script a terminating error ends under -File and -Command ("-File | -f" and "-Command | -c" in
+# https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_pwsh).
 UNCAUGHT_CODE = 1
 # What the exit reader reads a reference to as an exit wherever the reference leaves its sight: an exit call, and
 # run_main, which exits with what the function it is given returns.
@@ -4776,7 +4797,8 @@ def shell_facts(text: str, suffix: str) -> ScriptFacts:
     digits within the digit limit exits with them, and one given anything else is unread, by its line and its code
     as written. An exit inside an expanding string's `$(...)`, and an `Invoke-Expression`, `iex`, or
     `[scriptblock]::Create` argument, are unread, by the line and the text as written, since only running them
-    settles the code."""
+    settles the code. A line `powershell_terminates` reads as one a terminating error may end the script on gives 1,
+    which pwsh exits with for one nothing catches."""
     if suffix.casefold() != ".ps1":
         return bash_facts(text)
     facts = ScriptFacts()
@@ -4802,10 +4824,52 @@ def shell_facts(text: str, suffix: str) -> ScriptFacts:
         facts.unread += [
             (number, written[run.start() : run.end()].strip()) for run in POWERSHELL_INVOKED.finditer(statement)
         ]
+        if powershell_terminates(line, statement, continued):
+            facts.codes.add(UNCAUGHT_CODE)
         ending = statement.rstrip()
         # A backtick or a pipe carries the statement on; `||` and `&&` end a pipeline, so what follows starts one.
         continued = ending.endswith("`") or (ending.endswith("|") and not ending.endswith("||"))
     return facts
+
+
+def powershell_terminates(code: str, statement: str, continued: bool) -> bool:
+    """Whether a line of a PowerShell script may end it with a terminating error, given the line's code and its
+    statements as powershell_views gives them, and whether the line before carries its statement on: an assignment to
+    $ErrorActionPreference or an -ErrorAction parameter whose value `stops` cannot rule out Stop, a throw where a
+    statement starts, or a ThrowTerminatingError call, each outside strings and comments, as POWERSHELL_PREFERENCE,
+    POWERSHELL_ERROR_ACTION, POWERSHELL_THROW, and POWERSHELL_THROW_CALL read them. Stated limits: a preference set
+    by Set-Variable or through $PSDefaultParameterValues, and an -ErrorAction or a throw inside an expanding string's
+    `$(...)`, are not read; an -ea a native command takes is read as the parameter, a throw or an -ErrorAction a
+    try statement catches is read as ending the script, and so is a preference only a function's scope holds, which
+    read more, never less."""
+    if any(stops(code, found.end()) for found in POWERSHELL_PREFERENCE.finditer(statement)):
+        return True
+    for found in POWERSHELL_ERROR_ACTION.finditer(statement):
+        name = found.group("name").casefold()
+        if (name == "ea" or "erroraction".startswith(name)) and stops(code, found.end()):
+            return True
+    throws = (found for found in POWERSHELL_THROW.finditer(statement) if found.group("lead") or not continued)
+    return any(throws) or POWERSHELL_THROW_CALL.search(statement) is not None
+
+
+def stops(code: str, start: int) -> bool:
+    """Whether the ErrorAction value written from `start` in a line of a PowerShell script's code, after any blanks,
+    may be Stop: true unless it is, quoted or not, a name or a number among POWERSHELL_CONTINUING or an
+    ActionPreference member it names, so a variable, an expression, a value the line does not hold, and Stop, Inquire,
+    which fails under -NonInteractive, and Break are each read as one that ends the script."""
+    at = start
+    while at < len(code) and code[at] in " \t":
+        at += 1
+    if at < len(code) and (code[at] in POWERSHELL_DOUBLE_QUOTES or code[at] in POWERSHELL_SINGLE_QUOTES):
+        value = code[at + 1 : _string_end(code, at) - 1]
+    else:
+        end = at
+        while end < len(code) and not code[end].isspace() and code[end] not in ";})|,":
+            end += 1
+        value = code[at:end]
+    if member := POWERSHELL_PREFERENCE_MEMBER.fullmatch(value):
+        value = member.group(1)
+    return value.casefold() not in POWERSHELL_CONTINUING
 
 
 def expanded_exits(text: str, code: str, statements: str) -> list[tuple[int, str]]:
