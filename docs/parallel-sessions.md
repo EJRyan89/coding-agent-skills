@@ -977,11 +977,12 @@ inside text it refuses, at any depth, and refuses the command while a hub is gua
 call it does not settle. It then reads the command a second time as Bash 3.2 does and judges the git calls and places
 of that reading too, so a `cd` into the hub before it is followed either way when Bash 3.2 reads the whole command. A
 here-document whose unquoted body holds an expansion it never closes is refused while a hub is guarded the same way,
-with or without a git call, since what the body runs after it is not read, and so is a word holding a form
-`bash_syntax.py` refuses (`Word.refusal`): Bash 5.3's `${ command; }` and `${| command; }`, which run their commands in
+with or without a git call, though Bash runs nothing of that expansion, Bash 3.2 and Bash 5.3 alike, and with no hub in
+view it is a note; and so is a word holding a form `bash_syntax.py` refuses (`Word.refusal`), or an unquoted
+here-document's body holding one (`HereDocument.refusal`), which Bash runs as it expands the body: Bash 5.3's `${ command; }` and `${| command; }`, which run their commands in
 the shell itself, an ANSI-C string that spells what Bash then reads as syntax or expands, inside a double-quoted
 `${ }` or arithmetic, and a `$$` before a single-quoted string holding a backslash, which Bash 3.2 reads as `$` and an ANSI-C string; a
-git call beside it is read. With no hub in view, such a word, and a function named past a `#` right after a CR, are
+git call beside it is read. With no hub in view, such a word or body, and a function named past a `#` right after a CR, are
 parts of the command the guard could not read, refused where its text may run git or write a file. What it does not reach:
 
 - a backquote's body inside text the grammar refuses, which it never reads, so a case pattern in it is not marked;

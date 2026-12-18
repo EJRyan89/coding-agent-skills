@@ -3711,7 +3711,12 @@ class BashReader:
             if here is not None:
                 if here.bare_case or here.holds_bare_case:
                     self.reading.cannot_read(BARE_CASE)
-                if here.unclosed:
+                if here.refusal:
+                    # A form bash_syntax does not read in the body, as Bash 5.3's `${ command; }`, which Bash runs as it
+                    # expands the body.
+                    self.unread_form(here.refusal)
+                elif here.unclosed:
+                    # Bash runs nothing of an expansion the body never closes, so this stays a note.
                     self.reading.cannot_read(UNCLOSED_BODY)
                 for text in here.substitutions:
                     self.nested().read_text(text, directory)

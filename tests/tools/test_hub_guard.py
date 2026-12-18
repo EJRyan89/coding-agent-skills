@@ -4673,7 +4673,8 @@ class UnderstoodSetTests(GuardTestCase):
                 self.assertIn(hub_guard.UNCLOSED_BODY, self.reason)
         # The same body closed is read, and runs nothing that writes the hub.
         self.assertIsNone(self.bash("cat <<EOF\n$(echo a)\nEOF", self.hub))
-        # With no hub in view, as "The guard's contract" says, the part it does not read is allowed with a note.
+        # With no hub in view, as "The guard's contract" says, the part it does not read is allowed with a note: Bash
+        # 3.2 and Bash 5.3 run nothing of an expansion a body never closes, only the commands around it, which are read.
         outside = self.root / "outside"
         outside.mkdir(exist_ok=True)
         self.assertIsNone(self.bash("cat <<EOF\n$(git push; echo a\nEOF", outside))
@@ -4708,6 +4709,9 @@ class UnderstoodSetTests(GuardTestCase):
             (f'echo ${{| git -C "{hub}" commit -m x; }}', bash_syntax.EXPANSIONS_REFUSED["${| command;}"]),
             ("${ git commit -m x; }", current_shell),
             ("${ echo x > notes.txt; }", current_shell),
+            # Bash 5.3 runs each in an unquoted here-document's body too, as it expands the body.
+            (f'cat <<EOF\n${{ git -C "{hub}" commit -m x; }}\nEOF', current_shell),
+            (f'cat <<EOF\n${{| git -C "{hub}" commit -m x; }}\nEOF', bash_syntax.EXPANSIONS_REFUSED["${| command;}"]),
             # A function named after a CR and a `#`, whose body Git Bash runs where it stands.
             (f'\r#f() {{ git -C "{hub}" commit -m x; }}\n', "a `#` right after a CR"),
         ):
