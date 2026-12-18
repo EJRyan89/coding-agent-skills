@@ -62,7 +62,7 @@ A Codex implementation pilot takes one documentation batch: a Codex session does
    On Windows, add `-c windows.sandbox=elevated`, which its read-only sandbox needs there. Run Copilot CLI with its write tool, fetches, and memory denied and only `git`, `python` (also as `python3`, the only name macOS has), and `rg` allowed. Allowing `python` lets it run any Python, which can write, so the throwaway clone, not the allowed tools, is what keeps the run from changing anything that matters:
 
    ```bash
-   copilot -C '<clone>' --no-ask-user --sync-session=off --disable-builtin-mcps --stream=off '--allow-tool=shell(git:*)' '--allow-tool=shell(python:*)' '--allow-tool=shell(python3:*)' '--allow-tool=shell(rg:*)' --deny-tool=write --deny-tool=url --deny-tool=memory < '<prompt>' > '<report>'
+   copilot -C '<clone>' --no-ask-user --sync-session=off --disable-builtin-mcps --disable-mcp-server=computer-use --stream=off '--allow-tool=shell(git:*)' '--allow-tool=shell(python:*)' '--allow-tool=shell(python3:*)' '--allow-tool=shell(rg:*)' --deny-tool=write --deny-tool=url --deny-tool=memory < '<prompt>' > '<report>'
    ```
 
    On a Copilot CLI that does not yet know `--sync-session`, pass `--no-remote --no-remote-export` in place of `--sync-session=off`, as the review host does there.

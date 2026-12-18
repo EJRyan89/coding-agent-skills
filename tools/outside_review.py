@@ -67,8 +67,9 @@ def codex_command(executable: str, clone: Path, report: Path) -> list[str]:
 
 def copilot_command(executable: str, clone: Path, version: tuple[int, ...]) -> list[str]:
     """The Copilot CLI pass over `clone` on the Copilot CLI `version` names: asking nothing, kept local as the review
-    host keeps its session on that version, with its built-in MCP servers off, its write tool, fetches, and memory
-    denied, and only COPILOT_ALLOWED_TOOLS allowed. The prompt is read from stdin and the report is its stdout."""
+    host keeps its session on that version, with its built-in MCP servers and the bundled computer-use server off, as
+    the review host turns them off, its write tool, fetches, and memory denied, and only COPILOT_ALLOWED_TOOLS allowed.
+    The prompt is read from stdin and the report is its stdout."""
     return [
         executable,
         "-C",
@@ -76,6 +77,7 @@ def copilot_command(executable: str, clone: Path, version: tuple[int, ...]) -> l
         "--no-ask-user",
         *copilot_local_session(version),
         "--disable-builtin-mcps",
+        "--disable-mcp-server=computer-use",
         "--stream=off",
         *(f"--allow-tool={tool}" for tool in COPILOT_ALLOWED_TOOLS),
         *(f"--deny-tool={tool}" for tool in COPILOT_DENIED_TOOLS),

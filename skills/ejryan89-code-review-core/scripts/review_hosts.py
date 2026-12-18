@@ -541,6 +541,9 @@ def copilot_command(
         "--no-ask-user",
         *copilot_local_session(version),
         "--disable-builtin-mcps",
+        # The built-in set leaves the bundled computer-use server alone, which Copilot CLI's command reference turns
+        # off for one run by its name.
+        "--disable-mcp-server=computer-use",
         "--disallow-temp-dir",
         "--stream=off",
         "--output-format=json",
