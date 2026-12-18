@@ -4102,17 +4102,37 @@ class UnderstoodSetTests(GuardTestCase):
     def test_git_remote_ext_s_command_is_one_its_words_run(self) -> None:
         # The ext:: remote helper starts the command its address names, git-receive-pack naming any repository among
         # them, so given an operand it is refused while a hub is guarded, as a running option is.
+        # It takes no options, so `--` or a word starting `-` is its remote's name, and a word the text does not settle
+        # is the command line as well as any other.
         hub = self.hub.as_posix()
         for command in (
             f"git remote-ext x \"git-receive-pack '{hub}'\"",
             f"git-remote-ext x \"git-receive-pack '{hub}'\"",
             "git remote-ext origin 'git-upload-pack .'",
+            'git remote-ext -- "$C"',
+            f"git remote-ext -- \"git-receive-pack '{hub}'\"",
+            'git remote-ext -- "${C}"',
+            "git remote-ext -- *",
+            'git remote-ext - "$C"',
+            'git remote-ext "$C"',
+            'git remote-ext "$R" "$C"',
+            "git remote-ext -a -b",
+            'git-remote-ext -- "$C"',
+            'exec git-remote-ext -- "$C"',
+            'env git remote-ext -- "$C"',
         ):
             with self.subTest(command=command):
                 self.assertEqual("deny", self.bash(command, self.tree))
                 self.assertIn("runs a command its words name", self.reason)
                 self.assertIn("`git remote-ext ", self.reason)
+        with self.subTest(command="alias"):
+            self.assertEqual("deny", self.bash('git -c alias.r=remote-ext r -- "$C"', self.tree))
+        for command in ("git remote-ext -- $C", "git-remote-ext -- $C", "git remote-ext x $C"):
+            with self.subTest(command=command, tool="PowerShell"):
+                self.assertEqual("deny", self.powershell(command, self.tree))
+                self.assertIn("`git remote-ext ", self.reason)
         self.assertIsNone(self.bash("git remote-ext", self.tree))
+        self.assertIsNone(self.powershell("git remote-ext", self.tree))
 
     def test_a_git_program_started_by_its_dashed_name_is_read_as_its_git_subcommand(self) -> None:
         # git installs each of its commands as `git-<name>` under `git --exec-path`, where `git-<name>` runs as
@@ -6479,7 +6499,7 @@ class ContractListTests(unittest.TestCase):
             for subcommand, options in hub_guard.GIT_RUNNING_OPTIONS.items()
         }
         self.assertEqual(entries(spellings), sorted(running))
-        operands = contract_names("`GIT_RUNNING_OPERANDS` names given an operand, the command line it starts:", ", the")
+        operands = contract_names("as it starts the command line its words name:", ", the")
         self.assertEqual(sorted(hub_guard.GIT_RUNNING_OPERANDS), sorted(operands))
         sections = contract_names("every setting of a section `GIT_SECTIONS_UNDERSTOOD` names (", ")")
         self.assertEqual(sorted(hub_guard.GIT_SECTIONS_UNDERSTOOD), sorted(sections))

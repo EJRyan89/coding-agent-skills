@@ -543,9 +543,10 @@ The configuration's limits:
   `push --exec`, `push --receive-pack`, `rebase --exec`, `rebase -x`, `send-pack --exec`,
   `send-pack --receive-pack`, and `shell -c`. So is a `bisect` or `submodule` action outside the ones
   `git_client.PLAIN_ACTIONS` lists, as `bisect run` and `submodule foreach` are. `shell -c` is among them because its
-  command may be `git-receive-pack` naming any repository. So is a subcommand `GIT_RUNNING_OPERANDS` names given an
-  operand, the command line it starts: `remote-ext`, the `ext::` remote helper. A word the text does not settle may be any of these options,
-  so one given to a subcommand these tables name, or to one `GIT_OUTPUT_SUBCOMMANDS` names as taking `--output`, is
+  command may be `git-receive-pack` naming any repository. So is a subcommand `GIT_RUNNING_OPERANDS` names given any
+  word, as it starts the command line its words name: `remote-ext`, the `ext::` remote helper, which takes no options,
+  so `--` and a word starting `-` are its words too. A word the text does not settle may be any of these options, so
+  one given to a subcommand these tables name, or to one `GIT_OUTPUT_SUBCOMMANDS` names as taking `--output`, is
   refused while a hub is guarded; a word after `--` is not. `tests/tools/test_hub_guard_git_options.py` holds to
   these tables every option the installed git's `git <subcommand> -h` lists with a path for its value or names as a
   root, unless `GIT_PATH_OPTIONS_READ` holds it; every operand its usage names with a path, a mail, or a patch,

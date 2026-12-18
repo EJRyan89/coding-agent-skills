@@ -299,8 +299,9 @@ GIT_RUNNING_OPTIONS: dict[str, CarrierOptions] = {
     "shell": CarrierOptions(frozenset(), frozenset("c")),
 }
 # The subcommands whose operand is a command line they start: remote-ext, the ext:: remote helper, starts the command
-# its address names, which may be git-receive-pack naming any repository, so a call given one is read as a running
-# option's (running_spelling).
+# its address names, which may be git-receive-pack naming any repository, so a call given any word is read as a running
+# option's (running_spelling). It takes no options, so every word is an operand, `--` and a word the text does not
+# settle among them, and the unsettled-word refusal never needs to name it.
 GIT_RUNNING_OPERANDS = frozenset({"remote-ext"})
 # The subcommands that read git's diff or revision options, among them GIT_OUTPUT, found by running each builtin with
 # it: a word of theirs the text does not settle may be that option, so one is refused while a hub is guarded, as it
@@ -2100,8 +2101,10 @@ def option_spelled(word: str, options: Iterable[str]) -> tuple[str, str | None] 
 def running_spelling(subcommand: str, arguments: Sequence[Word]) -> str | None:
     """The word of a git call that makes it start a command or a program its words name: one spelling an option of
     GIT_RUNNING_OPTIONS, read by git_client's carried_option, which reads every word wherever it stands, and a bisect
-    or submodule action outside git_client's PLAIN_ACTIONS, and the operand of a subcommand GIT_RUNNING_OPERANDS names;
-    None where there is none."""
+    or submodule action outside git_client's PLAIN_ACTIONS, and every word given to a subcommand GIT_RUNNING_OPERANDS
+    names, which takes no options, so neither `--` nor a word starting `-` is one; None where there is none."""
+    if subcommand in GIT_RUNNING_OPERANDS and arguments:
+        return " ".join("<unsettled>" if word is None else word for word in arguments)
     settled = [word for word in arguments if word is not None]
     if subcommand in GIT_RUNNING_OPTIONS:
         carried = carried_option(settled, GIT_RUNNING_OPTIONS[subcommand])
@@ -2109,8 +2112,6 @@ def running_spelling(subcommand: str, arguments: Sequence[Word]) -> str | None:
             return carried
     action = next((word for word in settled if not word.startswith("-")), None)
     if subcommand in PLAIN_ACTIONS and action is not None and action not in PLAIN_ACTIONS[subcommand]:
-        return action
-    if subcommand in GIT_RUNNING_OPERANDS and action is not None:
         return action
     return None
 
@@ -3099,7 +3100,7 @@ class Judge:
             )
             return self.own_words(call, refused, TERMINAL_IT)
         writes = GIT_OUTPUT_SUBCOMMANDS | GIT_WRITING_OPTIONS.keys() | GIT_RUNNING_OPTIONS.keys() | PLAIN_ACTIONS.keys()
-        writes |= GIT_DEFAULT_WRITES | GIT_OPERAND_SUBCOMMANDS | GIT_UNREAD_MODES.keys() | GIT_RUNNING_OPERANDS
+        writes |= GIT_DEFAULT_WRITES | GIT_OPERAND_SUBCOMMANDS | GIT_UNREAD_MODES.keys()
         if effects.unsettled and self.hubs and subcommand in writes:
             refused = (
                 f"`git {subcommand}` is given a word the text does not settle, which may be an option that writes a "
@@ -4379,7 +4380,8 @@ def dashed_git(name: str) -> bool:
 def runs_as_program(name: str) -> bool:
     """Whether a PowerShell command's name may run a program whose git call the guard reads: one PowerShell keeps for
     none of its own commands, a module's command by a name that may also be a program (also_a_program), or a dashed
-    git program's (dashed_git). Every reader that reads a command's git call alone asks this one question."""
+    git program's (dashed_git). read_git_only asks it of a command in a tree the reader does not follow, and
+    read_command's unread branch asks the last two of a name PowerShell keeps."""
     return not powershell_command(name) or also_a_program(name) or dashed_git(name)
 
 
