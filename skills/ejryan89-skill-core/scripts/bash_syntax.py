@@ -70,10 +70,10 @@ backslash is refused, since Bash 3.2, and Bash 5.3 in a here-document's body, re
 ANSI-C string.
 
 Nothing here runs or judges anything. Text Bash itself would refuse, or that this grammar does not cover, raises
-BashSyntaxError, and each reader fails closed on it as its own contract says: the guard does not read such a command,
-which it allows with a note, as "The guard's contract" in docs/parallel-sessions.md states, and git_subcommands
-raises it for its caller to fail. A caller that names its own refusal reads Bash inside `refusing`, which raises that
-refusal from the grammar's error, so the grammar's error never escapes it.
+BashSyntaxError, and each reader fails closed on it as its own contract says: what the guard does with such a command
+is "The guard's contract" in docs/parallel-sessions.md, and git_subcommands raises it for its caller to fail. A caller
+that names its own refusal reads Bash inside `refusing`, which raises that refusal from the grammar's error, so the
+grammar's error never escapes it.
 
 tests/tools/test_bash_syntax.py holds the reader to Bash's own syntax check, `bash -n`, on every fixture, as the hub
 guard's suite does on every Bash command it reads and the deployer's rendering suite on every rendered fragment it

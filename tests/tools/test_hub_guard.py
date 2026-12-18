@@ -1221,6 +1221,11 @@ class FailedReadTests(GuardTestCase):
             ("ls *(.) > out.txt", self.tree, "a redirection `>`"),
             # What the shell refuses too.
             ("git commit -m 'don't'", self.tree, "the word git"),
+            # A newline, a backquote, or a `$` beside the word ends a word as well as joining one.
+            (f'echo x\ngit -C "{hub}" commit -m x\n)', self.tree, "the word git"),
+            (f'echo x`git -C "{hub}" commit -m x`\n)', self.tree, "the word git"),
+            ("git\nx )", self.tree, "the word git"),
+            (f'git$a -C "{hub}" commit -m x )', self.tree, "the word git"),
             # Extended globs, which the grammar does not read, Bash expanding each to the hub's path.
             (f'shopt -s extglob\ngit -C "{hub.parent}"/@("{hub.name}") commit -m x', self.tree, "the word git"),
             ("shopt -s extglob\necho x > @(README.md)", hub, "a redirection `>`"),
