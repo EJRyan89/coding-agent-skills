@@ -323,6 +323,10 @@ class NodeCatalogueTests(unittest.TestCase):
                 self.assertIs(hub_guard.UNKNOWN, place)
                 self.assertEqual(["a PowerShell statement the reader could not list"], reading.notes)
                 self.assertEqual([], reading.calls)
+                # A part of the command the guard could not read, refused where the text may run git or write.
+                self.assertEqual(
+                    ("a PowerShell statement the reader could not list", hub_guard.PWSH_UNFINISHED_IT), reading.failed
+                )
 
     def test_every_command_of_every_sample_is_one_a_statement_lists(self) -> None:
         # Each command pwsh's reader finds is in a statement's pipelines or its nested commands, so none goes unread,
@@ -785,3 +789,44 @@ class ResidentReaderTests(unittest.TestCase):
         self.assertEqual(b"abc", resident_pwsh.kept(b"abc", None))
         self.assertEqual(b"abc", resident_pwsh.kept(b"abc", 3))
         self.assertEqual(b"ab" + CUT_NOTE.format(cut=1, limit=2).encode(), resident_pwsh.kept(b"abc", 2))
+
+
+class ScanSpellingTests(unittest.TestCase):
+    """The spellings of git hub_guard.may_write reads in a command pwsh could not read are ones pwsh runs as git."""
+
+    def test_each_typographic_quote_spelling_the_scan_reads_as_git_is_one_pwsh_runs_it_for(self) -> None:
+        # A stub git first on PATH, never the real one, leaving a mark when pwsh runs it.
+        with tempfile.TemporaryDirectory() as folder:
+            stubs = Path(folder) / "bin"
+            stubs.mkdir()
+            stub = stubs / "git"
+            stub.write_text('#!/bin/sh\n: > "$STUB_MARKS/git"\n', encoding="utf-8")
+            stub.chmod(0o755)
+            (stubs / "git.cmd").write_text('@type nul > "%STUB_MARKS%\\git"\r\n', encoding="utf-8")
+            marks = Path(folder) / "marks"
+            environment = {
+                **os.environ,
+                "PATH": os.pathsep.join([str(stubs), os.environ.get("PATH", "")]),
+                "STUB_MARKS": str(marks),
+            }
+            for command in (
+                "g\u2018\u2019it status",
+                "g\u201a\u201bit status",
+                "g\u201c\u201dit status",
+                "g\u201c\u201eit status",
+                "& \u2018git\u2019 status",
+                "& \u201cgit\u201d status",
+            ):
+                with self.subTest(command=command):
+                    marks.mkdir(exist_ok=True)
+                    (marks / "git").unlink(missing_ok=True)
+                    subprocess.run(
+                        [found_pwsh(), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
+                        env=environment,
+                        capture_output=True,
+                        encoding="utf-8",
+                        check=False,
+                        timeout=120,
+                    )
+                    self.assertTrue((marks / "git").exists(), f"pwsh did not run git for {command!r}")
+                    self.assertEqual(hub_guard.GIT_TRIGGER, hub_guard.may_write(command))
