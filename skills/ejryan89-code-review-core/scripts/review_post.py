@@ -451,7 +451,8 @@ def main(arguments: list[str] | None = None, runner: Runner = subprocess_runner)
         lines = review(args, config, client) if args.command == "review" else edit(args, config, client)
     except (GitHubError, ArchiveError, PersistenceError, private_folder.UnsafeFolderError, OSError, ValueError) as exc:
         # gh states its error in its stderr, which a GitHubError carries whole; any other error is the script's own.
-        print(f"FAILED {reason_line(str(exc)) if isinstance(exc, GitHubError) else flat_text(str(exc))}")
+        reason = reason_line(str(exc)) if isinstance(exc, GitHubError) else str(exc)
+        print(f"FAILED {flat_text(reason)}")
         return 1
     print("\n".join(single_line(line) for line in lines))
     return 0
