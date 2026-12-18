@@ -704,6 +704,7 @@ class CheckoutDiffTests(LargeChangeFixture):
 
         class Client(GitClient):
             # The diff's stream alone fails; every other git call runs as it does.
+            @override
             @contextlib.contextmanager
             def stream(self, arguments: Sequence[str], **options: Any) -> Any:
                 yield Stream()
