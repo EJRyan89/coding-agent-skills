@@ -462,12 +462,14 @@ def load_materialized_manifest(reviewer_root: Path) -> tuple[dict[str, Any], str
     materialization = READ.json_object(metadata, "materialization")
     if "manifest" not in materialization:
         raise SpecialistError("Reviewer materialization is not a specialist reviewer")
+    copy = dict(READ.json_object(materialization["manifest"], "materialization.manifest"))
+    # Prepare validated the maintainer's manifest before copying it here, and check and finalize read this record
+    # before the run files' seal, so a copy refused now is one a reviewer outside the guard rewrote: the refusal
+    # quotes none of what it wrote.
     try:
-        manifest = validate_adapter_manifest(
-            dict(READ.json_object(materialization["manifest"], "materialization.manifest"))
-        )
+        manifest = validate_adapter_manifest(copy)
     except RuntimeContractError as exc:
-        raise SpecialistError(str(exc)) from exc
+        raise SpecialistError("Reviewer materialization manifest is not the one prepare validated") from exc
     adapter_id = READ.string(materialization.get("adapter_id"), "materialization.adapter_id")
     if manifest.get("kind") != "specialists" or manifest["id"] != adapter_id:
         raise SpecialistError("Reviewer materialization manifest does not match its metadata")

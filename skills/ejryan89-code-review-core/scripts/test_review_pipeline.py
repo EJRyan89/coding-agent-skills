@@ -10542,6 +10542,24 @@ class ReviewerRootTests(PipelineFixture):
             "notes.md",
         )
 
+    def test_a_manifest_copy_a_codex_reviewer_rewrites_is_refused_without_its_fields(self) -> None:
+        # check and finalize judge the reviewer before the run files' seal, so a Codex reviewer, outside the guard,
+        # can rewrite the manifest copied into the materialization record, and nothing it wrote reaches the line.
+        self.services.resolve_runtime = lambda configured, host: "codex"
+        ready = self.prepare()
+        self.assertEqual("specialists", ready["kind"])
+        for role in ready["roles"]:
+            self.write_role_result(role)
+        record = Path(ready["reviewer_root"]) / "materialization.json"
+        value = json.loads(record.read_text(encoding="utf-8"))
+        value["manifest"][STEERED_KEY] = 1
+        record.write_text(json.dumps(value), encoding="utf-8")
+        self.assert_reviewer_refused(
+            Path(ready["run"]),
+            "the reviewer is not what prepare materialized: "
+            "Reviewer materialization manifest is not the one prepare validated",
+        )
+
     def test_a_reviewer_check_whose_refusal_the_json_writer_refuses_fails_the_run(self) -> None:
         # A check words its refusal through json_writer, which refuses a name it cannot write, such as one holding a
         # lone surrogate: that is the run failing, never a traceback.
