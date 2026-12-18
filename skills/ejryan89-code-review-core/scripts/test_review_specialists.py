@@ -5015,6 +5015,11 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
                 "suite:audit-skill/scripts/skill_inventory.py$",
             ),
             ("missing", None, "^Reviewer materialization suite conditions do not match the manifest$"),
+            (
+                "not an object",
+                ["suite:audit-skill/scripts/review_input.py"],
+                "^materialization\\.suite_conditions must be an object, found an array$",
+            ),
         )
         for index, (name, value, message) in enumerate(cases):
             with self.subTest(name):
@@ -5170,6 +5175,13 @@ class SuiteConditionTests(SpecialistFixture, unittest.TestCase):
                 None,
                 "^Condition script closed its route without stating why, as a suite condition must: "
                 "suite:skill-audit: FAILED MissingSibling: skill x has no scripts$",
+            ),
+            (
+                "a failure whose report is not UTF-8",
+                "import sys\nsys.stdout.buffer.write(b'FAILED \\xff\\n')\nsys.exit(1)\n",
+                None,
+                "^Condition script closed its route without stating why, as a suite condition must: "
+                "suite:skill-audit: FAILED \ufffd$",
             ),
             (
                 "a close with a line before its statement",
