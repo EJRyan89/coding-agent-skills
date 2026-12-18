@@ -934,6 +934,8 @@ GH_TRIGGER = "the word gh"
 REDIRECTION_TRIGGER = "a redirection `>`"
 ANSI_C_TRIGGER = "an ANSI-C string `$'`"
 CODE_POINT_TRIGGER = "a PowerShell escape `` `u{ ``"
+# The program words may_write looks for, each with its trigger.
+SCAN_WORDS = {"git": GIT_TRIGGER, "gh": GH_TRIGGER}
 
 
 # The strings that spell gh's --limit, by the scope that holds them, and why each is no gh listing.
@@ -5095,9 +5097,9 @@ def may_write(text: str) -> str | None:
             broken = broken or character in SCAN_BREAKS
             continue
         in_word = character in SCAN_WORD_CHARACTERS
-        if word in ("git", "gh"):
+        if word in SCAN_WORDS:
             if broken or not in_word:
-                return GIT_TRIGGER if word == "git" else GH_TRIGGER
+                return SCAN_WORDS[word]
             word = ""
         elif word == "g" and character in ("i", "I", "h", "H"):
             word = "gi" if character in ("i", "I") else "gh"
@@ -5106,8 +5108,8 @@ def may_write(text: str) -> str | None:
         else:
             word = "g" if character in ("g", "G") and (broken or not word_before) else ""
         word_before, broken = in_word, False
-    if word in ("git", "gh"):
-        return GIT_TRIGGER if word == "git" else GH_TRIGGER
+    if word in SCAN_WORDS:
+        return SCAN_WORDS[word]
     return None if redirection in ("", "digits", "end") else REDIRECTION_TRIGGER
 
 

@@ -1198,6 +1198,7 @@ class FailedReadScanTests(unittest.TestCase):
         )
         self.assertEqual(frozenset(" \t;|&)\n"), hub_guard.SCAN_TERMINATORS)
         self.assertEqual("/dev/null", hub_guard.SCAN_NULL_DEVICE)
+        self.assertEqual({"git": "the word git", "gh": "the word gh"}, hub_guard.SCAN_WORDS)
 
 
 class FailedReadTests(GuardTestCase):
