@@ -3155,6 +3155,7 @@ class ReReviewTests(PipelineFixture):
             pull_number=12,
             review_version=1,
             finding_id="F001",
+            review_sha256=payload_hash(archived_record(self.archive, 12)),
         )
         self.push({"app/service.py": "def total(items):\n    return sum(items or [])  # unchanged\n"})
         ready = self.prepare(re_review=True, scope="full")
@@ -3185,6 +3186,50 @@ class ReReviewTests(PipelineFixture):
         self.assertEqual(
             "RF-000001 holds: every caller converts the total to float.", record["prior_dispositions"][0]["rationale"]
         )
+
+    def test_a_flag_left_from_a_restarted_archive_reaches_no_re_review_s_reviewer(self) -> None:
+        # The archive starts again, so its new v1 F001 is another finding than the one a flag was written on: only a
+        # flag naming the archived v1 by its record's hash reaches the reviewer, never one naming the lost review or
+        # one naming no review at all.
+        self.record_initial_review()
+        lost = payload_hash(archived_record(self.archive, 12))
+        shutil.rmtree(pull_directory(self.archive, REPOSITORY, 12))
+        ready = self.prepare()
+        self.write_role_result(ready["roles"][0], findings=[{**self.finding(), "body": "Another finding."}])
+        rp.finalize(ready["run"])
+        archived = payload_hash(archived_record(self.archive, 12))
+        self.assertNotEqual(lost, archived)
+        for body, review_sha256 in (("Left from the lost review.", lost), ("Names no review.", None)):
+            add_flag(
+                self.flags_path,
+                category="false-positive",
+                body=body,
+                repository=REPOSITORY,
+                pull_number=12,
+                review_version=1,
+                finding_id="F001",
+                review_sha256=review_sha256,
+            )
+        add_flag(
+            self.flags_path,
+            category="noise",
+            body="Names this review.",
+            repository=REPOSITORY,
+            pull_number=12,
+            review_version=1,
+            finding_id="F001",
+            review_sha256=archived,
+        )
+        self.push({"app/service.py": "def total(items):\n    return sum(items or [])  # unchanged\n"})
+        ready = self.prepare(re_review=True, scope="full")
+        request = json.loads(Path(ready["request_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(
+            [{"id": "RF-000003", "category": "noise", "rationale": "Names this review."}],
+            request["prior_findings"][0]["flags"],
+        )
+        prompt = Path(ready["roles"][0]["prompt_file"]).read_text(encoding="utf-8")
+        self.assertNotIn("Left from the lost review.", prompt)
+        self.assertNotIn("Names no review.", prompt)
 
     def test_a_must_fix_a_flag_says_is_wrong_and_the_re_review_keeps_gives_its_own_verdict(self) -> None:
         ready = self.prepare()

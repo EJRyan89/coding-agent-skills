@@ -1080,14 +1080,18 @@ def ledger_history(records: Iterable[ReviewRecord]) -> dict[int, list[LedgerEntr
 def carried_findings(records: Iterable[ReviewRecord], flags: Iterable[dict[str, Any]] = ()) -> list[CarriedFinding]:
     """The prior findings a re-review disposes: every open or unverified entry of the latest ledger, where it was
     last reported. A finding a review only judged stays here until a review closes it. An entry with flags in the
-    flag store (`flags`) carries each one's ID, category, and rationale, so the reviewer can weigh it."""
+    flag store (`flags`) carries each one's ID, category, and rationale, so the reviewer can weigh it, when the flag
+    names its review by the archived record's hash, as the verdict reads it: one left from an archive that started
+    again, whose finding IDs now name other findings, or one that names no review, reaches no reviewer."""
     records = list(records)
     if not records:
         return []
     history = ledger_history(records)
     by_version: dict[int, ReviewRecord] = {record["review"]["version"]: record for record in records}
     latest = by_version[max(history)]
-    flagged = flagged_entries(history[max(history)], flags, latest["repository"], latest["pull_request"]["number"])
+    reviews = review_hashes(records)
+    anchored = [flag for flag in flags if _anchored(flag, reviews)]
+    flagged = flagged_entries(history[max(history)], anchored, latest["repository"], latest["pull_request"]["number"])
     carried: list[CarriedFinding] = []
     for entry in history[max(history)]:
         if entry["state"] == "closed":

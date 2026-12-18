@@ -472,7 +472,7 @@ A code file kept in an agent-configuration folder (the threat model's "Agent-con
 | `title` | string | no | Its headline, when it had one. |
 | `body` | string | yes | What it said. |
 | `cited` | object | no | The code it is about, as its record holds it. A re-review still routes it by `path`, its anchor's file, never by the file it cites. Absent when its record holds none. |
-| `flags` | array | no | The flags in the `flag-review-finding` store that name the finding or one of its repeats, resolved or not; absent when there are none. |
+| `flags` | array | no | The flags in the `flag-review-finding` store that name the finding or one of its repeats, resolved or not, and whose `review_sha256` is the hash of the archived record of the review they name, as the verdict reads it: a flag left from an archive that started again, whose finding IDs now name other findings, and one that names no review reach no reviewer. Absent when there are none. |
 
 #### Prior finding flag (`request.prior_findings[].flags[]`)
 
@@ -813,7 +813,7 @@ The flag store shared by `flag-review-finding` and `review-insights`, validated 
 | `repository` | string or null | yes | The `owner/repo` it is about, or null. |
 | `pull_number` | integer or null | yes | The pull request it is about, or null. `flag-review-finding add` writes one only with its `repository`; an older flag's pull request without one loads and links to nothing. |
 | `review_version` | integer or null | yes | The review version its finding is in, which needs `pull_number`; or null. `flag-review-finding add` writes one only with its `finding_id`; an older flag's review version without one loads and links to nothing. |
-| `review_sha256` | string or null | yes | The lowercase hexadecimal SHA-256 of the record of the review its finding is in, as `payload_hash` in `review_records.py` computes it, which needs `review_version` and `finding_id`; or null. `flag-review-finding add` writes it with every finding it names. A review sets the flag's finding aside only while the archived record of that version has this hash, so a flag left from an archive that started again, whose version holds another review, and one with none, sets nothing aside. |
+| `review_sha256` | string or null | yes | The lowercase hexadecimal SHA-256 of the record of the review its finding is in, as `payload_hash` in `review_records.py` computes it, which needs `review_version` and `finding_id`; or null. `flag-review-finding add` writes it with every finding it names. A review sets the flag's finding aside, and a re-review's reviewer is given the flag, only while the archived record of that version has this hash, so a flag left from an archive that started again, whose version holds another review, and one with none, sets nothing aside and reaches no reviewer. |
 | `finding_id` | string or null | yes | The finding it names in that review version, or null. `flag-review-finding add` writes only a finding ID that review has; its form is not checked when read, so an older flag's ID loads and links to nothing. |
 | `category` | string | yes | Its category. Not blank. Only `false-positive` and `incorrect-claim`, exactly, set the finding it names aside in a later review's verdict; any other category records an observation and leaves the finding counting. `flag-review-finding` writes at most 120 characters; an older, longer one loads. |
 | `body` | string | yes | The observation. Not blank. `flag-review-finding` writes at most 4000 characters; an older, longer one loads. |
