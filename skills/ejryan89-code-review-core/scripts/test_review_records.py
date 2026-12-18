@@ -190,7 +190,7 @@ class RecordTests(unittest.TestCase):
         given["findings"][0]["location"] = "paragraph 2"
         with self.assertRaisesRegex(
             RecordFieldError,
-            field_pattern("adapter-result.findings[0]", "an object of known fields", 'unknown field "location"'),
+            field_pattern("adapter-result.findings[0]", "an object of known fields", "an unknown field"),
         ):
             validate(given)
         result = validate(valid_adapter_result())
@@ -295,7 +295,7 @@ class RecordTests(unittest.TestCase):
         unknown["findings"][0]["note"] = "x"
         with self.assertRaisesRegex(
             RecordFieldError,
-            field_pattern("adapter-result.findings[0]", "an object of known fields", 'unknown field "note"'),
+            field_pattern("adapter-result.findings[0]", "an object of known fields", "an unknown field"),
         ):
             validate(unknown)
 
@@ -365,8 +365,10 @@ class RecordTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 result = valid_adapter_result()
                 result["findings"][0]["cited"] = bad
+                # A reviewer's result counts the fields it adds; a record, which the pipeline writes, names them.
+                counted = "an unknown field" if found.startswith("unknown field") else found
                 with self.assertRaisesRegex(
-                    RecordFieldError, field_pattern(f"adapter-result.findings[0].cited{field}", expected, found)
+                    RecordFieldError, field_pattern(f"adapter-result.findings[0].cited{field}", expected, counted)
                 ):
                     validate(result)
                 tampered = json.loads(json.dumps(record))

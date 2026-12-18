@@ -35,7 +35,7 @@ from review_runtime import (
     verify_source_snapshot,
 )
 from test_review_archive import unstatable
-from test_review_io import LONE_SURROGATE, UNPARSEABLE_JSON
+from test_review_io import LONE_SURROGATE, REPEATED_KEY_JSON, REPEATED_KEY_REASON, STEERED_KEY, UNPARSEABLE_JSON
 
 HEAD = "a" * 40
 APP = b"print('app')\n"
@@ -380,6 +380,12 @@ REJECTED: list[tuple[str, Mutation, type[Exception], Message]] = [
         NOT_JSON,
     ),
     (
+        "a manifest that repeats a key",
+        _attribute("manifest", REPEATED_KEY_JSON),
+        RuntimeContractError,
+        f"Source snapshot metadata is invalid: {REPEATED_KEY_REASON}",
+    ),
+    (
         "an empty manifest",
         _attribute("manifest", b""),
         RuntimeContractError,
@@ -391,7 +397,13 @@ REJECTED: list[tuple[str, Mutation, type[Exception], Message]] = [
         (f"metadata without {field}", _without(field), F, _missing(SNAPSHOT, field))
         for field in ("schema_version", "repository", "source_commit", "source_hashes", "excluded_paths")
     ),
-    ("metadata with an extra field", _meta("extra", None), F, _unknown(SNAPSHOT, "extra")),
+    # A reviewer outside the guard can rewrite the metadata, so the refusal counts the fields it adds and names none.
+    (
+        "metadata with an extra field",
+        _meta(STEERED_KEY, None),
+        F,
+        f"{SNAPSHOT} must be an object of known fields, found an unknown field",
+    ),
     (
         "schema version 2",
         _meta("schema_version", 2),
@@ -897,7 +909,12 @@ HELD_REJECTED: list[tuple[str, Mutation, type[Exception], Message]] = [
 STAGES: list[tuple[str, Mutation, type[Exception], Message]] = [
     ("root", _attribute("root", "relative"), RuntimeContractError, ROOT_RULE),
     ("metadata read", _attribute("manifest", b"{"), RuntimeContractError, NOT_JSON),
-    ("metadata fields", _meta("extra", None), F, _unknown(SNAPSHOT, "extra")),
+    (
+        "metadata fields",
+        _meta("extra", None),
+        F,
+        f"{SNAPSHOT} must be an object of known fields, found an unknown field",
+    ),
     (
         "schema version",
         _meta("schema_version", 2),

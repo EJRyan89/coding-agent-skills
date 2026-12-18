@@ -94,6 +94,16 @@ class ConfigurationReplacedForAMomentTests(unittest.TestCase):
                     self.assertEqual(expected, load_config(self.path))
                 self.assertEqual(BACK_OFF[:tries], waits)
 
+    def test_a_configuration_that_repeats_a_key_is_refused_naming_the_key(self) -> None:
+        # The maintainer's own file: the refusal names the key, so it can be found and fixed.
+        self.path.write_text('{"runtime": "auto", "runtime": "codex"}', encoding="utf-8")
+        with self.assertRaises(ConfigurationError) as raised:
+            load_config(self.path)
+        self.assertEqual(
+            f"Cannot read valid JSON from {self.path}: the JSON repeats the key 'runtime' in one object",
+            str(raised.exception),
+        )
+
     def test_a_configuration_missing_throughout_fails_once_the_back_off_is_spent(self) -> None:
         # The admitted form: a configuration no one wrote is refused, naming the path, as it was before.
         with (

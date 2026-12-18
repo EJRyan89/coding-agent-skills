@@ -86,10 +86,13 @@ def _ordered[T](values: Collection[T]) -> list[T]:
 
 
 class FieldReader:
-    """Reads fields as their kinds, raising `error`, a `FieldError` class, for a value of another kind."""
+    """Reads fields as their kinds, raising `error`, a `FieldError` class, for a value of another kind. An object's
+    unknown fields are named, which the author of a file needs to find them; a reader built with `name_unknown` False,
+    for a file whose keys another party chooses, such as a model's result, counts them and quotes none."""
 
-    def __init__(self, error: type[FieldError] = FieldError) -> None:
+    def __init__(self, error: type[FieldError] = FieldError, *, name_unknown: bool = True) -> None:
         self.error = error
+        self.name_unknown = name_unknown
 
     def fail(self, path: str, expected: str, found: str) -> FieldError:
         return self.error(path, expected, found)
@@ -243,8 +246,12 @@ class FieldReader:
 
     def _known(self, value: dict[str, Any], path: str, known: set[str]) -> None:
         unknown = sorted(str(field) for field in set(value) - known)
-        if unknown:
-            raise self.fail(path, "an object of known fields", f"{_plural(unknown, 'unknown field')} {_names(unknown)}")
+        if not unknown:
+            return
+        if not self.name_unknown:
+            counted = "an unknown field" if len(unknown) == 1 else f"{len(unknown)} unknown fields"
+            raise self.fail(path, "an object of known fields", counted)
+        raise self.fail(path, "an object of known fields", f"{_plural(unknown, 'unknown field')} {_names(unknown)}")
 
     def optional(
         self,

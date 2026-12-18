@@ -23,6 +23,7 @@ import review_runtime
 import review_specialists as rs
 import skill_roots
 import snapshot_manifest
+from review_io import PersistenceError
 from review_records import CarriedFinding, Comment, validate_adapter_result
 from review_runtime import (
     GENERIC_SPECIALIST,
@@ -37,6 +38,7 @@ from review_runtime import (
     write_adapter_request,
 )
 from test_job_tree import SHORT_LIMIT_SECONDS, FailingKernel, SignalledTree, ended
+from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON
 from test_steps_in_proportion import reading_steps
 
 DIFF = (
@@ -839,6 +841,38 @@ class DiffAndRoutingTests(unittest.TestCase):
         text = "diff --git a/../x b/../x\n--- a/../x\n+++ b/../x\n@@ -1 +1 @@\n+y\n"
         self.assertEqual(({}, ["../x"]), rs.split_unified_diff(text))
         self.assertEqual({}, rs.parse_unified_diff(text))
+
+    def test_a_renamed_or_copied_file_whose_old_path_is_unsafe_is_excluded_by_that_path(self) -> None:
+        # Each kind of path reviewable_path refuses, as git quotes it on a rename's or a copy's `from` line: a
+        # backslash, a control character, a `..` segment, and an absolute path. The file is left out whole, so
+        # routing never reads the old path, and the old path is the one named, as unified_diff.read_files names it.
+        refused = {'"src/a\\\\b.py"': "src/a\\b.py", '"src/a\\001b.py"': "src/a\x01b.py"}
+        refused |= {"src/../evil.py": "src/../evil.py", "/abs/x.py": "/abs/x.py"}
+        for kind in ("rename", "copy"):
+            for written, old in refused.items():
+                with self.subTest(kind=kind, old=old):
+                    text = (
+                        f"diff --git a/src/old.py b/src/ok.py\nsimilarity index 100%\n{kind} from {written}\n"
+                        f"{kind} to src/ok.py\n"
+                    )
+                    parsed, unsafe = rs.split_unified_diff(text)
+                    self.assertEqual(({}, [old]), (parsed, unsafe))
+                    self.assertEqual({}, rs.renamed_from(parsed))
+        # Only the refused block is left out: the files before and after it keep their blocks whole, and when both sides
+        # are unsafe the new one is named, as before.
+        first = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x\n+y\n"
+        last = "diff --git a/c.py b/d.py\nsimilarity index 100%\ncopy from c.py\ncopy to d.py\n"
+        for left_out, named in (
+            ("diff --git a/x b/ok.py\nrename from ../x\nrename to ok.py\n", "../x"),
+            ("diff --git a/x b/ok.py\ncopy from ../x\ncopy to ok.py\n", "../x"),
+            ("diff --git a/x b/y\nrename from ../x\nrename to ../y\n", "../y"),
+        ):
+            with self.subTest(left_out=left_out):
+                parsed, unsafe = rs.split_unified_diff(first + left_out + last)
+                self.assertEqual((["a.py", "d.py"], [named]), (list(parsed), unsafe))
+                # The last block keeps the empty line the text's final line break leaves, as every last block does.
+                self.assertEqual((first, last + "\n"), (parsed["a.py"]["block"], parsed["d.py"]["block"]))
+                self.assertEqual({"d.py": ["c.py"]}, rs.renamed_from(parsed))
 
     def test_routing_honors_excludes_and_conditions_lazily(self) -> None:
         normalized = validate_adapter_manifest(manifest())
@@ -2373,6 +2407,48 @@ class FindingCategoryTests(unittest.TestCase):
             undeclared = self.role(root, "csharp-review", [self.finding(category="Anything")])
             self.assertEqual(1, len(rs.load_role_result(undeclared, added)["findings"]), "without them, unchecked")
 
+    def test_a_result_that_repeats_a_key_is_refused_without_its_text(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            role = self.role(Path(temporary), "csharp-review", [])
+            Path(role["result_file"]).write_bytes(REPEATED_KEY_JSON)
+            with self.assertRaises(rs.SpecialistError) as raised:
+                rs.load_role_result(role, {})
+            self.assertEqual(
+                f"csharp-review: result file is not valid JSON: {REPEATED_KEY_REASON}", str(raised.exception)
+            )
+
+    def test_a_materialization_record_or_request_that_repeats_a_key_is_refused_without_its_text(self) -> None:
+        # A reviewer outside the guard can rewrite either file, so a key it repeats is its text.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            record = root / "materialization.json"
+            record.write_bytes(REPEATED_KEY_JSON)
+            with self.assertRaises(rs.SpecialistError) as raised:
+                rs.load_materialized_manifest(root)
+            self.assertEqual(
+                f"Reviewer materialization metadata is invalid: Cannot read valid JSON from {record}: "
+                f"{REPEATED_KEY_REASON}",
+                str(raised.exception),
+            )
+            request = root / "request.json"
+            request.write_bytes(REPEATED_KEY_JSON)
+            with self.assertRaises(PersistenceError) as read:
+                rs._load_request(request)
+            self.assertEqual(f"Cannot read valid JSON from {request}: {REPEATED_KEY_REASON}", str(read.exception))
+
+    def test_a_materialization_record_or_request_of_another_kind_is_refused_naming_its_field(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "materialization.json").write_text(json.dumps({"manifest": []}), encoding="utf-8")
+            with self.assertRaises(rs.SpecialistFieldError) as raised:
+                rs.load_materialized_manifest(root)
+            self.assertEqual("materialization.manifest must be an object, found an array", str(raised.exception))
+            request = root / "request.json"
+            request.write_text("[]", encoding="utf-8")
+            with self.assertRaises(rs.SpecialistFieldError) as raised:
+                rs._load_request(request)
+            self.assertEqual("request must be an object, found an array", str(raised.exception))
+
     def test_several_roles_keep_their_own_summaries_and_a_combined_summary_without_markup(self) -> None:
         request = {"repository": "example/one", "pull_number": 7, "pull_request": {"head_sha": "b" * 40}}
         with tempfile.TemporaryDirectory() as temporary:
@@ -2923,7 +2999,7 @@ class CiDispositionTests(unittest.TestCase):
             (
                 [{**reported, "note": "x"}],
                 ["K1"],
-                f'{root}[0] must be an object of known fields, found unknown field "note"',
+                f"{root}[0] must be an object of known fields, found an unknown field",
             ),
         ):
             with self.subTest(message=message):
@@ -3398,15 +3474,15 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         for changed, error in (
             (
                 {**valid, "findings": [], "comments": []},
-                "db-review: result has a field its output contract does not list: comments",
+                "db-review: result has a field its output contract does not list",
             ),
             (
                 {**valid, "confidence": "high", "verdict": "ok"},
-                "db-review: result has a field its output contract does not list: confidence, verdict",
+                "db-review: result has 2 fields its output contract does not list",
             ),
             (
                 {**valid, "findings": [{**valid["findings"][0], "suggestion": "y"}]},
-                "db-review: finding 0 has a field the output contract does not list: suggestion",
+                "db-review: finding 0 has a field the output contract does not list",
             ),
             (
                 {**valid, "findings": [{**valid["findings"][0], "category": 7}]},
@@ -3505,7 +3581,7 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
             ),
             (
                 {"coverage": "available", "tool": "StyleCop.Analyzers", "rule": "SA1515", "note": "x"},
-                f'{field} must be an object of known fields, found unknown field "note"',
+                f"{field} must be an object of known fields, found an unknown field",
             ),
             (
                 {"coverage": "available", "tool": "StyleCop.Analyzers"},
@@ -4063,7 +4139,7 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         field = "specialist-result.prior_dispositions"
         for dispositions, message in (
             (None, f"{field} must be an array, found null"),
-            ([{**given, "extra": 1}], f'{field}[0] must be an object of known fields, found unknown field "extra"'),
+            ([{**given, "extra": 1}], f"{field}[0] must be an object of known fields, found an unknown field"),
             ([{**given, "finding_id": ["F001"]}], f"{field}[0].finding_id must be a non-empty string, found an array"),
             ([given, given], "Prior disposition IDs must be unique strings"),
             (
@@ -4438,7 +4514,7 @@ class CitedFindingTests(SpecialistFixture, unittest.TestCase):
 
     def test_a_cited_of_the_wrong_shape_fails_its_check(self) -> None:
         for cited, message in (
-            ({"path": "src/Other.cs", "line": 2, "column": 1}, "column"),
+            ({"path": "src/Other.cs", "line": 2, "column": 1}, "found an unknown field"),
             ({"path": "src/Other.cs"}, "line"),
             ({"path": "src/Other.cs", "line": 0}, "cited.line"),
             ({"path": "src/Other.cs", "line": 3, "end_line": 2}, "cited.end_line"),

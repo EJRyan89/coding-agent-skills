@@ -140,7 +140,8 @@ def _run(run: Path, role: str) -> tuple[Path | None, str, str]:
         if refusal is not None:
             raise SourceError(f"the review run {run} could not be read: {refusal}")
         request = READ.json_object(
-            read_json(Path(READ.string(state.get("request_path"), "run.request_path"))), "request"
+            read_json(Path(READ.string(state.get("request_path"), "run.request_path")), reviewer_written=True),
+            "request",
         )
         name = READ.string(request.get("repository"), "request.repository")
         pull = READ.json_object(request.get("pull_request"), "request.pull_request")

@@ -45,7 +45,15 @@ from review_hosts import (
     staging_path,
     write_outcome,
 )
-from review_io import CONTENT_ERRORS, PersistenceError, atomic_write_json, atomic_write_text, read_diff, read_json
+from review_io import (
+    CONTENT_ERRORS,
+    PersistenceError,
+    atomic_write_json,
+    atomic_write_text,
+    content_reason,
+    read_diff,
+    read_json,
+)
 from review_languages import LanguageError, verify_guidance
 from review_operation import prior_severities
 from review_records import DiffRead, RecordError, unread_lines, validate_adapter_result
@@ -162,7 +170,7 @@ def _materialized_hashes(state: RunState) -> dict[str, str]:
         materialized_reviewer_entrypoint(root)  # which also refuses a file it does not list
     else:
         load_materialized_manifest(root)
-    metadata = read_json(root / MATERIALIZATION_FILE)
+    metadata = read_json(root / MATERIALIZATION_FILE, reviewer_written=True)
     added = sorted(_snapshot_files(root) - {*metadata["source_hashes"], MATERIALIZATION_FILE})
     if added:
         raise SpecialistError(f"files it does not list: {', '.join(added)}")
@@ -215,7 +223,7 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
     for its role, by default the file its current attempt's reviewer writes. A cited file the snapshot lists but
     cannot give as it lists it fails `step`, the command judging the results, with PipelineError."""
     results = current_results(state) if results is None else results
-    request = read_json(Path(state["request_path"]))
+    request = read_json(Path(state["request_path"]), reviewer_written=True)
     if state["kind"] != "entrypoint":
         try:
             return check(read_plan(run, results), cited_source(run, state, request))
@@ -270,10 +278,10 @@ def _entrypoint_result(identity: str, path: Path) -> tuple[Any, str | None]:
     if not present:
         return None, f"{identity}: result file is missing"
     try:
-        return read_json(path), None
+        return read_json(path, reviewer_written=True), None
     except PersistenceError as exc:
         if isinstance(exc.__cause__, CONTENT_ERRORS):
-            return None, f"{identity}: result file is not valid JSON: {exc.__cause__}"
+            return None, f"{identity}: result file is not valid JSON: {content_reason(exc.__cause__)}"
         return None, f"{identity}: result file could not be read, as one past the size bound or one refused"
 
 

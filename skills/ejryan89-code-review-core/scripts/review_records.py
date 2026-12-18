@@ -562,6 +562,9 @@ class RecordFieldError(FieldError, RecordError):
 
 
 READ = FieldReader(RecordFieldError)
+# A reviewer's result: the reviewer chooses its keys, steered by the pull request under review, so a refusal of a field
+# it adds counts the fields and quotes none.
+RESULT = FieldReader(RecordFieldError, name_unknown=False)
 
 
 ANALYZER_NAME_KIND = (
@@ -733,15 +736,15 @@ def validate_adapter_result(
     _validate_result_repeats(findings, result.get("prior_dispositions", []), prior_severities or {}, set(prior_ids))
     if "ci_dispositions" in result:
         keys = {finding["candidate_key"] for finding in findings}
-        _validate_ci_dispositions(result["ci_dispositions"], "adapter-result.ci_dispositions", keys, None)
-    READ.optional(READ.json_object, result.get("usage"), "adapter-result.usage")
+        _validate_ci_dispositions(result["ci_dispositions"], "adapter-result.ci_dispositions", keys, None, RESULT)
+    RESULT.optional(RESULT.json_object, result.get("usage"), "adapter-result.usage")
     # Every field the shape gives a type was read above.
     return cast(AdapterResult, result)
 
 
 def _validate_result_envelope(value: object) -> dict[str, Any]:
     """An object of known fields, in the protocol version this module reads."""
-    result = READ.json_object(value, "adapter-result", optional=ADAPTER_RESULT_FIELDS)
+    result = RESULT.json_object(value, "adapter-result", optional=ADAPTER_RESULT_FIELDS)
     if READ.integer(result.get("protocol_version"), "adapter-result.protocol_version") != ADAPTER_PROTOCOL_VERSION:
         raise RecordError("Unsupported adapter protocol version")
     return result
@@ -777,7 +780,7 @@ def _validate_result_findings(value: object) -> list[dict[str, Any]]:
 
 def _validate_result_finding(finding: object, path: str, seen_keys: set[str]) -> None:
     """One finding, at `path`, whose candidate key must not be in `seen_keys`; the key is added to it."""
-    finding = READ.json_object(finding, path, required=FINDING_FIELDS, optional=OPTIONAL_FINDING_FIELDS)
+    finding = RESULT.json_object(finding, path, required=FINDING_FIELDS, optional=OPTIONAL_FINDING_FIELDS)
     key = READ.string(finding["candidate_key"], f"{path}.candidate_key")
     if key in seen_keys:
         raise RecordError("Adapter candidate keys must be unique non-empty strings")
@@ -785,9 +788,9 @@ def _validate_result_finding(finding: object, path: str, seen_keys: set[str]) ->
     if "title" in finding:
         read_title(READ, finding["title"], f"{path}.title")
     if "analyzer" in finding:
-        read_analyzer(READ, finding["analyzer"], f"{path}.analyzer")
+        read_analyzer(RESULT, finding["analyzer"], f"{path}.analyzer")
     if "cited" in finding:
-        read_cited(READ, finding["cited"], f"{path}.cited")
+        read_cited(RESULT, finding["cited"], f"{path}.cited")
     READ.one_of(finding["severity"], f"{path}.severity", SEVERITIES)
     for field in ("category", "path", "body", "evidence", "source"):
         _read_finding_text(finding, field, path)
@@ -806,6 +809,7 @@ def _validate_result_dispositions(
         set(prior_ids),
         "Prior",
         path="adapter-result.prior_dispositions",
+        reader=RESULT,
     )
     expected_comments = set(comment_ids)
     if "comment_dispositions" in value or (expected_comments and require_comment_dispositions):
@@ -815,6 +819,7 @@ def _validate_result_dispositions(
             expected_comments,
             "Comment",
             path="adapter-result.comment_dispositions",
+            reader=RESULT,
         )
 
 
@@ -2060,31 +2065,33 @@ def _validate_ci(value: Any) -> set[str]:
     return ids
 
 
-def _validate_ci_dispositions(value: Any, path: str, findings: Set[str], checks: Set[str] | None) -> None:
+def _validate_ci_dispositions(
+    value: Any, path: str, findings: Set[str], checks: Set[str] | None, reader: FieldReader = READ
+) -> None:
     """Each reviewer's account of a failing check run: `reported` with the finding that reports it, or `unrelated`
     with a rationale; at most one per reviewer and run, and, with `checks`, only of the runs the record lists
-    failing."""
+    failing. `reader` reads them as the file that holds them does."""
     seen: set[tuple[str, str]] = set()
-    for index, entry in enumerate(READ.array(value, path)):
+    for index, entry in enumerate(reader.array(value, path)):
         where = f"{path}[{index}]"
-        item = READ.json_object(
+        item = reader.json_object(
             entry, where, required={"check", "reviewer", "disposition"}, optional={"finding", "rationale"}
         )
-        check = READ.string(item["check"], f"{where}.check")
-        reviewer = READ.string(item["reviewer"], f"{where}.reviewer")
+        check = reader.string(item["check"], f"{where}.check")
+        reviewer = reader.string(item["reviewer"], f"{where}.reviewer")
         if checks is not None and check not in checks:
             raise RecordError(f"Review {where}.check names {check}, which is no failing run the record lists")
         if (check, reviewer) in seen:
             raise RecordError(f"Review {where} accounts for {check} by {reviewer} twice")
         seen.add((check, reviewer))
-        disposition = READ.one_of(item["disposition"], f"{where}.disposition", CI_DISPOSITIONS)
+        disposition = reader.one_of(item["disposition"], f"{where}.disposition", CI_DISPOSITIONS)
         if disposition == "reported":
-            if "rationale" in item or READ.string(item.get("finding"), f"{where}.finding") not in findings:
+            if "rationale" in item or reader.string(item.get("finding"), f"{where}.finding") not in findings:
                 raise RecordError(f"Review {where} reports {check} as a finding it does not name")
         elif "finding" in item:
             raise RecordError(f"Review {where} calls {check} unrelated, so it names no finding")
         else:
-            READ.string(item.get("rationale"), f"{where}.rationale")
+            reader.string(item.get("rationale"), f"{where}.rationale")
 
 
 def _validate_closing_issues(value: Any) -> None:
