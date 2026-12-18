@@ -495,15 +495,15 @@ def _cells(row: str) -> int:
 
 @dataclass
 class _Walker:
-    """What `_walk` has read so far. The structure: the containers that hold the line, outermost first, as the width
-    of each list item's content past the content that holds it, or QUOTE_CONTAINER, and the place of each blockquote
-    among them; whether a paragraph's text is open; whether the last list item opened with nothing after its marker;
-    how many `|` rows in a row the containers hold, the last of them, whether the paragraph they are in has tried to be
-    a table, and whether they are a table's; the open fence, with its run; and `holders`, beside the containers, the
-    innermost list item among each container and those outside it, or None. What it yields: the blocks, the code lines,
-    the fences, the document's headings, the lines a container holds, the list items, and each line's innermost item.
-    The open block: its first line, kind, and lines, and the blank lines after an open indented code block, which join
-    it only when more code follows."""
+    """What `_walk` has read so far. The structure: the containers that hold the line, outermost first, as the width of
+    each list item's content past the content that holds it, or QUOTE_CONTAINER, and the place of each blockquote among
+    them; whether a paragraph's text is open; whether the last list item opened with nothing after its marker; how many
+    `|` rows in a row the containers hold, the last of them, whether the paragraph they are in has tried to be a table,
+    and whether they are a table's; the open fence, with its run; and `holders`, beside the containers, the innermost
+    list item among each container and those outside it, or None. What it yields: the blocks, the code lines, the
+    fences, the document's headings, each top-level heading's level, an empty one's too, the lines a container holds,
+    the list items, and each line's innermost item. The open block: its first line, kind, and lines, and the blank lines
+    after an open indented code block, which join it only when more code follows."""
 
     lines: list[str]
     containers: list[int] = field(default_factory=list)
@@ -519,6 +519,7 @@ class _Walker:
     blocks: list[Block] = field(default_factory=list)
     code: set[int] = field(default_factory=set)
     headings: list[tuple[int, re.Match[str]]] = field(default_factory=list)
+    levels: list[tuple[int, int]] = field(default_factory=list)
     fences: list[Fence] = field(default_factory=list)
     contained: set[int] = field(default_factory=set)
     holders: list[ListItem | None] = field(default_factory=list)
@@ -726,6 +727,9 @@ class _Walker:
             match = ATX_HEADING.fullmatch(block)
             if match is not None and not self.containers:
                 self.headings.append((index, match))
+            if starts_heading(block) and not self.containers:
+                marks = block.lstrip(" ")
+                self.levels.append((index, len(marks) - len(marks.lstrip("#"))))
             self.emit(index, HEADING if starts_heading(block) else "", opened, joins=False)
         elif block.startswith("|") or (self.table and not block.startswith("<")):
             # A paragraph's first delimiter-shaped row makes the row right above it a table's header when their cells
@@ -901,31 +905,38 @@ def prose_code_spans(lines: list[str]) -> list[tuple[int, str]]:
     return [(index, span.text) for index, line in enumerate(lines) if index not in code for span in code_spans(line)]
 
 
-# The deepest level of heading that ends a section markdown_section reads: a heading of level 1 or 2.
+# The deepest level of heading that ends a section section_lines reads: a heading of level 1 or 2.
 SECTION_END_LEVEL = 2
 
 
-def markdown_section(text: str, heading: str) -> str | None:
-    """The lines under the first heading `document_headings` reads whose line is exactly `heading`, ignoring its
-    trailing spaces and tabs, up to the next heading of level 1 or 2 it reads, whatever its indentation, the space or
-    tab after its `#` run, or its closing run, as CommonMark reads an ATX heading.
+def section_lines(lines: list[str], heading: str) -> range | None:
+    """The indexes of the lines under the first heading at the document's top level whose line is exactly `heading`,
+    ignoring its trailing spaces and tabs, up to the next heading of level 1 or 2 there, whatever its indentation, the
+    space or tab after its `#` run, or its closing run, and an empty one, a `#` run with nothing after it but spaces or
+    tabs, too, as CommonMark reads an ATX heading; a setext heading is read as a paragraph, as `_walk` reads it.
 
     A heading-shaped line a code block, fenced or indented, a list item, or a blockquote holds is its container's
     text, as GitHub renders it, so it is neither the heading nor the section's end: a section whose body holds such a
     `## ` line runs past it, as top_level_sections reads it. A heading of level 3 or deeper is the section's text,
-    whatever level `heading` is. Its lines end where CommonMark ends one, at CR, LF, or CRLF, and each becomes LF;
-    body whitespace and comments are otherwise preserved. None means the heading is absent.
-    """
-    lines = LINE_BREAK.split(text)
-    headings = document_headings(lines)
-    start = next((index + 1 for index, _ in headings if lines[index].rstrip(LINE_END) == heading), None)
+    whatever level `heading` is. None means the heading is absent. This is the one end rule of a section a reader
+    takes by its heading: markdown_section gives its text, and a reader that needs the lines' numbers reads these."""
+    levels = _walk(lines).levels
+    start = next((index + 1 for index, _ in levels if lines[index].rstrip(LINE_END) == heading), None)
     if start is None:
         return None
-    end = next(
-        (index for index, found in headings if index >= start and len(found.group("marks")) <= SECTION_END_LEVEL),
-        len(lines),
-    )
-    return "\n".join(lines[start:end])
+    end = next((index for index, level in levels if index >= start and level <= SECTION_END_LEVEL), len(lines))
+    return range(start, end)
+
+
+def markdown_section(text: str, heading: str) -> str | None:
+    """The text of the section under `heading`, as section_lines places it. Its lines end where CommonMark ends one,
+    at CR, LF, or CRLF, and each becomes LF; body whitespace and comments are otherwise preserved. None means the
+    heading is absent."""
+    lines = LINE_BREAK.split(text)
+    section = section_lines(lines, heading)
+    if section is None:
+        return None
+    return "\n".join(lines[section.start : section.stop])
 
 
 # ---------------------------------------------------------------------------------------------------------------

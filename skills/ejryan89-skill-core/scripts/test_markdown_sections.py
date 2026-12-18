@@ -297,6 +297,19 @@ class MarkdownSectionTests(unittest.TestCase):
         # A section that starts at a third-level heading still runs to the next of level 1 or 2.
         self.assertEqual("a\n### Next\nb", markdown_section("### One\na\n### Next\nb\n # Top\nc", "### One"))
 
+    def test_the_section_ends_at_an_empty_first_or_second_level_heading_as_commonmark_reads_one(self) -> None:
+        # CommonMark reads a `#` run with nothing after it but spaces or tabs as an empty heading, which GitHub renders
+        # as an empty <h1> or <h2>; `## ` ended the section before document_headings did, and still does.
+        for end in ("## ", "##", "#", "##\t", "   ## ", "# \t", "## ##"):
+            with self.subTest(end=end):
+                text = f"## A\nx\n{end}\ny\n"
+                self.assertEqual("x", markdown_section(text, "## A"))
+        # A deeper empty heading is the section's text, and so is one a blockquote or a code block holds.
+        for kept in ("### ", "###", "> ## ", "    ## "):
+            with self.subTest(kept=kept):
+                text = f"## A\n\n{kept}\ny\n## B\n"
+                self.assertEqual(f"\n{kept}\ny", markdown_section(text, "## A"))
+
     def test_the_heading_a_section_starts_at_is_one_document_headings_reads(self) -> None:
         # A `## ` line an indented code block holds, after a heading, is the block's text, never the section's start.
         self.assertIsNone(markdown_section("# Title\n    ## One\nnot a section", "    ## One"))

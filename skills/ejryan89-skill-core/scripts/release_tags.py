@@ -130,7 +130,9 @@ def releases_naming(client: GitClient, repository: str | Path, commit: str) -> l
     Raises GitError when git cannot read them, a commit the repository does not hold or a release tag whose target it
     lost among the causes, since the commit is peeled before the tags are matched with it, and which commit a broken
     release tag names is unknown, so no pin's owner is guessed from the others. A failure of a git command is a
-    CommandFailed naming it; an answer of the wrong shape is a GitError whose message names the command.
+    CommandFailed naming it; an answer of the wrong shape is a GitError whose message names the command, except that
+    commit_of's, raised inside the rev-parse lookup, is a CommandFailed of rev-parse too, so its line names the command
+    twice.
     """
     with _failing_as("for-each-ref"):
         listed = client.output(["for-each-ref", f"--format={PEEL_FORMAT}", RELEASE_TAGS], directory=repository)
