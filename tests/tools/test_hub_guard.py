@@ -1136,6 +1136,8 @@ class FailedReadScanTests(unittest.TestCase):
             ("echo x >> out.txt", "a redirection `>`"),
             ("echo x &> out.txt", "a redirection `>`"),
             ("echo x >&out.txt", "a redirection `>`"),
+            # Bash writes the output to a file named X: only digits or a `-` after `>&` duplicate a descriptor.
+            ("echo x >&X", "a redirection `>`"),
             ("echo x >/dev/nullx", "a redirection `>`"),
             ("echo x >/dev/null/x", "a redirection `>`"),
             ("echo x 2>&1x", "a redirection `>`"),
@@ -1162,6 +1164,9 @@ class FailedReadScanTests(unittest.TestCase):
             "echo g it",
             "echo x 2>&1",
             "echo x >&2; echo y",
+            # A descriptor of more than one digit duplicates as one of one digit does.
+            "echo x >&10",
+            "echo x 2>&12 | cat",
             "echo x >&-",
             "echo x >/dev/null",
             "echo x 2> /dev/null | cat",
@@ -1363,6 +1368,9 @@ class FailedReadTests(GuardTestCase):
             return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
 
         commit = encoded("git commit -m x")
+        # A character outside Base64's alphabet, which .NET's reader refuses where a lenient one would pass over it.
+        date = encoded("Get-Date")
+        stray = f"{date[:4]}!{date[4:]}"
         for tool, command, trigger in (
             ("PowerShell", f"pwsh -EncodedCommand {commit}", "the word git"),
             # pwsh passes over blanks and line breaks inside the word, as .NET's Base64 reader does.
@@ -1374,6 +1382,10 @@ class FailedReadTests(GuardTestCase):
             ("PowerShell", "pwsh -EncodedCommand AAA", "an -EncodedCommand script the guard could not decode"),
             ("PowerShell", "pwsh -EncodedCommand 'A!AA'", "an -EncodedCommand script the guard could not decode"),
             ("PowerShell", "pwsh -EncodedCommand AA==", "an -EncodedCommand script the guard could not decode"),
+            ("PowerShell", f"pwsh -EncodedCommand '{stray}'", "an -EncodedCommand script the guard could not decode"),
+            # An -EncodedCommand with no word after it.
+            ("PowerShell", "pwsh -EncodedCommand", "an -EncodedCommand script the guard could not decode"),
+            ("Bash", "pwsh -EncodedCommand", "an -EncodedCommand script the guard could not decode"),
         ):
             with self.subTest(tool=tool, command=command):
                 decision = self.powershell(command, outside) if tool == "PowerShell" else self.bash(command, outside)
@@ -1384,6 +1396,22 @@ class FailedReadTests(GuardTestCase):
                 self.assertTrue(self.reason.endswith(ENCODED_STEP), self.reason)
         self.assertIsNone(self.powershell(f"pwsh -e {encoded('Get-Date')}", outside))
         self.assertIsNone(self.bash(f"pwsh -e {encoded('Get-Date')}", outside))
+
+    def test_an_encoded_script_is_read_at_the_depth_of_the_start_up_that_runs_it(self) -> None:
+        # The depth counts toward NESTING_LIMIT across the decoding, so an encoded script restarts no count.
+        script = base64.b64encode("Get-Date".encode("utf-16-le")).decode("ascii")
+        reading = hub_guard.Reading(isolated_environment(), text=f"pwsh -e {script}")
+        with mock.patch.object(hub_guard, "read_powershell", return_value=True) as read:
+            hub_guard.read_powershell_start("pwsh", ["-e", script], self.root, reading, 3)
+        read.assert_called_once_with("Get-Date", mock.ANY, reading, 3)
+
+    def test_only_a_shell_or_a_powershell_past_the_nesting_limit_is_a_part_the_guard_could_not_read(self) -> None:
+        nested = ("substitutions and shells nest more than 4 deep, and the rest is not read", NESTED_STEP)
+        for program, failed in (("bash", nested), ("pwsh", nested), ("powershell", nested), ("echo", None)):
+            with self.subTest(program=program):
+                reading = hub_guard.Reading(isolated_environment(), text=program)
+                hub_guard.PowerShellReader(reading, [], hub_guard.NESTING_LIMIT).past_nesting_limit(program)
+                self.assertEqual(failed, reading.failed)
 
     def test_a_shell_nested_past_the_limit_in_powershell_is_refused_where_it_may_run_git(self) -> None:
         def quoted(text: str) -> str:
@@ -1429,41 +1457,63 @@ class FailedReadTests(GuardTestCase):
             ),
             b"",
         )
-        for failing, patch, step in (
-            ("not found", mock.patch.object(platform_support, "find_pwsh", return_value=None), PWSH_MISSING_STEP),
+        for failing, patch, step, note in (
+            (
+                "not found",
+                mock.patch.object(platform_support, "find_pwsh", return_value=None),
+                PWSH_MISSING_STEP,
+                "could not find pwsh to read a PowerShell command",
+            ),
             (
                 "not started",
                 mock.patch.object(hub_guard, "run_bounded", side_effect=OSError("no pwsh")),
                 PWSH_MISSING_STEP,
+                "could not start pwsh (no pwsh)",
             ),
             (
                 "timed out",
                 mock.patch.object(hub_guard, "run_bounded", side_effect=subprocess.TimeoutExpired("pwsh", 1)),
                 PWSH_UNFINISHED_STEP,
+                "pwsh did not read the command in what was left of the guard's 15 seconds",
             ),
-            ("cut", mock.patch.object(hub_guard, "run_bounded", return_value=cut), PWSH_UNFINISHED_STEP),
-            ("not its object", mock.patch.object(hub_guard, "run_bounded", return_value=listed), PWSH_UNFINISHED_STEP),
+            (
+                "cut",
+                mock.patch.object(hub_guard, "run_bounded", return_value=cut),
+                PWSH_UNFINISHED_STEP,
+                "pwsh could not read the command (exit code 0)",
+            ),
+            (
+                "not its object",
+                mock.patch.object(hub_guard, "run_bounded", return_value=listed),
+                PWSH_UNFINISHED_STEP,
+                "pwsh answered with something other than the reader's object",
+            ),
             (
                 "without its lists",
                 mock.patch.object(hub_guard, "run_bounded", return_value=unlisted),
                 PWSH_UNFINISHED_STEP,
+                "pwsh answered without the nodes and commands the reader lists",
             ),
             (
                 "a command no statement reaches",
                 mock.patch.object(hub_guard, "run_bounded", return_value=unreached),
                 PWSH_UNFINISHED_STEP,
+                "the reader's statements do not list every PowerShell command where it runs",
             ),
             (
                 "a file redirection no statement reaches",
                 mock.patch.object(hub_guard, "run_bounded", return_value=unredirected),
                 PWSH_UNFINISHED_STEP,
+                "a file redirection the reader did not reach",
             ),
         ):
             with patch:
                 for cwd in (self.tree, outside):
                     with self.subTest(failing=failing, cwd=cwd.name):
                         self.assertEqual("deny", self.powershell("git commit -m x", cwd))
-                        self.assertTrue(self.reason.startswith("The guard could not read this command ("), self.reason)
+                        self.assertTrue(
+                            self.reason.startswith(f"The guard could not read this command ({note}), "), self.reason
+                        )
                         self.assertIn("and it holds the word git, which may run git or write a file", self.reason)
                         self.assertTrue(self.reason.endswith(step), self.reason)
                         self.assertEqual("deny", self.powershell("Write-Output x > notes.txt", cwd))
