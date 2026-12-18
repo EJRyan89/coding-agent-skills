@@ -405,7 +405,10 @@ The configuration's limits:
   git, only the ones `GIT_SETTINGS_UNDERSTOOD` names and every setting of a section `GIT_SECTIONS_UNDERSTOOD` names
   (`advice`, `alias`, `color`, `column`, `i18n`) are understood, in any case; any other, or one the text does not
   settle, is a part of the git call the guard does not settle, since many run a command, as `core.pager`, `pager.<command>`,
-  `core.fsmonitor`, and `diff.external` do, or choose where git writes. The location and configuration variables
+  `core.fsmonitor`, and `diff.external` do, or choose where git writes. A program named `git-<name>`, by itself or by a
+  path, as git installs each of its commands under `git --exec-path`, is read as `git <name>` with none of git's own
+  options, which it does not take, from Bash and PowerShell alike, so `git-commit` in the hub and `git-receive-pack
+  <hub>` from a worktree are judged as `git commit` and `git receive-pack <hub>` are. The location and configuration variables
   reach a call from the environment Claude Code gives the hook; an assignment before git to one is a part of the git
   call the guard does not settle, and a variable a command sets for a later git call, by `export`, `env`, or a
   PowerShell assignment, is not read ([What it does not see](#what-it-does-not-see)). On Windows git reads an environment name in any case, so `git_dir` is `GIT_DIR` there; when
@@ -498,17 +501,21 @@ The configuration's limits:
   operand. `bugreport`, `clone`, `diagnose`, `format-patch` without `--stdout`, `init`, `init-db`, and
   `unpack-file` write in the directory git starts in when no option or operand names another
   (`GIT_DEFAULT_WRITES`), and `bundle create`, `clone`, `index-pack`, `init`, `init-db`, `interpret-trailers`,
-  `mailinfo`, `merge-file`, `pack-objects`, `receive-pack`, `send-pack`, `worktree add`, and `worktree move` at a
-  path an operand names (`GIT_OPERAND_WRITERS`), each judged the same way: `send-pack`, and `receive-pack` on the
-  side that receives, update the refs and objects of the repository each names and run that repository's hooks,
-  while `upload-pack` only reads the one it serves. Such a repository is read as written, also with `.git` after it,
+  `mailinfo`, `merge-file`, `pack-objects`, `push`, `receive-pack`, `send-pack`, `worktree add`, and `worktree move`
+  at a path an operand names (`GIT_OPERAND_WRITERS`), each judged the same way: `push` and `send-pack`, and
+  `receive-pack` on the side that receives, update the refs and objects of the repository each names and run that
+  repository's hooks, `push --mirror` deleting refs there too, while `upload-pack` only reads the one it serves.
+  `push` takes that repository from `--repo` as well as from its first operand, and both are judged. Such a repository is read as written, also with `.git` after it,
   where git looks for the repository too, and one starting `~`, which git expands to a home folder, is refused while
   a hub is guarded. `receive-pack` reads its repository as a path and never as a URL, so `file:///x` is the path
   `file:/x` from where git starts. `send-pack` reads its repository as a transport's, resolving no remote's name and
-  applying no `url.<base>.insteadOf` rewrite: a bare word is the path it spells, and a `file:///` repository with no
+  applying no `url.<base>.insteadOf` rewrite, and `push`'s is read the same way: a bare word is the path it spells,
+  which for `push` is first the name of a remote (see what it does not see), and a `file:///` repository with no
   `%` is judged as the path after `file://`; any other with a `:` before its first `/`, a drive letter's aside, is a
   URL, an scp-like `host:path`, or a `<transport>::` form the guard cannot place, so it is refused while a hub is
-  guarded. Each row of that table names the operands it writes, the
+  guarded. So `git push` to an `https://`, `ssh://`, `git@<host>:<path>`, or `<transport>::` repository is refused
+  while a hub is guarded, while `git push`, `git push origin`, and `git push -u origin <branch>` stay allowed from a
+  worktree, a remote's name read as the path it spells. Each row of that table names the operands it writes, the
   options whose value is the next word, which is then no operand, the boolean mode that must be on for it to write
   at all, as `interpret-trailers --in-place`, and the options with which it prints instead, as `merge-file -p`. A
   word that is another option's value, as the second word of `merge-file -L -p`, is never a mode; a mode is read
@@ -533,9 +540,10 @@ The configuration's limits:
   `filter-branch --msg-filter`, `filter-branch --parent-filter`, `filter-branch --setup`,
   `filter-branch --tag-name-filter`, `filter-branch --tree-filter`, `grep --open-files-in-pager`, `grep -O`,
   `init --template`, `init-db --template`, `ls-remote --exec`, `ls-remote --upload-pack`, `pull --upload-pack`,
-  `push --exec`, `push --receive-pack`, `rebase --exec`, `rebase -x`, `send-pack --exec`, and
-  `send-pack --receive-pack`. So is a `bisect` or `submodule` action outside the ones `git_client.PLAIN_ACTIONS`
-  lists, as `bisect run` and `submodule foreach` are. A word the text does not settle may be any of these options,
+  `push --exec`, `push --receive-pack`, `rebase --exec`, `rebase -x`, `send-pack --exec`,
+  `send-pack --receive-pack`, and `shell -c`. So is a `bisect` or `submodule` action outside the ones
+  `git_client.PLAIN_ACTIONS` lists, as `bisect run` and `submodule foreach` are. `shell -c` is among them because its
+  command may be `git-receive-pack` naming any repository. A word the text does not settle may be any of these options,
   so one given to a subcommand these tables name, or to one `GIT_OUTPUT_SUBCOMMANDS` names as taking `--output`, is
   refused while a hub is guarded; a word after `--` is not. `tests/tools/test_hub_guard_git_options.py` holds to
   these tables every option the installed git's `git <subcommand> -h` lists with a path for its value or names as a
@@ -797,8 +805,8 @@ Claude Code so the hook runs with the new `PATH`.
 
 #### What it does not see
 
-The hook sees the command text, and the guard reads git's words in it: it does not see any program other than git,
-run by its own words, which it allows whatever those words are, so what a script file, `eval`, a `trap`'s action, a
+The hook sees the command text, and the guard reads git's words in it: it does not see any program other than git
+and its dashed programs, run by its own words, which it allows whatever those words are, so what a script file, `eval`, a `trap`'s action, a
 builtin's use that runs text no reader reads (`command_wrappers.REFUSED_BUILTINS`, as a `source`d file, a `mapfile -C`
 callback, or a command substitution in the quoted array subscript `printf -v` or `read` names, or one outside a
 builtin's words, as in `[[ -v 'a[$(x)]' ]]`, an assignment to an integer variable, or the quoted or escaped
@@ -927,6 +935,9 @@ Within what it reads, it judges only what the text shows, so these too are left 
 - `set -a` before a plain assignment to a variable git reads, which Bash then exports to every later git call, as
   `export` would;
 - a work tree set in a repository's own configuration: the guard judges such a call by the checkout it runs in;
+- a `push` to a remote by its name, or with no repository, whose configured URL, after any `url.<base>.insteadOf`
+  or `pushInsteadOf` rewrite, names a guarded hub: the guard reads the name as the path it spells from where git
+  starts, and no code in this repository configures a remote that names its hub;
 - a ref moved from another checkout to an object the hub's store holds, such as `git update-ref refs/heads/main` run in
   a worktree, or a `send-pack` or `receive-pack` naming a worktree as its repository: refs live in the store every
   worktree shares, and the guard judges a call by the checkout whose `HEAD`, index, and tree it writes; a worktree
