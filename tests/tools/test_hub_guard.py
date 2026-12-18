@@ -1217,10 +1217,15 @@ class FailedReadScanTests(unittest.TestCase):
                 with self.subTest(text=text):
                     shutil.rmtree(marks, ignore_errors=True)
                     marks.mkdir()
-                    path = os.pathsep.join([platform_support.normalize(stubs), os.environ.get("PATH", "")])
+                    # Git for Windows' bash.exe puts its own bin folders, which hold the real git, ahead of the PATH it
+                    # is handed, so the script puts the stubs first itself, in the form Bash reads, before the text.
+                    script = f'PATH="$(cd "$STUB_BIN" && pwd):$PATH"\n{text}'
                     platform_support.run_tool(
-                        [bash_agreement.find_bash(), "-c", text],
-                        {"PATH": path, "STUB_MARKS": platform_support.normalize(marks)},
+                        [bash_agreement.find_bash(), "-c", script],
+                        {
+                            "STUB_BIN": platform_support.normalize(stubs),
+                            "STUB_MARKS": platform_support.normalize(marks),
+                        },
                     )
                     self.assertTrue((marks / ran).exists(), f"Bash did not run {ran} for {text!r}")
                     self.assertIsNotNone(hub_guard.may_write(text))
