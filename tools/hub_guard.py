@@ -298,6 +298,10 @@ GIT_RUNNING_OPTIONS: dict[str, CarrierOptions] = {
     "init-db": CarrierOptions(frozenset({"template"})),
     "shell": CarrierOptions(frozenset(), frozenset("c")),
 }
+# The subcommands whose operand is a command line they start: remote-ext, the ext:: remote helper, starts the command
+# its address names, which may be git-receive-pack naming any repository, so a call given one is read as a running
+# option's (running_spelling).
+GIT_RUNNING_OPERANDS = frozenset({"remote-ext"})
 # The subcommands that read git's diff or revision options, among them GIT_OUTPUT, found by running each builtin with
 # it: a word of theirs the text does not settle may be that option, so one is refused while a hub is guarded, as it
 # is for every subcommand the tables above name.
@@ -2096,7 +2100,8 @@ def option_spelled(word: str, options: Iterable[str]) -> tuple[str, str | None] 
 def running_spelling(subcommand: str, arguments: Sequence[Word]) -> str | None:
     """The word of a git call that makes it start a command or a program its words name: one spelling an option of
     GIT_RUNNING_OPTIONS, read by git_client's carried_option, which reads every word wherever it stands, and a bisect
-    or submodule action outside git_client's PLAIN_ACTIONS; None where there is none."""
+    or submodule action outside git_client's PLAIN_ACTIONS, and the operand of a subcommand GIT_RUNNING_OPERANDS names;
+    None where there is none."""
     settled = [word for word in arguments if word is not None]
     if subcommand in GIT_RUNNING_OPTIONS:
         carried = carried_option(settled, GIT_RUNNING_OPTIONS[subcommand])
@@ -2104,6 +2109,8 @@ def running_spelling(subcommand: str, arguments: Sequence[Word]) -> str | None:
             return carried
     action = next((word for word in settled if not word.startswith("-")), None)
     if subcommand in PLAIN_ACTIONS and action is not None and action not in PLAIN_ACTIONS[subcommand]:
+        return action
+    if subcommand in GIT_RUNNING_OPERANDS and action is not None:
         return action
     return None
 
@@ -3092,7 +3099,7 @@ class Judge:
             )
             return self.own_words(call, refused, TERMINAL_IT)
         writes = GIT_OUTPUT_SUBCOMMANDS | GIT_WRITING_OPTIONS.keys() | GIT_RUNNING_OPTIONS.keys() | PLAIN_ACTIONS.keys()
-        writes |= GIT_DEFAULT_WRITES | GIT_OPERAND_SUBCOMMANDS | GIT_UNREAD_MODES.keys()
+        writes |= GIT_DEFAULT_WRITES | GIT_OPERAND_SUBCOMMANDS | GIT_UNREAD_MODES.keys() | GIT_RUNNING_OPERANDS
         if effects.unsettled and self.hubs and subcommand in writes:
             refused = (
                 f"`git {subcommand}` is given a word the text does not settle, which may be an option that writes a "
@@ -4363,6 +4370,19 @@ def reads_native_words(program: str, wrapper: str) -> bool:
     )
 
 
+def dashed_git(name: str) -> bool:
+    """Whether a PowerShell command's name is a dashed git program's (git_words): it holds a hyphen, so pwsh may find a
+    function by it first, and where it finds none it runs the program."""
+    return git_words(command_name(name) or "", []) is not None
+
+
+def runs_as_program(name: str) -> bool:
+    """Whether a PowerShell command's name may run a program whose git call the guard reads: one PowerShell keeps for
+    none of its own commands, a module's command by a name that may also be a program (also_a_program), or a dashed
+    git program's (dashed_git). Every reader that reads a command's git call alone asks this one question."""
+    return not powershell_command(name) or also_a_program(name) or dashed_git(name)
+
+
 def also_a_program(name: str) -> bool:
     """Whether a name of a module by its path or by its name, which PowerShell may run as that module's command, may
     also be a program, its last part a name PowerShell keeps for none of its own commands, as
@@ -4663,7 +4683,7 @@ class PowerShellReader:
         if isinstance(command, dict):
             self.read_redirections(command, directory)
         words = self.words(command)
-        if words[0] is not None and (not powershell_command(words[0]) or also_a_program(words[0])):
+        if words[0] is not None and runs_as_program(words[0]):
             self.read_native(words, directory)
 
     def read_statement(self, statement: Any, directory: Directory) -> Directory:
@@ -4796,8 +4816,7 @@ class PowerShellReader:
         name, *arguments = self.words(command)
         if effect is Effect.UNREAD:
             dotted = command.get("invocation") == "Dot" and name is not None and not powershell_runs_itself(name)
-            dashed = name is not None and git_words(command_name(name) or "", []) is not None
-            if dotted or dashed or (name is not None and also_a_program(name)):
+            if dotted or (name is not None and (dashed_git(name) or also_a_program(name))):
                 # A program dot-sourced into the session runs as it would without the dot, git among them; a module's
                 # command by its path may be the program its name ends in; and a dashed git program's name, which
                 # holds a hyphen, runs that program where pwsh finds no function by it.
