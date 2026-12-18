@@ -2751,6 +2751,26 @@ class CheckedResultTests(PipelineFixture):
         Path(ready["result_path"]).write_text("{", encoding="utf-8")
         self.assertEqual("APPROVED", rp.finalize(ready["run"])["verdict"])
 
+    def test_an_entrypoint_result_finalize_reads_as_it_stands_is_refused_without_a_repeated_key_s_text(self) -> None:
+        # A run no check of this version copied, so finalize reads the entrypoint's own result as it stands.
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        self.entrypoint_result(ready, self.head)
+        self.assertEqual(0, self.run_main("check", "--run", str(ready["run"]))[0])
+        state = json.loads((ready["run"] / review_run.RUN_FILE).read_text(encoding="utf-8"))
+        del state["accepted"]
+        (ready["run"] / review_run.RUN_FILE).write_text(json.dumps(state), encoding="utf-8")
+        Path(ready["result_path"]).write_bytes(REPEATED_KEY_JSON)
+        # Finalize judges each result before it reads one to record, so the refusal is that judgment's.
+        with self.assertRaises(review_run.PipelineError) as raised:
+            rp.finalize(ready["run"])
+        self.assertEqual(
+            f"Reviewer results are invalid: fixture-review: fixture-review: result file is not valid JSON: "
+            f"{REPEATED_KEY_REASON}",
+            str(raised.exception),
+        )
+        self.assertIsNone(latest_record(self.archive, REPOSITORY, 12))
+
     def test_a_result_set_aside_leaves_no_copy_and_its_retry_is_judged_and_recorded_afresh(self) -> None:
         ready = self.prepare()
         role = ready["roles"][0]

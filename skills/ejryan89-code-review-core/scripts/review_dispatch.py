@@ -278,7 +278,7 @@ def _entrypoint_result(identity: str, path: Path) -> tuple[Any, str | None]:
     if not present:
         return None, f"{identity}: result file is missing"
     try:
-        return read_json(path), None
+        return read_json(path, reviewer_written=True), None
     except PersistenceError as exc:
         if isinstance(exc.__cause__, CONTENT_ERRORS):
             return None, f"{identity}: result file is not valid JSON: {content_reason(exc.__cause__)}"

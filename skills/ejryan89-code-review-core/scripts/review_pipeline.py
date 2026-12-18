@@ -1190,7 +1190,7 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
     else:
         # The entrypoint reviewer writes the result itself, so the copy check accepted is what is read and recorded.
         result_path = results[state["roles"][0]["id"]]
-        result = read_json(result_path)
+        result = read_json(result_path, reviewer_written=True)
         request = read_json(request_path)
         roles = [
             {

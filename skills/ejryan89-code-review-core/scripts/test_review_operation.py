@@ -36,6 +36,7 @@ from review_operation import (
     validate_pull,
 )
 from review_records import build_record, validate_adapter_result
+from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON
 from test_review_records import field_message, field_pattern, valid_adapter_result, valid_request
 
 
@@ -439,6 +440,16 @@ class ReviewOperationTests(unittest.TestCase):
             if latest is None:
                 self.fail("the retried commit is in the local mirror")
             self.assertEqual(latest["artifacts"], persisted["artifacts"])
+
+    def test_a_result_that_repeats_a_key_is_refused_without_its_text(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            arguments = self._pending_mirror_commit(Path(temporary))
+            arguments["result_path"].write_bytes(REPEATED_KEY_JSON)
+            with self.assertRaises(PersistenceError) as raised:
+                commit_adapter_result(**arguments)
+            self.assertEqual(
+                f"Cannot read valid JSON from {arguments['result_path']}: {REPEATED_KEY_REASON}", str(raised.exception)
+            )
 
     @staticmethod
     def _pending_mirror_commit(root: Path) -> dict[str, Any]:

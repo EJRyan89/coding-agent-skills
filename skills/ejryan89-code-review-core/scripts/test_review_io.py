@@ -76,11 +76,19 @@ class ReadJsonTests(unittest.TestCase):
                     with self.assertRaises(CONTENT_ERRORS):
                         parse_json(content.decode("utf-8"))
 
-    def test_a_repeated_key_is_refused_without_its_text(self) -> None:
+    def test_a_repeated_key_is_refused_without_its_text_only_in_a_file_a_reviewer_wrote(self) -> None:
         self.path.write_bytes(REPEATED_KEY_JSON)
         with self.assertRaises(PersistenceError) as raised:
-            read_json(self.path)
+            read_json(self.path, reviewer_written=True)
         self.assertEqual(f"Cannot read valid JSON from {self.path}: {REPEATED_KEY_REASON}", str(raised.exception))
+        # A file of the maintainer's own names the key, so it can be found.
+        self.path.write_bytes(b'{"runtime": 1, "runtime": 2}')
+        with self.assertRaises(PersistenceError) as raised:
+            read_json(self.path)
+        self.assertEqual(
+            f"Cannot read valid JSON from {self.path}: the JSON repeats the key 'runtime' in one object",
+            str(raised.exception),
+        )
 
     def test_content_reason_leaves_out_only_a_repeated_key(self) -> None:
         with self.assertRaises(JsonRefused) as repeated:
