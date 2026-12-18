@@ -4071,6 +4071,14 @@ class UnderstoodSetTests(GuardTestCase):
                 self.assertEqual(expected, self.bash(command, self.tree))
                 if expected:
                     self.assertIn("`git push` writes", self.reason)
+        # A --repo value the text does not settle names a repository that may be the hub, refused as any word push is
+        # given that the text does not settle; a --repo given no value, as the last word, names none, as `git push`
+        # alone does, and git refuses it.
+        for command in ('git push --repo "$R"', 'git push --repo="$R"'):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn("`git push` is given a word the text does not settle", self.reason)
+        self.assertIsNone(self.bash("git push --repo", self.tree))
         # Any other form names a repository the guard cannot place, which may be this machine's hub, so while a hub
         # is guarded it is refused, as send-pack's is.
         for command in (
