@@ -318,6 +318,17 @@ class FailingAtLength(FakeGitHub):
         return CommandResult(1, "", LONG_OUTPUT)
 
 
+class FailingWritesAtLength(FakeGitHub):
+    """gh as FakeGitHub answers it, except that every write fails as a gateway does, with a long stderr."""
+
+    @override
+    def __call__(self, command: Sequence[str]) -> CommandResult:
+        if "--input" in command:
+            self.calls.append(list(command))
+            return CommandResult(1, "", "HTTP 502: Bad Gateway\n" * 30)
+        return super().__call__(command)
+
+
 class FailingAfterThePost(FakeGitHub):
     """gh as FakeGitHub answers it, except that the read of the posted review's comments fails with a long stderr."""
 
@@ -592,6 +603,17 @@ class PostTests(PostFixture):
         self.assertEqual(1, len(lines), lines)
         self.assertTrue(lines[0].startswith("FAILED HTTP 502: Bad Gateway"), lines)
         self.assertIn("the outcome of this POST request is unknown", lines[0])
+        self.assertEqual(1, len(github.writes()), github.calls)
+
+    def test_a_post_whose_answer_is_lost_at_length_still_ends_saying_its_outcome_is_unknown(self) -> None:
+        # The note is what tells the user to check the pull request before posting again, so gh's long stderr
+        # is cut before it and the note is kept whole.
+        _, draft = self.review(FakeGitHub(), "--version", "3", "F001")
+        github = FailingWritesAtLength()
+        code, lines = self.review(github, "--version", "3", "--post", draft[-1][7:], "F001")
+        cut = ("HTTP 502: Bad Gateway " * 30)[:500].rstrip() + "..."
+        note = "(the outcome of this POST request is unknown: GitHub may have applied it, so check before repeating it)"
+        self.assertEqual((1, [f"FAILED {cut} {note}"]), (code, lines))
         self.assertEqual(1, len(github.writes()), github.calls)
 
     def test_a_sent_review_whose_answer_cannot_be_read_says_it_was_sent(self) -> None:

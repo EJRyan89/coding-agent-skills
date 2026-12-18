@@ -69,7 +69,7 @@ import json_reader
 import private_folder
 import whole_number
 from console import run_main
-from flat_text import flat_text, reason_line, single_line
+from flat_text import flat_text, single_line
 from github_client import GitHubError, Runner, subprocess_runner
 from review_archive import ArchiveError, every_version, pull_directory, record_paths
 from review_config import (
@@ -95,6 +95,7 @@ from review_records import (
     validate_adapter_result,
     validate_record_pair,
 )
+from review_run import failure_reason
 from review_specialists import parse_unified_diff
 from review_vocabularies import SEVERITIES, SEVERITY_SECTIONS
 
@@ -381,8 +382,9 @@ def posted(client: GitHubClient, repository: str, pull: int, review: int, chosen
     try:
         held = client.posted_review_comments(repository, pull, review)
     except GitHubError as exc:
-        reason = reason_line(str(exc))
-        return [f"UNLISTED the pending review was created, but its comments' node IDs were not read: {reason}"]
+        return [
+            "UNLISTED the pending review was created, but its comments' node IDs were not read: " + failure_reason(exc)
+        ]
     lines = []
     unmatched = []
     for item in chosen:
@@ -450,9 +452,7 @@ def main(arguments: list[str] | None = None, runner: Runner = subprocess_runner)
         client = GitHubClient(runner)
         lines = review(args, config, client) if args.command == "review" else edit(args, config, client)
     except (GitHubError, ArchiveError, PersistenceError, private_folder.UnsafeFolderError, OSError, ValueError) as exc:
-        # gh states its error in its stderr, which a GitHubError carries whole; any other error is the script's own.
-        reason = reason_line(str(exc)) if isinstance(exc, GitHubError) else str(exc)
-        print(f"FAILED {flat_text(reason)}")
+        print(f"FAILED {flat_text(failure_reason(exc))}")
         return 1
     print("\n".join(single_line(line) for line in lines))
     return 0

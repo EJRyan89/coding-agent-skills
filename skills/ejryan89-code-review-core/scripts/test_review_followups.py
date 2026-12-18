@@ -1111,6 +1111,11 @@ class EnumerateBatchTests(unittest.TestCase):
             entry = self.enumerate()
         self.assertEqual([1], [pull["number"] for pull in entry["eligible"]])
 
+    def test_a_listing_gh_fails_at_length_fails_the_repository_on_one_line_cut_after_500_characters(self) -> None:
+        with mock.patch.object(self, "runner", return_value=CommandResult(1, "", LONG_OUTPUT)):
+            entry = self.enumerate()
+        self.assertEqual((False, CUT_REASON), (entry["complete"], entry["error"]))
+
     def test_a_failure_every_call_would_meet_fails_the_repository_and_keeps_its_watermark(self) -> None:
         self.watermark("2026-03-01")
         self.moved(1, "HTTP 401: Bad credentials")

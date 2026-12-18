@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
+import re
 import shutil
 import stat
 import sys
@@ -20,9 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import file_presence
 import json_writer
 from executable_locator import PYTHON
-from flat_text import reason_line
+from flat_text import flat_text, reason_line
 from git_client import Runner, subprocess_runner
-from github_client import GitHubError
+from github_client import UNKNOWN_OUTCOME, GitHubError
 from link_probe import is_plain_file
 from path_containment import resolved_path, within
 from path_keys import path_key
@@ -284,10 +285,27 @@ EXPECTED_ERRORS = (
 )
 
 
+# The notes github_client's GitHubClient adds after gh's stderr, as `_gave_up` and `_unknown_outcome` write them,
+# either or both, in that order; test_review_run reads them from the client itself, so a change to them fails it.
+CLIENT_NOTES = re.compile(
+    r"(?: \((?:gave up after \d+ retries|the outcome of this [^()]+ request is unknown: "
+    + re.escape(UNKNOWN_OUTCOME)
+    + r")\))+\Z"
+)
+
+
 def failure_reason(error: BaseException | None) -> str:
-    """An expected error's message as the reason a FAILED line gives: a GitHubError's through `reason_line`, since
-    it carries gh's stderr whole, and any other's as it is."""
-    return reason_line(str(error)) if isinstance(error, GitHubError) else str(error)
+    """An expected error's message as the reason a FAILED line gives, any but a GitHubError's as it is. A GitHubError
+    carries gh's stderr whole, followed by the notes the GitHub client adds, CLIENT_NOTES, which say what to do next,
+    such as checking before a change is sent again: what precedes them goes through `reason_line`, and they follow it
+    whole."""
+    if not isinstance(error, GitHubError):
+        return str(error)
+    message = str(error)
+    notes = CLIENT_NOTES.search(message)
+    if notes is None:
+        return reason_line(message)
+    return f"{reason_line(message[: notes.start()])} {flat_text(notes.group().strip())}"
 
 
 @dataclass
