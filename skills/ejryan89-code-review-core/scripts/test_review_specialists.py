@@ -857,14 +857,21 @@ class DiffAndRoutingTests(unittest.TestCase):
                     parsed, unsafe = rs.split_unified_diff(text)
                     self.assertEqual(({}, [old]), (parsed, unsafe))
                     self.assertEqual({}, rs.renamed_from(parsed))
-        # A safe file beside it is kept; an unsafe new side is the one named, as before, when both are unsafe.
-        text = (
-            "diff --git a/x b/y\nrename from ../x\nrename to ../y\n"
-            "diff --git a/a.py b/b.py\nrename from a.py\nrename to b.py\n"
-        )
-        parsed, unsafe = rs.split_unified_diff(text)
-        self.assertEqual((["b.py"], ["../y"]), (list(parsed), unsafe))
-        self.assertEqual({"b.py": ["a.py"]}, rs.renamed_from(parsed))
+        # Only the refused block is left out: the files before and after it keep their blocks whole, and when both sides
+        # are unsafe the new one is named, as before.
+        first = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x\n+y\n"
+        last = "diff --git a/c.py b/d.py\nsimilarity index 100%\ncopy from c.py\ncopy to d.py\n"
+        for refused, named in (
+            ("diff --git a/x b/ok.py\nrename from ../x\nrename to ok.py\n", "../x"),
+            ("diff --git a/x b/ok.py\ncopy from ../x\ncopy to ok.py\n", "../x"),
+            ("diff --git a/x b/y\nrename from ../x\nrename to ../y\n", "../y"),
+        ):
+            with self.subTest(refused=refused):
+                parsed, unsafe = rs.split_unified_diff(first + refused + last)
+                self.assertEqual((["a.py", "d.py"], [named]), (list(parsed), unsafe))
+                # The last block keeps the empty line the text's final line break leaves, as every last block does.
+                self.assertEqual((first, last + "\n"), (parsed["a.py"]["block"], parsed["d.py"]["block"]))
+                self.assertEqual({"d.py": ["c.py"]}, rs.renamed_from(parsed))
 
     def test_routing_honors_excludes_and_conditions_lazily(self) -> None:
         normalized = validate_adapter_manifest(manifest())
