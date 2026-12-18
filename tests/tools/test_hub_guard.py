@@ -3928,6 +3928,8 @@ class UnderstoodSetTests(GuardTestCase):
             (f'git receive-pack "{tree}"', self.root),
             (f'git send-pack "{tree}" main', self.tree),
             (f'git receive-pack "{tree}"', self.tree),
+            (f'git push "{tree}" HEAD:main', self.root),
+            (f'git push "{tree}" HEAD:main', self.tree),
         ):
             with self.subTest(command=command, cwd=cwd):
                 self.assertIsNone(self.bash(command, cwd))
@@ -4032,6 +4034,149 @@ class UnderstoodSetTests(GuardTestCase):
                 self.assertEqual(expected, self.bash(command, self.tree))
                 if expected:
                     self.assertIn("`git receive-pack`", self.reason)
+
+    def test_push_s_repository_is_judged_as_a_file_it_writes(self) -> None:
+        # push updates the refs of the repository it names through receive-pack, which runs that repository's hooks,
+        # and with --mirror may delete them, so its repository is judged as send-pack's is.
+        hub, other = self.hub.as_posix(), (self.root / "other.git").as_posix()
+        local = "file://" if hub.startswith("/") else "file:///"
+        for command, expected in (
+            (f'git push "{hub}" HEAD:refs/heads/x', "deny"),
+            # From the worktree, three folders up is the hub.
+            ("git push ../../.. HEAD:refs/heads/x", "deny"),
+            (f'git push "{local}{hub}" HEAD:refs/heads/x', "deny"),
+            (f'git push "{hub}/.git" HEAD:refs/heads/x', "deny"),
+            (f'git push --mirror "{hub}"', "deny"),
+            (f'git push -f --tags "{hub}"', "deny"),
+            # --repo names the repository when no operand does; each valued option's value is no operand.
+            (f'git push --repo "{hub}"', "deny"),
+            (f'git push --repo="{hub}"', "deny"),
+            (f'git push --rep "{hub}"', "deny"),
+            (f'git push --recurse-submodules check "{hub}" main', "deny"),
+            (f'git push -o ci.skip "{hub}" main', "deny"),
+            (f'git push --push-option ci.skip "{hub}" main', "deny"),
+            # Only the first operand is a repository; the rest are refspecs.
+            (f'git push "{other}" HEAD:main', None),
+            (f'git push --mirror "{other}"', None),
+            (f'git push "{local}{other}" HEAD:main', None),
+            (f'git push "{other}" "{hub}"', None),
+            (f'git push --recurse-submodules check "{other}" main', None),
+            # A remote's name is the path it spells from where git starts, which is no hub's.
+            ("git push -u origin fix/x", None),
+            ("git push origin", None),
+            ("git push origin HEAD", None),
+            ("git push", None),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(expected, self.bash(command, self.tree))
+                if expected:
+                    self.assertIn("`git push` writes", self.reason)
+        # A --repo value the text does not settle names a repository that may be the hub, refused as any word push is
+        # given that the text does not settle; a --repo given no value, as the last word, names none, as `git push`
+        # alone does, and git refuses it.
+        for command in ('git push --repo "$R"', 'git push --repo="$R"'):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn("`git push` is given a word the text does not settle", self.reason)
+        self.assertIsNone(self.bash("git push --repo", self.tree))
+        # Any other form names a repository the guard cannot place, which may be this machine's hub, so while a hub
+        # is guarded it is refused, as send-pack's is.
+        for command in (
+            f'git push "ssh://localhost/{hub.lstrip("/")}" main',
+            f'git push "localhost:{hub}" main',
+            "git push https://example.com/owner/repository.git main",
+            "git push 'ext::sh -c touch% x' main",
+            f'git push "~/{self.hub.name}" main',
+            f'git push --repo "localhost:{hub}"',
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn("`git push` writes a file the text does not settle", self.reason)
+
+    def test_git_shell_s_command_is_one_its_words_run(self) -> None:
+        # git shell -c runs the command it is given, git-receive-pack naming any repository among them, so it is
+        # refused while a hub is guarded, as a running option is, by any spelling of its program.
+        hub = self.hub.as_posix()
+        for command in (
+            f"git shell -c \"git-receive-pack '{hub}'\"",
+            f"git-shell -c \"git-receive-pack '{hub}'\"",
+            "git shell -c 'git-upload-pack .'",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn("`git shell -c` runs a command its words name", self.reason)
+        self.assertIsNone(self.bash("git shell", self.tree))
+
+    def test_git_remote_ext_s_command_is_one_its_words_run(self) -> None:
+        # The ext:: remote helper starts the command its address names, git-receive-pack naming any repository among
+        # them, so given an operand it is refused while a hub is guarded, as a running option is.
+        # It takes no options, so `--` or a word starting `-` is its remote's name, and a word the text does not settle
+        # is the command line as well as any other.
+        hub = self.hub.as_posix()
+        for command in (
+            f"git remote-ext x \"git-receive-pack '{hub}'\"",
+            f"git-remote-ext x \"git-receive-pack '{hub}'\"",
+            "git remote-ext origin 'git-upload-pack .'",
+            'git remote-ext -- "$C"',
+            f"git remote-ext -- \"git-receive-pack '{hub}'\"",
+            'git remote-ext -- "${C}"',
+            "git remote-ext -- *",
+            'git remote-ext - "$C"',
+            'git remote-ext "$C"',
+            'git remote-ext "$R" "$C"',
+            "git remote-ext -a -b",
+            'git-remote-ext -- "$C"',
+            'exec git-remote-ext -- "$C"',
+            'env git remote-ext -- "$C"',
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn("runs a command its words name", self.reason)
+                self.assertIn("`git remote-ext ", self.reason)
+        with self.subTest(command="alias"):
+            self.assertEqual("deny", self.bash('git -c alias.r=remote-ext r -- "$C"', self.tree))
+        for command in ("git remote-ext -- $C", "git-remote-ext -- $C", "git remote-ext x $C"):
+            with self.subTest(command=command, tool="PowerShell"):
+                self.assertEqual("deny", self.powershell(command, self.tree))
+                self.assertIn("`git remote-ext ", self.reason)
+        self.assertIsNone(self.bash("git remote-ext", self.tree))
+        self.assertIsNone(self.powershell("git remote-ext", self.tree))
+
+    def test_a_git_program_started_by_its_dashed_name_is_read_as_its_git_subcommand(self) -> None:
+        # git installs each of its commands as `git-<name>` under `git --exec-path`, where `git-<name>` runs as
+        # `git <name>` does, taking none of git's own options.
+        hub = self.hub.as_posix()
+        exec_path = "/opt/git/libexec/git-core"
+        for command, cwd in (
+            ("git-commit -m x", self.hub),
+            ("git-update-ref refs/heads/main HEAD", self.hub),
+            (f'"{exec_path}/git-commit" -m x', self.hub),
+            (f'"{exec_path}/git-update-ref" refs/heads/main HEAD', self.hub),
+            ("C:/Git/mingw64/libexec/git-core/git-commit.exe -m x", self.hub),
+            ("GIT-COMMIT -m x", self.hub),
+            ("env git-commit -m x", self.hub),
+            ("command git-commit -m x", self.hub),
+            (f'cd "{hub}" && git-commit -m x', self.tree),
+            (f'git-receive-pack "{hub}"', self.tree),
+            (f'"{exec_path}/git-send-pack" "{hub}" main', self.tree),
+            (f'git-push "{hub}" HEAD:refs/heads/x', self.tree),
+        ):
+            with self.subTest(command=command, cwd=cwd):
+                self.assertEqual("deny", self.bash(command, cwd))
+        # An assignment before the dashed program is judged as one before git.
+        self.assertEqual("deny", self.bash("GIT_DIR=x git-status", self.tree))
+        self.assertIn("an assignment before git, GIT_DIR", self.reason)
+        # A read-only form stays allowed in the hub, and any form in a worktree. A dashed program takes no option of
+        # git's own, so `-C` is commit's, which reuses a commit's message, in the worktree it runs in.
+        for command, cwd in (
+            ("git-status", self.hub),
+            (f'"{exec_path}/git-log" --oneline', self.hub),
+            ("git-commit -m x", self.tree),
+            (f'git-commit -C "{hub}" -m x', self.tree),
+            (f'git-receive-pack "{(self.root / "other.git").as_posix()}"', self.tree),
+        ):
+            with self.subTest(command=command, cwd=cwd):
+                self.assertIsNone(self.bash(command, cwd))
 
     @unittest.skipIf(sys.platform == "win32", "a Windows name holds no `:`, so no folder is named `file:`")
     def test_receive_pack_reads_its_repository_as_a_path_and_never_as_a_url(self) -> None:
@@ -5121,6 +5266,44 @@ class PowerShellUnderstoodSetTests(GuardTestCase):
     """The understood set in PowerShell, read by its own parser: pipelines of commands whose elements are constants and
     parameters, joined by && and ||, with Set-Location, Push-Location, and Pop-Location followed. Each case starts a
     real pwsh, as the hook does."""
+
+    def test_a_git_program_started_by_its_dashed_name_is_read_as_its_git_subcommand(self) -> None:
+        # A dashed name holds a hyphen, so pwsh may find a function by it first; where it finds none it runs the
+        # program, so its git call is read as well.
+        hub = self.hub.as_posix()
+        for command, cwd in (
+            ("git-commit -m x", self.hub),
+            ("git-commit.exe -m x", self.hub),
+            ("& 'C:/Git/mingw64/libexec/git-core/git-commit.exe' -m x", self.hub),
+            ("& '/opt/git/libexec/git-core/git-update-ref' refs/heads/main HEAD", self.hub),
+            (f"git-receive-pack '{hub}'", self.tree),
+            ("git-commit --% -m x", self.hub),
+            ("env git-commit -m x", self.hub),
+            # Before --%, from a worktree, where only the dashed name is read as git.
+            ("git-push origin --% %H%", self.tree),
+            # An assignment before a dashed program, read where env wraps it.
+            ("env GIT_DIR=x git-status", self.tree),
+            # A tree the reader does not follow, where only a command's git call is read.
+            ("& { git-commit -m x }", self.hub),
+            ("try { git-commit -m x } catch {}", self.hub),
+            ("function f { git-commit -m x }; f", self.hub),
+            ("$null = git-commit -m x", self.hub),
+            (". { git-commit -m x }", self.hub),
+            ("& { & git-commit -m x }", self.hub),
+            ("while ($false) { git-commit -m x }", self.hub),
+            ("switch (1) { 1 { git-commit -m x } }", self.hub),
+            (f"& {{ git-receive-pack '{hub}' }}", self.tree),
+            (f"& {{ git-push '{hub}' main }}", self.tree),
+            (f"$null = git-push '{hub}' main", self.tree),
+            (f"function f {{ git-push '{hub}' main }}; f", self.tree),
+            (f"try {{ git-push '{hub}' main }} catch {{}}", self.tree),
+            (f"[void](git-receive-pack '{hub}')", self.tree),
+        ):
+            with self.subTest(command=command, cwd=cwd):
+                self.assertEqual("deny", self.powershell(command, cwd))
+        for command, cwd in (("git-status", self.hub), ("git-commit -m x", self.tree)):
+            with self.subTest(command=command, cwd=cwd):
+                self.assertIsNone(self.powershell(command, cwd))
 
     def test_a_literal_chain_places_each_git_call_and_every_other_node_is_allowed(self) -> None:
         for command, cwd, expected in (
@@ -6324,6 +6507,8 @@ class ContractListTests(unittest.TestCase):
             for subcommand, options in hub_guard.GIT_RUNNING_OPTIONS.items()
         }
         self.assertEqual(entries(spellings), sorted(running))
+        operands = contract_names("as it starts the command line its words name:", ", the")
+        self.assertEqual(sorted(hub_guard.GIT_RUNNING_OPERANDS), sorted(operands))
         sections = contract_names("every setting of a section `GIT_SECTIONS_UNDERSTOOD` names (", ")")
         self.assertEqual(sorted(hub_guard.GIT_SECTIONS_UNDERSTOOD), sorted(sections))
         # format-patch writes there only without --stdout, which the list names beside it.

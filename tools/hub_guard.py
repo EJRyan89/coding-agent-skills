@@ -137,8 +137,9 @@ class OperandWriter:
     next word as their value, so that word is no operand; modes are the boolean options of which the last given must
     be on for it to write at all, as an in-place mode; stdout are the options with which it writes no operand,
     printing instead; repository says each operand it writes names a repository, which git looks for with `.git`
-    after it too, and transport that git reads that operand as a transport's, which may be a URL (repository_paths).
-    An empty modes writes without one."""
+    after it too, and transport that git reads that operand as a transport's, which may be a URL (repository_paths);
+    repository_options are the options whose value names that repository too, read in every spelling git's option
+    parser takes (option_arguments). An empty modes writes without one."""
 
     first: int = 0
     count: int | None = None
@@ -147,6 +148,7 @@ class OperandWriter:
     stdout: frozenset[str] = frozenset()
     repository: bool = False
     transport: bool = False
+    repository_options: frozenset[str] = frozenset()
 
 
 # The git subcommands that write a file at a path an operand names, each keyed by its name, or by its name and the
@@ -154,9 +156,9 @@ class OperandWriter:
 # init a repository in its directory, clone its directory after the repository it copies, bundle create its bundle,
 # worktree add the new worktree and worktree move the place it moves one to, mailinfo the message and the patch it
 # splits a mail into, merge-file the merge into its first file unless it prints it or merges objects,
-# interpret-trailers each file it is given in its in-place mode, and send-pack, and receive-pack on the side that
-# receives, the refs and objects of the repository each names, whose hooks run there and whose work tree a
-# receive.denyCurrentBranch of updateInstead updates. Each
+# interpret-trailers each file it is given in its in-place mode, and push and send-pack, and receive-pack on the side
+# that receives, the refs and objects of the repository each names, whose hooks run there and whose work tree a
+# receive.denyCurrentBranch of updateInstead updates; push's --repo names its repository too. Each
 # written operand is judged as a redirection's target is (read_written, hub_protected), from where git starts.
 # `tests/tools/test_hub_guard_git_options.py` holds each writer's valued options to the ones its `-h` lists, and every
 # operand its usage names with a path and every boolean option its `-h` says writes to a row here or to
@@ -202,6 +204,13 @@ GIT_OPERAND_WRITERS: dict[str, OperandWriter] = {
             }
         ),
         stdout=frozenset({"--stdout"}),
+    ),
+    "push": OperandWriter(
+        count=1,
+        valued=frozenset({"--exec", "-o", "--push-option", "--receive-pack", "--recurse-submodules", "--repo"}),
+        repository=True,
+        transport=True,
+        repository_options=frozenset({"--repo"}),
     ),
     "receive-pack": OperandWriter(count=1, repository=True),
     "send-pack": OperandWriter(
@@ -274,7 +283,8 @@ GIT_MODES_READ: dict[str, str] = {
 # read and which may run git: refused while a hub is guarded.
 # ejryan89-skill-core's git_client.CARRIER_OPTIONS is the catalogue its plain client refuses; the guard adds the
 # subcommands that client never runs at all, so its catalogue leaves them out: difftool's command, filter-branch's
-# shell filters, and init-db's template, whose hooks a later git call runs. A bisect or submodule action outside
+# shell filters, init-db's template, whose hooks a later git call runs, and the command git shell's -c runs, which may
+# be git-receive-pack naming any repository. A bisect or submodule action outside
 # git_client.PLAIN_ACTIONS, `bisect run` and `submodule foreach` among them, runs a command too.
 GIT_RUNNING_OPTIONS: dict[str, CarrierOptions] = {
     **CARRIER_OPTIONS,
@@ -286,7 +296,13 @@ GIT_RUNNING_OPTIONS: dict[str, CarrierOptions] = {
         )
     ),
     "init-db": CarrierOptions(frozenset({"template"})),
+    "shell": CarrierOptions(frozenset(), frozenset("c")),
 }
+# The subcommands whose operand is a command line they start: remote-ext, the ext:: remote helper, starts the command
+# its address names, which may be git-receive-pack naming any repository, so a call given any word is read as a running
+# option's (running_spelling). It takes no options, so every word is an operand, `--` and a word the text does not
+# settle among them, and the unsettled-word refusal never needs to name it.
+GIT_RUNNING_OPERANDS = frozenset({"remote-ext"})
 # The subcommands that read git's diff or revision options, among them GIT_OUTPUT, found by running each builtin with
 # it: a word of theirs the text does not settle may be that option, so one is refused while a hub is guarded, as it
 # is for every subcommand the tables above name.
@@ -837,6 +853,10 @@ POWERSHELL_FUNCTIONS = frozenset(
 )
 
 GIT_NAMES = {"git"}
+# The prefix of git's dashed programs: git installs each of its commands under `git --exec-path` as `git-<name>`, which
+# runs as `git <name>` does, taking none of git's own options, and runs a `git-<name>` on PATH that is not its own the
+# same way.
+GIT_DASHED = "git-"
 # How deep a substitution and a shell alias are followed; deeper is a command the guard does not read.
 NESTING_LIMIT = 4
 POWERSHELL_READER = Path(__file__).with_name("hub_guard-powershell.ps1")
@@ -1258,6 +1278,16 @@ def command_name(word: Word) -> str | None:
     if word is None:
         return None
     return platform_support.program_name(word.replace("\\", "/").rpartition("/")[2]).lower()
+
+
+def git_words(program: str, arguments: list[Word]) -> list[Word] | None:
+    """The words after git that a program's words stand for: its own for git, and the subcommand its name ends in before
+    them for a dashed program (GIT_DASHED), which reads no option of git's own; None for any other program."""
+    if program in GIT_NAMES:
+        return arguments
+    if program.startswith(GIT_DASHED) and len(program) > len(GIT_DASHED):
+        return [program[len(GIT_DASHED) :], *arguments]
+    return None
 
 
 def folded(name: str) -> str:
@@ -2071,7 +2101,10 @@ def option_spelled(word: str, options: Iterable[str]) -> tuple[str, str | None] 
 def running_spelling(subcommand: str, arguments: Sequence[Word]) -> str | None:
     """The word of a git call that makes it start a command or a program its words name: one spelling an option of
     GIT_RUNNING_OPTIONS, read by git_client's carried_option, which reads every word wherever it stands, and a bisect
-    or submodule action outside git_client's PLAIN_ACTIONS; None where there is none."""
+    or submodule action outside git_client's PLAIN_ACTIONS, and every word given to a subcommand GIT_RUNNING_OPERANDS
+    names, which takes no options, so neither `--` nor a word starting `-` is one; None where there is none."""
+    if subcommand in GIT_RUNNING_OPERANDS and arguments:
+        return " ".join("<unsettled>" if word is None else word for word in arguments)
     settled = [word for word in arguments if word is not None]
     if subcommand in GIT_RUNNING_OPTIONS:
         carried = carried_option(settled, GIT_RUNNING_OPTIONS[subcommand])
@@ -2089,26 +2122,8 @@ def git_effects(subcommand: str, arguments: Sequence[Word]) -> GitEffects:
     next word when the word carries none; words after `--` are operands. A path the text does not settle is None."""
     writing = {GIT_OUTPUT, *GIT_WRITING_OPTIONS.get(subcommand, ())}
     effects = GitEffects(runs=running_spelling(subcommand, arguments))
-    named = False
-    index = 0
-    while index < len(arguments):
-        word = arguments[index]
-        index += 1
-        if word is None:
-            effects.unsettled = True
-            continue
-        if word == "--":
-            break
-        spelled = option_spelled(word, writing)
-        if spelled is None:
-            continue
-        value = spelled[1]
-        if value == "" and index < len(arguments):
-            value = arguments[index]
-            index += 1
-        if value != "":
-            effects.written.append(value)
-            named = True
+    effects.written, effects.unsettled = option_arguments(arguments, writing)
+    named = bool(effects.written)
     unread = GIT_UNREAD_MODES.get(subcommand)
     if unread is not None:
         valued = unread.valued | GIT_WRITING_OPTIONS.get(subcommand, frozenset())
@@ -2126,6 +2141,34 @@ def git_effects(subcommand: str, arguments: Sequence[Word]) -> GitEffects:
     if subcommand in GIT_DEFAULT_WRITES and not named:
         effects.written.append(".")
     return effects
+
+
+def option_arguments(arguments: Sequence[Word], options: Iterable[str]) -> tuple[list[Word], bool]:
+    """The values a call's words give the options named, in every spelling git's option parser reads (option_spelled),
+    each the rest of its word or else the next word, before `--`, a value the text does not settle as None, and an
+    option given with no value, as the last word, naming none; and whether a word the text does not settle stands
+    before `--` where it may be an option, rather than such a value."""
+    values: list[Word] = []
+    unsettled = False
+    index = 0
+    while index < len(arguments):
+        word = arguments[index]
+        index += 1
+        if word is None:
+            unsettled = True
+            continue
+        if word == "--":
+            break
+        spelled = option_spelled(word, options)
+        if spelled is None:
+            continue
+        value: Word = spelled[1]
+        if value == "" and index < len(arguments):
+            value = arguments[index]
+            index += 1
+        if value != "":
+            values.append(value)
+    return values, unsettled
 
 
 def operand_writer(subcommand: str, arguments: Sequence[Word]) -> tuple[OperandWriter, Sequence[Word]] | None:
@@ -2155,6 +2198,7 @@ def operand_writes(writer: OperandWriter, arguments: Sequence[Word], writing: fr
     written = operands[writer.first : end]
     if not writer.repository:
         return written
+    written = [*written, *option_arguments(arguments, writer.repository_options)[0]]
     return [path for operand in written for path in repository_paths(operand, transport=writer.transport)]
 
 
@@ -3725,11 +3769,12 @@ class BashReader:
         self, program: str, arguments: list[Word], directory: Directory, prefixes: list[tuple[str, Word]]
     ) -> None:
         """A program the command starts: git and a gh checkout read as git calls, and a literal bash -c or pwsh
-        -Command script by its shell's reader, in a shell of its own, so what it changes dies with it. Any other
-        program is one the guard does not read."""
-        if program in GIT_NAMES:
+        -Command script by its shell's reader, in a shell of its own, so what it changes dies with it. A dashed git
+        program is read as git with its subcommand (git_words). Any other program is one the guard does not read."""
+        handed = git_words(program, arguments)
+        if handed is not None:
             self.read_git_prefixes(prefixes)
-            read_git(arguments, directory.cwd, self.reading)
+            read_git(handed, directory.cwd, self.reading)
         elif program == "gh":
             read_gh(arguments, directory, self.reading)
         elif program in command_wrappers.SCRIPT_SHELLS:
@@ -4315,15 +4360,29 @@ def module_path(module: str) -> bool:
 
 
 def reads_native_words(program: str, wrapper: str) -> bool:
-    """Whether the guard reads a native program's words for a git call: git's own, gh's, a wrapper's of
-    command_wrappers.COMMAND_WRAPPERS, a shell's that runs a script, or a PowerShell start-up's."""
+    """Whether the guard reads a native program's words for a git call: git's own, a dashed git program's (git_words),
+    gh's, a wrapper's of command_wrappers.COMMAND_WRAPPERS, a shell's that runs a script, or a PowerShell start-up's."""
     return (
-        program in GIT_NAMES
+        git_words(program, []) is not None
         or program == "gh"
         or wrapper in command_wrappers.COMMAND_WRAPPERS
         or program in command_wrappers.SCRIPT_SHELLS
         or program in POWERSHELL_PROGRAMS
     )
+
+
+def dashed_git(name: str) -> bool:
+    """Whether a PowerShell command's name is a dashed git program's (git_words): it holds a hyphen, so pwsh may find a
+    function by it first, and where it finds none it runs the program."""
+    return git_words(command_name(name) or "", []) is not None
+
+
+def runs_as_program(name: str) -> bool:
+    """Whether a PowerShell command's name may run a program whose git call the guard reads: one PowerShell keeps for
+    none of its own commands, a module's command by a name that may also be a program (also_a_program), or a dashed
+    git program's (dashed_git). read_git_only asks it of a command in a tree the reader does not follow, and
+    read_command's unread branch asks the last two of a name PowerShell keeps."""
+    return not powershell_command(name) or also_a_program(name) or dashed_git(name)
 
 
 def also_a_program(name: str) -> bool:
@@ -4626,7 +4685,7 @@ class PowerShellReader:
         if isinstance(command, dict):
             self.read_redirections(command, directory)
         words = self.words(command)
-        if words[0] is not None and (not powershell_command(words[0]) or also_a_program(words[0])):
+        if words[0] is not None and runs_as_program(words[0]):
             self.read_native(words, directory)
 
     def read_statement(self, statement: Any, directory: Directory) -> Directory:
@@ -4759,9 +4818,10 @@ class PowerShellReader:
         name, *arguments = self.words(command)
         if effect is Effect.UNREAD:
             dotted = command.get("invocation") == "Dot" and name is not None and not powershell_runs_itself(name)
-            if dotted or (name is not None and also_a_program(name)):
-                # A program dot-sourced into the session runs as it would without the dot, git among them; and a
-                # module's command by its path may be the program its name ends in.
+            if dotted or (name is not None and (dashed_git(name) or also_a_program(name))):
+                # A program dot-sourced into the session runs as it would without the dot, git among them; a module's
+                # command by its path may be the program its name ends in; and a dashed git program's name, which
+                # holds a hyphen, runs that program where pwsh finds no function by it.
                 self.read_native([name, *arguments], directory)
             return certain(UNREAD_CODE)
         outcome = certain(directory)
@@ -4805,14 +4865,15 @@ class PowerShellReader:
         program = command_name(words[0]) or ""
         arguments = words[1:]
         wrapper = command_wrappers.wrapper_name(program)
-        if program in GIT_NAMES:
+        git_arguments = git_words(program, arguments)
+        if git_arguments is not None:
             # A native program is handed ~ as written; whether pwsh expands it first differs by release.
-            handed = [None if word is not None and word.startswith("~") else word for word in arguments]
+            handed = [None if word is not None and word.startswith("~") else word for word in git_arguments]
             read_git(handed, directory.cwd, self.reading)
         elif wrapper in command_wrappers.COMMAND_WRAPPERS and wrapper not in SHELL_WRAPPERS:
             wrapped = wrapped_command(wrapper, arguments)
             if wrapped is not None and wrapped.words and wrapped.words[0] is not None:
-                if wrapped.assignments and command_name(wrapped.words[0]) in GIT_NAMES:
+                if wrapped.assignments and git_words(command_name(wrapped.words[0]) or "", []) is not None:
                     names = ", ".join(name for name, _ in wrapped.assignments if git_reads(name))
                     if names:
                         self.reading.cannot_read(f"an assignment before git, {names}, which git reads")
