@@ -35,7 +35,7 @@ from review_runtime import (
     verify_source_snapshot,
 )
 from test_review_archive import unstatable
-from test_review_io import LONE_SURROGATE, UNPARSEABLE_JSON
+from test_review_io import LONE_SURROGATE, REPEATED_KEY_JSON, REPEATED_KEY_REASON, UNPARSEABLE_JSON
 
 HEAD = "a" * 40
 APP = b"print('app')\n"
@@ -378,6 +378,12 @@ REJECTED: list[tuple[str, Mutation, type[Exception], Message]] = [
         _attribute("manifest", b"{"),
         RuntimeContractError,
         NOT_JSON,
+    ),
+    (
+        "a manifest that repeats a key",
+        _attribute("manifest", REPEATED_KEY_JSON),
+        RuntimeContractError,
+        f"Source snapshot metadata is invalid: {REPEATED_KEY_REASON}",
     ),
     (
         "an empty manifest",

@@ -992,14 +992,19 @@ class PostTests(PostFixture):
                 self.assertEqual([], github.calls)
 
     def test_a_findings_file_that_repeats_a_key_is_refused_without_its_text(self) -> None:
+        # Any other content json_reader refuses is named by its own words, which quote none of the file; before, the
+        # bare refusal was the FAILED line, with no file named.
         path = self.root / "report.findings.json"
-        path.write_bytes(REPEATED_KEY_JSON)
-        github = FakeGitHub()
-        code, lines = self.review(github, "--findings-file", str(path), "A001")
-        self.assertEqual(
-            (1, [f"FAILED the findings file {path} is not valid JSON: {REPEATED_KEY_REASON}"]), (code, lines)
-        )
-        self.assertEqual([], github.calls)
+        for content, reason in (
+            (REPEATED_KEY_JSON, REPEATED_KEY_REASON),
+            (b"{", "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"),
+        ):
+            with self.subTest(reason=reason):
+                path.write_bytes(content)
+                github = FakeGitHub()
+                code, lines = self.review(github, "--findings-file", str(path), "A001")
+                self.assertEqual((1, [f"FAILED the findings file {path} is not valid JSON: {reason}"]), (code, lines))
+                self.assertEqual([], github.calls)
 
     def test_a_finding_longer_than_github_takes_is_refused(self) -> None:
         github = FakeGitHub()

@@ -429,8 +429,10 @@ def materialized_reviewer_entrypoint(materialized_root: Path) -> Path:
     metadata_path = materialized_root / MATERIALIZATION_FILE
     try:
         metadata = parse_json(metadata_path.read_text(encoding="utf-8-sig"))
-    except (OSError, *CONTENT_ERRORS) as exc:
+    except OSError as exc:
         raise RuntimeContractError(f"Reviewer materialization metadata is invalid: {exc}") from exc
+    except CONTENT_ERRORS as exc:
+        raise RuntimeContractError(f"Reviewer materialization metadata is invalid: {content_reason(exc)}") from exc
     READ.json_object(
         metadata,
         "materialization",
@@ -667,7 +669,9 @@ def _read_copilot_request(request_path: Path) -> _CopilotRequest:
         diff_path = Path(request["diff_path"])
         repository = request["repository"]
         head_sha = pull_request["head_sha"]
-    except (OSError, *CONTENT_ERRORS, KeyError, TypeError) as exc:
+    except CONTENT_ERRORS as exc:
+        raise RuntimeContractError(f"Copilot request source snapshot is invalid: {content_reason(exc)}") from exc
+    except (OSError, KeyError, TypeError) as exc:
         raise RuntimeContractError(f"Copilot request source snapshot is invalid: {exc}") from exc
     return _CopilotRequest(request, source_snapshot, source_root, source_manifest, diff_path, repository, head_sha)
 

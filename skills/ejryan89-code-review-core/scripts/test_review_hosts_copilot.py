@@ -299,6 +299,11 @@ REFUSED: list[tuple[str, Mutation, Outcome]] = [
         (RuntimeContractError, "Copilot diagnostic path must be absolute", 0, None),
     ),
     (
+        "a request that repeats a key",
+        _change("request_text", REPEATED_KEY_JSON.decode()),
+        (RuntimeContractError, f"Copilot request source snapshot is invalid: {REPEATED_KEY_REASON}", 0, None),
+    ),
+    (
         "a request that is not JSON",
         _change("request_text", "{"),
         (
@@ -1122,6 +1127,12 @@ class MaterializationRecordTests(unittest.TestCase):
                 (self.root / "materialization.json").write_bytes(content)
                 with self.assertRaisesRegex(RuntimeContractError, r"\AReviewer materialization metadata is invalid: ."):
                     review_hosts.materialized_reviewer_entrypoint(self.root)
+
+    def test_a_record_that_repeats_a_key_is_refused_without_its_text(self) -> None:
+        (self.root / "materialization.json").write_bytes(REPEATED_KEY_JSON)
+        with self.assertRaises(RuntimeContractError) as raised:
+            review_hosts.materialized_reviewer_entrypoint(self.root)
+        self.assertEqual(f"Reviewer materialization metadata is invalid: {REPEATED_KEY_REASON}", str(raised.exception))
 
     def test_each_field_of_the_wrong_kind_is_refused(self) -> None:
         for name, record, message in MATERIALIZATION_KINDS:
