@@ -186,7 +186,8 @@ def read_json(
 
     The refusal of content not valid JSON gives the parser's own words, a repeated key's name included, which the
     maintainer needs to find it in a file of their own. For a file the caller says a reviewer wrote, `reviewer_written`,
-    whose text the pull request under review can steer, it gives `content_reason`, which quotes none of the file."""
+    or one a reviewer outside the guard can rewrite, such as a run's request or materialization record, whose
+    text the pull request under review can steer, it gives `content_reason`, which quotes none of the file."""
 
     def read() -> str:
         size = path.stat().st_size

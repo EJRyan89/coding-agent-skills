@@ -23,6 +23,7 @@ import review_runtime
 import review_specialists as rs
 import skill_roots
 import snapshot_manifest
+from review_io import PersistenceError
 from review_records import CarriedFinding, Comment, validate_adapter_result
 from review_runtime import (
     GENERIC_SPECIALIST,
@@ -2416,6 +2417,25 @@ class FindingCategoryTests(unittest.TestCase):
                 f"csharp-review: result file is not valid JSON: {REPEATED_KEY_REASON}", str(raised.exception)
             )
 
+    def test_a_materialization_record_or_request_that_repeats_a_key_is_refused_without_its_text(self) -> None:
+        # A reviewer outside the guard can rewrite either file, so a key it repeats is its text.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            record = root / "materialization.json"
+            record.write_bytes(REPEATED_KEY_JSON)
+            with self.assertRaises(rs.SpecialistError) as raised:
+                rs.load_materialized_manifest(root)
+            self.assertEqual(
+                f"Reviewer materialization metadata is invalid: Cannot read valid JSON from {record}: "
+                f"{REPEATED_KEY_REASON}",
+                str(raised.exception),
+            )
+            request = root / "request.json"
+            request.write_bytes(REPEATED_KEY_JSON)
+            with self.assertRaises(PersistenceError) as read:
+                rs._load_request(request)
+            self.assertEqual(f"Cannot read valid JSON from {request}: {REPEATED_KEY_REASON}", str(read.exception))
+
     def test_several_roles_keep_their_own_summaries_and_a_combined_summary_without_markup(self) -> None:
         request = {"repository": "example/one", "pull_number": 7, "pull_request": {"head_sha": "b" * 40}}
         with tempfile.TemporaryDirectory() as temporary:
@@ -2966,7 +2986,7 @@ class CiDispositionTests(unittest.TestCase):
             (
                 [{**reported, "note": "x"}],
                 ["K1"],
-                f'{root}[0] must be an object of known fields, found unknown field "note"',
+                f"{root}[0] must be an object of known fields, found an unknown field",
             ),
         ):
             with self.subTest(message=message):
@@ -3441,15 +3461,15 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         for changed, error in (
             (
                 {**valid, "findings": [], "comments": []},
-                "db-review: result has a field its output contract does not list: comments",
+                "db-review: result has a field its output contract does not list",
             ),
             (
                 {**valid, "confidence": "high", "verdict": "ok"},
-                "db-review: result has a field its output contract does not list: confidence, verdict",
+                "db-review: result has 2 fields its output contract does not list",
             ),
             (
                 {**valid, "findings": [{**valid["findings"][0], "suggestion": "y"}]},
-                "db-review: finding 0 has a field the output contract does not list: suggestion",
+                "db-review: finding 0 has a field the output contract does not list",
             ),
             (
                 {**valid, "findings": [{**valid["findings"][0], "category": 7}]},
@@ -3548,7 +3568,7 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
             ),
             (
                 {"coverage": "available", "tool": "StyleCop.Analyzers", "rule": "SA1515", "note": "x"},
-                f'{field} must be an object of known fields, found unknown field "note"',
+                f"{field} must be an object of known fields, found an unknown field",
             ),
             (
                 {"coverage": "available", "tool": "StyleCop.Analyzers"},
@@ -4106,7 +4126,7 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         field = "specialist-result.prior_dispositions"
         for dispositions, message in (
             (None, f"{field} must be an array, found null"),
-            ([{**given, "extra": 1}], f'{field}[0] must be an object of known fields, found unknown field "extra"'),
+            ([{**given, "extra": 1}], f"{field}[0] must be an object of known fields, found an unknown field"),
             ([{**given, "finding_id": ["F001"]}], f"{field}[0].finding_id must be a non-empty string, found an array"),
             ([given, given], "Prior disposition IDs must be unique strings"),
             (
@@ -4481,7 +4501,7 @@ class CitedFindingTests(SpecialistFixture, unittest.TestCase):
 
     def test_a_cited_of_the_wrong_shape_fails_its_check(self) -> None:
         for cited, message in (
-            ({"path": "src/Other.cs", "line": 2, "column": 1}, "column"),
+            ({"path": "src/Other.cs", "line": 2, "column": 1}, "found an unknown field"),
             ({"path": "src/Other.cs"}, "line"),
             ({"path": "src/Other.cs", "line": 0}, "cited.line"),
             ({"path": "src/Other.cs", "line": 3, "end_line": 2}, "cited.end_line"),

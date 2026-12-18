@@ -556,7 +556,7 @@ def _write_roles(
             raise PipelineError("an entrypoint reviewer was prepared without its materialized entrypoint")
         prompt_path = run / "reviewer.prompt.md"
         attempts = [retry_files(run, "reviewer", attempt) for attempt in range(1, retries + 1)]
-        request = read_json(request_path)
+        request = read_json(request_path, reviewer_written=True)
         files = [(prompt_path, result_path), *((Path(a["prompt_file"]), Path(a["result_file"])) for a in attempts)]
         for prompt, result in files:
             atomic_write_text(
@@ -1148,7 +1148,7 @@ def _assembled(
     model and own summary, every one read from the results check accepted, `results`. A cited file the snapshot cannot
     give as it lists it fails finalize naming it."""
     plan = read_plan(run, results)
-    request = read_json(request_path)
+    request = read_json(request_path, reviewer_written=True)
     cited = cited_source(run, state, request)
     try:
         result = assemble(plan, request, cited)
@@ -1191,7 +1191,7 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
         # The entrypoint reviewer writes the result itself, so the copy check accepted is what is read and recorded.
         result_path = results[state["roles"][0]["id"]]
         result = read_json(result_path, reviewer_written=True)
-        request = read_json(request_path)
+        request = read_json(request_path, reviewer_written=True)
         roles = [
             {
                 "id": state["adapter"]["name"],

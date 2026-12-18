@@ -170,7 +170,7 @@ def _materialized_hashes(state: RunState) -> dict[str, str]:
         materialized_reviewer_entrypoint(root)  # which also refuses a file it does not list
     else:
         load_materialized_manifest(root)
-    metadata = read_json(root / MATERIALIZATION_FILE)
+    metadata = read_json(root / MATERIALIZATION_FILE, reviewer_written=True)
     added = sorted(_snapshot_files(root) - {*metadata["source_hashes"], MATERIALIZATION_FILE})
     if added:
         raise SpecialistError(f"files it does not list: {', '.join(added)}")
@@ -223,7 +223,7 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
     for its role, by default the file its current attempt's reviewer writes. A cited file the snapshot lists but
     cannot give as it lists it fails `step`, the command judging the results, with PipelineError."""
     results = current_results(state) if results is None else results
-    request = read_json(Path(state["request_path"]))
+    request = read_json(Path(state["request_path"]), reviewer_written=True)
     if state["kind"] != "entrypoint":
         try:
             return check(read_plan(run, results), cited_source(run, state, request))

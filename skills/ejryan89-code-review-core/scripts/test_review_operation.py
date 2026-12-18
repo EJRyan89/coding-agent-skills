@@ -441,15 +441,17 @@ class ReviewOperationTests(unittest.TestCase):
                 self.fail("the retried commit is in the local mirror")
             self.assertEqual(latest["artifacts"], persisted["artifacts"])
 
-    def test_a_result_that_repeats_a_key_is_refused_without_its_text(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            arguments = self._pending_mirror_commit(Path(temporary))
-            arguments["result_path"].write_bytes(REPEATED_KEY_JSON)
-            with self.assertRaises(PersistenceError) as raised:
-                commit_adapter_result(**arguments)
-            self.assertEqual(
-                f"Cannot read valid JSON from {arguments['result_path']}: {REPEATED_KEY_REASON}", str(raised.exception)
-            )
+    def test_a_result_or_request_that_repeats_a_key_is_refused_without_its_text(self) -> None:
+        # The reviewer writes the result, and one outside the guard can rewrite the request.
+        for written in ("result_path", "request_path"):
+            with self.subTest(written), tempfile.TemporaryDirectory() as temporary:
+                arguments = self._pending_mirror_commit(Path(temporary))
+                arguments[written].write_bytes(REPEATED_KEY_JSON)
+                with self.assertRaises(PersistenceError) as raised:
+                    commit_adapter_result(**arguments)
+                self.assertEqual(
+                    f"Cannot read valid JSON from {arguments[written]}: {REPEATED_KEY_REASON}", str(raised.exception)
+                )
 
     @staticmethod
     def _pending_mirror_commit(root: Path) -> dict[str, Any]:

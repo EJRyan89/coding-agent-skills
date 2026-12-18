@@ -29,7 +29,7 @@ from review_runtime import RuntimeContractError, RuntimeContractFieldError, stam
 from review_specialists import render_entrypoint_prompt
 from test_job_tree import SHORT_LIMIT_SECONDS, FailingKernel, SignalledTree, ended
 from test_review_archive import unstatable
-from test_review_io import LONE_SURROGATE, REPEATED_KEY_JSON, REPEATED_KEY_REASON, UNPARSEABLE_JSON
+from test_review_io import LONE_SURROGATE, REPEATED_KEY_JSON, REPEATED_KEY_REASON, STEERED_KEY, UNPARSEABLE_JSON
 
 HEAD = "b" * 40
 SOURCE = b"class Example {}\n"
@@ -989,6 +989,23 @@ class CopilotHostTests(unittest.TestCase):
             with self.subTest(name):
                 self.assert_refused(mutation(Copilot()), outcome)
 
+    def test_a_result_that_cannot_be_read_names_its_staging_file_once(self) -> None:
+        # The read's own error names the file, so the refusal adds no pointer to it.
+        copilot = Copilot()
+        paths = self.materialize(copilot)
+        refusal = PermissionError(13, "in use", str(paths["staging"]))
+        read = Path.read_text
+
+        def refused(path: Path, *arguments: Any, **options: Any) -> str:
+            if path == paths["staging"]:
+                raise refusal
+            return read(path, *arguments, **options)
+
+        with mock.patch.object(Path, "read_text", refused):
+            raised = self.call(copilot, paths)[1]
+        self.assertIs(RuntimeContractError, type(raised), raised)
+        self.assertEqual(f"GitHub Copilot CLI result is not valid JSON: {refusal}", str(raised))
+
     def test_a_request_or_result_the_parser_refuses_is_refused_as_invalid(self) -> None:
         for reason, content in {**UNPARSEABLE_JSON, "a lone surrogate": LONE_SURROGATE}.items():
             with self.subTest(file="result", reason=reason):
@@ -1040,10 +1057,11 @@ MATERIALIZATION_KINDS: list[tuple[str, Any, str]] = [
         {key: value for key, value in _materialization().items() if key != "adapter_id"},
         "materialization must be an object with field adapter_id, found an object without it",
     ),
+    # A reviewer outside the guard can rewrite the record, so the refusal counts the fields it adds and names none.
     (
         "a record with an unknown field",
-        _materialization(extra=1),
-        'materialization must be an object of known fields, found unknown field "extra"',
+        _materialization(**{STEERED_KEY: 1}),
+        "materialization must be an object of known fields, found an unknown field",
     ),
     (
         "a schema version that is a string",

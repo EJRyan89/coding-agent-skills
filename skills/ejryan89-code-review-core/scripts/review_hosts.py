@@ -58,6 +58,7 @@ from review_runtime import (
 )
 from review_specialists import parse_unified_diff, render_entrypoint_prompt, symbolic_links
 from search_boundary import bound_search
+from snapshot_manifest import REWRITABLE
 from typed_fields import FieldError
 
 
@@ -433,7 +434,7 @@ def materialized_reviewer_entrypoint(materialized_root: Path) -> Path:
         raise RuntimeContractError(f"Reviewer materialization metadata is invalid: {exc}") from exc
     except CONTENT_ERRORS as exc:
         raise RuntimeContractError(f"Reviewer materialization metadata is invalid: {content_reason(exc)}") from exc
-    READ.json_object(
+    REWRITABLE.json_object(
         metadata,
         "materialization",
         required={"schema_version", "adapter_id", "entrypoint", "source_commit", "source_hashes"},
@@ -731,8 +732,8 @@ def _copilot_prompt(
     """The prepared entrypoint's contracts, with the host's staging destination and no shell-based self-check
     or source commands. The caller has verified the reviewer and source snapshot before rendering."""
     request = {**request, "source_snapshot": {**request["source_snapshot"], "root": str(source_resolved)}}
-    metadata = read_json(materialized_resolved / MATERIALIZATION_FILE)
-    snapshot = read_json(source_resolved / SOURCE_SNAPSHOT_MANIFEST)
+    metadata = read_json(materialized_resolved / MATERIALIZATION_FILE, reviewer_written=True)
+    snapshot = read_json(source_resolved / SOURCE_SNAPSHOT_MANIFEST, reviewer_written=True)
     links = symbolic_links(parse_unified_diff(read_diff(Path(request["diff_path"]))), snapshot["excluded_paths"])
     try:
         prompt = render_entrypoint_prompt(
@@ -767,7 +768,9 @@ def _require_copilot_result(result: ProcessResult, staging_path: Path, diagnosti
     )
     try:
         parsed = parse_json(staging_path.read_text(encoding="utf-8-sig"))
-    except (OSError, *CONTENT_ERRORS) as exc:
+    except OSError as exc:  # which names the file
+        raise RuntimeContractError(f"GitHub Copilot CLI result is not valid JSON: {exc}") from exc
+    except CONTENT_ERRORS as exc:
         raise RuntimeContractError(
             f"GitHub Copilot CLI result is not valid JSON: {content_reason(exc)}; see {staging_path}"
         ) from exc

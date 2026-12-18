@@ -191,6 +191,9 @@ class SpecialistFieldError(FieldError, SpecialistError):
 
 
 READ = FieldReader(SpecialistFieldError)
+# A specialist's result: the reviewer chooses its keys, steered by the pull request under review, so a refusal of a
+# field it adds counts the fields and quotes none.
+RESULT = FieldReader(SpecialistFieldError, name_unknown=False)
 
 
 # What a reviewer that reports another model is told, after the model it reported.
@@ -247,8 +250,9 @@ INT_PARSE_ALLOWED = {
 def split_unified_diff(text: str) -> tuple[dict[str, dict[str, Any]], list[str]]:
     """The parsed diff of every safe path, as `parse_unified_diff` returns it, and each path `reviewable_path` rejects,
     once, in diff order. A rejected path's block is left out whole: no reviewer prompt, work file, or link may
-    carry its name, so no reviewer is given the file. A renamed or a copied file is judged by both its paths, as
-    `unified_diff.read_files` judges it, and one whose earlier path is rejected is left out by that path.
+    carry its name, so no reviewer is given the file. A renamed or a copied file is judged by both its paths, the old
+    one too, as `unified_diff.read_files` also judges both, and one whose earlier path is rejected is left out by that
+    path. The judge is `reviewable_path`, not the snapshot's: a path only the snapshot refuses is still reviewed here.
 
     It reads the diff gh and git write, which opens on a `diff --git` line: text before the first such line, a
     byte-order mark included, is no file's."""
@@ -367,8 +371,9 @@ def _numbered_hunk_line(line: str, new_line: int, added: dict[int, str]) -> tupl
 
 def _finish_diff_block(files: dict[str, dict[str, Any]], unsafe: list[str], current: dict[str, Any] | None) -> None:
     """Add a finished block to its path's entry: a path given twice gets both blocks, in order. A block any of whose
-    paths is unsafe only adds that path to `unsafe`, the new one first, as `unified_diff.read_files` names it: a
-    renamed or a copied file's old path reaches routing through `renamed_from`, and its block names it."""
+    paths is unsafe only adds that path to `unsafe`, the new one first, the order `unified_diff.read_files` names a
+    refused path in: a renamed or a copied file's old path reaches routing through `renamed_from`, and its block names
+    it."""
     if current is None:
         return
     path = current["new"] or current["old"] or current["header"]
@@ -451,7 +456,7 @@ def patch_fingerprints(
 def load_materialized_manifest(reviewer_root: Path) -> tuple[dict[str, Any], str]:
     """Return the verified specialist manifest and its source commit from a materialized root."""
     try:
-        metadata = read_json(reviewer_root / MATERIALIZATION_FILE)
+        metadata = read_json(reviewer_root / MATERIALIZATION_FILE, reviewer_written=True)
     except (OSError, ValueError, PersistenceError) as exc:
         raise SpecialistError(f"Reviewer materialization metadata is invalid: {exc}") from exc
     materialization = READ.json_object(metadata, "materialization")
@@ -1829,7 +1834,7 @@ def verify_generic_instructions(recorded: Mapping[str, str]) -> None:
 
 def _load_request(request_path: Path) -> dict[str, Any]:
     """The adapter request, refused unless it is protocol 1 in a supported mode."""
-    request = READ.json_object(read_json(request_path), "request")
+    request = READ.json_object(read_json(request_path, reviewer_written=True), "request")
     if READ.integer(request.get("protocol_version"), "request.protocol_version") != 1:
         raise SpecialistError("Adapter request protocol version is unsupported")
     READ.one_of(request.get("mode"), "request.mode", ("initial", "re-review"))
@@ -2516,7 +2521,7 @@ def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str
     not. On a file of the .NET build, a rule whose ID or family the repository's analyzer settings configure is one
     it already has, and past the cap on configured rules any rule may be; neither is `known`. Any other rule is
     judged by its tool alone."""
-    analyzer = read_analyzer(READ, analyzer, path)
+    analyzer = read_analyzer(RESULT, analyzer, path)
     coverage, tool, rule = analyzer["coverage"], analyzer["tool"], analyzer["rule"]
     if coverage == "custom-candidate":
         return None
@@ -2578,6 +2583,12 @@ def _configured_error(rule: str, listed: _Listed, names: list[str], file: str) -
     return None
 
 
+def _fields(count: int) -> str:
+    """How many fields a result holds that its output contract does not list. The reviewer names them, so a refusal
+    counts them and quotes none."""
+    return "a field" if count == 1 else f"{count} fields"
+
+
 def _check_finding(
     role: dict[str, Any],
     index: int,
@@ -2596,10 +2607,8 @@ def _check_finding(
     READ.one_of(finding.get("severity"), f"{path}.severity", tuple(SEVERITY))
     if "cited" in finding and not role.get("cites"):
         raise SpecialistError(f"{name}: finding {index} gives cited; {UNASKED_CITED}")
-    if unlisted := sorted(set(finding) - FINDING_FIELDS - ({"cited"} if role.get("cites") else set())):
-        raise SpecialistError(
-            f"{name}: finding {index} has a field the output contract does not list: {', '.join(unlisted)}"
-        )
+    if unlisted := len(set(finding) - FINDING_FIELDS - ({"cited"} if role.get("cites") else set())):
+        raise SpecialistError(f"{name}: finding {index} has {_fields(unlisted)} the output contract does not list")
     file = READ.repository_path(finding.get("path"), f"{path}.path")
     line = READ.integer(finding.get("line"), f"{path}.line")
     READ.string(finding.get("body"), f"{path}.body")
@@ -2622,7 +2631,7 @@ def _check_finding(
         )
     if "cited" not in finding:
         return None
-    cited = read_cited(READ, finding["cited"], f"{path}.cited")
+    cited = read_cited(RESULT, finding["cited"], f"{path}.cited")
     if not cites_elsewhere({"path": file, "line": line, "cited": cited}):
         return None
     return _cited_evidence(cited, cited_source, f"{name}: finding {index}", CITE_THE_ANCHOR)
@@ -2740,8 +2749,8 @@ def load_role_result(
     except FieldError as exc:
         raise READ.fail(exc.path, exc.expected, f"{exc.found}; {MODEL_ADVICE}") from None
     findings = READ.array(result.get("findings"), f"{root}.findings")
-    if unlisted := sorted(set(result) - RESULT_FIELDS):
-        raise SpecialistError(f"{name}: result has a field its output contract does not list: {', '.join(unlisted)}")
+    if unlisted := len(set(result) - RESULT_FIELDS):
+        raise SpecialistError(f"{name}: result has {_fields(unlisted)} its output contract does not list")
     cited_evidence = [
         _check_finding(role, index, finding, added, listed, cited_source) for index, finding in enumerate(findings)
     ]
@@ -2776,7 +2785,7 @@ def _role_ci_dispositions(name: str, value: Any, ids: list[str], findings: int) 
     accounted: list[dict[str, Any]] = []
     for index, entry in enumerate(entries):
         path = f"{root}[{index}]"
-        item = READ.json_object(entry, path, required={"check_id", "disposition"}, optional={"finding", "rationale"})
+        item = RESULT.json_object(entry, path, required={"check_id", "disposition"}, optional={"finding", "rationale"})
         check = READ.string(item["check_id"], f"{path}.check_id")
         if check not in ids:
             raise SpecialistError(
@@ -2860,7 +2869,7 @@ def _role_dispositions(name: str, dispositions: Any, key: str, ids: list[str], l
             set(ids),
             label,
             path=f"{name}: specialist-result.{label.lower()}_dispositions",
-            reader=READ,
+            reader=RESULT,
         )
     except RecordError as exc:
         raise SpecialistError(f"{name}: {exc}") from exc
@@ -2952,7 +2961,7 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
                 "evidence": cited_evidence or f"{path}:{line} adds: {text.strip() or '(blank line)'}",
                 "sources": [role["id"]],
                 **({"analyzer": finding["analyzer"]} if "analyzer" in finding else {}),
-                **({"cited": read_cited(READ, finding["cited"], "cited")} if "cited" in finding else {}),
+                **({"cited": read_cited(RESULT, finding["cited"], "cited")} if "cited" in finding else {}),
             }
             duplicate = next((item for item in merged if same_issue(item, candidate)), None)
             landed.append(duplicate or candidate)

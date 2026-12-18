@@ -60,6 +60,9 @@ class RuntimeContractFieldError(FieldError, RuntimeContractError):
 
 
 READ = FieldReader(RuntimeContractFieldError)
+# A run file a reviewer outside the guard can rewrite, such as this manifest or the materialization record, chooses
+# its keys, so a refusal of a field it adds counts the fields and quotes none.
+REWRITABLE = FieldReader(RuntimeContractFieldError, name_unknown=False)
 
 
 def _read_snapshot_metadata(root: Path) -> tuple[Any, str]:
@@ -73,7 +76,7 @@ def _read_snapshot_metadata(root: Path) -> tuple[Any, str]:
         raise RuntimeContractError(f"Source snapshot metadata is invalid: {exc}") from exc
     except CONTENT_ERRORS as exc:
         raise RuntimeContractError(f"Source snapshot metadata is invalid: {content_reason(exc)}") from exc
-    READ.json_object(
+    REWRITABLE.json_object(
         metadata, SOURCE_SNAPSHOT_MANIFEST, required=SOURCE_SNAPSHOT_FIELDS, optional=SNAPSHOT_OPTIONAL_FIELDS
     )
     version = READ.integer(metadata["schema_version"], f"{SOURCE_SNAPSHOT_MANIFEST}.schema_version")
