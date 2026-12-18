@@ -2140,8 +2140,23 @@ def expands_to_words(word: Word) -> bool:
     character and each expansion standing as an ordinary one (ORDINARY), holds a glob or a brace expansion
     (EXPANDS_TO_WORDS) in its unquoted text. So `{push,"x"}` and `{pu\\,sh,x}`, whose braces and a comma are
     unquoted, are, and `p[u"]"sh`, whose `]` is quoted, and `"{"a,b}` are not, as Bash reads each."""
-    text = "".join(part.text if part.kind == "text" and not part.quoted else ORDINARY for part in word.parts)
-    return EXPANDS_TO_WORDS.search(text) is not None
+    return expansion_start(word) is not None
+
+
+def expansion_start(word: Word) -> tuple[int, int] | None:
+    """Where the first glob or brace expansion Bash makes other words of starts in a word, read whole as
+    expands_to_words reads it: the index of the part its first character stands in, always unquoted text, and that
+    character's offset in the part's text; None for a word Bash leaves as it is. So `"x"/{a,"b"}` starts at the `{`
+    of its second part, and `a[b"/"c*`, whose `[` no `]` closes, at the `*` of its third."""
+    texts: list[str] = []
+    places: list[tuple[int, int]] = []
+    for index, part in enumerate(word.parts):
+        literal = part.kind == "text" and not part.quoted
+        text = part.text if literal else ORDINARY
+        texts.append(text)
+        places.extend((index, offset) for offset in range(len(text)))
+    found = EXPANDS_TO_WORDS.search("".join(texts))
+    return None if found is None else places[found.start()]
 
 
 def option_refusal(command: Command) -> str | None:

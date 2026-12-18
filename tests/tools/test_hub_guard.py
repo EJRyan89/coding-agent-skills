@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import functools
 import io
 import itertools
@@ -39,7 +40,16 @@ from bounded_process import Finished, run_bounded
 from guard_limits import PROCESS_SECONDS, process_limits_held
 from markdown_sections import code_spans, markdown_section
 from resident_pwsh import resident_reads
-from worktree_fixture import GUARD_SCRIPT, HUB, REPOSITORY_ROOT, TREE, HubTestCase, isolated_environment, run_git
+from worktree_fixture import (
+    GUARD_SCRIPT,
+    HUB,
+    REPOSITORY_ROOT,
+    TREE,
+    HubTestCase,
+    copy_hub,
+    isolated_environment,
+    run_git,
+)
 
 from deployer import platform_support
 from tools import hub_guard, worktrees
@@ -3254,6 +3264,14 @@ class WriteGuardTests(GuardTestCase):
     if not platform_support.WINDOWS:
         # Windows makes a symbolic link only with a privilege a test cannot count on.
 
+        def test_a_pattern_through_a_link_to_a_folder_holding_the_hub_is_refused(self) -> None:
+            # The folder before the wildcard is a link whose target holds the hub, so a match may lie in it.
+            link = self.root / "link to the hub's parent"
+            link.symlink_to(self.hub.parent, target_is_directory=True)
+            command = f'echo x > "{link.as_posix()}"/Re*/README.md'
+            self.assertEqual("deny", self.bash(command, self.tree))
+            self.assertIn(f"which holds the guarded hub {self.hub}", self.reason)
+
         def test_a_write_through_a_link_that_exists_is_judged_by_what_the_link_names(self) -> None:
             readme = self.hub / "README.md"
             linked_file = self.root / "linked-readme"
@@ -3874,6 +3892,189 @@ class UnderstoodSetTests(GuardTestCase):
         self.bash('git branch "$name"', self.hub)
         self.assertIn("is given a word the text does not settle", self.reason)
 
+    def test_a_glob_or_a_brace_expansion_a_quoted_part_splits_leaves_its_word_one_the_text_does_not_settle(
+        self,
+    ) -> None:
+        # Bash reads a word's glob and brace expansion whole, so `{"<hub>",}` is the hub, as `{<hub>,}` is, and
+        # `"<hu>"["b"]` matches it: neither is the literal its text spells.
+        hub = self.hub.as_posix()
+        for command in (
+            f'git -C {{"{hub}",}} commit -m x',
+            f"git -C {{'{hub}',}} commit -m x",
+            f'git -C "{hub[:-1]}"["{hub[-1]}"] commit -m x',
+            'git {"commit",} -m x',
+            "git {com\\mit,} -m x",
+            'git p["u"]sh',
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+        # A quoted brace, comma, or `]` leaves the literal its text spells.
+        for command in ('git -C "{x,}" status', 'git -C "{"x,} status', "git -C 'x[y]' status"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.bash(command, self.tree))
+
+    def test_a_ref_a_linked_worktree_writes_is_its_own_however_the_write_reaches_it(self) -> None:
+        # Refs live in the store a guarded hub shares with its worktrees, but the guard judges a call by the checkout
+        # whose HEAD, index, and tree it writes, so a worktree's ref writes are its own, a limit the contract states:
+        # run there, aimed there with -C from elsewhere, or pushed there by send-pack or receive-pack, which name the
+        # worktree as their repository.
+        tree = self.tree.as_posix()
+        for command, cwd in (
+            ("git update-ref refs/heads/main HEAD", self.tree),
+            ("git push . HEAD:main", self.tree),
+            (f'git -C "{tree}" update-ref refs/heads/main HEAD', self.root),
+            (f'git -C "{tree}" push . HEAD:main', self.root),
+            (f'git send-pack "{tree}" main', self.root),
+            (f'git receive-pack "{tree}"', self.root),
+            (f'git send-pack "{tree}" main', self.tree),
+            (f'git receive-pack "{tree}"', self.tree),
+        ):
+            with self.subTest(command=command, cwd=cwd):
+                self.assertIsNone(self.bash(command, cwd))
+
+    def test_send_pack_s_repository_is_judged_as_a_file_it_writes(self) -> None:
+        # send-pack updates the refs and objects of the repository it names, and runs its hooks.
+        hub, other = self.hub.as_posix(), (self.root / "other.git").as_posix()
+        # A file URL's path follows `file://`; a drive's path follows a slash of its own, as `file:///C:/x`.
+        local = "file://" if hub.startswith("/") else "file:///"
+        for command, expected in (
+            (f'git send-pack "{hub}" main', "deny"),
+            (f'git send-pack "{hub}/.git" main', "deny"),
+            (f'git send-pack --remote origin "{hub}" main', "deny"),
+            (f'git send-pack "{other}" main', None),
+            (f'git send-pack --remote "{hub}" "{other}" main', None),
+            # `--remote` in each spelling git's option parser takes, its value never the repository.
+            (f'git send-pack --remote=origin "{hub}" main', "deny"),
+            (f'git send-pack --rem origin "{hub}" main', "deny"),
+            (f'git send-pack --remote=origin "{other}" main', None),
+            (f'git send-pack --rem origin "{other}" main', None),
+            (f'git send-pack -- "{other}" main', None),
+            (f'git receive-pack -- "{other}"', None),
+            # Only the first operand is a repository: send-pack's later ones are refs it pushes, and receive-pack
+            # takes no second one.
+            (f'git send-pack "{other}" "{hub}"', None),
+            (f'git receive-pack "{other}" "{hub}"', None),
+            (f'git send-pack "{local}{hub}" main', "deny"),
+            (f'git send-pack "{local}{hub}/.git" main', "deny"),
+            (f'git send-pack "{local}{other}" main', None),
+            # send-pack resolves no remote's name and applies no `url.<base>.insteadOf` rewrite, so a bare word is the
+            # path it spells from where git starts: the hub's own name, from the folder holding it, is the hub.
+            (f'git -C "{self.hub.parent.as_posix()}" send-pack "{self.hub.name}" main', "deny"),
+            ("git send-pack origin main", None),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(expected, self.bash(command, self.tree))
+                if expected:
+                    self.assertIn("`git send-pack`", self.reason)
+        # A repository after `--`, which ends the options, is the operand still, refused as the hub's.
+        for command, writer in (
+            (f'git send-pack -- "{hub}" main', "send-pack"),
+            (f'git receive-pack -- "{hub}"', "receive-pack"),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn(f"`git {writer}` writes {self.hub}", self.reason)
+                self.assertIn("a file of a guarded hub", self.reason)
+        # Any other form names a repository the guard cannot place, which may be the hub's, so while a hub is guarded
+        # it is refused: a file URL with a host or a `%` git may decode, another URL, an scp-like `<host>:<path>`, and
+        # a remote helper's `<transport>::<address>`, which may run a command.
+        for command in (
+            f'git send-pack "file://{"" if local == "file:///" else "localhost"}{hub}" main',
+            f'git send-pack "file:{hub}" main',
+            f'git send-pack "{local}{hub.replace(" ", "%20")}" main',
+            f'git send-pack "{local}{other.replace("o", "%6F")}" main',
+            f'git send-pack "localhost:{hub}" main',
+            f'git send-pack "ssh://localhost/{hub.lstrip("/")}" main',
+            f'git send-pack "https://example.com/{hub.lstrip("/")}" main',
+            "git send-pack 'ext::sh -c touch% x' main",
+            # A `~` Bash leaves, which git's own reading of a repository's path expands to a home folder.
+            f'git send-pack "~/{self.hub.name}" main',
+            f'git send-pack "~{self.root.name}/{self.hub.name}" main',
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn("`git send-pack` writes a file the text does not settle", self.reason)
+        # A repository the text does not settle at all, a variable's or a substitution's, is refused as any such word
+        # given to a writer is, its operand read as one no path settles.
+        for command in ('git send-pack "$repo" main', 'git receive-pack "$(cmd)"'):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn(f"`git {command.split()[1]}` is given a word the text does not settle", self.reason)
+
+    def test_a_repository_named_without_its_git_suffix_is_judged_with_it(self) -> None:
+        # git looks for a repository it is given at the path, and with `.git` after it, so a hub whose folder ends
+        # `.git` is reached by its name without it.
+        hub = self.root / "named.git"
+        copy_hub(hub, self.environment)
+        tree, named = hub / TREE, (self.root / "named").as_posix()
+        url = f"file://{named}" if named.startswith("/") else f"file:///{named}"
+        for command, expected in (
+            (f'git send-pack "{named}" main', "deny"),
+            (f'git send-pack "{url}" main', "deny"),
+            (f'git receive-pack "{named}"', "deny"),
+            (f'git send-pack "{(self.root / "other").as_posix()}" main', None),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(expected, self.bash(command, tree))
+
+    def test_receive_pack_writes_the_repository_it_names_and_upload_pack_reads_it(self) -> None:
+        hub, other = self.hub.as_posix(), (self.root / "other.git").as_posix()
+        for command, expected in (
+            (f'git receive-pack "{hub}"', "deny"),
+            (f'git receive-pack "{hub}/.git"', "deny"),
+            (f'git receive-pack -q "{hub}"', "deny"),
+            (f'git receive-pack "~/{self.hub.name}"', "deny"),
+            (f'git receive-pack "{other}"', None),
+            (f'git upload-pack "{hub}"', None),
+            (f'git upload-pack --strict --timeout 5 "{hub}"', None),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(expected, self.bash(command, self.tree))
+                if expected:
+                    self.assertIn("`git receive-pack`", self.reason)
+
+    @unittest.skipIf(sys.platform == "win32", "a Windows name holds no `:`, so no folder is named `file:`")
+    def test_receive_pack_reads_its_repository_as_a_path_and_never_as_a_url(self) -> None:
+        # receive-pack finds the repository at the path it is given, which it reads as no URL: `file:///r/<name>` is the
+        # path `file:/r/<name>` from where git starts, here a link to the folder that holds the hub.
+        (self.root / "file:").mkdir()
+        (self.root / "file:" / "r").symlink_to(self.root, target_is_directory=True)
+        root = self.root.as_posix()
+        for command, expected in (
+            (f'git -C "{root}" receive-pack "file:///r/{self.hub.name}"', "deny"),
+            (f'git -C "{root}" receive-pack "file:///r/other"', None),
+            (f'git -C "{root}" receive-pack "localhost:{self.hub.as_posix()}"', None),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(expected, self.bash(command, self.tree))
+                if expected:
+                    self.assertIn("`git receive-pack` writes", self.reason)
+                    self.assertIn("a file of a guarded hub", self.reason)
+
+    @unittest.skipIf(sys.platform == "win32", "a Windows name holds no `:`, so no folder is named `a:b`")
+    def test_send_pack_reads_a_colon_after_its_repository_s_first_separator_as_a_path(self) -> None:
+        # A `:` is an scp-like host only before the first `/`: one after it is part of a local path, here a link to the
+        # folder that holds the hub, judged as written.
+        (self.root / "a:b").symlink_to(self.root, target_is_directory=True)
+        root = self.root.as_posix()
+        for command, expected in (
+            (f'git send-pack "{root}/a:b/{self.hub.name}" main', "deny"),
+            (f'git send-pack "{root}/a:b/other" main', None),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(expected, self.bash(command, self.tree))
+                if expected:
+                    self.assertIn("`git send-pack` writes", self.reason)
+                    self.assertIn("a file of a guarded hub", self.reason)
+
+    @unittest.skipIf(sys.platform == "win32", "a Windows name holds no `:`, so no folder is named `c:`")
+    def test_send_pack_reads_a_file_url_s_letter_and_colon_as_a_drive_only_where_the_system_has_drives(self) -> None:
+        # A file URL's path is the absolute one after `file://`, `/c:/<name>` here, where `c:` is no drive: never the
+        # path `c:/<name>` from where git starts, here a link to the folder that holds the hub.
+        (self.root / "c:").symlink_to(self.root, target_is_directory=True)
+        command = f'git -C "{self.root.as_posix()}" send-pack "file:///c:/{self.hub.name}" main'
+        self.assertIsNone(self.bash(command, self.tree))
+
     def test_a_substitution_and_a_here_document_are_read_as_what_they_run_and_as_data(self) -> None:
         for command, cwd, expected in (
             (f'echo "$(git -C "{self.hub}" switch feat/demo)"', self.tree, "deny"),
@@ -4056,6 +4257,143 @@ class UnderstoodSetTests(GuardTestCase):
         environment = {**self.environment, "TMP": tempfile.gettempdir()}
         self.assertIsNone(self.bash('echo x > "$TMP/out.txt"', self.tree, environment))
         self.assertEqual("hub\n", (self.hub / "README.md").read_text(encoding="utf-8"))
+
+    def test_a_temporary_folder_s_variable_is_joined_to_the_text_after_it(self) -> None:
+        # The variable's value and each piece after it make one path, a pattern's folder included, here the hub's.
+        environment = {**self.environment, "TMP": self.root.as_posix()}
+        for command, opening in (
+            (f'echo x > "$TMP/{self.hub.name}/README.md"', "redirects its output into"),
+            (f'echo x > "$TMP/{self.hub.name}"/*.md', "the file a pattern matches in"),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree, environment))
+                self.assertIn(opening, self.reason)
+                self.assertIn(f"{self.hub}", self.reason)
+
+    def test_a_brace_expansion_s_target_is_judged_as_a_glob_s_whether_or_not_a_quoted_part_splits_it(self) -> None:
+        # Bash expands a redirection's target to the one word it writes, so `.git/{"HEAD",}` writes .git/HEAD, as
+        # `.git/{HEAD,}` does, and `README["."]md` matches README.md.
+        for command, cwd, expected in (
+            ('echo x > .git/{"HEAD",}', self.hub, "deny"),
+            ("echo x > .git/{HEAD,}", self.hub, "deny"),
+            ("echo x > {README.md,}", self.hub, "deny"),
+            ("echo x > {'README.md',}", self.hub, "deny"),
+            ('echo x > README["."]md', self.hub, "deny"),
+            ("echo x > {README.md,}", self.tree, None),
+            ('echo x > out{"1",}.txt', self.tree, None),
+            ('echo x > out["1"].txt', self.tree, None),
+        ):
+            with self.subTest(command=command, cwd=cwd.name):
+                self.assertEqual(expected, self.bash(command, cwd))
+                if expected:
+                    self.assertIn("the file a pattern matches in", self.reason)
+
+    def test_a_pattern_whose_folder_holds_a_guarded_hub_is_refused_where_its_match_may_lie_in_one(self) -> None:
+        # The hub lies below the folder before the pattern's first wildcard, so a match of a name after it may be the
+        # hub's; a match in the folder itself is no hub's file.
+        root, name = self.root.as_posix(), self.hub.name
+        for command, expected in (
+            (f'echo x > "{root}"/Re*/README.md', "deny"),
+            (f'echo x > "{root}"/{{"{name}",}}/README.md', "deny"),
+            (f'echo x > "{root}/{name[:-1]}"["{name[-1]}"]/README.md', "deny"),
+            (f'echo x > "{root}"/*/.git/HEAD', "deny"),
+            (f'echo x > "{root}"/*.txt', None),
+            (f'echo x > "{root}"/{{a,b}}.txt', None),
+            ("echo x > */notes.txt", None),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(expected, self.bash(command, self.tree))
+        self.bash(f'echo x > "{root}"/Re*/README.md', self.tree)
+        self.assertIn(f"which holds the guarded hub {self.hub}, so a match may lie in the hub.", self.reason)
+
+    def test_a_pattern_whose_match_may_climb_out_of_its_folder_is_judged_by_its_drive_s_root(self) -> None:
+        # The tree lies three folders below the hub. A `..` after the first wildcard, a name starting with `.` that
+        # holds one, which Bash 3.2 matches to `..`, a name holding a brace and a `.`, from which a brace expansion
+        # may make one, and an expansion, which may hold `../`, each may lead a match out of the folder before it.
+        for command in (
+            "echo x > */../../../../README.md",
+            "echo x > {x,}/../../../../README.md",
+            'echo x > {"x",}/../../../../README.md',
+            "echo x > .?/.?/.?/README.md",
+            "echo x > .[^x]/.[^x]/.[^x]/README.md",
+            "echo x > .[^x]/.[^x]/.[^x]/.git/HEAD",
+            "echo x > .[[:punct:]]/.[[:punct:]]/.[[:punct:]]/README.md",
+            "echo x > .[^a-z]/.[^a-z]/.[^a-z]/README.md",
+            "echo x > {.?,}/{.?,}/{.?,}/README.md",
+            'echo x > */"$d"/README.md',
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+        # A `..` in the last name, which only names a folder, and one before the first wildcard, which is placed, climb
+        # out of nothing.
+        for command in ("echo x > out/*..txt", "echo x > ../feat-demo/*.txt", "echo x > .x*/notes.txt"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.bash(command, self.tree))
+
+    def test_a_brace_alternative_that_starts_a_path_of_its_own_is_judged_from_the_root(self) -> None:
+        # Bash expands a brace at the start of a word to each alternative, so one that starts with `/`, `~`, or a drive,
+        # quoted or not, names a path no folder before the brace holds: the match is judged from the drive's root.
+        hub, name = self.hub.as_posix(), self.hub.name
+        home = {**self.environment, "HOME": self.root.as_posix()}
+        for command, environment in (
+            (f'echo x > {{"{hub}/README.md",}}', None),
+            (f'echo x >> {{"{hub}/.git/config",}}', None),
+            (f'echo x > {{,"{hub}/README.md"}}', None),
+            (f'echo x > {{{{,"{hub}/README.md"}},}}', None),
+            (f'echo x > {{"{hub}",}}/README.md', None),
+            (f'echo x > {{"{hub[:1]}",}}"{hub[1:]}/README.md"', None),
+            (f'echo x > {{x,}}"{hub}/README.md"', None),
+            (f'echo x > {{C..C..+1}}":{hub}/README.md"', None),
+            (f'echo x > {{{hub[:1]}..{hub[:1]}..+1}}"{hub[1:]}/README.md"', None),
+            (f'echo x > {{~/"{name}/README.md",}}', home),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree, environment))
+                # Refused for where the match may lie, below a root holding the hub, and for no other reason.
+                self.assertIn(f"which holds the guarded hub {self.hub}", self.reason)
+        # An alternative after text of the word's own, or one that starts no path, stays judged by its folder.
+        for command in (
+            "echo x > {a,b}.txt",
+            "echo x > out/{a,b}.txt",
+            f'echo x > x{{"{hub}",}}',
+            # Only a `{` or a `,` starts an alternative: a separator after other text of the brace's word starts none.
+            "echo x > {a,b}X/out.txt",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.bash(command, self.tree))
+
+    def test_a_brace_target_on_no_one_root_leaves_the_rest_of_the_command_judged(self) -> None:
+        # A target on several roots, or making more starts than are read, which Bash refuses as ambiguous and runs the
+        # next command after, and a brace nested past Python's recursion limit, are read, so the command's later
+        # calls and redirections are judged, from outside every hub as from inside one.
+        hub = self.hub.as_posix()
+        letters = "{" + ",".join(BRACE_LETTERS) + "}"
+        nested = "{," * 1500 + "x" + "}" * 1500
+        for target in ("{/a,//b}", letters + letters, nested):
+            for later in (f'git -C "{hub}" commit -m x', f'echo y > "{hub}/README.md"'):
+                for cwd in (self.root, self.tree):
+                    command = f"echo x > {target}; {later}"
+                    with self.subTest(target=target[:20], later=later, cwd=cwd):
+                        self.assertEqual("deny", self.bash(command, cwd))
+                        self.assertNotIn("The guard failed reading", self.reason)
+        # A brace nested past the limit is read to the hub its alternative names.
+        self.assertEqual("deny", self.bash(f'echo x > {"{," * 1500}"{hub}/README.md"{"}" * 1500}', self.tree))
+        self.assertIn(f"which holds the guarded hub {self.hub}", self.reason)
+
+    def test_a_brace_alternative_starting_with_a_tilde_lies_below_the_home_folder_s_root(self) -> None:
+        # The root an alternative starting `~` lies below is the root of the home folder the command's shell takes,
+        # which is another drive's on Windows when the home folder lies on one.
+        environment = {**self.environment, "HOME": self.root.as_posix()}
+        folders: list[str] = []
+        original = hub_guard.pattern_root
+
+        def recorded(folder: str) -> str:
+            folders.append(folder)
+            return original(folder)
+
+        with mock.patch.object(hub_guard, "pattern_root", recorded):
+            self.assertEqual("deny", self.bash(f'echo x > {{~/"{self.hub.name}/README.md",}}', self.tree, environment))
+        self.assertIn(str(hub_guard.home(environment)), folders)
 
     def test_gh_checking_a_branch_out_is_judged_as_the_checkout_git_makes(self) -> None:
         for command, cwd, expected in (
@@ -6493,6 +6831,402 @@ class GitDirectoryNameTests(unittest.TestCase):
 )
 def test_a_pattern_s_matches_lie_in_the_folder_before_its_last_separator(prefix: str, expected: str) -> None:
     assert expected == hub_guard.pattern_folder(prefix)
+
+
+# Each name of a redirection pattern with whether it may be `..`: Bash's glob matches a leading `.` only as itself,
+# and Bash 3.2 matches `.*` and `.?` to `..`, while a brace expansion may make `..` of any name holding a `.`.
+@pytest.mark.parametrize(
+    ("name", "climbs"),
+    [
+        ("..", True),
+        ("a..b", True),
+        (".*", True),
+        (".?", True),
+        (".[.]", True),
+        # Bash 3.2 matches a bracket after a leading `.` to `.` in forms fnmatch does not read the same way.
+        (".[^x]", True),
+        (".[^a-z]", True),
+        (".[!a-z]", True),
+        (".[[:punct:]]", True),
+        ("{.?,}", True),
+        ("{a,.}", True),
+        ("*", False),
+        ("?", False),
+        ("[.]?", False),
+        (".x*", False),
+        ("x.*", False),
+        ("{a,b}", False),
+        ("a.b", False),
+    ],
+)
+def test_a_pattern_s_name_may_climb_where_bash_may_make_it_dot_dot(name: str, climbs: bool) -> None:
+    assert climbs == hub_guard.may_climb(name)
+
+
+@pytest.mark.parametrize("folder", [".", "a/", "/srv/x/"])
+def test_a_climbing_pattern_s_root_is_the_drive_of_the_directory_it_is_read_from(folder: str, tmp_path: Path) -> None:
+    joined = tmp_path / hub_guard.pattern_root(folder)
+    assert joined == Path(joined.anchor)
+    assert joined.anchor == tmp_path.anchor
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ("x*", (".", hub_guard.Matches.IN_FOLDER)),
+        ("a/b*.txt", ("a/", hub_guard.Matches.IN_FOLDER)),
+        ("a/*/b", ("a/", hub_guard.Matches.BELOW)),
+        ('a/{"b",}/c', ("a/", hub_guard.Matches.BELOW)),
+        ("a/.*/b", ("/", hub_guard.Matches.BELOW)),
+        # A first name in the folder the command runs in, and a `..` a quoted `.` splits, may climb as well.
+        (".*/b", ("/", hub_guard.Matches.BELOW)),
+        ('*/"."./b', ("/", hub_guard.Matches.BELOW)),
+        ("a/*/../b", ("/", hub_guard.Matches.BELOW)),
+        ('a/*/"$x"', ("/", hub_guard.Matches.BELOW)),
+        ("a/*/..", ("a/", hub_guard.Matches.BELOW)),
+        # A brace at the word's start whose alternative starts a path of its own lies below a root.
+        ('{"/xy",}/zz', ("/", hub_guard.Matches.BELOW)),
+        ("{,/xy}", ("/", hub_guard.Matches.BELOW)),
+        ('{{,"/xy"},}', ("/", hub_guard.Matches.BELOW)),
+        # A Git Bash drive's `/x`, the root of drive X: on Windows and `/` elsewhere, as a plain target's path reads,
+        # and two drives' paths, which lie on two roots, judged below the root of the drive the command runs on.
+        ("{,/x}", ("root of /x", hub_guard.Matches.BELOW)),
+        ('{{,"/x"},}', ("root of /x", hub_guard.Matches.BELOW)),
+        ('{"/x",}/y', ("root of .", hub_guard.Matches.BELOW)),
+        ("{a,~/x}", ("/", hub_guard.Matches.BELOW)),
+        ('x{"/y",}', (".", hub_guard.Matches.BELOW)),
+        ("{a,b}.txt", (".", hub_guard.Matches.IN_FOLDER)),
+    ],
+)
+def test_a_pattern_s_matches_lie_in_or_below_its_folder_unless_a_name_may_climb_out(
+    target: str, expected: tuple[str, hub_guard.Matches]
+) -> None:
+    word = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
+    start = bash_syntax.expansion_start(word)
+    assert start is not None
+    part, offset = start
+    head = "".join(each.text for each in word.parts[:part]) + word.parts[part].text[:offset]
+    tail = bash_syntax.Word("", (bash_syntax.Part("text", word.parts[part].text[offset:]), *word.parts[part + 1 :]))
+    folder, matches = hub_guard.pattern_match(head, tail, None)
+    # A climbing pattern is judged by the root of its folder's drive, as the drive of a/ reads, a path's either way it
+    # spells its separators; a root named as the root of a path is the one the platform reads it on.
+    if expected[0] == "/":
+        expected_folder = hub_guard.pattern_root("a/")
+    elif expected[0].startswith("root of "):
+        expected_folder = hub_guard.pattern_root(expected[0].removeprefix("root of "))
+    else:
+        expected_folder = expected[0]
+    assert (Path(expected_folder), expected[1]) == (Path(folder), matches)
+
+
+# Single characters a brace's alternatives may be, unquoted, more of them than the square root of the starts read.
+BRACE_LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_+@%"
+
+
+# A brace alternative at a word's start, nothing before it, with the folder whose root it lies below: a separator's
+# path, read to its third character, which settles a Git Bash drive's `/d/`, or, where two separators start it, to
+# its fourth separator, which ends a `//<server>/<share>/` root, so each names the root as a plain target's path
+# does, a `~`'s, which is the home given or else the folder the command runs in, and a drive's.
+@pytest.mark.parametrize(
+    ("target", "home", "folder"),
+    [
+        ('{"/x",}', None, "/x"),
+        ('{"\\x",}', None, "\\x"),
+        ('{a,"/d/x"}', None, "/d/"),
+        ('{"/xy/z",}', None, "/xy"),
+        ('{"//server/share/x/y",}', None, "//server/share/"),
+        # A share whose two separators differ, which Windows reads as a share as it does two of one kind.
+        ('{"/\\server\\share\\x\\y",}', None, "/\\server\\share\\"),
+        ("{a,~/x}", "/h/me", "/h/me"),
+        ("{a,~/x}", None, "."),
+        ('{"C:/x",}', None, "C:/"),
+        ("{,C:x}", None, "C:/"),
+        ("{,c:x}", None, "c:/"),
+        ("{a,b}", None, None),
+        ('{"a/C:",}', None, None),
+        # An alternative read on past its brace's `}` into the text after it, as Bash joins them: a drive the close
+        # splits, one a sequence's letter or a later brace's alternative completes, and an empty alternative before a
+        # separator or a `~`.
+        ('{"C",}":x"', None, "C:/"),
+        ("{C..C}:x", None, "C:/"),
+        ('{"C",}{":x",}', None, "C:/"),
+        ('{x,}"/y"', None, "/y"),
+        ("{x,}~/y", "/h/me", "/h/me"),
+        ("{ab,cd}:x", None, None),
+        # Out of a nested brace and past the one holding it; a sequence's letters in either order; a number's, which
+        # start no path; and a quoted `}`, which closes nothing.
+        ('{{"C",x},}":y"', None, "C:/"),
+        ("{D..C}:x", None, "C:/"),
+        ("{1..2}/x", None, None),
+        ('{a,"b}"}/x', None, None),
+        # A sequence with a step, `+` as Bash 5 reads it, and one a quote holds, which is no sequence.
+        ("{C..C..1}:x", None, "C:/"),
+        ("{C..C..+1}:x", None, "C:/"),
+        ('{"C"..C}:x', None, None),
+        # A brace holding only another, which Bash leaves; a quoted `,`, `}`, or `{`, which separates, closes, or opens
+        # nothing; each alternative of a later brace; and a quoted `{` or `,`, which starts no alternative.
+        ('{{"C",x}}":y"', None, None),
+        ('{"C,x"}:y', None, None),
+        ('{"C}",x}:y', None, "x:/"),
+        ('{x,"{"}":/"', None, "x:/"),
+        ('{"C",}{,":x"}', None, "C:/"),
+        ('{a,b}"{/x"', None, None),
+        ('{a,b}",/x"', None, None),
+        # A path read through a number sequence's item, whole.
+        ('{"//server/share",}{10..10}/x/y', None, "//server/share10/"),
+        ('{"//server/share",}{10..10..1}/x/y', None, "//server/share10/"),
+        # A `,` inside a nested brace, read from as a start after other text, which only refuses more, through the
+        # braces it lies inside.
+        ("{x{a,C},}:y", None, "C:/"),
+        # A path an inner brace starts, where the outer brace's alternatives start none, ends with the outer brace's
+        # alternative, after a brace before it too; and a `{` that opens no expansion is read from the point after it.
+        ('{x{a,"/d"},b}', None, "/d"),
+        ('{x{a,b}{c,"/d"},e}', None, "/d"),
+        ('x{"/d/x"}', None, "/d/"),
+        # A number's first and last items each start a share of their own, so its shares are several.
+        ('{"//",}{9..10}/x', None, "."),
+        # As many starts as are read, which are read, in a word long enough for the work (WORK_READ).
+        ("{" + ",".join(BRACE_LETTERS[:64]) + "}{" + ",".join(BRACE_LETTERS[:64]) + "}" + "x" * 2048, None, None),
+    ],
+)
+def test_a_brace_alternative_s_root_is_the_root_of_the_path_it_starts(
+    target: str, home: str | None, folder: str | None
+) -> None:
+    tail = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
+    # Each root is named by the folder it is the root of, so the cases tell the folders apart on every platform.
+    with mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"):
+        assert (None if folder is None else f"root of {folder}") == hub_guard.alternative_root(tail, home)
+
+
+def test_a_separator_s_alternative_is_read_for_its_root_to_a_length_however_its_items_run() -> None:
+    # A number's item is read whole, its characters counted against the length read.
+    tail = bash_syntax.simple_commands('echo {"//",}{10..10}/x')[0].words[1]
+    with (
+        mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"),
+        mock.patch.object(hub_guard, "ROOT_READ", 4),
+    ):
+        assert hub_guard.alternative_root(tail, None) == "root of //10"
+
+
+# Paths on several roots, and more starts than are read, as in the first two of the first alternative's or the path of
+# a separator's, each of which only a target Bash makes several words of, and refuses, holds: the match is judged
+# below the root of the drive the command runs on, as an expansion that may hold any names is.
+@pytest.mark.parametrize(
+    "target",
+    [
+        '{"/a","/b"}',
+        "{/a,//b}",
+        '{"/",}{A..z}{A..z}{A..z}',
+        "{" + ",".join(BRACE_LETTERS) + "}{" + ",".join(BRACE_LETTERS) + "}",
+    ],
+)
+def test_a_brace_alternative_s_root_is_the_drive_s_where_it_cannot_be_one(target: str) -> None:
+    tail = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
+    with mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"):
+        assert hub_guard.alternative_root(tail, None) == "root of ."
+
+
+# A brace nested deeper, a run of braces longer, and a name longer than Python's recursion limit, each read whole.
+@pytest.mark.parametrize(
+    ("target", "folder"),
+    [
+        ("{," * 1500 + '"/x"' + "}" * 1500, "/x"),
+        ("{,}" * 2000 + "/x", "/x"),
+        ('{"/",}' + "a" * 1100 + "/b", "/aa"),
+        ('{"//",}' + "a" * 1100 + "/b", "//" + "a" * (1024 - 2)),
+    ],
+    ids=["nested", "run", "long name", "long share"],
+)
+def test_a_brace_alternative_is_read_however_deep_or_long_its_word(target: str, folder: str) -> None:
+    tail = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
+    with mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"):
+        assert hub_guard.alternative_root(tail, None) == f"root of {folder}"
+
+
+class CountedReads(tuple):  # type: ignore[type-arg]  # a tuple of any items, as the reader's tuples are
+    """A tuple that counts the items a reader visits in it: each item an index, an iteration, a membership test, or a
+    slice reaches, the slice's included."""
+
+    visited = 0
+
+    @override
+    def __getitem__(self, key: Any) -> Any:
+        found = super().__getitem__(key)
+        CountedReads.visited += len(found) if isinstance(key, slice) else 1
+        return found
+
+    @override
+    def __iter__(self) -> Iterator[Any]:
+        for item in super().__iter__():
+            CountedReads.visited += 1
+            yield item
+
+    @override
+    def __contains__(self, item: object) -> bool:
+        CountedReads.visited += len(self)
+        return super().__contains__(item)
+
+
+@pytest.fixture
+def counted_reads() -> Iterator[type[CountedReads]]:
+    CountedReads.visited = 0
+    yield CountedReads
+    CountedReads.visited = 0
+
+
+# The reader visits a brace's commas a bounded number of times however many the brace holds, and each character of a
+# word's nested braces at most a few times when it reads them for a sequence: a reader that scans the commas at each
+# comma, or each pair's characters, does work that grows as their square. The work is counted, never timed.
+@pytest.mark.parametrize("item", ["", "a"])
+def test_a_brace_s_commas_are_read_a_bounded_number_of_times_however_many(
+    item: str, counted_reads: type[CountedReads]
+) -> None:
+    commas = 2000
+    tail = bash_syntax.simple_commands("echo {" + f"{item}," * commas + "/x}")[0].words[1]
+    original = hub_guard.brace_expansions
+
+    def counted(characters: tuple[tuple[str, bool], ...]) -> dict[int, hub_guard.BraceExpansion]:
+        return {
+            start: dataclasses.replace(brace, commas=counted_reads(brace.commas))
+            for start, brace in original(characters).items()
+        }
+
+    with (
+        mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"),
+        mock.patch.object(hub_guard, "brace_expansions", counted),
+    ):
+        assert hub_guard.alternative_root(tail, None) == "root of /x"
+    assert counted_reads.visited <= 8 * commas
+
+
+def test_nested_braces_are_read_for_a_sequence_once_each(counted_reads: type[CountedReads]) -> None:
+    depth = 2000
+    characters = counted_reads((character, False) for character in "{" * depth + "a..b" + "}" * depth)
+    found = hub_guard.brace_expansions(characters)
+    assert found[depth - 1].items == ("a", "b")
+    assert counted_reads.visited <= 8 * len(characters)
+
+
+# A brace whose alternatives start a share's paths of many lengths, followed by one of many alternatives, which makes
+# as many words as their product: the points the reader reads are bounded by the word's length, past which the match
+# is judged below the root of the drive the command runs on.
+def test_a_brace_target_s_points_read_are_bounded_by_its_length() -> None:
+    target = '{"//",}{' + ",".join("a" * length for length in range(1, 201)) + "}{" + "," * 2000 + "}"
+    tail = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
+    original = hub_guard.BraceWord.steps
+    calls = 0
+
+    def counted(self: hub_guard.BraceWord, point: tuple[int, int, int, int, int]) -> Any:
+        nonlocal calls
+        calls += 1
+        return original(self, point)
+
+    with (
+        mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"),
+        mock.patch.object(hub_guard.BraceWord, "steps", counted),
+    ):
+        assert hub_guard.alternative_root(tail, None) == "root of ."
+    assert calls <= 2 * hub_guard.WORK_READ * (len(target) + 1)
+
+
+# Long alternatives of different lengths before braces that make many words of each: a separator's path is read to
+# three characters, which hold its root, and a share's, which may hold long names, only while the starts its points
+# hold together stay in proportion to the word's length, past which the match is judged below the root of the drive
+# the command runs on. The starts held are counted, never timed or weighed.
+@pytest.mark.parametrize("start", ["/", "//"])
+def test_a_brace_target_s_starts_held_are_bounded_by_its_length(start: str) -> None:
+    alternatives = ",".join(letter * (300 + index) for index, letter in enumerate("abcd"))
+    target = f'{{"{start}",}}{{{alternatives}}}' + "{a,b}" * 8
+    tail = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
+    words: list[hub_guard.BraceWord] = []
+    original = hub_guard.BraceWord.__init__
+
+    def recorded(self: hub_guard.BraceWord, characters: tuple[tuple[str, bool], ...]) -> None:
+        original(self, characters)
+        words.append(self)
+
+    with (
+        mock.patch.object(hub_guard, "pattern_root", lambda each: f"root of {each}"),
+        mock.patch.object(hub_guard.BraceWord, "__init__", recorded),
+    ):
+        assert hub_guard.alternative_root(tail, None) == "root of ."
+    held = sum(len(starts) for starts in words[0].read.values())
+    assert held <= 2 * hub_guard.WORK_READ * (len(target) + 1)
+
+
+# Starts joined one after another are spelled as their text, and every character spelled is charged to the read's
+# budget, so a start whose number named itself would raise TooManyWords rather than spell forever.
+def test_a_start_joined_to_another_is_spelled_as_their_text() -> None:
+    word = hub_guard.BraceWord(tuple((character, False) for character in "abcd"))
+    first = word.joined("cd", 0)
+    second = word.joined("ab", first)
+    assert (word.spelled(first), word.spelled(second), word.spelled(0)) == ("cd", "abcd", "")
+
+
+# A number of so many digits, a `{1..<digits>}` sequence, whose item a share's read joins to each start after it.
+BRACE_DIGITS = "".join(str((index * 7) % 10) for index in range(1000))
+
+
+# Every shape a brace target has made the reader's work outgrow the time it is given in: many commas, many short
+# alternatives, deep nesting, alternatives of many lengths, long alternatives before braces making many words, a share
+# read on through a long name, long number items joined to many starts, and many long starts spelled. The reader's
+# work, every step it takes from a point and each start it goes on to, and each character it joins to a start or
+# spells, is counted from outside it, never timed or weighed, and stays within one budget in proportion to the word's
+# length, past which the match is judged below the root of the drive the command runs on.
+@pytest.mark.parametrize(
+    "target",
+    [
+        "{" + "," * 20000 + "/x}",
+        "{" + "a," * 10000 + "/x}",
+        "{," * 1500 + '"/x"' + "}" * 1500,
+        '{"//",}{' + ",".join("a" * length for length in range(1, 201)) + "}{" + "," * 2000 + "}",
+        '{"/",}{' + ",".join(letter * (300 + index) for index, letter in enumerate("abcd")) + "}" + "{a,b}" * 8,
+        '{"//",}{' + ",".join(letter * (300 + index) for index, letter in enumerate("abcd")) + "}" + "{a,b}" * 8,
+        '{"//",}' + "a" * 1100 + "/b",
+        '{"//",}{' + ",".join(f"{{1..{BRACE_DIGITS}}}" + "{a,b}" * 8 for _ in range(3)) + "}",
+        '{"//",}{' + ",".join(BRACE_LETTERS[:32]) + "}{" + ",".join(BRACE_LETTERS[:64]) + "}" + "a" * 3000,
+    ],
+    ids=[
+        "commas",
+        "short alternatives",
+        "nested",
+        "lengths",
+        "long alternatives",
+        "long shares",
+        "long share",
+        "numbers",
+        "spelled shares",
+    ],
+)
+def test_a_brace_target_s_reading_work_is_bounded_by_its_length(target: str) -> None:
+    tail = bash_syntax.simple_commands(f"echo {target}")[0].words[1]
+    work = 0
+    steps, joined, spelled = hub_guard.BraceWord.steps, hub_guard.BraceWord.joined, hub_guard.BraceWord.spelled
+
+    def counted_steps(self: hub_guard.BraceWord, point: tuple[int, int, int, int, int]) -> Any:
+        nonlocal work
+        following = steps(self, point)
+        work += 1 + sum(1 + len(each) for each, _ in following or ())
+        return following
+
+    def counted_joined(self: hub_guard.BraceWord, each: str, rest: int) -> int:
+        nonlocal work
+        work += 1 + len(each)
+        return joined(self, each, rest)
+
+    def counted_spelled(self: hub_guard.BraceWord, number: int) -> str:
+        nonlocal work
+        spelling = spelled(self, number)
+        work += 1 + len(spelling)
+        return spelling
+
+    with (
+        mock.patch.object(hub_guard.BraceWord, "steps", counted_steps),
+        mock.patch.object(hub_guard.BraceWord, "joined", counted_joined),
+        mock.patch.object(hub_guard.BraceWord, "spelled", counted_spelled),
+    ):
+        hub_guard.alternative_root(tail, None)
+    assert work <= 2 * hub_guard.WORK_READ * (len(target) + 1)
 
 
 @functools.cache
