@@ -79,6 +79,7 @@ from test_review_documents import (
     word_document,
 )
 from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON, STEERED_KEY
+from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
 # Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
 DENIABLE = unittest.skipUnless(can_deny_access(), "a mode refuses root nothing on Linux and macOS")
@@ -8581,6 +8582,20 @@ class DocumentBaseRefusalTests(PipelineFixture):
             )
         self.assertEqual([blob], reads)
 
+    def test_prepare_notes_a_base_blob_git_refuses_at_length_on_one_line_cut_after_500_characters(self) -> None:
+        blob = self.changed_document(word_document(paragraph("Scope", style="Titre1"), paragraph("Keep one queue.")))
+        original = self.services.git
+
+        def unreadable_base(arguments: Sequence[str], timeout: float) -> GitResult:
+            if list(arguments[-3:]) == ["cat-file", "blob", blob]:
+                return GitResult(1, "", LONG_OUTPUT)
+            return original(arguments, timeout)
+
+        # The note's reason, git's own cut once already, is cut again where the whole passes 500 characters.
+        whole = f"The checkout did not return blob {blob}: {CUT_REASON}"
+        with mock.patch.object(self.services, "git", unreadable_base):
+            self.assert_base_refused(f"it could not be read: {whole[:500].rstrip()}...")
+
     def test_prepare_notes_an_oversized_base_and_shows_every_head_line_as_added(self) -> None:
         buffer = io.BytesIO(word_document(paragraph("Scope", style="Titre1"), paragraph("Keep one queue.")))
         with zipfile.ZipFile(buffer, "a", zipfile.ZIP_STORED) as package:
@@ -9408,6 +9423,16 @@ class LocalCommitTests(unittest.TestCase):
         with self.assertRaisesRegex(review_run.PipelineError, pattern):
             review_snapshot.ensure_local_commit(Path("C:/checkout"), "have", "refs/pull/1/head", runner)
         self.assertFalse(any("fetch" in call for call in calls), calls)
+
+    def test_a_commit_git_cannot_look_up_at_length_is_named_on_one_line_cut_after_500_characters(self) -> None:
+        def runner(arguments: Sequence[str], timeout: float) -> GitResult:
+            return GitResult(128, "", LONG_OUTPUT)
+
+        with self.assertRaises(review_run.PipelineError) as raised:
+            review_snapshot.ensure_local_commit(Path("C:/checkout"), "have", "refs/pull/1/head", runner)
+        self.assertEqual(
+            f"git cannot tell whether {Path('C:/checkout')} holds commit have: {CUT_REASON}", str(raised.exception)
+        )
 
     def test_fetches_into_one_checkout_are_serialized_and_not_repeated(self) -> None:
         present: set[str] = set()

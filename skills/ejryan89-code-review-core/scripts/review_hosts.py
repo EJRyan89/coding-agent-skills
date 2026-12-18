@@ -27,7 +27,7 @@ import versions
 from atomic_file import present_when_replaced
 from bounded_process import run_bounded, without_repository_variables
 from executable_locator import COPILOT_LABEL, COPILOT_PROGRAM_INSTALL, ShellScriptsOnly, find_only_program
-from flat_text import flat_text, reason_line
+from flat_text import reason_line
 from git_client import GitClient, GitError
 from job_tree import JobRefused, process_tree
 from path_containment import resolved_path, strictly_resolved_path, within
@@ -389,7 +389,7 @@ def bounded_workspace(workspace: Path) -> None:
         bound_search(workspace, GitClient())
     except GitError as exc:
         raise RuntimeContractError(
-            f"The Copilot workspace could not be made a git repository: {flat_text(str(exc))}"
+            f"The Copilot workspace could not be made a git repository: {reason_line(str(exc))}"
         ) from exc
 
 

@@ -46,6 +46,7 @@ from review_runtime import SOURCE_SNAPSHOT_MANIFEST, RuntimeContractError
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_path_containment import resolving_as_python_312
 from test_review_archive import unstatable
+from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
 # A review skill run as an entrypoint reviewer keeps its repository paths when prepare materializes it, so its
 # reviewer root holds the folders Copilot CLI loads skills and agents from at the top of an added directory.
@@ -823,6 +824,20 @@ class AddedRootTests(unittest.TestCase):
             self.assertNotIn("\n", str(raised.exception), "git's lines are flattened to one")
             client.output.assert_called_once_with(["init", "--quiet"], directory=isolation / "workspace")
             self.assertFalse((isolation / "copilot-home" / "settings.json").exists())
+
+    def test_a_failing_git_init_s_long_stderr_is_its_reason_on_one_line_cut_after_500_characters(self) -> None:
+        def failing(command: Sequence[str], timeout: float) -> GitResult:
+            del command, timeout
+            return GitResult(128, "", LONG_OUTPUT)
+
+        with (
+            mock.patch.object(review_hosts, "GitClient", return_value=GitClient(failing)),
+            self.assertRaises(RuntimeContractError) as raised,
+        ):
+            isolated_copilot_environment(self.root / "isolation", {}, added_roots=[])
+        self.assertEqual(
+            f"The Copilot workspace could not be made a git repository: {CUT_REASON}", str(raised.exception)
+        )
 
     def test_a_failing_git_init_is_named_as_git_names_it(self) -> None:
         def failing(command: Sequence[str], timeout: float) -> GitResult:

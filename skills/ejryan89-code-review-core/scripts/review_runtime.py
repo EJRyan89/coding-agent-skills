@@ -3149,7 +3149,7 @@ def github_tarball_fetcher(repository: str, commit: str, target: Path, github: G
         client.download(["api", f"repos/{repository}/tarball/{commit}"], target)
         tree = client.json(["api", f"repos/{repository}/git/trees/{commit}?recursive=1"])
     except GitHubError as exc:
-        raise RuntimeContractError(f"Cannot download {repository}@{commit}: {exc}") from exc
+        raise RuntimeContractError(f"Cannot download {repository}@{commit}: {reason_line(str(exc))}") from exc
     verify_github_tarball(target, tree, repository=repository, commit=commit)
 
 

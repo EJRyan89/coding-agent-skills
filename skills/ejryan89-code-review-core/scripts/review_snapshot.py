@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import json_writer
 from diff_paths import HUNK_HEADER, header_text, quote
-from flat_text import flat_text, reason_line
+from flat_text import reason_line
 from git_client import GitClient, GitError, Runner
 from github_client import GitHubError, replace_undecodable
 from path_keys import path_key
@@ -74,7 +74,9 @@ def _has_commit(checkout: Path, commit: str, git: Runner) -> bool:
     try:
         return GitClient(git).commit_of(commit, directory=checkout) is not None
     except GitError as exc:
-        raise PipelineError(f"git cannot tell whether {checkout} holds commit {commit}: {exc}") from exc
+        raise PipelineError(
+            f"git cannot tell whether {checkout} holds commit {commit}: {reason_line(str(exc))}"
+        ) from exc
 
 
 _FETCH_LOCKS: dict[str, threading.Lock] = {}
@@ -590,7 +592,7 @@ def _extracted_base(form: str, old: str | None, blob: str | None, read_base: Bas
     except ExtractionRefused as exc:
         return "", str(exc)
     except (GitHubError, RuntimeContractError) as exc:
-        return "", f"it could not be read: {flat_text(str(exc))}"
+        return "", f"it could not be read: {reason_line(str(exc))}"
 
 
 def _document_diffs(

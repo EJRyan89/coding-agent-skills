@@ -552,7 +552,8 @@ def evaluate_condition(
         ) from exc
     except OSError as exc:
         raise SpecialistError(f"Condition script could not run: {script}: {exc}") from exc
-    # A script states its error last, as a traceback does, so a long reason keeps its end.
+    # A script states its error last, as a traceback does, so a long reason keeps the end of the output the runner
+    # kept: its first CONDITION_OUTPUT_BYTES, and the runner's note of the cut past them.
     stderr, stdout = (
         reason_line(stream.decode("utf-8", "replace"), end=True) for stream in (process.stderr, process.stdout)
     )

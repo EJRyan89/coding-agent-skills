@@ -166,6 +166,7 @@ from review_run import (
     _write_run,
     apply_default_model,
     command_script,
+    failure_reason,
     load_run,
     mark_dispatched,
     remove_run,
@@ -1715,7 +1716,7 @@ def _item_reason(error: BaseException | None) -> str:
     """Why one pull request failed: an expected error's message, or an unexpected one's type and message, as
     run_main would name it."""
     if error is None or isinstance(error, EXPECTED_ERRORS):
-        return str(error)
+        return failure_reason(error)
     return failed_line(error).removeprefix("FAILED ")
 
 
@@ -1977,7 +1978,7 @@ def _translate_errors(
     try:
         return handler(args, services)
     except EXPECTED_ERRORS as exc:
-        print(single_line(f"FAILED {exc}"))
+        print(single_line(f"FAILED {failure_reason(exc)}"))
         return 1
 
 

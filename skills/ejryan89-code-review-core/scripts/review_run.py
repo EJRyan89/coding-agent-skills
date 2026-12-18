@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import file_presence
 import json_writer
 from executable_locator import PYTHON
+from flat_text import reason_line
 from git_client import Runner, subprocess_runner
 from github_client import GitHubError
 from link_probe import is_plain_file
@@ -281,6 +282,12 @@ EXPECTED_ERRORS = (
     OSError,
     UnicodeError,  # a decoding fault the boundary did not absorb still ends as FAILED, never a traceback
 )
+
+
+def failure_reason(error: BaseException | None) -> str:
+    """An expected error's message as the reason a FAILED line gives: a GitHubError's through `reason_line`, since
+    it carries gh's stderr whole, and any other's as it is."""
+    return reason_line(str(error)) if isinstance(error, GitHubError) else str(error)
 
 
 @dataclass

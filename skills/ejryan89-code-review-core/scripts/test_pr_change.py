@@ -26,6 +26,7 @@ from pr_change import (
     with_modes,
 )
 from review_github import GitHubClient, GitHubFieldError, read_merge_base_commit
+from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
 REVIEWED = "a" * 40
 HEAD = "d" * 40
@@ -269,6 +270,13 @@ class ChangeDetectorTests(unittest.TestCase):
                 self.assertEqual("owner/repo#7", raised.exception.pull)
                 self.assertEqual("HTTP 502: Bad Gateway", raised.exception.reason)
                 self.assertEqual("owner/repo#7 HTTP 502: Bad Gateway", str(raised.exception))
+
+    def test_a_failed_call_s_long_reason_is_given_on_one_line_cut_after_500_characters(self) -> None:
+        files = comparison(changed("a.py", "b"))
+        client = FakeClient({REVIEWED: GitHubError(LONG_OUTPUT.strip(), kind="forbidden"), HEAD: files})
+        with self.assertRaises(ComparisonError) as raised:
+            ChangeDetector(client).detect("owner/repo", 7, "main", REVIEWED, HEAD)
+        self.assertEqual((f"owner/repo#7 {CUT_REASON}", CUT_REASON), (str(raised.exception), raised.exception.reason))
 
     def test_a_failed_read_ahead_is_reported_by_its_detection_alone_and_never_read_again(self) -> None:
         files = comparison(changed("a.py", "b"))

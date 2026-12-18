@@ -3930,6 +3930,16 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         said = ("frame " * 100 + "ValueError: boom")[-500:].lstrip()
         self.assertEqual(f"Condition script failed: tools/window.py: ...{said}", str(raised.exception))
 
+    def test_a_condition_script_s_long_error_on_stdout_alone_is_its_reason_keeping_its_end(self) -> None:
+        # A script that wrote no stderr is named by its stdout, cut the same way.
+        self.use_condition(
+            "import sys\nsys.stdout.write('frame\\n' * 100 + 'ValueError: boom\\n')\nsys.exit(2)\n", "printed"
+        )
+        with self.assertRaises(rs.SpecialistError) as raised:
+            self.plan()
+        said = ("frame " * 100 + "ValueError: boom")[-500:].lstrip()
+        self.assertEqual(f"Condition script failed: tools/window.py: ...{said}", str(raised.exception))
+
     def test_a_condition_script_reads_no_stdin_of_the_reviews(self) -> None:
         self.use_condition(
             "import sys\ngiven = sys.stdin.read()\nprint(repr(given))\nsys.exit(0 if given == '' else 2)\n",
