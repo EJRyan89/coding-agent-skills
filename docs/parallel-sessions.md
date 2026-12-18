@@ -769,19 +769,25 @@ grammar's limits, as a `for` or `select` loop whose body is a `{ }` group, a res
 inside an `=~` regex's parentheses, an unclosed `$[` or `$((` inside a `${ }`, or a backslash and newline that split an
 unquoted `$` from the `(` or `{` after it. It could not read one either when it holds a form `bash_syntax.py` refuses
 (`Word.refusal`), as Bash 5.3's `${ command; }`, whose commands Bash runs unread; when substitutions or shells nest
-more than four deep; when pwsh could not read it or answered with a tree the reader could not list; and, while no
+more than four deep; when pwsh could not read it or answered with a tree the reader could not list, or whose
+statements leave out one of its commands or file redirections; when PowerShell hands a native program the words
+after `--%`, which it reads as a word the text does not settle; when a start-up runs an `-EncodedCommand`, whose
+script, decoded as pwsh decodes it, Base64 of UTF-16LE text, it also reads as a `-Command` script; and, while no
 guarded hub is in view or before the hubs in view are known, when a reader or the judge fails, the event's folder
 included. The text may run git or write a file when it holds the word `git` or `gh`, in any case, with only quotes,
 PowerShell's typographic ones (U+2018 to U+201E) among them, a backslash, a `$`, a backquote, or a line break between
 its letters, and no letter, digit, or `_` just before or after it but across one of those, so a Windows path as
 `C:\tools\git.exe` holds git; a `>`, quoted or not, but for a duplication, as
 `2>&1` or `>&-`, and one to `/dev/null`; or an ANSI-C string's `$'` or PowerShell's `` `u{ `` escape, either of which
-may spell any letter. So `github`, `digit`, and `$xgit` hold no git, while `.git` and `--git-dir` do. The scan reads
+may spell any letter. An `-EncodedCommand`'s decoded script is scanned with the text, and one the guard could not
+decode may run git. So `github`, `digit`, and `$xgit` hold no git, while `.git` and `--git-dir` do. The scan reads
 letters as the text writes them, not as a brace expansion makes them, so `gi{t,}`, `{g,}it`, `g{i,x}t`, and
 `gi{s..u}`, each of which Bash expands to a word git, hold no git for it, while `{git,}` does, since a `{` is no
 letter. The refusal names
 what the guard could not read and what the text holds, and asks for the syntax to be fixed or the command written in
-plain Bash with literal words, for pwsh 7 to be installed, or for the command to be run again; a command it could not
+plain Bash with literal words, for pwsh 7 to be installed, for the words after `--%` to be written as arguments
+PowerShell reads or an encoded script in plain text with `-Command`, or for the command to be run again; a command
+it could not
 read whose text holds none of them is allowed with a note on stderr.
 
 These forms are read more coarsely than the shell runs them, so a git call they reach is refused as above:
@@ -881,9 +887,8 @@ Within what it reads, it judges only what the text shows, so these too are left 
 - `shopt -s cdable_vars`, after which a later `cd name` goes to the directory a variable of that name holds, where the
   guard places it in a folder of that name;
 - a command the guard could not read whose text runs git or writes a file by a spelling the scan does not find, as a
-  program's name a substitution or a variable computes, `g$(printf it)`, or a write by a program other than git, which
-  any read command may make too;
-- a PowerShell file redirection the reader's statements do not reach, which is allowed with a note;
+  program's name a substitution or a variable computes, `g$(printf it)` or a `%NAME%` after `--%`, or a write by a
+  program other than git, which any read command may make too;
 - the words `xargs` adds from its input, which the guard takes as one word after the command it runs, and the string
   its `-I`, `-i`, or `--replace` replaces, which it reads as the literal it is;
 - an assignment or a `-C` inside the line `env -S` or `--split-string` splits;

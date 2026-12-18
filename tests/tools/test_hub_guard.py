@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import dataclasses
 import functools
@@ -171,6 +172,8 @@ BASH_SYNTAX_STEP = (
 NESTED_STEP = "Write it with substitutions and shells nested no more than 4 deep, and run it again."
 PWSH_MISSING_STEP = "Install PowerShell 7 (pwsh) so the guard can read PowerShell commands, or run it from a terminal."
 PWSH_UNFINISHED_STEP = "Run it again, as shorter commands if it is long."
+STOP_PARSING_STEP = "Write the words after --% as arguments PowerShell reads, and run it again."
+ENCODED_STEP = "Write the script in plain text with -Command, and run it again."
 # The refusals that judge no call's place: the guard failing, or not reading the command, and a fast-forward whose refs
 # it could not list.
 UNJUDGED = (
@@ -185,6 +188,8 @@ ELSEWHERE_STEPS = (
     NESTED_STEP,
     PWSH_MISSING_STEP,
     PWSH_UNFINISHED_STEP,
+    STOP_PARSING_STEP,
+    ENCODED_STEP,
     "Write the directory into the command itself, as `git -C <dir>` or `cd <dir> &&`, and run it again.",
     HUB_ELSEWHERE_STEP,
     "Write out the git call it stands for and run it again.",
@@ -1319,6 +1324,52 @@ class FailedReadTests(GuardTestCase):
                 self.assertNotIn(second, self.reason)
                 self.assertTrue(self.reason.endswith(step), self.reason)
 
+    def test_words_after_stop_parsing_are_a_part_the_guard_could_not_read(self) -> None:
+        # PowerShell hands a native program the text after --% as written, so the guard reads it as a part it could
+        # not read, refused where the text may run git or write a file, outside any repository as well.
+        outside = self.root / "not-a-repository"
+        outside.mkdir(exist_ok=True)
+        for command in ("git status --% -s", "bash --% -c 'git commit -m x'", "env --% git commit -m x"):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.powershell(command, outside))
+                self.assertTrue(self.reason.startswith("The guard could not read this command ("), self.reason)
+                self.assertIn("is handed words after --% that the text does not settle", self.reason)
+                self.assertIn("and it holds the word git", self.reason)
+                self.assertTrue(self.reason.endswith(STOP_PARSING_STEP), self.reason)
+        self.assertIsNone(self.powershell("bash --% -c 'echo x'", outside))
+
+    def test_an_encoded_command_is_a_part_the_guard_could_not_read_its_decoded_script_scanned(self) -> None:
+        # pwsh decodes -EncodedCommand's word as Base64 of UTF-16LE, so the guard scans the script it decodes with the
+        # command's text, and reads it as a -Command script, so one encoded inside it is decoded too.
+        outside = self.root / "not-a-repository"
+        outside.mkdir(exist_ok=True)
+
+        def encoded(script: str) -> str:
+            return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+
+        commit = encoded("git commit -m x")
+        for tool, command, trigger in (
+            ("PowerShell", f"pwsh -EncodedCommand {commit}", "the word git"),
+            # pwsh passes over blanks and line breaks inside the word, as .NET's Base64 reader does.
+            ("PowerShell", f"pwsh -e '{commit[:8]} {commit[8:]}'", "the word git"),
+            ("PowerShell", f"pwsh -e {encoded('Write-Output x > notes.txt')}", "a redirection `>`"),
+            ("PowerShell", f"pwsh -e {encoded('pwsh -e ' + commit)}", "the word git"),
+            ("Bash", f"pwsh -EncodedCommand {commit}", "the word git"),
+            # A word pwsh would not decode, or that decodes to no UTF-16 text, is refused as well.
+            ("PowerShell", "pwsh -EncodedCommand AAA", "an -EncodedCommand script the guard could not decode"),
+            ("PowerShell", "pwsh -EncodedCommand 'A!AA'", "an -EncodedCommand script the guard could not decode"),
+            ("PowerShell", "pwsh -EncodedCommand AA==", "an -EncodedCommand script the guard could not decode"),
+        ):
+            with self.subTest(tool=tool, command=command):
+                decision = self.powershell(command, outside) if tool == "PowerShell" else self.bash(command, outside)
+                self.assertEqual("deny", decision)
+                self.assertTrue(self.reason.startswith("The guard could not read this command ("), self.reason)
+                self.assertIn("-EncodedCommand runs a script its text spells encoded", self.reason)
+                self.assertIn(f"and it holds {trigger}", self.reason)
+                self.assertTrue(self.reason.endswith(ENCODED_STEP), self.reason)
+        self.assertIsNone(self.powershell(f"pwsh -e {encoded('Get-Date')}", outside))
+        self.assertIsNone(self.bash(f"pwsh -e {encoded('Get-Date')}", outside))
+
     def test_a_shell_nested_past_the_limit_in_powershell_is_refused_where_it_may_run_git(self) -> None:
         def quoted(text: str) -> str:
             return "'" + text.replace("'", "''") + "'"
@@ -1355,6 +1406,14 @@ class FailedReadTests(GuardTestCase):
             ).encode("utf-8"),
             b"",
         )
+        # A tree whose statements reach no command that carries its one file redirection.
+        unredirected = Finished(
+            0,
+            json.dumps({"nodes": ["ScriptBlockAst"], "commands": [], "statements": [], "fileRedirections": 1}).encode(
+                "utf-8"
+            ),
+            b"",
+        )
         for failing, patch, step in (
             ("not found", mock.patch.object(platform_support, "find_pwsh", return_value=None), PWSH_MISSING_STEP),
             (
@@ -1377,6 +1436,11 @@ class FailedReadTests(GuardTestCase):
             (
                 "a command no statement reaches",
                 mock.patch.object(hub_guard, "run_bounded", return_value=unreached),
+                PWSH_UNFINISHED_STEP,
+            ),
+            (
+                "a file redirection no statement reaches",
+                mock.patch.object(hub_guard, "run_bounded", return_value=unredirected),
                 PWSH_UNFINISHED_STEP,
             ),
         ):
@@ -5220,7 +5284,7 @@ class UnderstoodSetTests(GuardTestCase):
         # git's words before --% are read as written, its subcommand among them, and the text after it as a word the
         # text does not settle, which may be an option that writes: git's own words after --% once went unread, so a
         # read-only form's write into the hub ran from a worktree. In a worktree, git status given such a word is
-        # allowed, as `git status "$X"` is there.
+        # refused too, since the text after --% is also a part the guard could not read, and its text holds git.
         for command, cwd in (
             ("git status --% --short", self.hub),
             (f'git log --% -n 1 "--output={self.hub}/x"', self.hub),
@@ -5229,7 +5293,10 @@ class UnderstoodSetTests(GuardTestCase):
             with self.subTest(command=command, cwd=cwd.name):
                 self.assertEqual("deny", self.powershell(command, cwd))
                 self.assertIn("a word the text does not settle", self.reason)
-        self.assertIsNone(self.powershell("git status --% --short", self.tree))
+        self.assertEqual("deny", self.powershell("git status --% --short", self.tree))
+        self.assertTrue(self.reason.startswith("The guard could not read this command (git is handed words after --%"))
+        self.assertTrue(self.reason.endswith(STOP_PARSING_STEP), self.reason)
+        self.assertIsNone(self.powershell("Write-Output --% --short", self.tree))
         # The location options before --% still bring the hub they name into view: from a folder outside every
         # repository, the same command without --% is a read-only form there, and with it the hub's git call runs a
         # subcommand the text does not settle.
@@ -5259,11 +5326,17 @@ class UnderstoodSetTests(GuardTestCase):
         ):
             with self.subTest(command=command, outside=True):
                 self.assertEqual("deny", self.powershell(command, outside, unshared))
-        # The same scripts on a folder outside every repository, with no hub in view, stay allowed.
+        # The same scripts on a folder outside every repository, with no hub in view, are refused too, since the text
+        # after --% is a part the guard could not read and their text holds git; one whose text holds nothing that may
+        # run git stays allowed.
         for command in (
             f"pwsh -c \"git -C '{outside}' status\" --% x",
             f"bash -c \"git -C '{outside}' status\" --% x",
         ):
+            with self.subTest(command=command, outside=True):
+                self.assertEqual("deny", self.powershell(command, outside, unshared))
+                self.assertTrue(self.reason.endswith(STOP_PARSING_STEP), self.reason)
+        for command in ("pwsh -c 'Get-Date' --% x", "bash -c 'echo x' --% x"):
             with self.subTest(command=command, outside=True):
                 self.assertIsNone(self.powershell(command, outside, unshared))
         # The nearest admitted forms: the same programs given literal words, --% before a program the guard does not
@@ -5331,8 +5404,11 @@ class UnderstoodSetTests(GuardTestCase):
             nested = f"pwsh -c {quoted(nested)}"
         self.assertEqual("deny", self.powershell(nested, outside, unshared))
         self.assertIn("could not tell which git subcommand runs", self.reason)
-        # A stopped program the guard reads only for the --% is allowed where no hub is in view, with its note.
-        self.assertIsNone(self.powershell("env --% git status", outside, unshared))
+        # A stopped program the guard reads only for the --% is a part it could not read where no hub is in view:
+        # refused where its text holds git, and allowed with its note where it holds nothing that may run git.
+        self.assertEqual("deny", self.powershell("env --% git status", outside, unshared))
+        self.assertTrue(self.reason.endswith(STOP_PARSING_STEP), self.reason)
+        self.assertIsNone(self.powershell("env --% echo x", outside, unshared))
         self.assertIn("env is handed words after --% that the text does not settle", self.stderr)
         # A wrapper that moves its program is followed elsewhere, and one that does not keeps it where it is.
         self.assertEqual("deny", self.powershell(f"env -C {quoted(str(self.tree))} git commit -m x", self.hub))
@@ -5459,18 +5535,19 @@ class UnderstoodSetTests(GuardTestCase):
                 self.assertIsNone(shell(f"powershell -wd . {script}", tree))
         # An -EncodedCommand's git, whose subcommand the text does not settle, is placed where the start-up starts:
         # from a repository no guarded hub is in view of, one started in the hub is refused, and from the hub one
-        # started elsewhere still is; each with its note.
+        # started elsewhere still is; each with its note. With no hub in view, its decoded script, `git status`, is a
+        # part the guard could not read that holds git, so it is refused as well.
         other, encoded = self.other_repository(), "-EncodedCommand ZwBpAHQAIABzAHQAYQB0AHUAcwA="
-        note = "pwsh -EncodedCommand runs a script the text does not settle"
+        note = "pwsh -EncodedCommand runs a script its text spells encoded"
         for shell in (self.bash, self.powershell):
             for command, cwd, expected in (
-                (f"pwsh -EncodedCommand {encoded.split()[1]}", other, None),
+                (f"pwsh -EncodedCommand {encoded.split()[1]}", other, "deny"),
                 (f"pwsh -WorkingDirectory '{hub}' {encoded}", other, "deny"),
                 (f"pwsh -wd '{other}' {encoded}", hub, "deny"),
             ):
                 with self.subTest(shell=shell.__name__, command=command, cwd=cwd.name):
                     self.assertEqual(expected, shell(command, cwd))
-                    self.assertIn(note, self.stderr if expected else self.stderr + self.reason)
+                    self.assertIn(note, self.stderr + self.reason)
         # From the hub into a worktree by a relative path, the script's git runs in the worktree.
         self.assertIsNone(self.bash("pwsh -wd .claude/worktrees/feat-demo -c 'git commit -m x'", hub))
 

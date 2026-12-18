@@ -915,6 +915,10 @@ NESTED_IT = f"Write it with substitutions and shells nested no more than {NESTIN
 NESTED_REASON = f"substitutions and shells nest more than {NESTING_LIMIT} deep, and the rest is not read"
 PWSH_MISSING_IT = "Install PowerShell 7 (pwsh) so the guard can read PowerShell commands, or run it from a terminal."
 PWSH_UNFINISHED_IT = "Run it again, as shorter commands if it is long."
+STOP_PARSING_IT = "Write the words after --% as arguments PowerShell reads, and run it again."
+ENCODED_IT = "Write the script in plain text with -Command, and run it again."
+# The blanks and line breaks .NET's Base64 reader passes over inside an -EncodedCommand's word.
+BASE64_BLANKS = str.maketrans("", "", " \t\r\n")
 # What may_write looks for in a command the guard could not read. The characters that may stand between the letters of
 # a program's name a shell runs as one word: quotes, PowerShell's typographic ones (U+2018 to U+201B, read as ', and
 # U+201C to U+201E, read as ") among them, a backslash, a `$` before an empty quoted string or expansion, a backquote's
@@ -931,6 +935,7 @@ SCAN_DIGITS = frozenset("0123456789")
 # The one file a redirection may name that writes nothing.
 SCAN_NULL_DEVICE = "/dev/null"
 GIT_TRIGGER = "the word git"
+UNDECODED_TRIGGER = "an -EncodedCommand script the guard could not decode"
 GH_TRIGGER = "the word gh"
 REDIRECTION_TRIGGER = "a redirection `>`"
 ANSI_C_TRIGGER = "an ANSI-C string `$'`"
@@ -1219,6 +1224,9 @@ class Reading:
     # Why the guard could not read part of the command, and the step a refusal ends with, the first such part's: the
     # command is refused where its text may run git or write a file (failed_read_refusal). None where it read it all.
     failed: tuple[str, str] | None = None
+    # The scripts an -EncodedCommand in the command runs, as pwsh decodes them, scanned with its text where the guard
+    # could not read part of it; None for one the guard could not decode.
+    decoded: list[str | None] = field(default_factory=list)
 
     def cannot_read(self, what: str) -> None:
         """A part of a git call's own words the guard does not settle: refused while a guarded hub is in view."""
@@ -3996,8 +4004,9 @@ def read_powershell_start(
     parameter and its value, as ejryan89-skill-core's powershell_startup.startup_command reads them for every reader
     in the repository, and Windows PowerShell's script given by position. An -EncodedCommand, whose text is Base64,
     runs a script the text does not settle, so it is read as a git call whose subcommand the text does not settle,
-    refused while a hub is guarded; a start-up that runs no script the words hold, and a script a word the text does
-    not settle holds, are not read.
+    refused while a hub is guarded, and as a part the guard could not read, its script decoded as pwsh decodes it
+    (encoded_script) scanned with the command's text and read as a -Command script; a start-up that runs no script the
+    words hold, and a script a word the text does not settle holds, are not read.
 
     A start-up PowerShell hands the text after --% (stopped), whose last word here stands for that text, runs words
     the text does not settle: they are read as a git call whose subcommand it does not settle, where the start-up
@@ -4012,7 +4021,12 @@ def read_powershell_start(
         return
     start = startup_directory(program, arguments, command, cwd, reading.environment)
     if command.encoded:
-        reading.notes.append(f"{program} -EncodedCommand runs a script the text does not settle")
+        word = arguments[command.start] if command.start < len(arguments) else None
+        decoded = encoded_script(word)
+        reading.decoded.append(decoded)
+        reading.could_not_read(f"{program} -EncodedCommand runs a script its text spells encoded", ENCODED_IT)
+        if decoded is not None:
+            read_powershell(decoded, start, reading, depth)
         read_git([None], start, reading)
         return
     script = arguments[command.start : command.start + 1 if command.with_arguments else len(arguments)]
@@ -4025,6 +4039,18 @@ def read_powershell_start(
             read_powershell(" ".join([*(str(word) for word in script[:-1]), tail]), start, reading, depth)
     if stopped:
         read_git([None], start, reading)
+
+
+def encoded_script(word: Word) -> str | None:
+    """The script an -EncodedCommand's word runs, as pwsh decodes it: Base64, past blanks and line breaks, of UTF-16LE
+    text. None where the word is not settled, or is no Base64 or no UTF-16LE text, which pwsh may still decode
+    otherwise, so its refusal names it as a script the guard could not decode."""
+    if word is None:
+        return None
+    try:
+        return base64.b64decode(word.translate(BASE64_BLANKS), validate=True).decode("utf-16-le")
+    except ValueError:
+        return None
 
 
 def startup_directory(
@@ -4630,7 +4656,8 @@ def read_powershell_tree(output: dict[str, Any], cwd: Path | None, reading: Read
     for statement in statements:
         directory = reader.read_statement(statement, directory)
     if reader.redirections_read < output.get("fileRedirections", 0):
-        reading.notes.append("a file redirection the reader did not reach")
+        # A part of the command the guard could not read, refused where the text may run git or write a file.
+        reading.could_not_read("a file redirection the reader did not reach", PWSH_UNFINISHED_IT)
 
 
 class PowerShellReader:
@@ -4906,13 +4933,16 @@ class PowerShellReader:
         """A native program a command starts, as PowerShell hands it its words (read_native_program). Where a word after
         the program is --% (STOP_PARSING) and the guard reads the program's words (reads_native_words), PowerShell
         hands the program the rest of the line after --% verbatim, split and with each %NAME% expanded, and never --%
-        itself, so the words before it are read as written and the rest as one word the text does not settle. Only
+        itself, so the words before it are read as written and the rest as one word the text does not settle, and as a
+        part of the command the guard could not read. Only
         here, where PowerShell itself calls the program, is --% PowerShell's; one among the words a wrapper or a shell
         hands on, as in env -S 'git status -- --%', is a word like any other."""
         program = command_name(words[0]) or ""
         arguments = words[1:]
         if STOP_PARSING in arguments and reads_native_words(program, command_wrappers.wrapper_name(program)):
-            self.reading.notes.append(f"{program} is handed words after --% that the text does not settle")
+            self.reading.could_not_read(
+                f"{program} is handed words after --% that the text does not settle", STOP_PARSING_IT
+            )
             cut = arguments.index(STOP_PARSING)
             after = arguments[cut + 1 :]
             tail = None if None in after else " ".join(str(word) for word in after)
@@ -5156,6 +5186,10 @@ def failed_read_refusal(reading: Reading) -> str | None:
     if reading.failed is None:
         return None
     trigger = may_write(reading.text)
+    for decoded in reading.decoded:
+        if trigger is not None:
+            break
+        trigger = UNDECODED_TRIGGER if decoded is None else may_write(decoded)
     if trigger is None:
         return None
     reason, step = reading.failed

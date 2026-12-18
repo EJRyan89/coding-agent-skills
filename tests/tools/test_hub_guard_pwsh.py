@@ -386,8 +386,9 @@ class NodeCatalogueTests(unittest.TestCase):
 
 
 class RedirectionReachTests(unittest.TestCase):
-    def test_a_file_redirection_no_statement_reaches_is_noted(self) -> None:
-        # The tree holds one file redirection, and the statements reach no command that carries it.
+    def test_a_file_redirection_no_statement_reaches_is_a_part_the_guard_could_not_read(self) -> None:
+        # The tree holds one file redirection, and the statements reach no command that carries it: a part of the
+        # command the guard could not read, refused where the text may run git or write a file.
         output = json.dumps(
             {"nodes": ["ScriptBlockAst"], "commands": [], "statements": [], "fileRedirections": 1}
         ).encode("utf-8")
@@ -399,6 +400,7 @@ class RedirectionReachTests(unittest.TestCase):
             hub_guard.read_powershell("x", Path.cwd(), reading)
         self.assertEqual(["a file redirection the reader did not reach"], reading.notes)
         self.assertEqual([], reading.unread)
+        self.assertEqual(("a file redirection the reader did not reach", hub_guard.PWSH_UNFINISHED_IT), reading.failed)
 
 
 class CommandNameTests(unittest.TestCase):
