@@ -22,6 +22,7 @@ Exit status:
 
 from __future__ import annotations
 
+import array
 import base64
 import contextlib
 import enum
@@ -134,25 +135,32 @@ class OperandWriter:
     first is the first of its operands it writes, and count how many from there, None for every one after it,
     counted after its own subcommand's word where the table's key names one; valued are the options that take the
     next word as their value, so that word is no operand; modes are the boolean options of which the last given must
-    be on for it to write at all, as an in-place mode; and stdout are the options with which it writes no operand,
-    printing instead. An empty modes writes without one."""
+    be on for it to write at all, as an in-place mode; stdout are the options with which it writes no operand,
+    printing instead; repository says each operand it writes names a repository, which git looks for with `.git`
+    after it too, and transport that git reads that operand as a transport's, which may be a URL (repository_paths).
+    An empty modes writes without one."""
 
     first: int = 0
     count: int | None = None
     valued: frozenset[str] = frozenset()
     modes: frozenset[str] = frozenset()
     stdout: frozenset[str] = frozenset()
+    repository: bool = False
+    transport: bool = False
 
 
 # The git subcommands that write a file at a path an operand names, each keyed by its name, or by its name and the
 # word of its own subcommand that writes: pack-objects a pack beside its base name, index-pack an index beside its pack,
 # init a repository in its directory, clone its directory after the repository it copies, bundle create its bundle,
 # worktree add the new worktree and worktree move the place it moves one to, mailinfo the message and the patch it
-# splits a mail into, merge-file the merge into its first file unless it prints it or merges objects, and
-# interpret-trailers each file it is given in its in-place mode. Each written operand is judged as a redirection's
-# target is (read_written, hub_protected), from where git starts. `tests/tools/test_hub_guard_git_options.py` holds
-# each writer's valued options to the ones its `-h` lists, and every operand its usage names with a path and every
-# boolean option its `-h` says writes to a row here or to GIT_OPERANDS_READ or GIT_MODES_READ with a reason.
+# splits a mail into, merge-file the merge into its first file unless it prints it or merges objects,
+# interpret-trailers each file it is given in its in-place mode, and send-pack, and receive-pack on the side that
+# receives, the refs and objects of the repository each names, whose hooks run there and whose work tree a
+# receive.denyCurrentBranch of updateInstead updates. Each
+# written operand is judged as a redirection's target is (read_written, hub_protected), from where git starts.
+# `tests/tools/test_hub_guard_git_options.py` holds each writer's valued options to the ones its `-h` lists, and every
+# operand its usage names with a path and every boolean option its `-h` says writes to a row here or to
+# GIT_OPERANDS_READ or GIT_MODES_READ with a reason.
 GIT_OPERAND_WRITERS: dict[str, OperandWriter] = {
     "bundle create": OperandWriter(count=1, valued=frozenset({"--version"})),
     "clone": OperandWriter(
@@ -195,9 +203,18 @@ GIT_OPERAND_WRITERS: dict[str, OperandWriter] = {
         ),
         stdout=frozenset({"--stdout"}),
     ),
+    "receive-pack": OperandWriter(count=1, repository=True),
+    "send-pack": OperandWriter(
+        count=1,
+        valued=frozenset({"--exec", "--push-option", "--receive-pack", "--remote"}),
+        repository=True,
+        transport=True,
+    ),
     "worktree add": OperandWriter(count=1, valued=frozenset({"-b", "-B", "--reason"})),
     "worktree move": OperandWriter(first=1, count=1),
 }
+# A drive's letter and colon, as `C:` opens a Windows path.
+DRIVE_LETTER = re.compile(r"[A-Za-z]:")
 GIT_OPERAND_SUBCOMMANDS = frozenset(key.split(" ")[0] for key in GIT_OPERAND_WRITERS)
 # The subcommands that write a file at a path a file they read names, in a mode their boolean option turns on, so the
 # path is one the text does not settle: apply's --unsafe-paths lets a patch's own paths lie outside the work tree. Each
@@ -221,7 +238,7 @@ GIT_OPERANDS_READ: dict[str, str] = {
     ),
     **dict.fromkeys(("bisect <logfile>", "hash-object <file>", "pack-redundant <pack-filename>"), "reads the file"),
     "fetch-pack <directory>": "names the repository it fetches from",
-    "send-pack <directory>": "names the repository whose refs and objects it updates",
+    "upload-pack <directory>": "names the repository it serves, which it only reads",
     "config <file-option>": "is judged by config_refusal",
     **dict.fromkeys(
         (
@@ -637,9 +654,6 @@ GIT_READ_NAMES: dict[str, str] = {
     "SSH_ASKPASS": "names the program git runs to ask for a credential when GIT_ASKPASS is unset",
     KEY_LOG_VARIABLE: "names the file libcurl, which git's https transport runs, writes each TLS session's keys to",
 }
-
-GLOB = re.compile(r"[*?]|\[.*\]")
-BRACE = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 
 # The PowerShell AST node types (System.Management.Automation.Language, by reflection) the guard understands: a
 # list of pipelines of commands, joined by && and ||, whose elements are constants, strings without expansions, and
@@ -1121,11 +1135,11 @@ class GitCall:
 @dataclass(frozen=True)
 class Write:
     """A file a redirection writes at a path its text names, and what a refusal says writes it, as `The command
-    redirects its output into`; for a pattern, path is the folder every file it matches lies in."""
+    redirects its output into`; for a pattern, path is the folder its matches lie in or below, as pattern says."""
 
     path: Path
     opening: str
-    pattern: bool = False
+    pattern: Matches | None = None
 
 
 @dataclass
@@ -2138,7 +2152,35 @@ def operand_writes(writer: OperandWriter, arguments: Sequence[Word], writing: fr
     ):
         return []
     end = None if writer.count is None else writer.first + writer.count
-    return operands[writer.first : end]
+    written = operands[writer.first : end]
+    if not writer.repository:
+        return written
+    return [path for operand in written for path in repository_paths(operand, transport=writer.transport)]
+
+
+def repository_paths(value: Word, *, transport: bool) -> tuple[Word, ...]:
+    """The paths a repository operand may name, as git finds a repository at a local path: the path, and the path with
+    `.git` after it, which git also tries; and None, a place the text does not settle, for a path starting `~`, which
+    git expands to a home folder. A transport's `[<host>:]<directory>`, as send-pack's, is such a path where git takes
+    it as local, with no `:` before its first separator or with a drive, as written, or a `file:///` URL holding no
+    `%`, as the path after `file://`, a drive's after the slash before it; every other form is None: another URL, a
+    `file:` URL with a host or a `%` git may decode, an scp-like `<host>:<path>`, and a remote helper's
+    `<transport>::<address>`, which may run a command, since a host is never placed and any name may reach this
+    machine. Any other operand, as receive-pack's, is a path as written, which git parses as no URL."""
+    if value is None:
+        return (None,)
+    if not transport:
+        path = value
+    elif value.startswith("file:///") and "%" not in value:
+        path = value[len("file://") :]
+        path = path[1:] if DRIVE_LETTER.fullmatch(path[1:3]) and Path(path[1:3]).drive else path
+    else:
+        # Git for Windows also ends the host at a backslash; reading up to the first slash alone only refuses more.
+        head = value.split("/", 1)[0]
+        if ":" in head and not Path(head).drive:
+            return (None,)
+        path = value
+    return (None,) if path.startswith("~") else (path, f"{path}.git")
 
 
 def stdout_given(arguments: Sequence[Word]) -> bool:
@@ -3049,12 +3091,26 @@ class Judge:
     def write_refusal(self, write: Write) -> str | None:
         """Why a file a redirection writes at a path the text names is refused: one in a guarded hub's tracked files or
         anywhere in its git directory, a link followed, and, while a hub is guarded, one git reads its system or global
-        configuration from. For a pattern, the folder its match lies in is judged."""
+        configuration from. For a pattern, the folder its matches lie in is judged, and one whose matches may lie below
+        it is refused while it holds a guarded hub, which a match may lie in."""
         opening = f"{write.opening} the file a pattern matches in" if write.pattern else write.opening
         protected = hub_protected(write.path)
         if protected is not False:
             return self.hub_write(opening, write.path, protected, "a folder" if write.pattern else "a file")
+        held = self.held_hub(write.path) if write.pattern is Matches.BELOW else None
+        if held is not None:
+            return self.on_hub(
+                f"{opening} or below {write.path}, a folder which holds the guarded hub {held}, so a match may lie in "
+                "the hub."
+            )
         return self.configuration_write_refusal(write.path, opening)
+
+    def held_hub(self, folder: Path) -> Path | None:
+        """A guarded hub a folder holds, below it, as written or with every link on the way to it followed."""
+        folders = (folder, Path(os.path.realpath(folder)))
+        return next(
+            (hub for hub in sorted(self.hubs) if any(may_lie_in(hub, each, strict=True) for each in folders)), None
+        )
 
     def configuration_write_refusal(self, path: Path, writer: str) -> str | None:
         """Why a file a command writes is refused, while a hub is guarded, for being one git reads its system or global
@@ -3536,12 +3592,13 @@ class BashReader:
 
     def word_value(self, word: bash_syntax.Word) -> Word:
         """The text Bash makes of a word, or None where only running settles it: an expansion, a glob, or a brace
-        expansion."""
+        expansion, each read in the word whole (bash_syntax.expands_to_words), so one a quoted part splits, as
+        `{"/tmp",}`, is one too."""
+        if bash_syntax.expands_to_words(word):
+            return None
         pieces: list[str] = []
         for part in word.parts:
             if part.kind == "text":
-                if not part.quoted and (GLOB.search(part.text) or BRACE.search(part.text)):
-                    return None
                 pieces.append(part.text)
             elif part.kind == "home" and self.start.home is not None:
                 pieces.append(str(self.start.home))
@@ -3573,21 +3630,19 @@ class BashReader:
             else:
                 read_written(value, directory, self.reading)
 
-    def written_value(self, word: bash_syntax.Word) -> tuple[Word, bool]:
-        """A redirection's target, with whether it is a pattern: the text the word makes but for the system's temporary
-        folder, named by a variable TEMPORARY_VARIABLES lists that the environment holds; for a word whose unquoted text
-        holds a wildcard, the folder every file it matches lies in (pattern_folder); (None, False) where the text does
-        not settle it, a brace expansion among them, which may name any path."""
+    def written_value(self, word: bash_syntax.Word) -> tuple[Word, Matches | None]:
+        """A redirection's target, with where its matches lie when it is a pattern: the text the word makes but for the
+        system's temporary folder, named by a variable TEMPORARY_VARIABLES lists that the environment holds; for a word
+        Bash expands, by a glob or a brace expansion read in the word whole (bash_syntax.expansion_start), the folder
+        its matches lie in or below (pattern_match); (None, None) where the text does not settle it."""
+        start = bash_syntax.expansion_start(word)
         pieces: list[str] = []
-        for part in word.parts:
-            if part.kind == "text" and not part.quoted:
-                if BRACE.search(part.text):
-                    return None, False
-                wildcard = GLOB.search(part.text)
-                if wildcard is not None:
-                    return pattern_folder("".join(pieces) + part.text[: wildcard.start()]), True
-                pieces.append(part.text)
-            elif part.kind == "text":
+        for index, part in enumerate(word.parts):
+            if start is not None and index == start[0]:
+                head = "".join(pieces) + part.text[: start[1]]
+                tail = bash_syntax.Word("", (bash_syntax.Part("text", part.text[start[1] :]), *word.parts[index + 1 :]))
+                return pattern_match(head, tail, None if self.start.home is None else str(self.start.home))
+            if part.kind == "text":
                 pieces.append(part.text)
             elif part.kind == "home" and self.start.home is not None:
                 pieces.append(str(self.start.home))
@@ -3598,8 +3653,8 @@ class BashReader:
             ):
                 pieces.append(self.reading.environment[part.text])
             else:
-                return None, False
-        return "".join(pieces), False
+                return None, None
+        return "".join(pieces), None
 
     def read_simple(self, node: bash_syntax.Simple, directory: Directory) -> Outcome:
         words = node.words
@@ -3901,10 +3956,10 @@ def shell_script(arguments: list[Word]) -> str | None:
 REDIRECTION = "The command redirects its output into"
 
 
-def read_written(value: Word, directory: Directory, reading: Reading, pattern: bool = False) -> None:
+def read_written(value: Word, directory: Directory, reading: Reading, pattern: Matches | None = None) -> None:
     """A file a redirection writes: one the text places in a guarded hub is refused, as a file tool's edit is
     (Judge.write_refusal); one whose path or directory the text does not settle is noted and allowed. For a pattern,
-    value is the folder every file it matches lies in (pattern_folder)."""
+    value is the folder its matches lie in or below, as pattern says (pattern_match)."""
     if value is None:
         reading.notes.append("a redirection writes a file the text does not settle")
         return
@@ -3919,10 +3974,293 @@ def read_written(value: Word, directory: Directory, reading: Reading, pattern: b
 
 
 def pattern_folder(prefix: str) -> str:
-    """The folder every file a pattern matches lies in, given the text before its first wildcard: that text up to its
-    last separator, which a wildcard never matches, or `.`, the directory the command runs in, where it holds none."""
+    """The folder before a pattern's first glob or brace expansion, given the text before it: that text up to its last
+    separator, which no expansion reaches back past, or `.`, the directory the command runs in, where it holds none.
+    Its matches lie in it or below it, or, where a name may be `..`, anywhere below its root (pattern_match)."""
     cut = max(prefix.rfind("/"), prefix.rfind("\\"))
     return "." if cut < 0 else prefix[: cut + 1]
+
+
+class Matches(enum.Enum):
+    """Where the files a redirection's pattern matches lie against its folder (pattern_folder): in it, as `*.txt`'s
+    do, or perhaps in a folder below it, as `*/x`'s do, which may be a guarded hub the folder holds."""
+
+    IN_FOLDER = "in"
+    BELOW = "below"
+
+
+def pattern_match(head: str, tail: bash_syntax.Word, home: str | None) -> tuple[str, Matches]:
+    """A redirection pattern's folder and where its matches lie, given the text before its first glob or brace
+    expansion, the parts from it on, and the home folder: the folder before the expansion (pattern_folder), the
+    matches in it when no separator follows, and below it otherwise; or, when a name before the last may be `..`
+    (may_climb), the root of the folder's drive, below which a match may lie anywhere; or, when a brace at the word's
+    start holds an alternative that starts a path of its own, the root that path lies on (alternative_root)."""
+    folder = pattern_folder(head)
+    stem = head if folder == "." else head[len(folder) :]
+    if any(part.kind != "text" for part in tail.parts):
+        # An expansion after the pattern's start may hold `../` or any other names.
+        return pattern_root(folder), Matches.BELOW
+    root = alternative_root(tail, home) if head == "" else None
+    if root is not None:
+        return root, Matches.BELOW
+    names = re.split(r"[/\\]", stem + "".join(part.text for part in tail.parts))
+    if any(map(may_climb, names[:-1])):
+        return pattern_root(folder), Matches.BELOW
+    return folder, Matches.BELOW if len(names) > 1 else Matches.IN_FOLDER
+
+
+def alternative_root(tail: bash_syntax.Word, home: str | None) -> str | None:
+    """The root a brace alternative at a word's start may name a path on, given the word's parts from its first
+    expansion on, all text: Bash expands a brace to each alternative, joined to the text after the brace, and then a
+    `~` that starts a word, so an alternative after an unquoted `{` or `,` whose first two characters, quoted or not,
+    read on past its brace (BraceWord.starts), start with a separator lies below the root of the path it starts, read
+    to its third character, which holds a Git Bash drive's `/d/`, or, where two separators start it, to its fourth
+    separator, which ends a `//<server>/<share>/` root, as a plain target's path names it (a Git Bash drive's, a
+    share's, or the drive the command runs on), a `~` below the home folder's, and a drive below that drive's root;
+    None where no alternative starts a path. A `{` or `,` that starts no alternative, one after other text, is taken
+    as one, which only refuses more. Of several such alternatives, the first decides the root, and of an alternative's
+    several starts, the first in order. Where an alternative's paths lie on several roots, or the brace expansions
+    make more starts, or cost more work, than is read (BraceWord.starts), each of which only a target making several
+    words reaches, the match is judged below the root of the drive the command runs on, as an
+    expansion that may hold any names is (pattern_match): Git Bash, the shell on Windows, refuses such a target as an
+    ambiguous redirection, and zsh, which writes each of its words, runs elsewhere, where that root is `/`, below
+    which every path lies."""
+    word = BraceWord(tuple((character, part.quoted) for part in tail.parts for character in part.text))
+    try:
+        for position, stack in word.alternatives():
+            firsts = sorted(word.starts(position, stack, 2, 0))
+            for following in firsts:
+                if following[:1] in SEPARATORS:
+                    share = any(len(each) == 2 and set(each) <= SEPARATORS for each in firsts)
+                    paths = word.starts(position, stack, ROOT_READ if share else DRIVE_READ, ROOT_SEPARATORS)
+                    roots = {pattern_root(path) for path in paths if path[:1] in SEPARATORS}
+                    return roots.pop() if len(roots) == 1 else pattern_root(".")
+                if following[:1] == "~":
+                    return pattern_root(home or ".")
+                if DRIVE_LETTER.fullmatch(following):
+                    return pattern_root(f"{following}/")
+    except TooManyWords:
+        return pattern_root(".")
+    return None
+
+
+# A brace's sequence expression, `{a..e}` or `{1..9..2}`, which Bash expands to each letter, by its character code, or
+# each number from the first to the last; Bash 5 also reads a step signed `+`, which Bash 3.2 reads as no sequence.
+SEQUENCE = re.compile(r"([A-Za-z])\.\.([A-Za-z])(?:\.\.[-+]?\d+)?|(-?\d+)\.\.(-?\d+)(?:\.\.[-+]?\d+)?")
+
+# The separators a path's text may spell, and how much of an alternative starting with one is read for the root of
+# the path it starts: its first three characters, which hold a Git Bash drive's `/d/`, or, where it starts with two
+# separators, up to its fourth separator, which ends a `//<server>/<share>/` root, or at most so many characters, past
+# which a longer name is read as cut.
+SEPARATORS = frozenset({"/", "\\"})
+DRIVE_READ = 3
+ROOT_SEPARATORS = 4
+ROOT_READ = 1024
+# How many starts a word's brace expansions may make before its match is judged below the root of the drive the
+# command runs on (alternative_root).
+WORDS_READ = 4096
+# How much work BraceWord does for each character of the word, all of it charged to one budget (BraceWord.charge):
+# a step from each point it reads and to each point it goes on to, and each character it joins to a start or spells.
+# A word that makes one word costs a few for each character, and only braces making many words cost more.
+WORK_READ = 32
+
+
+@dataclass(frozen=True)
+class BraceExpansion:
+    """A brace expansion of a word: the index of its `}`, of each `,` that separates its alternatives, and a sequence
+    expression's items, None for alternatives."""
+
+    close: int
+    commas: tuple[int, ...]
+    items: tuple[str, ...] | None
+
+
+def brace_expansions(characters: tuple[tuple[str, bool], ...]) -> dict[int, BraceExpansion]:
+    """Each brace expansion of a word's characters, with whether each is quoted, by the index of its `{`: an unquoted
+    `{` and the unquoted `}` that closes it, nested braces paired inside, holding an unquoted `,` outside every brace
+    it holds or, unquoted, nothing but a sequence expression. A number's items are its first and last, whose first
+    characters, a digit or `-`, are all any of them may start with."""
+    opened: list[int] = []
+    pairs: dict[int, int] = {}
+    for index, (character, quoted) in enumerate(characters):
+        if not quoted and character == "{":
+            opened.append(index)
+        elif not quoted and character == "}" and opened:
+            pairs[opened.pop()] = index
+    found: dict[int, BraceExpansion] = {}
+    for start, close in pairs.items():
+        commas: list[int] = []
+        nested = False
+        index = start + 1
+        while index < close:
+            character, quoted = characters[index]
+            if not quoted and index in pairs:
+                index = pairs[index]
+                nested = True
+            elif not quoted and character == ",":
+                commas.append(index)
+            index += 1
+        if commas:
+            found[start] = BraceExpansion(close, tuple(commas), None)
+            continue
+        # A sequence expression holds no brace, so a pair holding one is read as empty, which none is, and each
+        # character of the word is read for one at most once.
+        inner = () if nested else characters[start + 1 : close]
+        sequence = (
+            None if any(quoted for _, quoted in inner) else SEQUENCE.fullmatch("".join(each for each, _ in inner))
+        )
+        if sequence is not None and sequence[1]:
+            first, last = sorted((ord(sequence[1]), ord(sequence[2])))
+            found[start] = BraceExpansion(close, (), tuple(map(chr, range(first, last + 1))))
+        elif sequence is not None:
+            found[start] = BraceExpansion(close, (), (sequence[3], sequence[4]))
+    return found
+
+
+class TooManyWords(Exception):
+    """A word's brace expansions make more than WORDS_READ starts, or cost BraceWord more work than it does."""
+
+
+class BraceWord:
+    """A word's characters, each with whether it is quoted, and its brace expansions (brace_expansions), read for the
+    start of each word Bash may make from them (starts). A point of the word lies inside a stack of brace expansions,
+    numbered once each: 0 is none, and any other names its innermost expansion's `{` (inner) and the stack around it
+    (outer), so a point is held in the same small space however deep its braces nest. A start is held as a number,
+    its first character and the number of the start after it (joined), so a point holds a number for each of its
+    starts however long they run."""
+
+    def __init__(self, characters: tuple[tuple[str, bool], ...]) -> None:
+        self.characters = characters
+        self.found = brace_expansions(characters)
+        self.inner = [-1]
+        self.outer = [0]
+        self.stacks: dict[tuple[int, int], int] = {}
+        self.read: dict[tuple[int, int, int, int, int], frozenset[int]] = {}
+        # Each start's first character's code and the number of the start after it, by its number, in flat arrays so a
+        # start costs a few bytes: 0 is the empty start. Two starts of the same text may hold two numbers, which only
+        # makes more starts, and a root is read from each start's text.
+        self.firsts = array.array("L", [0])
+        self.rests = array.array("Q", [0])
+        # The `{` of the expansion whose alternative each comma and `}` ends, so a point finds its end at once.
+        self.ends = {end: start for start, brace in self.found.items() for end in (*brace.commas, brace.close)}
+        # The work done, and the most that is done, in proportion to the word's length (charge).
+        self.work = 0
+        self.most = WORK_READ * (len(characters) + 1)
+
+    def charge(self, work: int) -> None:
+        """Charge work to the read's budget; raises TooManyWords once the work done passes WORK_READ for each character
+        of the word, whatever shape of braces made it."""
+        self.work += work
+        if self.work > self.most:
+            raise TooManyWords(f"a brace expansion costs more than {WORK_READ} steps for each character to read")
+
+    def joined(self, text: str, rest: int) -> int:
+        """The number of the start that is text followed by the start numbered rest."""
+        self.charge(1 + len(text))
+        for character in reversed(text):
+            self.firsts.append(ord(character))
+            self.rests.append(rest)
+            rest = len(self.rests) - 1
+        return rest
+
+    def spelled(self, number: int) -> str:
+        """The text of the start numbered number, each character charged as it is read, so no spelling outruns the
+        read's budget."""
+        self.charge(1)
+        characters = []
+        while number:
+            self.charge(1)
+            characters.append(chr(self.firsts[number]))
+            number = self.rests[number]
+        return "".join(characters)
+
+    def inside(self, outer: int, start: int) -> int:
+        """The number of the stack holding the expansion whose `{` is at start inside the stack outer."""
+        number = self.stacks.setdefault((outer, start), len(self.inner))
+        if number == len(self.inner):
+            self.inner.append(start)
+            self.outer.append(outer)
+        return number
+
+    def alternatives(self) -> Iterator[tuple[int, int]]:
+        """Each point after an unquoted `{` or `,` an alternative may start at, in order, with its stack: a brace
+        expansion's `{` is read from itself, so its sequence's items are read as its alternatives are."""
+        stack = 0
+        for index, (character, quoted) in enumerate(self.characters):
+            while stack and self.found[self.inner[stack]].close < index:
+                stack = self.outer[stack]
+            if not quoted and character in "{,":
+                # No expansion closes at a `{` or a `,`, so the point after one lies inside the stack it does.
+                yield (index if character == "{" and index in self.found else index + 1), stack
+            if index in self.found:
+                stack = self.inside(stack, index)
+
+    def steps(self, point: tuple[int, int, int, int, int]) -> list[tuple[str, tuple[int, int, int, int, int]]] | None:
+        """The text a point's starts begin with and the point each goes on from; None where a start ends there."""
+        index, stack, need, left, separators = point
+        if need == 0 or (separators and left == 0) or index == len(self.characters):
+            return None
+        character, quoted = self.characters[index]
+        brace = None if quoted else self.found.get(index)
+        if brace is not None and brace.items is not None:
+            return [
+                (
+                    item[:need],
+                    (brace.close + 1, stack, need - len(item[:need]), left - (item in SEPARATORS), separators),
+                )
+                for item in brace.items
+            ]
+        if brace is not None:
+            inside = self.inside(stack, index)
+            return [("", (each + 1, inside, need, left, separators)) for each in (index, *brace.commas)]
+        if stack and not quoted and self.ends.get(index) == self.inner[stack]:
+            return [("", (self.found[self.inner[stack]].close + 1, self.outer[stack], need, left, separators))]
+        return [(character, (index + 1, stack, need - 1, left - (character in SEPARATORS), separators))]
+
+    def starts(self, index: int, stack: int, length: int, separators: int) -> frozenset[str]:
+        """The start of each word Bash may make, read from index inside stack: its first length characters, or fewer
+        where the word ends or, when separators is not 0, where so many separators are read. An alternative ends at its
+        brace's `,` or `}`, past which the text after the brace follows, and a brace expansion read on the way gives
+        each of its alternatives or items. Each point is read once, without recursion, so a brace nested however deep
+        is read; raises TooManyWords where a point's starts number more than WORDS_READ, or the work of every step,
+        join, and spelling, charged to one budget, passes WORK_READ for each character of the word (charge), as only
+        braces making many words need."""
+        wanted = (index, stack, length, separators, separators)
+        # Every point a point goes on from lies further along the word, so each is read before the one it completes.
+        pending = [wanted]
+        while pending:
+            point = pending[-1]
+            if point in self.read:
+                pending.pop()
+                continue
+            following = self.steps(point)
+            self.charge(1 + sum(1 + len(each) for each, _ in following or ()))
+            unread = [each for _, each in following or () if each not in self.read]
+            if unread:
+                pending.extend(unread)
+                continue
+            words = frozenset(self.joined(text, rest) for text, each in following or () for rest in self.read[each])
+            if len(words) > WORDS_READ:
+                raise TooManyWords(f"a brace expansion makes more than {WORDS_READ} words")
+            self.read[point] = words if following is not None else frozenset({0})
+            pending.pop()
+        return frozenset(self.spelled(each) for each in self.read[wanted])
+
+
+def may_climb(name: str) -> bool:
+    """Whether a name of a redirection pattern, quotes removed, may be `..`, which climbs out of the folder before it:
+    one holding `..`; one starting with the `.` Bash's glob matches only as itself and a wildcard or a bracket next,
+    as Bash 3.2 matches `.*`, `.?`, `.[^x]`, and `.[[:punct:]]` to `..`, whatever the bracket holds; and one holding a
+    brace and a `.`, of which a brace expansion may make `..`. A quoted wildcard is taken as one, which only refuses
+    more."""
+    dotted = name[:1] == "." and name[1:2] in {"*", "?", "["}
+    return ".." in name or dotted or ("{" in name and "." in name)
+
+
+def pattern_root(folder: str) -> str:
+    """The root of the drive a pattern's folder lies on, `/` where the folder is relative, which a Windows path joined
+    to the directory the command runs in reads as that directory's drive."""
+    return Path(platform_support.from_shell_path(folder)).anchor or "/"
 
 
 def powershell_command(name: str) -> bool:

@@ -41,7 +41,7 @@ USAGE_START = re.compile(r"^\s*(?:usage:|or:)?\s*(?:\(EXPERIMENTAL!\)\s+)?(?:git
 # What a boolean option's description says when it makes git write a file.
 WRITING_FLAG = re.compile(r"\b(?:over)?write\b|in[ -]place|outside the work", re.IGNORECASE)
 # The builtins whose -h starts a server or waits for input rather than printing its options.
-NOT_ASKED = frozenset({"daemon", "credential-cache--daemon", "fsmonitor--daemon", "upload-pack", "receive-pack"})
+NOT_ASKED = frozenset({"daemon", "credential-cache--daemon", "fsmonitor--daemon"})
 
 
 def help_text(words: Sequence[str], cwd: str) -> str:
@@ -211,6 +211,9 @@ class CatalogueTests(unittest.TestCase):
         self.assertEqual((0, None), astuple(hub_guard.GIT_OPERAND_WRITERS["mailinfo"])[:2])
         self.assertEqual((0, 1), astuple(hub_guard.GIT_OPERAND_WRITERS["merge-file"])[:2])
         self.assertEqual((1, 1), astuple(hub_guard.GIT_OPERAND_WRITERS["worktree move"])[:2])
+        self.assertEqual((0, 1), astuple(hub_guard.GIT_OPERAND_WRITERS["send-pack"])[:2])
+        self.assertEqual((0, 1), astuple(hub_guard.GIT_OPERAND_WRITERS["receive-pack"])[:2])
+        self.assertNotIn("send-pack <directory>", hub_guard.GIT_OPERANDS_READ)
         self.assertIn("--prefix", hub_guard.GIT_WRITING_OPTIONS["checkout-index"])
         self.assertIn("--directory", hub_guard.GIT_WRITING_OPTIONS["apply"])
         self.assertIn("--directory", hub_guard.GIT_WRITING_OPTIONS["am"])

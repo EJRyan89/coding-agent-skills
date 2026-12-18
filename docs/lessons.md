@@ -588,6 +588,7 @@ or removed fails validation until its pattern follows it.
   `audit_repository:grep_pattern`, the part of a line git grep built with PCRE takes as fixed text: no backslash-E and
   no more than PCRE compiles, and the one owner of each language, never a pattern of a reader's own, as "One fact has
   one owner" holds a fact: `bash_syntax:refusing`, which turns the grammar's refusal into the caller's named one,
+  `bash_syntax:expansion_start`, where a word's first glob or brace expansion starts, read in the word whole,
   `bash_syntax:uncommented_text`, a Bash text without its comments, `markdown_sections:document_headings` and
   `markdown_sections:top_level_sections`, a document's own headings and sections, `markdown_sections:prose_code_spans`,
   a document's code spans outside its code blocks, by whole backtick runs, `markdown_sections:session_commands`, a
@@ -667,7 +668,11 @@ or removed fails validation until its pattern follows it.
   and compares text with .NET's ordinal comparison ignoring case; a POSIX `shlex` lexer over shell text whose
   words are compared with an operator or keyword, which reads a quoted `';'` or an escaped `\;` as the separator it
   spells, rather than the one Bash grammar, `bash_syntax.parse`, or a function name read from such a word
-  rather than from its syntax, which is None for a quoted or escaped name Bash refuses; in `tools/hub_guard.py`, a
+  rather than from its syntax, which is None for a quoted or escaped name Bash refuses; a glob or a brace expansion
+  looked for in each part of a Bash word on its own, which misses one a quoted part splits, as `{"/tmp",}`, rather
+  than in the word whole through `bash_syntax.expansion_start`; in `tools/hub_guard.py`, a redirection's pattern
+  judged by the folder before its wildcard alone, which misses a match below a folder that holds a hub and one a `..`
+  after the wildcard leads out of the folder, a
   wrapper's command read other than through `command_wrappers.unwrapped`, so a wrapper `COMMAND_WRAPPERS` names, or
   one under a build prefix such as `gtimeout`, hides the git it runs, a literal `bash -c` or `pwsh -Command` script left
   unread rather than read by its shell's reader, a builtin or a cmdlet that may move the shell placed as one that does
@@ -706,7 +711,7 @@ or removed fails validation until its pattern follows it.
 - **Examples:** #1412, #1429, #1430, #1592, #1606, #1843, #1851, #1865, #2032, #2088, #2089, #2134, #2135, #2136,
   #2137, #2138, #2139, #2140, #2188, #2225, #2232, #2233, #2234, #2251, #2262, #2274, #2276, #2316, #2411,
   #2418, #2203, #2450, #2476, #2481, #2478, #2555, #2474, #2616, #2776, #2792, #2725, #2753, #2811, #2812, #2820,
-  #2511, #2855, #2975, #2976, #2980
+  #2511, #2855, #2975, #2976, #2980, #3715
 
 ### A recursive parser of input has a depth bound
 
