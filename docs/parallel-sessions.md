@@ -781,9 +781,13 @@ its letters, and no letter, digit, or `_` just before or after it but across one
 `2>&1` or `>&-`, and one to `/dev/null`; or an ANSI-C string's `$'` or PowerShell's `` `u{ `` escape, either of which
 may spell any letter. An `-EncodedCommand`'s decoded script is scanned with the text, and one the guard could not
 decode may run git. So `github`, `digit`, and `$xgit` hold no git, while `.git` and `--git-dir` do. The scan reads
-letters as the text writes them, not as a brace expansion makes them, so `gi{t,}`, `{g,}it`, `g{i,x}t`, and
-`gi{s..u}`, each of which Bash expands to a word git, hold no git for it, while `{git,}` does, since a `{` is no
-letter. The refusal names
+letters as the text writes them, not as a brace expansion or a glob pattern makes them, so `gi{t,}`, `{g,}it`,
+`g{i,x}t`, and `gi{s..u}`, each of which Bash expands to a word git, and `g[i]t`, `g?t`, `gi*`, and
+`/usr/bin/g[i]t`, each of which Bash expands to git's name or path where a file of it matches, hold no git for it,
+while `{git,}` does, since a `{` is no letter; reading a pattern's characters as joiners would refuse `ls *.py` in
+every command the guard could not read. A redirection whose target, or whose target's directory, the text does not
+settle, in a command the guard read, is no part it could not read: it is not read, as "Redirections" above says, and
+the scan does not judge it. The refusal names
 what the guard could not read and what the text holds, and asks for the syntax to be fixed or the command written in
 plain Bash with literal words, for pwsh 7 to be installed, for the words after `--%` to be written as arguments
 PowerShell reads or an encoded script in plain text with `-Command`, or for the command to be run again; a command

@@ -1173,10 +1173,20 @@ class FailedReadScanTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(hub_guard.may_write(text))
 
-    def test_the_scan_reads_letters_as_written_not_as_a_brace_expansion_makes_them(self) -> None:
-        # A stated limit of the contract: Bash expands each of these to a word git, and the scan, which reads the
-        # letters as the text writes them, finds none; a git written whole beside a brace it does find.
-        for text in ("gi{t,} status", "{g,}it status", "g{i,x}t status", "gi{s..u} status"):
+    def test_the_scan_reads_letters_as_written_not_as_a_brace_expansion_or_a_glob_makes_them(self) -> None:
+        # A stated limit of the contract: Bash expands each of these to a word git, a glob where a file of git's name
+        # matches, and the scan, which reads the letters as the text writes them, finds none; a git written whole
+        # beside a brace it does find.
+        for text in (
+            "gi{t,} status",
+            "{g,}it status",
+            "g{i,x}t status",
+            "gi{s..u} status",
+            "g[i]t status",
+            "g?t status",
+            "gi* status",
+            "/usr/bin/g[i]t status",
+        ):
             with self.subTest(text=text):
                 self.assertIsNone(hub_guard.may_write(text))
         self.assertEqual("the word git", hub_guard.may_write("{git,} status"))
