@@ -1021,6 +1021,16 @@ def flag_fixtures() -> list[dict[str, Any]]:
     ]
 
 
+def anchored_flags(records: list[ReviewRecord]) -> list[dict[str, Any]]:
+    """The store fixture's flags, each naming its review by the hash of the record `records` holds for that
+    version, as flag-review-finding writes it, so a re-review's reviewer is given them."""
+    hashes = review_hashes(records)
+    return [
+        {**flag, "review_sha256": hashes[flag["review_version"]]} if flag["review_version"] in hashes else flag
+        for flag in flag_fixtures()[0]["flags"]
+    ]
+
+
 LEGACY_INDEX = {
     "schema_version": 1,
     "kind": "legacy-review-index",
@@ -2035,7 +2045,7 @@ class FormatContractTest(unittest.TestCase):
             "request": [
                 Fixture(f"request {index}", value, None)
                 for index, value in enumerate(
-                    request_fixtures(scratch, carried_findings(records[:2], flag_fixtures()[0]["flags"]))
+                    request_fixtures(scratch, carried_findings(records[:2], anchored_flags(records[:2])))
                 )
             ],
             "record": [

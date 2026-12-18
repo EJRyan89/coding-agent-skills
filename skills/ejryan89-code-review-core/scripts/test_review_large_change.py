@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import review_pipeline as rp
 import review_runtime
 import review_snapshot
+from git_client import GitClient
 from github_client import CommandResult
 from review_archive import pull_directory
 from review_documents import document_format
@@ -42,6 +43,7 @@ from test_review_pipeline_prepare import (
     git,
     request,
 )
+from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
 # gh's answer to the diff of a pull request over the diff endpoint's file limit.
 REFUSAL = CommandResult(
@@ -686,6 +688,35 @@ class CheckoutDiffTests(LargeChangeFixture):
         compare = ("gh", "api", f"repos/{REPOSITORY}/compare/{self.base}...{self.head}?per_page=1")
         self.assertEqual([DIFF_COMMAND, compare], self.over.commands)
         self.assertNotIn(("list_pull_files", REPOSITORY, NUMBER), self.over.calls)
+
+    def test_a_failed_git_diff_is_named_by_its_stderr_on_one_line_cut_after_500_characters(self) -> None:
+        class Stream:
+            stdin = io.BytesIO()
+
+            def read(self, size: int) -> bytes:
+                return b""
+
+            def wait(self) -> int:
+                return 128
+
+            def stderr(self) -> str:
+                return LONG_OUTPUT
+
+        class Client(GitClient):
+            # The diff's stream alone fails; every other git call runs as it does.
+            @override
+            @contextlib.contextmanager
+            def stream(self, arguments: Sequence[str], **options: Any) -> Any:
+                yield Stream()
+
+        with mock.patch.object(review_snapshot, "GitClient", Client):
+            printed = self.normalize(self.main_prepare())
+        self.assertEqual(
+            "FAILED example/one#12 example/one#12 is over GitHub's diff limit of 300 files, and git diff failed in "
+            f"<root>/checkout: {CUT_REASON}\n",
+            printed,
+        )
+        self.assertFalse(self.run_dir.exists())
 
     def test_a_merge_base_the_checkout_lacks_fails_naming_the_limit_and_the_pull_request(self) -> None:
         compare = ("gh", "api", f"repos/{REPOSITORY}/compare/{self.base}...{self.head}?per_page=1")

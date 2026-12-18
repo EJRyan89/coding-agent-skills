@@ -41,6 +41,7 @@ from review_runtime import RuntimeContractError
 from review_specialists import SpecialistError
 from review_state import StateError
 from test_review_run import prepared_state
+from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
 Call = tuple[tuple[Any, ...], dict[str, Any]]
 
@@ -170,6 +171,19 @@ class ReviewerCommandTests(MainCase):
         self.assertEqual(
             [(("example/app",), {"ref": "abc123", "config_path": Path(CONFIG), "services": SERVICES})], stub.calls
         )
+
+    def test_a_command_gh_fails_at_length_ends_on_one_line_cut_after_500_characters(self) -> None:
+        # gh's error is its stderr whole; a script's own error, however long, is given whole.
+        own = "x " * 400
+        for error, reason in (
+            (GitHubError(LONG_OUTPUT.strip()), CUT_REASON),
+            (review_run.PipelineError(own), own.strip()),
+        ):
+            with self.subTest(error=type(error).__name__):
+                self.stub("inspect_reviewer", effect=lambda *_, error=error, **__: (_ for _ in ()).throw(error))
+                self.assertEqual(
+                    (1, f"FAILED {reason}\n", ""), self.run_main("inspect-reviewer", "--repository", "example/app")
+                )
 
     def test_inspect_reviewer_defaults_and_no_lines(self) -> None:
         stub = self.stub("inspect_reviewer", [])
@@ -663,6 +677,20 @@ class PrepareTests(RunListCase):
                     (1, "FAILED example/app#3 boom\nSKIP example/app#5 draft\n" + self.runs_line(), ""),
                     self.run_main("prepare", "--pull", "example/app#3", "--pull", "example/app#5"),
                 )
+
+    def test_gh_s_long_stderr_fails_its_pull_request_on_one_line_cut_after_500_characters(self) -> None:
+        # gh's error is its stderr whole; a script's own error, however long, is given whole.
+        own = "x " * 400
+        self.stub(
+            "prepare",
+            effect=by_first_argument(
+                {"example/app#3": GitHubError(LONG_OUTPUT.strip()), "example/app#5": review_run.PipelineError(own)}
+            ),
+        )
+        self.assertEqual(
+            (1, f"FAILED example/app#3 {CUT_REASON}\nFAILED example/app#5 {own.strip()}\n" + self.runs_line(), ""),
+            self.run_main("prepare", "--pull", "example/app#3", "--pull", "example/app#5"),
+        )
 
     def test_an_unexpected_error_fails_only_its_pull_request_naming_its_type(self) -> None:
         # Escaping, it would leave the group pending, and a later call would meet it again without end.
@@ -1235,6 +1263,31 @@ class PrepareTests(RunListCase):
         self.assertEqual(self.runs_line(unread=True), out.getvalue())
         self.assertEqual([], prepare.calls)
 
+    def test_gh_s_long_stderr_reading_the_run_list_is_cut_after_500_characters(self) -> None:
+        # Each FAILED line of the prepare loop gives an expected error through failure_reason, as a pull request's does.
+        self.write_list([], [{"kind": "pull", "target": "example/app#1"}])
+        self.stub("prepare")
+        self.stub("load_run_list", effect=raising(GitHubError(LONG_OUTPUT.strip())))
+        self.assertEqual(
+            (1, f"FAILED {CUT_REASON}\n{self.runs_line(unread=True)}", ""),
+            self.run_main("prepare", "--runs", str(self.run_list)),
+        )
+
+    def test_gh_s_long_stderr_while_preparing_a_group_is_cut_after_500_characters(self) -> None:
+        self.write_list([], [{"kind": "pull", "target": "example/app#1"}])
+        self.stub("_prepare_group", effect=raising(GitHubError(LONG_OUTPUT.strip())))
+        code, out, _ = self.run_main("prepare", "--runs", str(self.run_list))
+        self.assertEqual((1, f"FAILED {CUT_REASON}"), (code, out.splitlines()[0]), out)
+
+    def test_gh_s_long_stderr_while_marking_is_cut_after_500_characters(self) -> None:
+        self.stub("prepare", ready("example/app#3", "run three"))
+        self.stub("remove_run")
+        self.stub("mark_dispatched", effect=raising(GitHubError(LONG_OUTPUT.strip())))
+        self.assertEqual(
+            (1, f"FAILED example/app#3 {CUT_REASON}\n" + self.runs_line(), ""),
+            self.run_main("prepare", "--pull", "example/app#3"),
+        )
+
     def test_a_run_list_inside_a_skills_directory_is_refused(self) -> None:
         self.write_list([])
         holding = self.stub("skills_directory_holding", Path("skills root"), module=review_batches)
@@ -1455,6 +1508,17 @@ class RunListTests(MainCase):
             self.run_main("unfinalized", "--run", "run a", "--run", "run b", "--run", "run c"),
         )
         self.assertEqual([((Path("run a"),), {}), ((Path("run b"),), {}), ((Path("run c"),), {})], stub.calls)
+
+    def test_gh_s_long_stderr_on_a_run_s_failed_line_is_cut_after_500_characters(self) -> None:
+        failing = raising(GitHubError(LONG_OUTPUT.strip()))
+        for command, name in (
+            ("unfinalized", "unfinalized_selector"),
+            ("check", "check_run"),
+            ("finalize", "finalize"),
+        ):
+            with self.subTest(command=command):
+                self.stub(name, effect=failing)
+                self.assertEqual((1, f"FAILED run a {CUT_REASON}\n", ""), self.run_main(command, "--run", "run a"))
 
     def test_unfinalized_outcomes(self) -> None:
         cases: list[tuple[dict[Path, Any], tuple[int, str, str]]] = [

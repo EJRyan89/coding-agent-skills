@@ -28,7 +28,7 @@ import json_writer
 from console import run_main
 from device_names import is_reserved_device_name
 from executable_locator import RelativeEnvironmentPath, absolute_home
-from flat_text import LINE_UNSAFE, flat_text, prints_as_is, single_line
+from flat_text import LINE_UNSAFE, flat_text, prints_as_is, reason_line, single_line
 from git_client import GitClient, GitError, Runner, output_line, subprocess_runner
 from github_logins import LOGIN, is_login
 from github_remote import REPOSITORY_CHARACTERS
@@ -630,7 +630,7 @@ def check_reviewer_ref_names(config: dict[str, Any], runner: Runner = subprocess
             _check_ref_format(client, ref, None)
         except GitError as exc:
             raise ConfigurationError(
-                f"repositories.{identity}.reviewer: trusted_ref {ref} cannot be checked: {exc}"
+                f"repositories.{identity}.reviewer: trusted_ref {ref} cannot be checked: {reason_line(str(exc))}"
             ) from exc
         except ConfigurationError as exc:
             raise ConfigurationError(f"repositories.{identity}.reviewer: {exc}") from exc
@@ -660,7 +660,7 @@ def reviewer_ref_commit(ref: str, *, directory: Path, where: str, runner: Runner
             )
         commit = client.commit_of(full, directory=directory) if full else None
     except GitError as exc:
-        raise ConfigurationError(f"trusted_ref {ref} cannot be read {where}: {exc}") from exc
+        raise ConfigurationError(f"trusted_ref {ref} cannot be read {where}: {reason_line(str(exc))}") from exc
     if commit is None:
         raise ConfigurationError(f"trusted_ref {ref} does not resolve to a commit {where}")
     return commit.lower()
@@ -726,7 +726,7 @@ def check_local_manifest(manifest: Path, checkout: Path, runner: Runner = subpro
         )
     except (GitError, OSError) as exc:
         raise ConfigurationError(
-            f"manifest {manifest} cannot be checked against checkout_path {checkout}: {flat_text(str(exc))}"
+            f"manifest {manifest} cannot be checked against checkout_path {checkout}: {reason_line(str(exc))}"
         ) from exc
     if shared:
         raise ConfigurationError(
@@ -772,7 +772,9 @@ def reviewer_root_commit(root: Path, ref: str, runner: Runner = subprocess_runne
     try:
         top = output_line(client.output(["rev-parse", "--show-toplevel"], directory=root))
     except GitError as exc:
-        raise ConfigurationError(f"reviewer_root {root} is not a Git checkout git can read: {exc}") from exc
+        raise ConfigurationError(
+            f"reviewer_root {root} is not a Git checkout git can read: {reason_line(str(exc))}"
+        ) from exc
     if not top:
         raise ConfigurationError(f"reviewer_root {root} is not a Git checkout git can read: it named no top folder")
     if path_key(Path(top), resolve=True) != path_key(root, resolve=True):
