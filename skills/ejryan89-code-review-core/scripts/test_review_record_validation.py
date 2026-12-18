@@ -27,6 +27,7 @@ from review_records import (
     validate_record_pair,
     write_record_pair,
 )
+from test_review_io import STEERED_KEY
 
 Mutation = Callable[[Any], Any]
 Key = str | int
@@ -2887,6 +2888,15 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         _set(("ci_dispositions",), [{"check": "K1", "reviewer": "a", "disposition": "reported", "finding": "key-z"}]),
         R,
         "Review adapter-result.ci_dispositions[0] reports K1 as a finding it does not name",
+    ),
+    (
+        "ci disposition field unknown, counted",
+        _set(
+            ("ci_dispositions",),
+            [{"check": "K1", "reviewer": "a", "disposition": "unrelated", "rationale": "Flaky.", STEERED_KEY: 1}],
+        ),
+        F,
+        _counted("adapter-result.ci_dispositions[0]"),
     ),
     ("usage", _set(("usage",), []), F, "adapter-result.usage must be an object or null, found an array"),
 ]
