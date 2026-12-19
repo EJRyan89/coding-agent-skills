@@ -3411,7 +3411,7 @@ class ReReviewTests(PipelineFixture):
         )
         code, out, err = self.run_main("finalize", "--run", run)
         self.assertEqual(0, code, err)
-        # Nothing verified the must-fix, so it still blocks, and the line names it beside the open count (#4110).
+        # Nothing verified the must-fix, so it still blocks, and the line names it beside the open count.
         report = pull_directory(self.archive, REPOSITORY, 12) / "review-v2.md"
         self.assertEqual(
             f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=0 open=0 unverified=1 flagged=0 addressed=0 diff=full "

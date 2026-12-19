@@ -1799,7 +1799,7 @@ class UpdateTests(TrackerPipelineFixture):
 
     def test_the_findings_cell_counts_unverified_findings_beside_open_ones(self) -> None:
         # A fourth review keeps the must-fix open and cannot verify the suggestion version 3 raised: the verdict counts
-        # both (#4110), so the cell shows both, a flag on the unverified one counts, and so does it as new since a
+        # both, so the cell shows both, a flag on the unverified one counts, and so does it as new since a
         # review of version 1.
         fourth = {
             "mode": "re-review",

@@ -561,7 +561,7 @@ class RepeatTests(unittest.TestCase):
         self.assertEqual(
             "CHANGES_REQUESTED", calculate_verdict([*should, entry(1, "F003", "SHOULD_FIX", "open", 1)], VERDICT_POLICY)
         )
-        # An entry no review could verify is not closed, so it counts (#4110).
+        # An entry no review could verify is not closed, so it counts.
         self.assertEqual(
             "CHANGES_REQUESTED",
             calculate_verdict(
@@ -1652,8 +1652,8 @@ class FlaggedVerdictTests(unittest.TestCase):
 
 class UnverifiedVerdictTests(unittest.TestCase):
     """An entry a re-review could not verify counts toward the verdict, at its severity, until a review closes it:
-    `unable_to_verify` closes nothing, so a pass that verifies nothing never turns a blocking finding into an approval
-    (#4110)."""
+    `unable_to_verify` closes nothing, so a pass that verifies nothing never turns a blocking finding into an
+    approval."""
 
     @override
     def setUp(self) -> None:
