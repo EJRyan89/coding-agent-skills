@@ -205,14 +205,15 @@ class Row:
 def _validate_ledger(ledger: Any, key: str, path: str) -> None:
     """The latest review's finding-ledger summary. A migrated legacy review's has no version and cannot say what was
     addressed, so both are None; it is None itself when the legacy report is unreadable. The repeats the latest review
-    reported of open entries are absent from a legacy review's summary and from an input collected before they were
-    counted."""
+    reported of open entries, and its unverified entries by severity, are absent from a legacy review's summary and
+    from an input collected before they were counted."""
     required = {"open", "addressed", "since", "version"}
-    if READ.optional(READ.json_object, ledger, path, required=required, optional={"repeats"}) is None:
+    optional = {"repeats", "unverified"}
+    if READ.optional(READ.json_object, ledger, path, required=required, optional=optional) is None:
         return
-    opened = READ.json_object(ledger["open"], f"{path}.open", required=SEVERITY_KEYS)
-    for severity in sorted(SEVERITY_KEYS):
-        READ.integer(opened[severity], f"{path}.open.{severity}", minimum=0)
+    opened = _severity_counts(ledger["open"], f"{path}.open")
+    if "unverified" in ledger:
+        _severity_counts(ledger["unverified"], f"{path}.unverified")
     repeats = READ.integer(ledger["repeats"], f"{path}.repeats", minimum=0) if "repeats" in ledger else 0
     if repeats and not any(opened.values()):
         raise TrackerError(f"Tracker item {key}.ai_review.ledger is invalid")
@@ -229,18 +230,32 @@ def _validate_ledger(ledger: Any, key: str, path: str) -> None:
         raise TrackerError(f"Tracker item {key}.ai_review.ledger is invalid")
 
 
+def _severity_counts(value: Any, path: str) -> dict[str, int]:
+    """A count of findings for each severity, none negative."""
+    counts = READ.json_object(value, path, required=SEVERITY_KEYS)
+    for severity in sorted(SEVERITY_KEYS):
+        READ.integer(counts[severity], f"{path}.{severity}", minimum=0)
+    return counts
+
+
+def _counted(ledger: dict[str, Any]) -> int:
+    """The findings a ledger summary says the verdict counts: its open and unverified ones."""
+    return sum(ledger["open"].values()) + sum(ledger.get("unverified", {}).values())
+
+
 def _validate_ledger_reading(review: dict[str, Any], key: str, path: str) -> None:
-    """The open findings flags name and what moved since the user's last review, both read from a ledger: flagged
-    counts open findings, and since_review is null when the user has not reviewed, the review's or a record's time
-    cannot be read, or the review commit could not be placed, else the baseline version (0 when no version was written
-    before the review or every one's head is after its commit) with the entries new and addressed since."""
+    """The counted findings flags name and what moved since the user's last review, both read from a ledger: flagged
+    counts open and unverified findings, and since_review is null when the user has not reviewed, the review's or a
+    record's time cannot be read, or the review commit could not be placed, else the baseline version (0 when no
+    version was written before the review or every one's head is after its commit) with the entries new and addressed
+    since."""
     if "flagged" not in review and "since_review" not in review:
         return
     invalid = TrackerError(f"Tracker item {key}.ai_review.flagged or since_review is invalid")
     ledger = review.get("ledger")
     if ledger is None or ledger["version"] is None or "flagged" not in review or "since_review" not in review:
         raise invalid
-    if READ.integer(review["flagged"], f"{path}.flagged", minimum=0) > sum(ledger["open"].values()):
+    if READ.integer(review["flagged"], f"{path}.flagged", minimum=0) > _counted(ledger):
         raise invalid
     since = READ.optional(
         READ.json_object, review["since_review"], f"{path}.since_review", required={"version", "new", "addressed"}
@@ -799,9 +814,10 @@ def _findings(counts: dict[str, int]) -> str:
 
 
 def _ledger_findings(review: dict[str, Any] | None) -> str:
-    """The remaining work, then the progress: open findings by severity, the repeats of them the review reported at
-    other places, and how many are flagged, then what moved since the user's last review, such as
-    `1M 1S open (2 repeats, 1 flagged) · 1 new, 1 addressed since your review` or `… · unchanged since your review`.
+    """The remaining work, then the progress: open findings by severity, the unverified ones by severity, which the
+    verdict counts beside them, the repeats the review reported at other places, and how many of them all are flagged,
+    then what moved since the user's last review, such as `1M 1S open (2 repeats, 1 flagged) · 1 new, 1 addressed
+    since your review`, `1M open, 2H unverified · unchanged since your review`, or `… · unchanged since your review`.
     Without that review, how many findings were addressed, such as `1H 3S open · 2 addressed`, or the head alone
     when none were or the review cannot say (a legacy review)."""
     if review is None or not review.get("ledger"):
@@ -814,7 +830,9 @@ def _ledger_findings(review: dict[str, Any] | None) -> str:
         *([f"{review['flagged']} flagged"] if review.get("flagged") else []),
     ]
     noted = f" ({', '.join(notes)})" if notes else ""
-    head = f"{opened} open{noted}" if opened else "none open"
+    unverified = _findings(ledger.get("unverified", dict.fromkeys(SEVERITY_KEYS, 0)))
+    remaining = [*([f"{opened} open"] * bool(opened)), *([f"{unverified} unverified"] * bool(unverified))]
+    head = f"{', '.join(remaining)}{noted}" if remaining else "none open"
     since = review.get("since_review")
     if since is not None:
         moved = [f"{since[key]} {key}" for key in ("new", "addressed") if since[key]]

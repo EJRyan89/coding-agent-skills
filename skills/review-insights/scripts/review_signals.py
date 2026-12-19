@@ -4,11 +4,14 @@ thing disagreed with themselves or with each other, which is the main symptom of
 - Severity drift: a group of findings with the same repository, category, and headline, or one ledger entry's finding
   and its repeats in the range, that carries more than one severity.
 - A verdict flip: two consecutive reviews of one pull request at the same head commit with different verdicts, with
-  the findings each held open whose severity or presence differs. A verdict is compared as its reviewers reached it:
+  the findings each held whose severity or presence differs: the ledger entries its verdict counted, the open ones,
+  and from record version 5 the unverified ones too. A verdict is compared as its reviewers reached it:
   APPROVED_WITH_FLAGGED as the CHANGES_REQUESTED its findings would give, since a flag added between two reviews
-  changes the verdict and not what the reviewers found (REVIEWERS_VERDICT). Findings are matched by their ledger
-  entry, then by file and a line within ANCHOR_WINDOW of each other, so two initial reviews of the same code compare
-  too.
+  changes the verdict and not what the reviewers found (REVIEWERS_VERDICT). A pair whose earlier review was written
+  before version 5 and held an unverified entry, and whose later one was written from version 5, is not compared: the
+  rule that began counting unverified entries may have changed its verdict, not the reviewers (`_rule_changed`).
+  Findings are matched by their ledger entry, then by file and a line within ANCHOR_WINDOW of each other, so two
+  initial reviews of the same code compare too.
 - Reviewer disagreement: findings at the same head commit of one pull request, in the same file within ANCHOR_WINDOW
   lines, raised by reviewers that share none of their sources, at different severities.
 
@@ -33,7 +36,16 @@ from typing import TypedDict, cast
 from flat_text import flat_text
 from markdown_literal import markdown_line
 from review_guidance import GuidanceOverlap, UnsuppliedReference
-from review_records import Finding, FindingReference, LedgerKey, ReviewRecord, finding_reference, source_parts
+from review_records import (
+    COUNTED_STATES,
+    UNVERIFIED_COUNTED_VERSION,
+    Finding,
+    FindingReference,
+    LedgerKey,
+    ReviewRecord,
+    finding_reference,
+    source_parts,
+)
 from review_synthesis import FindingKey, Pair, finding_ref, group_key, headline, review_key
 from review_vocabularies import SEVERITIES, SEVERITY_RANK, Severity
 from typed_fields import FieldReader
@@ -365,17 +377,19 @@ def severity_drift(
 
 
 def _held(record: ReviewRecord, by_version: Mapping[int, ReviewRecord]) -> list[_Held]:
-    """The findings a review held open: its ledger's open entries, each where it was last raised by then, or for a
-    record written before ledgers, its own findings."""
+    """The findings a review held: its ledger's entries its verdict counted, each where it was last raised by then,
+    or for a record written before ledgers, its own findings. A record written before version 5 counted only its open
+    entries; a later one counts the unverified ones too."""
     if "ledger" not in record:
         return [
             _Held(None, finding_ref(record, finding), finding["severity"], (finding["path"], finding["line"]))
             for finding in record["findings"]
         ]
     version = record["review"]["version"]
+    counted = COUNTED_STATES if record["schema_version"] >= UNVERIFIED_COUNTED_VERSION else {"open"}
     held = []
     for entry in record["ledger"]:
-        if entry["state"] != "open":
+        if entry["state"] not in counted:
             continue
         raised: list[FindingReference] = [{"version": entry["version"], "id": entry["id"]}, *entry["repeats"]]
         latest = max((item for item in raised if item["version"] <= version), key=lambda item: item["version"])
@@ -453,6 +467,15 @@ def _reviewers_verdict(verdict: str) -> str:
     return REVIEWERS_VERDICT.get(verdict, verdict)
 
 
+def _rule_changed(before: ReviewRecord, after: ReviewRecord) -> bool:
+    """Whether the rule that began counting unverified entries lies between two reviews and could have changed the
+    verdict: the earlier written before record version 5 holding an unverified entry its verdict left out, the later
+    written from version 5."""
+    return before["schema_version"] < UNVERIFIED_COUNTED_VERSION <= after["schema_version"] and any(
+        entry["state"] == "unverified" for entry in before.get("ledger", [])
+    )
+
+
 def flip_rank(flip: VerdictFlip, differences: int) -> tuple[bool, int, str, int, list[int]]:
     """Strongest first: a flip between approval and requested changes, then the most findings that differ, then by
     repository, pull request, and versions."""
@@ -477,6 +500,7 @@ def verdict_flips(records: Iterable[ReviewRecord]) -> list[VerdictFlip]:
                 _flip(history, before, after)
                 for before, after in pairwise(runs)
                 if _reviewers_verdict(before["review"]["verdict"]) != _reviewers_verdict(after["review"]["verdict"])
+                and not _rule_changed(before, after)
             ]
     return [flip for flip, _ in sorted(found, key=lambda item: flip_rank(*item))]
 

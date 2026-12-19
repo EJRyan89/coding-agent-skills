@@ -31,7 +31,7 @@ Repository targeting is always one or more full `owner/repo` identities or a nam
 - The bundled generic reviewer's instructions resolve from the installed `ejryan89-code-review-core` skill, not from a repository checkout or branch. The adapter result schema is a document for an entrypoint's author, which `validate_adapter_result` mirrors; no command loads it.
 - Re-review requires exactly one disposition for every prior finding, and every open or unverified entry of the pull request's finding ledger is a prior finding until a review closes it.
 - A finding that repeats another one, the same defect with the same cause raised again or found at another place, is linked to it with `repeats` and counted once, never twice; another defect in the same code, even in the same method, is a finding of its own. A link must name an existing finding at least as severe that is not itself a repeat, so a finding that restates another at a higher severity is recorded unlinked, as a new finding. A link to a finding of another category, letter case aside, is dropped, and the finding recorded as a new one.
-- The core assigns stable finding IDs, keeps the finding ledger, calculates verdicts from its open entries, renders reports, and owns durable writes. An initial review starts a fresh ledger; a record written before ledgers stays valid and is read as having no history.
+- The core assigns stable finding IDs, keeps the finding ledger, calculates verdicts from its open and unverified entries, renders reports, and owns durable writes. An initial review starts a fresh ledger; a record written before ledgers stays valid and is read as having no history.
 - Repository reviewers are loaded only from a trusted commit: an explicitly configured trusted ref, else the pull request's base, else, for a configured review skill the base predates, the default branch's tip as origin reports it. When that tip lacks the skill too, or is the pull request's head, the suite's generic reviewer reviews the pull request instead. A reviewer configured with a `reviewer_root` is read from that other checkout's objects at its required `trusted_ref`, never its working tree, with no fallback. The record's `adapter.source` names which ran. Every loaded file is declared, materialized, and hashed. A profile the suite ships, which a specialists manifest names as `suite:<name>`, is read from the suite's own deployed references and hashed, never from the repository, and a condition script the suite ships, named the same way, runs from the deployed skill that ships it and is hashed with every module of that skill's scripts folder it imports, never from the repository either. So is the [language guidance](code-review-operations.md#language-guidance) `prepare` embeds in a reviewer's prompt for the files it reviews: every language whose patterns match them in a generic-scope review, the suite's and a configured `language_guidance_root`'s, and in a specialists manifest's only the suite languages its `language_guidance` names; each file is read once, its bytes embedded and hashed under `suite:language/<name>` or `private:language/<name>`. In every dispatch mode `check` and `finalize` hash each of these files again before any result counts, and an inline run's `next-role` before it hands out a role, and a file changed, added, or gone since `prepare`, or recorded hashes that are not the materialization's, fail the pull request, naming a changed or missing file, and an added file for a specialists reviewer (an entrypoint reviewer's refusal says its file set does not match), so the record's `adapter.source_hashes` never names a hash the reviewer's file no longer has.
 - GitHub review comments, including Copilot code-review comments, are evidence only. Terminal prose and JSONL runtime diagnostics are never the durable adapter result.
 
@@ -200,8 +200,8 @@ The code-review configuration file, validated by `validate_config` in `review_co
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `request_changes_for` | array | no | The severities of which one open finding requests changes: a non-empty array of `MUST_FIX`, `SHOULD_FIX`, and `SUGGESTION`. Defaults to `["MUST_FIX"]`. |
-| `should_fix_threshold` | integer | no | Changes are also requested when at least this many `SHOULD_FIX` findings are open. Positive; defaults to `3`. |
+| `request_changes_for` | array | no | The severities of which one open or unverified finding requests changes: a non-empty array of `MUST_FIX`, `SHOULD_FIX`, and `SUGGESTION`. Defaults to `["MUST_FIX"]`. |
+| `should_fix_threshold` | integer | no | Changes are also requested when at least this many `SHOULD_FIX` findings are open or unverified. Positive; defaults to `3`. |
 
 #### Re-review scope (`config.re_review_scope`)
 
@@ -530,7 +530,7 @@ A review version's JSON record, the archive's source of truth, validated by `val
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `schema_version` | integer | yes | One of `1`, `2`, `3`, or `4`. A review writes `4`; a `1` record, written before unreviewed files were recorded, is still read, and has no `review.coverage.unreviewed_files`; a `2` record, written before flags could set a finding aside, is still read, and has no `review.flagged` and no `APPROVED_WITH_FLAGGED` verdict; a `3` record, written before a reviewer's reads of its diff were counted, is still read, and has no reviewer `diff_read` and no `INCOMPLETE` verdict for a diff not read in full. A release that writes `2` refuses a `3` record, and one that writes `3` a `4` record, so once a review is archived at a later version, an earlier release of these skills cannot read that pull request's records. |
+| `schema_version` | integer | yes | One of `1`, `2`, `3`, `4`, or `5`. A review writes `5`; a `1` record, written before unreviewed files were recorded, is still read, and has no `review.coverage.unreviewed_files`; a `2` record, written before flags could set a finding aside, is still read, and has no `review.flagged` and no `APPROVED_WITH_FLAGGED` verdict; a `3` record, written before a reviewer's reads of its diff were counted, is still read, and has no reviewer `diff_read` and no `INCOMPLETE` verdict for a diff not read in full; a `4` record, written before the verdict counted unverified ledger entries, is still read, and its verdict counted only open ones. A release that writes `2` refuses a `3` record, one that writes `3` a `4` record, and one that writes `4` a `5` record, so once a review is archived at a later version, an earlier release of these skills cannot read that pull request's records. |
 | `repository` | string | yes | The `owner/repo` identity. |
 | `pull_request` | object | yes | The pull request reviewed. |
 | `review` | object | yes | This review version. |
@@ -566,7 +566,7 @@ A review version's JSON record, the archive's source of truth, validated by `val
 | `mode` | string | yes | One of `initial` or `re-review`. |
 | `reviewed_at` | string | yes | When it was recorded, as an ISO 8601 time. |
 | `summary` | string | yes | The reviewer's summary. |
-| `verdict` | string | yes | One of `APPROVED`, `APPROVED_WITH_FLAGGED`, `CHANGES_REQUESTED`, or `INCOMPLETE`. `INCOMPLETE` needs `coverage.unavailable_sources` or, in a version `4` record, a reviewer that reviews files whose `diff_read` leaves a line unread, and `APPROVED_WITH_FLAGGED` needs `flagged`. |
+| `verdict` | string | yes | One of `APPROVED`, `APPROVED_WITH_FLAGGED`, `CHANGES_REQUESTED`, or `INCOMPLETE`. `INCOMPLETE` needs `coverage.unavailable_sources` or, in a record of version `4` or later, a reviewer that reviews files whose `diff_read` leaves a line unread, and `APPROVED_WITH_FLAGGED` needs `flagged`. |
 | `counts` | object | yes | Keyed by severity: `MUST_FIX`, `SHOULD_FIX`, and `SUGGESTION`, each the number of this review's findings of that severity. |
 | `adapter` | object | yes | The reviewer that produced it. |
 | `coverage` | object | no | Changed files no reviewer saw in full. Present only when one of its lists or objects is not empty. |
@@ -743,7 +743,7 @@ The code a finding is about, when a specialist whose manifest sets `cites` raise
 | `id` | string | yes | Its finding ID in that version. |
 | `severity` | string | yes | One of `MUST_FIX`, `SHOULD_FIX`, or `SUGGESTION`. |
 | `category` | string | yes | Its category. |
-| `state` | string | yes | One of `open`, `closed`, or `unverified`. `open` when its latest judgment raised or repeated it or found it `still_present` or `partially_addressed`; `closed` when `addressed` or `superseded`; `unverified` when `unable_to_verify`. Open entries count toward the verdict, except those `review.flagged` names. |
+| `state` | string | yes | One of `open`, `closed`, or `unverified`. `open` when its latest judgment raised or repeated it or found it `still_present` or `partially_addressed`; `closed` when `addressed` or `superseded`; `unverified` when `unable_to_verify`. Open and unverified entries count toward the verdict, except those `review.flagged` names; in a record of version `4` or earlier, open entries alone counted. |
 | `judged_in` | integer | yes | The version that last raised, repeated, or disposed of it. |
 | `dispositions` | array | yes | Each later review's disposition of it, oldest first. |
 | `repeats` | array | yes | The findings linked to it as repeats, oldest first. |
@@ -1075,7 +1075,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `severity_drift` | array | yes | The strongest groups and ledger entries whose findings carry more than one severity: the most severities first, then the most findings. |
-| `verdict_flips` | array | yes | The strongest pairs of consecutive reviews of one head commit whose verdicts differ, reading `APPROVED_WITH_FLAGGED` as the `CHANGES_REQUESTED` its reviewers reached: a flip between approval and requested changes first, then the most findings that differ. |
+| `verdict_flips` | array | yes | The strongest pairs of consecutive reviews of one head commit whose verdicts differ, reading `APPROVED_WITH_FLAGGED` as the `CHANGES_REQUESTED` its reviewers reached, and leaving out a pair the rule that began counting unverified entries lies between, when the earlier review held one: a flip between approval and requested changes first, then the most findings that differ. |
 | `reviewer_disagreements` | array | yes | The strongest places where reviewers that share no source gave one head commit's findings different severities: the widest spread of severities first, then the most findings. |
 | `guidance_overlaps` | array | yes | The strongest candidate pairs of rules from two guidance files that conflict or repeat each other: conflicts first, then the most similar. |
 | `unsupplied_references` | array | yes | The first Markdown files a reviewer's guidance names that the reviewer is not given. |
@@ -1105,7 +1105,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `head_sha` | string | yes | The head commit both reviews reviewed. |
 | `versions` | array | yes | The two review versions, earlier first. |
 | `verdicts` | array | yes | Their verdicts, in the same order. |
-| `differences` | array | yes | Up to ten findings the reviews held open whose severity or presence differs, each `<path>:<line> <before> -> <after> <references>`, `absent` for a review that did not hold it. |
+| `differences` | array | yes | Up to ten findings the reviews held, the ledger entries each one's verdict counted, whose severity or presence differs, each `<path>:<line> <before> -> <after> <references>`, `absent` for a review that did not hold it. |
 
 #### Reviewer disagreement (`insights.signals.reviewer_disagreements[]`, `synthesis-input:reviewer-disagreement`)
 

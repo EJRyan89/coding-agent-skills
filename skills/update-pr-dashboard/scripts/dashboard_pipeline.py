@@ -77,6 +77,7 @@ from review_github import READ, GitHubClient
 from review_io import PersistenceError, atomic_write_json, map_in_order, read_json, record_present, working_path
 from review_operation import reviewed_head
 from review_records import (
+    COUNTED_STATES,
     RE_REVIEW_SCOPES,
     LedgerEntry,
     RecordError,
@@ -442,8 +443,9 @@ def tracker_item(
     # A legacy review has no records to read a ledger from, so its row shows only its counts.
     if reviewed and reviewed["source"] == "record":
         ledger = ledger_history(records)[reviewed["version"]]
-        opened = {ledger_id(entry["version"], entry["id"]) for entry in ledger if entry["state"] == "open"}
-        item["ai_review"]["flagged"] = len(opened & set(flagged_entries(ledger, flags, repository, number)))
+        # The entries the verdict counts, open and unverified alike, as the Findings cell shows them.
+        counted = {ledger_id(entry["version"], entry["id"]) for entry in ledger if entry["state"] in COUNTED_STATES}
+        item["ai_review"]["flagged"] = len(counted & set(flagged_entries(ledger, flags, repository, number)))
         baseline = _baseline(records, item["user_review_sha"], submitted_at, repository, ancestry)
         item["ai_review"]["since_review"] = None if baseline is None else _since_review(ledger, baseline)
     return item
@@ -499,9 +501,10 @@ def _moment(value: Any) -> datetime | None:
 
 
 def _since_review(ledger: list[LedgerEntry], baseline: int) -> dict[str, int]:
-    """What moved after the baseline version: entries raised since and still open, and entries raised by then that a
-    later review addressed. The two never share an entry."""
-    new = sum(entry["state"] == "open" and entry["version"] > baseline for entry in ledger)
+    """What moved after the baseline version: entries raised since that the verdict still counts, open or unverified,
+    since an entry no review could verify is still work the user has not seen; and entries raised by then that a later
+    review addressed. The two never share an entry."""
+    new = sum(entry["state"] in COUNTED_STATES and entry["version"] > baseline for entry in ledger)
     addressed = sum(
         entry["version"] <= baseline
         and entry["state"] == "closed"

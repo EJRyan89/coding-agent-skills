@@ -113,7 +113,10 @@ Write exactly one JSON object to RESULT_FILE and nothing else:
 `findings` may be empty. `prior_dispositions` must contain exactly one entry for every prior
 finding listed above, and `comment_dispositions` exactly one for every open review comment listed
 above; each must be empty when none are listed. A review comment is a request from a person: decide
-from the current code whether it was addressed, not whether you agree with it.
+from the current code whether it was addressed, not whether you agree with it. A prior finding on a
+file the head no longer holds is judged by where its code went: `addressed` when the change removed
+that code, else as you would judge it where that code now is. `unable_to_verify` is only for a
+finding you cannot check against the current code at all.
 
 Give a finding `repeats` only when it reports the same defect, with the same cause, as another
 finding, raised again or found at another place, so the problem counts once: the 0-based index of

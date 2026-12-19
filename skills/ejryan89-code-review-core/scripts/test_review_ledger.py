@@ -263,7 +263,14 @@ class CarriedFindingTests(unittest.TestCase):
                 [entry(1, "F001", "MUST_FIX", "open", 3, [(2, "still_present"), (3, "still_present")])], third["ledger"]
             )
             self.assertEqual(
-                {"open": {**NO_OPEN, "MUST_FIX": 1}, "repeats": 0, "addressed": 0, "since": 1, "version": 3},
+                {
+                    "open": {**NO_OPEN, "MUST_FIX": 1},
+                    "repeats": 0,
+                    "unverified": NO_OPEN,
+                    "addressed": 0,
+                    "since": 1,
+                    "version": 3,
+                },
                 ledger_summary(third["ledger"], 3),
             )
             self.assertEqual(ledger_summary(third["ledger"], 3), reviewed_ledger(reviews.archive))
@@ -271,17 +278,17 @@ class CarriedFindingTests(unittest.TestCase):
             self.assertEqual("APPROVED", fourth["review"]["verdict"])
             self.assertEqual("closed", fourth["ledger"][0]["state"])
             self.assertEqual(
-                {"open": NO_OPEN, "repeats": 0, "addressed": 1, "since": None, "version": 4},
+                {"open": NO_OPEN, "repeats": 0, "unverified": NO_OPEN, "addressed": 1, "since": None, "version": 4},
                 ledger_summary(fourth["ledger"], 4),
             )
             self.assertEqual([], reviews.prior())
 
-    def test_an_unverified_entry_is_offered_again_but_does_not_count(self) -> None:
+    def test_an_unverified_entry_is_offered_again_and_still_counts(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             reviews = ArchiveFixture(Path(temporary))
             reviews.commit([finding("leak", "MUST_FIX")], mode="initial")
             second = reviews.commit([], [disposition("v1:F001", "unable_to_verify")])
-            self.assertEqual("APPROVED", second["review"]["verdict"])
+            self.assertEqual("CHANGES_REQUESTED", second["review"]["verdict"])
             self.assertEqual("unverified", second["ledger"][0]["state"])
             self.assertEqual(["v1:F001"], [item["id"] for item in reviews.prior()])
 
@@ -339,7 +346,14 @@ class CarriedFindingTests(unittest.TestCase):
                 second["ledger"],
             )
             self.assertEqual(
-                {"open": {**NO_OPEN, "SHOULD_FIX": 2}, "repeats": 0, "addressed": 0, "since": 1, "version": 2},
+                {
+                    "open": {**NO_OPEN, "SHOULD_FIX": 2},
+                    "repeats": 0,
+                    "unverified": NO_OPEN,
+                    "addressed": 0,
+                    "since": 1,
+                    "version": 2,
+                },
                 ledger_summary(second["ledger"], 2),
             )
             markdown = render_markdown(
@@ -396,6 +410,7 @@ class CarriedFindingTests(unittest.TestCase):
                 {
                     "open": {**NO_OPEN, "MUST_FIX": 1, "SHOULD_FIX": 1},
                     "repeats": 0,
+                    "unverified": NO_OPEN,
                     "addressed": 0,
                     "since": 1,
                     "version": 1,
@@ -429,6 +444,7 @@ class CarriedFindingTests(unittest.TestCase):
                 {
                     "open": {**NO_OPEN, "SHOULD_FIX": 1, "SUGGESTION": 1},
                     "repeats": 0,
+                    "unverified": NO_OPEN,
                     "addressed": 1,
                     "since": 1,
                     "version": 2,
@@ -441,7 +457,14 @@ class CarriedFindingTests(unittest.TestCase):
                 [("open", 3), ("closed", 3)], [(item["state"], item["judged_in"]) for item in third["ledger"][1:]]
             )
             self.assertEqual(
-                {"open": {**NO_OPEN, "SHOULD_FIX": 1}, "repeats": 0, "addressed": 2, "since": 1, "version": 3},
+                {
+                    "open": {**NO_OPEN, "SHOULD_FIX": 1},
+                    "repeats": 0,
+                    "unverified": NO_OPEN,
+                    "addressed": 2,
+                    "since": 1,
+                    "version": 3,
+                },
                 ledger_summary(third["ledger"], 3),
             )
 
@@ -483,7 +506,14 @@ class RepeatTests(unittest.TestCase):
             record["ledger"],
         )
         self.assertEqual(
-            {"open": {**NO_OPEN, "SHOULD_FIX": 2}, "repeats": 0, "addressed": 0, "since": 1, "version": 1},
+            {
+                "open": {**NO_OPEN, "SHOULD_FIX": 2},
+                "repeats": 0,
+                "unverified": NO_OPEN,
+                "addressed": 0,
+                "since": 1,
+                "version": 1,
+            },
             ledger_summary(record["ledger"], 1),
         )
 
@@ -501,7 +531,13 @@ class RepeatTests(unittest.TestCase):
         # A group without repeats keeps its bare count.
         self.assertIn("<summary><strong>SHOULD FIX (1)</strong></summary>", markdown)
         self.assertEqual(
-            {"open": {**NO_OPEN, "SHOULD_FIX": 1, "SUGGESTION": 2}, "repeats": 3, "addressed": 0, "since": 1},
+            {
+                "open": {**NO_OPEN, "SHOULD_FIX": 1, "SUGGESTION": 2},
+                "repeats": 3,
+                "unverified": NO_OPEN,
+                "addressed": 0,
+                "since": 1,
+            },
             {key: value for key, value in ledger_summary(record["ledger"], 1).items() if key != "version"},
         )
         # Only the summarized version's repeats are counted: a later review that reports none has none.
@@ -525,8 +561,9 @@ class RepeatTests(unittest.TestCase):
         self.assertEqual(
             "CHANGES_REQUESTED", calculate_verdict([*should, entry(1, "F003", "SHOULD_FIX", "open", 1)], VERDICT_POLICY)
         )
+        # An entry no review could verify is not closed, so it counts (#4110).
         self.assertEqual(
-            "APPROVED",
+            "CHANGES_REQUESTED",
             calculate_verdict(
                 [entry(1, "F001", "MUST_FIX", "unverified", 2, [(2, "unable_to_verify")])], VERDICT_POLICY
             ),
@@ -725,7 +762,14 @@ class RepeatTests(unittest.TestCase):
         validate_record(record)
         self.assertEqual({1: [entry(1, "F001", "MUST_FIX", "open", 1)]}, ledger_history([record]))
         self.assertEqual(
-            {"open": {**NO_OPEN, "MUST_FIX": 1}, "repeats": 0, "addressed": 0, "since": 1, "version": 1},
+            {
+                "open": {**NO_OPEN, "MUST_FIX": 1},
+                "repeats": 0,
+                "unverified": NO_OPEN,
+                "addressed": 0,
+                "since": 1,
+                "version": 1,
+            },
             ledger_summary(ledger_history([record])[1], 1),
         )
 
@@ -953,7 +997,7 @@ class LedgerReportTests(unittest.TestCase):
             ],
         )
         report = fixture_report(self.archive, 2)
-        self.assertIn("| **Verdict** | APPROVED, 1 open since v1, 1 unverified |\n", report)
+        self.assertIn("| **Verdict** | CHANGES REQUESTED, 1 open since v1, 1 unverified |\n", report)
         self.assertIn(
             "<summary>v1 F001. [Correctness] Problem leak</summary>\n\n> **Unverified, raised in v1.** "
             "Unable to verify in v2: Checked against the current code&#46;\n",
@@ -1581,9 +1625,9 @@ class FlaggedVerdictTests(unittest.TestCase):
         accepted = copy.deepcopy(records[2])
         accepted["review"]["flagged"] = {"v1:F001": ["RF-000001"], "v3:F002": ["RF-000007"]}
         self.assertIs(accepted, validate_record(accepted))
-        # A record that sets findings aside is written at this release's version 4; a version 2 record, written before
+        # A record that sets findings aside is written at this release's version 5; a version 2 record, written before
         # flags could, holds neither the field nor the verdict.
-        self.assertEqual([4, 4, 4], [record["schema_version"] for record in records])
+        self.assertEqual([5, 5, 5], [record["schema_version"] for record in records])
         earlier = copy.deepcopy(records[2])
         earlier["schema_version"] = 2
         with self.assertRaisesRegex(RecordError, "flagged"):
@@ -1598,3 +1642,61 @@ class FlaggedVerdictTests(unittest.TestCase):
         del cast(dict[str, Any], legacy)["ledger"]
         with self.assertRaisesRegex(RecordError, "^Review flagged entries need a ledger$"):
             validate_record(legacy)
+
+
+class UnverifiedVerdictTests(unittest.TestCase):
+    """An entry a re-review could not verify counts toward the verdict, at its severity, until a review closes it:
+    `unable_to_verify` closes nothing, so a pass that verifies nothing never turns a blocking finding into an approval
+    (#4110)."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def test_unverified_entries_count_with_open_ones(self) -> None:
+        unverified: list[tuple[int, Disposition]] = [(2, "unable_to_verify")]
+        # The issue's version 10: two open and six unverified should-fix findings, under the default threshold of 3.
+        opened = [entry(1, f"F00{n}", "SHOULD_FIX", "open", 9, [(9, "still_present")]) for n in (1, 2)]
+        unchecked = [entry(1, f"F01{n}", "SHOULD_FIX", "unverified", 9, [(9, "unable_to_verify")]) for n in range(6)]
+        self.assertEqual("CHANGES_REQUESTED", calculate_verdict([*opened, *unchecked], VERDICT_POLICY))
+        must = [entry(1, "F001", "MUST_FIX", "unverified", 2, unverified)]
+        self.assertEqual("CHANGES_REQUESTED", calculate_verdict(must, VERDICT_POLICY))
+        # A coverage gap never hides it, as it hides no open blocking finding.
+        self.assertEqual("CHANGES_REQUESTED", calculate_verdict(must, VERDICT_POLICY, ["src/large.cs"]))
+        self.assertEqual("CHANGES_REQUESTED", calculate_verdict(must, VERDICT_POLICY, unread_diff=True))
+        # Unverified entries under the policy's bar block nothing, and a closed entry still counts for nothing.
+        two = [entry(1, f"F00{n}", "SHOULD_FIX", "unverified", 2, unverified) for n in (1, 2)]
+        self.assertEqual("APPROVED", calculate_verdict(two, VERDICT_POLICY))
+        self.assertEqual("INCOMPLETE", calculate_verdict(two, VERDICT_POLICY, ["src/large.cs"]))
+        superseded = entry(1, "F003", "SHOULD_FIX", "closed", 2, [(2, "superseded")])
+        self.assertEqual("APPROVED", calculate_verdict([*two, superseded], VERDICT_POLICY))
+        self.assertEqual(
+            "CHANGES_REQUESTED",
+            calculate_verdict([*two, entry(1, "F003", "SHOULD_FIX", "open", 1)], VERDICT_POLICY),
+        )
+
+    def test_a_re_review_that_verifies_nothing_keeps_requesting_changes(self) -> None:
+        reviews = ArchiveFixture(self.root)
+        first = reviews.commit([finding(key, line=10 * n) for n, key in enumerate("abc", 1)], mode="initial")
+        self.assertEqual("CHANGES_REQUESTED", first["review"]["verdict"])
+        second = reviews.commit(
+            [], [disposition(f"v1:F00{n}", "unable_to_verify") for n in (1, 2, 3)], used="incremental"
+        )
+        self.assertEqual("CHANGES_REQUESTED", second["review"]["verdict"])
+        self.assertEqual(["unverified"] * 3, [item["state"] for item in second["ledger"]])
+        self.assertEqual(5, second["schema_version"])
+        self.assertIs(second, validate_record(second))
+        summary = ledger_summary(second["ledger"], 2)
+        self.assertEqual(NO_OPEN, summary["open"])
+        self.assertEqual({**NO_OPEN, "SHOULD_FIX": 3}, summary["unverified"])
+        self.assertIn("| **Verdict** | CHANGES REQUESTED, none open, 3 unverified |\n", report_text(self.archive, 2))
+        # A review that closes them is what approves.
+        third = reviews.commit([], [disposition(f"v1:F00{n}", "addressed") for n in (1, 2, 3)])
+        self.assertEqual("APPROVED", third["review"]["verdict"])
+        self.assertEqual(NO_OPEN, ledger_summary(third["ledger"], 3)["unverified"])
+
+    @property
+    def archive(self) -> Path:
+        return self.root / "archive"

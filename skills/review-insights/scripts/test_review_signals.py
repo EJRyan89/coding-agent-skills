@@ -20,6 +20,7 @@ import review_synthesis as rs
 from markdown_literal import markdown_line
 from review_archive import commit_record, current_ledger, pull_records
 from review_records import build_record, review_hashes, validate_adapter_result
+from review_vocabularies import Verdict
 from test_review_insights import LINE_BREAKS, LITERAL, MARKUP, UNTRUSTED, InsightFixture, reviewer
 
 HEAD = "c" * 40
@@ -70,9 +71,11 @@ class SignalFixture(InsightFixture):
         dispositions: tuple[tuple[str, str], ...] = (),
         reviewers: list[dict[str, Any]] | None = None,
         wrong: tuple[str, ...] = (),
+        written_before: tuple[int, Verdict] | None = None,
     ) -> None:
         """Commit one review of owner/repo; a re-review carries the prior ledger, as `finalize` assembles it. Each of
-        `wrong` names a finding of version 1 a false-positive flag sets aside, added against the archived version 1."""
+        `wrong` names a finding of version 1 a false-positive flag sets aside, added against the archived version 1.
+        `written_before` gives the record version and verdict an earlier release wrote it with instead."""
         result: Any = {
             "protocol_version": 1,
             "repository": "owner/repo",
@@ -127,6 +130,8 @@ class SignalFixture(InsightFixture):
                 for index, finding_id in enumerate(wrong, start=1)
             ],
         )
+        if written_before is not None:
+            built["schema_version"], built["review"]["verdict"] = written_before
         commit_record(self.archive, "owner/repo", number, built, expected_latest_version=version - 1 or None)
 
     def signal_lines(self, start: str = "2026-01-01") -> tuple[Path, list[str]]:
@@ -285,6 +290,55 @@ class VerdictFlipTests(SignalFixture):
         )
         flips = [item for item in _input(json_path) if item["kind"] == "verdict-flip"]
         self.assertEqual(["APPROVED_WITH_FLAGGED", "APPROVED"], flips[0]["verdicts"])
+
+    def test_an_unverified_must_fix_reviewers_then_address_at_one_head_differs_as_held(self) -> None:
+        # A version 5 record's verdict counts its unverified entries, so the flip names the one the reviewers closed.
+        self.review(7, 1, [finding("MUST_FIX", "src/a.cs", 3, "Unchecked input")])
+        self.review(7, 2, [], mode="re-review", dispositions=(("v1:F001", "unable_to_verify"),))
+        self.review(7, 3, [], mode="re-review", dispositions=(("v1:F001", "addressed"),))
+        _, lines = self.signal_lines()
+        self.assertEqual(
+            [
+                f"VERDICT_FLIP V1 owner/repo#7 head={HEAD[:12]} v2=CHANGES_REQUESTED v3=APPROVED",
+                "FLIP_DIFFERENCE V1 src/a.cs:3 MUST_FIX -> absent owner/repo#7 v1 F001",
+            ],
+            lines,
+        )
+
+    def test_a_verdict_the_unverified_counting_rule_changed_at_one_head_is_no_flip(self) -> None:
+        # Version 2 was written by a release whose verdict left its unverified must-fix out; version 3 holds the same
+        # judgment under the rule that counts it. The rule changed the verdict, not the reviewers.
+        self.review(
+            7,
+            1,
+            [finding("MUST_FIX", "src/a.cs", 3, "Unchecked input")],
+            head=OTHER_HEAD,
+            written_before=(4, "CHANGES_REQUESTED"),
+        )
+        self.review(
+            7,
+            2,
+            [],
+            mode="re-review",
+            dispositions=(("v1:F001", "unable_to_verify"),),
+            written_before=(4, "APPROVED"),
+        )
+        self.review(7, 3, [], mode="re-review", dispositions=(("v1:F001", "unable_to_verify"),))
+        _, lines = self.signal_lines()
+        self.assertEqual([], lines)
+        # An earlier review that held nothing unverified is compared as before: its flip is the reviewers'.
+        self.review(
+            8, 1, [finding("MUST_FIX", "src/a.cs", 3, "Unchecked input")], written_before=(4, "CHANGES_REQUESTED")
+        )
+        self.review(8, 2, [], mode="re-review", dispositions=(("v1:F001", "addressed"),))
+        _, lines = self.signal_lines()
+        self.assertEqual(
+            [
+                f"VERDICT_FLIP V1 owner/repo#8 head={HEAD[:12]} v1=CHANGES_REQUESTED v2=APPROVED",
+                "FLIP_DIFFERENCE V1 src/a.cs:3 MUST_FIX -> absent owner/repo#8 v1 F001",
+            ],
+            lines,
+        )
 
 
 class DisagreementTests(SignalFixture):
