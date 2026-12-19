@@ -4137,15 +4137,16 @@ def unsettled_option_word(arguments: list[Word]) -> bool:
     """Whether a word the text does not settle stands where a shell reads an option, with a word after it: it may be
     -c or +c, which Bash reads before or after its other options, or any option, so which word is the -c script, and
     the options it starts with, are not settled. Read as command_wrappers.shell_script_index reads the options, a
-    value -o, -O, --rcfile, or --init-file takes being no option. A last word is none, since no script follows it: a
-    script file's name, or a -c given no script, which Bash refuses."""
+    value -o, -O, --rcfile, or --init-file takes being no option, `--` or a lone `-` ending them, and a lone `+` being
+    an option word with no letters. A last word is none, since no script follows it: a script file's name, or a -c
+    given no script, which Bash refuses."""
     values_next = 0
     for at, word in enumerate(arguments):
         if values_next:
             values_next -= 1
         elif word is None:
             return at + 1 < len(arguments)
-        elif word in {"-", "+", "--"} or not word.startswith(("-", "+")):
+        elif word in {"-", "--"} or not word.startswith(("-", "+")):
             return False
         elif word.startswith("--"):
             values_next = int(word in command_wrappers.BASH_LONG_OPTIONS_WITH_VALUE)
@@ -4188,7 +4189,7 @@ def argument_option_refusal(program: str, arguments: list[Word]) -> str | None:
             refused = bash_syntax.refused_option(f"shopt {word}" if letter == "O" else f"set -o {word}")
             if on and refused is not None:
                 return refused
-        elif word is None or word in {"-", "+", "--"} or not word.startswith(("-", "+")):
+        elif word is None or word in {"-", "--"} or not word.startswith(("-", "+")):
             return None
         elif word == "--posix":
             return bash_syntax.refused_option("set -o posix")

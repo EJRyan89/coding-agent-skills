@@ -410,15 +410,16 @@ def shell_script_index(arguments: list[str]) -> int | None:
     """Where, among the words after a shell's name, the script its -c runs stands, read as the shell reads its
     options: -c alone or in a bundle such as -lc or -ec, before or after the shell's other options, the script being
     the first word that is no option, after the values -o, -O, --rcfile, or --init-file take, one for each -o and -O a
-    bundle such as -oO holds, in order, and after `--`; None for a shell started without -c, which runs a file or its
+    bundle such as -oO holds, in order, and after `--` or a lone `-`, which Bash takes as `--`; a lone `+` is an option
+    word with no letters, after which the options go on. None for a shell started without -c, which runs a file or its
     standard input."""
     runs_script, values_next, options_over = False, 0, False
     for index, word in enumerate(arguments):
         if values_next:
             values_next -= 1
-        elif options_over or not word.startswith(("-", "+")) or word in {"-", "+"}:
+        elif options_over or not word.startswith(("-", "+")):
             return index if runs_script else None
-        elif word == "--":
+        elif word in {"--", "-"}:
             options_over = True
         elif word.startswith("--"):
             values_next = int(word in BASH_LONG_OPTIONS_WITH_VALUE)

@@ -4354,9 +4354,13 @@ class WriteGuardTests(GuardTestCase):
             with self.subTest(command=command):
                 self.assertEqual("deny", self.powershell(command, self.tree))
                 self.assertTrue(self.reason.endswith(HUB_ELSEWHERE_STEP), self.reason)
+        # With no separator after the first wildcard, the match lies in the folder itself, which no hub's file does.
+        self.assertEqual("deny", self.powershell(f"'x' > '{self.root.as_posix()}/*.TXT'", self.tree))
+        self.assertTrue(self.reason.endswith(PATTERN_STEP), self.reason)
         outside, environment = self.outside()
         self.assertIsNone(self.powershell("'x' > out*.txt", outside, environment))
         self.assertIsNone(self.powershell("'x' > out.txt", self.tree))
+        self.assertIsNone(self.powershell("'x' > X.txt", self.tree))
 
 
 class ShellOptionTests(GuardTestCase):
@@ -4429,16 +4433,28 @@ class ShellOptionTests(GuardTestCase):
             ("bash -H -c 'echo x'", "histexpand"),
             ("bash --posix -c 'echo x'", "posix"),
             ("sh --posix -c 'echo x'", "posix"),
-            ("bash -O \"$o\" -c 'echo x'", "a word the text does not settle"),
+            ("bash -O \"$o\" -c 'echo x'", "bash is given a word the text does not settle"),
             # A script the guard does not read, since an option's name is unsettled, which runs a commit.
             ("bash -O \"$o\" -c 'git commit -m x'", "a word the text does not settle"),
             # A word the text does not settle where the shell reads its options, before a later -c, may be any option.
-            ("bash \"$x\" -c 'git commit -m x'", "a word the text does not settle"),
+            ("bash \"$x\" -c 'git commit -m x'", "bash is given a word the text does not settle"),
+            ("sh \"$x\" -c 'git commit -m x'", "sh is given a word the text does not settle"),
             ("bash -e \"$x\" -c 'echo x'", "a word the text does not settle"),
+            # An option's value is passed over once, so a word after it stands where an option may.
+            ("bash -O nullglob \"$x\" -c 'git commit -m x'", "bash is given a word the text does not settle"),
+            # A `+` option is an option word, after which Bash reads its options on.
+            ("bash +x \"$y\" -c 'git commit -m x'", "bash is given a word the text does not settle"),
+            ("bash +x -O extglob -c 'echo x'", "extglob"),
+            # A long option other than --rcfile and --init-file takes no value, so the -O after it is read.
+            ("bash --login -O extglob -c 'echo x'", "extglob"),
             # Bash reads options after -c too, and takes +c as -c, so such a word anywhere among its options, followed
             # by a word that may then be the script, leaves the script and its options unsettled.
             ("bash -c \"$x\" 'git commit -m x'", "a word the text does not settle"),
             ("bash \"$x\" +c 'git commit -m x'", "a word the text does not settle"),
+            # A lone `+` is an option word with no letters, after which Bash reads its options on.
+            ("bash -c + -O extglob 'echo x'", "extglob"),
+            ("bash + -O extglob -c 'echo x'", "extglob"),
+            ("bash + \"$x\" -c 'git commit -m x'", "a word the text does not settle"),
             ("bash \"$x\" 'git commit -m x'", "a word the text does not settle"),
             # An interactive shell expands aliases, as -O expand_aliases does, and reads its start-up file.
             ("bash -i -c 'echo x'", "expand_aliases"),
@@ -4478,9 +4494,33 @@ class ShellOptionTests(GuardTestCase):
             # text does not settle.
             "bash --init-file extglob -c 'echo x'",
             "bash --rcfile \"$x\" -c 'echo x'",
+            # A lone `-` ends Bash's options as `--` does, so `-O` is then the script, and no option is turned on.
+            "bash -c - -O extglob 'echo x'",
+            "bash -c -- -O extglob 'echo x'",
+            # A script file's name, and a word after `--` or a lone `-`, is no option, whatever the text settles of it.
+            'bash script.sh "$x" y',
+            'bash - "$x" y',
+            'bash -- "$x" y',
+            # Options alone, with no word after them: a shell that runs its standard input.
+            "bash -o pipefail",
         ):
             with self.subTest(command=command):
                 self.assertIsNone(self.bash(command, self.tree))
+
+    def test_a_c_script_after_a_lone_minus_or_past_a_lone_plus_is_read_as_bash_runs_it(self) -> None:
+        # Bash takes a lone `-` as `--`, so the word after it is the -c script, and a lone `+` as an option word with
+        # no letters, so the script is the first word after the options that follow it.
+        for command in (
+            "bash -c - 'git commit -m x'",
+            "bash + -c 'git commit -m x'",
+            "bash -c + 'git commit -m x'",
+            "bash -c -- 'git commit -m x'",
+        ):
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command, tool=tool):
+                    decision = self.bash(command, self.hub) if tool == "Bash" else self.powershell(command, self.hub)
+                    self.assertEqual("deny", decision)
+                    self.assertIn("`git commit`", self.reason)
 
     def test_a_bundle_s_option_values_leave_the_c_script_read(self) -> None:
         # -oO takes two values, so the script after them is the -c script, read as any is.
@@ -4494,15 +4534,28 @@ class ShellOptionTests(GuardTestCase):
             ("& bash -O expand_aliases -c 'echo x'", "expand_aliases"),
             ("env BASHOPTS=expand_aliases bash -c 'echo x'", "BASHOPTS"),
             ("bash -ic 'echo x'", "expand_aliases"),
-            ("bash \"$x\" -c 'git commit -m x'", "a word the text does not settle"),
+            ("bash \"$x\" -c 'git commit -m x'", "bash is given a word the text does not settle"),
+            ("sh \"$x\" -c 'git commit -m x'", "sh is given a word the text does not settle"),
+            ("bash -O \"$o\" -c 'echo x'", "bash is given a word the text does not settle"),
             ("bash -c \"$x\" 'git commit -m x'", "a word the text does not settle"),
             ("bash \"$x\" +c 'git commit -m x'", "a word the text does not settle"),
+            # A lone `+` is an option word with no letters, after which Bash reads its options on.
+            ("bash -c + -O extglob 'echo x'", "extglob"),
+            ("bash + -O extglob -c 'echo x'", "extglob"),
+            ("bash + \"$x\" -c 'git commit -m x'", "a word the text does not settle"),
             ("bash \"$x\" 'git commit -m x'", "a word the text does not settle"),
         ):
             with self.subTest(command=command):
                 self.assertEqual("deny", self.powershell(command, self.tree))
                 self.assertIn(turned_on, self.reason)
         self.assertIsNone(self.powershell("bash -c 'echo x'", self.tree))
+
+    def test_a_shell_powershell_starts_has_its_c_script_read_from_its_directory_one_level_deeper(self) -> None:
+        reading = hub_guard.Reading(isolated_environment(), text="bash -c 'echo x'")
+        with mock.patch.object(hub_guard, "read_bash") as read:
+            reader = hub_guard.PowerShellReader(reading, [], 2)
+            reader.read_shell_start("bash", ["-c", "echo x"], hub_guard.Directory(self.tree), False, [])
+        read.assert_called_once_with("echo x", self.tree, reading, 3)
 
     def test_an_option_turned_on_with_no_hub_in_view_is_refused_where_the_text_may_run_git_or_write(self) -> None:
         outside = self.root / "outside"
