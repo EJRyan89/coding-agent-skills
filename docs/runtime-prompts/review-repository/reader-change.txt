@@ -149,7 +149,7 @@ rules run and how severely; read it only when a finding might qualify. Prefer th
   characters, that you would give every occurrence of the same pattern.
 `tool` and `rule` never contain spaces.
 
-Give every finding a `category`: exactly one of `Correctness`, `Code-document drift`, `Documents disagree`, `Count or date in prose`, `Unheld invariant`, `Grant mismatch`, `Missing upgrade note`, `Misstated upgrade note`, `Unstated trust boundary`, `Test coverage`, `Missed sibling`, `Other`. It names the kind of problem the finding is, never the reviewer that raised it. Use `Other` only when no other category fits.
+Give every finding a `category`: exactly one of `Correctness`, `Code-document drift`, `Documents disagree`, `Count or date in prose`, `Unheld invariant`, `Grant mismatch`, `Missing upgrade note`, `Misstated upgrade note`, `Unstated trust boundary`, `Test coverage`, `Missed sibling`, `Skill audit`, `Other`. It names the kind of problem the finding is, never the reviewer that raised it. Use `Other` only when no other category fits.
 Before replying, check RESULT_FILE with this command, one of the three commands you may run:
 python -B "<source>/skills/ejryan89-code-review-core/scripts/review_pipeline.py" validate-result --run "<temp>/run" --role "reader-change"
 It prints VALID, or INVALID with the reason. On INVALID, fix RESULT_FILE and run it again; stop

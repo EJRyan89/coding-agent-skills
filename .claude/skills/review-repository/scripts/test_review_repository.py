@@ -576,6 +576,7 @@ def sized_routes(effort: str) -> list[str]:
     """The ROUTE lines expected for sized_change, every route at this effort."""
     return [
         f"ROUTE skill-scripts files=1 effort={effort}",
+        f"ROUTE skill-audit files=1 effort={effort}",
         f"ROUTE trust-boundary files=1 effort={effort}",
         f"ROUTE documentation files=1 effort={effort}",
         f"ROUTE documentation-drift files=1 effort={effort}",
@@ -606,8 +607,13 @@ class ManifestTests(unittest.TestCase):
         # stale passage, a contradicted sentence, or the code a sentence misstates, so each names that code in cited,
         # which check reads in the snapshot. A route that judges only its own added lines gives none.
         citing = {"sibling-spellings", "sibling-search", "documentation-drift", "documentation", "trust-boundary"}
-        self.assertEqual(citing, {item["id"] for item in MANIFEST["specialists"] if item.get("cites")})
+        # The suite's skill-audit route cites too, which the core refuses it without; its profile is the suite's.
+        self.assertEqual(
+            {*citing, "skill-audit"}, {item["id"] for item in MANIFEST["specialists"] if item.get("cites")}
+        )
         for item in MANIFEST["specialists"]:
+            if item["profile"].startswith("suite:"):
+                continue
             profile = (REPOSITORY / item["profile"]).read_text(encoding="utf-8")
             with self.subTest(route=item["id"]):
                 # The core's prompt asks a citing route for cited; its profile says which code each finding cites.
@@ -625,6 +631,51 @@ class ManifestTests(unittest.TestCase):
             "tests/fixtures/reader-outputs/frontmatter.parse.txt",
         ]
         self.assertEqual(sources, route(MANIFEST, [*sources, *others], lambda name: True)["reader-change"])
+
+    def test_the_skill_audit_route_audits_the_source_tree_skills_and_fetches_their_trigger_scenarios(self) -> None:
+        # The suite's skill-audit specialist, as "Skill folders" in docs/code-review-operations.md shows it: it
+        # measures only skills in the source tree, so an agent folder's skill, which the snapshot leaves out, and the
+        # deliberately broken skills of the fixtures start no route; and it reads the trigger scenarios where this
+        # repository keeps them, which the suite cannot know.
+        entry = next(item for item in MANIFEST["specialists"] if item["id"] == "skill-audit")
+        self.assertEqual(
+            {
+                "id": "skill-audit",
+                "category": "Skill audit",
+                "profile": "suite:skill-audit",
+                "include": ["(?i)(^|/)skills/[^/]+/"],
+                "exclude": ["(?i)(^|/)\\.(claude|agents)/skills/", "(?i)(^|/)tests/fixtures/"],
+                "resources": [],
+                "when": "skill-audit",
+                "shares_files": True,
+                "cites": True,
+            },
+            entry,
+        )
+        self.assertEqual(
+            {"script": "suite:skill-audit", "reads": ["tests/fixtures/skill-evals/*/description/**"]},
+            MANIFEST["conditions"]["skill-audit"],
+        )
+        # Every finding names one of the manifest's categories, so the route's own is among them.
+        self.assertIn("Skill audit", MANIFEST["finding_categories"])
+        # So no route owns a prior finding by its category: the reviewer that owns the file gives each earlier
+        # skill-audit finding its disposition, as "Skill folders" says of this manifest.
+        self.assertEqual({}, review_specialists._own_categories(MANIFEST, {"skill-audit": ["skills/x/SKILL.md"]}))
+        audited = [
+            "skills/repo-cleanup/SKILL.md",
+            "skills/repo-cleanup/scripts/test_repo_cleanup.py",
+            "skills/ejryan89-skill-core/scripts/console.py",
+        ]
+        others = [
+            ".claude/skills/review-repository/SKILL.md",
+            ".agents/skills/review-repository/SKILL.md",
+            "tests/fixtures/skill-evals/review-prs/skill-audit-grants/head/skills/open-issues/SKILL.md",
+            "deploy-meta/repo-cleanup.json",
+            "agents/code-review-reviewer.md",
+            "tools/audit_rules.py",
+        ]
+        self.assertEqual(audited, route(MANIFEST, [*audited, *others], lambda name: True)["skill-audit"])
+        self.assertEqual([], sorted({*audited, *others} - set(tracked_files())))
 
     def test_no_route_sets_an_effort_or_a_size_effort(self) -> None:
         # Every route runs at the configuration's reviewer_effort whatever the change's size: no review record yet
@@ -650,9 +701,13 @@ class ManifestTests(unittest.TestCase):
         # The entry lives in the pull request body, which reviewers are given as a file and a condition script is not,
         # so only the routes that read no body, documentation drift, untested changes, and the workflow token, have a
         # condition.
-        self.assertEqual(["doc-passages", "untested-functions", "token-mentions"], list(MANIFEST["conditions"]))
+        # The suite's skill-audit condition measures skill folders, which needs no body either.
+        self.assertEqual(
+            ["doc-passages", "untested-functions", "token-mentions", "skill-audit"], list(MANIFEST["conditions"])
+        )
         self.assertEqual(
             {
+                "skill-audit": "skill-audit",
                 "documentation-drift": "doc-passages",
                 "untested-changes": "untested-functions",
                 "workflow-token": "token-mentions",
@@ -667,24 +722,27 @@ class ManifestTests(unittest.TestCase):
 
     def test_each_file_reaches_the_reviewers_its_route_names(self) -> None:
         script = {"documentation-drift", "untested-changes", "sibling-search"}
-        skill_script = {"skill-scripts", *script}
+        # Every file of a skill folder under skills/ reaches the skill-audit route, whose condition measures the folder.
+        skill_script = {"skill-scripts", "skill-audit", *script}
         trusted = {"trust-boundary", *skill_script}
         expected = {
             "deployer/plan.py": {"deployer", *script},
             "deploy.py": {"deployer", *script},
             "deployer/manifest.py": {"deployer", "upgrade-notes", *script},
             "deployer/arguments.py": {"deployer", "upgrade-notes", *script},
-            "skills/repo-cleanup/SKILL.md": {"skill-contract", "upgrade-notes"},
+            "skills/repo-cleanup/SKILL.md": {"skill-contract", "skill-audit", "upgrade-notes"},
             "skills/repo-cleanup/scripts/repo_cleanup.py": skill_script,
-            "skills/repo-cleanup/scripts/test_repo_cleanup.py": script,
-            f"{SKILL}/scripts/doc_passages.py": skill_script,
+            "skills/repo-cleanup/scripts/test_repo_cleanup.py": {"skill-audit", *script},
+            "skills/repo-cleanup/references/cleanup-policy.json": {"skill-audit"},
+            f"{SKILL}/scripts/doc_passages.py": skill_script - {"skill-audit"},
             "deploy-meta/review-prs.json": {"skill-contract", "upgrade-notes"},
             "agents/code-review-reviewer.md": {"skill-contract", "trust-boundary"},
-            "skills/ejryan89-code-review-core/references/generic-reviewer.md": {"trust-boundary"},
-            "skills/ejryan89-code-review-core/references/design-reviewer.md": {"trust-boundary"},
+            "skills/ejryan89-code-review-core/references/generic-reviewer.md": {"trust-boundary", "skill-audit"},
+            "skills/ejryan89-code-review-core/references/design-reviewer.md": {"trust-boundary", "skill-audit"},
             "source.json": {"skill-contract"},
             ".claude/skills/audit-repository/SKILL.md": {"skill-contract"},
             ".agents/skills/audit-repository/SKILL.md": {"skill-contract"},
+            "tests/fixtures/skill-evals/review-repository/build-grant/head/skills/report-preview/SKILL.md": set(),
             "tests/validation/skill_scripts.py": {"validation-policy", *script},
             "tests/run_validation.py": {"validation-policy", *script},
             "pyproject.toml": {"validation-policy"},
@@ -695,14 +753,16 @@ class ManifestTests(unittest.TestCase):
                 else {"deployer", "trust-boundary", *script}
                 if path.startswith("deployer/")
                 else trusted | ({"reader-change"} if path in READER_SOURCES else set())
+                if path.startswith("skills/")
+                else trusted - {"skill-audit"}
                 for path in trust_boundary_modules()
             },
             "tools/hub_guard-powershell.ps1": {"trust-boundary", *script},
             ".claude/settings.json": {"trust-boundary"},
             "tests/tools/test_hub_guard.py": {"trust-boundary", *script},
             f"{SKILL_CORE}/pdf_tool.py": {"upgrade-notes", *trusted},
-            f"{PIPELINE_SCRIPTS}/test_adversarial_inputs.py": {"trust-boundary", *script},
-            "skills/ejryan89-code-review-core/references/review-adapter.schema.json": {"upgrade-notes"},
+            f"{PIPELINE_SCRIPTS}/test_adversarial_inputs.py": {"trust-boundary", "skill-audit", *script},
+            "skills/ejryan89-code-review-core/references/review-adapter.schema.json": {"upgrade-notes", "skill-audit"},
             "docs/upgrade-notes.md": {"documentation"},
             "docs/design.md": {"documentation"},
             "README.md": {"documentation"},
@@ -770,9 +830,10 @@ class ManifestTests(unittest.TestCase):
     def test_a_skill_md_below_a_skill_folder_reaches_only_the_generic_reviewer(self) -> None:
         # The deployer refuses a SKILL.md that is not directly under skills/<name>, and validation fails on it, so no
         # specialist reviews one as a skill: only the workflow-token route, which reads any file whose added lines
-        # mention the token, reaches one, beside the generic reviewer.
+        # mention the token, and the skill-audit route, whose condition measures the folder skills/<name> and shares
+        # every file of it, reach one, beside the generic reviewer.
         nested = ["skills/repo-cleanup/references/SKILL.md", "skills/group/example/SKILL.md"]
-        self.assertEqual({"workflow-token": nested}, route(MANIFEST, nested, lambda name: True))
+        self.assertEqual({"skill-audit": nested, "workflow-token": nested}, route(MANIFEST, nested, lambda name: True))
         self.assertEqual(nested, uncovered(MANIFEST, nested))
 
     def test_the_trust_boundary_route_matches_its_scripts_and_each_choice_matches_a_file(self) -> None:
@@ -1002,7 +1063,14 @@ class ManifestTests(unittest.TestCase):
         # which a review never materializes, or a section renamed in its file, leaves it reviewing without one.
         declared = declared_reviewer_files(MANIFEST)
         self.assertEqual(
-            sorted(PROFILE_SECTIONS), sorted({Path(item["profile"]).stem for item in MANIFEST["specialists"]})
+            sorted(PROFILE_SECTIONS),
+            sorted(
+                {
+                    Path(item["profile"]).stem
+                    for item in MANIFEST["specialists"]
+                    if not item["profile"].startswith("suite:")
+                }
+            ),
         )
         for name, files in PROFILE_SECTIONS.items():
             profile = (REPOSITORY / SKILL / "references" / f"{name}.md").read_text(encoding="utf-8")
@@ -2073,7 +2141,11 @@ def test_entry_validation_and_reviewer_judgment_are_distinct_in_the_upgrade_note
     assert "reads neither an entry's level nor its user action" not in text
 
 
-@pytest.mark.parametrize("specialist", [pytest.param(item, id=item["id"]) for item in MANIFEST["specialists"]])
+# A suite profile names no category of its own: its reviewer is given the manifest's list, as every role is.
+@pytest.mark.parametrize(
+    "specialist",
+    [pytest.param(item, id=item["id"]) for item in MANIFEST["specialists"] if not item["profile"].startswith("suite:")],
+)
 def test_each_profile_names_only_categories_the_manifest_lists(specialist: dict[str, Any]) -> None:
     profile = (REPOSITORY / specialist["profile"]).read_text(encoding="utf-8")
     line = next(line for line in profile.splitlines() if line.startswith("Categories:"))
