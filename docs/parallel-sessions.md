@@ -883,9 +883,6 @@ Within what it reads, it judges only what the text shows, so these too are left 
   replaced by the second, which may be a hub, and so does zsh's `pushd`, ksh having none. The guard refuses a git call
   after `&&` or `;` there while a hub is guarded, since it places that call where the text does not settle, and allows
   one after `||`, which every such shell runs where it was;
-- an alias a command's text defines and then uses, which `sh`, dash, zsh, and ksh expand with no option set, as Bash
-  does under `expand_aliases`, while the guard reads the word as the name it is, so `alias s='git commit -m x'` and
-  `s` on the next line run the commit in such a shell;
 - a `cd` given two words that dash runs with its output closed, as `cd - x >&-`, which goes to the first word and then
   fails, since it cannot print where it went, so a git call after `||` runs there, where the guard reads it as staying;
 - what a refusal whose reason JSON cannot carry refused, as one naming a path that decoded to a lone surrogate: it says
@@ -1015,7 +1012,11 @@ for one, within a bundle such as `-kc` too, `--posix`, or `SHELLOPTS`, `BASHOPTS
 `BASH_COMPAT` the command sets for it, or a name the text does not settle after `-O` or `-o`, or a word the text does
 not settle where the shell reads an option, with a word after it, which may be `-c` or `+c`, read before or after the
 shell's other options, or any option, so the script and the options it starts with are not settled. Turning one off, and
-every option `bash_syntax.OPTIONS_READ` names, is read. With no hub in view, such a word, body, or command, and a function
+every option `bash_syntax.OPTIONS_READ` names, is read. So is an `alias` given a word that holds `=` or that the text
+does not settle, which defines an alias (`alias_refusal`), behind `builtin` or `command` too, at the top level, in a
+shell's `-c` script, and in a function's body: `sh`, dash, and ksh expand an alias a script defines with no option
+set, and zsh, which runs the Bash tool's command, in an `eval` after the definition, while the guard reads the alias's
+name as the name it is. `alias` given no word, `-p`, or names alone only prints, and is read. With no hub in view, such a word, body, or command, and a function
 named past a `#` right after a CR, are parts of the command the guard could not read, refused where its text may run
 git or write a file. What it does not reach:
 

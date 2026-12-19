@@ -3597,10 +3597,11 @@ class BashReader:
         """One command, from `directory`; once the shell may hold code the guard did not read, the command is read
         there and leaves the shell there, whatever it does."""
         self.reading.time_left()
-        refusal = bash_syntax.option_refusal(node)
+        refusal = bash_syntax.option_refusal(node) or alias_refusal(node)
         if refusal is not None:
             # An option under which Bash reads the text after this command otherwise than the guard does, as extglob's
-            # patterns or an alias expand_aliases expands: the rest is not read as Bash runs it.
+            # patterns or an alias expand_aliases expands, or an alias another shell expands: the rest is not read as
+            # the shell runs it.
             self.unread_form(refusal)
         outcome = self.read_node(node, directory)
         return certain(UNREAD_CODE) if directory.unread_code else outcome
@@ -4096,8 +4097,9 @@ def startup_directory(
 
 def body_option_refusal(node: bash_syntax.Command | bash_syntax.CommandList) -> str | None:
     """Why the text after a call of a function is not read as Bash runs it: the first command of its body, at any
-    depth, a function defined in it included, that turns on an option bash_syntax.option_refusal names. A
-    substitution's commands run in a copy of the shell, so an option they turn on reaches nothing after it."""
+    depth, a function defined in it included, that turns on an option bash_syntax.option_refusal names or defines an
+    alias (alias_refusal). A substitution's commands run in a copy of the shell, so an option they turn on or an alias
+    they define reaches nothing after it."""
     if isinstance(node, bash_syntax.CommandList):
         commands = (
             command
@@ -4108,10 +4110,36 @@ def body_option_refusal(node: bash_syntax.Command | bash_syntax.CommandList) -> 
         return next((refusal for command in commands if (refusal := body_option_refusal(command))), None)
     if isinstance(node, bash_syntax.FunctionDefinition):
         return body_option_refusal(node.body)
-    refusal = bash_syntax.option_refusal(node)
+    refusal = bash_syntax.option_refusal(node) or alias_refusal(node)
     if refusal is not None:
         return refusal
     return next((found for body in bash_syntax.command_bodies(node) if (found := body_option_refusal(body))), None)
+
+
+# Why an alias definition is a part the guard does not read.
+ALIAS_DEFINITION = (
+    "it defines an alias, which sh, dash, and ksh expand with no option set, and zsh, which runs the Bash tool's "
+    "command, in a later eval, so a later word may run a command the guard reads as the name it is"
+)
+
+
+def alias_refusal(command: bash_syntax.Command) -> str | None:
+    """Why a simple command that runs the builtin alias, behind builtin or command too, is a part the guard does not
+    read: a word it is given holds `=`, so it defines an alias, or is one the text does not settle, which may. None
+    for any other command, and for alias given no word, -p, or names alone, which only print. Bash expands no alias
+    a script defines unless expand_aliases is on, which bash_syntax.option_refusal refuses, but sh, dash, and ksh
+    expand one with no option set, and zsh in an eval after the definition, so the guard, which reads the alias's name
+    as the name it is, would not read the command it runs."""
+    if not isinstance(command, bash_syntax.Simple):
+        return None
+    words = list(command.words)
+    while words and words[0].assignment is not None:
+        words.pop(0)
+    words = bash_syntax.builtin_words(words)
+    if not words or bash_syntax.settled_text(words[0]) != "alias":
+        return None
+    texts = [bash_syntax.settled_text(word) for word in words[1:]]
+    return ALIAS_DEFINITION if any(text is None or "=" in text for text in texts) else None
 
 
 # The variables a shell reads at start-up for the options it turns on: SHELLOPTS names set -o options, BASHOPTS shopt's,

@@ -4557,6 +4557,58 @@ class ShellOptionTests(GuardTestCase):
             reader.read_shell_start("bash", ["-c", "echo x"], hub_guard.Directory(self.tree), False, [])
         read.assert_called_once_with("echo x", self.tree, reading, 3)
 
+    def test_an_alias_definition_is_a_part_the_guard_does_not_read_while_a_hub_is_in_view(self) -> None:
+        # sh, dash, and ksh expand an alias a script defines with no option set, and zsh, which runs the Bash tool's
+        # command through eval, expands one in a later eval: each of these runs the commit, read as Bash's defaults
+        # read it, where the alias's name is only the name it is.
+        started = (
+            "sh -c \"alias s='git commit -m x'\ns\"",
+            "dash -c \"alias s='git commit -m x'\ns\"",
+            "ksh -c \"alias s='git commit -m x'\ns\"",
+            "zsh -c \"alias s='git commit -m x'\neval s\"",
+            "bash -c \"alias s='git commit -m x'\neval s\"",
+        )
+        for command in started:
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command, tool=tool):
+                    decision = self.bash(command, self.hub) if tool == "Bash" else self.powershell(command, self.hub)
+                    self.assertEqual("deny", decision)
+                    self.assertIn("it defines an alias", self.reason)
+        for command in (
+            "alias s='git commit -m x'\neval s",
+            "alias s='git commit -m x'; eval s",
+            "alias s='git commit -m x'\ns",
+            "alias t='echo x' s='git commit -m x'\neval s",
+            'alias "$x"\neval s',
+            "command alias s='git commit -m x'\neval s",
+            # An alias defined in text eval runs is not among these: eval's text is a part the guard does not read,
+            # which the 2026-11-15 decision allows (`test_a_program_the_guard_does_not_read_is_allowed_from_the_hub_
+            # whatever_its_words`), as it allows `eval 'git commit -m x'` itself.
+            "f() { alias s='git commit -m x'; }\nf\neval s",
+            "if true; then alias s='git commit -m x'; fi\neval s",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.hub))
+                self.assertIn("it defines an alias", self.reason)
+        # alias with no word, -p, or a name alone only prints, so it defines nothing.
+        for command in ("alias", "alias -p", "alias s", "sh -c 'git status'", "sh -c alias"):
+            for tool in ("Bash", "PowerShell"):
+                with self.subTest(command=command, tool=tool):
+                    decision = self.bash(command, self.hub) if tool == "Bash" else self.powershell(command, self.hub)
+                    self.assertIsNone(decision)
+
+    def test_an_alias_definition_with_no_hub_in_view_is_refused_where_the_text_may_run_git_or_write(self) -> None:
+        outside = self.root / "outside"
+        outside.mkdir(exist_ok=True)
+        environment = {name: value for name, value in self.environment.items() if name != "CLAUDE_PROJECT_DIR"}
+        for command in ("alias s='echo x'\ngit status", "sh -c \"alias s='echo x'\necho x > notes.txt\""):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, outside, environment))
+                self.assertTrue(self.reason.startswith("The guard could not read this command (it defines an alias"))
+                self.assertTrue(self.reason.endswith(BASH_SYNTAX_STEP), self.reason)
+        self.assertIsNone(self.bash("alias s='echo x'\necho hi", outside, environment))
+        self.assertIn("hub guard could not judge part of the command: it defines an alias", self.stderr)
+
     def test_an_option_turned_on_with_no_hub_in_view_is_refused_where_the_text_may_run_git_or_write(self) -> None:
         outside = self.root / "outside"
         outside.mkdir(exist_ok=True)
