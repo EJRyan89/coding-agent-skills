@@ -4516,6 +4516,26 @@ class ShellOptionTests(GuardTestCase):
         self.assertIsNone(self.bash("shopt -s extglob\necho hi", outside, environment))
         self.assertIn("it turns on extglob", self.stderr)
 
+    def test_a_shell_powershell_starts_with_such_an_option_and_no_hub_in_view_is_refused_where_it_may_write(
+        self,
+    ) -> None:
+        # PowerShell's reader judges a shell's start-up options and the assignments before it as the Bash reader does:
+        # with no hub in view, a part the guard could not read, refused where the text may run git or write a file.
+        outside = self.root / "outside"
+        outside.mkdir(exist_ok=True)
+        environment = {name: value for name, value in self.environment.items() if name != "CLAUDE_PROJECT_DIR"}
+        for command, reason in (
+            ("bash -O extglob -c 'echo x > notes.txt'", "it turns on extglob"),
+            ("env BASHOPTS=extglob bash -c 'echo x > notes.txt'", "it assigns BASHOPTS, which turns on extglob"),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.powershell(command, outside, environment))
+                self.assertTrue(self.reason.startswith(f"The guard could not read this command ({reason}"), self.reason)
+                self.assertIn("a redirection `>`", self.reason)
+                self.assertTrue(self.reason.endswith(BASH_SYNTAX_STEP), self.reason)
+        self.assertIsNone(self.powershell("bash -O extglob -c 'echo hi'", outside, environment))
+        self.assertIn("hub guard could not judge part of the command: it turns on extglob", self.stderr)
+
 
 class PowerShellGuardTests(GuardTestCase):
     def test_a_hyphenated_name_is_a_powershell_command_whatever_its_verb(self) -> None:
