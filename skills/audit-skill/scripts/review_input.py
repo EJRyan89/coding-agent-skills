@@ -47,12 +47,14 @@ Prints `SKILLS <found> kept=<skills with a kept line> unaudited=<skills with an 
 A measurement that fails as skill_inventory's command line states a failure, that the confinement refuses, or that
 prints a line saying a part could not be read, leaves its part of the skill unaudited. An unaudited part never closes
 the route: the author controls what makes a part unaudited, so the reviewer is started to report it. The one exception
-is the listing a trigger scenario the snapshot leaves unread withholds: its lines anchor only on the frontmatter, so it
-is unaudited only when the change adds a line of the skill's frontmatter, as every word anchored there needs, and a
-change that only removes a frontmatter line adds none. A frontmatter the input cannot read keeps it unaudited, so the
-route stays open when the input cannot tell. Any other exception
-is a defect, which ends the run with its FAILED line at exit 1 and no CLOSED line written, a close the review refuses,
-so it fails.
+is the `listing` bucket skill_inventory withholds whole when the confinement refuses the read of the skill's trigger
+scenario, whatever refused it, a path the snapshot leaves out or one leading out of it: the words that bucket holds
+anchor on the frontmatter, so it is unaudited only when the change adds a line of the skill's frontmatter, as every
+word anchored there needs, and a change that only removes a frontmatter line adds none. A frontmatter the input cannot
+read keeps it unaudited, so the route stays open when the input cannot tell. A scenario the snapshot holds but
+skill_inventory cannot use is a TRIGGER_SCENARIO_UNREADABLE line, unaudited on any change as every unread part is. Any
+other exception is a defect, which ends the run with its FAILED line at exit 1 and no CLOSED line written, a close
+the review refuses, so it fails.
 
 Exit status:
   0  it wrote at least one kept measurement line or UNAUDITED line, which opens the route
@@ -317,8 +319,9 @@ AGENT_FOLDER = "agent-configuration: a review does not audit a skill in an agent
 OUT_OF_TIME = f"time budget: the input measured for {TIME_BUDGET_SECONDS} seconds before it reached this skill"
 NO_SKILL = "no skill folder changed"
 NOTHING_ADDED = "no measured line lies on an added line of a changed skill"
-# The bucket skill_inventory withholds when the skill's trigger scenario is left unread. Its lines anchor only on the
-# frontmatter, so it is unaudited only when the change adds a frontmatter line.
+# The bucket skill_inventory withholds whole when the confinement refuses the read of the skill's trigger scenario,
+# whatever refused it. Its words anchor on the frontmatter, so it is unaudited only when the change adds a frontmatter
+# line.
 LISTING_BUCKET = "listing"
 
 

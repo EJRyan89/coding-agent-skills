@@ -807,8 +807,8 @@ class MeasureTests(SnapshotCase):
 
 
 class WithheldListingTests(SnapshotCase):
-    """A trigger scenario the snapshot leaves out withholds the skill's listing, whose lines anchor only on its
-    frontmatter, so it opens the route only when the change adds a line of the skill's frontmatter."""
+    """A trigger scenario the snapshot leaves out withholds the skill's listing, whose words anchor on its frontmatter,
+    so it opens the route only when the change adds a line of the skill's frontmatter."""
 
     # CLEAN's trigger scenario, which a repository's snapshot_exclude leaves out of the snapshot.
     SCENARIO = (skill_inventory.TRIGGER_SCENARIOS / "clean" / "description" / "scenario.json").as_posix()
@@ -836,8 +836,14 @@ class WithheldListingTests(SnapshotCase):
     def test_a_frontmatter_line_the_change_adds_opens_the_route_with_the_listing_unaudited(self) -> None:
         for name, diff in (
             ("edited description", changed_file(self.path, CLEAN, {3})),
+            ("opening delimiter", changed_file(self.path, CLEAN, {1})),
             ("closing delimiter", changed_file(self.path, CLEAN, {4})),
             ("new SKILL.md", added_file(self.path, CLEAN)),
+            (
+                "renamed SKILL.md",
+                f"diff --git a/drafts/clean/SKILL.md b/{self.path}\nsimilarity index 100%\n"
+                f"rename from drafts/clean/SKILL.md\nrename to {self.path}\n",
+            ),
         ):
             with self.subTest(name=name):
                 code, written, _ = self.run_input(diff)
