@@ -633,10 +633,10 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(sources, route(MANIFEST, [*sources, *others], lambda name: True)["reader-change"])
 
     def test_the_skill_audit_route_audits_the_source_tree_skills_and_fetches_their_trigger_scenarios(self) -> None:
-        # The suite's skill-audit specialist, as "Skill folders" in docs/code-review-operations.md shows it: it measures
-        # only skills in the source tree, so an agent folder's skill, which the snapshot leaves out, and the deliberately
-        # broken skills of the fixtures start no route; and it reads the trigger scenarios where this repository keeps
-        # them, which the suite cannot know.
+        # The suite's skill-audit specialist, as "Skill folders" in docs/code-review-operations.md shows it: it
+        # measures only skills in the source tree, so an agent folder's skill, which the snapshot leaves out, and the
+        # deliberately broken skills of the fixtures start no route; and it reads the trigger scenarios where this
+        # repository keeps them, which the suite cannot know.
         entry = next(item for item in MANIFEST["specialists"] if item["id"] == "skill-audit")
         self.assertEqual(
             {
@@ -833,9 +833,7 @@ class ManifestTests(unittest.TestCase):
         # mention the token, and the skill-audit route, whose condition measures the folder skills/<name> and shares
         # every file of it, reach one, beside the generic reviewer.
         nested = ["skills/repo-cleanup/references/SKILL.md", "skills/group/example/SKILL.md"]
-        self.assertEqual(
-            {"skill-audit": nested, "workflow-token": nested}, route(MANIFEST, nested, lambda name: True)
-        )
+        self.assertEqual({"skill-audit": nested, "workflow-token": nested}, route(MANIFEST, nested, lambda name: True))
         self.assertEqual(nested, uncovered(MANIFEST, nested))
 
     def test_the_trust_boundary_route_matches_its_scripts_and_each_choice_matches_a_file(self) -> None:
@@ -2146,11 +2144,7 @@ def test_entry_validation_and_reviewer_judgment_are_distinct_in_the_upgrade_note
 # A suite profile names no category of its own: its reviewer is given the manifest's list, as every role is.
 @pytest.mark.parametrize(
     "specialist",
-    [
-        pytest.param(item, id=item["id"])
-        for item in MANIFEST["specialists"]
-        if not item["profile"].startswith("suite:")
-    ],
+    [pytest.param(item, id=item["id"]) for item in MANIFEST["specialists"] if not item["profile"].startswith("suite:")],
 )
 def test_each_profile_names_only_categories_the_manifest_lists(specialist: dict[str, Any]) -> None:
     profile = (REPOSITORY / specialist["profile"]).read_text(encoding="utf-8")
