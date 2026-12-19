@@ -817,9 +817,10 @@ def _findings(counts: dict[str, int]) -> str:
 
 def _ledger_findings(review: dict[str, Any] | None) -> str:
     """The remaining work, then the progress: open findings by severity, the unverified ones by severity, which the
-    verdict counts beside them, the repeats the review reported at other places, and how many of them all are flagged,
-    then what moved since the user's last review, such as `1M 1S open (2 repeats, 1 flagged) · 1 new, 1 addressed
-    since your review`, `1M open, 2H unverified · unchanged since your review`, or `… · unchanged since your review`.
+    verdict counts beside them (a record written before version 5 names them though its verdict did not count them),
+    the repeats the review reported at other places, and how many of them all are flagged, then what moved since the
+    user's last review, such as `1M 1S open (2 repeats, 1 flagged) · 1 new, 1 addressed since your review`, `1M open,
+    2H unverified · unchanged since your review`, or `… · unchanged since your review`.
     Without that review, how many findings were addressed, such as `1H 3S open · 2 addressed`, or the head alone
     when none were or the review cannot say (a legacy review)."""
     if review is None or not review.get("ledger"):

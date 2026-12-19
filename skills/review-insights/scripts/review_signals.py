@@ -155,8 +155,8 @@ class Signals(TypedDict):
 
 @dataclass(frozen=True)
 class _Held:
-    """A finding a review held open: its ledger entry, if it has one, its reference, its severity, and its file and
-    line, which an entry whose raising review is not in the archive lacks."""
+    """A finding a review held, one its verdict counted: its ledger entry, if it has one, its reference, its
+    severity, and its file and line, which an entry whose raising review is not in the archive lacks."""
 
     entry: LedgerKey | None
     ref: str

@@ -388,9 +388,9 @@ def tracker_item(
     flags: Iterable[dict[str, Any]] = (),
 ) -> dict[str, Any]:
     """One tracker input item from a GraphQL pull-request node and the archive's reviewed head. For a review record,
-    it also counts the open findings `flags` name and what moved since the user's last review, read from the ledger
-    the record stores or, for one written before ledgers, the ledger the earlier records compute, placing that review
-    among the review versions by when it was submitted and, using `ancestry`, by its commit."""
+    it also counts the open and unverified findings `flags` name and what moved since the user's last review, read from
+    the ledger the record stores or, for one written before ledgers, the ledger the earlier records compute, placing
+    that review among the review versions by when it was submitted and, using `ancestry`, by its commit."""
     flags = list(flags)
     try:
         number = node["number"]
