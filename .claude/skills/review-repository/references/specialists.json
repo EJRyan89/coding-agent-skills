@@ -47,6 +47,7 @@
     "Unstated trust boundary",
     "Test coverage",
     "Missed sibling",
+    "Skill audit",
     "Other"
   ],
   "fallback_finding_category": "Other",
@@ -85,6 +86,17 @@
       "resources": [],
       "when": null,
       "shares_files": true
+    },
+    {
+      "id": "skill-audit",
+      "category": "Skill audit",
+      "profile": "suite:skill-audit",
+      "include": ["(?i)(^|/)skills/[^/]+/"],
+      "exclude": ["(?i)(^|/)\\.(claude|agents)/skills/", "(?i)(^|/)tests/fixtures/"],
+      "resources": [],
+      "when": "skill-audit",
+      "shares_files": true,
+      "cites": true
     },
     {
       "id": "validation-policy",
@@ -309,6 +321,10 @@
     "token-mentions": {
       "script": ".claude/skills/review-repository/scripts/token_mentions.py",
       "reads": []
+    },
+    "skill-audit": {
+      "script": "suite:skill-audit",
+      "reads": ["tests/fixtures/skill-evals/*/description/**"]
     }
   }
 }

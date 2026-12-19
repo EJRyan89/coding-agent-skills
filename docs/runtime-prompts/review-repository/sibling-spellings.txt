@@ -143,7 +143,7 @@ rules run and how severely; read it only when a finding might qualify. Prefer th
   characters, that you would give every occurrence of the same pattern.
 `tool` and `rule` never contain spaces.
 
-Give every finding a `category`: exactly one of `Correctness`, `Code-document drift`, `Documents disagree`, `Count or date in prose`, `Unheld invariant`, `Grant mismatch`, `Missing upgrade note`, `Misstated upgrade note`, `Unstated trust boundary`, `Test coverage`, `Missed sibling`, `Other`. It names the kind of problem the finding is, never the reviewer that raised it. Use `Other` only when no other category fits.
+Give every finding a `category`: exactly one of `Correctness`, `Code-document drift`, `Documents disagree`, `Count or date in prose`, `Unheld invariant`, `Grant mismatch`, `Missing upgrade note`, `Misstated upgrade note`, `Unstated trust boundary`, `Test coverage`, `Missed sibling`, `Skill audit`, `Other`. It names the kind of problem the finding is, never the reviewer that raised it. Use `Other` only when no other category fits.
 
 Every finding gives `cited`, the code it is about, which may lie outside the diff: the file's
 repository path, never a path of SOURCE_ROOT's `source-snapshot-text` folder, and its first
