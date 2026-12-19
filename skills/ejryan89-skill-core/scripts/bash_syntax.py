@@ -145,10 +145,11 @@ checks for quoting. Where they differ is a limit stated here and pinned there:
 - A set or shopt behind a name the text does not settle, as `"$x" -o posix`, or behind a glob or a brace expansion in
   the command's name or in command's options, as `{set,-k}` or `command -[p] set -k`, or in a text eval or another
   shell runs, which each reader reads as its own text, is read where that text is; and POSIXLY_CORRECT or BASH_COMPAT
-  assigned other than before a command, as a declaration builtin's NAME=value, or by ${NAME:=word}, as by a
-  declaration that gives no value, a `{NAME}>` redirection, `read`, `printf -v`, a loop, a name reference, or an
-  arithmetic assignment, or by ${NAME:=word} in an array assignment's element or inside `$(( ))`, as
-  `x=( ${POSIXLY_CORRECT:=1} )`, is not seen.
+  assigned where option_refusal does not look, by a declaration that gives no value, which Bash 3.2 takes as one, a
+  `{NAME}>` redirection, `read`, `printf -v`, a loop's variable, a name reference, or an arithmetic assignment, or by
+  ${NAME:=word} in an array assignment's element or inside `$(( ))`, as `x=( ${POSIXLY_CORRECT:=1} )`, is not seen.
+  One before a command, a declaration builtin's NAME=value, and ${NAME:=word} in any other word a command expands or
+  in an unquoted here-document's body are seen.
 """
 
 from __future__ import annotations

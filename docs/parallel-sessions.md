@@ -965,9 +965,16 @@ Within what it reads, it judges only what the text shows, so these too are left 
 - a shell's `-c` script started with `SHELLOPTS`, `BASHOPTS`, `POSIXLY_CORRECT`, or `BASH_COMPAT` that the session's
   own environment holds rather than the command's text: the guard reads the script at the options the text sets, and
   those variables are the user's own;
-- `POSIXLY_CORRECT` or `BASH_COMPAT` assigned other than before a command, by a declaration builtin's `NAME=value`, or
-  by `${NAME:=word}`, as by `for`, `read`, `printf -v`, a name reference, or an arithmetic assignment, which
-  `bash_syntax.option_refusal` does not see, so the text after it is read at Bash's default options;
+- a shell's `-c` script started from PowerShell after a statement that sets one of those variables in PowerShell's
+  environment, as `$env:BASHOPTS = 'extglob'` or `Set-Item Env:POSIXLY_CORRECT 1`: the guard reads the ones `env`
+  hands the shell on its own command, and not one a PowerShell assignment set before it, so the script is read at the
+  options its own text and that command set;
+- `POSIXLY_CORRECT` or `BASH_COMPAT` assigned where `bash_syntax.option_refusal` does not look: by `read`,
+  `printf -v`, a `for` loop's variable, a name reference, an arithmetic assignment or `let`, a declaration that gives no value,
+  which Bash 3.2 takes as one, a `{NAME}>` redirection, or `${NAME:=word}` in an array assignment's element or inside
+  `$(( ))`, so the text after it is read at Bash's default options. An assignment before a command, a declaration
+  builtin's `NAME=value`, and `${NAME:=word}` in any other word a command expands or in an unquoted here-document's
+  body are seen;
 - a pattern target with no guarded hub in view, judged by its folder as above, so a link at or below its match that
   leads into a hub the command does not name is not followed;
 - `set -P` before a `cd` through a symbolic link and `..`, which Bash then resolves through the link, where the guard

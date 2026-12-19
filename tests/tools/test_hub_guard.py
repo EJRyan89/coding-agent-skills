@@ -4411,6 +4411,12 @@ class ShellOptionTests(GuardTestCase):
             ("function f { if true; then set -k; fi; }", "keyword"),
             ("f() { g() { shopt -s extglob; }; }", "extglob"),
             ("f() { while false; do POSIXLY_CORRECT=1 true; done; }", "POSIXLY_CORRECT"),
+            # The body is read past its first command: a later command of the list, one after `&&` or `||`, and a
+            # later part of a pipeline, which runs in the shell itself under lastpipe.
+            ("f() { true; shopt -s extglob; }", "extglob"),
+            ("f() { true && set -k; }", "keyword"),
+            ("f() { false || shopt -s extglob; }", "extglob"),
+            ("f() { echo x | shopt -s extglob; }", "extglob"),
         ):
             for cwd in (self.tree, self.hub):
                 with self.subTest(command=command, cwd=cwd.name):
@@ -4581,6 +4587,7 @@ class ShellOptionTests(GuardTestCase):
             "alias t='echo x' s='git commit -m x'\neval s",
             'alias "$x"\neval s',
             "command alias s='git commit -m x'\neval s",
+            "x=1 alias s='git commit -m x'\neval s",
             # An alias defined in text eval runs is not among these: eval's text is a part the guard does not read,
             # which the 2026-11-15 decision allows (`test_a_program_the_guard_does_not_read_is_allowed_from_the_hub_
             # whatever_its_words`), as it allows `eval 'git commit -m x'` itself.
