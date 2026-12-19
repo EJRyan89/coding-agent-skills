@@ -47,8 +47,8 @@ and decides each option once: OPTIONS_READ, under which Bash reads the same comm
 OPTIONS_REFUSED, under which Bash reads the text after the command that turns it on otherwise, such as extglob,
 expand_aliases, or POSIX mode; and NOT_READ, each with why. `parse` reads a command that turns one of OPTIONS_REFUSED
 on as the grammar does any other, and `simple_commands` and `every_command` raise NotRead at it (`option_refusal`), so a
-reader that judges what a text runs fails closed there, while the hub guard, which reads by `parse` and follows no
-option's effect, reads the tree as before.
+reader that judges what a text runs fails closed there; the hub guard, which reads by `parse`, calls `option_refusal` on
+each command it reads and refuses such a command as a part it does not read.
 
 Every expansion and quoting form Bash's manual names is decided once too: EXPANSIONS_READ, which the reader ends where
 Bash ends them, reading every command substitution in them Bash may run; EXPANSIONS_REFUSED, Bash 5.3's `${ command; }`

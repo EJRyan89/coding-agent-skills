@@ -151,7 +151,9 @@ HUB_ELSEWHERE_STEP = (
 # The remedies a refusal from outside the hub keeps although a call acts on the hub, since each names what to change
 # instead of the hub: the git configuration, the session's environment, a fast-forward's refs, a checkout git cannot
 # read, and a place the text does not settle.
+PATTERN_STEP = "Name the file it writes without a pattern, and run it again."
 KEPT_STEPS = (
+    PATTERN_STEP,
     "Write the directory into the command itself, as `git -C <dir>` or `cd <dir> &&`, and run it again.",
     "Change it from a terminal.",
     "Change the git configuration from a terminal.",
@@ -188,6 +190,7 @@ ELSEWHERE_STEPS = (
     NESTED_STEP,
     PWSH_MISSING_STEP,
     PWSH_UNFINISHED_STEP,
+    PATTERN_STEP,
     STOP_PARSING_STEP,
     ENCODED_STEP,
     "Write the directory into the command itself, as `git -C <dir>` or `cd <dir> &&`, and run it again.",
@@ -1191,6 +1194,12 @@ class FailedReadScanTests(unittest.TestCase):
             "g?t status",
             "gi* status",
             "/usr/bin/g[i]t status",
+            # A name a substitution or a variable builds when the command runs, whose letters are not in the text.
+            "$(printf g)it status",
+            "g${a}t status",
+            "a=g; b=it; $a$b status",
+            "$a$b status",
+            "a=gi; ${a}t status",
         ):
             with self.subTest(text=text):
                 self.assertIsNone(hub_guard.may_write(text))
@@ -1429,6 +1438,16 @@ class FailedReadTests(GuardTestCase):
             with self.subTest(command=command):
                 self.assertIsNone(self.shell("Bash", command, self.tree))
                 self.assertIn("hub guard could not judge part of the command: Bash would not read it", self.stderr)
+
+    def test_a_failed_read_whose_git_name_is_built_when_it_runs_stays_allowed_as_a_stated_limit(self) -> None:
+        # A stated limit of the contract: a name a substitution or a variable builds when the command runs has letters
+        # the text does not hold, so the scan finds no git in a command the guard could not read, which is allowed.
+        for built in ("$a$b status", "g${a}t status", "$(printf g)it status", "a=gi; ${a}t status"):
+            command = f"{built}; echo hi )"
+            with self.subTest(command=command):
+                self.assertIsNone(self.shell("Bash", command, self.tree))
+                self.assertIn("hub guard could not judge part of the command: Bash would not read it", self.stderr)
+        self.assertEqual("deny", self.shell("Bash", "git status; echo hi )", self.tree))
 
     def test_a_powershell_command_pwsh_could_not_read_is_refused_where_it_may_run_git_or_write(self) -> None:
         outside = self.root / "not-a-repository"
@@ -4271,6 +4290,211 @@ class WriteGuardTests(GuardTestCase):
                 self.assertEqual("deny", self.bash("git fetch origin", self.tree, environment))
                 self.assertIn(f"sets http.cookiefile to {readme}", self.reason)
 
+    def test_a_pattern_target_is_refused_while_a_hub_is_in_view_since_no_link_at_or_below_its_match_is_followed(
+        self,
+    ) -> None:
+        # A link at a pattern's match, or below it, may lead into a guarded hub, and the guard follows none, so every
+        # redirection whose target is a pattern is refused while a hub is in view.
+        for command in (
+            "echo x > READ*.md",
+            "echo x > */notes.txt",
+            "echo x > {a,b}.txt",
+            'echo x > out["1"].txt',
+            "echo x > out/*..txt",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn("the guard follows no link at or below a pattern's match", self.reason)
+        outside, environment = self.outside()
+        for command in ("echo x > READ*.md", "echo x > */notes.txt", "echo x > {a,b}.txt"):
+            with self.subTest(command=command, cwd="outside"):
+                self.assertIsNone(self.bash(command, outside, environment))
+
+    if not platform_support.WINDOWS:
+        # Windows makes a symbolic link only with a privilege a test cannot count on.
+
+        def test_a_pattern_whose_match_or_a_folder_below_it_is_a_link_into_the_hub_is_refused(self) -> None:
+            # A link below the match, `*/hubin/README.md` with `sub/hubin -> <hub>`, and a link at the match,
+            # `hubl*` with `hublink -> <hub>/README.md`, each write into the hub.
+            (self.tree / "sub").mkdir()
+            (self.tree / "sub" / "hubin").symlink_to(self.hub, target_is_directory=True)
+            (self.tree / "hublink").symlink_to(self.hub / "README.md")
+            for command in ("echo x > */hubin/README.md", "echo x > hubl*", "echo x >> hubl[i]nk"):
+                with self.subTest(command=command):
+                    self.assertEqual("deny", self.bash(command, self.tree))
+            # PowerShell's redirection reads its target as a wildcard path, as Out-File's -FilePath does.
+            for command in ("'x' > hubl*", "'x' >> 'hubl[i]nk'", "'x' > */hubin/README.md", "'x' > hubli?k"):
+                with self.subTest(command=command):
+                    self.assertEqual("deny", self.powershell(command, self.tree))
+                    self.assertTrue(self.reason.endswith(PATTERN_STEP), self.reason)
+            self.assertEqual("hub\n", (self.hub / "README.md").read_text(encoding="utf-8"))
+
+    def test_a_powershell_redirection_s_wildcard_target_is_judged_as_a_pattern(self) -> None:
+        # The folder before the first wildcard is judged as a Bash pattern's is: refused where it lies in the hub, and,
+        # while a hub is in view, refused whatever its folder; with none in view, one outside every hub is allowed.
+        hub = self.hub.as_posix()
+        self.assertEqual("deny", self.powershell(f"'x' > '{hub}/READ*.md'", self.root))
+        self.assertIn("the file a pattern matches in", self.reason)
+        for command in ("'x' > out*.txt", "'x' > 'out[1].txt'", "'x' > out?.txt"):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.powershell(command, self.tree))
+                self.assertTrue(self.reason.endswith(PATTERN_STEP), self.reason)
+        outside, environment = self.outside()
+        self.assertIsNone(self.powershell("'x' > out*.txt", outside, environment))
+        self.assertIsNone(self.powershell("'x' > out.txt", self.tree))
+
+
+class ShellOptionTests(GuardTestCase):
+    """A command that turns on a shell option under which Bash reads the text after it otherwise than the guard does
+    (bash_syntax.OPTIONS_REFUSED), or a shell started with one, is a part the guard does not read: refused while a hub
+    is in view, and with none in view where its text may run git or write a file."""
+
+    def test_a_command_that_turns_on_an_option_the_reader_does_not_read_is_refused_while_a_hub_is_in_view(self) -> None:
+        for command, turned_on in (
+            ("shopt -s extglob", "extglob"),
+            ("shopt -s extglob\necho x", "extglob"),
+            ("shopt -s expand_aliases; git status", "expand_aliases"),
+            ("builtin shopt -s extglob", "extglob"),
+            ("shopt -s compat31", "compat31"),
+            ("set -o posix", "posix"),
+            ("set -k", "keyword"),
+            ("set -eH", "histexpand"),
+            ("POSIXLY_CORRECT=1 true", "POSIXLY_CORRECT"),
+            ("export BASH_COMPAT=31", "BASH_COMPAT"),
+            ('shopt -s "$o"', "shopt is given a word the text does not settle"),
+        ):
+            for cwd in (self.tree, self.hub):
+                with self.subTest(command=command, cwd=cwd.name):
+                    self.assertEqual("deny", self.bash(command, cwd))
+                    self.assertIn(turned_on, self.reason)
+        for command in ("shopt -u extglob", "shopt -s nullglob", "set -e", "set -euo pipefail", "shopt extglob"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.bash(command, self.tree))
+
+    def test_an_extended_glob_naming_the_hub_is_refused(self) -> None:
+        # Bash expands each extended glob to the hub's path, a commit in the hub and a write into its README.
+        # The grammar reads no `@(`, so each text is one the guard could not read, refused where it may run git or
+        # write; the option refusal is what refuses `shopt -s extglob` before text the grammar does read.
+        parent, name = self.hub.parent.as_posix(), self.hub.name
+        for command, cwd in (
+            (f'shopt -s extglob\ngit -C "{parent}"/@("{name}") commit -m x', self.tree),
+            ("shopt -s extglob\necho x > @(README.md)", self.hub),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, cwd))
+                self.assertTrue(self.reason.startswith("The guard could not read this command (Bash would not"))
+
+    def test_a_function_whose_body_turns_on_such_an_option_is_refused_while_a_hub_is_in_view(self) -> None:
+        # The guard reads no function's body, but a call runs it in the shell itself, so an option it turns on holds
+        # for the text after the call: here an alias Bash then expands to a commit in the hub.
+        for command, turned_on in (
+            ("f() { shopt -s expand_aliases; }\nf\nalias s='git commit -m x'\ns", "expand_aliases"),
+            ("function f { if true; then set -k; fi; }", "keyword"),
+            ("f() { g() { shopt -s extglob; }; }", "extglob"),
+            ("f() { while false; do POSIXLY_CORRECT=1 true; done; }", "POSIXLY_CORRECT"),
+        ):
+            for cwd in (self.tree, self.hub):
+                with self.subTest(command=command, cwd=cwd.name):
+                    self.assertEqual("deny", self.bash(command, cwd))
+                    self.assertIn(turned_on, self.reason)
+        # A substitution's commands run in a copy of the shell, so what they turn on reaches nothing after it.
+        for command in ("f() { shopt -u extglob; }", "f() { x=$(shopt -s extglob); }"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.bash(command, self.tree))
+
+    def test_a_shell_started_with_an_option_the_reader_does_not_read_is_refused_while_a_hub_is_in_view(self) -> None:
+        for command, turned_on in (
+            ("bash -O extglob -c 'echo x'", "extglob"),
+            ("bash -O expand_aliases -c 'echo x'", "expand_aliases"),
+            ("bash -lO extglob -c 'echo x'", "extglob"),
+            ("bash -o posix -c 'echo x'", "posix"),
+            ("bash -c -o posix 'echo x'", "posix"),
+            ("bash -k -c 'echo x'", "keyword"),
+            ("bash -kc 'echo x'", "keyword"),
+            ("bash -H -c 'echo x'", "histexpand"),
+            ("bash --posix -c 'echo x'", "posix"),
+            ("sh --posix -c 'echo x'", "posix"),
+            ("bash -O \"$o\" -c 'echo x'", "a word the text does not settle"),
+            # A script the guard does not read, since an option's name is unsettled, which runs a commit.
+            ("bash -O \"$o\" -c 'git commit -m x'", "a word the text does not settle"),
+            # A word the text does not settle where the shell reads its options, before a later -c, may be any option.
+            ("bash \"$x\" -c 'git commit -m x'", "a word the text does not settle"),
+            ("bash -e \"$x\" -c 'echo x'", "a word the text does not settle"),
+            # Bash reads options after -c too, and takes +c as -c, so such a word anywhere among its options, followed
+            # by a word that may then be the script, leaves the script and its options unsettled.
+            ("bash -c \"$x\" 'git commit -m x'", "a word the text does not settle"),
+            ("bash \"$x\" +c 'git commit -m x'", "a word the text does not settle"),
+            ("bash \"$x\" 'git commit -m x'", "a word the text does not settle"),
+            # An interactive shell expands aliases, as -O expand_aliases does, and reads its start-up file.
+            ("bash -i -c 'echo x'", "expand_aliases"),
+            ("bash -ic 'echo x'", "expand_aliases"),
+            ("bash -li -c 'echo x'", "expand_aliases"),
+            # Bash takes a value for each of -o and -O in one bundle, in order.
+            ("bash -oO posix extglob -c 'echo x'", "posix"),
+            ("bash -oO pipefail expand_aliases -c 'echo x'", "expand_aliases"),
+            ("env POSIXLY_CORRECT=1 bash -c 'echo x'", "POSIXLY_CORRECT"),
+            ("env BASH_COMPAT=31 bash -c 'echo x'", "BASH_COMPAT"),
+            ("env BASHOPTS=extglob bash -c 'echo x'", "BASHOPTS"),
+            ("env SHELLOPTS=braceexpand:posix bash -c 'echo x'", "SHELLOPTS"),
+            ("BASHOPTS=\"$o\" bash -c 'echo x'", "BASHOPTS"),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn(turned_on, self.reason)
+        for command in (
+            "bash -c 'echo x'",
+            "bash -O nullglob -c 'echo x'",
+            "bash +O extglob -c 'echo x'",
+            "bash -e -o pipefail -c 'echo x'",
+            "env BASHOPTS=nullglob bash -c 'echo x'",
+            # A script file's text the guard reads none of, whatever the options it runs at.
+            "bash -O extglob script.sh",
+            "bash --posix script.sh",
+            "bash -i script.sh",
+            # A script's own words after -c, and a bundle whose values are options the reader reads.
+            "bash -c 'echo x' \"$x\"",
+            # A last word the text does not settle is a script file's name, or a -c given no script, which Bash refuses.
+            'bash "$f"',
+            'bash -e "$f"',
+            "bash -oO pipefail nullglob -c 'echo x'",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.bash(command, self.tree))
+
+    def test_a_bundle_s_option_values_leave_the_c_script_read(self) -> None:
+        # -oO takes two values, so the script after them is the -c script, read as any is.
+        self.assertEqual("deny", self.bash("bash -oO pipefail nullglob -c 'git commit -m x'", self.hub))
+        self.assertIn("`git commit`", self.reason)
+
+    def test_a_shell_powershell_starts_with_such_an_option_is_refused_while_a_hub_is_in_view(self) -> None:
+        for command, turned_on in (
+            ("bash -O expand_aliases -c 'echo x'", "expand_aliases"),
+            ("bash --posix -c 'echo x'", "posix"),
+            ("& bash -O expand_aliases -c 'echo x'", "expand_aliases"),
+            ("env BASHOPTS=expand_aliases bash -c 'echo x'", "BASHOPTS"),
+            ("bash -ic 'echo x'", "expand_aliases"),
+            ("bash \"$x\" -c 'git commit -m x'", "a word the text does not settle"),
+            ("bash -c \"$x\" 'git commit -m x'", "a word the text does not settle"),
+            ("bash \"$x\" +c 'git commit -m x'", "a word the text does not settle"),
+            ("bash \"$x\" 'git commit -m x'", "a word the text does not settle"),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.powershell(command, self.tree))
+                self.assertIn(turned_on, self.reason)
+        self.assertIsNone(self.powershell("bash -c 'echo x'", self.tree))
+
+    def test_an_option_turned_on_with_no_hub_in_view_is_refused_where_the_text_may_run_git_or_write(self) -> None:
+        outside = self.root / "outside"
+        outside.mkdir(exist_ok=True)
+        environment = {name: value for name, value in self.environment.items() if name != "CLAUDE_PROJECT_DIR"}
+        for command in ("shopt -s expand_aliases\ngit status", "bash -O extglob -c 'echo x > notes.txt'"):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, outside, environment))
+                self.assertTrue(self.reason.startswith("The guard could not read this command (it turns on "))
+                self.assertTrue(self.reason.endswith(BASH_SYNTAX_STEP), self.reason)
+        self.assertIsNone(self.bash("shopt -s extglob\necho hi", outside, environment))
+        self.assertIn("it turns on extglob", self.stderr)
+
 
 class PowerShellGuardTests(GuardTestCase):
     def test_a_hyphenated_name_is_a_powershell_command_whatever_its_verb(self) -> None:
@@ -4994,7 +5218,9 @@ class UnderstoodSetTests(GuardTestCase):
         # A pattern's target is judged by the folder its match lies in.
         self.assertEqual("deny", self.bash("echo x > READ*.md", self.hub))
         self.assertIn("the file a pattern matches in", self.reason)
-        self.assertIsNone(self.bash("echo x > READ*.md", self.tree))
+        # From the worktree too, while the hub is in view, since a link at or below its match may lead into the hub.
+        self.assertEqual("deny", self.bash("echo x > READ*.md", self.tree))
+        self.assertTrue(self.reason.endswith(PATTERN_STEP), self.reason)
         # A target under the system's temporary folder, by a variable naming it that the environment holds, is placed.
         environment = {**self.environment, "TMP": tempfile.gettempdir()}
         self.assertIsNone(self.bash('echo x > "$TMP/out.txt"', self.tree, environment))
@@ -5021,9 +5247,9 @@ class UnderstoodSetTests(GuardTestCase):
             ("echo x > {README.md,}", self.hub, "deny"),
             ("echo x > {'README.md',}", self.hub, "deny"),
             ('echo x > README["."]md', self.hub, "deny"),
-            ("echo x > {README.md,}", self.tree, None),
-            ('echo x > out{"1",}.txt', self.tree, None),
-            ('echo x > out["1"].txt', self.tree, None),
+            ("echo x > {README.md,}", self.tree, "deny"),
+            ('echo x > out{"1",}.txt', self.tree, "deny"),
+            ('echo x > out["1"].txt', self.tree, "deny"),
         ):
             with self.subTest(command=command, cwd=cwd.name):
                 self.assertEqual(expected, self.bash(command, cwd))
@@ -5032,19 +5258,21 @@ class UnderstoodSetTests(GuardTestCase):
 
     def test_a_pattern_whose_folder_holds_a_guarded_hub_is_refused_where_its_match_may_lie_in_one(self) -> None:
         # The hub lies below the folder before the pattern's first wildcard, so a match of a name after it may be the
-        # hub's; a match in the folder itself is no hub's file.
+        # hub's; a match in the folder itself is no hub's file, refused only as every pattern target is while a hub is
+        # in view.
         root, name = self.root.as_posix(), self.hub.name
-        for command, expected in (
-            (f'echo x > "{root}"/Re*/README.md', "deny"),
-            (f'echo x > "{root}"/{{"{name}",}}/README.md', "deny"),
-            (f'echo x > "{root}/{name[:-1]}"["{name[-1]}"]/README.md', "deny"),
-            (f'echo x > "{root}"/*/.git/HEAD', "deny"),
-            (f'echo x > "{root}"/*.txt', None),
-            (f'echo x > "{root}"/{{a,b}}.txt', None),
-            ("echo x > */notes.txt", None),
+        for command, step in (
+            (f'echo x > "{root}"/Re*/README.md', HUB_ELSEWHERE_STEP),
+            (f'echo x > "{root}"/{{"{name}",}}/README.md', HUB_ELSEWHERE_STEP),
+            (f'echo x > "{root}/{name[:-1]}"["{name[-1]}"]/README.md', HUB_ELSEWHERE_STEP),
+            (f'echo x > "{root}"/*/.git/HEAD', HUB_ELSEWHERE_STEP),
+            (f'echo x > "{root}"/*.txt', PATTERN_STEP),
+            (f'echo x > "{root}"/{{a,b}}.txt', PATTERN_STEP),
+            ("echo x > */notes.txt", PATTERN_STEP),
         ):
             with self.subTest(command=command):
-                self.assertEqual(expected, self.bash(command, self.tree))
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertTrue(self.reason.endswith(step), self.reason)
         self.bash(f'echo x > "{root}"/Re*/README.md', self.tree)
         self.assertIn(f"which holds the guarded hub {self.hub}, so a match may lie in the hub.", self.reason)
 
@@ -5067,10 +5295,11 @@ class UnderstoodSetTests(GuardTestCase):
             with self.subTest(command=command):
                 self.assertEqual("deny", self.bash(command, self.tree))
         # A `..` in the last name, which only names a folder, and one before the first wildcard, which is placed, climb
-        # out of nothing.
+        # out of nothing, so each is refused only as every pattern target is while a hub is in view.
         for command in ("echo x > out/*..txt", "echo x > ../feat-demo/*.txt", "echo x > .x*/notes.txt"):
             with self.subTest(command=command):
-                self.assertIsNone(self.bash(command, self.tree))
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertTrue(self.reason.endswith(PATTERN_STEP), self.reason)
 
     def test_a_brace_alternative_that_starts_a_path_of_its_own_is_judged_from_the_root(self) -> None:
         # Bash expands a brace at the start of a word to each alternative, so one that starts with `/`, `~`, or a drive,
@@ -5093,7 +5322,8 @@ class UnderstoodSetTests(GuardTestCase):
                 self.assertEqual("deny", self.bash(command, self.tree, environment))
                 # Refused for where the match may lie, below a root holding the hub, and for no other reason.
                 self.assertIn(f"which holds the guarded hub {self.hub}", self.reason)
-        # An alternative after text of the word's own, or one that starts no path, stays judged by its folder.
+        # An alternative after text of the word's own, or one that starts no path, stays judged by its folder, which
+        # holds no hub, so it is refused only as every pattern target is while a hub is in view.
         for command in (
             "echo x > {a,b}.txt",
             "echo x > out/{a,b}.txt",
@@ -5102,7 +5332,8 @@ class UnderstoodSetTests(GuardTestCase):
             "echo x > {a,b}X/out.txt",
         ):
             with self.subTest(command=command):
-                self.assertIsNone(self.bash(command, self.tree))
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertTrue(self.reason.endswith(PATTERN_STEP), self.reason)
 
     def test_a_brace_target_on_no_one_root_leaves_the_rest_of_the_command_judged(self) -> None:
         # A target on several roots, or making more starts than are read, which Bash refuses as ambiguous and runs the
@@ -5663,7 +5894,9 @@ class UnderstoodSetTests(GuardTestCase):
             command = f'{before}\ncd "{self.tree}"\ng\ngit commit -m x'
             with self.subTest(command=command):
                 self.assertEqual("deny", self.bash(command, self.tree, environment))
-                self.assertIn(UNPLACED.format("commit"), self.reason)
+                # Turning on expand_aliases is itself refused while a hub is in view (ShellOptionTests).
+                unread = "it turns on expand_aliases" if "expand_aliases" in before else UNPLACED.format("commit")
+                self.assertIn(unread, self.reason)
         # A loop's second pass runs its commit after the code its first pass did not read.
         loop = f'for i in 1 2; do cd "{self.tree}"; git commit -m x; eval "$DEFINE"; done'
         self.assertEqual("deny", self.bash(loop, self.tree))

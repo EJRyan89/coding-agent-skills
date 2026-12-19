@@ -227,6 +227,9 @@ def test_find_s_actions_each_run_to_the_word_that_ends_it(words: list[str], acti
         (["-lc", "git push"], 1),
         (["-e", "-c", "git push"], 2),
         (["-o", "pipefail", "-c", "git push"], 3),
+        # Bash takes a value for each of -o and -O in one bundle, in order.
+        (["-oO", "pipefail", "nullglob", "-c", "git push"], 4),
+        (["-Ooc", "nullglob", "pipefail", "git push"], 3),
         (["--rcfile", "rc", "-c", "git push"], 3),
         (["-c", "--", "git push"], 2),
         (["script.sh"], None),

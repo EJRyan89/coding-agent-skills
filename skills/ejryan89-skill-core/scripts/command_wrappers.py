@@ -409,19 +409,20 @@ def trap_action(arguments: list[str]) -> str | None:
 def shell_script_index(arguments: list[str]) -> int | None:
     """Where, among the words after a shell's name, the script its -c runs stands, read as the shell reads its
     options: -c alone or in a bundle such as -lc or -ec, before or after the shell's other options, the script being
-    the first word that is no option, after the value -o, -O, --rcfile, or --init-file takes and after `--`; None for
-    a shell started without -c, which runs a file or its standard input."""
-    runs_script, argument_next, options_over = False, False, False
+    the first word that is no option, after the values -o, -O, --rcfile, or --init-file take, one for each -o and -O a
+    bundle such as -oO holds, in order, and after `--`; None for a shell started without -c, which runs a file or its
+    standard input."""
+    runs_script, values_next, options_over = False, 0, False
     for index, word in enumerate(arguments):
-        if argument_next:
-            argument_next = False
+        if values_next:
+            values_next -= 1
         elif options_over or not word.startswith(("-", "+")) or word in {"-", "+"}:
             return index if runs_script else None
         elif word == "--":
             options_over = True
         elif word.startswith("--"):
-            argument_next = word in BASH_LONG_OPTIONS_WITH_VALUE
+            values_next = int(word in BASH_LONG_OPTIONS_WITH_VALUE)
         else:
             runs_script = runs_script or "c" in word[1:]
-            argument_next = any(letter in SHELL_ARGUMENT_LETTERS for letter in word[1:])
+            values_next = sum(letter in SHELL_ARGUMENT_LETTERS for letter in word[1:])
     return None
