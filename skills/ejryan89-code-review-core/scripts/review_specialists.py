@@ -1001,9 +1001,12 @@ def specialist_inputs_block(values: dict[str, Any], inputs: Sequence[str]) -> st
 SourceCommands = tuple[str | None, str]
 
 SOURCE_RULE = """
-- SOURCE_ROOT starts with only the changed files and the analyzer settings, so a file missing
-  there may still be in the head commit. To read any other file, run this command with its
-  repository-relative path in place of <path>, then Read the file it prints:
+- SOURCE_ROOT starts with only the changed files, the analyzer settings, and every file whose
+  path holds a $, so a file missing there may still be in the head commit. It holds a code file
+  kept in an agent folder in source-snapshot-text, with each agent folder's dot spelled dot-:
+  .claude/hooks/a.py as source-snapshot-text/dot-claude/hooks/a.py. To read any other file,
+  run this command with its repository-relative path in place of <path>, then Read the file it
+  prints:
   {fetch}
   It prints SOURCE_FILE <file>, EXCLUDED <path> <reason> for a file left out of the review
   (judge it from the diff), or FAILED when the commit has no such file. To search the code,

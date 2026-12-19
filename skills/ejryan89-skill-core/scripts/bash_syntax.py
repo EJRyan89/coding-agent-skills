@@ -47,8 +47,8 @@ and decides each option once: OPTIONS_READ, under which Bash reads the same comm
 OPTIONS_REFUSED, under which Bash reads the text after the command that turns it on otherwise, such as extglob,
 expand_aliases, or POSIX mode; and NOT_READ, each with why. `parse` reads a command that turns one of OPTIONS_REFUSED
 on as the grammar does any other, and `simple_commands` and `every_command` raise NotRead at it (`option_refusal`), so a
-reader that judges what a text runs fails closed there, while the hub guard, which reads by `parse` and follows no
-option's effect, reads the tree as before.
+reader that judges what a text runs fails closed there; the hub guard, which reads by `parse`, calls `option_refusal` on
+each command it reads and refuses such a command as a part it does not read.
 
 Every expansion and quoting form Bash's manual names is decided once too: EXPANSIONS_READ, which the reader ends where
 Bash ends them, reading every command substitution in them Bash may run; EXPANSIONS_REFUSED, Bash 5.3's `${ command; }`
@@ -139,16 +139,19 @@ checks for quoting. Where they differ is a limit stated here and pinned there:
   cannot read there is unread, never text that runs nothing.
 - A `]]` word inside the parentheses of an `=~` regex, as `[[ x =~ ( ]] ) ]]; git commit -m x`, which Bash reads, ends
   the expression there, so the text raises BashSyntaxError.
-- An option the text does not turn on itself is not seen: one the environment's SHELLOPTS, BASHOPTS, POSIXLY_CORRECT,
-  or BASH_COMPAT turns on, one a shell is started with, as `bash -O extglob` or `--posix`, or on a script's first line,
-  one a startup file sets, and an interactive shell's, which expands aliases and history by default.
+- An option the text does not turn on itself is not seen by option_refusal, which reads one script's own text: one the
+  environment's SHELLOPTS, BASHOPTS, POSIXLY_CORRECT, or BASH_COMPAT turns on, one a shell is started with, as
+  `bash -O extglob` or `--posix`, or on a script's first line, one a startup file sets, and an interactive shell's,
+  which expands aliases and history by default. A caller that starts or reads a shell judges its start-up itself, as
+  the hub guard's startup_option_refusal does for the options, the environment the command sets, and `-i`.
 - A set or shopt behind a name the text does not settle, as `"$x" -o posix`, or behind a glob or a brace expansion in
   the command's name or in command's options, as `{set,-k}` or `command -[p] set -k`, or in a text eval or another
   shell runs, which each reader reads as its own text, is read where that text is; and POSIXLY_CORRECT or BASH_COMPAT
-  assigned other than before a command, as a declaration builtin's NAME=value, or by ${NAME:=word}, as by a
-  declaration that gives no value, a `{NAME}>` redirection, `read`, `printf -v`, a loop, a name reference, or an
-  arithmetic assignment, or by ${NAME:=word} in an array assignment's element or inside `$(( ))`, as
-  `x=( ${POSIXLY_CORRECT:=1} )`, is not seen.
+  assigned where option_refusal does not look, by a declaration that gives no value, which Bash 3.2 takes as one, a
+  `{NAME}>` redirection, `read`, `printf -v`, a loop's variable, a name reference, or an arithmetic assignment, or by
+  ${NAME:=word} in an array assignment's element or inside `$(( ))`, as `x=( ${POSIXLY_CORRECT:=1} )`, is not seen.
+  One before a command, a declaration builtin's NAME=value, and ${NAME:=word} in any other word a command expands or
+  in an unquoted here-document's body are seen.
 """
 
 from __future__ import annotations

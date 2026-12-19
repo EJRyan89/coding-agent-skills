@@ -1420,6 +1420,9 @@ class ScanTests(TemporaryTestCase):
             "env LC_ALL=C sort < x | xargs wc -l",
             "nohup tail -f log",
             'bash -c "head -n 1 file"',
+            # A lone `-` ends a shell's options, so the word after it is the script; a lone `+` is an option word.
+            'bash -c - "head -n 1 file"',
+            'bash + -c "head -n 1 file"',
             "eval sed -n 1p file",
             "{ ls; }",
         ):
