@@ -863,6 +863,20 @@ class WithheldListingTests(SnapshotCase):
             written.splitlines(),
         )
 
+    def test_a_frontmatter_line_the_change_adds_keeps_every_other_unaudited_part_beside_the_listing(self) -> None:
+        write(self.root / "skills" / "clean" / "scripts" / "run.ps1", "git push\n")
+        code, written, _ = self.run_input(changed_file(self.path, CLEAN, {3}))
+        self.assertEqual(0, code)
+        unaudited = [line for line in written.splitlines() if line.startswith("UNAUDITED ")]
+        self.assertEqual(
+            [
+                "UNAUDITED skills/clean runtime-support: skills/clean/scripts/run.ps1 is "
+                + skill_inventory.POWERSHELL_UNPARSED,
+                self.LISTING,
+            ],
+            unaudited,
+        )
+
     def test_a_frontmatter_it_cannot_read_keeps_the_listing_unaudited_and_the_route_open(self) -> None:
         # The route stays open, the safe direction, when the input cannot tell whether the change adds a frontmatter
         # line.
