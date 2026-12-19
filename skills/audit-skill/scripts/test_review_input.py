@@ -806,6 +806,68 @@ class MeasureTests(SnapshotCase):
         )
 
 
+class WithheldListingTests(SnapshotCase):
+    """A trigger scenario the snapshot leaves out withholds the skill's listing, whose lines anchor only on its
+    frontmatter, so it opens the route only when the change adds a line of the skill's frontmatter."""
+
+    # CLEAN's trigger scenario, which a repository's snapshot_exclude leaves out of the snapshot.
+    SCENARIO = "tests/fixtures/skill-evals/clean/description/scenario.json"
+    LISTING = f"UNAUDITED skills/clean listing: {SCENARIO} configured"
+    CLOSE = (1, f"CLOSED {review_input.NOTHING_ADDED}\n")
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.manifest(excluded={self.SCENARIO: "configured"})
+        self.path = self.skill("clean", CLEAN)
+
+    def test_a_change_to_the_body_alone_closes_the_route(self) -> None:
+        self.assertEqual(self.CLOSE, self.run_input(changed_file(self.path, CLEAN, {8}))[:2])
+
+    def test_a_change_that_only_removes_a_frontmatter_line_closes_the_route(self) -> None:
+        # As every word anchored on the frontmatter: a removal adds no line there, so no listing line could be kept.
+        lines = CLEAN.splitlines()
+        body = "".join(f" {line}\n" for line in lines[:3]) + "-argument-hint: '[FOLDER]'\n"
+        body += "".join(f" {line}\n" for line in lines[3:])
+        diff = f"diff --git a/{self.path} b/{self.path}\n--- a/{self.path}\n+++ b/{self.path}\n"
+        diff += f"@@ -1,{len(lines) + 1} +1,{len(lines)} @@\n{body}"
+        self.assertEqual(self.CLOSE, self.run_input(diff)[:2])
+
+    def test_a_frontmatter_line_the_change_adds_opens_the_route_with_the_listing_unaudited(self) -> None:
+        for name, diff in (
+            ("edited description", changed_file(self.path, CLEAN, {3})),
+            ("closing delimiter", changed_file(self.path, CLEAN, {4})),
+            ("new SKILL.md", added_file(self.path, CLEAN)),
+        ):
+            with self.subTest(name=name):
+                code, written, _ = self.run_input(diff)
+                self.assertEqual(0, code)
+                self.assertIn(self.LISTING, written.splitlines())
+
+    def test_another_unaudited_part_still_opens_the_route_on_a_change_to_the_body_alone(self) -> None:
+        write(self.root / "skills" / "clean" / "scripts" / "run.ps1", "git push\n")
+        code, written, _ = self.run_input(changed_file(self.path, CLEAN, {8}))
+        self.assertEqual(0, code)
+        self.assertEqual(
+            [
+                "SKILL skills/clean changed",
+                "UNAUDITED skills/clean runtime-support: skills/clean/scripts/run.ps1 is "
+                + skill_inventory.POWERSHELL_UNPARSED,
+            ],
+            written.splitlines(),
+        )
+
+    def test_a_frontmatter_it_cannot_read_keeps_the_listing_unaudited_and_the_route_open(self) -> None:
+        # The route stays open, the safe direction, when the input cannot tell whether the change adds a frontmatter
+        # line.
+        error = frontmatter.FrontmatterError("bad")
+        with mock.patch.object(review_input, "frontmatter_lines", side_effect=error):
+            code, written, _ = self.run_input(changed_file(self.path, CLEAN, {8}))
+        self.assertEqual(0, code)
+        self.assertIn(self.LISTING, written.splitlines())
+        self.assertIn("UNAUDITED skills/clean frontmatter: FrontmatterError: bad", written.splitlines())
+
+
 class RepositoryPathTests(unittest.TestCase):
     def test_the_snapshot_s_place_is_taken_out_as_named_and_as_resolved(self) -> None:
         named = Path(tempfile.gettempdir()) / "named" / "source"

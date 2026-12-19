@@ -46,7 +46,11 @@ Prints `SKILLS <found> kept=<skills with a kept line> unaudited=<skills with an 
 
 A measurement that fails as skill_inventory's command line states a failure, that the confinement refuses, or that
 prints a line saying a part could not be read, leaves its part of the skill unaudited. An unaudited part never closes
-the route: the author controls what makes a part unaudited, so the reviewer is started to report it. Any other exception
+the route: the author controls what makes a part unaudited, so the reviewer is started to report it. The one exception
+is the listing a trigger scenario the snapshot leaves unread withholds: its lines anchor only on the frontmatter, so it
+is unaudited only when the change adds a line of the skill's frontmatter, as every word anchored there needs, and a
+change that only removes a frontmatter line adds none. A frontmatter the input cannot read keeps it unaudited, so the
+route stays open when the input cannot tell. Any other exception
 is a defect, which ends the run with its FAILED line at exit 1 and no CLOSED line written, a close the review refuses,
 so it fails.
 
@@ -313,6 +317,9 @@ AGENT_FOLDER = "agent-configuration: a review does not audit a skill in an agent
 OUT_OF_TIME = f"time budget: the input measured for {TIME_BUDGET_SECONDS} seconds before it reached this skill"
 NO_SKILL = "no skill folder changed"
 NOTHING_ADDED = "no measured line lies on an added line of a changed skill"
+# The bucket skill_inventory withholds when the skill's trigger scenario is left unread. Its lines anchor only on the
+# frontmatter, so it is unaudited only when the change adds a frontmatter line.
+LISTING_BUCKET = "listing"
 
 
 @dataclass(frozen=True)
@@ -351,6 +358,11 @@ class Change:
     def has(self, path: str, line: int | None = None) -> bool:
         lines = self.added.get(path, ())
         return bool(lines) if line is None else line in lines
+
+    @property
+    def touches_frontmatter(self) -> bool:
+        """Whether the change adds a line of the skill's frontmatter, which every word anchored on it needs."""
+        return any(self.has(self.main, line) for line in self.frontmatter)
 
 
 @dataclass(frozen=True)
@@ -401,7 +413,7 @@ def _on_added_line(change: Change, form: str, rest: str) -> bool:
     if form == TOOL_LINE:
         number = _number(fields[1]) if len(fields) > 1 else None
         return number is not None and change.has(change.main, number)
-    in_frontmatter = any(change.has(change.main, line) for line in change.frontmatter)
+    in_frontmatter = change.touches_frontmatter
     if form == FRONTMATTER:
         return in_frontmatter
     if form == FRONTMATTER_OR_METADATA:
@@ -553,6 +565,7 @@ def measure(
     root = confinement.root
     repository = Repository(root, confinement.resolved)
     unaudited: list[str] = []
+    listing: list[str] = []
     printed: list[str] = []
     for name, command in _commands(root / target.folder):
         try:
@@ -565,7 +578,7 @@ def measure(
             form = ANCHORS.get(word)
             if form == WITHHELD:
                 bucket, _, stated = rest.partition(" ")
-                unaudited.append(f"{bucket}: {repository.stated(stated)}")
+                (listing if bucket == LISTING_BUCKET else unaudited).append(f"{bucket}: {repository.stated(stated)}")
             elif form == UNMEASURED:
                 unaudited.append(f"{name}: {line}")
             else:
@@ -573,7 +586,9 @@ def measure(
     try:
         change = Change(target.folder, files, frontmatter_lines(root, target.folder))
     except (*MEASUREMENT_ERRORS, frontmatter.FrontmatterError) as error:
-        return [], [*unaudited, f"frontmatter: {_reason(error, repository)}"]
+        return [], [*unaudited, *listing, f"frontmatter: {_reason(error, repository)}"]
+    if listing and change.touches_frontmatter:
+        unaudited += listing
     try:
         return kept(change, printed), unaudited
     except ValueError as error:
