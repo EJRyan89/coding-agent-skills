@@ -862,7 +862,10 @@ POWERSHELL_INVOKED = re.compile(
 # subexpression, which runs it as a statement (after `&&`, `||`, a pipe, a return, or in bare parentheses, a pipeline
 # follows, where pwsh looks throw up as a command, fails without ending the script, and runs on); and a call of
 # ThrowTerminatingError, which ends the script where the script calls it, but inside an advanced function ends only
-# its statement, after which pwsh runs on, and is read there as ending the script all the same.
+# its statement, after which pwsh runs on, and is read there as ending the script all the same. A bare throw after
+# `??` or in a ternary's `?` or `:` branch is not read: pwsh refuses the script before it runs, as a ParserError ("You
+# must provide a value expression following the '??' operator"), so the reader reads its text, not the parse failure's
+# exit 1. The form that runs there, `?? $(throw 'x')`, is read through its `$(`.
 POWERSHELL_PREFERENCE = re.compile(r"(?i)\$\{?(?:(?:global|script|local|private):)?erroractionpreference\}?\s*=")
 POWERSHELL_ERROR_ACTION = re.compile(r"(?i)(?<![^\s(])-(?P<name>ea|errora[a-z]*)(?![\w-]):?")
 POWERSHELL_THROW = re.compile(r"(?i)(?P<lead>^|[;{}=]|[$@]\()\s*throw(?![\w-])(?!\s*=)")
@@ -4842,10 +4845,12 @@ def powershell_terminates(code: str, statement: str, continued: bool) -> bool:
     statement starts, or a ThrowTerminatingError call, each outside strings and comments, as POWERSHELL_PREFERENCE,
     POWERSHELL_ERROR_ACTION, POWERSHELL_THROW, and POWERSHELL_THROW_CALL read them. Stated limits: a preference set
     by Set-Variable or through $PSDefaultParameterValues, an ErrorAction passed by splatting, as `@p` where
-    `$p = @{ ErrorAction = 'Stop' }`, and an -ErrorAction or a throw inside an expanding string's `$(...)`, are not
-    read; an -ea a native command takes is read as the parameter, a throw or an -ErrorAction a try statement catches
-    is read as ending the script, and so are a preference only a function's scope holds and a ThrowTerminatingError
-    call inside an advanced function, which ends only its statement, which read more, never less."""
+    `$p = @{ ErrorAction = 'Stop' }`, an -ErrorAction or a throw inside an expanding string's `$(...)`, and a bare
+    throw after `??` or in a ternary's branch, a ParserError pwsh refuses the script for before it runs, whose exit 1
+    is the parse failure's, are not read (`?? $(throw 'x')`, which runs, is read); an -ea a native command takes is
+    read as the parameter, a throw or an -ErrorAction a try statement catches is read as ending the script, and so
+    are a preference only a function's scope holds and a ThrowTerminatingError call inside an advanced function,
+    which ends only its statement, which read more, never less."""
     if any(stops(code, found.end()) for found in POWERSHELL_PREFERENCE.finditer(statement)):
         return True
     for found in POWERSHELL_ERROR_ACTION.finditer(statement):

@@ -7371,6 +7371,11 @@ def test_a_powershell_terminating_error_exits_with_the_code_pwsh_gives_it(script
         "return throw 'x'\n",
         "Get-Item lock.json && throw 'present'\n",
         "Get-Item lock.json || throw 'missing'\n",
+        # A bare throw after ?? or in a ternary's branch is a ParserError ("You must provide a value expression
+        # following the '??' operator"): pwsh refuses the script before it runs, so no throw ends it. The
+        # `$(throw ...)` that runs there is read, in the terminating-error test.
+        "$v = $env:LOCK_PATH ?? throw 'no lock'\n",
+        "$v = $Ready ? 'go' : throw 'not ready'\n",
     ],
 )
 def test_a_powershell_script_no_terminating_error_ends_gives_no_code_for_one(script: str) -> None:
