@@ -4597,6 +4597,12 @@ class ShellOptionTests(GuardTestCase):
             with self.subTest(command=command):
                 self.assertEqual("deny", self.bash(command, self.hub))
                 self.assertIn("it defines an alias", self.reason)
+        self.assertEqual("deny", self.bash("alias s='git commit -m x'\neval s", self.hub))
+        self.assertIn(
+            "(it defines an alias, which sh, dash, and ksh expand with no option set, and zsh, which runs the Bash "
+            "tool's command, in a later eval, so a later word may run a command the guard reads as the name it is)",
+            self.reason,
+        )
         # alias with no word, -p, or a name alone only prints, so it defines nothing.
         for command in ("alias", "alias -p", "alias s", "sh -c 'git status'", "sh -c alias"):
             for tool in ("Bash", "PowerShell"):

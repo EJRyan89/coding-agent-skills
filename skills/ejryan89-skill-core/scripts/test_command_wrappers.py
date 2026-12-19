@@ -242,6 +242,8 @@ def test_find_s_actions_each_run_to_the_word_that_ends_it(words: list[str], acti
         (["+", "-c", "git push"], 2),
         (["-c", "+", "-O", "extglob", "git push"], 4),
         (["-c", "-", "-O", "extglob"], 2),
+        # After `--` the next word is the script even where it opens with a dash: Bash runs `-x` as a command.
+        (["-c", "--", "-x"], 2),
         (["+"], None),
     ],
 )
