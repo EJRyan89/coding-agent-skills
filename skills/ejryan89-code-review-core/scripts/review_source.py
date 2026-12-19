@@ -1,10 +1,10 @@
 """A reviewer's way to search the head commit's source, and to the rest of it when its run's snapshot is lazy.
 
-On the checkout route, `prepare` writes only the changed files and the analyzer settings into the snapshot and lists
-every other path the snapshot can hold, with its blob id, in the snapshot's manifest. A reviewer whose prompt names
-these commands reads any other file, and searches the commit, through them. A snapshot that holds every file already
-has only the search, over the snapshot's own files, which serves a reviewer the runtime gives no Grep or Glob, as
-Claude Code does not give a subagent that lists Bash on macOS, Linux, and WSL:
+On the checkout route, `prepare` writes only the changed files, the analyzer settings, and every path holding a `$`
+into the snapshot and lists every other path the snapshot can hold, with its blob id, in the snapshot's manifest. A
+reviewer whose prompt names these commands reads any other file, and searches the commit, through them. A snapshot
+that holds every file already has only the search, over the snapshot's own files, which serves a reviewer the runtime
+gives no Grep or Glob, as Claude Code does not give a subagent that lists Bash on macOS, Linux, and WSL:
 
   python -B "<this script>" source-file --run "<run>" --role "<role>" --path='<path>'
       Writes the head file at <path> into the snapshot from the commit, by the blob id the manifest lists, and
@@ -22,7 +22,8 @@ anything, and writes each single quote of its own as review_guard's QUOTE_IN_VAL
 as one quote. `filled` fills one in so, and the guard allows that spelling alone. Claude Code still asks before a
 granted command in which a `$` stands before a letter, as in `'a$b'`, even inside single quotes, though a backtick,
 `$(`, `${`, and a double quote there run unasked, so the prompt tells a reviewer to write a dollar sign in a pattern
-as `[$]` and the guard denies a pattern that does not; a path holding one is asked about.
+as `[$]` and the guard denies a pattern that does not. A path holding one is asked about, so `prepare` writes every
+path holding a `$` into a lazy snapshot from the start, where the reviewer reads it without this command.
 
 The reviewer guard allows exactly these two commands for a reviewer's own run and role (see review_guard.py). The
 blob is read from the repository the run names in `run.json` as `source_repository`: the configured checkout, or the
