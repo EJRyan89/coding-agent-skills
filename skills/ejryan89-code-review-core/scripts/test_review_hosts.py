@@ -209,6 +209,9 @@ class RuntimeHostTests(unittest.TestCase):
             self.assertIn("--no-custom-instructions", command)
             self.assertIn("--no-ask-user", command)
             self.assertIn("--disable-builtin-mcps", command)
+            # --disable-builtin-mcps leaves the bundled computer-use server on; Copilot CLI's command reference
+            # names --disable-mcp-server computer-use as what turns it off for the run.
+            self.assertIn("--disable-mcp-server=computer-use", command)
             self.assertIn("--disallow-temp-dir", command)
             self.assertIn("--deny-tool=shell", command)
             self.assertIn("--deny-tool=url", command)

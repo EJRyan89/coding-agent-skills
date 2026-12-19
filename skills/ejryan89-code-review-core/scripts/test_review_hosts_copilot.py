@@ -193,6 +193,7 @@ def _command(
         "--no-ask-user",
         *local_session,
         "--disable-builtin-mcps",
+        "--disable-mcp-server=computer-use",
         "--disallow-temp-dir",
         "--stream=off",
         "--output-format=json",
