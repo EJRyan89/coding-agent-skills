@@ -2,9 +2,9 @@
 
 On the checkout route, `prepare` writes only the changed files, the analyzer settings, and every path holding a `$`
 into the snapshot and lists every other path the snapshot can hold, with its blob id, in the snapshot's manifest. A
-reviewer whose prompt names these commands reads any other file, and searches the commit, through them. A snapshot that holds every file already
-has only the search, over the snapshot's own files, which serves a reviewer the runtime gives no Grep or Glob, as
-Claude Code does not give a subagent that lists Bash on macOS, Linux, and WSL:
+reviewer whose prompt names these commands reads any other file, and searches the commit, through them. A snapshot
+that holds every file already has only the search, over the snapshot's own files, which serves a reviewer the runtime
+gives no Grep or Glob, as Claude Code does not give a subagent that lists Bash on macOS, Linux, and WSL:
 
   python -B "<this script>" source-file --run "<run>" --role "<role>" --path='<path>'
       Writes the head file at <path> into the snapshot from the commit, by the blob id the manifest lists, and

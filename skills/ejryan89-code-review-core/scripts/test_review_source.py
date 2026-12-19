@@ -804,8 +804,8 @@ class DollarPathSizeTests(LazySnapshotFixture):
 
     def test_a_path_holding_a_dollar_sign_is_written_up_front_so_its_bytes_count_toward_the_size_limit(self) -> None:
         # A lazy snapshot once listed such a file to fetch, and only a fetch counted its bytes. prepare now writes it
-        # up front (#3345), so a lazy snapshot its dollar-sign files take past the size limit is refused, as one
-        # written whole is, and leaves nothing behind.
+        # up front, since a headless reviewer could not name it in a command, so a lazy snapshot its dollar-sign files
+        # take past the size limit is refused, as one written whole is, and leaves nothing behind.
         written = len(CHANGED.encode()) + len(b"[tool.ruff]\nline-length = 120\n") + len(self.ROUTE)
         upfront = review_snapshot.lazy_upfront(())
         for limit in (written - 1, written):

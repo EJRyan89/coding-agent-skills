@@ -1800,7 +1800,7 @@ class LazySnapshotTests(AdversarialFixture):
     ) -> None:
         # Claude Code asks before it runs a granted command in which a $ stands before a letter, even in single quotes,
         # and which other forms it asks about is not established, so a headless reviewer could not name such a path to
-        # source-file (#3345). Prepare writes every path holding a $ up front, as a snapshot written whole writes it.
+        # source-file. Prepare writes every path holding a $ up front, as a snapshot written whole writes it.
         claims = mock.patch.object(guard, "CLAIMS", self.root / "claims")
         claims.start()
         self.addCleanup(claims.stop)

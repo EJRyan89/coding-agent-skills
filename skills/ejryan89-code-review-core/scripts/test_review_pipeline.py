@@ -9388,8 +9388,8 @@ class SnapshotSizeTests(PipelineFixture):
             )
 
     def test_the_lazy_measurement_counts_a_path_holding_a_dollar_sign_as_written_as_prepare_writes_it(self) -> None:
-        # validate-reviewer's SNAPSHOT line counts what prepare writes up front, a path holding a $ among it (#3345),
-        # and a binary one as left out rather than fetchable.
+        # validate-reviewer's SNAPSHOT line counts what prepare writes up front, a path holding a $ among it, and a
+        # binary one as left out rather than fetchable.
         head = self.commit({"app/routes/posts.$slug.tsx": "export {}\n", "app/icon$Large.txt": "PNG\0data"})
         snapshot = self.root / "snapshot"
         upfront = review_snapshot.lazy_upfront(())
