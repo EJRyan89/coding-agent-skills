@@ -427,6 +427,10 @@ def test_a_body_s_substitution_reads_a_powershell_start_up_through_the_caller_s_
         ('"$HOME/bin/git" push', {"push"}),
         ('/bin/bash -c "git push"', {"push"}),
         ("bash.exe -c 'git push'", {"push"}),
+        # A lone `-` ends a shell's options, so the word after it is the script; a lone `+` is an option word.
+        ("bash -c - 'git push'", {"push"}),
+        ("bash + -c 'git push'", {"push"}),
+        ("bash -c + 'git push'", {"push"}),
         ("/usr/bin/env git push", {"push"}),
         ("env /usr/bin/git push", {"push"}),
         ("/usr/bin/find . -exec /usr/bin/git push {} +", {"push"}),

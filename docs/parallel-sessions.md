@@ -341,7 +341,7 @@ the hub, and is no sandbox: it reads a command for its git calls and where each 
 redirections write, and a file tool's event for the file it edits. What it reads it judges; a part of a git call's own
 words it does not settle, a command substitution Bash 3.2 and Bash 4 and later read apart, a here-document whose
 unquoted body holds an expansion it never closes, and a form ejryan89-skill-core's `bash_syntax.py` refuses, as Bash
-5.3's `${ command; }`, are refused while a guarded hub is in view, with or without a git call, and such a form is also
+5.3's `${ command; }` or an option such as `extglob` turned on, are refused while a guarded hub is in view, with or without a git call, and such a form is also
 a part of the command the guard could not read; every other part of a command is a program the guard does not read, which it allows; and a command it could not read, as Bash its grammar refuses, is refused where its text may run git or write a file, whether or not a guarded hub is in view ([What it refuses](#what-it-refuses)). A write such a program makes in the hub is the check's to find: ejryan89-skill-core's
 `hub_state.py`, which the `shepherd-pull-requests` tick and `repo-cleanup` run, names each way the hub differs from a
 clean checkout of `main` at `origin/main`, a change or an untracked file, another branch or a detached `HEAD`, or a
@@ -661,7 +661,11 @@ The configuration's limits:
   command runs on, as an expansion that may hold any names is, and the rest of the command is read on: Git Bash, the
   shell on Windows, refuses such a target as an ambiguous redirection, and zsh, which writes each of its words, runs
   where that root is `/`, below which every path lies. Each target is judged with every link
-  on the way to it followed, so a link that already leads into a hub leads the write there.
+  on the way to it followed, so a link that already leads into a hub leads the write there. A pattern's matches are not
+  known before the command runs, so no link at a match or below it is followed, as `hublink` matching `hubl*` or a
+  `hubin` below `*/hubin/README.md` would be: while a guarded hub is in view, every pattern target is refused, whatever
+  its folder. PowerShell resolves a redirection's target as a wildcard path, as `Out-File` does, so a target holding
+  `*`, `?`, or `[`, escaped or not, is a pattern too, judged by the folder before its first wildcard.
 - **PowerShell.** A PowerShell command is read by PowerShell's own parser, not by a second hand-written grammar,
   statement by statement as Bash's commands are, when every node type in its tree is one `POWERSHELL_UNDERSTOOD`
   names, in the forms that invoke nothing: pipelines of commands joined by `&&` and `||`, with redirections, whose
@@ -785,7 +789,10 @@ letters as the text writes them, not as a brace expansion or a glob pattern make
 `g{i,x}t`, and `gi{s..u}`, each of which Bash expands to a word git, and `g[i]t`, `g?t`, `gi*`, and
 `/usr/bin/g[i]t`, each of which Bash expands to git's name or path where a file of it matches, hold no git for it,
 while `{git,}` does, since a `{` is no letter; reading a pattern's characters as joiners would refuse `ls *.py` in
-every command the guard could not read. A redirection whose target, or whose target's directory, the text does not
+every command the guard could not read. A name a substitution or a variable builds when the command runs, as
+`$(printf g)it`, `g${a}t`, or `a=g; b=it; $a$b`, holds no git for the scan either: its letters are not in the text,
+which is all the scan reads, so it is the limit "What it does not see" states for such a spelling. A redirection whose
+target, or whose target's directory, the text does not
 settle, in a command the guard read, is no part it could not read: it is not read, as "Redirections" above says, and
 the scan does not judge it. The refusal names
 what the guard could not read and what the text holds, and asks for the syntax to be fixed or the command written in
@@ -955,13 +962,21 @@ Within what it reads, it judges only what the text shows, so these too are left 
   function, and not under `/bin/sh`, where it does not; no syntax PowerShell also parses shuts every such name out;
 - what the shell's own startup files set: an alias, a function, or an option they define, or a variable the Bash
   tool's shell holds that the hook's environment does not, or holds with another value;
-- a `set -o` or `shopt` option a command turns on, such as `expand_aliases`, POSIX mode or an assignment
-  to `POSIXLY_CORRECT`, `keyword`, or `histexpand`: the guard reads every command at Bash's default options, so an
-  alias a later word names, a word `set -k` takes for an assignment, or a line history expansion replaces runs where
-  the guard reads another command;
-- a shell's `-c` script, which is read at Bash's default options, whatever options or environment start the shell, as
-  `bash -O expand_aliases -c`, `bash -k -c`, `bash --posix -c`, or `SHELLOPTS`, `BASHOPTS`, `POSIXLY_CORRECT`, or
-  `BASH_COMPAT` set for it;
+- a shell's `-c` script started with `SHELLOPTS`, `BASHOPTS`, `POSIXLY_CORRECT`, or `BASH_COMPAT` that the session's
+  own environment holds rather than the command's text: the guard reads the script at the options the text sets, and
+  those variables are the user's own;
+- a shell's `-c` script started from PowerShell after a statement that sets one of those variables in PowerShell's
+  environment, as `$env:BASHOPTS = 'extglob'` or `Set-Item Env:POSIXLY_CORRECT 1`: the guard reads the ones `env`
+  hands the shell on its own command, and not one a PowerShell assignment set before it, so the script is read at the
+  options its own text and that command set;
+- `POSIXLY_CORRECT` or `BASH_COMPAT` assigned where `bash_syntax.option_refusal` does not look: by `read`,
+  `printf -v`, a `for` loop's variable, a name reference, an arithmetic assignment or `let`, a declaration that gives no value,
+  which Bash 3.2 takes as one, a `{NAME}>` redirection, or `${NAME:=word}` in an array assignment's element or inside
+  `$(( ))`, so the text after it is read at Bash's default options. An assignment before a command, a declaration
+  builtin's `NAME=value`, and `${NAME:=word}` in any other word a command expands or in an unquoted here-document's
+  body are seen;
+- a pattern target with no guarded hub in view, judged by its folder as above, so a link at or below its match that
+  leads into a hub the command does not name is not followed;
 - `set -P` before a `cd` through a symbolic link and `..`, which Bash then resolves through the link, where the guard
   places the `cd` by the path's text;
 - `set -x` with a command substitution in `PS4`, which Bash expands before each command it traces, so a git call
@@ -994,8 +1009,23 @@ view it is a note; and so is a word holding a form `bash_syntax.py` refuses (`Wo
 here-document's body holding one (`HereDocument.refusal`), which Bash runs as it expands the body: Bash 5.3's `${ command; }` and `${| command; }`, which run their commands in
 the shell itself, an ANSI-C string that spells what Bash then reads as syntax or expands, inside a double-quoted
 `${ }` or arithmetic, and a `$$` before a single-quoted string holding a backslash, which Bash 3.2 reads as `$` and an ANSI-C string; a
-git call beside it is read. With no hub in view, such a word or body, and a function named past a `#` right after a CR, are
-parts of the command the guard could not read, refused where its text may run git or write a file. What it does not reach:
+git call beside it is read. So is a command that turns on an option `bash_syntax.OPTIONS_REFUSED` names, under which
+Bash reads the text after it otherwise than the guard does (`bash_syntax.option_refusal`): `extglob`, whose `@( )`
+patterns the grammar does not read, `expand_aliases`, POSIX mode, `keyword`, `histexpand`, Git Bash's `igncr`, and a
+`compat` level, turned on by `set` or `shopt`, behind `builtin` or `command` too, or by an assignment to
+`POSIXLY_CORRECT` or `BASH_COMPAT`, and `set` or `shopt` given a word the text does not settle where it reads an
+option, in a function's body too, which a call runs in the shell itself, though the guard reads no body; and a shell, started from Bash or from PowerShell, with one for its `-c` script, by `-O` or `-o` and the option's name, one value for each of them a bundle such as `-oO` holds, `-i`, which makes the shell interactive, so it expands aliases, a letter `set` takes
+for one, within a bundle such as `-kc` too, `--posix`, or `SHELLOPTS`, `BASHOPTS`, `POSIXLY_CORRECT`, or
+`BASH_COMPAT` the command sets for it, or a name the text does not settle after `-O` or `-o`, or a word the text does
+not settle where the shell reads an option, with a word after it, which may be `-c` or `+c`, read before or after the
+shell's other options, or any option, so the script and the options it starts with are not settled. Turning one off, and
+every option `bash_syntax.OPTIONS_READ` names, is read. So is an `alias` given a word that holds `=` or that the text
+does not settle, which defines an alias (`alias_refusal`), behind `builtin` or `command` too, at the top level, in a
+shell's `-c` script, and in a function's body: `sh`, dash, and ksh expand an alias a script defines with no option
+set, and zsh, which runs the Bash tool's command, in an `eval` after the definition, while the guard reads the alias's
+name as the name it is. `alias` given no word, `-p`, or names alone only prints, and is read. With no hub in view, such a word, body, or command, and a function
+named past a `#` right after a CR, are parts of the command the guard could not read, refused where its text may run
+git or write a file. What it does not reach:
 
 - a backquote's body inside text the grammar refuses, which it never reads, so a case pattern in it is not marked,
   though the whole text is then a command the guard could not read, refused where it may run git or write a file;
