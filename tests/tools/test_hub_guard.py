@@ -4323,7 +4323,14 @@ class WriteGuardTests(GuardTestCase):
                 with self.subTest(command=command):
                     self.assertEqual("deny", self.bash(command, self.tree))
             # PowerShell's redirection reads its target as a wildcard path, as Out-File's -FilePath does.
-            for command in ("'x' > hubl*", "'x' >> 'hubl[i]nk'", "'x' > */hubin/README.md", "'x' > hubli?k"):
+            # PowerShell separates a path's folders with a backslash as with a slash.
+            for command in (
+                "'x' > hubl*",
+                "'x' >> 'hubl[i]nk'",
+                "'x' > */hubin/README.md",
+                "'x' > '*\\hubin\\README.md'",
+                "'x' > hubli?k",
+            ):
                 with self.subTest(command=command):
                     self.assertEqual("deny", self.powershell(command, self.tree))
                     self.assertTrue(self.reason.endswith(PATTERN_STEP), self.reason)
@@ -4335,10 +4342,18 @@ class WriteGuardTests(GuardTestCase):
         hub = self.hub.as_posix()
         self.assertEqual("deny", self.powershell(f"'x' > '{hub}/READ*.md'", self.root))
         self.assertIn("the file a pattern matches in", self.reason)
-        for command in ("'x' > out*.txt", "'x' > 'out[1].txt'", "'x' > out?.txt"):
+        # A wildcard a backquote escapes is judged as a pattern still, as the reader does not follow the escape.
+        for command in ("'x' > out*.txt", "'x' > 'out[1].txt'", "'x' > out?.txt", "'x' > 'out`*.txt'"):
             with self.subTest(command=command):
                 self.assertEqual("deny", self.powershell(command, self.tree))
                 self.assertTrue(self.reason.endswith(PATTERN_STEP), self.reason)
+        # A slash or a backslash after the first wildcard separates folders, so a match may lie in the hub the folder
+        # holds.
+        for separator in ("/", "\\"):
+            command = f"'x' > '{self.root.as_posix()}/Re*{separator}README.md'"
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.powershell(command, self.tree))
+                self.assertTrue(self.reason.endswith(HUB_ELSEWHERE_STEP), self.reason)
         outside, environment = self.outside()
         self.assertIsNone(self.powershell("'x' > out*.txt", outside, environment))
         self.assertIsNone(self.powershell("'x' > out.txt", self.tree))
@@ -4437,6 +4452,8 @@ class ShellOptionTests(GuardTestCase):
             ("env BASHOPTS=extglob bash -c 'echo x'", "BASHOPTS"),
             ("env SHELLOPTS=braceexpand:posix bash -c 'echo x'", "SHELLOPTS"),
             ("BASHOPTS=\"$o\" bash -c 'echo x'", "BASHOPTS"),
+            # A long option's value is no option, so the -O after --rcfile's file is read as the shell's own.
+            ("bash --rcfile f -O extglob -c 'echo x'", "extglob"),
         ):
             with self.subTest(command=command):
                 self.assertEqual("deny", self.bash(command, self.tree))
@@ -4457,6 +4474,10 @@ class ShellOptionTests(GuardTestCase):
             'bash "$f"',
             'bash -e "$f"',
             "bash -oO pipefail nullglob -c 'echo x'",
+            # A long option's value, a file's name, is no option's name, whatever it spells, nor an option word the
+            # text does not settle.
+            "bash --init-file extglob -c 'echo x'",
+            "bash --rcfile \"$x\" -c 'echo x'",
         ):
             with self.subTest(command=command):
                 self.assertIsNone(self.bash(command, self.tree))
