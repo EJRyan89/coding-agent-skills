@@ -341,7 +341,8 @@ the hub, and is no sandbox: it reads a command for its git calls and where each 
 redirections write, and a file tool's event for the file it edits. What it reads it judges; a part of a git call's own
 words it does not settle, a command substitution Bash 3.2 and Bash 4 and later read apart, a here-document whose
 unquoted body holds an expansion it never closes, and a form ejryan89-skill-core's `bash_syntax.py` refuses, as Bash
-5.3's `${ command; }`, are refused while a guarded hub is in view, with or without a git call; and every other part of a command is a program the guard does not read, which it allows. A write such a program makes in the hub is the check's to find: ejryan89-skill-core's
+5.3's `${ command; }`, are refused while a guarded hub is in view, with or without a git call, and such a form is also
+a part of the command the guard could not read; every other part of a command is a program the guard does not read, which it allows; and a command it could not read, as Bash its grammar refuses, is refused where its text may run git or write a file, whether or not a guarded hub is in view ([What it refuses](#what-it-refuses)). A write such a program makes in the hub is the check's to find: ejryan89-skill-core's
 `hub_state.py`, which the `shepherd-pull-requests` tick and `repo-cleanup` run, names each way the hub differs from a
 clean checkout of `main` at `origin/main`, a change or an untracked file, another branch or a detached `HEAD`, or a
 commit `origin/main` lacks.
@@ -590,10 +591,11 @@ The configuration's limits:
   one a quoted part splits, as `{"/tmp",}` or `p["u"]sh`, does too. Such a word may stand among a git call's words
   after its subcommand, where a refused subcommand given one is refused in the hub, since it may be any option. Each
   command or process substitution is read as the commands it runs, to a depth of four, and so is one in an unquoted
-  here-document's body, where one the grammar refuses leaves the command unread, since Bash runs whatever it holds;
-  what is nested deeper is not read. A quoted here-document's body, as `<<'EOF'` gives it, and a
+  here-document's body, where one the grammar refuses leaves a command the guard could not read, since Bash runs
+  whatever it holds; what is nested deeper is not read, which leaves one too. A quoted here-document's body, as `<<'EOF'` gives it, and a
   here-string's quoted word do not expand: each is data handed to the command's input, read as nothing it runs.
-  Bash its grammar cannot read is not read either; the lines before a syntax error do run, unlike PowerShell's.
+  Bash its grammar cannot read is a command the guard could not read, since the lines before a syntax error do run,
+  unlike PowerShell's.
 - **Directories.** `cd`, `pushd`, and `popd` to a literal directory move the shell, and each git call after them is
   placed there: along `&&` where the change succeeded, along `||` where it failed, and after `;` where the target is
   a directory now, or else nowhere the text settles, since an earlier command may make it one. A pipeline's commands
@@ -723,7 +725,8 @@ The configuration's limits:
   a path on another provider, as `env:` or `alias:`. `tools/hub_guard-powershell.ps1` only reports
   what the parser found, and `tools/hub_guard.py` makes every decision. A command that does not parse is allowed:
   PowerShell parses a whole script before it runs any of it, so none of it runs. A command pwsh cannot read, as when it
-  cannot be found or started, is allowed with a note on stderr.
+  cannot be found or started, does not finish within the reading time, or gives a reading past the output it keeps, is
+  a command the guard could not read, and so is a shell or a PowerShell started more than four deep.
 
 #### What it refuses
 
@@ -757,6 +760,40 @@ refuses:
   its git calls name reach, each git call of theirs given no more than the time left; and a command either reader
   fails on with an error of its own.
 
+Whether or not a guarded hub is in view, the guard also refuses a command it could not read where the command's whole
+text may run git or write a file. It could not read a command when Bash would not read it as written or
+ejryan89-skill-core's `bash_syntax.py` cannot, a script the command runs included: a git call before a stray `)` on a
+later line, which Bash runs before it reports the line; zsh's own syntax, as `{ git status }` or a glob qualifier, since
+Claude Code's Bash tool runs the user's shell; an extended glob, as `@(README.md)` after `shopt -s extglob`; and the
+grammar's limits, as a `for` or `select` loop whose body is a `{ }` group, a reserved word right after `]]`, a `]]`
+inside an `=~` regex's parentheses, an unclosed `$[` or `$((` inside a `${ }`, or a backslash and newline that split an
+unquoted `$` from the `(` or `{` after it. It could not read one either when it holds a form `bash_syntax.py` refuses
+(`Word.refusal`), as Bash 5.3's `${ command; }`, whose commands Bash runs unread; when substitutions or shells nest
+more than four deep; when pwsh could not read it or answered with a tree the reader could not list, or whose
+statements leave out one of its commands or file redirections; when PowerShell hands a native program the words
+after `--%`, which it reads as a word the text does not settle; when a start-up runs an `-EncodedCommand`, whose
+script, decoded as pwsh decodes it, Base64 of UTF-16LE text, it also reads as a `-Command` script; and, while no
+guarded hub is in view or before the hubs in view are known, when a reader or the judge fails, the event's folder
+included. The text may run git or write a file when it holds the word `git` or `gh`, in any case, with only quotes,
+PowerShell's typographic ones (U+2018 to U+201E) among them, a backslash, a `$`, a backquote, or a line break between
+its letters, and no letter, digit, or `_` just before or after it but across one of those, so a Windows path as
+`C:\tools\git.exe` holds git; a `>`, quoted or not, but for a duplication, as
+`2>&1` or `>&-`, and one to `/dev/null`; or an ANSI-C string's `$'` or PowerShell's `` `u{ `` escape, either of which
+may spell any letter. An `-EncodedCommand`'s decoded script is scanned with the text, and one the guard could not
+decode may run git. So `github`, `digit`, and `$xgit` hold no git, while `.git` and `--git-dir` do. The scan reads
+letters as the text writes them, not as a brace expansion or a glob pattern makes them, so `gi{t,}`, `{g,}it`,
+`g{i,x}t`, and `gi{s..u}`, each of which Bash expands to a word git, and `g[i]t`, `g?t`, `gi*`, and
+`/usr/bin/g[i]t`, each of which Bash expands to git's name or path where a file of it matches, hold no git for it,
+while `{git,}` does, since a `{` is no letter; reading a pattern's characters as joiners would refuse `ls *.py` in
+every command the guard could not read. A redirection whose target, or whose target's directory, the text does not
+settle, in a command the guard read, is no part it could not read: it is not read, as "Redirections" above says, and
+the scan does not judge it. The refusal names
+what the guard could not read and what the text holds, and asks for the syntax to be fixed or the command written in
+plain Bash with literal words, for pwsh 7 to be installed, for the words after `--%` to be written as arguments
+PowerShell reads or an encoded script in plain text with `-Command`, or for the command to be run again; a command
+it could not
+read whose text holds none of them is allowed with a note on stderr.
+
 These forms are read more coarsely than the shell runs them, so a git call they reach is refused as above:
 
 - `mapfile` or `readarray` filling `DIRSTACK`, or a `DIRSTACK[` element word, is read as code the guard does not read,
@@ -782,11 +819,13 @@ since those steps hold wherever the session is. A place whose lookup the reading
 whose lookup git answers with an error for, may be a guarded hub's, so the guard then refuses the command as if one
 were in view; it looks up every other place first, so the hubs they reach stay in view. A defect in the guard itself,
 once it has found a guarded hub in view, is refused the same way, since a failure says nothing about where a call
-acts; a defect before that, such as an event it cannot decode, an event that names no command or file path, or a hub
-of the session's own directory or project it cannot look up, an opt-in git cannot read among them, is allowed with a
-note on stderr, so that it cannot block every tool and is never passed unseen. A reading the time cuts short before
-the lookups of the places it names is such a failure: refused while a hub of the session's own directory or project
-is in view, and otherwise allowed with a note. A directory of the session's below a checkout, which a `.git` in it or
+acts; a defect before that, such as an event it cannot decode or whose folder it cannot read, an event that names no
+command or file path, or a hub
+of the session's own directory or project it cannot look up, an opt-in git cannot read among them, leaves a command the
+guard could not read, refused where its text may run git or write a file, as above, and otherwise allowed with a note
+on stderr, so that it cannot block every tool and is never passed unseen. A reading the time cuts short before the
+lookups of the places it names is such a failure: refused while a hub of the session's own directory or project is in
+view, and otherwise refused or allowed with a note by its text, as above. A directory of the session's below a checkout, which a `.git` in it or
 above it marks, where git answers with an error is one such hub: it is noted and passed over, never read as a place
 outside every repository, and the other hubs in view still count; a git call that starts there is a place git answers
 with an error for, refused as above. A successful answer that is not the lines the guard asked for is read as such an
@@ -851,16 +890,9 @@ Within what it reads, it judges only what the text shows, so these too are left 
   cd "<dir>"` moves it, where the guard reads that command as a subshell's;
 - `shopt -s cdable_vars`, after which a later `cd name` goes to the directory a variable of that name holds, where the
   guard places it in a folder of that name;
-- a git call before or after a part of the command Bash refuses, or that ejryan89-skill-core's `bash_syntax.py` does
-  not cover, such as a `for` or `select` loop whose body is a `{ }` group, a reserved word right after `]]`, as
-  `if [[ -n x ]] then git commit -m x; fi`, which Bash 5.3 runs and Bash 3.2 refuses, a `]]` inside an `=~` regex's
-  parentheses, as `[[ x =~ ( ]] ) ]]; git commit -m x`, an unclosed `$[` or `$((` inside a `${ }`, as
-  `git commit -m x; echo ${x%$[}`, which Bash 5.3 refuses and Bash 3.2 runs up to the `}` that ends the `${` there,
-  or a backslash and newline that split an unquoted `$` from the `(` or `{` after it, which Bash joins: the whole
-  command is not read, though Bash runs the lines before a syntax error;
-- Bash nested more than about a hundred levels deep, which is refused or let through by where Python's recursion limit
-  stops the reader, not by a stated depth;
-- a PowerShell file redirection the reader's statements do not reach, which is allowed with a note;
+- a command the guard could not read whose text runs git or writes a file by a spelling the scan does not find, as a
+  program's name a substitution or a variable computes, `g$(printf it)` or a `%NAME%` after `--%`, or a write by a
+  program other than git, which any read command may make too;
 - the words `xargs` adds from its input, which the guard takes as one word after the command it runs, and the string
   its `-I`, `-i`, or `--replace` replaces, which it reads as the literal it is;
 - an assignment or a `-C` inside the line `env -S` or `--split-string` splits;
@@ -883,8 +915,8 @@ Within what it reads, it judges only what the text shows, so these too are left 
 - a `#` after a backslash and a CRLF, as `a\<CR><LF>#x`, which Bash elsewhere reads as a comment and Git Bash, which
   drops the CR, as the text of a word the continuation joins, is read as a comment;
 - where a here-document's delimiter line, or its delimiter word, ends in a CR, the lines after it, which Git Bash runs and Bash elsewhere
-  reads as the body, are read as commands, and where they do not parse, the whole command goes unread, the git call
-  after the real delimiter line included;
+  reads as the body, are read as commands, and where they do not parse, the command is one the guard could not read,
+  refused where its text may run git or write a file;
 
 - a program git starts that the environment or the configuration names rather than the command's words: the program
   an inherited `GIT_EXTERNAL_DIFF`, `GIT_PAGER`, `PAGER`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_ASKPASS`, `SSH_ASKPASS`,
@@ -923,7 +955,7 @@ Within what it reads, it judges only what the text shows, so these too are left 
   function, and not under `/bin/sh`, where it does not; no syntax PowerShell also parses shuts every such name out;
 - what the shell's own startup files set: an alias, a function, or an option they define, or a variable the Bash
   tool's shell holds that the hook's environment does not, or holds with another value;
-- a `set -o` or `shopt` option a command turns on, such as `extglob`, `expand_aliases`, POSIX mode or an assignment
+- a `set -o` or `shopt` option a command turns on, such as `expand_aliases`, POSIX mode or an assignment
   to `POSIXLY_CORRECT`, `keyword`, or `histexpand`: the guard reads every command at Bash's default options, so an
   alias a later word names, a word `set -k` takes for an assignment, or a line history expansion replaces runs where
   the guard reads another command;
@@ -957,15 +989,16 @@ inside text it refuses, at any depth, and refuses the command while a hub is gua
 call it does not settle. It then reads the command a second time as Bash 3.2 does and judges the git calls and places
 of that reading too, so a `cd` into the hub before it is followed either way when Bash 3.2 reads the whole command. A
 here-document whose unquoted body holds an expansion it never closes is refused while a hub is guarded the same way,
-with or without a git call, since what the body runs after it is not read, and so is a word holding a form
-`bash_syntax.py` refuses (`Word.refusal`): Bash 5.3's `${ command; }` and `${| command; }`, which run their commands in
+with or without a git call, though Bash runs nothing of that expansion, Bash 3.2 and Bash 5.3 alike, and with no hub in
+view it is a note; and so is a word holding a form `bash_syntax.py` refuses (`Word.refusal`), or an unquoted
+here-document's body holding one (`HereDocument.refusal`), which Bash runs as it expands the body: Bash 5.3's `${ command; }` and `${| command; }`, which run their commands in
 the shell itself, an ANSI-C string that spells what Bash then reads as syntax or expands, inside a double-quoted
 `${ }` or arithmetic, and a `$$` before a single-quoted string holding a backslash, which Bash 3.2 reads as `$` and an ANSI-C string; a
-git call beside it is read. What it does not reach:
+git call beside it is read. With no hub in view, such a word or body, and a function named past a `#` right after a CR, are
+parts of the command the guard could not read, refused where its text may run git or write a file. What it does not reach:
 
-- from outside the hub, a git call Bash 3.2 runs before a line it refuses, inside a substitution a case pattern's `)`
-  ended early, since the second reading, like the first, reads none of a command it refuses;
-- a backquote's body inside text the grammar refuses, which it never reads, so a case pattern in it is not marked;
+- a backquote's body inside text the grammar refuses, which it never reads, so a case pattern in it is not marked,
+  though the whole text is then a command the guard could not read, refused where it may run git or write a file;
 - a here-document inside `$( )` whose body holds a `)` no `(` opens, as `x=$(cat <<'EOF'` with `) ; git push` on its
   next line, which Bash 3.2 reads as the substitution's end;
 - a git call in a substitution that is the whole command inside a group, subshell, `if`, or loop, as
