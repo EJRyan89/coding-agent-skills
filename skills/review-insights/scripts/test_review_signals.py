@@ -340,6 +340,45 @@ class VerdictFlipTests(SignalFixture):
             lines,
         )
 
+    def test_two_reviews_written_before_the_counting_rule_compare_their_open_entries_alone(self) -> None:
+        # Both reviews at the head were written by a release whose verdict counted open entries only, so the rule
+        # changed neither: the flip is the reviewers', and the unverified must-fix the earlier one left out of its
+        # verdict is no difference between them.
+        self.review(
+            9,
+            1,
+            [
+                finding("MUST_FIX", "src/a.cs", 3, "Unchecked input"),
+                finding("MUST_FIX", "src/b.cs", 5, "Leaked handle"),
+            ],
+            head=OTHER_HEAD,
+            written_before=(4, "CHANGES_REQUESTED"),
+        )
+        self.review(
+            9,
+            2,
+            [],
+            mode="re-review",
+            dispositions=(("v1:F001", "unable_to_verify"), ("v1:F002", "still_present")),
+            written_before=(4, "CHANGES_REQUESTED"),
+        )
+        self.review(
+            9,
+            3,
+            [],
+            mode="re-review",
+            dispositions=(("v1:F001", "addressed"), ("v1:F002", "addressed")),
+            written_before=(4, "APPROVED"),
+        )
+        _, lines = self.signal_lines()
+        self.assertEqual(
+            [
+                f"VERDICT_FLIP V1 owner/repo#9 head={HEAD[:12]} v2=CHANGES_REQUESTED v3=APPROVED",
+                "FLIP_DIFFERENCE V1 src/b.cs:5 MUST_FIX -> absent owner/repo#9 v1 F002",
+            ],
+            lines,
+        )
+
 
 class DisagreementTests(SignalFixture):
     REVIEWERS: ClassVar = [reviewer("security", "model-a"), reviewer("style", "model-b")]
