@@ -1437,8 +1437,8 @@ class FlaggedVerdictTests(unittest.TestCase):
         report = fixture_report(self.archive, 3)
         self.assertIn("| **Verdict** | APPROVED WITH FLAGGED, 2 open since v1 (1 flagged), 1 addressed |\n", report)
         self.assertIn(
-            "> **Set aside:** the verdict does not count these open findings, which a flag says are a false positive "
-            "or an incorrect claim; each is still listed below: v1 F001 (RF&#45;000001).\n",
+            "> **Set aside:** the verdict does not count these open or unverified findings, which a flag says are a "
+            "false positive or an incorrect claim; each is still listed below: v1 F001 (RF&#45;000001).\n",
             report,
         )
         self.assertIn("> **Flagged:** RF&#45;000001 (false&#45;positive): The context manager<br>", report)
@@ -1592,8 +1592,14 @@ class FlaggedVerdictTests(unittest.TestCase):
         cases: list[tuple[Any, str]] = [
             (None, "^An APPROVED_WITH_FLAGGED review must list the findings flags set aside$"),
             ({}, "^Review flagged names no entry; a review that sets none aside leaves it out$"),
-            ({"v3:F009": ["RF-000001"]}, "^Review flagged names v3:F009, which is not an open entry of its ledger$"),
-            ({"v1:F002": ["RF-000001"]}, "^Review flagged names v1:F002, which is not an open entry of its ledger$"),
+            (
+                {"v3:F009": ["RF-000001"]},
+                "^Review flagged names v3:F009, which is not an open or unverified entry of its ledger$",
+            ),
+            (
+                {"v1:F002": ["RF-000001"]},
+                "^Review flagged names v1:F002, which is not an open or unverified entry of its ledger$",
+            ),
             ({"v1:F001": []}, "^Review flagged names v1:F001 with no flag$"),
             ({"v1:F001": ["RF-1"]}, "^Review flagged names v1:F001 with a flag ID that is not one: 'RF-1'$"),
             ({"v1:F001": [7]}, "^Review flagged names v1:F001 with a flag ID that is not one: 7$"),
@@ -1700,3 +1706,59 @@ class UnverifiedVerdictTests(unittest.TestCase):
     @property
     def archive(self) -> Path:
         return self.root / "archive"
+
+
+class FlaggedUnverifiedTests(unittest.TestCase):
+    """A flag saying a finding is wrong sets aside an unverified entry as it does an open one, since the verdict counts
+    both: the verdict is APPROVED_WITH_FLAGGED, never APPROVED, and only a version 5 record may name one."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.archive = self.root / "archive"
+
+    def flagged_unverified(self) -> list[ReviewRecord]:
+        """v1 raises a must-fix, v2 cannot verify it, and a false-positive flag added against v1 sets it aside in v3,
+        which cannot verify it either."""
+        flags = [flag(1, 1, "F001", category="false-positive")]
+        reviews = ArchiveFixture(self.root)
+        first = reviews.commit([finding("leak", "MUST_FIX")], mode="initial")
+        second = reviews.commit([], [disposition("v1:F001", "unable_to_verify")])
+        third = reviews.commit([], [disposition("v1:F001", "unable_to_verify")], flags=flags)
+        return [first, second, third]
+
+    def test_a_flag_sets_an_unverified_entry_aside(self) -> None:
+        first, second, third = self.flagged_unverified()
+        self.assertEqual(("CHANGES_REQUESTED", None), verdict_and_flagged(second))
+        self.assertEqual(("APPROVED_WITH_FLAGGED", {"v1:F001": ["RF-000001"]}), verdict_and_flagged(third))
+        self.assertEqual("unverified", third["ledger"][0]["state"])
+        self.assertIs(third, validate_record(third))
+        report = report_text(self.archive, 3)
+        self.assertIn("| **Verdict** | APPROVED WITH FLAGGED, none open, 1 unverified (1 flagged) |\n", report)
+        self.assertIn(
+            "> **Set aside:** the verdict does not count these open or unverified findings, which a flag says are a "
+            "false positive or an incorrect claim; each is still listed below: v1 F001 (RF&#45;000001).\n",
+            report,
+        )
+        self.assertEqual("CHANGES_REQUESTED", first["review"]["verdict"])
+
+    def test_only_a_flag_saying_the_finding_is_wrong_sets_an_unverified_entry_aside(self) -> None:
+        ledger = [entry(1, "F001", "MUST_FIX", "unverified", 2, [(2, "unable_to_verify")])]
+        reviews = {1: "1" * 64, 2: "2" * 64}
+        wrong = [anchor(flag(1, 1, "F001", category="incorrect-claim"), reviews)]
+        self.assertEqual({"v1:F001": ["RF-000001"]}, set_aside_entries(ledger, wrong, "example/one", 12, reviews))
+        noise = [anchor(flag(2, 1, "F001"), reviews)]
+        self.assertEqual({}, set_aside_entries(ledger, noise, "example/one", 12, reviews))
+        self.assertEqual("CHANGES_REQUESTED", calculate_verdict(ledger, VERDICT_POLICY))
+        self.assertEqual("APPROVED_WITH_FLAGGED", calculate_verdict(ledger, VERDICT_POLICY, set_aside={"v1:F001"}))
+
+    def test_only_a_version_5_record_names_an_unverified_entry_set_aside(self) -> None:
+        third = self.flagged_unverified()[2]
+        earlier = copy.deepcopy(third)
+        earlier["schema_version"] = 4
+        with self.assertRaisesRegex(
+            RecordError, "^Review flagged names v1:F001, which is not an open entry of its ledger$"
+        ):
+            validate_record(earlier)

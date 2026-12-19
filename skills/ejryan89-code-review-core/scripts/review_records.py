@@ -469,8 +469,9 @@ class Review(TypedDict):
     scope: NotRequired[Scope]
     dispatch: NotRequired[DispatchMode]
     snapshot: NotRequired[Snapshot]
-    # The open ledger entries the verdict set aside, by ledger ID, each with the IDs of the flags that set it aside, as
-    # `set_aside_entries` gives them; absent when it set none aside, and from records written before flags could.
+    # The open or unverified ledger entries the verdict set aside, by ledger ID, each with the IDs of the flags that set
+    # it aside, as `set_aside_entries` gives them; absent when it set none aside, and from records written before flags
+    # could.
     flagged: NotRequired[dict[str, list[str]]]
 
 
@@ -1206,11 +1207,11 @@ def set_aside_entries(
     number: int,
     reviews: Mapping[int, str],
 ) -> dict[str, list[str]]:
-    """The open ledger entries flags set aside from the verdict, keyed by ledger ID, each with the IDs of those flags in
-    order. A flag sets aside the entry `flagged_entries` ties it to, through the lineage of the entry's first finding
-    and its repeats, when its category is one of SET_ASIDE_CATEGORIES exactly and its `review_sha256` is the payload
-    hash `reviews` gives the review it names; resolved or not, as there. A flag the lineage ties to no entry, one of any
-    other category, one whose review is not the archived one, and one on a closed or unverified entry set nothing
+    """The open or unverified ledger entries flags set aside from the verdict, keyed by ledger ID, each with the IDs of
+    those flags in order. A flag sets aside the entry `flagged_entries` ties it to, through the lineage of the entry's
+    first finding and its repeats, when its category is one of SET_ASIDE_CATEGORIES exactly and its `review_sha256` is
+    the payload hash `reviews` gives the review it names; resolved or not, as there. A flag the lineage ties to no
+    entry, one of any other category, one whose review is not the archived one, and one on a closed entry set nothing
     aside."""
     ledger = list(ledger)
     flagged = flagged_entries(ledger, flags, repository, number)
@@ -1222,7 +1223,7 @@ def set_aside_entries(
             for flag in flagged.get(identifier, [])
             if flag["category"] in SET_ASIDE_CATEGORIES and _anchored(flag, reviews)
         )
-        if entry["state"] == "open" and wrong:
+        if entry["state"] in COUNTED_STATES and wrong:
             set_aside[identifier] = wrong
     return set_aside
 
@@ -1277,8 +1278,8 @@ def build_record(
     """A review record. A re-review passes the latest record's ledger as `prior_ledger`, which this review's
     dispositions judge and its findings extend; an initial review starts a fresh ledger. `flags` are the flag store's
     flags, and `reviews` the payload hash of each earlier record of the pull request by version (`review_hashes`): the
-    open entries flags set aside (`set_aside_entries`) are not counted by the verdict, and the record lists them as
-    `review.flagged`."""
+    open or unverified entries flags set aside (`set_aside_entries`) are not counted by the verdict, and the record
+    lists them as `review.flagged`."""
     numbered = assign_finding_ids(adapter_result["findings"])
     identifiers = {finding["candidate_key"]: identifier for identifier, finding in numbered}
     findings = [_record_finding(identifier, finding, identifiers, version) for identifier, finding in numbered]
@@ -1889,10 +1890,11 @@ def _validate_ledger(record: dict[str, Any], version: int, mode: str) -> None:
 FLAG_ID = re.compile(r"RF-[0-9]{6}")
 
 
-def _validate_set_aside(review: dict[str, Any], ledger: list[LedgerEntry] | None) -> None:
-    """The open entries the verdict set aside, once the ledger is validated: each an open entry of this record's
-    ledger, named with the IDs of the flags that set it aside, distinct and in order. An APPROVED_WITH_FLAGGED review
-    names at least one, and a record without a ledger, written before ledgers, can name none."""
+def _validate_set_aside(review: dict[str, Any], ledger: list[LedgerEntry] | None, version: int) -> None:
+    """The entries the verdict set aside, once the ledger is validated: each an entry of this record's ledger the
+    verdict counts, open or, from UNVERIFIED_COUNTED_VERSION on, unverified, named with the IDs of the flags that set it
+    aside, distinct and in order. An APPROVED_WITH_FLAGGED review names at least one, and a record without a ledger,
+    written before ledgers, can name none."""
     if "flagged" not in review:
         if review["verdict"] == "APPROVED_WITH_FLAGGED":
             raise RecordError("An APPROVED_WITH_FLAGGED review must list the findings flags set aside")
@@ -1902,10 +1904,12 @@ def _validate_set_aside(review: dict[str, Any], ledger: list[LedgerEntry] | None
         raise RecordError("Review flagged entries need a ledger")
     if not flagged:
         raise RecordError("Review flagged names no entry; a review that sets none aside leaves it out")
-    opened = {ledger_id(entry["version"], entry["id"]) for entry in ledger if entry["state"] == "open"}
+    counted = COUNTED_STATES if version >= UNVERIFIED_COUNTED_VERSION else frozenset({"open"})
+    named = " or ".join(state for state in ("open", "unverified") if state in counted)
+    held = {ledger_id(entry["version"], entry["id"]) for entry in ledger if entry["state"] in counted}
     for identifier, value in flagged.items():
-        if identifier not in opened:
-            raise RecordError(f"Review flagged names {identifier}, which is not an open entry of its ledger")
+        if identifier not in held:
+            raise RecordError(f"Review flagged names {identifier}, which is not an {named} entry of its ledger")
         ids = READ.array(value, f"record.review.flagged.{identifier}")
         if not ids:
             raise RecordError(f"Review flagged names {identifier} with no flag")
@@ -2364,7 +2368,7 @@ def validate_record(value: object) -> ReviewRecord:
         identifiers = {finding["id"] for finding in findings}
         _validate_ci_dispositions(record["ci_dispositions"], "record.ci_dispositions", identifiers, failing)
     _validate_ledger(record, review["version"], review["mode"])
-    _validate_set_aside(review, record.get("ledger"))
+    _validate_set_aside(review, record.get("ledger"), version)
     _validate_artifacts(record.get("artifacts"))
     # Every field the shape gives a type was read above.
     return cast(ReviewRecord, record)
@@ -2804,8 +2808,8 @@ def render_markdown(
         )
         lines.extend(
             [
-                "> **Set aside:** the verdict does not count these open findings, which a flag says are a false "
-                f"positive or an incorrect claim; each is still listed below: {named}.",
+                "> **Set aside:** the verdict does not count these open or unverified findings, which a flag says are "
+                f"a false positive or an incorrect claim; each is still listed below: {named}.",
                 "",
             ]
         )
