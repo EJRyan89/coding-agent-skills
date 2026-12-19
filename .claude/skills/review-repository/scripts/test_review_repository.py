@@ -1866,8 +1866,9 @@ class RealDiffTests(unittest.TestCase):
 
 
 class SnapshotTests(unittest.TestCase):
-    """Each condition reads a snapshot taken as a review takes one: lazy, from a checkout, holding the changed files
-    and the paths its route reads, and leaving out what the snapshot excludes, its agent instructions among them."""
+    """Each condition reads a snapshot taken as a review takes one: lazy, from a checkout, holding the changed files,
+    the analyzer settings, every path holding a `$`, and the paths its route reads, and leaving out what the snapshot
+    excludes, its agent instructions among them."""
 
     REPOSITORY = "example/demo"
     SCRIPT = ".claude/skills/demo/scripts/demo.py"

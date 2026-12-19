@@ -9387,6 +9387,25 @@ class SnapshotSizeTests(PipelineFixture):
                 size.limit_error(),
             )
 
+    def test_the_lazy_measurement_counts_a_path_holding_a_dollar_sign_as_written_as_prepare_writes_it(self) -> None:
+        # validate-reviewer's SNAPSHOT line counts what prepare writes up front, a path holding a $ among it, and a
+        # binary one as left out rather than fetchable.
+        head = self.commit({"app/routes/posts.$slug.tsx": "export {}\n", "app/icon$Large.txt": "PNG\0data"})
+        snapshot = self.root / "snapshot"
+        upfront = review_snapshot.lazy_upfront(())
+        size = review_runtime.measure_source_snapshot(self.checkout, head, destination=snapshot, upfront=upfront)
+        metadata = review_runtime.materialize_source_snapshot(
+            self.checkout, REPOSITORY, head, snapshot, upfront=upfront
+        )
+        self.assertIn("app/routes/posts.$slug.tsx", metadata["source_hashes"])
+        self.assertEqual("binary", metadata["excluded_paths"]["app/icon$Large.txt"])
+        self.assertEqual(
+            (len(metadata["source_hashes"]), len(metadata[review_runtime.SNAPSHOT_FETCHABLE])),
+            (size.files, size.fetchable),
+        )
+        self.assertNotIn("app/routes/posts.$slug.tsx", metadata[review_runtime.SNAPSHOT_FETCHABLE])
+        self.assertEqual(1, size.excluded.get("binary"))
+
 
 class LocalCommitTests(unittest.TestCase):
     def test_fetches_only_when_the_commit_is_missing(self) -> None:
