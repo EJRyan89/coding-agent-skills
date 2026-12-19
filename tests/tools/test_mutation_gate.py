@@ -1633,12 +1633,13 @@ class RunSuiteFixtures(unittest.TestCase):
         self.assertEqual(KILLED, status)
         # As many names of tests a collected module does not hold, a usage error with no failed collection, judge
         # nothing.
-        with mock.patch("sys.stdout", io.StringIO()):
+        with mock.patch("sys.stdout", io.StringIO()) as printed:
             self.assertEqual(
                 ERRORED, self.run_tree({"tests/test_x.py": "def test_x():\n    pass\n"}, self.many_named_tests()[1])
             )
+        self.assertNotIn(mutation_gate.COLLECTION_SCAN_CUT, printed.getvalue())
 
-    def test_a_failed_collections_heading_past_the_bound_read_errors_the_mutant(self) -> None:
+    def test_a_failed_collections_heading_past_the_bound_read_errors_the_mutant_and_its_log_says_so(self) -> None:
         # The output pytest wrote, read again with the bound at the heading's first byte and just past it.
         _, output = self.failed_collection_of_many_named_tests()
         heading = output.written.index(b"\n_", output.written.index(self.HEADING) - 200) + 1
@@ -1650,10 +1651,14 @@ class RunSuiteFixtures(unittest.TestCase):
                     mutation_gate, "run_bounded", side_effect=finishing(output.returncode, output.written)
                 ),
                 mock.patch("deployer.platform_support.process_tree"),
-                mock.patch("sys.stdout", io.StringIO()),
+                mock.patch("sys.stdout", io.StringIO()) as printed,
             ):
-                found[limit] = run_suite(Path("tree"), "tests/test_x.py", 42.0)
-        self.assertEqual({heading: ERRORED, heading + 1: KILLED}, found)
+                found[limit] = (run_suite(Path("tree"), "tests/test_x.py", 42.0), printed.getvalue())
+        self.assertEqual(
+            {heading: ERRORED, heading + 1: KILLED}, {limit: status for limit, (status, _) in found.items()}
+        )
+        self.assertTrue(found[heading][1].endswith(f"{mutation_gate.COLLECTION_SCAN_CUT}\n"), found[heading][1])
+        self.assertEqual("", found[heading + 1][1])
 
     # What pytest's heading of a test module it failed to collect holds, between its runs of underscores.
     HEADING = b" ERROR collecting tests/test_x.py "

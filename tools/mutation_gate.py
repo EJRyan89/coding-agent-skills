@@ -404,6 +404,11 @@ COLLECTION_ERROR = re.compile(rb"_+ ERROR collecting .+ _+\r?\n")
 # heading, so this holds thousands of them, more than any suite here holds. A heading past it is not read, so its
 # mutant is errored, never killed.
 COLLECTION_SCAN_LIMIT = 4 << 20
+# What the log of an errored run adds when its output ran past COLLECTION_SCAN_LIMIT with no heading in the part read.
+COLLECTION_SCAN_CUT = (
+    f"; no failed collection's heading in the first {COLLECTION_SCAN_LIMIT >> 20} MiB of its output, the rest of "
+    "which was not read"
+)
 # The line pytest opens its output with when importing a conftest.py raised an Exception, whatever its kind. Two
 # stated limits. A SystemExit raised there ends Python with exit 1 and prints no such line, so it reads as a test
 # failure, and a KeyboardInterrupt ends it by a signal, which errors. An Exception the environment raises at the root
@@ -1266,14 +1271,18 @@ def exit_read(returncode: int) -> str:
     return f"{returncode} (status {status})" if status else f"{returncode}"
 
 
-def output_shows(output: BinaryIO, line: re.Pattern[bytes]) -> bool:
-    """Whether a line among the first COLLECTION_SCAN_LIMIT bytes of `output` matches `line` whole, each line read at
-    most OUTPUT_LIMIT bytes, a longer one in pieces of which only the first, which starts the line, is matched."""
+def collection_heading(output: BinaryIO) -> bool | None:
+    """Whether a line of a suite's output is COLLECTION_ERROR whole: True when one is, False when the output holds
+    none, and None when none lies in its first COLLECTION_SCAN_LIMIT bytes and more follows them, which are not read.
+    Each line is read at most OUTPUT_LIMIT bytes, a longer one in pieces of which only the first, which starts the
+    line, is matched."""
     output.seek(0)
     scanned = 0
     at_line_start = True
-    while scanned < COLLECTION_SCAN_LIMIT and (piece := output.readline(OUTPUT_LIMIT)):
-        if at_line_start and line.fullmatch(piece):
+    while piece := output.readline(OUTPUT_LIMIT):
+        if scanned >= COLLECTION_SCAN_LIMIT:
+            return None
+        if at_line_start and COLLECTION_ERROR.fullmatch(piece):
             return True
         scanned += len(piece)
         at_line_start = piece.endswith(b"\n")
@@ -1284,12 +1293,13 @@ def run_suite(tree: Path, suite: str, timeout: float, tests: Sequence[str] = ())
     """Run one suite in a worktree, or only its tests named by node id, stopping at the first failure, with every
     process it starts ended after it and each bounded to MEMORY_BOUND bytes of data where the platform bounds it:
     passed on pytest's exit 0, killed on any other exit whose output shows a MemoryError raised, which logs that
-    reason, and on its exit for a failed test or for a test module it failed to collect, whose heading output_shows
-    finds in its output, an interruption or, when the run named tests, a usage error, or for a conftest.py it failed
-    to import, a usage error, or for a SystemExit that ended a test module's import, an internal error, timed out
-    past `timeout`, and errored on any other exit, which judges nothing and logs pytest's exit, with what it means
-    when UNJUDGED_EXITS names it or the termination status exit_read names, and the start of its output. The node ids
-    go to pytest in an argument file, which no command line's length limits."""
+    reason, and on its exit for a failed test or for a test module it failed to collect, whose heading
+    collection_heading finds in its output, an interruption or, when the run named tests, a usage error, or for a
+    conftest.py it failed to import, a usage error, or for a SystemExit that ended a test module's import, an
+    internal error, timed out past `timeout`, and errored on any other exit, which judges nothing and logs pytest's
+    exit, with what it means when UNJUDGED_EXITS names it or the termination status exit_read names, and the start of
+    its output, with COLLECTION_SCAN_CUT when the heading's search stopped at its bound. The node ids go to pytest in
+    an argument file, which no command line's length limits."""
     with scratch_folder("mutation-tests-") as temporary:
         target = suite
         if tests:
@@ -1318,9 +1328,10 @@ def run_suite(tree: Path, suite: str, timeout: float, tests: Sequence[str] = ())
                 start = written.read(OUTPUT_LIMIT)
                 written.seek(max(0, size - OUTPUT_LIMIT))
                 end = written.read()
-                collection_failed = finished.returncode in COLLECTION_EXITS and (
-                    CONFTEST_ERROR.search(start) is not None or output_shows(written, COLLECTION_ERROR)
-                )
+                # True on a failed collection, False on none, and None when the heading's search stopped at its bound.
+                collection_failed: bool | None = False
+                if finished.returncode in COLLECTION_EXITS:
+                    collection_failed = CONFTEST_ERROR.search(start) is not None or collection_heading(written)
         except subprocess.TimeoutExpired:
             return TIMED_OUT
     if finished.returncode == 0:
@@ -1337,7 +1348,8 @@ def run_suite(tree: Path, suite: str, timeout: float, tests: Sequence[str] = ())
     output = flat_text(start.decode("utf-8", "replace"))[:STEP_OUTPUT_CHARACTERS]
     meaning = UNJUDGED_EXITS.get(finished.returncode)
     exited = f"{finished.returncode} ({meaning})" if meaning else exit_read(finished.returncode)
-    print(f"{ERRORED:<11} {suite}: pytest exited {exited}: {output}", flush=True)
+    cut = COLLECTION_SCAN_CUT if collection_failed is None else ""
+    print(f"{ERRORED:<11} {suite}: pytest exited {exited}: {output}{cut}", flush=True)
     return ERRORED
 
 
