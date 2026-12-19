@@ -915,6 +915,7 @@ NESTED_IT = f"Write it with substitutions and shells nested no more than {NESTIN
 NESTED_REASON = f"substitutions and shells nest more than {NESTING_LIMIT} deep, and the rest is not read"
 PWSH_MISSING_IT = "Install PowerShell 7 (pwsh) so the guard can read PowerShell commands, or run it from a terminal."
 PWSH_UNFINISHED_IT = "Run it again, as shorter commands if it is long."
+PATTERN_IT = "Name the file it writes without a pattern, and run it again."
 STOP_PARSING_IT = "Write the words after --% as arguments PowerShell reads, and run it again."
 ENCODED_IT = "Write the script in plain text with -Command, and run it again."
 # The blanks and line breaks .NET's Base64 reader passes over inside an -EncodedCommand's word.
@@ -3188,7 +3189,8 @@ class Judge:
         """Why a file a redirection writes at a path the text names is refused: one in a guarded hub's tracked files or
         anywhere in its git directory, a link followed, and, while a hub is guarded, one git reads its system or global
         configuration from. For a pattern, the folder its matches lie in is judged, and one whose matches may lie below
-        it is refused while it holds a guarded hub, which a match may lie in."""
+        it is refused while it holds a guarded hub, which a match may lie in; and every pattern is refused while a hub
+        is guarded, since a link at or below its match, which the guard does not follow, may lead into one."""
         opening = f"{write.opening} the file a pattern matches in" if write.pattern else write.opening
         protected = hub_protected(write.path)
         if protected is not False:
@@ -3198,6 +3200,11 @@ class Judge:
             return self.on_hub(
                 f"{opening} or below {write.path}, a folder which holds the guarded hub {held}, so a match may lie in "
                 "the hub."
+            )
+        if write.pattern is not None and self.hubs:
+            return (
+                f"{opening} or below {write.path}, and the guard follows no link at or below a pattern's match, where "
+                f"one may lead into a guarded hub, so it is refused while a hub is guarded. {PATTERN_IT}"
             )
         return self.configuration_write_refusal(write.path, opening)
 
@@ -3590,6 +3597,12 @@ class BashReader:
         """One command, from `directory`; once the shell may hold code the guard did not read, the command is read
         there and leaves the shell there, whatever it does."""
         self.reading.time_left()
+        refusal = bash_syntax.option_refusal(node) or alias_refusal(node)
+        if refusal is not None:
+            # An option under which Bash reads the text after this command otherwise than the guard does, as extglob's
+            # patterns or an alias expand_aliases expands, or an alias another shell expands: the rest is not read as
+            # the shell runs it.
+            self.unread_form(refusal)
         outcome = self.read_node(node, directory)
         return certain(UNREAD_CODE) if directory.unread_code else outcome
 
@@ -3601,6 +3614,10 @@ class BashReader:
                 # A form bash_syntax does not read in the name's word, as a `#` right after a CR, which Git Bash
                 # reads as a comment, running the body's commands where they stand.
                 self.unread_form(node.refusal)
+            refusal = body_option_refusal(node.body)
+            if refusal is not None:
+                # A call runs the body in the shell itself, so the option holds for the text after the call.
+                self.unread_form(refusal)
             # A later command may call the function by its name, which may run cd or define another by any name.
             return certain(UNREAD_CODE)
         self.read_redirects(node.redirects, directory)
@@ -3846,6 +3863,9 @@ class BashReader:
         elif program == "gh":
             read_gh(arguments, directory, self.reading)
         elif program in command_wrappers.SCRIPT_SHELLS:
+            refusal = startup_option_refusal(program, arguments, prefixes)
+            if refusal is not None:
+                self.unread_form(refusal)
             script = shell_script(arguments)
             if script is not None:
                 self.nested().read_text(script, directory)
@@ -4075,6 +4095,146 @@ def startup_directory(
     return start if program != "powershell" or same_place(start, cwd) else None
 
 
+def body_option_refusal(node: bash_syntax.Command | bash_syntax.CommandList) -> str | None:
+    """Why the text after a call of a function is not read as Bash runs it: the first command of its body, at any
+    depth, a function defined in it included, that turns on an option bash_syntax.option_refusal names or defines an
+    alias (alias_refusal). A substitution's commands run in a copy of the shell, so an option they turn on or an alias
+    they define reaches nothing after it."""
+    if isinstance(node, bash_syntax.CommandList):
+        commands = (
+            command
+            for and_or, _ in node.items
+            for pipeline in (and_or.first, *(pipeline for _, pipeline in and_or.rest))
+            for command in pipeline.commands
+        )
+        return next((refusal for command in commands if (refusal := body_option_refusal(command))), None)
+    if isinstance(node, bash_syntax.FunctionDefinition):
+        return body_option_refusal(node.body)
+    refusal = bash_syntax.option_refusal(node) or alias_refusal(node)
+    if refusal is not None:
+        return refusal
+    return next((found for body in bash_syntax.command_bodies(node) if (found := body_option_refusal(body))), None)
+
+
+# Why an alias definition is a part the guard does not read.
+ALIAS_DEFINITION = (
+    "it defines an alias, which sh, dash, and ksh expand with no option set, and zsh, which runs the Bash tool's "
+    "command, in a later eval, so a later word may run a command the guard reads as the name it is"
+)
+
+
+def alias_refusal(command: bash_syntax.Command) -> str | None:
+    """Why a simple command that runs the builtin alias, behind builtin or command too, is a part the guard does not
+    read: a word it is given holds `=`, so it defines an alias, or is one the text does not settle, which may. None
+    for any other command, and for alias given no word, -p, or names alone, which only print. Bash expands no alias
+    a script defines unless expand_aliases is on, which bash_syntax.option_refusal refuses, but sh, dash, and ksh
+    expand one with no option set, and zsh in an eval after the definition, so the guard, which reads the alias's name
+    as the name it is, would not read the command it runs."""
+    if not isinstance(command, bash_syntax.Simple):
+        return None
+    words = list(command.words)
+    while words and words[0].assignment is not None:
+        words.pop(0)
+    words = bash_syntax.builtin_words(words)
+    if not words or bash_syntax.settled_text(words[0]) != "alias":
+        return None
+    texts = [bash_syntax.settled_text(word) for word in words[1:]]
+    return ALIAS_DEFINITION if any(text is None or "=" in text for text in texts) else None
+
+
+# The variables a shell reads at start-up for the options it turns on: SHELLOPTS names set -o options, BASHOPTS shopt's,
+# each a colon-separated list.
+STARTUP_OPTION_VARIABLES = {"SHELLOPTS": "set -o", "BASHOPTS": "shopt"}
+
+
+def startup_option_refusal(program: str, arguments: list[Word], prefixes: list[tuple[str, Word]]) -> str | None:
+    """Why a shell's start-up turns on an option bash_syntax.OPTIONS_REFUSED names, under which it reads its -c script
+    otherwise than the guard does, or leaves its script unsettled: a word the text does not settle where the shell
+    reads an option (unsettled_option_word), by its environment (environment_option_refusal), or by its own options
+    (argument_option_refusal). None for a shell that runs no -c script, as one given a script file, whose text the
+    guard reads none of."""
+    if unsettled_option_word(arguments):
+        return bash_syntax.unsettled_option(program)
+    spelled = [UNSETTLED_TEXT if word is None else word for word in arguments]
+    if command_wrappers.shell_script_index(spelled) is None:
+        return None
+    return environment_option_refusal(prefixes) or argument_option_refusal(program, arguments)
+
+
+def unsettled_option_word(arguments: list[Word]) -> bool:
+    """Whether a word the text does not settle stands where a shell reads an option, with a word after it: it may be
+    -c or +c, which Bash reads before or after its other options, or any option, so which word is the -c script, and
+    the options it starts with, are not settled. Read as command_wrappers.shell_script_index reads the options, a
+    value -o, -O, --rcfile, or --init-file takes being no option, `--` or a lone `-` ending them, and a lone `+` being
+    an option word with no letters. A last word is none, since no script follows it: a script file's name, or a -c
+    given no script, which Bash refuses."""
+    values_next = 0
+    for at, word in enumerate(arguments):
+        if values_next:
+            values_next -= 1
+        elif word is None:
+            return at + 1 < len(arguments)
+        elif word in {"-", "--"} or not word.startswith(("-", "+")):
+            return False
+        elif word.startswith("--"):
+            values_next = int(word in command_wrappers.BASH_LONG_OPTIONS_WITH_VALUE)
+        else:
+            values_next = sum(letter in command_wrappers.SHELL_ARGUMENT_LETTERS for letter in word[1:])
+    return False
+
+
+def environment_option_refusal(prefixes: list[tuple[str, Word]]) -> str | None:
+    """Why the assignments a shell starts with turn on such an option: one bash_syntax.OPTION_VARIABLES names, or a
+    SHELLOPTS or BASHOPTS that names such an option or holds a value the text does not settle."""
+    for name, value in prefixes:
+        if name in bash_syntax.OPTION_VARIABLES:
+            return f"it assigns {name}, which {bash_syntax.OPTION_VARIABLES[name]}"
+        if name in STARTUP_OPTION_VARIABLES:
+            if value is None:
+                return f"it assigns {name} a value the text does not settle, which may turn on an option"
+            for option in value.split(":"):
+                refused = bash_syntax.refused_option(f"{STARTUP_OPTION_VARIABLES[name]} {option}")
+                if refused is not None:
+                    return f"it assigns {name}, which {refused.removeprefix('it ')}"
+    return None
+
+
+def argument_option_refusal(program: str, arguments: list[Word]) -> str | None:
+    """Why a shell's own options turn on such an option, read as command_wrappers.shell_script_index reads them, one
+    value for each -o and -O a bundle such as -oO holds: -O and -o with the option's name, a letter set takes for one
+    (bash_syntax.SET_LETTERS), -i, which makes the shell interactive, so it expands aliases as -O expand_aliases does,
+    each within a bundle too, and --posix; or a name the text does not settle after -O or -o. None for any other start,
+    an option turned off by +O, +o, or a + letter included; a word the text does not settle where an option stands is
+    startup_option_refusal's to judge first (unsettled_option_word)."""
+    named: list[tuple[str, bool]] = []  # The -O or -o letters whose names come next, each turning the option on.
+    for word in arguments:
+        if named:
+            letter, on = named.pop(0)
+            if not letter:
+                continue  # A long option's value, as --rcfile's file.
+            if word is None:
+                return bash_syntax.unsettled_option(program)
+            refused = bash_syntax.refused_option(f"shopt {word}" if letter == "O" else f"set -o {word}")
+            if on and refused is not None:
+                return refused
+        elif word is None or word in {"-", "--"} or not word.startswith(("-", "+")):
+            return None
+        elif word == "--posix":
+            return bash_syntax.refused_option("set -o posix")
+        elif word.startswith("--"):
+            named += [("", False)] if word in command_wrappers.BASH_LONG_OPTIONS_WITH_VALUE else []
+        else:
+            on = word[0] == "-"
+            named += [(letter, on) for letter in word[1:] if letter in command_wrappers.SHELL_ARGUMENT_LETTERS]
+            refused_letter = next((letter for letter in word[1:] if letter in bash_syntax.SET_LETTERS), None)
+            if on and refused_letter is not None:
+                return bash_syntax.refused_option(f"set -o {bash_syntax.SET_LETTERS[refused_letter]}")
+            if on and "i" in word[1:]:
+                # An interactive shell expands aliases, as -O expand_aliases does, and reads its start-up file.
+                return bash_syntax.refused_option("shopt expand_aliases")
+    return None
+
+
 def shell_script(arguments: list[Word]) -> str | None:
     """The literal script a shell's -c runs (command_wrappers.shell_script_index); None for a shell started without
     one, or one whose script or options the text does not settle."""
@@ -4112,6 +4272,22 @@ def pattern_folder(prefix: str) -> str:
     Its matches lie in it or below it, or, where a name may be `..`, anywhere below its root (pattern_match)."""
     cut = max(prefix.rfind("/"), prefix.rfind("\\"))
     return "." if cut < 0 else prefix[: cut + 1]
+
+
+# The characters that make a PowerShell redirection's target a wildcard path, which its file is resolved from, as
+# Out-File's -FilePath is: a backquote before one escapes it, which the guard reads as a wildcard still.
+POWERSHELL_WILDCARDS = frozenset("*?[")
+
+
+def powershell_pattern(value: str) -> tuple[str, Matches] | None:
+    """A PowerShell redirection target's folder and where its matches lie, when it holds a wildcard: the folder before
+    the first (pattern_folder), the matches in it when no separator follows, and below it otherwise. None for a target
+    with none, which names its file."""
+    index = next((at for at, character in enumerate(value) if character in POWERSHELL_WILDCARDS), None)
+    if index is None:
+        return None
+    below = any(separator in value[index:] for separator in "/\\")
+    return pattern_folder(value[:index]), Matches.BELOW if below else Matches.IN_FOLDER
 
 
 class Matches(enum.Enum):
@@ -4886,7 +5062,12 @@ class PowerShellReader:
                 target = redirection.get("target")
                 if isinstance(target, dict) and target.get("kind") == "null":
                     continue  # > $null discards the output and writes no file
-                read_written(self.element(redirection.get("target"))[0], directory, self.reading)
+                value = self.element(redirection.get("target"))[0]
+                pattern = None if value is None else powershell_pattern(value)
+                if pattern is None:
+                    read_written(value, directory, self.reading)
+                else:
+                    read_written(pattern[0], directory, self.reading, pattern[1])
 
     def read_pipeline(self, pipeline: Any, directory: Directory) -> Outcome:
         indexes = pipeline if isinstance(pipeline, list) else []
@@ -4956,7 +5137,12 @@ class PowerShellReader:
             self.reading.could_not_read(NESTED_REASON, NESTED_IT)
 
     def read_native_program(
-        self, words: list[Word], directory: Directory, stopped: bool, tail: str | None = None
+        self,
+        words: list[Word],
+        directory: Directory,
+        stopped: bool,
+        tail: str | None = None,
+        assignments: Sequence[tuple[str, Word]] = (),
     ) -> None:
         """A native program read as the Bash reader reads one: git and a gh checkout as git calls, a wrapper as the
         command it runs, and a literal bash -c or pwsh -Command script by its shell's reader, each from a directory of
@@ -4982,7 +5168,11 @@ class PowerShellReader:
                     if names:
                         self.reading.cannot_read(f"an assignment before git, {names}, which git reads")
                 self.read_native_program(
-                    wrapped.words, elsewhere(directory) if wrapped.moved else directory, stopped, tail
+                    wrapped.words,
+                    elsewhere(directory) if wrapped.moved else directory,
+                    stopped,
+                    tail,
+                    [*assignments, *wrapped.assignments],
                 )
             elif stopped:
                 read_git([None], directory.cwd, self.reading)
@@ -4995,17 +5185,33 @@ class PowerShellReader:
             if stopped:
                 read_git([None], directory.cwd, self.reading)
         elif program in command_wrappers.SCRIPT_SHELLS:
-            # A shell's -c script before --% runs as written, and the text after it, its positional parameters, may be
-            # handed to a command the script runs.
-            script = shell_script(arguments)
-            if script is not None:
-                read_bash(script, directory.cwd, self.reading, self.depth + 1)
-            if stopped:
-                read_git([None], directory.cwd, self.reading)
+            self.read_shell_start(program, arguments, directory, stopped, assignments)
         elif program in POWERSHELL_PROGRAMS:
             read_powershell_start(
                 program, arguments, directory.cwd, self.reading, self.depth + 1, stopped=stopped, tail=tail
             )
+
+    def read_shell_start(
+        self,
+        program: str,
+        arguments: list[Word],
+        directory: Directory,
+        stopped: bool,
+        assignments: Sequence[tuple[str, Word]],
+    ) -> None:
+        """A script shell a native command starts: its start-up options judged as the Bash reader judges them
+        (startup_option_refusal), refused as BashReader.unread_form refuses, while a hub is in view and by the scan
+        elsewhere, and its literal -c script read by Bash's reader. A shell's -c script before --% runs as written, and
+        the text after it, its positional parameters, may be handed to a command the script runs."""
+        refusal = startup_option_refusal(program, arguments, list(assignments))
+        if refusal is not None:
+            self.reading.cannot_read(refusal)
+            self.reading.could_not_read(refusal, BASH_SYNTAX_IT)
+        script = shell_script(arguments)
+        if script is not None:
+            read_bash(script, directory.cwd, self.reading, self.depth + 1)
+        if stopped:
+            read_git([None], directory.cwd, self.reading)
 
     def read_cmdlet(self, cmdlet: str, arguments: list[Word], directory: Directory) -> Outcome:
         """A cmdlet POWERSHELL_MOVES names, followed."""

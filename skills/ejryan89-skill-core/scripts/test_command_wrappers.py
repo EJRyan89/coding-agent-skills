@@ -227,11 +227,24 @@ def test_find_s_actions_each_run_to_the_word_that_ends_it(words: list[str], acti
         (["-lc", "git push"], 1),
         (["-e", "-c", "git push"], 2),
         (["-o", "pipefail", "-c", "git push"], 3),
+        # Bash takes a value for each of -o and -O in one bundle, in order.
+        (["-oO", "pipefail", "nullglob", "-c", "git push"], 4),
+        (["-Ooc", "nullglob", "pipefail", "git push"], 3),
         (["--rcfile", "rc", "-c", "git push"], 3),
         (["-c", "--", "git push"], 2),
         (["script.sh"], None),
         (["-e"], None),
         (["-", "-c"], None),
+        # Bash takes a lone `-` as `--`, so the next word is the script, and a lone `+` as an option word with no
+        # letters, after which its options go on.
+        (["-c", "-", "git push"], 2),
+        (["-c", "+", "git push"], 2),
+        (["+", "-c", "git push"], 2),
+        (["-c", "+", "-O", "extglob", "git push"], 4),
+        (["-c", "-", "-O", "extglob"], 2),
+        # After `--` the next word is the script even where it opens with a dash: Bash runs `-x` as a command.
+        (["-c", "--", "-x"], 2),
+        (["+"], None),
     ],
 )
 def test_a_shell_s_c_script_is_found_as_the_shell_reads_its_options(arguments: list[str], index: int | None) -> None:
