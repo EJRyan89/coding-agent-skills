@@ -38,7 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "validation"))
 
 import skill_roots
-from bounded_process import Finished
+from bounded_process import Finished, run_bounded
 from fixture_template import FixtureTemplate, repository_shape
 from fsops_platform import PLATFORM_TOKENS
 from git_client import GitClient
@@ -1141,6 +1141,34 @@ CONFTEST_ERROR = (
 )
 
 
+# The heading pytest's report gives a test module it failed to collect, as its section separator writes it.
+COLLECTION_HEADING = b"_____ ERROR collecting tests/x.py _____\n"
+
+
+@pytest.mark.parametrize(
+    ("output", "status"),
+    [
+        pytest.param(b"x" * (3 * mutation_gate.OUTPUT_LIMIT) + b"\n" + COLLECTION_HEADING, KILLED, id="past the start"),
+        pytest.param(COLLECTION_HEADING.replace(b"\n", b"\r\n"), KILLED, id="in CRLF"),
+        pytest.param(b"E   " + COLLECTION_HEADING, ERRORED, id="inside a line"),
+        pytest.param(
+            b"x" * (mutation_gate.OUTPUT_LIMIT - 1) + COLLECTION_HEADING, ERRORED, id="in a long line's later piece"
+        ),
+        pytest.param(COLLECTION_HEADING.replace(b"_____\n", b"_____"), ERRORED, id="with no end to its line"),
+        pytest.param(b"ERROR collecting tests/x.py\n", ERRORED, id="without its separator"),
+    ],
+)
+def test_only_a_line_heading_a_failed_collection_kills_on_a_usage_error(
+    output: bytes, status: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with (
+        mock.patch.object(mutation_gate, "run_bounded", side_effect=finishing(4, output)),
+        mock.patch("deployer.platform_support.process_tree"),
+    ):
+        assert run_suite(Path("tree"), "tests/x.py", 42.0) == status
+    capsys.readouterr()
+
+
 def test_every_documented_pytest_exit_has_a_reading() -> None:
     """An exit pytest adds later fails here until its reading is decided."""
     assert set(EXIT_STATUSES) == documented_exits()["pytest"]
@@ -1592,6 +1620,68 @@ class RunSuiteFixtures(unittest.TestCase):
         broken = {"tests/test_x.py": "X = frozenset(None)\n\n\ndef test_x():\n    pass\n"}
         self.assertEqual(KILLED, self.run_tree(broken, ("tests/test_x.py::test_x",)))
         self.assertEqual(KILLED, self.run_tree(broken, ("tests/test_x.py::test_x", "tests/test_x.py::test_y")))
+
+    def test_a_failed_collection_kills_the_mutant_however_many_tests_its_run_named(self) -> None:
+        # pytest writes an `ERROR: found no collectors for <node id>` line for each named test on its error output at
+        # once, and its report, which heads the failed module with `ERROR collecting`, on its buffered output after
+        # them, so enough names push that heading past the first OUTPUT_LIMIT bytes, as each mutant of a module-level
+        # pattern in skill_inventory.py that broke its import did, run against the dozens of tests that read it.
+        status, output = self.failed_collection_of_many_named_tests()
+        self.assertEqual(4, output.returncode)
+        heading = output.written.find(self.HEADING)
+        self.assertGreater(heading, mutation_gate.OUTPUT_LIMIT, output.written[: mutation_gate.OUTPUT_LIMIT])
+        self.assertEqual(KILLED, status)
+        # As many names of tests a collected module does not hold, a usage error with no failed collection, judge
+        # nothing.
+        with mock.patch("sys.stdout", io.StringIO()):
+            self.assertEqual(
+                ERRORED, self.run_tree({"tests/test_x.py": "def test_x():\n    pass\n"}, self.many_named_tests()[1])
+            )
+
+    def test_a_failed_collections_heading_past_the_bound_read_errors_the_mutant(self) -> None:
+        # The output pytest wrote, read again with the bound at the heading's first byte and just past it.
+        _, output = self.failed_collection_of_many_named_tests()
+        heading = output.written.index(b"\n_", output.written.index(self.HEADING) - 200) + 1
+        found = {}
+        for limit in (heading, heading + 1):
+            with (
+                mock.patch.object(mutation_gate, "COLLECTION_SCAN_LIMIT", limit),
+                mock.patch.object(
+                    mutation_gate, "run_bounded", side_effect=finishing(output.returncode, output.written)
+                ),
+                mock.patch("deployer.platform_support.process_tree"),
+                mock.patch("sys.stdout", io.StringIO()),
+            ):
+                found[limit] = run_suite(Path("tree"), "tests/test_x.py", 42.0)
+        self.assertEqual({heading: ERRORED, heading + 1: KILLED}, found)
+
+    # What pytest's heading of a test module it failed to collect holds, between its runs of underscores.
+    HEADING = b" ERROR collecting tests/test_x.py "
+
+    @staticmethod
+    def many_named_tests() -> tuple[str, list[str]]:
+        """A test module of enough tests with long names that one line for each passes OUTPUT_LIMIT, and their node
+        ids."""
+        names = [f"test_{index:03}_{'x' * 100}" for index in range(mutation_gate.OUTPUT_LIMIT // 100 + 1)]
+        module = "".join(f"\n\ndef {name}():\n    pass\n" for name in names)
+        return module, [f"tests/test_x.py::{name}" for name in names]
+
+    def failed_collection_of_many_named_tests(self) -> tuple[str, types.SimpleNamespace]:
+        """run_suite's status for a module whose import a mutant-like table breaks, run by its many tests' node ids,
+        and what pytest exited and wrote to the file the gate read."""
+        tests, named = self.many_named_tests()
+        output = types.SimpleNamespace(returncode=None, written=b"")
+        real = run_bounded
+
+        def recording(command: Sequence[str], timeout: float, **options: Any) -> Any:
+            finished = real(command, timeout, **options)
+            options["stdout"].seek(0)
+            output.returncode, output.written = finished.returncode, options["stdout"].read()
+            return finished
+
+        with mock.patch.object(mutation_gate, "run_bounded", side_effect=recording):
+            status = self.run_tree({"tests/test_x.py": f"X = frozenset(None)\n{tests}"}, named)
+        return status, output
 
     def test_a_test_module_whose_import_raises_a_system_exit_kills_the_mutant(self) -> None:
         # pytest lets a SystemExit raised while it imports a test module end its run with an internal error, exit 3,

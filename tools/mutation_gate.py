@@ -137,8 +137,12 @@ breaks an import does, or its usage error then, which it exits with instead when
 node id, or when it failed to import a conftest.py, as a mutant that breaks a module the root conftest.py imports makes
 it, and its internal error when a SystemExit ended its import of a test module, as skill_roots.MissingSibling does when
 a mutant breaks a `sibling_scripts` call, since pytest lets that exception end its run rather than collecting it as a
-failed module. Any other exit, an interruption, another internal error, a usage error such as a node id it cannot
-resolve, no test collected, or one pytest does not document, such as a signal's, judges nothing: the mutant runs against
+failed module. pytest heads a module it failed to collect with a line of its own, which the gate reads wherever it
+lies in the first COLLECTION_SCAN_LIMIT bytes of the output, since a run that named many tests puts a usage-error line
+for each before it; a heading past that bound is not read, so its mutant errors, and a line of that form that a
+conftest.py or plugin prints as the run is interrupted reads as a kill, a stated limit no code here meets. Any other
+exit, an interruption, another internal error, a usage error such as a node id it cannot resolve or a file it cannot
+find, no test collected, or one pytest does not document, such as a signal's, judges nothing: the mutant runs against
 the next suite, and is errored when none killed it, which leaves the run unfinished too, naming each such mutant. Each
 exit pytest and coverage.py document is read, as TESTS_FAILED_EXIT and the tables beside it say, or named in NOT_READ
 with why. The log, and a reach's reason for a suite that failed unmutated or a coverage step that failed, give an exit
@@ -247,7 +251,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path, PurePosixPath
-from typing import Any, TypeVar, override
+from typing import Any, BinaryIO, TypeVar, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests" / "validation"))
@@ -384,8 +388,22 @@ NOT_READ = {
     "coverage 2": "FAIL_UNDER, which only a report command exits with, when its total falls below a fail_under, which "
     "coverage_settings never sets; were it to come, `coverage json` fails as a step, as any exit but 0 does",
 }
-# What pytest's report heads each module it failed to collect with, at the start of its output.
-COLLECTION_ERROR = b"ERROR collecting "
+# The line pytest's report heads each test module it failed to collect with, the module's path between runs of
+# underscores, as its section separator writes it. It is read wherever it lies in the first COLLECTION_SCAN_LIMIT bytes
+# of the output, never only in its start: pytest writes its usage error's lines on stderr at once, one `ERROR: found no
+# collectors for <node id>` line for each test a run named, and its report on its buffered stdout after them, so a
+# run that named enough tests puts this line well past the first OUTPUT_LIMIT bytes. pytest prints this line for a
+# module whose import raised and for no file it cannot find or node id it cannot resolve, each of which prints its own
+# usage error, which judges nothing. One stated limit: no test runs when pytest exits with one of COLLECTION_EXITS, but
+# a conftest.py or plugin that prints a line of this form as the run is interrupted reads as a kill; no code here
+# prints one.
+COLLECTION_ERROR = re.compile(rb"_+ ERROR collecting .+ _+\r?\n")
+# How many bytes from the start of a suite's output are read for COLLECTION_ERROR, a line at a time, each line read at
+# most OUTPUT_LIMIT bytes, a longer one in pieces of which only the first can match, so a suite that floods its
+# output is read in bounded time and memory. Each test a run names puts a line of a few hundred bytes before the
+# heading, so this holds thousands of them, more than any suite here holds. A heading past it is not read, so its
+# mutant is errored, never killed.
+COLLECTION_SCAN_LIMIT = 4 << 20
 # The line pytest opens its output with when importing a conftest.py raised an Exception, whatever its kind. Two
 # stated limits. A SystemExit raised there ends Python with exit 1 and prints no such line, so it reads as a test
 # failure, and a KeyboardInterrupt ends it by a signal, which errors. An Exception the environment raises at the root
@@ -1248,16 +1266,30 @@ def exit_read(returncode: int) -> str:
     return f"{returncode} (status {status})" if status else f"{returncode}"
 
 
+def output_shows(output: BinaryIO, line: re.Pattern[bytes]) -> bool:
+    """Whether a line among the first COLLECTION_SCAN_LIMIT bytes of `output` matches `line` whole, each line read at
+    most OUTPUT_LIMIT bytes, a longer one in pieces of which only the first, which starts the line, is matched."""
+    output.seek(0)
+    scanned = 0
+    at_line_start = True
+    while scanned < COLLECTION_SCAN_LIMIT and (piece := output.readline(OUTPUT_LIMIT)):
+        if at_line_start and line.fullmatch(piece):
+            return True
+        scanned += len(piece)
+        at_line_start = piece.endswith(b"\n")
+    return False
+
+
 def run_suite(tree: Path, suite: str, timeout: float, tests: Sequence[str] = ()) -> str:
     """Run one suite in a worktree, or only its tests named by node id, stopping at the first failure, with every
     process it starts ended after it and each bounded to MEMORY_BOUND bytes of data where the platform bounds it:
     passed on pytest's exit 0, killed on any other exit whose output shows a MemoryError raised, which logs that
-    reason, and on its exit for a failed test or for a test module it failed to collect, an interruption or, when the
-    run named tests, a usage error, or for a conftest.py it failed to import, a usage error, or for a SystemExit that
-    ended a test module's import, an internal error, timed out past `timeout`, and errored on any other exit, which
-    judges nothing and logs pytest's exit, with what it means when UNJUDGED_EXITS names it or the termination status
-    exit_read names, and the start of its output. The node ids go to pytest in an argument file, which no command
-    line's length limits."""
+    reason, and on its exit for a failed test or for a test module it failed to collect, whose heading output_shows
+    finds in its output, an interruption or, when the run named tests, a usage error, or for a conftest.py it failed
+    to import, a usage error, or for a SystemExit that ended a test module's import, an internal error, timed out
+    past `timeout`, and errored on any other exit, which judges nothing and logs pytest's exit, with what it means
+    when UNJUDGED_EXITS names it or the termination status exit_read names, and the start of its output. The node ids
+    go to pytest in an argument file, which no command line's length limits."""
     with scratch_folder("mutation-tests-") as temporary:
         target = suite
         if tests:
@@ -1266,8 +1298,9 @@ def run_suite(tree: Path, suite: str, timeout: float, tests: Sequence[str] = ())
             target = f"@{listed}"
         try:
             # Both streams go to one file in the order pytest wrote them, whose start and end are read back: pytest
-            # names a failed collection and its own error at the start, and a MemoryError that ended it at the end,
-            # however long its traceback.
+            # names a conftest.py it failed to import and its own error at the start, and a MemoryError that ended it
+            # at the end, however long its traceback. A failed collection's heading follows the usage error's lines
+            # pytest writes for each named test, so it is read wherever it lies, as COLLECTION_ERROR says.
             with pytest_base() as basetemp, (temporary / "suite-output").open("w+b") as written:
                 finished = run_bounded(
                     platform_support.memory_bounded(
@@ -1285,6 +1318,9 @@ def run_suite(tree: Path, suite: str, timeout: float, tests: Sequence[str] = ())
                 start = written.read(OUTPUT_LIMIT)
                 written.seek(max(0, size - OUTPUT_LIMIT))
                 end = written.read()
+                collection_failed = finished.returncode in COLLECTION_EXITS and (
+                    CONFTEST_ERROR.search(start) is not None or output_shows(written, COLLECTION_ERROR)
+                )
         except subprocess.TimeoutExpired:
             return TIMED_OUT
     if finished.returncode == 0:
@@ -1292,9 +1328,6 @@ def run_suite(tree: Path, suite: str, timeout: float, tests: Sequence[str] = ())
     if MEMORY_ERROR.search(start) or MEMORY_ERROR.search(end):
         print(f"{KILLED:<11} {suite}: pytest exited {exit_read(finished.returncode)}: {MEMORY_REASON}", flush=True)
         return KILLED
-    collection_failed = finished.returncode in COLLECTION_EXITS and (
-        COLLECTION_ERROR in start or CONFTEST_ERROR.search(start) is not None
-    )
     collection_exited = finished.returncode == INTERNAL_ERROR_EXIT and any(
         COLLECTION_EXIT_FRAME.search(part) for part in (start, end)
     )
