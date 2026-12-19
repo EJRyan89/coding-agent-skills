@@ -154,16 +154,27 @@ def anchored_flags(records: Iterable[ReviewRecord], flags: Iterable[dict[str, An
     ]
 
 
+def head_of(version: int) -> str:
+    """The head commit the fixture's review `version` reads, past the three it documents too."""
+    return HEADS.get(version, str(version) * 40)
+
+
 def commit_fixture(
-    archive: Path, *, versions: int = 3, model_names: dict[str, str] | None = None, flags: Iterable[dict[str, Any]] = ()
+    archive: Path,
+    *,
+    versions: int = 3,
+    model_names: dict[str, str] | None = None,
+    flags: Iterable[dict[str, Any]] = (),
+    extra: Iterable[dict[str, Any]] = (),
 ) -> list[ReviewRecord]:
-    """Commit the first `versions` reviews of example/one#12 to `archive` and return the persisted records."""
+    """Commit the first `versions` reviews of example/one#12 to `archive`, then each review `extra` specifies, as a
+    VERSIONS entry does, each at its own head (`head_of`), and return the persisted records."""
     flags = list(flags)
     persisted = []
-    for version, spec in enumerate(VERSIONS[:versions], start=1):
+    for version, spec in enumerate([*VERSIONS[:versions], *extra], start=1):
         records = pull_records(archive, REPOSITORY, NUMBER)
         prior = carried_findings(records) if spec["mode"] == "re-review" else []
-        head = HEADS[version]
+        head = head_of(version)
         result = validate_adapter_result(
             {
                 "protocol_version": 1,

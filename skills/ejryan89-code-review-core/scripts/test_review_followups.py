@@ -766,6 +766,7 @@ class ReviewedHeadTests(unittest.TestCase):
                     "ledger": {
                         "open": {"MUST_FIX": 0, "SHOULD_FIX": 0, "SUGGESTION": 1},
                         "repeats": 0,
+                        "unverified": {"MUST_FIX": 0, "SHOULD_FIX": 0, "SUGGESTION": 0},
                         "addressed": 0,
                         "since": 2,
                         "version": 2,

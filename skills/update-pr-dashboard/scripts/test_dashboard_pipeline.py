@@ -1475,13 +1475,14 @@ class UpdateTests(TrackerPipelineFixture):
         self.assertIn("marker", out)
         self.assertFalse(self.record.exists())
 
-    def collect_fixture(self, reviews: list[dict[str, Any]]) -> tuple[dict[str, Any], str]:
-        """Collect and render example/one#12 of the three-version fixture with the configured user's reviews, listed
-        on the base commit the fixture's records name, so its reviewed head needs no comparison."""
+    def collect_fixture(self, reviews: list[dict[str, Any]], version: int = 3) -> tuple[dict[str, Any], str]:
+        """Collect and render example/one#12 of the review fixture, at the head of its review `version`, with the
+        configured user's reviews, listed on the base commit the fixture's records name, so its reviewed head needs no
+        comparison."""
         node = pull_node(
             12,
             url="https://github.com/example/one/pull/12",
-            headRefOid=review_fixture.HEADS[3],
+            headRefOid=review_fixture.head_of(version),
             baseRef={"target": {"oid": "0" * 40}},
             reviews={"nodes": reviews},
         )
@@ -1545,6 +1546,7 @@ class UpdateTests(TrackerPipelineFixture):
                     {
                         "open": {"MUST_FIX": 1, "SHOULD_FIX": 0, "SUGGESTION": 1},
                         "repeats": 1,
+                        "unverified": {"MUST_FIX": 0, "SHOULD_FIX": 0, "SUGGESTION": 0},
                         "addressed": 1,
                         "since": 1,
                         "version": 3,
@@ -1674,6 +1676,7 @@ class UpdateTests(TrackerPipelineFixture):
                     {
                         "open": {"MUST_FIX": 1, "SHOULD_FIX": 0, "SUGGESTION": 1},
                         "repeats": 0,
+                        "unverified": {"MUST_FIX": 0, "SHOULD_FIX": 0, "SUGGESTION": 0},
                         "addressed": 1,
                         "since": 1,
                         "version": 2,
@@ -1792,6 +1795,39 @@ class UpdateTests(TrackerPipelineFixture):
                 "",
             ),
             (code, out, err),
+        )
+
+    def test_the_findings_cell_counts_unverified_findings_beside_open_ones(self) -> None:
+        # A fourth review keeps the must-fix open and cannot verify the suggestion version 3 raised: the verdict counts
+        # both, so the cell shows both, a flag on the unverified one counts, and so does it as new since a
+        # review of version 1.
+        fourth = {
+            "mode": "re-review",
+            "used": "incremental",
+            "findings": [],
+            "dispositions": [
+                {"finding_id": "v1:F001", "disposition": "still_present", "rationale": "Still returns early."},
+                {"finding_id": "v3:F002", "disposition": "unable_to_verify", "rationale": "The file is not reachable."},
+            ],
+        }
+        records = review_fixture.commit_fixture(self.archive, extra=[fourth])
+        self.assertEqual("unverified", records[3]["ledger"][-1]["state"])
+        add_flag(
+            self.flags_path,
+            category="noise",
+            body="The constant is named elsewhere.",
+            repository="example/one",
+            pull_number=12,
+            review_version=3,
+            finding_id="F002",
+        )
+        reviews = [{"id": REVIEW_ID, "state": "COMMENTED", "commit": {"oid": review_fixture.HEADS[1]}}]
+        item, row = self.collect_fixture(reviews, version=4)
+        self.assertEqual("CHANGES_REQUESTED", item["ai_review"]["verdict"])
+        self.assertEqual(1, item["ai_review"]["flagged"])
+        self.assertEqual({"version": 1, "new": 1, "addressed": 1}, item["ai_review"]["since_review"])
+        self.assertIn(
+            "| Changes Requested | 1M open, 1S unverified (1 flagged) · 1 new, 1 addressed since your review |", row
         )
 
     def test_remove_drops_one_row_and_no_candidates_without_the_flag(self) -> None:
