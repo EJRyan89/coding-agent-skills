@@ -858,12 +858,14 @@ POWERSHELL_INVOKED = re.compile(
 # of a script's statements: an assignment to $ErrorActionPreference, under any scope and in braces or not, after which
 # a command that fails raises one, the value read from where it ends; a parameter -ErrorAction, by its alias -ea or a
 # prefix of its name from -ErrorA, which raises one where its command fails, its value read from where it ends; the
-# throw keyword where a statement starts, as POWERSHELL_EXIT reads exit, or after `(`, which runs it; and a call of
+# throw keyword where a statement starts, as POWERSHELL_EXIT reads exit, or after the `$(` or `@(` of a
+# subexpression, which runs it as a statement (after `&&`, `||`, a pipe, a return, or in bare parentheses, a pipeline
+# follows, where pwsh looks throw up as a command, fails without ending the script, and runs on); and a call of
 # ThrowTerminatingError, which ends the script where the script calls it, but inside an advanced function ends only
 # its statement, after which pwsh runs on, and is read there as ending the script all the same.
 POWERSHELL_PREFERENCE = re.compile(r"(?i)\$\{?(?:(?:global|script|local|private):)?erroractionpreference\}?\s*=")
 POWERSHELL_ERROR_ACTION = re.compile(r"(?i)(?<![^\s(])-(?P<name>ea|errora[a-z]*)(?![\w-]):?")
-POWERSHELL_THROW = re.compile(r"(?i)(?P<lead>^|[;{}=(]|&&|\|\|)\s*throw(?![\w-])(?!\s*=)")
+POWERSHELL_THROW = re.compile(r"(?i)(?P<lead>^|[;{}=]|[$@]\()\s*throw(?![\w-])(?!\s*=)")
 POWERSHELL_THROW_CALL = re.compile(r"(?i)\.\s*ThrowTerminatingError\s*\(")
 # The ErrorAction values under which an error ends no script, by name and by number, in case-folded text, and the
 # enum member a value may name one by.

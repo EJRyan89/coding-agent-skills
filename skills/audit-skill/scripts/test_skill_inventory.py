@@ -7298,6 +7298,10 @@ def test_a_powershell_exit_given_no_code_or_a_name_that_holds_exit_is_neither_a_
         pytest.param('throw "the lock is missing"\n', id="throw"),
         pytest.param("if (-not $x) { throw }\n", id="throw in a block"),
         pytest.param("param($Path = $(throw 'a path is required'))\n", id="throw a subexpression runs"),
+        pytest.param("$Paths = @(throw 'no paths')\n", id="throw an array subexpression runs"),
+        pytest.param("$v = $env:LOCK_PATH ?? $(throw 'no lock')\n", id="throw a subexpression runs after ??"),
+        pytest.param("$v = $Ready ? 'go' : $(throw 'not ready')\n", id="throw a subexpression runs in a ternary"),
+        pytest.param("Get-Item lock.json || $(throw 'missing')\n", id="throw a subexpression runs after ||"),
         pytest.param("$PSCmdlet.ThrowTerminatingError($record)\n", id="ThrowTerminatingError"),
         # Inside an advanced function ThrowTerminatingError ends only its statement, and pwsh runs on to exit 0; read
         # as ending the script, which reads more, never less.
@@ -7356,6 +7360,14 @@ def test_a_powershell_terminating_error_exits_with_the_code_pwsh_gives_it(script
         "Invoke-Throw\n",
         "$throw = 3\n",
         "# throw\n",
+        # In parentheses, a pipe, or a return's pipeline, throw is a command name pwsh does not find, a
+        # non-terminating error after which it runs on and exits 0.
+        "$v = (throw 'x')\n",
+        "Write-Output (throw 'x')\n",
+        "Write-Output 1 | throw 'x'\n",
+        "return throw 'x'\n",
+        "Get-Item lock.json && throw 'present'\n",
+        "Get-Item lock.json || throw 'missing'\n",
     ],
 )
 def test_a_powershell_script_no_terminating_error_ends_gives_no_code_for_one(script: str) -> None:
