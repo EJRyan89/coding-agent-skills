@@ -139,15 +139,16 @@ it, and its internal error when a SystemExit ended its import of a test module, 
 a mutant breaks a `sibling_scripts` call, since pytest lets that exception end its run rather than collecting it as a
 failed module. pytest heads a module it failed to collect with a line of its own, which the gate reads wherever it
 lies in the first COLLECTION_SCAN_LIMIT bytes of the output, since a run that named many tests puts a usage-error line
-for each before it; a heading past that bound is not read, so its mutant errors, and a line of that form that a
-conftest.py or plugin prints as the run is interrupted reads as a kill, a stated limit no code here meets. Any other
-exit, an interruption, another internal error, a usage error such as a node id it cannot resolve or a file it cannot
-find, no test collected, or one pytest does not document, such as a signal's, judges nothing: the mutant runs against
-the next suite, and is errored when none killed it, which leaves the run unfinished too, naming each such mutant. Each
-exit pytest and coverage.py document is read, as TESTS_FAILED_EXIT and the tables beside it say, or named in NOT_READ
-with why. The log, and a reach's reason for a suite that failed unmutated or a coverage step that failed, give an exit
-with the signal or the Windows status that ended the process beside it, as `pytest exited -9 (status SIGKILL)`, and a
-program's own exit as its number alone.
+for each before it; a heading past that bound is not read, so its mutant errors. Two stated limits: a line of that form
+that a conftest.py, a plugin, or a test whose output pytest does not capture prints before the run is interrupted reads
+as a kill, which no code here prints, and so does a module whose import the environment breaks in the mutant's run
+alone, as a transient OSError would. Any other exit, an interruption, another internal error, a usage error such as a
+node id it cannot resolve or a file it cannot find, no test collected, or one pytest does not document, such as a
+signal's, judges nothing: the mutant runs against the next suite, and is errored when none killed it, which leaves the
+run unfinished too, naming each such mutant. Each exit pytest and coverage.py document is read, as TESTS_FAILED_EXIT
+and the tables beside it say, or named in NOT_READ with why. The log, and a reach's reason for a suite that failed
+unmutated or a coverage step that failed, give an exit with the signal or the Windows status that ended the process
+beside it, as `pytest exited -9 (status SIGKILL)`, and a program's own exit as its number alone.
 
 Once a leg's reach pass ends, before its mutants run, it estimates what they need: each mutant at its first suite's
 unmutated seconds, shared out by the count of that suite's tests it runs when it runs only some, summed by module, in
@@ -394,10 +395,16 @@ NOT_READ = {
 # collectors for <node id>` line for each test a run named, and its report on its buffered stdout after them, so a
 # run that named enough tests puts this line well past the first OUTPUT_LIMIT bytes. pytest prints this line for a
 # module whose import raised and for no file it cannot find or node id it cannot resolve, each of which prints its own
-# usage error, which judges nothing. One stated limit: no test runs when pytest exits with one of COLLECTION_EXITS, but
-# a conftest.py or plugin that prints a line of this form as the run is interrupted reads as a kill; no code here
-# prints one.
+# usage error, which judges nothing. Two stated limits. A line of this form that a conftest.py, a plugin, or a test
+# whose output pytest does not capture, as under --capture=no, prints before the run is interrupted reads as a kill; no
+# code here prints one. And a test module whose import the environment breaks in the mutant's run alone, such as by a
+# transient OSError, reads as a kill, as such a conftest.py's does under CONFTEST_ERROR.
 COLLECTION_ERROR = re.compile(rb"_+ ERROR collecting .+ _+\r?\n")
+# What turns color off in every process of a suite's run, over a FORCE_COLOR or NO_COLOR the environment holds: pytest
+# reads PY_COLORS before either, and Python, which colors a traceback from 3.13, reads PYTHON_COLORS before either. A
+# colored line, wrapped in escape codes, would not match COLLECTION_ERROR, CONFTEST_ERROR, or MEMORY_ERROR, each of
+# which reads a line whole, so its mutant would error rather than be killed.
+NO_COLOR_ENVIRONMENT = {"PY_COLORS": "0", "PYTHON_COLORS": "0"}
 # How many bytes from the start of a suite's output are read for COLLECTION_ERROR, a line at a time, each line read at
 # most OUTPUT_LIMIT bytes, a longer one in pieces of which only the first can match, so a suite that floods its
 # output is read in bounded time and memory. Each test a run names puts a line of a few hundred bytes before the
@@ -1258,9 +1265,10 @@ def suite_environment() -> dict[str, str]:
     module and written within the same second is never read from a stale cache, and no coverage measurement, which a
     process inheriting COVERAGE_PROCESS_START starts from coverage.py's .pth file, importing the installed
     coverage.py before `-m coverage` is resolved. pytest runs as the runner starts it, with PYTEST_ENVIRONMENT, so no
-    option or plugin of the user's environment deselects or hides a test and leaves a mutant surviving."""
+    option or plugin of the user's environment deselects or hides a test and leaves a mutant surviving, and with
+    NO_COLOR_ENVIRONMENT, so no FORCE_COLOR of the user's wraps a line the gate reads whole in escape codes."""
     environment = {key: value for key, value in os.environ.items() if not key.startswith("COVERAGE_PROCESS_")}
-    return {**environment, **PYTEST_ENVIRONMENT, "PYTHONDONTWRITEBYTECODE": "1"}
+    return {**environment, **PYTEST_ENVIRONMENT, **NO_COLOR_ENVIRONMENT, "PYTHONDONTWRITEBYTECODE": "1"}
 
 
 def exit_read(returncode: int) -> str:

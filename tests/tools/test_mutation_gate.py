@@ -1169,6 +1169,18 @@ def test_only_a_line_heading_a_failed_collection_kills_on_a_usage_error(
     capsys.readouterr()
 
 
+@pytest.mark.parametrize(
+    ("extra", "found"),
+    [pytest.param(b"", False, id="output that ends at the bound"), pytest.param(b"x", None, id="one byte past it")],
+)
+def test_the_headings_search_says_it_was_cut_only_when_output_lies_past_its_bound(
+    extra: bytes, found: bool | None
+) -> None:
+    output = b"x" * 99 + b"\n" + extra
+    with mock.patch.object(mutation_gate, "COLLECTION_SCAN_LIMIT", 100):
+        assert mutation_gate.collection_heading(io.BytesIO(output)) is found
+
+
 def test_every_documented_pytest_exit_has_a_reading() -> None:
     """An exit pytest adds later fails here until its reading is decided."""
     assert set(EXIT_STATUSES) == documented_exits()["pytest"]
@@ -1590,6 +1602,15 @@ class RunSuiteFixtures(unittest.TestCase):
             {name: environment[name] for name in leaked},
         )
 
+    def test_every_step_starts_with_color_off_whatever_the_users_environment_asks(self) -> None:
+        asked = {"FORCE_COLOR": "1", "PY_COLORS": "1", "PYTHON_COLORS": "1"}
+        with mock.patch.dict(os.environ, asked):
+            environment = mutation_gate.suite_environment()
+        # FORCE_COLOR passes through: pytest reads PY_COLORS, and Python PYTHON_COLORS, before it.
+        self.assertEqual(
+            {"FORCE_COLOR": "1", "PY_COLORS": "0", "PYTHON_COLORS": "0"}, {name: environment[name] for name in asked}
+        )
+
     def run_tree(self, files: dict[str, str], tests: Sequence[str] = ()) -> str:
         with tempfile.TemporaryDirectory() as temporary:
             tree = Path(temporary) / "tree with spaces"
@@ -1602,6 +1623,42 @@ class RunSuiteFixtures(unittest.TestCase):
         # pytest exits 2, interrupted, having failed to collect the module, as a mutant that breaks an import does.
         self.assertEqual(KILLED, self.run_tree({"tests/test_x.py": "import not_a_module_anywhere\n"}))
         self.assertEqual(KILLED, self.run_tree({"tests/test_x.py": "def test_x(:\n    pass\n"}))
+
+    def test_a_failed_collection_or_conftest_or_memory_error_kills_the_mutant_in_an_environment_asking_for_color(
+        self,
+    ) -> None:
+        # pytest and Python color their output when FORCE_COLOR asks, wrapping the lines the gate reads whole in
+        # escape codes, unless the suite's own environment turns color off.
+        tests, named = self.many_named_tests()
+        cases = {
+            "a failed collection": ({"tests/test_x.py": "import not_a_module_anywhere\n"}, ()),
+            "a failed collection, by node id": ({"tests/test_x.py": f"X = frozenset(None)\n{tests}"}, named),
+            "a conftest.py": (
+                {
+                    "conftest.py": "import broken\n",
+                    "broken.py": "x = (\n",
+                    "tests/test_x.py": "def test_x():\n    pass\n",
+                },
+                (),
+            ),
+            "a MemoryError in a hook": (
+                {
+                    "conftest.py": "def pytest_collection_finish(session):\n    raise MemoryError\n",
+                    "tests/test_x.py": "def test_x():\n    pass\n",
+                },
+                (),
+            ),
+        }
+        colors = {"PY_COLORS", "PYTHON_COLORS", "NO_COLOR"}
+        for name, (files, tests_named) in cases.items():
+            with (
+                self.subTest(name),
+                mock.patch.dict(os.environ, {"FORCE_COLOR": "1"}),
+                mock.patch("sys.stdout", io.StringIO()),
+            ):
+                for variable in colors:
+                    os.environ.pop(variable, None)
+                self.assertEqual(KILLED, self.run_tree(files, tests_named))
 
     def test_a_conftest_py_pytest_fails_to_import_kills_the_mutant(self) -> None:
         # pytest exits 4, its usage error, having failed to import conftest.py, as a mutant that breaks a module the
