@@ -811,7 +811,7 @@ class WithheldListingTests(SnapshotCase):
     frontmatter, so it opens the route only when the change adds a line of the skill's frontmatter."""
 
     # CLEAN's trigger scenario, which a repository's snapshot_exclude leaves out of the snapshot.
-    SCENARIO = "tests/fixtures/skill-evals/clean/description/scenario.json"
+    SCENARIO = (skill_inventory.TRIGGER_SCENARIOS / "clean" / "description" / "scenario.json").as_posix()
     LISTING = f"UNAUDITED skills/clean listing: {SCENARIO} configured"
     CLOSE = (1, f"CLOSED {review_input.NOTHING_ADDED}\n")
 
