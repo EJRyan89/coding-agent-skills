@@ -859,7 +859,8 @@ POWERSHELL_INVOKED = re.compile(
 # a command that fails raises one, the value read from where it ends; a parameter -ErrorAction, by its alias -ea or a
 # prefix of its name from -ErrorA, which raises one where its command fails, its value read from where it ends; the
 # throw keyword where a statement starts, as POWERSHELL_EXIT reads exit, or after `(`, which runs it; and a call of
-# ThrowTerminatingError.
+# ThrowTerminatingError, which ends the script where the script calls it, but inside an advanced function ends only
+# its statement, after which pwsh runs on, and is read there as ending the script all the same.
 POWERSHELL_PREFERENCE = re.compile(r"(?i)\$\{?(?:(?:global|script|local|private):)?erroractionpreference\}?\s*=")
 POWERSHELL_ERROR_ACTION = re.compile(r"(?i)(?<![^\s(])-(?P<name>ea|errora[a-z]*)(?![\w-]):?")
 POWERSHELL_THROW = re.compile(r"(?i)(?P<lead>^|[;{}=(]|&&|\|\|)\s*throw(?![\w-])(?!\s*=)")
@@ -4838,10 +4839,11 @@ def powershell_terminates(code: str, statement: str, continued: bool) -> bool:
     $ErrorActionPreference or an -ErrorAction parameter whose value `stops` cannot rule out Stop, a throw where a
     statement starts, or a ThrowTerminatingError call, each outside strings and comments, as POWERSHELL_PREFERENCE,
     POWERSHELL_ERROR_ACTION, POWERSHELL_THROW, and POWERSHELL_THROW_CALL read them. Stated limits: a preference set
-    by Set-Variable or through $PSDefaultParameterValues, and an -ErrorAction or a throw inside an expanding string's
-    `$(...)`, are not read; an -ea a native command takes is read as the parameter, a throw or an -ErrorAction a
-    try statement catches is read as ending the script, and so is a preference only a function's scope holds, which
-    read more, never less."""
+    by Set-Variable or through $PSDefaultParameterValues, an ErrorAction passed by splatting, as `@p` where
+    `$p = @{ ErrorAction = 'Stop' }`, and an -ErrorAction or a throw inside an expanding string's `$(...)`, are not
+    read; an -ea a native command takes is read as the parameter, a throw or an -ErrorAction a try statement catches
+    is read as ending the script, and so are a preference only a function's scope holds and a ThrowTerminatingError
+    call inside an advanced function, which ends only its statement, which read more, never less."""
     if any(stops(code, found.end()) for found in POWERSHELL_PREFERENCE.finditer(statement)):
         return True
     for found in POWERSHELL_ERROR_ACTION.finditer(statement):

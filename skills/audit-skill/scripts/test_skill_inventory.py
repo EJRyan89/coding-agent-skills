@@ -7299,6 +7299,12 @@ def test_a_powershell_exit_given_no_code_or_a_name_that_holds_exit_is_neither_a_
         pytest.param("if (-not $x) { throw }\n", id="throw in a block"),
         pytest.param("param($Path = $(throw 'a path is required'))\n", id="throw a subexpression runs"),
         pytest.param("$PSCmdlet.ThrowTerminatingError($record)\n", id="ThrowTerminatingError"),
+        # Inside an advanced function ThrowTerminatingError ends only its statement, and pwsh runs on to exit 0; read
+        # as ending the script, which reads more, never less.
+        pytest.param(
+            "function F { [CmdletBinding()] param() $PSCmdlet.ThrowTerminatingError($r) }\nF\n",
+            id="ThrowTerminatingError in an advanced function",
+        ),
         # Read where it is written, whatever catches it, as every Python script gets 1 though it catches every
         # exception: a try's catch and a trap that continue are not followed.
         pytest.param("try { throw 'x' } catch { Write-Output 'MISSING' }\n", id="throw a try catches"),
@@ -7326,6 +7332,15 @@ def test_a_powershell_terminating_error_exits_with_the_code_pwsh_gives_it(script
         "Get-Content x -ea 0\n",
         "Get-Content x -EA:Ignore\n",
         "Get-Content x -ErrorAction 'Continue'\n",
+        "Get-Content x -ea 4\n",
+        # A value ends where its statement or its block does, or at a pipe or a comma.
+        "Get-Content x -ea 0; Write-Output y\n",
+        "Invoke-Command { Get-Content x -ea Ignore}\n",
+        "Get-Content x -ea Ignore| Out-Null\n",
+        "Get-Content x, y -ea:SilentlyContinue,\n",
+        "if (Get-Content x -ea 0) { Write-Output y }\n",
+        # A command whose name ends in -ea takes no -ea parameter there.
+        "Get-ea Stop\n",
         # The preference read, compared, or written in a comment or a string sets nothing.
         "if ($ErrorActionPreference -eq 'Stop') { Write-Output 'strict' }\n",
         "# $ErrorActionPreference = 'Stop'\n",
