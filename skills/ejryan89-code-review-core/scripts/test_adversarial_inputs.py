@@ -1795,6 +1795,55 @@ class LazySnapshotTests(AdversarialFixture):
         self.assertEqual(["app/kept.py", "app/service.py", review_runtime.SOURCE_SNAPSHOT_MANIFEST], written)
         self.assertEqual("APPROVED", self.recorded_verdict(ready))
 
+    def test_a_lazy_snapshot_writes_each_unchanged_path_holding_a_dollar_sign_up_front_where_a_reviewer_reads_it(
+        self,
+    ) -> None:
+        # Claude Code asks before it runs a granted command in which a $ stands before a letter, even in single quotes,
+        # and which other forms it asks about is not established, so a headless reviewer could not name such a path to
+        # source-file. Prepare writes every path holding a $ up front, as a snapshot written whole writes it.
+        claims = mock.patch.object(guard, "CLAIMS", self.root / "claims")
+        claims.start()
+        self.addCleanup(claims.stop)
+        routes = (
+            "app/routes/posts.$slug.tsx",  # Remix and TanStack Router name a route's parameter so
+            "app/routes/$lang/index.tsx",
+            "app/routes/files.$.tsx",
+            "app/routes/$_private.tsx",
+            "app/routes/$1.tsx",
+            "app/routes/a$(b).tsx",
+            "app/routes/a[$]b.tsx",
+        )
+        held = {".claude/hooks/route$Guard.py": "source-snapshot-text/dot-claude/hooks/route$Guard.py"}
+        unchanged = {
+            **dict.fromkeys([*routes, *held, "app/plain.py"], b"export const NEEDLE = 1\n"),
+            "assets/icon$Large.png": b"PNG\0NEEDLE",
+        }
+        base = {**BASE, **files(unchanged)}
+        self.pull_request({**base, **files({"app/service.py": b"def total(items):\n    return 0\n"})}, base=base)
+        ready = self.prepare()
+        source = ready["run"] / "source"
+        manifest = json.loads((source / review_runtime.SOURCE_SNAPSHOT_MANIFEST).read_text(encoding="utf-8"))
+        self.assertEqual(["app/plain.py"], sorted(manifest["fetchable"]), "no path holding a $ is left to fetch")
+        self.assertEqual(sorted(["app/service.py", *routes, *held.values()]), sorted(manifest["source_hashes"]))
+        self.assertEqual(held, manifest["held"])
+        self.assertEqual("binary", manifest["excluded_paths"].get("assets/icon$Large.png"))
+        # A search names each by its repository path; the reviewer reads it where the snapshot holds it, unasked.
+        code, lines = self.source(ready, "source-search", "NEEDLE")
+        self.assertEqual(0, code)
+        shown = [*routes, *held, "app/plain.py"]
+        self.assertEqual(sorted(f"MATCH {path}:1: export const NEEDLE = 1" for path in shown), sorted(lines[:-1]))
+        for path in [*routes, *held.values()]:
+            with self.subTest(read=path):
+                place = source.joinpath(*path.split("/"))
+                self.assertEqual(b"export const NEEDLE = 1\n", place.read_bytes())
+                event = {"tool_name": "Read", "tool_input": {"file_path": str(place)}, "agent_id": AGENT}
+                self.assertIsNone(guard.decide({**event, "cwd": str(self.root)}))
+        # source-file still finds a file written up front, for a reviewer that names one anyway.
+        self.assertEqual(
+            (0, [f"SOURCE_FILE {source / 'app' / 'routes' / 'files.$.tsx'}"]),
+            self.source(ready, "source-file", "app/routes/files.$.tsx"),
+        )
+
     def test_a_tool_an_unchanged_file_names_is_listed_though_the_lazy_snapshot_only_can_fetch_it(self) -> None:
         settings = files({"mypy.ini": b"[mypy]\nstrict = True\n"})
         self.pull_request(
