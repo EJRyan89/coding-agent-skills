@@ -72,10 +72,12 @@ class SignalFixture(InsightFixture):
         reviewers: list[dict[str, Any]] | None = None,
         wrong: tuple[str, ...] = (),
         written_before: tuple[int, Verdict] | None = None,
+        ledger: bool = True,
     ) -> None:
         """Commit one review of owner/repo; a re-review carries the prior ledger, as `finalize` assembles it. Each of
         `wrong` names a finding of version 1 a false-positive flag sets aside, added against the archived version 1.
-        `written_before` gives the record version and verdict an earlier release wrote it with instead."""
+        `written_before` gives the record version and verdict an earlier release wrote it with instead, and
+        `ledger=False` leaves the ledger out, as a release before ledgers wrote it."""
         result: Any = {
             "protocol_version": 1,
             "repository": "owner/repo",
@@ -132,6 +134,8 @@ class SignalFixture(InsightFixture):
         )
         if written_before is not None:
             built["schema_version"], built["review"]["verdict"] = written_before
+        if not ledger:
+            del built["ledger"]
         commit_record(self.archive, "owner/repo", number, built, expected_latest_version=version - 1 or None)
 
     def signal_lines(self, start: str = "2026-01-01") -> tuple[Path, list[str]]:
@@ -375,6 +379,26 @@ class VerdictFlipTests(SignalFixture):
             [
                 f"VERDICT_FLIP V1 owner/repo#9 head={HEAD[:12]} v2=CHANGES_REQUESTED v3=APPROVED",
                 "FLIP_DIFFERENCE V1 src/b.cs:5 MUST_FIX -> absent owner/repo#9 v1 F002",
+            ],
+            lines,
+        )
+
+    def test_a_review_written_before_ledgers_then_one_under_the_counting_rule_is_compared(self) -> None:
+        # A record written before ledgers holds no unverified entry for the counting rule to have changed, so its flip
+        # with a later review at the same head is the reviewers'.
+        self.review(
+            10,
+            1,
+            [finding("MUST_FIX", "src/a.cs", 3, "Unchecked input")],
+            written_before=(4, "CHANGES_REQUESTED"),
+            ledger=False,
+        )
+        self.review(10, 2, [], mode="re-review", dispositions=(("v1:F001", "addressed"),))
+        _, lines = self.signal_lines()
+        self.assertEqual(
+            [
+                f"VERDICT_FLIP V1 owner/repo#10 head={HEAD[:12]} v1=CHANGES_REQUESTED v2=APPROVED",
+                "FLIP_DIFFERENCE V1 src/a.cs:3 MUST_FIX -> absent owner/repo#10 v1 F001",
             ],
             lines,
         )
