@@ -2601,6 +2601,9 @@ class StatusLineTests(TemporaryTestCase):
             run_it + "It prints `FRESH`, and exits 2 when the lock file cannot be read.\n", script, "check.ps1"
         )
         self.assertEqual([f"EXIT_MISMATCH {(folder / 'SKILL.md').as_posix()} 10 2"], self.status(folder))
+        # The code only settles a stated one, as a Python script's 1 does: a skill that states none gets no line.
+        folder = self.skill(run_it + "It prints `FRESH`.\n", script, "check.ps1")
+        self.assertEqual([], self.status(folder))
 
     def test_a_script_not_read_names_no_unread_exit_when_every_stated_code_settles(self) -> None:
         folder = self.skill(
@@ -7296,6 +7299,13 @@ def test_a_powershell_exit_given_no_code_or_a_name_that_holds_exit_is_neither_a_
         pytest.param("if (-not $x) { throw }\n", id="throw in a block"),
         pytest.param("param($Path = $(throw 'a path is required'))\n", id="throw a subexpression runs"),
         pytest.param("$PSCmdlet.ThrowTerminatingError($record)\n", id="ThrowTerminatingError"),
+        # Read where it is written, whatever catches it, as every Python script gets 1 though it catches every
+        # exception: a try's catch and a trap that continue are not followed.
+        pytest.param("try { throw 'x' } catch { Write-Output 'MISSING' }\n", id="throw a try catches"),
+        pytest.param(
+            "try {\n    Get-Content x -ErrorAction Stop\n} catch {\n    exit 0\n}\n", id="-ErrorAction a try catches"
+        ),
+        pytest.param("trap { continue }\n$ErrorActionPreference = 'Stop'\n", id="the preference under a trap"),
     ],
 )
 def test_a_powershell_terminating_error_exits_with_the_code_pwsh_gives_it(script: str) -> None:
