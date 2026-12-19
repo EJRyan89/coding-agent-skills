@@ -88,6 +88,14 @@ def test_the_copilot_line_denies_writes_fetches_and_memory_and_allows_only_git_p
     assert "-p" not in built, "the prompt is read from stdin"
 
 
+def test_the_copilot_line_turns_off_the_built_in_mcp_servers_and_the_computer_use_server() -> None:
+    # --disable-builtin-mcps leaves the bundled computer-use server on, which a saved /computer on in the real
+    # ~/.copilot the pass runs on would start; Copilot CLI's command reference turns it off by name.
+    built = outside_review.copilot_command("copilot", Path("clone"), COPILOT_SYNC_SESSION_VERSION)
+    assert "--disable-builtin-mcps" in built
+    assert "--disable-mcp-server=computer-use" in built
+
+
 def test_the_documented_command_lines_are_the_ones_the_builders_build() -> None:
     with without_windows_sandbox():
         codex = outside_review.codex_command("codex", Path("<clone>"), Path("<report>"))
