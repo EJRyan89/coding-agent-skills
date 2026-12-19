@@ -96,7 +96,9 @@ def review_scenarios(*arguments: Any, **options: Any) -> list[Scenario]:
 # SKILL.md and references, which the snapshot leaves out as agent instructions, so they are documents nothing searched.
 REVIEW_REPOSITORY_ROLES = {
     "branch-name-command": "documentation-drift,sibling-search,skill-scripts,trust-boundary",
-    "build-grant": "documentation-drift,generic-review,sibling-search,skill-contract,skill-scripts,upgrade-notes",
+    "build-grant": (
+        "documentation-drift,generic-review,sibling-search,skill-audit,skill-contract,skill-scripts,upgrade-notes"
+    ),
     "closed-spellings": (
         "documentation-drift,generic-review,sibling-search,sibling-spellings,skill-scripts,trust-boundary"
     ),
