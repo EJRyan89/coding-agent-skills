@@ -1269,11 +1269,13 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
         "json": json_path,
         "markdown": markdown_path,
         "verdict": record["review"]["verdict"],
-        # The findings this review raised, and the ledger's open and addressed entries after it, as its report's
-        # verdict counts them: an incremental re-review seeks new findings only in the files that changed. `flagged`
-        # counts the open entries the verdict set aside, which `open` counts too.
+        # The findings this review raised, and the ledger's open, unverified, and addressed entries after it, as its
+        # report's verdict row counts them: an incremental re-review seeks new findings only in the files that changed,
+        # and the verdict counts the open and unverified entries alike. `flagged` counts the entries the verdict set
+        # aside, which `open` and `unverified` count too.
         "new": len(record["findings"]),
         "open": sum(ledger["open"].values()),
+        "unverified": sum(ledger["unverified"].values()),
         "flagged": len(record["review"].get("flagged", {})),
         "addressed": ledger["addressed"],
         # Whether every reviewer that reviews files read all of its diff, as the reviewer guard counted it.
@@ -1929,8 +1931,8 @@ def _run_finalize(args: argparse.Namespace, services: Services | None) -> int:
         print(
             single_line(
                 f"RECORDED {result['selector']} verdict={result['verdict']} new={result['new']} open={result['open']} "
-                f"flagged={result['flagged']} addressed={result['addressed']} diff={result['diff']} "
-                f"{result['markdown']}"
+                f"unverified={result['unverified']} flagged={result['flagged']} addressed={result['addressed']} "
+                f"diff={result['diff']} {result['markdown']}"
             )
         )
     _save_run_list(args, runs)

@@ -364,6 +364,9 @@ class LayoutTests(unittest.TestCase):
         def since(version: int, new: int = 0, addressed: int = 0) -> dict[str, Any]:
             return {"version": version, "new": new, "addressed": addressed}
 
+        def severities(must: int, should: int, suggestion: int) -> dict[str, int]:
+            return {"MUST_FIX": must, "SHOULD_FIX": should, "SUGGESTION": suggestion}
+
         def unreviewed(summary: dict[str, Any] | None, flagged: int = 0) -> dict[str, Any]:
             return ai("CHANGES_REQUESTED") | {"ledger": summary, "since_review": None, "flagged": flagged}
 
@@ -445,6 +448,26 @@ class LayoutTests(unittest.TestCase):
             ),
             ("commit not placed", open_since_v1 | {"since_review": None, "flagged": 0}, "1M 1S open · 3 addressed"),
             ("collected before since_review existed", open_since_v1, "1M 1S open · 3 addressed"),
+            # Findings a re-review could not verify count toward the verdict, so the cell names them beside the open
+            # ones; a ledger collected before they were counted has no key, and one with none names none.
+            (
+                "unverified beside open, flagged",
+                unreviewed(ledger(1, 0, 0, addressed=1, since=1) | {"unverified": severities(0, 6, 0)}, flagged=2),
+                "1M open, 6H unverified (2 flagged) · 1 addressed",
+            ),
+            (
+                "unverified only",
+                unreviewed(ledger(addressed=0) | {"unverified": severities(1, 0, 1)}),
+                "1M 1S unverified",
+            ),
+            (
+                "unverified only, after the user's review",
+                open_since_v1
+                | {"ledger": ledger(addressed=1) | {"unverified": severities(0, 2, 0)}, "since_review": since(1, 2)}
+                | {"flagged": 0},
+                "2H unverified · 2 new since your review",
+            ),
+            ("none unverified", unreviewed(ledger(2, since=1) | {"unverified": severities(0, 0, 0)}), "2M open"),
         ):
             row = item(number=4)
             row.update(author="ada", reviewed_head_sha=HEAD, ai_review=review)
@@ -478,6 +501,12 @@ class LayoutTests(unittest.TestCase):
                 }
             ]
         )
+        # Unverified entries count beside the open ones, so flags may name up to both together.
+        unverified = {"unverified": {"MUST_FIX": 0, "SHOULD_FIX": 2, "SUGGESTION": 0}}
+        only_unverified = good | unverified | {"open": {"MUST_FIX": 0, "SHOULD_FIX": 0, "SUGGESTION": 0}, "since": None}
+        for ledger, flagged in ((good | unverified, 3), (only_unverified, 2)):
+            reading = {"ledger": ledger, "flagged": flagged, "since_review": None}
+            validate_items([item() | {"ai_review": ai("CHANGES_REQUESTED") | reading}])
         for field, value in (
             ("author_name", ""),
             ("review_decision", "MERGED"),
@@ -519,6 +548,20 @@ class LayoutTests(unittest.TestCase):
                 | {"ledger": good, "flagged": 0, "since_review": {"version": 1, "new": -1, "addressed": 0}},
             ),
             ("ai_review", ai("APPROVED") | {"ledger": good, "flagged": 0, "since_review": {"version": 1, "new": 0}}),
+            ("ai_review", ai("APPROVED") | {"ledger": good | unverified, "since_review": None, "flagged": 4}),
+            ("ai_review", ai("APPROVED") | {"ledger": only_unverified, "since_review": None, "flagged": 3}),
+            ("ai_review", ai("APPROVED") | {"ledger": good | {"unverified": {"MUST_FIX": 1}}}),
+            (
+                "ai_review",
+                ai("APPROVED") | {"ledger": good | {"unverified": {"MUST_FIX": -1, "SHOULD_FIX": 0, "SUGGESTION": 0}}},
+            ),
+            (
+                "ai_review",
+                ai("APPROVED") | {"ledger": good | {"unverified": {"MUST_FIX": "1", "SHOULD_FIX": 0, "SUGGESTION": 0}}},
+            ),
+            ("ai_review", ai("APPROVED") | {"ledger": good | {"unverified": None}}),
+            # A repeat reopens its entry, so it is of an open entry, never of an unverified one.
+            ("ai_review", ai("APPROVED") | {"ledger": only_unverified | {"repeats": 1}}),
         ):
             bad = item()
             bad[field] = value

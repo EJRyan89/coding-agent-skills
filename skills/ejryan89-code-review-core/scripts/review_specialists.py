@@ -1104,7 +1104,10 @@ DISPOSITIONS = """  "prior_dispositions": [
 DISPOSITION_RULE = """`findings` may be empty. `prior_dispositions` must contain exactly one entry for every prior
 finding listed above, and `comment_dispositions` exactly one for every open review comment listed
 above; each must be empty when none are listed. A review comment is a request from a person: decide
-from the current code whether it was addressed, not whether you agree with it."""
+from the current code whether it was addressed, not whether you agree with it. A prior finding on a
+file the head no longer holds is judged by where its code went: `addressed` when the change removed
+that code, else as you would judge it where that code now is. `unable_to_verify` is only for a
+finding you cannot check against the current code at all."""
 # What a repeat is not, which no script can tell: the record builder drops a link across categories, but a link
 # between two defects of one category in the same code joins them, so the second one's ledger entry never opens.
 REPEAT_SCOPE = """Another defect in the same code, even in the same method,

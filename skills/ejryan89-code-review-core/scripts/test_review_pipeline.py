@@ -1022,7 +1022,7 @@ class GenericReviewTests(PipelineFixture):
         self.assertEqual(0, code, err)
         report = pull_directory(self.archive, REPOSITORY, 12) / "review.md"
         self.assertEqual(
-            f"RECORDED {SELECTOR} verdict=APPROVED new=1 open=1 flagged=0 addressed=0 diff=full {report}",
+            f"RECORDED {SELECTOR} verdict=APPROVED new=1 open=1 unverified=0 flagged=0 addressed=0 diff=full {report}",
             out.splitlines()[-1],
         )
         record = archived_record(self.archive, 12)
@@ -3238,7 +3238,8 @@ class ReReviewTests(PipelineFixture):
         code, out, err = self.run_main("finalize", "--run", str(ready["run"]))
         self.assertEqual(0, code, err)
         self.assertIn(
-            f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=1 open=1 flagged=0 addressed=0 diff=full ", out
+            f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=1 open=1 unverified=0 flagged=0 addressed=0 diff=full ",
+            out,
         )
         add_flag(
             self.flags_path,
@@ -3263,7 +3264,8 @@ class ReReviewTests(PipelineFixture):
         self.assertEqual(0, code, err)
         report = pull_directory(self.archive, REPOSITORY, 12) / "review-v2.md"
         self.assertEqual(
-            f"RECORDED {SELECTOR} verdict=APPROVED_WITH_FLAGGED new=0 open=1 flagged=1 addressed=0 diff=full {report}",
+            f"RECORDED {SELECTOR} verdict=APPROVED_WITH_FLAGGED new=0 open=1 unverified=0 "
+            f"flagged=1 addressed=0 diff=full {report}",
             out.splitlines()[-1],
         )
         record = archived_record(self.archive, 12)
@@ -3341,7 +3343,7 @@ class ReReviewTests(PipelineFixture):
         self.assertEqual(first["app/service.py"], review["patches"]["app/service.py"])
         self.assertNotEqual(first["CLAUDE.md"], review["patches"]["CLAUDE.md"])
         recorded = next(line for line in out.splitlines() if line.startswith("RECORDED "))
-        report = Path(recorded.split(" ", 8)[8]).read_text(encoding="utf-8")
+        report = Path(recorded.split(" ", 9)[9]).read_text(encoding="utf-8")
         self.assertIn(
             "| **Scope** | incremental&#44; 1 of 2 files and 2 of 4 changed lines differ from v1 &#40;requested "
             "incremental&#58; an incremental re&#45;review was requested&#41; |\n",
@@ -3367,7 +3369,10 @@ class ReReviewTests(PipelineFixture):
             code, out, err = self.run_main("finalize", "--run", run)
             self.assertEqual(0, code, err)
             # No new finding, yet the carried must-fix is still open, which the line says beside the verdict.
-            carried = f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=0 open=1 flagged=0 addressed=0 diff=full "
+            carried = (
+                f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=0 open=1 unverified=0 "
+                f"flagged=0 addressed=0 diff=full "
+            )
             self.assertTrue(out.splitlines()[-1].startswith(carried), out)
         record = archived_record(self.archive, 12)
         self.assertEqual(
@@ -3392,6 +3397,29 @@ class ReReviewTests(PipelineFixture):
             record["ledger"],
         )
 
+    def test_a_must_fix_no_re_review_could_verify_keeps_requesting_changes_and_is_counted_on_its_line(self) -> None:
+        ready = self.prepare()
+        self.write_role_result(ready["roles"][0], findings=[{**self.finding(), "severity": "MUST_FIX"}])
+        rp.finalize(ready["run"])
+        self.push({"CLAUDE.md": "Changed again\n"})
+        code, out, err = self.run_main("prepare", "--re-review", SELECTOR, "--scope", "incremental")
+        self.assertEqual(0, code, err)
+        run = next(line.split(" ", 2)[2] for line in out.splitlines() if line.startswith("RUN "))
+        self.write_role_result(
+            review_run.load_run(Path(run))["roles"][0],
+            dispositions=[{"finding_id": "v1:F001", "disposition": "unable_to_verify", "rationale": "Not reachable."}],
+        )
+        code, out, err = self.run_main("finalize", "--run", run)
+        self.assertEqual(0, code, err)
+        # Nothing verified the must-fix, so it still blocks, and the line names it beside the open count.
+        report = pull_directory(self.archive, REPOSITORY, 12) / "review-v2.md"
+        self.assertEqual(
+            f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=0 open=0 unverified=1 flagged=0 addressed=0 diff=full "
+            f"{report}",
+            out.splitlines()[-1],
+        )
+        self.assertIn("| **Verdict** | CHANGES REQUESTED, none open, 1 unverified |", report.read_text("utf-8"))
+
     def test_an_incremental_re_review_s_recorded_line_counts_new_open_and_addressed_findings(self) -> None:
         ready = self.prepare()
         must_fix = {**self.finding(), "severity": "MUST_FIX"}
@@ -3399,7 +3427,9 @@ class ReReviewTests(PipelineFixture):
         self.write_role_result(ready["roles"][0], findings=[must_fix, instructions])
         code, out, err = self.run_main("finalize", "--run", str(ready["run"]))
         self.assertEqual(0, code, err)
-        initial = f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=2 open=2 flagged=0 addressed=0 diff=full "
+        initial = (
+            f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=2 open=2 unverified=0 flagged=0 addressed=0 diff=full "
+        )
         self.assertTrue(out.splitlines()[-1].startswith(initial), out)
         self.push({"CLAUDE.md": "Changed again\n"})
         code, out, err = self.run_main("prepare", "--re-review", SELECTOR, "--scope", "incremental")
@@ -3418,7 +3448,8 @@ class ReReviewTests(PipelineFixture):
         self.assertEqual(0, code, err)
         report = pull_directory(self.archive, REPOSITORY, 12) / "review-v2.md"
         self.assertEqual(
-            f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=1 open=2 flagged=0 addressed=1 diff=full {report}",
+            f"RECORDED {SELECTOR} verdict=CHANGES_REQUESTED new=1 open=2 unverified=0 "
+            f"flagged=0 addressed=1 diff=full {report}",
             out.splitlines()[-1],
         )
         self.assertIn("| **Verdict** | CHANGES REQUESTED, 2 open since v1, 1 addressed |", report.read_text("utf-8"))
@@ -4753,10 +4784,12 @@ class DiffReadTests(PipelineFixture):
         line, reviewer, report = self.recorded(run)
         report_path = pull_directory(self.archive, REPOSITORY, 12) / "review.md"
         self.assertEqual(
-            f"RECORDED {SELECTOR} verdict=APPROVED new=1 open=1 flagged=0 addressed=0 diff=full {report_path}", line
+            f"RECORDED {SELECTOR} verdict=APPROVED new=1 open=1 unverified=0 "
+            f"flagged=0 addressed=0 diff=full {report_path}",
+            line,
         )
         self.assertEqual({"lines": 17, "read": 17, "unread": []}, reviewer["diff_read"])
-        self.assertEqual(4, archived_record(self.archive, 12)["schema_version"])
+        self.assertEqual(5, archived_record(self.archive, 12)["schema_version"])
         self.assertNotIn("Diff not read in full", report)
         self.assertNotIn("Diff read not counted", report)
 
@@ -4801,7 +4834,8 @@ class DiffReadTests(PipelineFixture):
         line, reviewer, report = self.recorded(run)
         report_path = pull_directory(self.archive, REPOSITORY, 12) / "review.md"
         self.assertEqual(
-            f"RECORDED {SELECTOR} verdict=INCOMPLETE new=1 open=1 flagged=0 addressed=0 diff=partial {report_path}",
+            f"RECORDED {SELECTOR} verdict=INCOMPLETE new=1 open=1 unverified=0 "
+            f"flagged=0 addressed=0 diff=partial {report_path}",
             line,
         )
         self.assertEqual({"lines": 17, "read": 13, "unread": [[4, 7]]}, reviewer["diff_read"])
@@ -4967,7 +5001,8 @@ class DiffReadTests(PipelineFixture):
         line, reviewer, _ = self.recorded(run)
         report_path = pull_directory(self.archive, REPOSITORY, 12) / "review.md"
         self.assertEqual(
-            f"RECORDED {SELECTOR} verdict=INCOMPLETE new=1 open=1 flagged=0 addressed=0 diff=partial {report_path}",
+            f"RECORDED {SELECTOR} verdict=INCOMPLETE new=1 open=1 unverified=0 "
+            f"flagged=0 addressed=0 diff=partial {report_path}",
             line,
         )
         self.assertEqual({"lines": 17, "read": 16, "unread": [[17, 17]]}, reviewer["diff_read"])
@@ -5614,7 +5649,7 @@ class SourceReadHoldTests(PipelineFixture):
         reviewers = {item["id"]: item for item in record["review"]["reviewers"]}
         self.assertEqual((2, 0), (record["review"]["version"], reviewers[role["id"]]["files_read"]))
         recorded = next(line for line in out.splitlines() if line.startswith("RECORDED "))
-        report = Path(recorded.split(" ", 8)[8]).read_text(encoding="utf-8")
+        report = Path(recorded.split(" ", 9)[9]).read_text(encoding="utf-8")
         self.assertIn(f"> **No source read:** reviewer `{role['id']}` read no file of the source", report)
 
     def test_an_incremental_pass_holds_a_role_that_reviews_a_file_no_reviewer_has_seen(self) -> None:
@@ -5940,7 +5975,7 @@ class InlineReviewTests(PipelineFixture):
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
         code, out, err = self.run_main("finalize", "--run", str(run))
         self.assertEqual(0, code, out + err)
-        self.assertIn(f"RECORDED {SELECTOR} verdict=APPROVED new=1 open=1 flagged=0 addressed=0", out)
+        self.assertIn(f"RECORDED {SELECTOR} verdict=APPROVED new=1 open=1 unverified=0 flagged=0 addressed=0", out)
         inline = archived_record(self.archive, 12)
         self.assertEqual("inline", inline["review"]["dispatch"])
         report = (pull_directory(self.archive, REPOSITORY, 12) / "review.md").read_text(encoding="utf-8")
@@ -7789,7 +7824,7 @@ class ReviewerSourceTests(PipelineFixture):
         self.assertEqual({"unavailable_sources": [], "uncovered_files": ["CLAUDE.md"]}, record["review"]["coverage"])
         self.assertEqual([True], [role["dispositions_only"] for role in record["review"]["reviewers"]])
         recorded = next(line for line in out.splitlines() if line.startswith("RECORDED "))
-        report = Path(recorded.split(" ", 8)[8]).read_text(encoding="utf-8")
+        report = Path(recorded.split(" ", 9)[9]).read_text(encoding="utf-8")
         self.assertIn("> **Not reviewed:**", report)
         self.assertIn("`CLAUDE.md`", report)
 
@@ -7945,11 +7980,11 @@ class ReviewerSourceTests(PipelineFixture):
         self.write_role_result(state["roles"][0])
         code, out, err = self.run_main("finalize", "--run", str(run))
         self.assertEqual(0, code, err)
-        self.assertIn(f"RECORDED {SELECTOR} verdict=APPROVED new=0 open=0 flagged=0 addressed=0", out)
+        self.assertIn(f"RECORDED {SELECTOR} verdict=APPROVED new=0 open=0 unverified=0 flagged=0 addressed=0", out)
         record = archived_record(self.archive, 12)
         self.assertEqual({"unavailable_sources": [], "uncovered_files": ["CLAUDE.md"]}, record["review"]["coverage"])
         recorded = next(line for line in out.splitlines() if line.startswith("RECORDED "))
-        report = Path(recorded.split(" ", 8)[8]).read_text(encoding="utf-8")
+        report = Path(recorded.split(" ", 9)[9]).read_text(encoding="utf-8")
         self.assertIn(
             "> **Not reviewed:** no specialist covers these changed files, and the reviewer manifest sets "
             "`uncovered` to `ignore`, so no reviewer saw them: `CLAUDE.md`.",
@@ -8004,11 +8039,11 @@ class ReviewerSourceTests(PipelineFixture):
             self.write_role_result(role)
         code, out, err = self.run_main("finalize", "--run", str(run))
         self.assertEqual(0, code, err)
-        self.assertIn(f"RECORDED {SELECTOR} verdict=APPROVED new=0 open=0 flagged=0 addressed=0", out)
+        self.assertIn(f"RECORDED {SELECTOR} verdict=APPROVED new=0 open=0 unverified=0 flagged=0 addressed=0", out)
         # A record carries coverage only for a gap, so a fully reviewed change has none.
         self.assertNotIn("coverage", archived_record(self.archive, 12)["review"])
         recorded = next(line for line in out.splitlines() if line.startswith("RECORDED "))
-        self.assertNotIn("Not reviewed", Path(recorded.split(" ", 8)[8]).read_text(encoding="utf-8"))
+        self.assertNotIn("Not reviewed", Path(recorded.split(" ", 9)[9]).read_text(encoding="utf-8"))
 
     def test_an_incremental_re_review_lists_a_never_reviewed_file_until_a_sharing_specialist_reviews_it(self) -> None:
         self.sharing_manifest(sharer_when="window", uncovered="ignore")
@@ -8025,7 +8060,7 @@ class ReviewerSourceTests(PipelineFixture):
             code, out, err = self.run_main("finalize", "--run", run)
             self.assertEqual(0, code, err)
             recorded = next(line for line in out.splitlines() if line.startswith("RECORDED "))
-            report = Path(recorded.split(" ", 8)[8]).read_text(encoding="utf-8")
+            report = Path(recorded.split(" ", 9)[9]).read_text(encoding="utf-8")
             return planned, archived_record(self.archive, 12)["review"].get("coverage"), report
 
         not_reviewed = (
@@ -10211,7 +10246,7 @@ class BatchTests(PipelineFixture):
 
         code, out, err = self.run_main("finalize", "--run", first, "--run", second)
         self.assertEqual((1, ""), (code, err))
-        self.assertIn("RECORDED example/one#12 verdict=APPROVED new=1 open=1 flagged=0 addressed=0", out)
+        self.assertIn("RECORDED example/one#12 verdict=APPROVED new=1 open=1 unverified=0 flagged=0 addressed=0", out)
         self.assertTrue(
             out.splitlines()[-1].startswith(
                 f"FAILED {second} example/one#13 generic-review: check has accepted no result"
