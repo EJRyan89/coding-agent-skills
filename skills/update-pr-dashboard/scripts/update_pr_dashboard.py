@@ -240,7 +240,9 @@ def _severity_counts(value: Any, path: str) -> dict[str, int]:
 
 def _counted(ledger: dict[str, Any]) -> int:
     """The findings a ledger summary says the verdict counts: its open and unverified ones."""
-    return sum(ledger["open"].values()) + sum(ledger.get("unverified", {}).values())
+    opened: dict[str, int] = ledger["open"]
+    unverified: dict[str, int] = ledger.get("unverified", {})
+    return sum(opened.values()) + sum(unverified.values())
 
 
 def _validate_ledger_reading(review: dict[str, Any], key: str, path: str) -> None:

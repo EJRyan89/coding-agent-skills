@@ -1546,6 +1546,7 @@ class UpdateTests(TrackerPipelineFixture):
                     {
                         "open": {"MUST_FIX": 1, "SHOULD_FIX": 0, "SUGGESTION": 1},
                         "repeats": 1,
+                        "unverified": {"MUST_FIX": 0, "SHOULD_FIX": 0, "SUGGESTION": 0},
                         "addressed": 1,
                         "since": 1,
                         "version": 3,
@@ -1675,6 +1676,7 @@ class UpdateTests(TrackerPipelineFixture):
                     {
                         "open": {"MUST_FIX": 1, "SHOULD_FIX": 0, "SUGGESTION": 1},
                         "repeats": 0,
+                        "unverified": {"MUST_FIX": 0, "SHOULD_FIX": 0, "SUGGESTION": 0},
                         "addressed": 1,
                         "since": 1,
                         "version": 2,
