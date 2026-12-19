@@ -7297,6 +7297,10 @@ def test_a_powershell_exit_given_no_code_or_a_name_that_holds_exit_is_neither_a_
         pytest.param("Get-Content x -ea:1\n", id="-ea: and Stop's number"),
         pytest.param("Get-Content x -ErrorA 'Stop'\n", id="a prefix, quoted"),
         pytest.param("Get-Content x -EA $Preference\n", id="a variable's"),
+        # A value no ActionPreference names or numbers, whole from its first character to its last, is one that may
+        # be Stop, though it starts or ends with one that names a value that continues.
+        pytest.param("Get-Content x -ea XIgnore\n", id="a name that starts with another"),
+        pytest.param("Get-Content x -ea IgnoreX\n", id="a name that ends past another"),
         # throw ends the script with a terminating error where nothing catches it, and so does ThrowTerminatingError.
         pytest.param('throw "the lock is missing"\n', id="throw"),
         pytest.param("if (-not $x) { throw }\n", id="throw in a block"),
@@ -7340,6 +7344,7 @@ def test_a_powershell_terminating_error_exits_with_the_code_pwsh_gives_it(script
         "Get-Content x -EA:Ignore\n",
         "Get-Content x -ErrorAction 'Continue'\n",
         "Get-Content x -ea 4\n",
+        "Get-Content x -ea 2\n",
         # A value ends where its statement or its block does, or at a pipe or a comma.
         "Get-Content x -ea 0; Write-Output y\n",
         "Invoke-Command { Get-Content x -ea Ignore}\n",
