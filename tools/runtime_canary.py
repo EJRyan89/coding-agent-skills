@@ -74,12 +74,13 @@ deployer/render.py, which writes every adapter, reaches one skill the model may 
 changed one where it can. A git failure is FAILED "<reason>".
 
 The isolation is of configuration, not of credentials: each runtime keeps its real configuration folder and so
-its sign-in, and the canary switches off what each runtime lets it: Claude Code's user settings, skills, MCP
-servers, and every CLAUDE.md, rules file, and auto-memory, which it would read from each folder above the home, the
-shared temporary directory included; Codex's config.toml and rules; Copilot's custom instructions and built-in MCP
-servers. KEPT names what still loads, among it the personal skills Codex and Copilot keep listing, and no flag
-keeps a model's shell from reading the installed copies under the profile's skill folders. So a run that started a
-script there, from
+its sign-in, and the canary switches off Claude Code's user settings, skills, MCP servers, and every CLAUDE.md,
+rules file, and auto-memory, which it would read from each folder above the home, the shared temporary directory
+included; Codex's config.toml and rules; and Copilot's custom instructions and built-in MCP servers. It leaves
+Copilot's bundled computer-use server, which --disable-mcp-server could switch off, as a user's ordinary Copilot
+session has it, since the canary sees what such a session loads. KEPT names what still loads, among it the
+personal skills Codex and Copilot keep listing, and no flag keeps a model's shell from reading the installed copies
+under the profile's skill folders. So a run that started a script there, from
 .claude/skills, .agents/skills, .codex/skills, or .copilot/skills under the profile, is UNCOUNTED: it tested nothing,
 and the canary runs the skill again, up to --attempts runs in all. Each such run keeps its own RUNTIME and
 TRANSCRIPT lines, a run after the first naming its transcript -run<n>, so the record shows how many runs the skill
@@ -805,10 +806,13 @@ def run_command(
             str(home),
             text,
         ]
-    # The isolation of the Copilot review host in ejryan89-code-review-core, except --disallow-temp-dir, since the home
-    # is a temporary directory, and --disable-mcp-server=computer-use, since KEPT records that server as the real
-    # profile's once it is turned on, and with shell allowed only for the platform's Python command and Bash, which is
-    # what the skills run. A Copilot whose version cannot be read is taken to be the latest, which it updates itself to.
+    # Copilot asking nothing, kept local, with custom instructions and the built-in MCP servers off, and shell allowed
+    # only for the platform's Python command and Bash, which is what the skills run. It is not the review host's
+    # isolation: it keeps the real Copilot configuration folder, adds no directory, limits no tool with
+    # --available-tools, grants no read or write by path, and passes no --disallow-temp-dir, since its home is a
+    # temporary directory. Nor does it pass --disable-mcp-server=computer-use: the canary sees what a user's ordinary
+    # Copilot session loads, which leaves the bundled computer-use server as the user set it, so KEPT records that
+    # server. A Copilot whose version cannot be read is taken to be the latest, which it updates itself to.
     # No --model: a -p run takes Copilot's default model, or, on an account where Auto selection is managed, the model
     # Auto picks, which may differ from run to run (docs/copilot-support.md, "Bounded code-review host").
     return [
