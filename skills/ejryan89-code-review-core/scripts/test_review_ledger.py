@@ -1014,6 +1014,25 @@ class LedgerReportTests(unittest.TestCase):
         self.assertIn("| **Verdict** | APPROVED, none open, 2 addressed |\n", report)
         self.assertIn("## Findings\n\nNo open findings.\n", report)
 
+    def test_a_re_review_that_closes_every_entry_still_lists_them_as_addressed(self) -> None:
+        # An early return for no open entry once came before the Addressed since block, so a re-review whose last
+        # findings were just closed counted them in its verdict row and never named them.
+        reviews = ArchiveFixture(self.archive.parent)
+        reviews.commit([finding("leak", "MUST_FIX"), finding("style", "SUGGESTION", 30)], mode="initial")
+        reviews.commit([], [disposition("v1:F001", "addressed"), disposition("v1:F002", "superseded")])
+        reviews.commit([], [])
+        expected = (
+            "## Findings\n\nNo open findings.\n\n<details>\n<summary><strong>Addressed since v1</strong></summary>\n\n"
+            "- **v1 F001.** MUST FIX [Correctness] Problem leak, `src/file.cs:10`. Addressed in v2: Checked against "
+            "the current code&#46;\n"
+            "- **v1 F002.** SUGGESTION [Correctness] Problem style, `src/file.cs:30`. Superseded in v2: Checked "
+            "against the current code&#46;\n\n</details>\n"
+        )
+        for version in (2, 3):
+            report = fixture_report(self.archive, version)
+            self.assertIn("none open, 1 addressed", report.split("\n## Findings")[0])
+            self.assertIn(expected, report)
+
     def test_rendering_needs_the_record_that_raised_each_entry(self) -> None:
         first, second, third = review_fixture.commit_fixture(self.archive)
         render_markdown(third, record_payload_hash="0" * 64, prior_records=[first, second])
