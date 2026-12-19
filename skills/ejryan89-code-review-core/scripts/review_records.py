@@ -50,16 +50,21 @@ from review_vocabularies import (
 from text_lines import text_lines
 from typed_fields import FieldError, FieldReader, describe
 
-RECORD_SCHEMA_VERSION = 4
+RECORD_SCHEMA_VERSION = 5
 # The record versions a reader accepts. A version 1 record, written before unreviewed files were recorded, has no
 # `review.coverage.unreviewed_files`; a version 2 record may. A version 2 record, written before flags could set a
 # finding aside, has no `review.flagged` and no APPROVED_WITH_FLAGGED verdict; a version 3 record may. A version 3
 # record, written before a reviewer's reads of its diff were counted, has no reviewer `diff_read`, and is INCOMPLETE
 # only for an unavailable source; a version 4 record may have both, and is INCOMPLETE too for a reviewer that did not
-# read all of its diff.
-READABLE_RECORD_VERSIONS = (1, 2, 3, RECORD_SCHEMA_VERSION)
+# read all of its diff. A version 4 record's verdict counted only open ledger entries; a version 5 record's counts the
+# unverified ones too.
+READABLE_RECORD_VERSIONS = (1, 2, 3, 4, RECORD_SCHEMA_VERSION)
 # The first record version whose reviewers carry `diff_read`.
 DIFF_READ_VERSION = 4
+# The first record version whose verdict counts unverified ledger entries beside open ones.
+UNVERIFIED_COUNTED_VERSION = 5
+# The ledger states the verdict counts: every entry no review has closed. `unable_to_verify` closes nothing.
+COUNTED_STATES: frozenset[LedgerState] = frozenset({"open", "unverified"})
 # Where the reviewer that ran came from, as its record's `review.adapter.source` says, with each one's scope: the
 # suite's generic reviewer the repository is configured with; a repository reviewer read at its trusted ref, at the pull
 # request's base, or at the default branch's tip because the base predates its review skill; a repository reviewer
@@ -464,8 +469,9 @@ class Review(TypedDict):
     scope: NotRequired[Scope]
     dispatch: NotRequired[DispatchMode]
     snapshot: NotRequired[Snapshot]
-    # The open ledger entries the verdict set aside, by ledger ID, each with the IDs of the flags that set it aside, as
-    # `set_aside_entries` gives them; absent when it set none aside, and from records written before flags could.
+    # The open or unverified ledger entries the verdict set aside, by ledger ID, each with the IDs of the flags that set
+    # it aside, as `set_aside_entries` gives them; absent when it set none aside, and from records written before flags
+    # could.
     flagged: NotRequired[dict[str, list[str]]]
 
 
@@ -1132,10 +1138,13 @@ def carried_findings(records: Iterable[ReviewRecord], flags: Iterable[dict[str, 
 
 def ledger_summary(ledger: Iterable[LedgerEntry], version: int) -> dict[str, Any]:
     """Open entries by severity, the repeats of them that version reported (each linked to the entry it repeats and
-    never counted as one), entries addressed, the earliest version an open entry dates from, and the version whose
-    ledger this is. For a record written before ledgers, pass the ledger `ledger_history` computes: such a
-    re-review's counts cover only the findings it raised, not a prior one it judged still present."""
+    never counted as one), unverified entries by severity, which the verdict counts beside the open ones, entries
+    addressed, the earliest version an open entry dates from, and the version whose ledger this is. A repeat always
+    reopens its entry, so an unverified entry has none from that version. For a record written before ledgers, pass
+    the ledger `ledger_history` computes: such a re-review's counts cover only the findings it raised, not a prior one
+    it judged still present."""
     opened = dict.fromkeys(sorted(SEVERITIES), 0)
+    unverified = dict.fromkeys(sorted(SEVERITIES), 0)
     repeats = 0
     addressed = 0
     since: int | None = None
@@ -1144,9 +1153,18 @@ def ledger_summary(ledger: Iterable[LedgerEntry], version: int) -> dict[str, Any
             opened[entry["severity"]] += 1
             repeats += sum(repeat["version"] == version for repeat in entry["repeats"])
             since = entry["version"] if since is None else min(since, entry["version"])
-        elif entry["state"] == "closed" and entry["dispositions"][-1]["disposition"] == "addressed":
+        elif entry["state"] == "unverified":
+            unverified[entry["severity"]] += 1
+        elif entry["dispositions"][-1]["disposition"] == "addressed":  # a closed entry
             addressed += 1
-    return {"open": opened, "repeats": repeats, "addressed": addressed, "since": since, "version": version}
+    return {
+        "open": opened,
+        "repeats": repeats,
+        "unverified": unverified,
+        "addressed": addressed,
+        "since": since,
+        "version": version,
+    }
 
 
 def flagged_entries(
@@ -1189,11 +1207,11 @@ def set_aside_entries(
     number: int,
     reviews: Mapping[int, str],
 ) -> dict[str, list[str]]:
-    """The open ledger entries flags set aside from the verdict, keyed by ledger ID, each with the IDs of those flags in
-    order. A flag sets aside the entry `flagged_entries` ties it to, through the lineage of the entry's first finding
-    and its repeats, when its category is one of SET_ASIDE_CATEGORIES exactly and its `review_sha256` is the payload
-    hash `reviews` gives the review it names; resolved or not, as there. A flag the lineage ties to no entry, one of any
-    other category, one whose review is not the archived one, and one on a closed or unverified entry set nothing
+    """The open or unverified ledger entries flags set aside from the verdict, keyed by ledger ID, each with the IDs of
+    those flags in order. A flag sets aside the entry `flagged_entries` ties it to, through the lineage of the entry's
+    first finding and its repeats, when its category is one of SET_ASIDE_CATEGORIES exactly and its `review_sha256` is
+    the payload hash `reviews` gives the review it names; resolved or not, as there. A flag the lineage ties to no
+    entry, one of any other category, one whose review is not the archived one, and one on a closed entry set nothing
     aside."""
     ledger = list(ledger)
     flagged = flagged_entries(ledger, flags, repository, number)
@@ -1205,13 +1223,13 @@ def set_aside_entries(
             for flag in flagged.get(identifier, [])
             if flag["category"] in SET_ASIDE_CATEGORIES and _anchored(flag, reviews)
         )
-        if entry["state"] == "open" and wrong:
+        if entry["state"] in COUNTED_STATES and wrong:
             set_aside[identifier] = wrong
     return set_aside
 
 
 def _requests_changes(severities: list[Severity], policy: VerdictPolicy) -> bool:
-    """Whether open entries of these severities request changes under the policy."""
+    """Whether counted entries of these severities request changes under the policy."""
     if any(severity in policy.request_changes_for for severity in severities):
         return True
     return severities.count("SHOULD_FIX") >= policy.should_fix_threshold
@@ -1225,23 +1243,23 @@ def calculate_verdict(
     set_aside: Collection[str] = frozenset(),
     unread_diff: bool = False,
 ) -> Verdict:
-    """CHANGES_REQUESTED when the open ledger entries require it, counting none whose ledger ID is in `set_aside`;
-    else INCOMPLETE when changed source could not be reviewed in full, or, with `unread_diff`, a reviewer did not read
-    all of its diff; else APPROVED_WITH_FLAGGED when the entries
-    set aside would have required changes; else APPROVED. A blocking finding is never hidden by a coverage gap, and
-    a flag never makes a plain approval. A finding carried from an earlier review counts until a review closes it,
-    and a linked repeat counts once, as its entry."""
-    opened = [entry for entry in ledger if entry["state"] == "open"]
+    """CHANGES_REQUESTED when the ledger entries no review has closed, its open and unverified ones (COUNTED_STATES),
+    require it, counting none whose ledger ID is in `set_aside`; else INCOMPLETE when changed source could not be
+    reviewed in full, or, with `unread_diff`, a reviewer did not read all of its diff; else APPROVED_WITH_FLAGGED when
+    the entries set aside would have required changes; else APPROVED. A blocking finding is never hidden by a coverage
+    gap, and a flag never makes a plain approval. A finding carried from an earlier review counts until a review
+    closes it, one a review could not verify included, and a linked repeat counts once, as its entry."""
+    unclosed = [entry for entry in ledger if entry["state"] in COUNTED_STATES]
     counted = [
         entry["severity"]
-        for entry in opened
+        for entry in unclosed
         if not set_aside or ledger_id(entry["version"], entry["id"]) not in set_aside
     ]
     if _requests_changes(counted, policy):
         return "CHANGES_REQUESTED"
     if list(unavailable_sources) or unread_diff:
         return "INCOMPLETE"
-    if _requests_changes([entry["severity"] for entry in opened], policy):
+    if _requests_changes([entry["severity"] for entry in unclosed], policy):
         return "APPROVED_WITH_FLAGGED"
     return "APPROVED"
 
@@ -1260,8 +1278,8 @@ def build_record(
     """A review record. A re-review passes the latest record's ledger as `prior_ledger`, which this review's
     dispositions judge and its findings extend; an initial review starts a fresh ledger. `flags` are the flag store's
     flags, and `reviews` the payload hash of each earlier record of the pull request by version (`review_hashes`): the
-    open entries flags set aside (`set_aside_entries`) are not counted by the verdict, and the record lists them as
-    `review.flagged`."""
+    open or unverified entries flags set aside (`set_aside_entries`) are not counted by the verdict, and the record
+    lists them as `review.flagged`."""
     numbered = assign_finding_ids(adapter_result["findings"])
     identifiers = {finding["candidate_key"]: identifier for identifier, finding in numbered}
     findings = [_record_finding(identifier, finding, identifiers, version) for identifier, finding in numbered]
@@ -1872,10 +1890,11 @@ def _validate_ledger(record: dict[str, Any], version: int, mode: str) -> None:
 FLAG_ID = re.compile(r"RF-[0-9]{6}")
 
 
-def _validate_set_aside(review: dict[str, Any], ledger: list[LedgerEntry] | None) -> None:
-    """The open entries the verdict set aside, once the ledger is validated: each an open entry of this record's
-    ledger, named with the IDs of the flags that set it aside, distinct and in order. An APPROVED_WITH_FLAGGED review
-    names at least one, and a record without a ledger, written before ledgers, can name none."""
+def _validate_set_aside(review: dict[str, Any], ledger: list[LedgerEntry] | None, version: int) -> None:
+    """The entries the verdict set aside, once the ledger is validated: each an entry of this record's ledger the
+    verdict counts, open or, from UNVERIFIED_COUNTED_VERSION on, unverified, named with the IDs of the flags that set it
+    aside, distinct and in order. An APPROVED_WITH_FLAGGED review names at least one, and a record without a ledger,
+    written before ledgers, can name none."""
     if "flagged" not in review:
         if review["verdict"] == "APPROVED_WITH_FLAGGED":
             raise RecordError("An APPROVED_WITH_FLAGGED review must list the findings flags set aside")
@@ -1885,10 +1904,12 @@ def _validate_set_aside(review: dict[str, Any], ledger: list[LedgerEntry] | None
         raise RecordError("Review flagged entries need a ledger")
     if not flagged:
         raise RecordError("Review flagged names no entry; a review that sets none aside leaves it out")
-    opened = {ledger_id(entry["version"], entry["id"]) for entry in ledger if entry["state"] == "open"}
+    counted = COUNTED_STATES if version >= UNVERIFIED_COUNTED_VERSION else frozenset({"open"})
+    named = " or ".join(state for state in ("open", "unverified") if state in counted)
+    held = {ledger_id(entry["version"], entry["id"]) for entry in ledger if entry["state"] in counted}
     for identifier, value in flagged.items():
-        if identifier not in opened:
-            raise RecordError(f"Review flagged names {identifier}, which is not an open entry of its ledger")
+        if identifier not in held:
+            raise RecordError(f"Review flagged names {identifier}, which is not an {named} entry of its ledger")
         ids = READ.array(value, f"record.review.flagged.{identifier}")
         if not ids:
             raise RecordError(f"Review flagged names {identifier} with no flag")
@@ -2347,7 +2368,7 @@ def validate_record(value: object) -> ReviewRecord:
         identifiers = {finding["id"] for finding in findings}
         _validate_ci_dispositions(record["ci_dispositions"], "record.ci_dispositions", identifiers, failing)
     _validate_ledger(record, review["version"], review["mode"])
-    _validate_set_aside(review, record.get("ledger"))
+    _validate_set_aside(review, record.get("ledger"), version)
     _validate_artifacts(record.get("artifacts"))
     # Every field the shape gives a type was read above.
     return cast(ReviewRecord, record)
@@ -2716,7 +2737,8 @@ class _Ledger:
 
     def counts(self) -> str:
         """Open entries, the version the oldest dates from, how many are flagged, and the entries addressed and
-        unverified, such as `2 open since v1 (1 flagged), 1 addressed`."""
+        unverified, with how many of those are flagged, such as `2 open since v1 (1 flagged), 1 addressed` or
+        `none open, 3 unverified (1 flagged)`."""
         opened = [entry for entry in self.entries if entry["state"] == "open"]
         if opened:
             since = min(entry["version"] for entry in opened)
@@ -2729,8 +2751,10 @@ class _Ledger:
             entry["state"] == "closed" and entry["dispositions"][-1]["disposition"] == "addressed"
             for entry in self.entries
         )
-        unverified = sum(entry["state"] == "unverified" for entry in self.entries)
-        parts.extend([f"{addressed} addressed"] * bool(addressed) + [f"{unverified} unverified"] * bool(unverified))
+        unchecked = [entry for entry in self.entries if entry["state"] == "unverified"]
+        flagged = sum(ledger_id(entry["version"], entry["id"]) in self.flags for entry in unchecked)
+        unverified = f"{len(unchecked)} unverified" + (f" ({flagged} flagged)" if flagged else "")
+        parts.extend([f"{addressed} addressed"] * bool(addressed) + [unverified] * bool(unchecked))
         return ", ".join(parts)
 
 
@@ -2784,8 +2808,8 @@ def render_markdown(
         )
         lines.extend(
             [
-                "> **Set aside:** the verdict does not count these open findings, which a flag says are a false "
-                f"positive or an incorrect claim; each is still listed below: {named}.",
+                "> **Set aside:** the verdict does not count these open or unverified findings, which a flag says are "
+                f"a false positive or an incorrect claim; each is still listed below: {named}.",
                 "",
             ]
         )
