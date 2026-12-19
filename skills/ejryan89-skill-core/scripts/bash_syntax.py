@@ -139,9 +139,11 @@ checks for quoting. Where they differ is a limit stated here and pinned there:
   cannot read there is unread, never text that runs nothing.
 - A `]]` word inside the parentheses of an `=~` regex, as `[[ x =~ ( ]] ) ]]; git commit -m x`, which Bash reads, ends
   the expression there, so the text raises BashSyntaxError.
-- An option the text does not turn on itself is not seen: one the environment's SHELLOPTS, BASHOPTS, POSIXLY_CORRECT,
-  or BASH_COMPAT turns on, one a shell is started with, as `bash -O extglob` or `--posix`, or on a script's first line,
-  one a startup file sets, and an interactive shell's, which expands aliases and history by default.
+- An option the text does not turn on itself is not seen by option_refusal, which reads one script's own text: one the
+  environment's SHELLOPTS, BASHOPTS, POSIXLY_CORRECT, or BASH_COMPAT turns on, one a shell is started with, as
+  `bash -O extglob` or `--posix`, or on a script's first line, one a startup file sets, and an interactive shell's,
+  which expands aliases and history by default. A caller that starts or reads a shell judges its start-up itself, as
+  the hub guard's startup_option_refusal does for the options, the environment the command sets, and `-i`.
 - A set or shopt behind a name the text does not settle, as `"$x" -o posix`, or behind a glob or a brace expansion in
   the command's name or in command's options, as `{set,-k}` or `command -[p] set -k`, or in a text eval or another
   shell runs, which each reader reads as its own text, is read where that text is; and POSIXLY_CORRECT or BASH_COMPAT
