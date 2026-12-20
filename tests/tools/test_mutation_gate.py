@@ -1170,14 +1170,20 @@ def test_only_a_line_heading_a_failed_collection_kills_on_a_usage_error(
 
 
 @pytest.mark.parametrize(
-    ("extra", "found"),
-    [pytest.param(b"", False, id="output that ends at the bound"), pytest.param(b"x", None, id="one byte past it")],
+    ("output", "limit", "found"),
+    [
+        pytest.param(b"x" * 99 + b"\n", 100, False, id="output that ends at the bound"),
+        pytest.param(b"x" * 99 + b"\nx", 100, None, id="one byte past it"),
+        # A line is read in pieces of at most OUTPUT_LIMIT bytes, so one line past the bound is cut too.
+        pytest.param(
+            b"x" * (3 * mutation_gate.OUTPUT_LIMIT) + b"\n", mutation_gate.OUTPUT_LIMIT, None, id="one line past it"
+        ),
+    ],
 )
 def test_the_headings_search_says_it_was_cut_only_when_output_lies_past_its_bound(
-    extra: bytes, found: bool | None
+    output: bytes, limit: int, found: bool | None
 ) -> None:
-    output = b"x" * 99 + b"\n" + extra
-    with mock.patch.object(mutation_gate, "COLLECTION_SCAN_LIMIT", 100):
+    with mock.patch.object(mutation_gate, "COLLECTION_SCAN_LIMIT", limit):
         assert mutation_gate.collection_heading(io.BytesIO(output)) is found
 
 
@@ -1611,6 +1617,10 @@ class RunSuiteFixtures(unittest.TestCase):
             {"FORCE_COLOR": "1", "PY_COLORS": "0", "PYTHON_COLORS": "0"}, {name: environment[name] for name in asked}
         )
 
+    def test_every_step_writes_no_bytecode_whatever_the_users_environment_asks(self) -> None:
+        with mock.patch.dict(os.environ, {"PYTHONDONTWRITEBYTECODE": ""}):
+            self.assertEqual("1", mutation_gate.suite_environment()["PYTHONDONTWRITEBYTECODE"])
+
     def run_tree(self, files: dict[str, str], tests: Sequence[str] = ()) -> str:
         with tempfile.TemporaryDirectory() as temporary:
             tree = Path(temporary) / "tree with spaces"
@@ -1714,7 +1724,8 @@ class RunSuiteFixtures(unittest.TestCase):
         self.assertEqual(
             {heading: ERRORED, heading + 1: KILLED}, {limit: status for limit, (status, _) in found.items()}
         )
-        self.assertTrue(found[heading][1].endswith(f"{mutation_gate.COLLECTION_SCAN_CUT}\n"), found[heading][1])
+        cut = "; no failed collection's heading in the first 4 MiB of its output, the rest of which was not read\n"
+        self.assertTrue(found[heading][1].endswith(cut), found[heading][1])
         self.assertEqual("", found[heading + 1][1])
 
     # What pytest's heading of a test module it failed to collect holds, between its runs of underscores.
