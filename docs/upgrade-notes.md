@@ -74,7 +74,7 @@ Level: minor.
 ### A lazy review snapshot writes every path holding a `$` up front
 
 - Level: minor, since a lazy snapshot gains a refusal the contract promised against: files a pull request leaves unchanged once never failed it by their size, and a tree whose files holding a `$` take the written bytes past the size limit now fails it.
-- Contract: `docs/code-review-operations-contract.md`: its "Paths a reviewer asks for on a lazy snapshot" row (`prepare` writes every path holding a `$` besides the changed files, the analyzer settings, and declared `reads`) and its size-limit row, the `checkout-lazy` value of the run record's snapshot `source` field, validate-reviewer's `SNAPSHOT` line, and the lazy snapshot's reviewer rule in each role's prompt.
+- Contract: `docs/code-review-operations-contract.md`: its "Paths a reviewer asks for on a lazy snapshot" row (`prepare` writes every path holding a `$` besides the changed files, the analyzer settings, and declared `reads`) and its size-limit row, and the `checkout-lazy` value of the run record's snapshot `source` field; `ejryan89-code-review-core` `SNAPSHOT`, the line `validate-reviewer` prints.
 - User action: none, unless a repository's files holding a `$` take its lazy snapshot past the size limit, as the last sentence here says. On the checkout route, a file whose path holds a `$`, such as a Remix or TanStack Router route `app/routes/posts.$slug.tsx`, is written into the snapshot when `prepare` runs, rather than fetched with a command Claude Code asks about. validate-reviewer's `SNAPSHOT` line counts such a file under `files=` and a binary one under `excluded=binary:`, not under `fetchable=`. A tree whose `$` files take a lazy snapshot past the 256 MiB size limit is now refused, as it would be written whole; such a repository can leave the largest of those files out with `snapshot_exclude`, which `validate-reviewer`'s `SNAPSHOT` line shows the effect of. Every other repository has nothing to do.
 - Pull request: #4115
 
@@ -87,7 +87,7 @@ Level: minor.
 
 ### A re-review's reviewer weighs only the flags that name its archived review
 
-- Level: patch, a defect fix that changes no argument, status word, or exit code.
+- Level: minor: a defect fix after which no flag from an earlier release reaches a re-review's reviewer until the user adds it again, a loss the user acts on. Before 1.0.0 a minor carries this.
 - Contract: `docs/code-review-operations-contract.md`.
 - User action: no flag in a store written before this release names a review by its record, since flags store the hash of the review they name (`review_sha256`) only from #3785 in this release, so after updating none of them reaches a re-review's reviewer, as none sets anything aside. Add again with `flag-review-finding add` each such flag a reviewer should still weigh, which names the review by its record, and resolve the old one.
 - Pull request: #4108
@@ -204,7 +204,7 @@ Level: minor.
 
 ### The dry run refuses an interrupted run its recovery would refuse, with recovery's own warnings
 
-- Level: patch, a fix that makes the dry run keep a promise `docs/recovery.md` already made: that `cannot be recovered automatically` means the next deployment would stop too.
+- Level: minor. The refusal of a run recovery would refuse keeps a promise `docs/recovery.md` already made, that `cannot be recovered automatically` means the next deployment would stop too, and names its step. But a dry run that cannot judge a step now exits 1 with a line that names no step. Before 1.0.0 a minor carries this.
 - Contract: `deploy.py` `--dry-run`.
 - User action: none. `--dry-run` with an interrupted run whose recovery would refuse it now exits 1. It prints `Recovery of run <run-id> would stop:`, the `WARNING` lines recovery would print, and `ERROR: Run <run-id> cannot be recovered automatically; the next deployment will stop until it is reconciled by hand.`, where it said `Pending recovery` and exited 0. Reconcile the run as "When recovery fails" in `docs/recovery.md` says. Where the dry run cannot judge a step as recovery would, it exits 1 with `ERROR: The dry run cannot tell whether the next deployment will recover run <run-id>: <path>: <reason>.`; the deployment is not refused by it.
 - Pull request: #4084
@@ -261,7 +261,7 @@ Level: minor.
 
 ### A diff line Read returned as Windows-1252 counts as read, and wait-reviewers waits for a reviewer still reading its diff
 
-- Level: patch, a fix of a defect only on `main` since #4066, which no release holds, and a `READY` that now waits for a reviewer still reading its diff.
+- Level: minor: `review-prs` `READY` takes a new meaning, each role owing no line of its diff, and `wait-reviewers` waits for a reviewer still reading. Crediting a windows-1252 line fixes a defect only on `main` since #4066, which no release holds.
 - Contract: `docs/code-review-operations-contract.md`: the `code-review-reviewer` agent's PostToolUse hook, which now credits a line Read returned as one whole decoding, UTF-8 or windows-1252, each line on its own, and logs `{"unmatched": [line, total]}` for a first line it returned as neither; `review-prs` `READY`, which now also means each role owes no line of its diff.
 - User action: deploy again. A run's read log may now hold the `unmatched` entry, which an earlier release refuses as a log line of another shape, so finish a run with the release that prepared it.
 - Pull request: #4073
@@ -329,6 +329,14 @@ Level: minor.
   - **A folder that cannot be listed:** where such a folder stops that check, the reason is `BASE none git tracks <name>, and whether that is this file cannot be told: <reason>`.
 - Pull request: #4048
 
+### A reviewer's source search refuses git grep output it cannot read, and leaves out a match whose path holds a line break
+
+- Level: minor: a new refusal of git grep output of another shape, whose `FAILED` line names no step. Before 1.0.0 a minor carries this.
+- Contract: `ejryan89-code-review-core` `FAILED`, which `source-search` prints as `FAILED git grep printed a line this cannot read: <path field>`.
+- User action: none. `source-search`, which a review's reviewers run, now reads each git grep match by its fields. A match whose tracked path holds a line break, or runs past the read limit, is left out whole, as a path the snapshot excludes is, where its second line was read as a match in another file. Output of any other shape fails the search with that `FAILED` line, naming only the path field git printed, never a matched line. No ordinary repository meets either, since git grep prints only the shape now read.
+- Pull request: #4047
+
+
 ### A specialist whose manifest sets `cites` names the code each finding is about, and the review checks it
 
 - Level: minor, a new optional specialist manifest key and a new optional finding field in specialist results, adapter results, and records, which an earlier release refuses. Before 1.0.0 a minor carries this.
@@ -366,7 +374,7 @@ Level: minor.
 
 ### Printed lines show every character that renders as nothing as an escape
 
-- Level: patch, a hardening fix that changes how a printed line shows an invisible character and adds no argument, line, or exit code.
+- Level: minor, as #3870's entry is: a hardening fix that changes how a printed line shows an invisible character, and widens #3870's refusal of a temporary directory whose path holds one to every character that renders as nothing. Before 1.0.0 a minor carries this.
 - Contract: `ejryan89-code-review-core` `COMMENT`, `ejryan89-code-review-core` `BODY`, `review-insights` `RECOMMENDATION`, `review-insights` `ANALYZER`, `review-insights` `DECIDE`, `ejryan89-skill-core` `FAILED`.
 - User action: none. A line any skill prints, and a review's Markdown report, now show each character that renders as nothing as its escape, where they showed the character itself, so no text hides in a `review-prs` posting draft you approve. That covers U+034F COMBINING GRAPHEME JOINER, a variation selector, a Hangul filler, and an unassigned code point, besides the format characters already escaped. A single emoji or text presentation selector right after a visible character still prints as it is, so an emoji reads as before. review-insights' `RECOMMENDATION`, `ANALYZER`, and `DECIDE` lines show such a character in a subject as `?u` and its hex digits, and `decide` accepts the subject as printed. A temporary directory whose path holds such a character is refused with `FAILED ... holds a character a line shows only as a space or an escape`: set `TMPDIR` to one without.
 - Pull request: #4032
@@ -570,7 +578,7 @@ Level: minor.
 ### review-prs names each posted comment's node ID, so editing one needs no ID from you
 
 - Level: minor, new lines of a shipped command and a changed step of a shipped skill.
-- Contract: `ejryan89-code-review-core` `POSTED`, `ejryan89-code-review-core` `UNLISTED`, `review-prs` `Posting findings`.
+- Contract: `ejryan89-code-review-core` `POSTED`, `ejryan89-code-review-core` `UNLISTED`.
 - User action: none. After a post, `review_post.py review --post` prints `POSTED <finding> <path>:<line> <node id>` for each comment after its `PENDING` line, and `review-prs` uses that node ID when you ask to change a comment it just posted. A last `UNLISTED <reason>` line names the findings whose comments it could not match exactly, or a read that failed after the post; the review was still created and the command exits 0, and editing one of those comments needs its node ID from you, as before.
 - Pull request: #3883
 
@@ -652,7 +660,7 @@ Level: minor.
 
 - Level: patch, a defect fix that changes which findings the audit gives, with no argument, status line, or exit code changed.
 - Contract: none.
-- User action: none. #4057 later in this release replaced the reading this pull request refined, so a user updating from v0.15.0 meets #4057's: an import in a list item is placed only in a top-level item with one space after its marker and wrapped lines indented to its text, and one whose path holds a backtick, a `*`, or other markup where its paragraph holds markup is named in #4057's one `limitation` `INFO` and not checked for a missing file, in place of the import and the code-line `INFO` this pull request gave.
+- User action: none. #4010 and #4057 later in this release replaced the reading this pull request refined, so a user updating from v0.15.0 meets #4057's: an `@path` inside a code span is no import, in a list item as elsewhere; one inside emphasis, as `- *@c.md*`, is named in #4057's one `limitation` `INFO` and not checked for a missing file; and one on a code line, such as an indented one, one after a tab, or one under a lone list marker, is named there too and still examined for a missing file, whose `WARNING` says whether it loads is unknown, in place of the code-line `INFO` this pull request gave.
 - Pull request: #3833
 
 ### A suite that failed unmutated on a mutation gate leg leaves its survivors open, so the run is unfinished
@@ -709,7 +717,7 @@ Level: minor.
 
 ### repo-cleanup quotes a path or repository it names when a comma, semicolon, quote, or leading "and " would blur it
 
-- Level: patch. A printed line names the same paths, quoting only those it could not tell apart before.
+- Level: minor: the `REMOVED`, `PRESERVED`, and `FAILED still dirty:` lines gain a quoted form for such a name, a status line an agent parses given a new form, though the user does nothing.
 - Contract: `repo-cleanup` `REMOVED`, `repo-cleanup` `PRESERVED`, `repo-cleanup` `FAILED`.
 - User action: none. Expect a `REMOVED` or `PRESERVED` line, or a `FAILED still dirty: ...` line, to print a path or repository holding a comma, a semicolon, or a double quote, or beginning with `and `, in double quotes, as JSON writes a string. Every other name prints as before.
 - Pull request: #3815
@@ -845,13 +853,13 @@ Level: minor.
 ### A case-colliding path in a pull request no longer fails its review
 
 - Level: minor. A defect fix that adds a value to the snapshot manifest's `excluded_paths` reasons and to the coverage gaps, and turns a whole-review `FAILED` into a per-path coverage gap.
-- Contract: `docs/code-review-operations-contract.md`, `review-prs` `FAILED`.
+- Contract: `docs/code-review-operations-contract.md`, `review-prs` `FAILED`, `ejryan89-code-review-core` `EXCLUDED`, which `source-file` now prints as `EXCLUDED <path> name-collision` for a path the snapshot left out.
 - User action: none. A pull request whose tree holds two paths a case-insensitive file system would merge, as a file or as a folder on their way, or a name that is another's Windows 8.3 short name, is now reviewed, on the checkout route's lazy snapshot as on the whole and tarball routes. Each path is judged where the snapshot writes it: a changed PDF's text is held apart from the PDF's own path and a binary file is written nowhere, so two PDFs that differ only in case are both kept, and of a binary file and a text file that differ only in case the binary one is left out as `binary` and the text one kept. Of two other spellings, the snapshot keeps the one git lists first and records each other as a `name-collision` exclusion, never written; on a lazy snapshot, an unchanged file's Windows 8.3 short name beside a changed long name is a `name-collision` too, where a whole snapshot keeps both. A pull request that changes a path left out is `INCOMPLETE`, with the path listed under "Not reviewed in full", and `update-pr-dashboard` shows that review as incomplete instead of offering the pull request again. `source-file` prints `EXCLUDED <path> name-collision` for such a path where it used to fail.
 - Pull request: #3757
 
 ### A retried reviewer gets a prompt and result file of its own, and the reviewer check set aside is denied
 
-- Level: patch, a fix: a reviewer set aside can no longer write the result its retry is judged by.
+- Level: minor: a fix that stops an unfinished review prepared before updating, which must be prepared again, where v0.15.0's contract stated the set-aside reviewer's write as a limit rather than promising the refusal. Before 1.0.0 a minor carries this.
 - Contract: `docs/code-review-operations-contract.md`, whose row for a reviewer still writing drops its stated limit for a set-aside reviewer and states the retry's own files and the guard's denial; `review-prs` `RETRY` and `review-document` `RETRY`, which `check` prints naming the retry's own prompt file; `review-prs` `validate-result` and `check`, and `review-document` `validate-result` and `check`, whose reasons for a repository entrypoint's missing or unreadable result name no path.
 - User action: none, unless a review prepared before updating is still unfinished: a `check` that sets one of its roles aside fails it, naming that the review be prepared again, so prepare such a review again. Start each `RETRY` from the prompt file its line names, as the skills now say. `validate-result` and `check` word a repository entrypoint's missing or unreadable result as a specialist's, `<id>: result file is missing`, `is not a file`, `is not valid JSON: <why>`, or `could not be read`, naming no path, where they used to print `Cannot read valid JSON from <path>: <why>`.
 - Pull request: #3735
@@ -872,7 +880,7 @@ Level: minor.
 
 ### check, finalize, and the Copilot CLI host hold a review run's prompts and inputs to the hashes prepare recorded
 
-- Level: patch, a fix: a prompt or input changed after `prepare` no longer reaches a recorded review.
+- Level: minor: a stop asking for a review prepared before updating to be prepared again. v0.15.0's contract held reviewer files to `prepare`'s hashes in every dispatch mode, but prompts and inputs only in an inline run. Before 1.0.0 a minor carries this.
 - Contract: `docs/code-review-operations-contract.md`, whose row for files changed after `prepare` now holds every prompt and input in every dispatch mode; `review-prs` `check` and `finalize`, and `review-document` `check` and `finalize`, which print `FAILED <run> <selector>: run files changed after prepare: <files>`, or `FAILED <run> <selector>: run.json records no hash of the files prepare wrote, as a run prepared before they were recorded, so the prompts its reviewers read cannot be checked; prepare the review again`.
 - User action: prepare again any review prepared before updating: `check` and `finalize` refuse a run that records no `prepared`. `prepared` lies in `run.json`, which a reviewer outside the guard, such as a Codex subagent, could rewrite together with the files it hashes, as it can the `.accepted` digests; such a reviewer is bound by its prompt alone.
 - Pull request: #3746
@@ -901,7 +909,7 @@ Level: minor.
 ### resolve and skill-source take a --repo holding `..` by its text
 
 - Level: patch, the documented reading now holds for every command.
-- Contract: none.
+- Contract: `curate-agent-memory` `--repo`, which `resolve` and `skill-source` now read by its text, as `audit` already did.
 - User action: none. A `--repo` such as `<folder>/link/../proj` now names `<folder>/proj` in `resolve` and `skill-source`, as it already did in `audit`, rather than `proj` beside the folder the link leads to.
 - Pull request: #3744
 
@@ -922,14 +930,14 @@ Level: minor.
 ### repo-cleanup reads the default branch, branch tips, and fetched bases by their full ref names alone
 
 - Level: patch, a lookalike ref no longer stands in for an absent one.
-- Contract: none.
+- Contract: `repo-cleanup` `FAILED`, whose reason for a failed ref lookup now reads `git lookup of <ref> failed in <repository>: <reason>`.
 - User action: none. A branch or tag named like an absent ref, such as `refs/heads/main` or `main/x`, no longer counts as the default branch, a branch's tip, or a fetched base, so a branch only such a ref holds is kept and reported. A git failure while looking up a ref is now named `git lookup of <ref> failed in <repository>: <reason>`, where it was `git rev-parse failed in <repository>: <reason>`.
 - Pull request: #3736
 
 ### The worktree listing names a Git older than 2.36
 
 - Level: patch, a bare usage error becomes a named reason.
-- Contract: none.
+- Contract: `repo-cleanup` `FAILED`, whose reason on Git 2.31 to 2.35 now reads `git worktree list -z needs Git 2.36 or newer; found <version>`.
 - User action: on Git 2.31 to 2.35, update Git to use repo-cleanup or `tools/worktrees.py list`. Both stop as before, now with `git worktree list -z needs Git 2.36 or newer; found <version>`.
 - Pull request: #3736
 
@@ -999,7 +1007,7 @@ Level: minor.
 
 ### Dashboard markers match only as whole lines
 
-- Level: patch, a fix that makes the tracker match its markers as the contract already describes them, "the line that opens the owned section".
+- Level: minor. Matching markers as whole lines keeps the contract's "the line that opens the owned section", but the refusal of a marker a rendered line equals is new: v0.15.0's contract asked only for a trimmed, non-empty single line, and the refusal's line names no step. Before 1.0.0 a minor carries this.
 - Contract: `docs/code-review-operations-contract.md` (under Formats, `config.dashboard`'s `start_marker` and `end_marker`: matched as whole lines, and a marker a rendered line equals refused), `update-pr-dashboard` `FAILED`.
 - User action: if `update` now fails with `Dashboard must contain exactly one marker pair: one line holding only the start marker and one holding only the end marker`, put each marker on a line of its own, with nothing before or after it on that line. If it fails with `The rendered section holds a line equal to a dashboard marker`, choose markers that no line the tracker writes equals. The default markers are unaffected.
 - Pull request: #3717
@@ -1068,7 +1076,7 @@ Level: minor.
 ### A specialists manifest can give added source files a design pass by the generic reviewer
 
 - Level: minor, an addition: a new optional manifest key, which an earlier release refuses as an unknown field, and a new `validate-reviewer` status line.
-- Contract: `docs/code-review-operations-contract.md`, its specialists manifest's `design_pass`; `validate-reviewer` `DESIGN`.
+- Contract: `docs/code-review-operations-contract.md`, its specialists manifest's `design_pass`; `ejryan89-code-review-core` `DESIGN`, the line `validate-reviewer` prints.
 - User action: none. To use it, give a specialists manifest `"design_pass": {"include": ["<regex>"], "exclude": ["<regex>"]}`. Each file a pull request adds whose path `include` matches and `exclude` does not then goes to the generic reviewer too, for a design and ownership review. `validate-reviewer` prints `DESIGN files=<n>` for how many a pull adds.
 - Pull request: #3690
 
