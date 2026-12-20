@@ -2932,9 +2932,8 @@ def _findings_section(ledger: _Ledger, re_review: bool) -> list[str]:
     review's repeats of it nested inside; then, in a re-review, the entries closed since the latest initial review.
     Only a re-review says what changed on each entry."""
     shown = [entry for entry in ledger.entries if entry["state"] != "closed"]
-    if not shown:
-        return ["No open findings." if re_review else "No findings.", ""]
-    lines: list[str] = []
+    # With nothing open the report says so, and a re-review still names what it closed below.
+    lines: list[str] = [] if shown else ["No open findings." if re_review else "No findings.", ""]
     for severity, title in SEVERITY_SECTIONS:
         group = sorted((entry for entry in shown if entry["severity"] == severity), key=ledger.order)
         if not group:
