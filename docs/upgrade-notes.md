@@ -17,6 +17,1096 @@ An entry is a `###` heading saying what changed, followed by these fields:
 
 A pull request whose change no user meets writes `None` under its `## Upgrade note`.
 
+## v0.16.0
+
+Level: minor.
+
+### A re-review that closes every open finding lists them as addressed
+
+- Level: patch, a fix that makes a re-review report keep the promise "Report" in `docs/code-review-operations.md` already made: that a re-review lists each entry it closed, with the version that closed it and why.
+- Contract: none.
+- User action: none. A re-review that closes every finding still open now follows its `No open findings.` line with the **Addressed since v<n>** section naming each closed entry, as a re-review that leaves some open already did. An initial review still writes `No findings.` alone.
+- Pull request: #4130
+
+
+### audit-skill names every Token footprint finding in one run, each MUST FIX with its evidence
+
+- Level: patch, since the audit's judgment changes and the user does nothing.
+- Contract: none.
+- User action: none. An audit-skill run, and review-prs' skill-audit specialist on a change's added lines, now name every restatement and never-acted-on text in one run. Each MUST FIX names the line that already says the same thing, or what enforces a guarantee no step reads, and one that cannot name it is a SUGGESTION. Fold in every MUST FIX of one run, and the next run should find no new one in text it already read.
+- Pull request: #4119
+
+### audit-skill reads a PowerShell script a terminating error may end as exiting 1
+
+- Level: patch, since the inventory stops reporting a false mismatch, and the user does nothing.
+- Contract: `audit-skill` `EXIT_MISMATCH`.
+- User action: none. A SKILL.md that states exit code 1 for a PowerShell script that sets `$ErrorActionPreference` to Stop, gives a command `-ErrorAction Stop`, or throws no longer gets `EXIT_MISMATCH` for it, since pwsh exits 1 when a terminating error ends a script.
+- Pull request: #4117
+
+### review-repository audits the skills a pull request changes under `skills/`
+
+- Level: patch: a repository skill's new reviewer route and its condition; the change to the deployed audit-skill review input is the next entry's.
+- Contract: none.
+- User action: on each machine whose code-review configuration names `review-repository`, deploy `review-prs` and `audit-skill` from this release before reviewing a pull request based on it. The manifest is read at each pull request's base, and a deployed `review-prs` without the `suite:skill-audit` condition and `audit-skill` refuses it, so that machine's reviews of this repository fail until then.
+- Pull request: #4118
+
+### review-prs' skill-audit route opens on a withheld trigger scenario only when the frontmatter changes
+
+- Level: patch: one fewer case starts the skill-audit reviewer, with nothing it could have anchored a finding on; no line or exit status changes.
+- Contract: none.
+- User action: none.
+- Pull request: #4118
+
+### A review's verdict counts the findings no review could verify until a review closes them
+
+- Level: minor, a verdict that requested nothing now requests changes where an unverified finding would, the `RECORDED` line gains a field, and records are written at a version an earlier release refuses. Before 1.0.0 a minor carries this.
+- Contract: `docs/code-review-operations-contract.md`, `review-prs` `RECORDED`, `review-document` `RECORDED`.
+- User action: for each open pull request whose latest review record, written before this update, is `APPROVED` and holds unverified entries, which the dashboard's Findings cell shows as `unverified` beside an approval after `update-pr-dashboard` runs, run `review-prs` with `--re-review <owner/repo#number> --scope full --force`, since that record keeps the verdict it was written with and an unchanged head is reviewed again only with `--force`. An `INCOMPLETE` record that holds unverified entries at or above the policy bar would also request changes now; it approved nothing, so reviewing it again is optional. Read the `RECORDED` line's new `unverified=<n>` field, which sits between `open` and `flagged`, as findings the verdict still counts. Every machine that reads the review archive updates together: v0.15.0, which writes version 2 records, refuses the version 5 records this release writes.
+- Pull request: #4116
+
+### The hub guard refuses an option it does not read, and a redirection to a pattern, while a hub is in view
+
+- Level: patch, a fix to the guard's refusals in an opted-in clone; no shipped skill or deployer contract changes.
+- Contract: none.
+- User action: none; in a clone with `coding-agent-skills.hubGuard` on, name a redirection's file in full, and leave Bash's options at their defaults in the commands a session runs.
+- Pull request: #4113
+
+### A lazy review snapshot writes every path holding a `$` up front
+
+- Level: minor, since a lazy snapshot gains a refusal the contract promised against: files a pull request leaves unchanged once never failed it by their size, and a tree whose files holding a `$` take the written bytes past the size limit now fails it.
+- Contract: `docs/code-review-operations-contract.md`: its "Paths a reviewer asks for on a lazy snapshot" row (`prepare` writes every path holding a `$` besides the changed files, the analyzer settings, and declared `reads`) and its size-limit row, the `checkout-lazy` value of the run record's snapshot `source` field, validate-reviewer's `SNAPSHOT` line, and the lazy snapshot's reviewer rule in each role's prompt.
+- User action: none, unless a repository's files holding a `$` take its lazy snapshot past the size limit, as the last sentence here says. On the checkout route, a file whose path holds a `$`, such as a Remix or TanStack Router route `app/routes/posts.$slug.tsx`, is written into the snapshot when `prepare` runs, rather than fetched with a command Claude Code asks about. validate-reviewer's `SNAPSHOT` line counts such a file under `files=` and a binary one under `excluded=binary:`, not under `fetchable=`. A tree whose `$` files take a lazy snapshot past the 256 MiB size limit is now refused, as it would be written whole; such a repository can leave the largest of those files out with `snapshot_exclude`, which `validate-reviewer`'s `SNAPSHOT` line shows the effect of. Every other repository has nothing to do.
+- Pull request: #4115
+
+### The hub guard refuses a command it could not read where it may run git or write a file
+
+- Level: patch, a fix to the guard's refusals in an opted-in clone; no shipped skill or deployer contract changes.
+- Contract: none.
+- User action: none; in a clone with `coding-agent-skills.hubGuard` on, write commands in plain Bash, and install pwsh 7 where the PowerShell tool runs git.
+- Pull request: #4107
+
+### A re-review's reviewer weighs only the flags that name its archived review
+
+- Level: patch, a defect fix that changes no argument, status word, or exit code.
+- Contract: `docs/code-review-operations-contract.md`.
+- User action: no flag in a store written before this release names a review by its record, since flags store the hash of the review they name (`review_sha256`) only from #3785 in this release, so after updating none of them reaches a re-review's reviewer, as none sets anything aside. Add again with `flag-review-finding add` each such flag a reviewer should still weigh, which names the review by its record, and resolve the old one.
+- Pull request: #4108
+
+### A failed command's reason is one bounded line
+
+- Level: patch, the wording of `FAILED`, `RETRY`, `UNLISTED`, and `REPOSITORY_FAILED` reasons.
+- Contract: none.
+- User action: none. A review whose condition script, git command, gh call, or Copilot CLI version check fails names the reason on one line, cut past 500 characters with `...` marking the cut. A condition script keeps the end of the first 64 KiB of what it printed, which its runner keeps; git, gh, and Copilot CLI keep the start, and a gh failure keeps whole the note after it that says a change's outcome is unknown or how many retries a read gave up after.
+- Pull request: #4108
+
+### A refusal of a reviewer's result no longer quotes a key the reviewer wrote
+
+- Level: patch, a defect fix with no contract change.
+- Contract: none.
+- User action: none. A reviewer's result or findings file, review-insights' synthesis result, or the run's request, materialization record, or source snapshot metadata whose JSON repeats a key is refused as "the JSON repeats a key in one object", without the key. One that holds a field its format does not list is refused counting the fields ("found an unknown field", "found 2 unknown fields"; a specialist's "result has 2 fields its output contract does not list") rather than naming them. The configuration and the other files the maintainer writes still name both. A Copilot CLI result that is not valid JSON also names its staging file, and `review_post` names a findings file that is not valid JSON by its path. A renamed or copied file whose earlier path a reviewer prompt cannot carry is now an unavailable source, as one whose new path is refused already was.
+- Pull request: #4104
+
+### A folded block scalar in frontmatter keeps its lines' trailing spaces and tabs
+
+- Level: patch, a defect fix: the frontmatter reader now reads a `>` value as YAML does.
+- Contract: none.
+- User action: none. A skill or agent whose folded `description` or other `>` value ends a line in spaces or tabs, or starts with an empty line, now deploys with them kept, as YAML reads it.
+- Pull request: #4105
+
+### Helper refusals name their cause
+
+- Level: patch, defect fixes in what a failure line names.
+- Contract: `update-coding-agent-skills` `FAILED`.
+- User action: none. Three helper lines change:
+  - `release_tags.py --naming`, which update-coding-agent-skills runs, prints `FAILED git rev-parse: <reason>` where git's `rev-parse` failed, such as for a pinned commit the clone lacks, in place of `FAILED git for-each-ref: <reason>`.
+  - `private_folder.py temporary-directory <path>` prints `FAILED the temporary directory <path> is not a folder` for a file. On Linux and macOS, update-coding-agent-skills run where `TMPDIR` names a file now stops with `FAILED cannot make update.sh's temporary files: the temporary directory <path> is not a folder`, before `mktemp` fails on it later; set `TMPDIR` to a folder. On Windows the helper now also refuses a folder that does not exist, as it already did elsewhere. No user path meets that there: `update.sh` does not run the helper under Git Bash, and every Python caller passes the default temporary directory, which exists.
+  - A `source.json` whose ID exceeds 128 characters is refused as `names a source ID that exceeds 128 characters`, as the deployer refuses it.
+- Pull request: #4105
+
+### The hub guard judges push's destination and git's dashed programs
+
+- Level: patch, a fix to the guard's refusals in an opted-in clone; no shipped skill or deployer contract changes.
+- Contract: none.
+- User action: none; in a clone with `coding-agent-skills.hubGuard` on, push to a remote by its name, as `git push -u origin <branch>`, rather than to a URL written in the command.
+- Pull request: #4106
+
+### review-prs audits the skills a pull request changes, when a reviewer manifest asks for it
+
+- Level: minor: a new optional manifest condition and suite profile, with nothing removed or renamed. A manifest that already sets `shares_files` also meets a change in how a re-review routes: its sharing specialist, when it runs, now gives the disposition of each prior finding in its own category, which the file's owner gave before, so a repeat of it keeps its link.
+- Contract: `docs/code-review-operations-contract.md`, `deploy-meta/review-prs.json`.
+- User action: none, for the routing change either. Deploying `review-prs` now deploys `audit-skill` with it as a skill dependency, which needs nothing `review-prs` does not already need; the skill-audit specialist runs that deployed copy, never the pull request's. To audit skill folders in your repository's reviews, add the `skill-audit` specialist and its `suite:skill-audit` condition to your specialists manifest, as "Skill folders" in `docs/code-review-operations.md` shows.
+- Pull request: #4101
+
+### A folder move reserves its destination on macOS and Linux file systems without the no-replace rename
+
+- Level: patch, a defect fix in how the deployer moves a folder on a file system or C library without the no-replace rename.
+- Contract: none.
+- User action: none, unless a run stopped while it moved a folder on macOS or Linux and its recovery stops on a `WARNING` naming two paths, one an empty folder: remove only the path that is an empty folder, never the copy beside it, and rerun, as "When recovery fails" in `docs/recovery.md` says. After a committed run, an empty folder the `WARNING` `An empty folder was left at <path>` names, beside its item or under `.backups/<run-id>/`, holds nothing and may be removed.
+- Pull request: #4093
+
+
+### The deployer waits out another process holding an item open on Windows before it moves or deletes it
+
+- Level: patch, a defect fix in how the deployer moves and deletes an item another process holds open.
+- Contract: none.
+- User action: none. On Windows, a deployment, a rollback, or recovery whose move or deletion meets a runtime or script holding a skill's file open now waits briefly and tries again, where it failed at once and rolled back or stopped; a refusal that lasts past the waits is reported as before, about a third of a second later.
+- Pull request: #4092
+
+
+### The hub guard reads globs and brace expansions whole and refuses send-pack into a hub
+
+- Level: patch, a fix to the guard's refusals in an opted-in clone; no shipped skill or deployer contract changes.
+- Contract: none.
+- User action: none; in a clone with `coding-agent-skills.hubGuard` on, write a git call's words, a redirection's target, and a `send-pack` repository as literal paths outside the hub.
+- Pull request: #4091
+
+### curate-agent-memory reads MEMORY.md while another session replaces it
+
+- Level: patch, a defect fix that changes no argument, status line, or exit code.
+- Contract: none.
+- User action: none. On Windows, a `reindex --write` that meets another session's replace of `MEMORY.md` no longer rebuilds it from scratch, losing its order and headings, and `audit`, `reindex`, and `delete` no longer refuse the memory directory for a moment.
+- Pull request: #4099
+
+### audit-skill's inventory can be held to a review's source snapshot
+
+- Level: minor, new output lines, printed only when a review's input holds the inventory to a snapshot, as audit-skill's review input does for review-prs' skill-audit specialist (#4098, #4101, later in this release).
+- Contract: `audit-skill` `OUTSIDE_UNREAD`, `audit-skill` `SCRIPT_UNREAD`, `audit-skill` `WITHHELD`; `WITHHELD` names the path in the snapshot it refuses.
+- User action: none.
+- Pull request: #4089
+
+### audit-skill's `tools` no longer fails on an unreadable file whose settings it never reads
+
+- Level: patch, a command that failed on a file whose content it never used now measures the skill; `inventory`, which sizes every file, still fails on it.
+- Contract: none.
+- User action: none.
+- Pull request: #4089
+
+### audit-skill reports an exit whose code another command gives as unread, not as a mismatch
+
+- Level: minor, since `UNREAD_EXIT` gains a value form, `<started with errexit: <file> line <n>>`, and the inventory reports as unread exits it settled, a new output form the Levels list gives the minor level, though the user does nothing.
+- Contract: `audit-skill` `EXIT_MISMATCH`, `audit-skill` `EXIT_UNREAD`, `audit-skill` `UNREAD_EXIT`.
+- User action: none. A stated exit code that comes from argparse's `parser.exit`, `os.exec*`, `set -e`, a bare `exit`, an `exec`, or a Bash script's last command now prints `EXIT_UNREAD` rather than `EXIT_MISMATCH`, so `EXIT_MISMATCH` becomes rarer. The `UNREAD_EXIT` lines after it name each such exit, such as `UNREAD_EXIT <script> 1 <started with errexit: SKILL.md line 7>`, for a hand read. That read decides the finding: the code stands only when the exit is in a script the stated line's command runs and can give that code.
+- Pull request: #4085
+
+### A move refuses a destination another program makes in its window, on macOS and Linux
+
+- Level: patch, a defect fix in how the deployer renames, and the path a refused move names on Windows.
+- Contract: none.
+- User action: none. On a file system or C library without the no-replace rename (exFAT or FAT on macOS; NFS, SMB, WSL's drvfs or FUSE on Linux; glibc before 2.28), a file move keeps the check before the rename, and a folder move first makes an empty folder at its destination and renames onto it (#4093, later in this release), so a folder another program makes there is refused and both are kept. A run stopped between the two leaves that empty folder, which recovery stops on, or warns of after a commit; remove it as "When recovery fails" in `docs/recovery.md` says.
+- Pull request: #4079
+
+### A lock file that is not a regular file is refused by its kind and kept
+
+- Level: patch, a defect fix in the deployment, review and prune locks.
+- Contract: none.
+- User action: none. A FIFO, a socket, or a link to a device at a review lock's `.held` file is refused as `Cannot open lock <path>: [Errno 22] it is not a regular file, so its lock is not tried` and kept. It was refused as `Cannot lock <path>: Operation not supported`, whose step sent the folder to a local disk, and deleted. One put at the deployment's lock file after its look is refused as `Could not open the deployment lock: <path>: it is not a regular file, so its lock is not tried` and kept.
+- Pull request: #4079
+
+### The dry run refuses an interrupted run its recovery would refuse, with recovery's own warnings
+
+- Level: patch, a fix that makes the dry run keep a promise `docs/recovery.md` already made: that `cannot be recovered automatically` means the next deployment would stop too.
+- Contract: `deploy.py` `--dry-run`.
+- User action: none. `--dry-run` with an interrupted run whose recovery would refuse it now exits 1. It prints `Recovery of run <run-id> would stop:`, the `WARNING` lines recovery would print, and `ERROR: Run <run-id> cannot be recovered automatically; the next deployment will stop until it is reconciled by hand.`, where it said `Pending recovery` and exited 0. Reconcile the run as "When recovery fails" in `docs/recovery.md` says. Where the dry run cannot judge a step as recovery would, it exits 1 with `ERROR: The dry run cannot tell whether the next deployment will recover run <run-id>: <path>: <reason>.`; the deployment is not refused by it.
+- Pull request: #4084
+
+### The reviewer guard retires a reviewer whose run is gone or whose claim is unreadable, and denies a `..` a link could redirect
+
+- Level: patch: a fix that refuses what was wrongly allowed, with new refusal texts.
+- Contract: `docs/code-review-operations-contract.md`.
+- User action: none. A reviewer that writes a path with `..` outside the skills folder is denied with the step to give the path without it.
+- Pull request: #4078
+
+### `prepare` refuses a run whose path a command's double quotes cannot keep
+
+- Level: patch: a run its reviewers could never read now fails at once, naming the path and the remedy, instead of failing every reviewer's source command.
+- Contract: `review-prs` `FAILED`, `review-document` `FAILED`, `review-insights` `FAILED`.
+- User action: if `prepare` refuses a run for its path, set `TMPDIR`, or `TEMP` on Windows, to a folder whose path holds no double quote or curly double quote, backtick, dollar sign, line break, or two backslashes in a row, and does not end in a backslash; or, for the script path, install the skills in such a folder. If `review-insights report` refuses a synthesis for its path, write the report in such a folder.
+- Pull request: #4078
+
+### Reviewer guard hooks and the hub guard read their event as UTF-8 on Windows
+
+- Level: patch, a defect fix that changes no argument, status line, or exit code.
+- Contract: none.
+- User action: none. On Windows, a review whose diff, result file, or reviewer messages hold U+201D, or another character code page 1252 cannot decode, no longer ends with every line of the diff unread or a reviewer unable to write its result. The hub guard no longer blocks a command holding such a character.
+- Pull request: #4088
+
+### audit-skill audits a skill whose command runs a script in a language it does not read
+
+- Level: minor, since `UNREAD_EXIT` gains a new value form, `<the whole .<suffix> script, not read>` or `<the whole script, not read>`, a new output form that the Levels list in `docs/releasing.md` gives the minor level, though the user does nothing.
+- Contract: `audit-skill` `FAILED`, `audit-skill` `UNREAD_EXIT`, `audit-skill` `EXIT_UNREAD`, `audit-skill` `UNEXPLAINED`.
+- User action: none. A skill whose command runs a `.js`, `.mjs`, `.cjs`, or `.ts` script no longer stops the audit with `FAILED cannot read <script>: not Bash the grammar reads (...)`. Such a script is reported as unread: a stated exit code no other script gives prints as `EXIT_UNREAD`, followed by `UNREAD_EXIT <script> 1 <the whole .js script, not read>`, and each status word its text holds that the skill never names prints as `UNEXPLAINED`, for a hand read.
+- Pull request: #4080
+
+### audit-skill suggests a cheaper skill model only for a skill started with /name
+
+- Level: patch, since the guidance follows the skills page as it reads now.
+- Contract: none.
+- User action: none. The `MODEL` suggestion to try `model: haiku`, and its warning about later subagents, are made only for a skill users start with `/name` or one that runs with `context: fork`, since a skill's `model` changes nothing when Claude starts the skill itself.
+- Pull request: #4080
+
+### A file in the place of skills/ or deploy-meta/ is refused as the source's content
+
+- Level: patch, the wording and step of a refusal of a broken source tree.
+- Contract: none.
+- User action: none. A source whose `skills` or `deploy-meta` is a file, not a folder, is now refused with `ERROR: skills is not a directory: <path>` (or `deploy-meta`) and a step to replace it with a folder, and a source with no `skills` with `ERROR: No skills folder at <path>` and a step to add one, where each said to check that the checkout is complete. Under `--at`, those refusals, and one of a skill file whose name is not valid UTF-8, end with the step naming the commit.
+- Pull request: #4077
+
+### A review attempt is spent only once its reviewer has ended
+
+- Level: minor: a fix that gives two status lines a new value and meaning. `check`'s `RETRY` carries a new reason, which step 4 of review-prs and review-document acts on, and `check` now prints `RUNNING` for a subagent reviewer, where it printed it only for the Copilot CLI host. Restarting the session is optional, since a claim the earlier agent definition makes is judged as before.
+- Contract: `docs/code-review-operations-contract.md`, `review-prs` `RETRY`, `review-prs` `RUNNING`, `review-document` `RETRY`, `review-document` `RUNNING`.
+- User action: none required. To get the new judgment, deploy again, or update the plugin, and start a new Claude Code session so the reviewer agent's Stop hook loads.
+  - `check` now prints the same `RETRY` with the reason `no reviewer has started this attempt; start one if you have not started it` for an attempt whose reviewer has not started, and `RUNNING` for one whose tracked reviewer is still going. An attempt is spent once its reviewer has ended, or an hour after its own hand-out. `wait-reviewers` stops reporting a role `RUNNING` once the guard records that its reviewer ended, and leaves it for `check`.
+- Pull request: #4074
+
+### A diff line Read returned as Windows-1252 counts as read, and wait-reviewers waits for a reviewer still reading its diff
+
+- Level: patch, a fix of a defect only on `main` since #4066, which no release holds, and a `READY` that now waits for a reviewer still reading its diff.
+- Contract: `docs/code-review-operations-contract.md`: the `code-review-reviewer` agent's PostToolUse hook, which now credits a line Read returned as one whole decoding, UTF-8 or windows-1252, each line on its own, and logs `{"unmatched": [line, total]}` for a first line it returned as neither; `review-prs` `READY`, which now also means each role owes no line of its diff.
+- User action: deploy again. A run's read log may now hold the `unmatched` entry, which an earlier release refuses as a log line of another shape, so finish a run with the release that prepared it.
+- Pull request: #4073
+
+### audit-skill reads each exit only where it is written, and names every unread exit an EXIT_UNREAD rests on
+
+- Level: minor, a new printed line and a narrower reading that reports some exits as unread where it settled them, before 1.0.0.
+- Contract: `audit-skill` `EXIT_UNREAD`, `audit-skill` `EXIT_MISMATCH`, `audit-skill` `UNREAD_EXIT`.
+- User action: none. After the last `EXIT_UNREAD` line comes an `UNREAD_EXIT <script> <line> <expression>` line for every exit they rest on, and only the scripts the skill reaches count: its own, those its commands run and the scripts beside them, and each ejryan89-skill-core module one of those imports. These forms that audit-skill settled are now unread where written: an exit call bound to a name, unpacked, or given to `functools.partial` or `getattr`; `sys`, `os`, or `builtins` taken as a value; `raise Usage(3)` of the skill's own SystemExit subclass that passes its callers' code on; an imported `main()`'s returns; a decorated function's or an `async def`'s returns; a class with another module's base that sets its own code; another module's `run_main`, and the skill's own referred to otherwise than by a plain call; and any import of a module that is neither Python's own nor read by the scan, even one never called. An `__name__` or `__doc__` of an exit call, and a data-only reference to a module's own function or class, are no longer unread. A Python script is read as exiting 1, which an uncaught exception gives, and `from argparse import ...` as exiting 2.
+- Pull request: #4065
+
+### audit-skill settles a status word or a stated exit code only from the scripts the skill reaches
+
+- Level: patch, a defect fix that may report an `UNPRINTED` or an `EXIT_MISMATCH` line where audit-skill settled one before.
+- Contract: `audit-skill` `UNPRINTED`, `audit-skill` `EXIT_MISMATCH`.
+- User action: where audit-skill now reports `UNPRINTED` or `EXIT_MISMATCH` for a word or a code only an ejryan89-skill-core module no script of the skill reaches (imports or runs) gives, name a word or code a script the skill reaches gives. No skill in this repository gets one.
+- Pull request: #4065
+
+### A reviewer's read of its diff is counted, and a gap makes the review INCOMPLETE
+
+- Level: minor, a new record version and a new field, and a review that had been approved may now read `INCOMPLETE`.
+- Contract: `docs/code-review-operations-contract.md`: the review record (`schema_version` 4, each reviewer's `diff_read`, and `INCOMPLETE` for a diff not read in full); the run's `run.json` (`schema_version` 3, each role's `diff_file`); the `code-review-reviewer` agent's PostToolUse hook; an empty `DIFF_FILE` failing its pull request's `check`; the reviewer prompts' whole-diff rule. `review-prs` `RECORDED`, `review-document` `RECORDED`, for the `diff=<full|partial|unknown>` token.
+- User action: deploy again, so the reviewer agent carries its new hook. A run prepared, or a review-insights synthesis staged, before the update is refused with its remedy: prepare or stage it again. A script that reads the `RECORDED` line's fields by position reads the report path one field later. #4116 later in this release moved the record on to version 5, so a user updating from v0.15.0 gets version 5 records, which v0.15.0 cannot read: update every machine that reads the review archive together. #4073 later in this release also credits a diff line Read returned as windows-1252.
+- Pull request: #4066
+
+### audit-ai-config checks every repository's agent support, whatever keeps its instructions
+
+- Level: minor, since a printed result line takes a new meaning and some repositories' exit codes change.
+- Contract: `audit-ai-config` `RESULT`, `audit-ai-config` `SCOPE`, `audit-ai-config` `FINDING`, `audit-ai-config` exit status.
+- User action: none. Read `RESULT INCONCLUSIVE` by the reason the skill now gives with it.
+  - A repository without the retired generator scheme gets the MCP, layering, skill and agent, Claude Code, and Codex checks, and a `RESULT COMPLIANT` (exit `0`) or `RESULT ERRORS` (exit `1`) where it got `RESULT INCONCLUSIVE`. Its `SCOPE` is `file-derived` or `no-declared-scope`, where it was `not-applicable`.
+  - `RESULT ERRORS` now takes precedence over `RESULT INCONCLUSIVE`. `RESULT INCONCLUSIVE` now means no `ERROR`, with the reason in the lines beside it: nothing to audit (`SCOPE not-applicable`), no runtime the files show outside the scheme (`SCOPE no-declared-scope`), or a manifest naming another canonical source (`AUTHORITY alternative`).
+  - Outside the scheme, a `.github` folder alone no longer brings Copilot CLI or code review into scope, and an `AGENTS.md` or a `CLAUDE.md` alone does not bring Copilot CLI either: only a file of Copilot's own does. Code review is never checked there. "No instruction source" for Codex, Copilot CLI/app, or the cloud agent is a `WARNING`, not an `ERROR`.
+  - Outside the scheme, without a `CLAUDE.md` at the root or at `.claude/CLAUDE.md`, Codex's root file is named in an `INFO`, `Codex: effective root source: <file>`, in place of the findings that presume a `CLAUDE.md`. The cloud agent's root `AGENTS.md` is named the same way. Inside the scheme those findings stay.
+  - A nested `AGENTS.md` under a root `AGENTS.md` that redirects to a missing `CLAUDE.md` no longer draws Codex's or the cloud agent's root-adapter `WARNING`, in a conforming repository too.
+  - A root `AGENTS.md` that only redirects to a `CLAUDE.md` the repository holds in neither place is an `ERROR` in a conforming repository and a `WARNING` outside it, where it was an `INFO`.
+  - Outside the scheme, an `AGENTS.override.md` beside a `CLAUDE.md` is an `INFO`, or a `WARNING` where a root `AGENTS.md` redirects to `CLAUDE.md`; inside it, the `ERROR` stays. Inside the scheme, an override over the generated adapter whose `CLAUDE.md` is missing is an `ERROR` saying so.
+  - An empty root file Codex chooses, which leaves it no root instructions, takes the no-source severity: a `WARNING` outside the scheme, an `ERROR` inside it.
+  - Copilot CLI/app no longer counts a root `AGENTS.md` that only redirects to a missing `CLAUDE.md` as a source: alone it is a finding of the no-source severity, `Copilot CLI/app: AGENTS.md redirects to CLAUDE.md, which is missing — the redirect is all Copilot CLI/app loads`.
+  - Outside the scheme, a root `CLAUDE.md` where no file shows Codex gets an `INFO` saying Codex loads none of its instructions.
+  - Outside the scheme, a `SCOPE no-declared-scope` run, such as one over a repository holding only `.claude/settings.json` or `.mcp.json`, is still `RESULT INCONCLUSIVE`, now with those files' checks run; its `SCOPE` line was `not-applicable`.
+  - With `--json`, `exitCode` `1` with an `ERROR` finding means errors, and without one inconclusive.
+- Pull request: #4062
+
+### audit-ai-config names a CLAUDE.md import it does not read surely as unknown
+
+- Level: patch, a defect fix: imports the audit could misplace are named as unknown instead.
+- Contract: `audit-ai-config` `FINDING`.
+- User action: none.
+  - Each `CLAUDE.md` that holds an import the audit does not place gets one `limitation` `INFO`: "Holds <paths> where the audit does not read the Markdown as Claude Code's lexer may, so whether each loads is unknown, and one holding markup was not examined for a missing file; to import a file surely, write the import at a line's start or after a space in a paragraph, heading, or list item at the line's start with one space after its marker; with no *, _, [, ], (, ), <, >, !, `, or backslash in its path where that paragraph holds markup, and no `, >, ), or ] after it there; with no underline or break line directly beneath it and a blank line before each comment above it; and above the file's first blockquote, HTML, indented fence, or link reference definition; known-limitations.md names each form the audit reads". With `--relay` it is relayed as a limitation.
+  - It replaces the `INFO` lines that named imports in or after the first blockquote, those read apart with a blockquote's link labels, those in a file past the budget or nesting cap, and those inside HTML.
+  - The hedged missing-file `WARNING` reads "Import <path> stands where the audit does not read the Markdown as Claude Code's lexer may, so whether it loads is unknown; if it does, it names no file".
+  - Move an import the `INFO` names into a form it describes to have it placed and checked.
+- Pull request: #4057
+
+### review-document cleans up a failed build's --output, refuses a curly double quote in it, and says why a case-renamed document is reviewed whole
+
+- Level: minor: `build`'s `FAILED` line gains a refusal and two endings, and `BASE none` gains reasons, a case-renamed document with a second hard link moving from its committed base to none. Before 1.0.0 a minor carries this.
+- Contract: `review-document` `FAILED`, `review-document` `BASE`.
+- User action: none, with the following changes in what you see.
+  - **Curly double quotes:** an `--output` holding U+201C, U+201D, or U+201E is now refused with `FAILED <path> holds <character>, which a quoted argument does not keep; name another --output`, so name another folder.
+  - **A failed build:** it now removes each fixture folder it made in `--output` whole, with its contents, and the folders it made for `--output`, the directory and any missing parent, only while they hold nothing, so the same `--output` works on the next run. It removes a folder only while the entry at its path is still the one it made. A folder it left is named on the `FAILED` line after the build's reason: `; left <folder>, which could not be removed: <why>`, or `; left <folder>, which is no longer the folder this build made`.
+  - **A case-keeping checkout:** a hard link spelled in another case than a committed file is now reviewed whole, with `BASE none the file is not committed`.
+  - **macOS and Windows:** a document renamed only by case that has a second hard link is now reviewed whole, with `BASE none git tracks <name>, and this file has a second hard link, so whether that is this file cannot be told`, where it was reviewed against its committed version.
+  - **A folder that cannot be listed:** where such a folder stops that check, the reason is `BASE none git tracks <name>, and whether that is this file cannot be told: <reason>`.
+- Pull request: #4048
+
+### A specialist whose manifest sets `cites` names the code each finding is about, and the review checks it
+
+- Level: minor, a new optional specialist manifest key and a new optional finding field in specialist results, adapter results, and records, which an earlier release refuses. Before 1.0.0 a minor carries this.
+- Contract: `docs/code-review-operations-contract.md`, `skills/ejryan89-code-review-core/references/review-adapter.schema.json`.
+- User action: none to keep reviewing as before: a specialist without `cites` is given the same prompt and judged as before. To use it, set `"cites": true` on a specialist whose instructions report code outside its added lines, but only once every machine that reviews with that manifest runs this release. An earlier release refuses a manifest that sets `cites`, and a record that holds `cited`, so once a flagged review is archived, an earlier release cannot read that pull request's records. Each finding of a flagged specialist names the code it is about in `cited`, which the review quotes as its evidence, and the report and a posted comment add a Cited line when that code is not the finding's own line. An entrypoint reviewer's result that gives `cited` is refused. This repository's own reviewer sets `cites` from #4054, later in this release.
+- Pull request: #4046
+
+### A rollback and a committed run's cleanup judge a copy again at .<item>.deploying-chk before deleting it
+
+- Level: patch, a fix that adds one reserved name, two recovery stops, and one plan refusal, with no change to any command, option, or exit code.
+- Contract: none.
+- User action: none, unless a line below appears.
+  - `Both <item> and .<item>.deploying-chk exist during rollback`, or `Cannot restore <item> while .<item>.deploying-chk exists during rollback`, stops recovery. Compare the copy at the checking name with the item, keep whichever you want, move the other out of the root, and rerun.
+  - `Refusing to deploy '<item>': a copy the deployer was checking is at <path>` refuses the item, in the dry run too. Take the same step.
+  - On Windows, a rollback renames the copy twice, so a scanner holding a file in it can now fail the second rename. Recovery stops as for any refused move, and a rerun retries it.
+- Pull request: #4042
+
+### The deployer waits out a reader holding the manifest, and check and verify a deployment replacing it, on Windows
+
+- Level: patch, a fix that adds a short wait and retry to a write and a read, with no change to any command, line, or exit code.
+- Contract: none.
+- User action: none. On Windows:
+  - a deployment whose write of the manifest meets another process holding it open now waits briefly and tries again, where it failed and rolled back, and so does `python deploy.py configure` for the configuration;
+  - `python deploy.py check` and `python deploy.py verify` run while another deployment replaces the manifest now read it, where they stopped with `Could not read the manifest`, or answered as though nothing were deployed.
+
+  On every platform, a manifest the user may not read is refused as before, about a third of a second later.
+- Pull request: #4041
+
+### curate-agent-memory's skill-source waits out a deployed manifest Windows hides during a deployment
+
+- Level: patch, a fix that adds a short wait to a read, with no change to any argument, line, or exit code.
+- Contract: none.
+- User action: none. On Windows, `skill-source` run while a deployment replaces the deployer's manifest now reads it, where it could read as no deployment or fail to read the manifest. With no manifest at all it answers about a third of a second later.
+- Pull request: #4044
+
+### Printed lines show every character that renders as nothing as an escape
+
+- Level: patch, a hardening fix that changes how a printed line shows an invisible character and adds no argument, line, or exit code.
+- Contract: `ejryan89-code-review-core` `COMMENT`, `ejryan89-code-review-core` `BODY`, `review-insights` `RECOMMENDATION`, `review-insights` `ANALYZER`, `review-insights` `DECIDE`, `ejryan89-skill-core` `FAILED`.
+- User action: none. A line any skill prints, and a review's Markdown report, now show each character that renders as nothing as its escape, where they showed the character itself, so no text hides in a `review-prs` posting draft you approve. That covers U+034F COMBINING GRAPHEME JOINER, a variation selector, a Hangul filler, and an unassigned code point, besides the format characters already escaped. A single emoji or text presentation selector right after a visible character still prints as it is, so an emoji reads as before. review-insights' `RECOMMENDATION`, `ANALYZER`, and `DECIDE` lines show such a character in a subject as `?u` and its hex digits, and `decide` accepts the subject as printed. A temporary directory whose path holds such a character is refused with `FAILED ... holds a character a line shows only as a space or an escape`: set `TMPDIR` to one without.
+- Pull request: #4032
+
+### Paths a line cannot print as it is are refused, not printed escaped
+
+- Level: minor, a fix that fails closed where a printed path named another file, and refuses configured paths it accepted before. Before 1.0.0 a minor carries this.
+- Contract: `docs/code-review-operations-contract.md`, `ejryan89-code-review-core` `FAILED`, `update-pr-dashboard` `FAILED`, `review-document` `FAILED`, `review-document` `UNSEARCHED`, `ejryan89-skill-core` `FAILED`, `curate-agent-memory` `FAILED`, `curate-agent-memory` `NOTE`, `audit-skill` `FAILED`, `dotnet-format` `FAILED`, `dotnet-format` `REFUSED`, `repo-cleanup` `ERROR`, `dotnet-dependencies` `SDK_NOT_ASKED`, `dotnet-dependencies` `FAILED`, `audit-ai-config` `FINDING`.
+- User action: if `review_config.py validate` now refuses a path field with "holds a character a line shows only as a space or an escape, or ends in whitespace a line drops", move or rename that folder or file to a path without a control character, a tab, an invisible character, or trailing whitespace, and update the field. A review-prs `enumerate --output` or update-pr-dashboard `collect --output` path, a review-document `--output` or document name, a dotnet-dependencies `graph --output`, curate-agent-memory `audit --output`, or `review_config.py write --output` path, and a temporary directory such as `TMPDIR` are refused the same way: name one without such a character. curate-agent-memory refuses such a memory directory or repository and passes over such a skill source; audit-skill refuses to audit a skill at such a path; dotnet-format fails on such a repository root, which now includes one holding two spaces in a row, and passes over such a solution; repo-cleanup reports such a repository as an `ERROR` and leaves it alone. This includes a path holding U+200C or U+200D, as Persian and Indic names and joined emoji do. Rename the folder, or work from a path without such a character, and for dotnet-format, without two spaces in a row. dotnet-dependencies offers no `--project` rerun for such a project, and audit-ai-config says when a finding's path names another file, so review that file by hand. The shepherd repository skill prints `MERGED_UNPRINTABLE #<number> worktree "<path>"` for such a merged worktree, which you retire by hand from the hub, finding it with `git worktree list`, and `UNPRINTABLE_BRANCH #<number> <branch>` for such a branch, which it tells you about rather than messaging a session.
+- Pull request: #4032
+
+### A replayed rollback keeps an adopted item's restored copy
+
+- Level: patch, a fix: recovery no longer deletes an item an earlier rollback restored.
+- Contract: none.
+- User action: none. A deployment whose recovery replays a rollback of an adopted item, or of one force-replaced with a copy identical to the deployed one, now leaves the item as the earlier rollback restored it, where it deleted the item and stopped with `Both <item> and backup are missing during rollback`.
+- Pull request: #4030
+
+### A reviewer manifest can hold a specialist to reading each file it reviews
+
+- Level: minor, a new manifest value and a new refusal. Before 1.0.0 a minor carries this.
+- Contract: `docs/code-review-operations-contract.md`, the specialists manifest's `reads_source` value `"files"`, "The source read's proof", and `review-prs` `RETRY`, whose new reason starts `the reviewer did not read`.
+- User action: redeploy before reviewing a repository whose manifest sets `reads_source: "files"`: `prepare` and `validate-reviewer` read the manifest from the pull request's base, and an earlier release refuses the value. A manifest that does not set it needs nothing.
+- Pull request: #4023
+
+### The No source read note prints on a change of any size, and unread_source_lines only words it
+
+- Level: minor, a configuration value's meaning changes: it no longer decides whether the note prints. Before 1.0.0 a minor carries this.
+- Contract: `docs/code-review-operations-contract.md`, its `unread_source_lines` configuration value.
+- User action: none. A `review-prs` or `review-document` report now names each reviewer that read no file of the source snapshot whatever the pull request's size. A change of at most `unread_source_lines` lines (200 by default) is called small in the note, as in `this small 69-line change`, and a change that adds or removes no line, such as a binary-only one, is `this change, which adds or removes no line`. A configuration that set `unread_source_lines` high to quiet the note can no longer do so.
+- Pull request: #4013
+
+### audit-ai-config reads CLAUDE.md imports as Claude Code's lexer does, and names those from a blockquote on as unknown
+
+- Level: patch, a fix of how imports are read, with no argument, status line, or exit code changed.
+- Contract: none.
+- User action: none. `claude-memory` findings for a `CLAUDE.md` file's imports may move: an import Claude Code loads that the audit named only inside HTML, or did not name, is named, and one it does not load is no longer named. From the first blockquote, or the list that holds it, to the end of the file, every import is named as unknown, in the one `limitation` `INFO` per file that #4057 later in this release introduced, which also says how to write an import the audit places. An import there written with no markup, a path in a fenced code block included, still draws the missing-file `WARNING`, which says whether it loads is unknown.
+- Pull request: #4010
+
+### audit-skill says when a repeated key leaves a subagent's setting unread
+
+- Level: minor, a new printed line that fails closed where the reader failed open.
+- Contract: `audit-skill` `PINNED_UNREADABLE`, `audit-skill` `PINNED_SUBAGENT`.
+- User action: none. `tools` prints `PINNED_UNREADABLE <file> <reason>` for each file where a key repeats where it reads a subagent's model or effort: a JSON data file one of whose objects repeats a key, a reference's frontmatter or an agent definition that writes `model` or `effort` twice, or a script's dict literal that repeats a setting key. It is printed beside the `PINNED_SUBAGENT` lines, never in place of one, and exits 0. A reference whose frontmatter refuses one setting key's value, as `effort: [low]`, now prints the other key's `PINNED_SUBAGENT` line, where it printed none.
+- Pull request: #3995
+
+### audit-ai-config reads three CLAUDE.md forms as Claude Code's lexer does
+
+- Level: patch, a defect fix that changes which findings the audit gives, with no argument, status line, or exit code changed.
+- Contract: none.
+- User action: none. #4010 and #4057 later in this release replaced the reading this fix patched, so a user updating from v0.15.0 meets #4057's: an import in the block of a lone tag such as `<img src="logo.png">` right after a heading or a thematic break is named as unknown in the `limitation` `INFO`, and one written with no markup there is still examined for a missing file, whose `WARNING` says whether it loads is unknown. An import in a code span is not an import, a list item's text that a `===` underline makes a heading included.
+- Pull request: #3978
+
+### A verbose validation run prints each policy check's seconds, and the legs deal the policy checks by them
+
+- Level: patch, contributor tooling: a new line under `-v` and a deal by recorded seconds, with no change to any option, exit status, or what a run selects.
+- Contract: none.
+- User action: none. A maintainer refreshing `tests/validation/job_seconds.json` gets the policy checks' seconds in it too.
+- Pull request: #3988
+
+### A Ctrl-C while a command is being put in its process tree no longer leaves it suspended or running
+
+- Level: patch, a fix that keeps the tree's promise that no command runs or waits outside it, and changes no printed line or exit status.
+- Contract: none.
+- User action: none.
+- Pull request: #3987
+
+### `deploy.py check` names the machine on a `Platform` line, and a machine outside the tested platforms as `UNTESTED`
+
+- Level: minor, a new `check` report line and action, `Platform` and `UNTESTED`, that change no exit status or behavior.
+- Contract: none.
+- User action: none. On a machine `check` reports as `UNTESTED`, read "Tested platforms" in `docs/installation.md`. Where Windows refuses every command, install the machine's native Python.
+- Pull request: #3976
+
+### audit-skill reports each role a JSON data file pins, at its own line
+
+- Level: patch, a fix that prints a line the contract already promised for each pin.
+- Contract: `audit-skill` `PINNED_SUBAGENT`.
+- User action: none. An audit of a skill whose JSON data file sets the same model or effort for several roles now prints a `PINNED_SUBAGENT` line, and may raise a finding, for each role, where it printed one for the first role alone.
+- Pull request: #3965
+
+### On Windows, a command is let run from a snapshot of its own threads, and a Python that cannot take one has every command refused
+
+- Level: minor, a refusal no document promised for a Python of another architecture than the machine's, which only that Python may meet. Before 1.0.0 a minor carries this.
+- Contract: none.
+- User action: none on a Python of the machine's own architecture, the one the Windows legs test, where a short command now starts faster on a busy machine. Under a 32-bit Python, or an x64 Python emulated on ARM64, Windows may refuse the thread capture, and every command the deployer or a skill starts is then refused, as `it could not be resumed in its Windows job object: PssCaptureSnapshot failed: ...`, rather than run outside its job. Install the machine's native Python to fix it.
+- Pull request: #3961
+
+### audit-ai-config reads the Markdown around a CLAUDE.md import as Claude Code's lexer does
+
+- Level: patch, a defect fix that changes which findings the audit gives, with no argument, status line, or exit code changed.
+- Contract: none.
+- User action: none. #4010 and #4057 later in this release replaced this reading, so a user updating from v0.15.0 meets #4057's: an import whose surrounding markup the audit does not read surely, such as `_a _@c.md_` or `x*@c.md*`, is named as unknown in one `limitation` `INFO` per `CLAUDE.md`, not placed as `c.md` or read as no import. The readings-disagree `INFO` this pull request added is gone. A `~` is still plain text, so `~a @c.md~` names `c.md~`.
+- Pull request: #3954
+
+### Windows link handling in the shared readers, the locks, and the deployer's staged writes
+
+- Level: patch, a fix with no new command, option, or printed line: the refusals are the ones Linux and macOS already gave.
+- Contract: none.
+- User action: none. On Windows, a run that failed with `ValueError: not a symbolic link` on a path through an app execution alias or a WSL link now names that path as one it does not follow, and a link to nothing at a lock or staged file's path is refused with the message other platforms gave.
+- Pull request: #3947
+
+### An incremental re-review holds a reviewer role to a source read only when it is given a file no reviewer has seen
+
+- Level: patch, a defect fix that stops refusing results a review legitimately produces, with no change to a printed line or exit code.
+- Contract: `docs/code-review-operations-contract.md`.
+- User action: none. A specialist that sets `reads_source` is held in an initial review, a full re-review, and an incremental re-review that gives it a file the previous review left to no reviewer; otherwise, in an incremental re-review, `check` no longer retries or fails it for reading no file of the source snapshot, and its prompt no longer says it would. A run's plan records each such role's decision as `source_read_exempt`.
+- Pull request: #3941
+
+### A review or synthesis run prepared before updating is refused, and a source fetch alone no longer passes the source-read hold
+
+- Level: patch, a defect fix whose new refusal enforces the documented promise that a retry is held to a claim of its own, and names the one action it asks.
+- Contract: `review-prs` `FAILED`, `review-document` `FAILED`, `review-insights` `FAILED`.
+- User action: a run prepared before updating fails with `FAILED <run> the run was prepared by an earlier release of the review pipeline; prepare the review again`: prepare the review again. A reviewer still running in such a run is denied every call, and its `source-file` and `source-search` commands fail with the same line. In `review-insights`, a synthesis that `report` staged before updating is refused when recorded with `FAILED the synthesis run was staged by an earlier release of review-insights; run report again`, and its agent is denied every call with the same reason: run `report` again, then the synthesis. A reviewer held to a source read (`reads_source`) must Read a file of the snapshot. Fetching with `source-file` and searching no longer pass the hold on their own, so the Read of the file `source-file` prints, which the reviewer prompt already asks for, is what counts.
+- Pull request: #3937
+
+### A role's rerun on Claude Code needs a guard claim of its own
+
+- Level: minor. It is a defect fix that fails closed where `check` accepted a result, and a refusal the contract used to state as a limit. The reason and the lines are the ones an unclaimed first attempt already gets.
+- Contract: `docs/code-review-operations-contract.md`, the threat-model row for the reviewer's own behaviour, which now holds each attempt to its own claim, and the "The claim's proof" stated limit, which no longer lets an earlier attempt's claim count for a rerun. A `review-insights` synthesis rerun after a record that refused its result is held to a claim of its own too. The `read_marks` mark this pull request added to `run.json` was removed, with `reads` and `source_reads`, by #3937 later in this release.
+- User action: finish any review in flight with the earlier release before you update. Since #3937 later in this release, a run prepared before updating is refused with `FAILED <run> the run was prepared by an earlier release of the review pipeline; prepare the review again`: prepare it again. A `review-insights` synthesis staged before updating is refused the same way: run `report` again.
+- Pull request: #3930
+
+### A rerun role's files read count each attempt's files
+
+- Level: patch. The count is unchanged for a role with one attempt, and the record format is unchanged.
+- Contract: none.
+- User action: none.
+- Pull request: #3930
+
+### A reviewer manifest can hold a specialist to a source read
+
+- Level: minor, a new optional reviewer-manifest key and a new refusal for roles that set it.
+- Contract: `docs/code-review-operations-contract.md`, the specialists manifest table (`specialists-manifest.specialists[]`), which adds the optional `reads_source` key, and the threat-model row for the reviewer's own behaviour, which now holds a role that sets it to a source read.
+- User action: none. An adapter that wants a specialist held sets `reads_source: true` on it; a manifest that sets it is refused by an earlier release.
+- Pull request: #3925
+
+### The No source read note names every reviewer that read no source file
+
+- Level: patch, a reworded report note that now also names reviewers that only searched.
+- Contract: `docs/code-review-operations-contract.md`, the review configuration's `unread_source_lines` row, whose note now names each reviewer that read no file of the source, whatever it searched.
+- User action: none. #4013 later in this release prints the note on a change of any size and only calls a change within `unread_source_lines` small, so a user updating from v0.15.0 meets the note as #4013's entry describes.
+- Pull request: #3925
+
+### review-insights shows where the last report ended and the days a range leaves out
+
+- Level: minor, new printed lines and a `scope` that takes the report's scope, with the skill's scope step now run every time.
+- Contract: `review-insights` `scope` `--repository` and `--repository-set`, the report's own scope, with which `scope` prints only that scope's lines as the choice `named`; `review-insights` `LAST_PERIOD`, `review-insights` `NEXT_START`, and `review-insights` `NO_PERIOD`, each with the choice `current`, `default`, or `named`; `review-insights` `GAP`; `review-insights` `NO_PREVIOUS_PERIOD`.
+- User action: none. Before asking for the date range, the skill now runs its scope step every time, also when you named the repositories or set, and offers the day after the latest recorded period as the start. A report whose start leaves days after the latest recorded period uncovered prints `GAP <first> <last>`, and the skill asks whether to report again from `<first>`. A synthesis with no earlier period to compare prints `NO_PREVIOUS_PERIOD` with the reason.
+- Pull request: #3922
+
+### Code files under agent-configuration folders are reviewed, held at a path that names no agent folder
+
+- Level: minor, a widened snapshot that reviews files it left out before, a new optional manifest field, and a new diff header line. Before 1.0.0 a minor carries this.
+- Contract: `docs/code-review-operations-contract.md` (under Adapter request, the source snapshot manifest's optional `held` object, mapping each held code file's path to the path it is held at, and the `held:` header line a changed held file's diff block gains; under Threat model, the "Agent-configuration paths" row, which now reads a code file kept in an agent folder at its held path, and the lazy-snapshot row, whose `reads` files are read where the snapshot writes them).
+- User action: none. A review now reads a `.py`, `.pyi`, `.sh`, `.bash`, `.ps1`, `.psm1`, `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.jsx`, or `.tsx` file kept in a `.agents`, `.claude`, `.codex`, `.cursor`, or `.windsurf` folder, held in the snapshot under `source-snapshot-text/` with each such folder spelled `dot-`, which `source-snapshot.json` records under `held`; a changed one's diff block names where in a `held:` line, `source-file` takes either path, and `source-search` finds it. Such a file is limited, excluded by `snapshot_exclude`, and collision-checked as any other, so a changed one can now make a review `INCOMPLETE`. Instruction, definition, and settings files there stay `agent-instruction`.
+- Pull request: #3919
+
+### review-insights gives one analyzer recommendation per rule ID and prints its tools
+
+- Level: minor, a new printed line and a report schema version, with decisions carried to the merged subject.
+- Contract: `review-insights` `ANALYZER_TOOL`, `docs/code-review-operations-contract.md`.
+- User action: none. Regenerate a report to merge its recommendations of one rule. A merged rule whose earlier recommendations had different decisions is `deferred` and is asked about again. A report written by this version (schema 10) cannot be read by an earlier release.
+- Pull request: #3918
+
+### Reviewers name an analyzer rule only when its documented behavior would flag the finding
+
+- Level: patch, a reviewer instruction that narrows which `available` or `known` rules a finding names.
+- Contract: none.
+- User action: none.
+- Pull request: #3918
+
+### A specialist's analyzer coverage is checked by its rule ID as well as its tool
+
+- Level: patch. It corrects which results `check` accepts, and changes no argument, status line, exit code, or schema.
+- Contract: none.
+- User action: none. A reviewer whose result names a listed analyzer's rule under another tool, or as `known`, is told which analyzer to name and fixes it in its self-check.
+- Pull request: #3898
+
+### The Linux and macOS validation legs run as three each
+
+- Level: patch. Maintainer-facing CI layout. No command, printed line, exit code, or schema changes.
+- Contract: none.
+- User action: none. To rerun one leg's share locally, pass `--shard <index>/3`.
+- Pull request: #3915
+
+### The mutation gate records each mutant as its change, and `unrun` refuses an earlier run's artifacts
+
+- Level: patch, a change to a repository tool's record that no shipped skill or deployer contract holds.
+- Contract: none.
+- User action: `tools/mutation_gate.py unrun` on the artifacts of a run made before this change stops with `mutants.json.modules[<n>].mutants[<n>] records the mutant as its module's whole text, as an earlier release of the gate wrote it, not as its change: run the Mutation workflow again to make mutants this gate reads`. Rerun the pull request's Mutation workflow and download its artifacts. A cached verdict from such a run is not carried, and the select step's log says why.
+- Pull request: #3897
+
+### review --post and edit refuse a pending reviews answer that repeats a node ID or lists one that is no node ID, and review --post one listing its review twice
+
+- Level: patch, a fix that fails closed on an answer GitHub does not give.
+- Contract: none.
+- User action: none. `review --post` and `edit` are new in this release (#3801, #3883), so a user updating from v0.15.0 meets only the refusal: `review --post` prints `PENDING` and then `UNLISTED` naming it, the review still created, and `edit` drafts and sends nothing from such an answer.
+- Pull request: #3894
+
+### review-prs names each posted comment's node ID, so editing one needs no ID from you
+
+- Level: minor, new lines of a shipped command and a changed step of a shipped skill.
+- Contract: `ejryan89-code-review-core` `POSTED`, `ejryan89-code-review-core` `UNLISTED`, `review-prs` `Posting findings`.
+- User action: none. After a post, `review_post.py review --post` prints `POSTED <finding> <path>:<line> <node id>` for each comment after its `PENDING` line, and `review-prs` uses that node ID when you ask to change a comment it just posted. A last `UNLISTED <reason>` line names the findings whose comments it could not match exactly, or a read that failed after the post; the review was still created and the command exits 0, and editing one of those comments needs its node ID from you, as before.
+- Pull request: #3883
+
+### github-activity-report names the `FAILED <type>` and `FAILED interrupted` lines a run can end with
+
+- Level: patch. The skill's instructions now name two lines the script already printed; its output and exit codes are unchanged.
+- Contract: none.
+- User action: none. A run that ends with `FAILED <type>`, an unclassified error with no message, exits 1 and is reported unchanged, as `FAILED <type>: <message>` is. A run stopped part way, as by Ctrl+C, ends with `FAILED interrupted` and exits 130, and the agent tells the user that rerunning the whole command finishes the report.
+- Pull request: #3879
+
+
+### A cited path through a link above the repository or the memory store is judged by that tree's reader
+
+- Level: patch. A fix that makes the audit refuse what it already refused for the tree's own spelling.
+- Contract: none.
+- User action: none.
+- Pull request: #3872
+
+### audit-skill reads builtins.SystemExit as SystemExit, and reads more forms of exit it cannot follow as unread
+
+- Level: patch, a defect fix with no new printed word or argument.
+- Contract: `audit-skill` `EXIT_UNREAD` and `EXIT_MISMATCH`.
+- User action: none. audit-skill reads `raise builtins.SystemExit(3)` as exiting 3. These read as `EXIT_UNREAD` rather than as no exit:
+  - an attribute of an exit call, as `sys.exit.__call__`;
+  - a reference to a name from a module outside the scan kept where the reader does not follow it, as `run(yaml.safe_load)`;
+  - a call, through an import, of a module whose code may keep one of its exiting functions in its state, as a decorator registry, `functools.singledispatch`'s `@handle.register`, `register("a", three)`, `setattr(K, "f", three)`, or a loop over it.
+- Pull request: #3875
+
+### Printed lines show Unicode format characters as escapes
+
+- Level: minor, a hardening fix that changes how a printed line shows a Unicode format character, and a new refusal of a temporary directory whose path holds one, which no document promised and whose line names no step. Before 1.0.0 a minor carries this.
+- Contract: `ejryan89-code-review-core` `COMMENT`, `ejryan89-code-review-core` `BODY`, `review-insights` `RECOMMENDATION`, `review-insights` `ANALYZER`, `review-insights` `DECIDE`, `ejryan89-skill-core` `FAILED`.
+- User action: none, unless your temporary directory's path holds such a character. A line any skill prints shows each Unicode format character, such as a bidirectional override, a zero-width space, a byte order mark, or a soft hyphen, as its escape, such as `\u202e`, where it printed the character itself, so no bidirectional control reorders a `review-prs` posting draft you approve and no format character hides in it; what is posted is the body's real text. #4032 later in this release escapes every other character that renders as nothing too, a variation selector among them, so this pull request's exception for those no longer holds; right-to-left letters still render right to left. review-insights' `RECOMMENDATION`, `ANALYZER`, and `DECIDE` lines show such a character in a subject as `?u202e`, its escape with the backslash marked as every unsafe character is, and `decide` accepts the subject as that line printed it or as recorded. A temporary directory whose path holds such a character, such as a zero-width joiner, is refused with `FAILED ... holds a character a line shows only as a space or an escape`, since a printed path would name another folder: set `TMPDIR` to one without. In review-insights, a finding headline holding such a character may group apart from where it grouped before, so a recorded synthesis whose input holds one is superseded once on the next report. A new review report shows the escape too, and archived reports still validate.
+- Pull request: #3870
+
+### audit-ai-config names an import in * emphasis as Claude Code loads it, and one it cannot place as unknown
+
+- Level: patch, a defect fix that changes which findings the audit gives, with no argument, status line, or exit code changed.
+- Contract: none.
+- User action: none. #3954 and #4057 later in this release replaced this reading, so a user updating from v0.15.0 meets #4057's: an import whose path holds a `*` or other markup in a paragraph that holds markup, as `* *@c.md*` or `x*@c.md*`, is named in its one `limitation` `INFO`, which lists the paths it may load as and checks none of them for a missing file, in place of the `INFO` this pull request added and the inside-HTML `INFO`.
+- Pull request: #3873
+
+### A diff naming a path that ends in a backslash no longer fails the run
+
+- Level: patch, a fix that brings the reader in line with what git writes.
+- Contract: none.
+- User action: none.
+- Pull request: #3867
+
+### audit-ai-config names an import on a list item's line above a quoted
+
+- Level: patch, a defect fix that changes which findings the audit gives, with no argument, status line, or exit code changed.
+- Contract: none.
+- User action: none. This pull request named an `@path` on a list item's line followed by a line of `-`, `=`, `---`, or `===` in another blockquote than the item's as an import. #4057 later in this release places an import only where no underline or break line stands directly beneath it and above the file's first blockquote, so such an import is named in its one `limitation` `INFO`, and a markup-free one draws the hedged missing-file `WARNING`; a user updating from v0.15.0 meets #4057's reading, not this pull request's.
+- Pull request: #3859
+
+### audit-skill reads a call of an imported function through the module that holds it, and one it cannot place as unread
+
+- Level: patch, a defect fix with no new printed word or argument.
+- Contract: `audit-skill` `EXIT_UNREAD` and `EXIT_MISMATCH`.
+- User action: none. #4065 later in this release replaced the reading this pull request added: a function or a class imported from a module the scan reads is not followed, and that module's own exits are read where they are written; an import of a module outside the scan, or a relative import, makes the skill's codes unread at the import, and each unread exit is named on an `UNREAD_EXIT` line. A user updating from v0.15.0 meets #4065's reading, as its entry describes.
+- Pull request: #3858
+
+### A wide pre-push run keeps the suites that read or run a changed file, and a leg dealt nothing is refused
+
+- Level: patch. Contributor validation; no deployed skill or deployer behavior changes.
+- Contract: none.
+- User action: none. A contributor meets it before a push. For a wide change, `local_checks.py`'s `pre-push` run now lists and runs every suite that reads or runs a changed file: the fault corpus for Python, the rendering suite for a skill file, the bundles suite for a skill's metadata, and the floor suites for a floor file. Its first line says "suites that read or run a changed file". A local `tests/run_validation.py -k <pattern> --shard <index>/<count>` whose leg is dealt nothing now exits 2 with `Shard <index>/<count> is dealt no policy check and no suite job: <selection>`, where it used to print "validation passed". Run that pattern without `--shard`, or on the leg that holds it.
+- Pull request: #3847
+
+### audit-skill reads a name in the scope Python reads it in, and a raise of an imported SystemExit subclass
+
+- Level: patch, a defect fix with no new printed word or argument.
+- Contract: `audit-skill` `EXIT_UNREAD`, `EXIT_MISMATCH`, and `UNPRINTED`.
+- User action: none. audit-skill now reads a call through the binding its own scope sees, so a name rebound in one function no longer changes another's call. These read as `EXIT_UNREAD` rather than as a code or as no exit: a name its scope binds more than once, such as `leave = sys.exit` then `leave = print`; `exit` called before a module's own binding of the name; a parameter named `exit` or `sys` called as an exit; `exit` called where a star import of a module outside the scan, or one that binds `exit`, may bind it; and a raise of a class imported, by name or by a star import, from a module outside the scan or from another module of a cycle of imports. This pull request also read a raise of a SystemExit subclass a script beside it defines as the code it is given; #4065 later in this release follows no import, reading that module's own exits where they are written and naming each unread exit on an `UNREAD_EXIT` line, so a user updating from v0.15.0 meets #4065's reading.
+- Pull request: #3836
+
+### audit-ai-config names imports in a list item's code spans and sets apart those on code lines Claude Code may read as text
+
+- Level: patch, a defect fix that changes which findings the audit gives, with no argument, status line, or exit code changed.
+- Contract: none.
+- User action: none. #4057 later in this release replaced the reading this pull request refined, so a user updating from v0.15.0 meets #4057's: an import in a list item is placed only in a top-level item with one space after its marker and wrapped lines indented to its text, and one whose path holds a backtick, a `*`, or other markup where its paragraph holds markup is named in #4057's one `limitation` `INFO` and not checked for a missing file, in place of the import and the code-line `INFO` this pull request gave.
+- Pull request: #3833
+
+### A suite that failed unmutated on a mutation gate leg leaves its survivors open, so the run is unfinished
+
+- Level: patch. The mutation gate is contributor tooling, and a run it could not judge now says so instead of reporting a verdict.
+- Contract: none.
+- User action: none. A contributor meets it when a `Mutation` run's suite fails unmutated on a CI leg beside a mutant that survived or that no suite reached. Such a run used to finish, with those mutants counted as survivors. It is now unfinished: the summary's first line names the suite, its leg, and the mutants it leaves open, and the job fails. Fix what the log shows the suite failed on and rerun the gate, or run the gate's `unrun` step on that leg's platform, which runs those mutants again.
+- Pull request: #3835
+
+### A copied file GitHub's files API lists is reviewed as an added file, and a renamed or copied document as extracted text
+
+- Level: patch, a defect fix.
+- Contract: `review-prs` `NOTE`.
+- User action: none. Without a `checkout_path`, on a pull request over GitHub's diff limit:
+  - A copied file now reaches a manifest's `design_pass`.
+  - A specialist whose `size_effort` covers a copied file starts at that effort. `prepare` and `validate-reviewer` print a `NOTE` naming the copy: `<id>'s size effort could not be judged: the diff gives "<path>" as a copy, counting the lines a copy adds against its source rather than the lines the file holds, so its size effort, <effort>, applies as if its threshold were passed`. With several copies it says `as copies`, and beside a file GitHub gives no count for, the two reasons are joined by `; and `.
+  - A renamed or copied `.docx` or `.pdf` is extracted and reviewed.
+- Pull request: #3834
+
+### The context probe stops on a private-term list holding no term, or one that starts with a byte-order mark
+
+- Level: patch, a fix. Each refusal is the `FAILED <reason>` line the probe already prints for a missing or unreadable list, with a new reason, and the counts it changes correct what the profile says it measures.
+- Contract: none.
+- User action: none, unless your term list is empty or saved with a byte-order mark. Then add your terms, or save the list as UTF-8 without a byte-order mark, before running the probe again.
+- Pull request: #3826
+
+### audit-skill reads more exit forms, and reads a PowerShell exit only where PowerShell runs it
+
+- Level: patch, a defect fix with no new printed word or argument.
+- Contract: `audit-skill` `EXIT_UNREAD`, `EXIT_MISMATCH`, and `UNPRINTED`.
+- User action: none. audit-skill now reads a Python exit given a call of the script's own module-level function, as `sys.exit(main())` or `run_main(main)`, or a sign before a constant, as the code it gives, and a PowerShell `[Environment]::Exit(3)` or `$host.SetShouldExit(3)` as an exit with 3; the exits this pull request read through a bound name, `getattr`, `functools.partial`, or a SystemExit subclass that takes its code from its callers are read as unread where written since #4065 later in this release, each named on an `UNREAD_EXIT` line. A function annotated `-> int` is no longer read as a source of exit codes on its own: its returns count only where `sys.exit`, `raise SystemExit`, or `run_main` reaches it, so a code only such a function returned, with no exit reaching it, now prints `EXIT_MISMATCH`. It prints `EXIT_UNREAD` rather than `EXIT_MISMATCH` when an exit's code is an expression it cannot settle, as `sys.exit(len(errors))` or `[Environment]::Exit($rc)`, and when a PowerShell string's `$(...)`, `Invoke-Expression`, or `[scriptblock]::Create` runs an exit. A PowerShell `exit` inside a string's text or a comment, and a status word in a comment, no longer count, so a stated code or word only such text gave may now print `EXIT_MISMATCH` or `UNPRINTED`, and a status word a PowerShell print gives under a name in another case, as `write-host`, now counts as printed.
+- Pull request: #3816
+
+### Shared readers refuse a `#` right after a CR in Bash, read frontmatter by YAML's blanks alone, and name a ref whose object is missing
+
+- Level: minor, reader fixes that refuse forms they read before: frontmatter values YAML reads as text, one of whose refusals names no step, and a ref that leads to an object the repository does not hold, whose line names no step. Before 1.0.0 a minor carries this.
+- Contract: none.
+- User action: none. A skill or agent whose frontmatter value starts with U+00A0 or another Unicode space, which YAML reads as text, is refused when deployed, with `a plain value starting with U+XXXX, a blank YAML reads as text, is not supported`: remove the character or quote the value. These values, which YAML reads as text and this reader read before, are now refused too: quote the value. A plain value with `-`, `?`, or `:` before U+00A0 or another Unicode space, as `-<NBSP>x` or `a:<NBSP>b`, with `a plain value starting with '-' and a space is not a scalar; quote it` (or `'?'`, `':'`) or `a plain value holding ': ' or ending in ':' is a mapping; quote it`; a folded `>` value with a more-indented line of U+00A0, with `a folded block scalar with more-indented lines is not supported`; and a double-quoted value followed by U+2028, with `a double-quoted value is not closed`. A repository whose branch names an object it does not hold now stops repo-cleanup and the other git lookups with `<reference> names <ref>, which leads to an object the repository does not hold`, or git's own `missing object referenced by` message: repair or delete the ref.
+- Pull request: #3817
+
+### audit-ai-config skips @path imports inside block-level HTML comments, and sets apart imports inside other HTML
+
+- Level: patch, a defect fix that changes which findings the audit gives, with no argument, status line, or exit code changed.
+- Contract: none.
+- User action: none. An `@path` in a `CLAUDE.md` file inside a block-level HTML comment is no longer named as an import or checked for a file. The `claude-memory` `INFO` this pull request gave an import inside other HTML or another comment was replaced by #4057 later in this release, which names such an import in its one `limitation` `INFO` and gives a markup-free one the hedged missing-file `WARNING`, so a user updating from v0.15.0 meets #4057's reading.
+- Pull request: #3810
+
+### A rollback keeps an installed copy holding a .pyc or an AppleDouble sidecar, and stops
+
+- Level: patch, a fix: a rollback no longer deletes a file its comparison leaves out.
+- Contract: none.
+- User action: none. A recovery that finds a copy its run installed holding a `.pyc` file, a `__pycache__` folder, or an AppleDouble `._<name>` sidecar now prints `WARNING: Cannot rollback install of <item>: it holds <names>, which the deployer's comparison leaves out`, naming each such file and `__pycache__` folder, and stops, as "When recovery fails" in docs/recovery.md describes. To finish the rollback, remove what the warning names from the item, after moving it elsewhere if you want to keep it, and rerun, and the next deployment's recovery rolls the run back. An adopted item, or one force-replaced with a copy identical to the deployed one, needs no reconciling by hand: #4030 later in this release made a replayed rollback keep such an item's restored copy (#3814).
+- Pull request: #3809
+
+### repo-cleanup quotes a path or repository it names when a comma, semicolon, quote, or leading "and " would blur it
+
+- Level: patch. A printed line names the same paths, quoting only those it could not tell apart before.
+- Contract: `repo-cleanup` `REMOVED`, `repo-cleanup` `PRESERVED`, `repo-cleanup` `FAILED`.
+- User action: none. Expect a `REMOVED` or `PRESERVED` line, or a `FAILED still dirty: ...` line, to print a path or repository holding a comma, a semicolon, or a double quote, or beginning with `and `, in double quotes, as JSON writes a string. Every other name prints as before.
+- Pull request: #3815
+
+### A copied file GitHub's files API gives no patch for no longer fails `prepare`
+
+- Level: patch, a defect fix.
+- Contract: none.
+- User action: none. On the files-API route (no `checkout_path`, a pull request over GitHub's diff limit), a pull request with a copied file that GitHub gives no patch for, and whose old and new names differ in length, used to fail `prepare` with `Diff block without a resolvable path`. It now prepares.
+- Pull request: #3805
+
+### review-prs posts findings you choose as a pending review, through a new code-review-core command
+
+- Level: minor, a new command and a new step of a shipped skill, with a new grant.
+- Contract: `ejryan89-code-review-core` `review_post.py`, `ejryan89-code-review-core` `--post`, `ejryan89-code-review-core` `--config`, `ejryan89-code-review-core` `PAYLOAD`, `ejryan89-code-review-core` `COMMENT`, `ejryan89-code-review-core` `EDIT`, `ejryan89-code-review-core` `BODY`, `ejryan89-code-review-core` `DIGEST`, `ejryan89-code-review-core` `PENDING`, `ejryan89-code-review-core` `EDITED`, `ejryan89-code-review-core` `FAILED`, `review-prs` `allowed-tools`.
+- User action: none. Asked to post findings you chose, `review-prs` now drafts them as one pending review, shows you each comment whole, and posts only after your yes; you submit the review on GitHub yourself. A finding off the pull request's added or changed lines, or from a review of an older head, is refused: after a push, re-review the pull request and post from the new review. Each draft names the pull request it is for, and its digest posts to no other. A post reads the configuration `CODE_REVIEW_CONFIG` names, or the default path, never `--config`. A `FAILED` line that says a write's outcome is unknown, or names what GitHub answered, may have been applied: check the pull request before posting again. In Claude Code the skill's grant covers the command's `--post` too, so the agent's question and the digest it posts with are what hold a post to the text you approved.
+- Pull request: #3801
+
+### audit-skill writes its report and a findings file in a temporary folder, and deploys code-review-core with it
+
+- Level: minor, new status lines and output files of a shipped skill, and a new skill dependency. Before 1.0.0 a minor carries this.
+- Contract: `audit-skill` `REPORT`, `audit-skill` `COMMIT`, `audit-skill` `FINDINGS`, `audit-skill` `NO_FINDINGS_FILE`, `audit-skill` `FAILED`, `deploy-meta/audit-skill.json`.
+- User action: if `audit-skill` is among the skills you deploy, install `gh` 2.48.0 or newer, or update an older one, as "Installing the tools" in `docs/installation.md` says. Deploying `audit-skill` now deploys `ejryan89-code-review-core`, which requires `gh` 2.48.0 or newer. A missing or older `gh` does not stop the deployment:
+  - Without `gh`, `python deploy.py` warns that selected skills use tools that are not installed, names `gh` as used by `audit-skill`, and deploys.
+  - `python deploy.py check` lists `gh` as `MISSING`, or as `OUTDATED` when it is older than 2.48.0, as used by `audit-skill`, and still prints `Ready to deploy.` with exit status 0; `gh` is not needed to deploy.
+  - `audit-skill` itself runs no `gh`, so an audit works without it.
+  - An audit now writes `report.md`, and beside it `report.findings.json`, in a new owner-only folder under the temporary directory. In Claude Code it asks once to write the report, unless the session allows edits. It prints the commit it measured as `COMMIT <commit>`.
+  - The findings file is a code-review reviewer result. Its `repository`, `review-document.local/skill-audit`, and its `pull_number`, 1, are placeholders; `head_sha` is the commit measured.
+  - When the skill's folder has uncommitted or untracked files, lies in no checkout, or a finding names an untracked file, it prints `NO_FINDINGS_FILE <reason>` and writes only the report.
+  - To audit a skill a pull request adds or changes, run the audit from a checkout of the pull request's branch.
+  - Deploying `audit-skill` now also deploys `ejryan89-code-review-core` with its `code-review-reviewer` agent.
+- Pull request: #3799
+
+### prepare --runs ends RUNS <run list> pending=0 unread when it cannot read its run list
+
+- Level: minor. A new ending of the `RUNS` line, a printed line, which "Versioning" in `docs/releasing.md` makes minor before 1.0.0.
+- Contract: `review-prs` `RUNS`, `review-document` `RUNS`.
+- User action: anything that reads a `prepare` call's `RUNS` line outside the skills should accept the `unread` ending, after the call's `FAILED` line, and prepare no more after it. It already ends the loop with `pending=0`.
+- Pull request: #3791
+
+### A file GitHub's files API gives no patch for counts as changed when its head blob or counts change
+
+- Level: patch. The record format is unchanged, and the fingerprint of one kind of file changes meaning.
+- Contract: in `docs/code-review-operations-contract.md`, `Patch fingerprint (record.review.patches.<path>)`.
+- User action: none. The first re-review after the update counts each such file, a binary read from the files API included, as changed once, because a record from before fingerprinted it by its header alone, so its `auto` scope may choose a full review once. `record.review.patches.<path>.lines` now holds GitHub's `changes` count for a file whose patch GitHub leaves out, which the re-review scope's `full_lines` and `full_share` count, and which counts toward the change size the report's "No source read" note compares with `unread_source_lines` (since #4013 later in this release, that note prints on a change of any size). Anything that compares `record.review.patches` outside the skills should expect such a file's `sha256` to differ from an earlier record's.
+- Pull request: #3791
+
+### update-pr-dashboard no longer names a repository where you only replied to a review thread
+
+- Level: patch. A defect fix that changes which repositories `UNTRACKED_REPOSITORY` lines name, and adds no argument, printed line, or exit code.
+- Contract: `Tracker record (tracker)`, `update-pr-dashboard` `UNTRACKED_REPOSITORY`, `update-pr-dashboard` `UNTRACKED_CHECK_FAILED`.
+- User action: none. A repository outside your set where you only replied to a review thread is no longer named as untracked. When the reviews that tell a reply from a review cannot be read, `collect` prints `UNTRACKED_CHECK_FAILED <reason>` and names no repository for that run.
+- Pull request: #3790
+
+### A review whose only blocking findings you flagged as wrong reads APPROVED_WITH_FLAGGED
+
+- Level: minor, a new verdict value and record field, a `RECORDED` line with a new field, and a flag store version whose flags name their review. Before 1.0.0 a minor carries this.
+- Contract: `review-prs` `RECORDED`, `review-document` `RECORDED`, and in `docs/code-review-operations-contract.md` `Record (record)`, whose `schema_version` this change raised to `3` (#4066 and #4116 later in this release raised it to `5`, the version this release writes), `Review (record.review)`, whose `verdict` adds `APPROVED_WITH_FLAGGED` and which adds `flagged`, `Flag store (flag-store)`, whose `schema_version` is now `3`, and `Flag (flag-store.flags[])`, which adds `review_sha256`.
+- User action: an earlier release of these skills refuses the records this release writes, at `schema_version` `5` after #4066 and #4116 later in this release, so it cannot read an archive this release has reviewed into. Anything that parses a review record outside the skills accepts the `review.flagged` object and the verdict `APPROVED_WITH_FLAGGED`, which is not an approval to act on, and anything that parses the `RECORDED` line reads `flagged=<n>` before `addressed=<n>`; with #4116's `unverified=<n>` and #4066's `diff=<full|partial|unknown>`, the line reads `open=<n> unverified=<n> flagged=<n> addressed=<n> diff=<full|partial|unknown> <report>`, the report path last. To have a flagged finding set aside, flag it with the category `false-positive` or `incorrect-claim`, spelled exactly; a flag added before this update names no review, so it sets nothing aside: add it again with `flag-review-finding add`, then resolve the old one. Anything that reads the flag store outside the skills accepts `schema_version` `3` and each flag's `review_sha256`, and an earlier release of these skills cannot read the store once it is written as version 3.
+- Pull request: #3785
+
+### repo-cleanup takes `*` and `?` file name patterns in the regenerable files you add, and names every regenerable path it deleted with a worktree
+
+- Level: minor. A configured variable and a `sweep` option accept a new form, a `REFUSED_ENTRY` gets a new reason, and the `REMOVED` line's last field names every path instead of the first five.
+- Contract: `REPO_CLEANUP_REGENERABLE_FILES`, `repo-cleanup` `--regenerable-files`, `repo-cleanup` `REFUSED_ENTRY`, `repo-cleanup` `REMOVED`.
+- User action: none. To add files whose names vary, such as Visual Studio's per-user `<Project>.csproj.user`, run `python deploy.py configure`, answer `REPO_CLEANUP_REGENERABLE_FILES` with a pattern such as `*.csproj.user`, and deploy again. A pattern matches a file's name alone, in its letter case, in any folder. It needs a part besides `*`, `?`, and dots, and may not hold a bracket. A refused pattern is printed as `REFUSED_ENTRY regenerable-files <entry> <reason>` and not used. A `REMOVED <path> <branch> deleted <n> regenerable paths: ...` line now names every path it deleted, where it named the first five and counted the rest.
+- Pull request: #3782
+
+### github-activity-report no longer counts a reply to a review thread as a review
+
+- Level: patch. A defect fix that changes what two metrics count and the wording of their notes, and adds no argument, status line, or exit code.
+- Contract: `github-activity-report` `prs_reviewed`, `github-activity-report` `reviews_submitted`.
+- User action: none for a new report. A history file keeps the counts it recorded for closed months, replies included, since the report does not search a closed month again. To count such a month again, delete its rows from the file, or start a new history file; the next run then searches every month of its window.
+- Pull request: #3783
+
+### The reviewer guard refuses a read of a path the snapshot leaves out
+
+- Level: patch. A defect fix at the reviewer guard that refuses more and changes no printed line or file.
+- Contract: `docs/code-review-operations-contract.md`.
+- User action: none. On Claude Code, a reviewer's Read, Grep, or Glob below the source snapshot may now name only a path its manifest holds, spelled exactly: a held or fetchable file, the manifest, or a folder on such a file's way, and so must the folders a pattern names before its first wildcard. Any other spelling is denied, and a snapshot manifest the guard cannot read denies every such call.
+- Pull request: #3777
+
+### update-pr-dashboard no longer takes a reply to a review thread as your review
+
+- Level: patch. A defect fix that changes the section, status, and tracking of some pull requests, and adds no argument, printed line, or exit code.
+- Contract: `Tracker record (tracker)`, `Tracker user review (tracker.user_reviews.<pull>)`.
+- User action: none. On the next update, a pull request you only replied on is under To Review as `Open`. If you neither authored it nor were asked to review it, it is no longer on the dashboard at all. A pull request you replied on after reviewing it is placed and shown by your review, not by the reply.
+- Pull request: #3773
+
+### A size effort counts the lines of a file GitHub's files API gives no patch for
+
+- Level: patch, a defect fix in a setting added in the release under way, plus one new `NOTE` text.
+- Contract: `review-prs` `NOTE`, `docs/code-review-operations-contract.md` (`specialists-manifest.specialists[].size_effort`).
+- User action: none. `size_effort` is new in this release (#3677); this change, made before release, has it count, on the files-API route (no `checkout_path`, a pull request over GitHub's diff limit), the added lines GitHub gives for a file whose patch GitHub leaves out toward `added_lines` and `new_file_lines`. Where GitHub gives no count, and the counted lines do not already pass a threshold the file could pass, the size effort applies and `prepare` prints `NOTE <selector> <id>'s size effort could not be judged: GitHub's files API gives neither the patch nor a count of the added lines of <paths>, so its size effort, <effort>, applies as if its threshold were passed`.
+- Pull request: #3771
+
+### github-activity-report saves a history per user and names every user who failed
+
+- Level: minor. A behaviour change in what a failed run with a history leaves and prints: the history keeps the users that succeeded, and a run can print several `FAILED` lines. The exit code is still 1.
+- Contract: `github-activity-report` `FAILED`.
+- User action: none. With `--history`, each user's months are saved as soon as that user's searches succeed, and the run goes on past a user whose searches fail. It ends with a `FAILED <user>: <reason> [<kind>]` line for each user that failed, no table, and exit 1. Rerun with `--user` for only the users named and the same `--history`, then run the whole group for its table. A failure of the machine, the token, or the connection, `[prerequisite]`, `[execution]`, `[authentication]`, `[sso_partial]`, `[rate_limit]`, `[network]`, or `[timeout]`, stops the run at the user it hit, keeping the users saved before it; fix the cause and rerun the whole command. A history that cannot be written still stops the run with its `[history]` line; fix or move the file and rerun the whole command. Without a history, a group still stops at its first failed user.
+- Pull request: #3770
+
+### A cited path with one name after its root is checked, and the `..` limit is stated
+
+- Level: patch. A defect fix that makes the audit check paths it skipped, and a documentation correction.
+- Contract: none.
+- User action: none. The memory audit now checks a cited path with one name after its root, such as `~/.zprofile` or `C:\x.md`, and reports it when it is missing. A relative `--repo`, `--memory-dir`, or `--root` holding `..` is read from the process's working directory, as before. From a folder you reached through a link, give an absolute path to name the folder beside the link.
+- Pull request: #3772
+
+### review-prs and update-pr-dashboard run their pipeline from the session's starting folder
+
+- Level: patch. An instruction to the agent; no command, argument, printed line, exit code, or stored field changes.
+- Contract: none.
+- User action: none. Both skills now tell the agent to run every pipeline command from the folder the session started in and never `cd` into a repository's checkout, reaching a repository with `git -C <repo>`, an absolute path, or, in `review-prs`, `gh --repo`, so a review no longer loads a checkout's `CLAUDE.md` files and project memory into every reviewer because the agent changed folder between commands. A session started inside a checkout on purpose still gets `prepare`'s note about it. Neither skill's `allowed-tools` gains those commands, so they still ask for permission.
+- Pull request: #3768
+
+
+### A flag's rationale may cite supporting evidence
+
+- Level: patch, an optional instruction to the agent that changes no contract.
+- Contract: none.
+- User action: none. When adding a flag, the agent may now include evidence in the rationale where it is available, such as the reviewer's instructions or the part of its output that shows the cause. A flag without evidence is accepted as before.
+- Pull request: #3767
+
+### The memory audit refuses a --repo or --user-dir that is not a folder
+
+- Level: minor, a new refusal of an input that used to be accepted.
+- Contract: `curate-agent-memory` `FAILED`.
+- User action: name `--repo` and `--user-dir` by folders that exist. `memory_audit.py audit` now fails with `FAILED repository not found: <path>` or `FAILED user directory not found: <path>` for one with nothing there, and `FAILED repository <path> is not a folder` or `FAILED user directory <path> is not a folder` for one that is something else. Before, it reported no overlaps and every cited path missing.
+- Pull request: #3759
+
+### A case-colliding path in a pull request no longer fails its review
+
+- Level: minor. A defect fix that adds a value to the snapshot manifest's `excluded_paths` reasons and to the coverage gaps, and turns a whole-review `FAILED` into a per-path coverage gap.
+- Contract: `docs/code-review-operations-contract.md`, `review-prs` `FAILED`.
+- User action: none. A pull request whose tree holds two paths a case-insensitive file system would merge, as a file or as a folder on their way, or a name that is another's Windows 8.3 short name, is now reviewed, on the checkout route's lazy snapshot as on the whole and tarball routes. Each path is judged where the snapshot writes it: a changed PDF's text is held apart from the PDF's own path and a binary file is written nowhere, so two PDFs that differ only in case are both kept, and of a binary file and a text file that differ only in case the binary one is left out as `binary` and the text one kept. Of two other spellings, the snapshot keeps the one git lists first and records each other as a `name-collision` exclusion, never written; on a lazy snapshot, an unchanged file's Windows 8.3 short name beside a changed long name is a `name-collision` too, where a whole snapshot keeps both. A pull request that changes a path left out is `INCOMPLETE`, with the path listed under "Not reviewed in full", and `update-pr-dashboard` shows that review as incomplete instead of offering the pull request again. `source-file` prints `EXCLUDED <path> name-collision` for such a path where it used to fail.
+- Pull request: #3757
+
+### A retried reviewer gets a prompt and result file of its own, and the reviewer check set aside is denied
+
+- Level: patch, a fix: a reviewer set aside can no longer write the result its retry is judged by.
+- Contract: `docs/code-review-operations-contract.md`, whose row for a reviewer still writing drops its stated limit for a set-aside reviewer and states the retry's own files and the guard's denial; `review-prs` `RETRY` and `review-document` `RETRY`, which `check` prints naming the retry's own prompt file; `review-prs` `validate-result` and `check`, and `review-document` `validate-result` and `check`, whose reasons for a repository entrypoint's missing or unreadable result name no path.
+- User action: none, unless a review prepared before updating is still unfinished: a `check` that sets one of its roles aside fails it, naming that the review be prepared again, so prepare such a review again. Start each `RETRY` from the prompt file its line names, as the skills now say. `validate-result` and `check` word a repository entrypoint's missing or unreadable result as a specialist's, `<id>: result file is missing`, `is not a file`, `is not valid JSON: <why>`, or `could not be read`, naming no path, where they used to print `Cannot read valid JSON from <path>: <why>`.
+- Pull request: #3735
+
+### prepare says when its run list could not be written
+
+- Level: minor, an additive status-line form: the `RUNS` line gains an ` unwritten` ending a caller must read to end the prepare loop.
+- Contract: `review-prs` `RUNS`, `review-document` `RUNS`, whose `RUNS <run list> pending=<n>` line, printed by `prepare`, ends `unwritten` when a write of the run list failed during the call.
+- User action: anything that reads a `prepare` call's `RUNS` line outside the skills should accept the `unwritten` ending, after the call's `FAILED` line, and prepare no more after it, even while `pending` is above 0; the skills now stop there, report the `FAILED` line, and run `unfinalized`, which reports each pull request the list still holds as `UNPREPARED`.
+- Pull request: #3735
+
+### dotnet-dependencies prints a failed project's unread assets file before the answer it qualifies
+
+- Level: patch, a defect fix to where a line prints and to what the skill tells the agent.
+- Contract: `dotnet-dependencies` `UNREADABLE`, `dotnet-dependencies` `SDK_FAILED`.
+- User action: none. A script that reads `ask_sdk.py`'s output by position finds the `UNREADABLE` line for a failed project's assets file right after that project's first `SDK_FAILED` line, no longer just before `SUMMARY`, and once for each failed project that shares the file, where it printed once in all.
+- Pull request: #3742
+
+### check, finalize, and the Copilot CLI host hold a review run's prompts and inputs to the hashes prepare recorded
+
+- Level: patch, a fix: a prompt or input changed after `prepare` no longer reaches a recorded review.
+- Contract: `docs/code-review-operations-contract.md`, whose row for files changed after `prepare` now holds every prompt and input in every dispatch mode; `review-prs` `check` and `finalize`, and `review-document` `check` and `finalize`, which print `FAILED <run> <selector>: run files changed after prepare: <files>`, or `FAILED <run> <selector>: run.json records no hash of the files prepare wrote, as a run prepared before they were recorded, so the prompts its reviewers read cannot be checked; prepare the review again`.
+- User action: prepare again any review prepared before updating: `check` and `finalize` refuse a run that records no `prepared`. `prepared` lies in `run.json`, which a reviewer outside the guard, such as a Codex subagent, could rewrite together with the files it hashes, as it can the `.accepted` digests; such a reviewer is bound by its prompt alone.
+- Pull request: #3746
+
+### update-pr-dashboard refuses a configuration inside a skills directory
+
+- Level: patch, a fix that holds the dashboard's writes to the rule `review_config.py write` already keeps, as `skill_roots.py`'s contract promises.
+- Contract: `update-pr-dashboard` `FAILED`.
+- User action: if `override`, `repository`, or `update` now fails with `… is inside the skills directory …`, move the configuration outside every skills directory and name it with `--config` or `CODE_REVIEW_CONFIG`. The default configuration path is unaffected.
+- Pull request: #3738
+
+### Reads of a replaced configuration, state, store, claim, or record wait out Windows' hidden name
+
+- Level: patch, a fix to a check's and a read's retry, with no change to any command, line, or exit code.
+- Contract: `docs/code-review-operations-contract.md` (the replaced-read statement under Mutable files).
+- User action: none.
+- Pull request: #3738
+
+### The memory audit refuses an --instructions file that is not there
+
+- Level: minor, a new refusal of an input that used to be accepted.
+- Contract: `curate-agent-memory` `FAILED`.
+- User action: name each `--instructions` file by a path that exists. `memory_audit.py audit` now fails with `FAILED instruction file not found: <path>` for one with nothing there, a link to nothing included, rather than reporting no overlaps against it.
+- Pull request: #3744
+
+### resolve and skill-source take a --repo holding `..` by its text
+
+- Level: patch, the documented reading now holds for every command.
+- Contract: none.
+- User action: none. A `--repo` such as `<folder>/link/../proj` now names `<folder>/proj` in `resolve` and `skill-source`, as it already did in `audit`, rather than `proj` beside the folder the link leads to.
+- Pull request: #3744
+
+### The memory audit checks cited paths whose names hold `+`, `&`, or `%`
+
+- Level: patch, more cited paths are checked.
+- Contract: none.
+- User action: none. A memory citing a missing `src/c++/a.cpp` or `docs/Q&A.md` is now reported as citing a missing path.
+- Pull request: #3744
+
+### repo-cleanup refuses a plan named through a link to its file
+
+- Level: minor, a new refusal of a path that used to be read.
+- Contract: `repo-cleanup` `FAILED`.
+- User action: name a plan by the `PLAN` path the sweep printed. `delete-local`, `force-delete`, `remove-directory`, and `report` now fail with `FAILED <path> is a link or junction, which repo-cleanup never saves a plan as; name the file itself, at the path the sweep printed` (or `sweep record`) for a plan or record whose own name is a link, where such a name used to be read once and then left unreadable.
+- Pull request: #3736
+
+### repo-cleanup reads the default branch, branch tips, and fetched bases by their full ref names alone
+
+- Level: patch, a lookalike ref no longer stands in for an absent one.
+- Contract: none.
+- User action: none. A branch or tag named like an absent ref, such as `refs/heads/main` or `main/x`, no longer counts as the default branch, a branch's tip, or a fetched base, so a branch only such a ref holds is kept and reported. A git failure while looking up a ref is now named `git lookup of <ref> failed in <repository>: <reason>`, where it was `git rev-parse failed in <repository>: <reason>`.
+- Pull request: #3736
+
+### The worktree listing names a Git older than 2.36
+
+- Level: patch, a bare usage error becomes a named reason.
+- Contract: none.
+- User action: on Git 2.31 to 2.35, update Git to use repo-cleanup or `tools/worktrees.py list`. Both stop as before, now with `git worktree list -z needs Git 2.36 or newer; found <version>`.
+- Pull request: #3736
+
+### audit-ai-config reads a CLAUDE.md import as Claude Code does
+
+- Level: patch, a defect fix to what the audit reads; no exit code or result changes.
+- Contract: `audit-ai-config` `FINDING`.
+- User action: none. Expect the `claude-memory` findings to change. `@docs/c++.md`, `@docs/notes(v2).md`, and `@Design\ Docs/api-conventions.md` are read whole. An import followed by a comma, or by a period on macOS and Linux, as in `See @docs/guide.md, then`, is a WARNING that ends `; Claude Code reads an import to the next space a backslash does not escape, so the ',' it ends with is part of its path`: move the punctuation away, or put a space before it, if you meant the import to load. An import whose path holds a control character or a line separator is a WARNING that ends `names a path holding a control character or a line separator, so it was not examined and whether it loads is unknown`.
+- Pull request: #3732
+
+### A frontmatter `#` after a blank other than a space or a tab is refused, not read as a comment
+
+- Level: minor, a defect fix that fails closed where the reader failed open, and can refuse frontmatter it read before. Before 1.0.0 a minor carries this.
+- Contract: `frontmatter.FrontmatterError`, which now refuses such a line with "a `#` after a blank YAML reads as text, not a comment, is not supported".
+- User action: none for frontmatter written with spaces and tabs. A skill or agent whose frontmatter has a line where a `#` follows U+00A0, U+3000, or another Unicode space, a line after a quoted value's closing quote included, is now refused when that key is read: replace the blank with a space, or quote the value, as YAML would read it as text anyway. audit-ai-config now reports such a line in a Copilot skill's frontmatter as an ERROR, and reads a value that opens with such a blank, as `description:\u00a0# x`, as the text YAML reads, where it read as empty.
+- Pull request: #3727
+
+### Copilot CLI on Windows falls back to Windows PowerShell 5.1, and a parent folder's `.github/skills/` can hide a deployed skill
+
+- Level: patch. A documentation correction: `docs/installation.md` and `docs/copilot-support.md` now match Copilot CLI's own documentation.
+- Contract: none.
+- User action: none. On Windows, GitHub Copilot CLI no longer needs PowerShell 6 or newer: it uses PowerShell 7 (`pwsh`) and falls back to Windows PowerShell 5.1 when `pwsh` is not installed. PowerShell 7 is still needed on Linux and macOS, for the validation suite, and for `audit-skill` on a skill with PowerShell scripts. Copilot CLI also reads a parent directory's `.github/skills/` after the repository's own `.github/skills/`, `.agents/skills/`, and `.claude/skills/` and before the personal folders, so a same-named skill there hides the deployed adapter in a session started below that directory; rename or remove that skill if a deployed skill is missing in such a session.
+- Pull request: #3726
+
+
+### prepare names a base that moved, keeps unrecorded pull requests pending, and always prints its RUNS line once the list exists
+
+- Level: patch, fixes to a refusal's wording and to what a stopped call leaves in the run list.
+- Contract: `review-prs` `prepare` and `review-document` `prepare`, whose `FAILED` line gains the `FAILED <selector> <type>: <message>` and `FAILED interrupted` forms, each followed by the `RUNS` line, still the last.
+- User action: none. A base that moves while preparing is refused as `<selector> changed while it was being prepared (base <old> is now <new>); run prepare again`, where it used to name the unchanged head. A `prepare` that fails or is stopped part way leaves every pull request it did not record pending in the run list, so `unfinalized` reports it as `UNPREPARED` instead of `ALL_FINALIZED`. Its `FAILED` line is followed by its `RUNS <run list> pending=<n>` line, still the last, counting what the list on disk holds; an interruption prints `FAILED interrupted` before it and exits 130. The runs it prepared and did not record are removed. A pull request whose preparation raises an unexpected error fails alone, as `FAILED <selector> <type>: <message>`, instead of ending the call.
+- Pull request: #3725
+
+### finalize records the result check accepted, not the file as it stands later
+
+- Level: patch, a fix: a reviewer still writing after `check` no longer fails the review.
+- Contract: `docs/code-review-operations-contract.md`, whose threat model gains the row for the copy `check` keeps and the reviewer guard that holds it; `review-prs` `check` and `finalize`, and `review-document` `check` and `finalize`, whose `RETRY` gains a reason for a result that appeared while `check` ran and whose `finalize` refuses a changed or missing accepted copy and a role `check` accepted no result of.
+- User action: none. `check` copies each reviewer result to `<result file>.accepted` and judges the copy, and `finalize` records the copies. A result a reviewer changes after `check` accepted it is left out for the one `check` accepted. An inline run makes no copy, and its sealed results are recorded. A result that appears after `check` looked for it is set aside with `RETRY ... result file appeared while check ran, after it looked for one; rerun the role`. `run.json` gains `accepted`, the SHA-256 of each copy. `finalize` fails with `<selector> <role>: <copy>, the copy of its result check accepted, changed or is gone since check; run check again` when a copy no longer matches it, and with `<selector> <role>: check has accepted no result of this role; run check, and rerun the role for any RETRY it prints` for a role `check` set aside or never accepted: run `check` again, and rerun each role it prints a `RETRY` for.
+- Pull request: #3725
+
+### The hub guard refuses PowerShell's `--%` before a program it reads, and a module's command by the module's name
+
+- Level: patch, fail-closed fixes to the guard's refusals in an opted-in clone.
+- Contract: none.
+- User action: none. In a clone with `coding-agent-skills.hubGuard` on, write the words after git, `gh`, a wrapper, a shell, or `pwsh` without `--%`. `bin\tool.exe; git commit -m x` and `tools\build; git commit -m x` are now refused from a worktree: run the git write in a command of its own, and write a program in a folder as `.\<folder>\<program>` or `<folder>/<program>`. A write into a folder the guard protects is also refused under a spelling Unicode case folding takes to that folder's name, such as a long s (`ſ`) for `s`, which APFS opens as the same folder.
+- Pull request: #3719
+
+### audit-skill reads a Bash program it cannot read, a glob or brace word, or a quoted compound assignment as one that may run git
+
+- Level: minor, a defect fix that fails closed where the readers failed open, and can add a runtime need or a refusal an audit or validation reported none for. Before 1.0.0 a minor carries this.
+- Contract: `audit-skill` `RUNTIME_NEEDS`, `command_wrappers.REFUSED_BUILTINS`, `command_wrappers.builtin_refusal`, `bash_syntax.settled_text`, `bash_syntax.command_words`.
+- User action: none. In a skill source tree, audit-skill now prints `RUNTIME_NEEDS sandbox-network git <value>` for a Bash script that runs a command whose program it cannot read, such as `timeout --sig TERM 5 git push`, `source lib.sh`, or `env "$tool" push`. It does the same for a git subcommand or program that is an unquoted glob or brace expansion, such as `git {push,x}`, `git pu?h`, or `{git,x} push`, and for a declaration whose quoted value spells a compound assignment holding a substitution or a parameter expansion, such as `declare -a a='($(x) 1)'`. The rule is whether the value, after its `(`, holds anything Bash expands again when it reads the value as an array's words: a command or process substitution, a `${ }` expansion, or a parameter, whose value may itself hold a substitution, as `v='$(x)'; declare -a a="($v)"` runs `x`. So `local pat="($prefix)"` is refused, while `local re='(^|/)x$'` and `readonly PATTERN='(feat|fix)'`, which hold none, are read as before. A skill's own scripts holding such a declaration, or naming a program by a glob or brace expansion, now fail this repository's command policy; quote the word, or write the array unquoted, as `declare -a a=($(x) 1)`.
+- Pull request: #3723
+
+### A command importing the code-review guard, and repo-cleanup, run where no temporary directory is usable
+
+- Level: patch, a traceback becomes a command's own result.
+- Contract: `repo-cleanup` `FAILED`, which gains `FAILED cannot find the seals folder: <reason>; set TMPDIR to a folder you can write`.
+- User action: none. Where no temporary directory can be written, `review_pipeline.py`, `review_source.py`, and the other commands that import the reviewer guard, and `repo_cleanup.py`, now start, so `--help` prints its usage. A command that needs the folder ends with its `FAILED` line, such as repo-cleanup's `FAILED cannot find the seals folder: <reason>; set TMPDIR to a folder you can write`, and the reviewer guard denies a reviewer whose claims folder cannot be found with `the reviewer claims folder cannot be found: <reason>; set TMPDIR to a folder you can write`.
+- Pull request: #3718
+
+### A flag store, configuration, or insights report inside a skills directory is refused
+
+- Level: minor, new refusals of paths that used to be accepted.
+- Contract: `docs/code-review-operations-contract.md`, whose `archive_root`, `local_mirror_root`, `summary_root`, and `dashboard_file` rows and review state paragraph now say each must lie outside every skills directory; `flag-review-finding` `FAILED`, `review-insights` `FAILED`, and `review-prs` `FAILED`, each of which gains the refusal of a path inside a skills directory.
+- User action: move anything you keep inside `~/.claude/skills`, `~/.agents/skills`, or the skills directory the suite runs from. Name a flag store outside them (`--store`, `CODE_REVIEW_FLAGS`), or `flag-review-finding` `add`, `edit`, and `resolve` fail with `FAILED <path> is inside the skills directory <root>; name a flag store outside every skills directory`. Point `archive_root`, `local_mirror_root`, `summary_root`, and `dashboard_file` outside them, or loading the configuration fails with `FAILED <field> <path> is inside the skills directory <root>; configure another`. `review_config.py write --output` inside one fails with `FAILED <path> is inside the skills directory <root>; write the configuration outside every skills directory`. review-insights' `synthesize`, `decide`, and `decide-custom` refuse a `--report` inside one with `FAILED <path> is inside the skills directory <root>; pass the insights.json a report printed`. `review_pipeline.py advance` refuses a `CODE_REVIEW_STATE` inside one with `FAILED <path> is inside the skills directory <root>; name a review state outside every skills directory`.
+- Pull request: #3718
+
+### Dashboard markers match only as whole lines
+
+- Level: patch, a fix that makes the tracker match its markers as the contract already describes them, "the line that opens the owned section".
+- Contract: `docs/code-review-operations-contract.md` (under Formats, `config.dashboard`'s `start_marker` and `end_marker`: matched as whole lines, and a marker a rendered line equals refused), `update-pr-dashboard` `FAILED`.
+- User action: if `update` now fails with `Dashboard must contain exactly one marker pair: one line holding only the start marker and one holding only the end marker`, put each marker on a line of its own, with nothing before or after it on that line. If it fails with `The rendered section holds a line equal to a dashboard marker`, choose markers that no line the tracker writes equals. The default markers are unaffected.
+- Pull request: #3717
+
+### update-pr-dashboard collect fails only the repository whose archive cannot be read
+
+- Level: patch, a fix that brings `collect` to the per-repository lines it already promised.
+- Contract: `update-pr-dashboard` `REPOSITORY_FAILED`.
+- User action: none.
+- Pull request: #3717
+
+### update-pr-dashboard's reads wait out a replace on Windows
+
+- Level: patch, a fix to a read's retry with no change to any command, line, or exit code.
+- Contract: `docs/code-review-operations-contract.md` (the replaced-read statement under Mutable files, which now names the dashboard, tracker record and configuration reads).
+- User action: none.
+- Pull request: #3717
+
+### Reviewers are given per-language guidance for the files a pull request changes
+
+- Level: minor, a new behavior of the generic reviewer, a new configuration key, a new manifest key, and new keys a record's adapter hashes may hold. Nothing already configured is refused.
+- Contract: `docs/code-review-operations-contract.md` (`config.language_guidance_root`, `specialists-manifest.language_guidance`, the new `language-map` format, and the `suite:language/<name>` and `private:language/<name>` keys of `record.review.adapter.source_hashes`).
+- User action: none. A generic-scope review now embeds the suite's TypeScript and JavaScript, Python, or C# guidance in the reviewer's prompt when the pull request changes such a file, and its record's `adapter.source_hashes` names each embedded file as `suite:language/<name>`. To give a repository's specialists the same guidance, list the languages in its manifest, as in `"language_guidance": ["suite:typescript"]`. To add a machine's own languages to generic-scope reviews, set `language_guidance_root` to a folder holding a `languages.json` and its guidance files in the suite's layout; a folder that cannot be read fails the review. Every reviewer prompt now lists each changed file as a JSON string. A configuration whose absolute path holds a NUL character, which no file system names, is now refused when it loads, naming the key.
+- Pull request: #3710
+
+### audit-skill reads a PowerShell program named at run time, or a function defined outside the top level, as one that may run git
+
+- Level: minor, a defect fix that fails closed where the reader failed open, and can add a runtime need an audit reported none for. Before 1.0.0 a minor carries this.
+- Contract: `audit-skill` `RUNTIME_NEEDS`.
+- User action: none. In a skill source tree, audit-skill now prints `RUNTIME_NEEDS sandbox-network` for a skill whose PowerShell script runs a command whose program only running names, such as `& $git push` or `\Invoke-Expression '...'`, where it used to read nothing. This includes a script block run in place, `& { ... }` or `. { ... }`, which it now reports as possibly needing network where it reported nothing before. It does the same for a call to a program the script also defines as a function where pwsh would not run that function: after the call, in a branch, in a script block, in another function, in another named block or in `dynamicparam`, for a call in a `trap`, a class's method, or a script block handed to a cmdlet, and for a program `Start-Process` starts or `Get-Command -CommandType` names. A function defined at the script's top level before the call, in the same named block, is still the script's own.
+- Pull request: #3698
+
+### A replaced or removed copy holding Python bytecode or macOS sidecars is kept as a backup, with a warning
+
+- Level: minor, a new output line and a kept backup where the run used to delete the copy, which fixes a loss of the user's files.
+- Contract: none.
+- User action: none. When a deployment adopts, updates, removes, or renames a skill whose folder holds `*.pyc` files, a `__pycache__` folder, or macOS `._<name>` sidecars, the previous copy is now kept in `.backups/<run-id>/<name>`, listed under `BACKED UP`, with `WARNING: <name>'s previous copy holds <file>, which the deployer's comparison leaves out, so it was kept at .backups/<run-id>/<name> instead of being deleted.`, and a recovery that finishes such a run prints `Preserved backup: <name> -> .backups/<run-id>/<name>`. Delete the backup once you have checked it. Such an adoption is reported as `identical but for files the comparison leaves out, previous copy backed up` instead of `byte-identical`. The dry run and the deployment's `UPDATE`, `REMOVE`, and `RENAME` lines for such a skill add `holds files the comparison leaves out, previous copy backed up`. A rollback of a run that fails before its commit is not covered by this check; #3809 later in this release makes such a rollback keep the installed copy and stop, as its own entry says.
+- Pull request: #3700
+
+### `deploy.py check` names both Codex sandbox settings Windows needs
+
+- Level: patch, a corrected remedy on an existing line.
+- Contract: none.
+- User action: none. On Windows, the `codex sandbox` line's `UNUSABLE` remedy now reads `set [features] prefer_mxc = true with [windows] sandbox = "elevated" as its fallback in ~/.codex/config.toml`, the settings "Windows sandbox mode" in `docs/codex-support.md` gives. A machine set from the earlier wording with `prefer_mxc` alone has no sandbox where MXC is unavailable: add `[windows] sandbox = "elevated"`.
+- Pull request: #3700
+
+### audit-skill reads a shell exit given a variable, an exit call a value chooses, and a negative exit code as unread or as the code it is
+
+- Level: patch, a defect fix that fails closed where the reader failed open, with no new printed word or argument.
+- Contract: `audit-skill` `EXIT_UNREAD`.
+- User action: none. audit-skill now prints `EXIT_UNREAD` rather than `EXIT_MISMATCH` for a stated exit code in more cases, for you to check by hand:
+  - a Bash or PowerShell exit given a variable, an expression, or anything but plain digits, as `exit "$rc"` or `exit $rc`;
+  - a Python exit call whose function an `or`, an if-expression, `:=`, or a subscript chooses;
+  - an exit off the script's own class or object, as `sys.exit(Codes.STALE)`.
+
+  A negative literal exit, as `sys.exit(-1)`, is now listed as the code it is.
+- Pull request: #3699
+
+### audit-skill reads web-fetch as a built-in subagent and counts a trigger scenario's unserved requests as near misses
+
+- Level: patch, two defect fixes that make the inventory agree with Claude Code's page and with the skill evaluator.
+- Contract: `audit-skill` `AGENT_UNDEFINED`, `audit-skill` `TRIGGER_SCENARIO`, `audit-skill` `TRIGGER_SCENARIO_UNREADABLE`.
+- User action: none. A skill that starts Claude Code's built-in `web-fetch` subagent no longer draws `AGENT_UNDEFINED`. `TRIGGER_SCENARIO <path> <requests> <near misses>` counts the scenario's `unserved` requests among its near misses, as the evaluator runs them, and an `unserved` that is not a list prints `TRIGGER_SCENARIO_UNREADABLE <path> its unserved is not a list`.
+- Pull request: #3705
+
+### A specialists manifest can give added source files a design pass by the generic reviewer
+
+- Level: minor, an addition: a new optional manifest key, which an earlier release refuses as an unknown field, and a new `validate-reviewer` status line.
+- Contract: `docs/code-review-operations-contract.md`, its specialists manifest's `design_pass`; `validate-reviewer` `DESIGN`.
+- User action: none. To use it, give a specialists manifest `"design_pass": {"include": ["<regex>"], "exclude": ["<regex>"]}`. Each file a pull request adds whose path `include` matches and `exclude` does not then goes to the generic reviewer too, for a design and ownership review. `validate-reviewer` prints `DESIGN files=<n>` for how many a pull adds.
+- Pull request: #3690
+
+### Reviewers are given the head's CI results and account for each failing run
+
+- Level: minor, an addition before 1.0.0: a new reviewer input, a result field each reviewer of a head with failing check runs must give, and new record fields an earlier release refuses to read.
+- Contract: `docs/code-review-operations-contract.md`: its request's `pull_request.ci`, its specialist result's `ci_dispositions`, its record's `pull_request.ci` and `ci_dispositions`, and its fixture pull request's `check_runs`; and `skills/ejryan89-code-review-core/references/review-adapter.schema.json`, its adapter result's `ci_dispositions`.
+- User action: none. Each review now reads the head's check runs through `gh` (one page of runs, plus the annotations of up to 10 failing runs), so the account `gh` uses needs read access to checks, as GitHub's default token has. A read GitHub refuses is reported to the reviewers as unread and does not stop the review. A repository's own entrypoint reviewer is given no CI results.
+- Pull request: #3686
+
+### A specialist can start at a higher effort for a large change, and each record names the effort its reviewers ran at
+
+- Level: minor, an addition: a new optional manifest key and a new optional record field, which an earlier release refuses to read.
+- Contract: `docs/code-review-operations-contract.md`, its specialists manifest's `size_effort` and its record's `review.reviewers[].effort`; `review-prs` `NOTE`, for the note that a size effort was left out.
+- User action: none. To use it, give a specialist in a specialists manifest `"size_effort": {"added_lines": <n>, "new_file_lines": <n>, "effort": "<effort>"}` with at least one threshold and an effort above its own `effort`. A size effort raises only an effort the specialist or `reviewer_effort` names; with neither, `prepare` and `validate-reviewer` print a `NOTE` that it was left out and the reviewer keeps the session's effort. A record written by this release names each reviewer's `effort` where the run started it at one, and the report shows it beside the model.
+- Pull request: #3677
+
+### The main channel no longer replaces a pin you make while an update runs
+
+- Level: minor, a new deployer flag, `--unpin-release`, which the update passes in place of `--unpin` over its own release pin; additive, and it asks nothing of you.
+- Contract: `deploy.py --unpin-release`, `update-coding-agent-skills` `DEPLOY_PINNED`. `deploy.py --all --unpin-release` replaces update-coding-agent-skills' own release pin, the one whose ref is `refs/tags/<a release tag naming its commit>`, and refuses any other pin as a run without `--unpin` does; it cannot be combined with `--at`, `--unpin`, or `--migrate-from` (exit 2). On the main channel, a pin you make with `deploy.py --at` after the update's `check` named its own pin now ends the update with `DEPLOY_PINNED <ref> <commit>`, where it used to be replaced.
+- User action: none. To update past a pin the update stops at, rerun it with `--unpin`, as before.
+- Pull request: #3678
+
+### Update failure lines name an empty answer and the no-main step
+
+- Level: patch, failure wording; no new refusal.
+- Contract: `update-coding-agent-skills` `FAILED`. A Python helper that printed nothing is named in the reason (`release_tags.py printed nothing`, `remote_refs.py printed nothing`, `private_folder.py printed nothing`, `private_folder.py exited <code> and printed nothing on stdout`), where the reason used to be empty or the interpreter's stderr. The stop `FAILED cannot read the pin with main's deploy.py: the clone has neither refs/heads/main nor refs/remotes/origin/main` now ends with `; run 'git fetch origin' in the clone, whose origin must be the repository it was cloned from, then retry`. A helper's stderr on a run that succeeded is no longer read as part of its answer.
+- User action: none, unless the update stops with the no-main line. Then run `git fetch origin` in the clone and retry, as the line says.
+- Pull request: #3678
+
+### repo-cleanup deletes a `.coverage` file with a worktree, and a new setting adds other regenerable files
+
+- Level: minor, a new shipped list entry, a new optional configured variable, and a new `sweep` option.
+- Contract: `REPO_CLEANUP_REGENERABLE_FILES`, `deploy-meta/repo-cleanup.json`, `repo-cleanup` `--regenerable-files`, `repo-cleanup` `ADDED`, `repo-cleanup` `REFUSED_ENTRY`.
+- User action: none to keep the other lists. A worktree whose branch's pull request merged or closed, and whose only ignored paths are regenerable, is now removed when they include an untracked plain `.coverage` file, and the summary names it. `configure` now also asks for `REPO_CLEANUP_REGENERABLE_FILES`, after `REPO_CLEANUP_REGENERABLE`; Enter at that prompt leaves it empty, which means no files beyond the shipped `.coverage`, and a configuration saved before it existed takes that empty value with no change. To add files such as `coverage.xml` or `.DS_Store`, answer it with their names separated by spaces and deploy again. The sweep prints each one it used as `ADDED regenerable-files <name>` and each it refused as `REFUSED_ENTRY regenerable-files <name> <reason>`.
+- Pull request: #3679
+
 ## v0.15.0
 
 Level: minor.
