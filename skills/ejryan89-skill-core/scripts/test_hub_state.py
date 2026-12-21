@@ -16,9 +16,11 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import git_worktrees
 import hub_state
 import json_writer
 from git_client import GitClient, GitError, GitResult
+from git_worktrees import Change
 from hub_state import (
     GUARD_SETTING,
     RECORD_NAME,
@@ -103,10 +105,28 @@ class DifferenceTests(HubTestCase):
     if sys.platform != "win32":  # Windows refuses a file name holding a double quote or a control character
 
         def test_a_quoted_path_shows_its_quotes_and_its_control_and_format_characters_escaped(self) -> None:
-            (self.hub / 'say "hi", \x1b[2J‮').write_text("x", encoding="utf-8")
+            (self.hub / 'say "hi", \x1b[2J\u202e').write_text("x", encoding="utf-8")
             self.assertEqual(
                 [Difference("changed", 'it has 1 uncommitted or untracked path: "say \\"hi\\", \\u001b[2J\\u202e"')],
                 self.found(),
+            )
+
+    def test_a_quoted_path_holding_a_byte_that_is_not_utf_8_shows_it_as_the_replacement_character(self) -> None:
+        # GitClient decodes a path's bytes that are not UTF-8 with surrogateescape, so such a path holding a comma is
+        # quoted with each such byte shown as U+FFFD, as repo-cleanup's own lists show it, and never refused.
+        given = [Change("??", "a,\udce9.txt"), Change("??", "plain\udce9.txt")]
+        with mock.patch.object(git_worktrees, "changes", return_value=given):
+            found = self.found()
+        self.assertEqual(
+            [Difference("changed", 'it has 2 uncommitted or untracked paths: "a,\ufffd.txt", plain\udce9.txt')], found
+        )
+
+    if sys.platform.startswith("linux"):  # macOS and Windows refuse a file name whose bytes are not UTF-8
+
+        def test_an_untracked_file_whose_name_is_not_utf_8_and_holds_a_comma_is_named(self) -> None:
+            (self.hub / os.fsdecode(b"a,\xe9.txt")).write_text("x", encoding="utf-8")
+            self.assertEqual(
+                [Difference("changed", 'it has 1 uncommitted or untracked path: "a,\ufffd.txt"')], self.found()
             )
 
     def test_an_ignored_file_is_no_change(self) -> None:

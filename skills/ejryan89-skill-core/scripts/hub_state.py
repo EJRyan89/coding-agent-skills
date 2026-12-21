@@ -92,6 +92,7 @@ from atomic_file import present_when_replaced
 from file_presence import ABSENT
 from flat_text import flat_text
 from git_client import GitClient, GitError, output_line, output_lines
+from github_client import replace_undecodable
 from typed_fields import FieldError, FieldReader
 
 # How many changed paths a difference names before it counts the rest.
@@ -132,9 +133,11 @@ def listed_name(name: str) -> str:
     """`name` as a sentence's comma-separated list gives it: as `flat_text` gives it, or, when it holds a comma, a
     semicolon, or a double quote, or begins with "and ", in double quotes with JSON's escapes, then as `flat_text`
     gives that, so no name reads as two, as the end of its clause, or as the count of the rest. Its control characters
-    are JSON's escapes, and its invisible ones the escapes `flat_text` shows, inside the quotes as outside them."""
+    are JSON's escapes, and its invisible ones the escapes `flat_text` shows, inside the quotes as outside them. Each
+    byte git gave that is not UTF-8, which GitClient decodes with surrogateescape and JSON cannot hold, is U+FFFD inside
+    the quotes, as repo-cleanup's own lists show it."""
     if any(mark in name for mark in ',;"') or name.startswith("and "):
-        return flat_text(json_writer.dumps(name, ensure_ascii=False))
+        return flat_text(json_writer.dumps(replace_undecodable(name)[0], ensure_ascii=False))
     return flat_text(name)
 
 
