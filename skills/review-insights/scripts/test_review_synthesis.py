@@ -28,10 +28,10 @@ import review_insights as ri
 import review_synthesis as rs
 from json_writer import JsonWriteRefused
 from markdown_literal import markdown_line
-from review_archive import commit_record, current_ledger
+from review_archive import commit_record, current_ledger, pull_records
 from review_flags import add_flag, load_store, resolve_flag
 from review_io import PersistenceError, atomic_write_text
-from review_records import Finding, ReviewRecord, build_record, write_record_pair
+from review_records import Finding, ReviewRecord, build_record, review_hashes, write_record_pair
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_review_archive import unstatable
 from test_review_insights import DECIDED_AT, LINE_BREAKS, LITERAL, MARKUP, UNTRUSTED, InsightFixture, covered, record
@@ -1761,6 +1761,43 @@ class ClaimTests(SynthesisFixture):
         result = self.valid_result(json_path, themes=[], mistakes=[], recommendations=[recommendation])
         result_path = self.write_result(json_path, result)
         self.assertEqual((0, f"VALID {result_path}\n", ""), self.synthesize(json_path, result_path, "--check"))
+
+    def test_a_flag_names_its_finding_only_by_the_archived_hash_of_its_review(self) -> None:
+        # A flag naming v1 F001 by another record's hash, as one left from an archive that started again does, or by
+        # none, as one written before flags did, names no finding, which may now be another, so a result may not cite
+        # it; one naming it by the archived hash does, read from the archive when no review of it is in the range.
+        other = review_hashes(pull_records(self.archive, "owner/repo", 7))[1]
+        anchored = self.flag("noise", repository="owner/other", pull=3)
+        stale = self.flag("noise", repository="owner/other", pull=3, review_sha256=other)
+        unhashed = self.flag("noise", repository="owner/other", pull=3, review_sha256=None)
+        for start, end in (("2026-01-01", "2026-01-31"), ("2026-02-01", "2026-02-28")):
+            with self.subTest(start=start):
+                json_path, _ = self.run_report(start, end)
+                lines = _lines(json_path.parent / rs.INPUT_NAME)
+                flags = {item["id"]: item for item in lines if item["kind"] == "flag"}
+                self.assertEqual(
+                    {anchored: "owner/other#3 v1 F001", stale: None, unhashed: None},
+                    {identifier: flags[identifier]["finding"] for identifier in (anchored, stale, unhashed)},
+                )
+                context = json.loads((json_path.parent / rs.CONTEXT_NAME).read_text(encoding="utf-8"))
+                self.assertIn("owner/other#3 v1 F001", context["refs"])
+
+    def test_a_flag_on_a_pull_request_whose_history_is_broken_fails_the_report_naming_it(self) -> None:
+        # Outside the range its review history is read only for the flag's hash; a record gone from below the latest is
+        # refused, never read as a review the flag does not name by its hash.
+        self.commit("owner/other", 3, ["Style"], version=2)
+        self.flag("noise", repository="owner/other", pull=3, version=2)
+        directory = self.archive / "owner" / "other" / "pulls" / "3"
+        (directory / "review.json").unlink()
+        self.assertEqual(
+            (
+                1,
+                f"FAILED Invalid review history for owner/other#3: {directory} holds review version 2 but no"
+                " review.json: a review record is missing\n",
+                "",
+            ),
+            self.run_main("report", "--start", "2026-02-01", "--end", "2026-02-28"),
+        )
 
     def test_a_check_refuses_a_recorded_synthesis_as_recording_does(self) -> None:
         json_path, _ = self.run_report()
