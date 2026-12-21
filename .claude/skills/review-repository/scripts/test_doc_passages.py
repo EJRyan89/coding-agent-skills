@@ -684,13 +684,15 @@ class ConditionTests(unittest.TestCase):
         """A diff that renames a script's option, a word it prints, and a function, and drops an exit code, with the
         script's new text in the snapshot."""
         self.document(
-            "tools/sweep.py", 'def run_checks():\n    print("UNFINISHED")\n    parser.add_argument("--check")\n'
+            "tools/sweep.py",
+            'Exit status:\n  0  done\ndef run_checks():\n    print("UNFINISHED")\n    parser.add_argument("--check")\n',
         )
         return changed(
             "tools/sweep.py",
             (
                 "",
                 [
+                    " Exit status:",
                     "   0  done",
                     "-  3  a timeout",
                     "-def run_check():",

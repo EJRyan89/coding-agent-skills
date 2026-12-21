@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import stat
 import sys
 import tempfile
 import unittest
@@ -77,6 +78,13 @@ class AuditRulesTestCase(unittest.TestCase):
         self.assertEqual(self.read(DELEGATION), self.read(DELEGATION_COPY))
         self.assertEqual((0, ""), self.run_main())
 
+    @unittest.skipIf(sys.platform == "win32", "Windows keeps no permission bits beyond the read-only flag")
+    def test_a_written_copy_is_readable_by_everyone_as_a_tracked_file_never_owner_only(self) -> None:
+        self.write(JUDGMENT_COPY, b"stale\n")
+        self.run_main("--write")
+        for copy in (JUDGMENT_COPY, DELEGATION_COPY):
+            self.assertEqual(0o644, stat.S_IMODE((self.root / copy).stat().st_mode), copy)
+
     def test_a_current_copy_is_left_alone(self) -> None:
         self.run_main("--write")
         before = (self.root / JUDGMENT_COPY).stat().st_mtime_ns, (self.root / DELEGATION_COPY).stat().st_mtime_ns
@@ -123,6 +131,46 @@ class AuditRulesTestCase(unittest.TestCase):
         self.assertFalse((self.root / JUDGMENT_COPY).is_symlink())
         self.assertEqual(RULES, self.read(JUDGMENT_COPY))
         self.assertFalse(target.exists())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_copy_that_is_a_link_to_a_file_is_written_in_the_link_s_place_never_through_it(self) -> None:
+        # A link a branch commits at a copy's path, leading to a file outside the checkout, was written through, so
+        # --write overwrote that file wherever it was.
+        target = self.root.parent / "elsewhere" / "judgment.md"
+        target.parent.mkdir()
+        target.write_bytes(b"not the rules\n")
+        (self.root / JUDGMENT_COPY).parent.mkdir(parents=True)
+        (self.root / JUDGMENT_COPY).symlink_to(target)
+        self.assertEqual((0, f"WROTE {JUDGMENT_COPY}\nWROTE {DELEGATION_COPY}\n"), self.run_main("--write"))
+        self.assertFalse((self.root / JUDGMENT_COPY).is_symlink())
+        self.assertEqual(RULES, self.read(JUDGMENT_COPY))
+        self.assertEqual(b"not the rules\n", target.read_bytes())
+        self.assertEqual((0, ""), self.run_main())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a folder needs a privilege on Windows")
+    def test_a_link_at_a_folder_on_a_copy_s_path_fails_the_run_and_nothing_is_written_through_it(self) -> None:
+        # A copy is written beside the others in its folder, so a link at that folder, or one above it, would put
+        # every copy wherever it leads; --write names the link and writes nothing.
+        elsewhere = self.root.parent / "elsewhere"
+        elsewhere.mkdir()
+        for linked in (
+            "skills/ejryan89-code-review-core/references",
+            "skills/ejryan89-code-review-core/references/skill-audit",
+        ):
+            with self.subTest(linked=linked):
+                link = self.root / linked
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(elsewhere, target_is_directory=True)
+                errors = io.StringIO()
+                try:
+                    with contextlib.redirect_stderr(errors):
+                        self.assertEqual((2, ""), self.run_main("--write"))
+                finally:
+                    link.unlink()
+                self.assertEqual(
+                    f"FAILED {self.root / linked} is a link, which --write never writes through\n", errors.getvalue()
+                )
+                self.assertEqual([], list(elsewhere.rglob("*")))
 
     def test_a_file_a_stat_cannot_examine_fails_the_run_never_read_as_missing(self) -> None:
         self.run_main("--write")

@@ -150,7 +150,7 @@ class ClassifyTests(unittest.TestCase):
 
     def test_gh_missing_from_the_shared_runner_fails_closed(self) -> None:
         with (
-            mock.patch("github_client.run_bounded", side_effect=FileNotFoundError("gh")),
+            mock.patch("github_client.located_command", side_effect=FileNotFoundError("gh")),
             self.assertRaisesRegex(QueryError, "could not run gh: GitHub CLI executable 'gh' was not found"),
         ):
             classify("owner/repo", "topic", TIP)
