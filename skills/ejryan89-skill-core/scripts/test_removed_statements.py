@@ -181,6 +181,38 @@ class ExtractionTests(unittest.TestCase):
                 self.assertEqual([], found(hidden, {"tools/sweep.py": new}))
                 self.assertEqual([], found(moved, {"tools/sweep.py": new}))
 
+    def test_an_exit_row_whose_heading_lies_between_two_hunks_is_read_in_its_table(self) -> None:
+        # The first hunk adds a step and the second removes a row; the heading lies in the lines between them, which
+        # the new text gives.
+        diff = (
+            "diff --git a/tools/sweep.py b/tools/sweep.py\n--- a/tools/sweep.py\n+++ b/tools/sweep.py\n"
+            "@@ -3,2 +3,3 @@\n Steps:\n   1  read\n+  2  write\n"
+            '@@ -8,3 +9,2 @@\n   1  a stale sample\n-  3  a timeout\n """\n'
+        )
+        new = '"""Sweep.\n\nSteps:\n  1  read\n  2  write\n\nExit status:\n  0  done\n  1  a stale sample\n"""\n'
+        self.assertEqual([("exit", "3", "tools/sweep.py")], found(diff, {"tools/sweep.py": new}))
+
+    def test_hunks_whose_headers_overlap_are_read_alone(self) -> None:
+        # The second hunk's header numbers a line the first already showed, so the new text is not the one the diff was
+        # taken against, and its rows count only under a heading their own hunk shows, which the second shows none of.
+        diff = (
+            "diff --git a/tools/sweep.py b/tools/sweep.py\n--- a/tools/sweep.py\n+++ b/tools/sweep.py\n"
+            "@@ -6,3 +7,3 @@\n Exit status:\n   0  done\n   1  a stale sample\n"
+            '@@ -7,4 +8,3 @@\n   0  done\n   1  a stale sample\n-  3  a timeout\n """\n'
+        )
+        new = '"""Sweep.\n\nSteps:\n  1  read\n  2  write\n\nExit status:\n  0  done\n  1  a stale sample\n"""\n'
+        self.assertEqual([], found(diff, {"tools/sweep.py": new}))
+
+    def test_without_a_new_text_a_row_opening_the_next_hunk_is_no_row_of_the_table_ending_the_one_before(self) -> None:
+        # Read from the hunks alone, the lines between two hunks are unknown, so a removed row the second hunk opens
+        # with lies under no heading it shows, though the first hunk ends in an exit table.
+        diff = (
+            "diff --git a/tools/sweep.py b/tools/sweep.py\n--- a/tools/sweep.py\n+++ b/tools/sweep.py\n"
+            "@@ -5,2 +5,2 @@\n Exit status:\n   0  done\n"
+            '@@ -20,2 +20,1 @@\n-  3  a timeout\n """\n'
+        )
+        self.assertEqual([], found(diff, {"tools/sweep.py": None}))
+
     def test_a_removed_multi_part_definition_is_a_statement(self) -> None:
         diff = changed(
             "tools/sweep.py",
