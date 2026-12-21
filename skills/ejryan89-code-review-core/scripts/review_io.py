@@ -26,6 +26,7 @@ import file_presence
 import json_reader
 import json_writer
 import private_folder
+import refusing_rename
 from atomic_file import UnfinishedCopyError, present_when_replaced, read_refusals, replace_bytes, while_refused
 from flat_text import prints_as_is
 from process_identity import ProcessStatus, process_status, read_pid
@@ -497,7 +498,11 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
 
         Only the holder of the file lock reclaims, so no other reclaim of this version races it. A holder from before
         the file lock takes the directory without it, so the check that what was moved aside is the lock judged stale
-        still comes after the move, and a lock such a holder took in between is moved back.
+        still comes after the move, and a lock such a holder took in between is moved back, only by a rename that
+        refuses an existing folder (`refusing_rename.rename_or_refuse`): such a holder may make the directory again
+        after the move aside, which a rename replacing its empty folder would let two writers hold. When the directory
+        is there again, or macOS or Linux cannot make that rename here, nothing is moved back, and the PersistenceError
+        names the lock left aside and that it is deleted once no review is running.
         """
         inspected = self._inspect(self.directory)
         if inspected is None:
@@ -516,7 +521,7 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
         moved = self._inspect(stale)
         if moved is None or moved[0] != identity:
             try:
-                stale.rename(self.directory)
+                refusing_rename.rename_or_refuse(stale, self.directory)
             except OSError as exc:
                 raise PersistenceError(
                     f"A lock taken during a stale-lock reclaim was moved to {stale} and could not be moved back to "
