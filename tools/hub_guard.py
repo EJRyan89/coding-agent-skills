@@ -139,7 +139,9 @@ class OperandWriter:
     printing instead; repository says each operand it writes names a repository, which git looks for with `.git`
     after it too, and transport that git reads that operand as a transport's, which may be a URL (repository_paths);
     repository_options are the options whose value names that repository too, read in every spelling git's option
-    parser takes (option_arguments). An empty modes writes without one."""
+    parser takes (option_arguments); action is the word its first operand must be for it to write at all, for a
+    subcommand whose own action stands among its operands wherever its options leave it, as git subtree's does. An
+    empty modes writes without one."""
 
     first: int = 0
     count: int | None = None
@@ -149,6 +151,7 @@ class OperandWriter:
     repository: bool = False
     transport: bool = False
     repository_options: frozenset[str] = frozenset()
+    action: str | None = None
 
 
 # The git subcommands that write a file at a path an operand names, each keyed by its name, or by its name and the
@@ -158,7 +161,9 @@ class OperandWriter:
 # splits a mail into, merge-file the merge into its first file unless it prints it or merges objects,
 # interpret-trailers each file it is given in its in-place mode, and push and send-pack, and receive-pack on the side
 # that receives, the refs and objects of the repository each names, whose hooks run there and whose work tree a
-# receive.denyCurrentBranch of updateInstead updates; push's --repo names its repository too. Each
+# receive.denyCurrentBranch of updateInstead updates; push's --repo names its repository too; subtree push hands
+# the repository it names to git push, its action read as its first operand, since git subtree reads its options
+# through git's own parser, which lets them stand before the action as after it. Each
 # written operand is judged as a redirection's target is (read_written, hub_protected), from where git starts.
 # `tests/tools/test_hub_guard_git_options.py` holds each writer's valued options to the ones its `-h` lists, and every
 # operand its usage names with a path and every boolean option its `-h` says writes to a row here or to
@@ -218,6 +223,14 @@ GIT_OPERAND_WRITERS: dict[str, OperandWriter] = {
         valued=frozenset({"--exec", "--push-option", "--receive-pack", "--remote"}),
         repository=True,
         transport=True,
+    ),
+    "subtree": OperandWriter(
+        first=1,
+        count=1,
+        valued=frozenset({"-P", "--prefix", "-b", "--branch", "-m", "--message", "--annotate", "--onto"}),
+        repository=True,
+        transport=True,
+        action="push",
     ),
     "worktree add": OperandWriter(count=1, valued=frozenset({"-b", "-B", "--reason"})),
     "worktree move": OperandWriter(first=1, count=1),
@@ -298,11 +311,15 @@ GIT_RUNNING_OPTIONS: dict[str, CarrierOptions] = {
     "init-db": CarrierOptions(frozenset({"template"})),
     "shell": CarrierOptions(frozenset(), frozenset("c")),
 }
-# The subcommands whose operand is a command line they start: remote-ext, the ext:: remote helper, starts the command
-# its address names, which may be git-receive-pack naming any repository, so a call given any word is read as a running
-# option's (running_spelling). It takes no options, so every word is an operand, `--` and a word the text does not
-# settle among them, and the unsettled-word refusal never needs to name it.
-GIT_RUNNING_OPERANDS = frozenset({"remote-ext"})
+# The subcommands whose words the guard cannot read as git's option parser reads them, and some of which run a
+# command, so a call given any word is read as a running option's (running_spelling). remote-ext, the ext:: remote
+# helper, starts the command line its address names, which may be git-receive-pack naming any repository; it takes no
+# options, so every word is an operand, `--` and a word the text does not settle among them. send-email, a Perl
+# script, runs the commands its --sendmail-cmd, --to-cmd, --cc-cmd, and --header-cmd name, and the program an absolute
+# --smtp-server names, and reads its options as Getopt::Long does, with one dash, a `+`, or in any case, passing a word
+# it does not know to git format-patch after its own output folder, so a --output-directory there writes the patches
+# where it names. So the unsettled-word refusal never needs to name either.
+GIT_RUNNING_OPERANDS = frozenset({"remote-ext", "send-email"})
 # The subcommands that read git's diff or revision options, among them GIT_OUTPUT, found by running each builtin with
 # it: a word of theirs the text does not settle may be that option, so one is refused while a hub is guarded, as it
 # is for every subcommand the tables above name.
@@ -2237,15 +2254,17 @@ def operand_writer(subcommand: str, arguments: Sequence[Word]) -> tuple[OperandW
 
 
 def operand_writes(writer: OperandWriter, arguments: Sequence[Word], writing: frozenset[str]) -> list[Word]:
-    """The operands a call a GIT_OPERAND_WRITERS row names writes: none where the last of its modes given is off, or
-    one of its stdout options is given; otherwise the ones its first and count name, of the words that are no option
-    and no option's value, after `--` every word. A word the text does not settle is kept as an operand, so the
-    result may hold None."""
+    """The operands a call a GIT_OPERAND_WRITERS row names writes: none where the last of its modes given is off, one
+    of its stdout options is given, or its first operand is not the row's action, where it has one; otherwise the ones
+    its first and count name, of the words that are no option and no option's value, after `--` every word. A word the
+    text does not settle is kept as an operand, so the result may hold None."""
     valued = writer.valued | writing
     options, operands = option_words(arguments, valued, writer.modes | writer.stdout)
     if not mode_given(options, valued, writer.modes, not writer.modes) or mode_given(
         options, valued, writer.stdout, False
     ):
+        return []
+    if writer.action is not None and operands[:1] != [writer.action]:
         return []
     end = None if writer.count is None else writer.first + writer.count
     written = operands[writer.first : end]
