@@ -52,13 +52,16 @@ def captured(sample: str, status: int, stream: str = "stderr") -> Completed:
     return Completed(status, text, "") if stream == "stdout" else Completed(status, "", text)
 
 
-# Each runtime's signed-out start as it printed it: Codex's ended by the capture's time limit while it retried the
-# unreachable proxy.
+# Codex exec's signed-out start before its sign-in refusal: its thread start, then its retries of the unreachable proxy
+# until the capture's time limit ended it.
+CODEX_THREAD_START = Completed(
+    -1, sample_text("codex/signed-out-exec.jsonl"), sample_text("codex/signed-out-exec.stderr.txt"), timed_out=True
+)
+# Each runtime's signed-out start as its latest release prints it: Codex's sign-in refusal, with the status its error
+# exit gives, which the capture did not record.
 SIGNED_OUT = {
     "claude": captured("claude/signed-out-stream.jsonl", 1, "stdout"),
-    "codex": Completed(
-        -1, sample_text("codex/signed-out-exec.jsonl"), sample_text("codex/signed-out-exec.stderr.txt"), timed_out=True
-    ),
+    "codex": captured("codex/signed-out-refusal.stderr.txt", 1),
     "copilot": captured("copilot/signed-out-prompt.stderr.txt", 1),
 }
 # What each runtime's --version printed, on both streams: Copilot CLI's second line and Codex's warning included.
@@ -419,14 +422,27 @@ class CapturedTests(RuntimeCommandLinesTestCase):
                 self.assertTrue(lines.failed(self.facts))
 
     def test_each_runtimes_real_signed_out_start_is_accepted(self) -> None:
-        for runtime, start in (
-            ("claude", captured("claude/signed-out-stream.jsonl", 1, "stdout")),
-            ("codex", SIGNED_OUT["codex"]),
-            ("copilot", captured("copilot/signed-out-prompt.stderr.txt", 1)),
+        for index, (runtime, sample, start) in enumerate(
+            (
+                ("claude", "claude/signed-out-stream.jsonl", SIGNED_OUT["claude"]),
+                ("codex", "codex/signed-out-refusal.stderr.txt", SIGNED_OUT["codex"]),
+                ("codex", "codex/signed-out-exec.jsonl", CODEX_THREAD_START),
+                ("copilot", "copilot/signed-out-prompt.stderr.txt", SIGNED_OUT["copilot"]),
+            )
         ):
-            with self.subTest(runtime=runtime):
-                found = self.check(StubRuntimes(refusing(start)), (runtime,))
+            with self.subTest(sample=sample):
+                found = self.check(StubRuntimes(refusing(start)), (runtime,), f"run-{index}")
                 self.assertIn(f"ACCEPTED {runtime} runtime-canary", found)
+                # Every line the runtime builds, each session's and each listing's, is judged by the same start.
+                self.assertFalse(lines.failed(self.facts), found)
+
+    def test_a_flag_refusal_beside_the_sign_in_refusal_is_still_read_as_one(self) -> None:
+        # The sign-in refusal accepts a start only when no argument refusal is there: Codex parses its arguments
+        # before it asks for a sign-in, and the check reads a refusal first whatever else the start printed.
+        refusal = sample_text("codex/exec-unknown-flag.stderr.txt") + sample_text("codex/signed-out-refusal.stderr.txt")
+        found = self.check(StubRuntimes(refusing(Completed(2, "", refusal))), ("codex",))
+        self.assertTrue(any(line.startswith("REMOVED codex runtime-canary --no-such-flag ") for line in found), found)
+        self.assertTrue(lines.failed(self.facts))
 
     def test_a_sample_of_an_older_version_than_the_installed_one_is_behind_and_never_fails(self) -> None:
         samples = [
