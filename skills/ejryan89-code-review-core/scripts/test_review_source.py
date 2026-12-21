@@ -846,8 +846,8 @@ class UnnameablePathTests(LazySnapshotFixture):
         self.write_run()
 
     def test_a_path_holding_a_typographic_single_quote_is_written_up_front_as_the_guard_denies_its_fetch(self) -> None:
-        # #4146: lazy_upfront wrote only a path holding a dollar sign up front, so such a file was listed to fetch,
-        # and the guard denied the fetch in every review.
+        # lazy_upfront once wrote only a path holding a dollar sign up front, so such a file was listed to fetch, and
+        # the guard denied the fetch in every review.
         fetch, _ = review_source.source_commands(self.run_directory, "generic-review")
         upfront = review_snapshot.lazy_upfront(())
         destination = self.root / "upfront"
