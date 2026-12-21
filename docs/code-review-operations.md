@@ -120,7 +120,12 @@ Before anything is written to GitHub, a last line `FAILED <reason>` refuses, for
 code-review configuration does not name, a pull request that is not open, and a digest that is not the request's.
 `review` also refuses a finding the record or file does not hold or one named twice, a findings file naming another
 pull request, a review or findings file whose head is not the pull request's head now, a head that moved while its
-diff was read, and a finding on a line the pull request does not add or change at its head (naming each); `edit`
+diff was read, and a finding on a line the pull request does not add or change at its head (naming each). It reads
+the pull request's diff as `prepare` reads it for a review: from GitHub's diff endpoint, or, for a pull request over
+one of the endpoint's limits, from git in the repository's configured `checkout_path`, fetching the head there when
+it is not local, else from GitHub's files API, so a pull request a review could read can have its findings posted.
+Where that read fails, as one GitHub's files API lists only in part does without a `checkout_path`, `review`
+refuses naming the limit and the reason, as `prepare` does. `edit`
 refuses a comment that is not one of your pending review of the pull request, and an answer listing, among your
 pending reviews' comments, an ID that is no node ID or one ID twice. After a push, the review no longer covers the head: re-review the pull request and post from the new
 review.
