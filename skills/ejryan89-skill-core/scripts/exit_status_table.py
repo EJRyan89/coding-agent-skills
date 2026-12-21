@@ -9,13 +9,14 @@
 
 A row's code is a whole number; the rows run in ascending order, each code once. Validation's exit tables
 (`tests/validation/exit_tables.py`) hold each table to the codes its module can exit with, the malformed-input fault
-drivers read the codes a fault may end with here, and review-repository's statement list reads a row a change removes
-by ROW, so every reader takes one form.
+drivers read the codes a fault may end with here, and ejryan89-skill-core's removed_statements reads the rows a change
+removes through `row_codes`, so every reader takes one form.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 import whole_number
 from text_lines import text_lines
@@ -59,3 +60,22 @@ def exit_table(docstring: str | None) -> dict[int, str]:
     if not table:
         raise TableUnreadable(f"has a `{TABLE_HEADING}` heading with no row below it")
     return table
+
+
+def row_codes(lines: Sequence[str]) -> dict[int, str]:
+    """Each row of every `Exit status:` table among `lines`, by its index there, with its code as written: the lines
+    after a heading line that ROW matches, each continued by the lines CONTINUATION matches, up to the first other
+    line, a blank one included. Unlike `exit_table` it refuses nothing, so a table out of form gives the rows it holds
+    before the line that breaks the form, and a numbered row under any other heading is none."""
+    rows: dict[int, str] = {}
+    for index, line in enumerate(lines):
+        if line.strip() != TABLE_HEADING:
+            continue
+        seen = False
+        for at in range(index + 1, len(lines)):
+            if (row := ROW.match(lines[at])) is not None:
+                rows[at] = row.group(1)
+                seen = True
+            elif not (seen and CONTINUATION.match(lines[at])):
+                break
+    return rows

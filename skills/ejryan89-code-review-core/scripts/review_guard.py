@@ -1359,9 +1359,17 @@ def source_value(text: str, option: str) -> str | None:
     PowerShell smart single quote, spelled as single_quoted spells it, and bash_syntax reads it as one simple command
     with no redirection, pipeline, list, assignment, or expansion. None for any other text, and for text bash_syntax
     refuses. A word after the value, such as a second --run or --role that argparse would take over the first, or a
-    comment, a glob, or PowerShell's --% or @args, leaves the text after the role longer than the value's spelling."""
+    comment, a glob, or PowerShell's --% or @args, leaves the text after the role longer than the value's spelling.
+    VALUE_BREAKS are read in the value alone: inside the double quotes of the script and the run both shells read a
+    smart single quote as text, as QUOTED_VALUE and prepare's `unquotable_command_path` allow, and QUOTED_VALUE keeps
+    a line break out of them; a NUL, which ends a program's argument, is refused anywhere in the command."""
     match = SOURCE_COMMAND.fullmatch(text)
-    if match is None or match.group("option") != option or VALUE_BREAKS.intersection(text):
+    if (
+        match is None
+        or match.group("option") != option
+        or VALUE_BREAKS.intersection(match.group("value"))
+        or "\0" in text
+    ):
         return None
     try:
         tree = bash_syntax.parse(text)
