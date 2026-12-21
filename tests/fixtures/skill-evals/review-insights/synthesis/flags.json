@@ -10,6 +10,7 @@
       "repository": "example/inventory",
       "resolution": null,
       "resolved_at": null,
+      "review_sha256": "f1ba24dc8081ee37f2727d308e9c0b2fa75a2dbb0096ecd50b619cc4004c120c",
       "review_version": 1,
       "status": "open"
     },
@@ -23,6 +24,7 @@
       "repository": "example/inventory",
       "resolution": null,
       "resolved_at": null,
+      "review_sha256": null,
       "review_version": null,
       "status": "open"
     },
@@ -36,10 +38,11 @@
       "repository": "example/inventory",
       "resolution": null,
       "resolved_at": null,
+      "review_sha256": "929d139c2888d6b87c9117fd8a192dafd9595e065db864929e7962f75d6517f3",
       "review_version": 1,
       "status": "open"
     }
   ],
   "next_id": 4,
-  "schema_version": 2
+  "schema_version": 3
 }

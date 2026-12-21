@@ -17,7 +17,7 @@ import unittest
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any, override
+from typing import Any, cast, override
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -162,6 +162,10 @@ def record(
     )
 
 
+class ANCHORED:
+    """The `flag` helper's default: the flag names its review by the archived record's hash."""
+
+
 class InsightFixture(unittest.TestCase):
     @override
     def setUp(self) -> None:
@@ -230,7 +234,14 @@ class InsightFixture(unittest.TestCase):
         pull: int | None = 7,
         version: int | None = 1,
         finding: str | None = "F001",
+        review_sha256: str | type[ANCHORED] | None = ANCHORED,
     ) -> str:
+        """Add an open flag; one naming a finding names its review by the archived record's hash, as
+        flag-review-finding writes it, unless `review_sha256` gives another or None."""
+        if review_sha256 is ANCHORED:
+            review_sha256 = None
+            if repository is not None and pull is not None and version is not None and finding:
+                review_sha256 = review_records.review_hashes(pull_records(self.archive, repository, pull)).get(version)
         identifier: str = add_flag(
             self.flags,
             category=category,
@@ -239,6 +250,7 @@ class InsightFixture(unittest.TestCase):
             pull_number=pull,
             review_version=version,
             finding_id=finding,
+            review_sha256=cast(str | None, review_sha256),
         )["id"]
         return identifier
 
@@ -807,6 +819,27 @@ class ReportTests(InsightFixture):
         )
         self.assertEqual((0, "DECIDED REC-002 accepted\n"), (code, out), err)
         self.assertEqual({"open"}, {flag["status"] for flag in load_store(self.flags)["flags"]})
+
+    def test_a_flag_links_only_the_finding_of_the_review_its_hash_names(self) -> None:
+        # A flag left from an archive that started again names v1 F001 by another record's hash, and one written before
+        # flags named their review by hash names none: neither links the new review's F001, as the verdict reads them.
+        self.commit("owner/repo", 8, ["Style"])
+        self.commit("owner/repo", 7, ["Correctness"])
+        other = review_records.review_hashes(pull_records(self.archive, "owner/repo", 8))[1]
+        self.flag("guideline", review_sha256=other)
+        self.flag("guideline", review_sha256=None)
+        _, lines = self.report()
+        self.assertEqual(
+            [
+                "RECOMMENDATION REC-001 Correctness findings=1 decision=deferred flags=none",
+                "RECOMMENDATION REC-002 Style findings=1 decision=deferred flags=none",
+            ],
+            lines,
+        )
+        anchored = self.flag("guideline")
+        self.assertIn(
+            f"RECOMMENDATION REC-001 Correctness findings=1 decision=deferred flags={anchored}", self.report()[1]
+        )
 
     def test_legacy_flags_without_a_review_version_are_never_linked(self) -> None:
         self.commit("owner/repo", 7, ["Correctness"])
