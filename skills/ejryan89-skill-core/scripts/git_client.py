@@ -623,6 +623,15 @@ COMMANDS_ALLOWED = {
 FOUND: Found = {}
 
 
+def _located_git(command: Sequence[str]) -> list[str]:
+    """`command` with git at the path the locator finds, or the prerequisite GitError when it finds none, the one
+    place a missing Git is decided."""
+    try:
+        return located_command(command, kept=FOUND)
+    except FileNotFoundError as exc:
+        raise GitError(MISSING_GIT, kind="prerequisite") from exc
+
+
 def subprocess_runner(
     command: Sequence[str], timeout: float, *, input_bytes: bytes | None = None, env: Mapping[str, str] | None = None
 ) -> GitResult:
@@ -631,18 +640,16 @@ def subprocess_runner(
 
     With `input_bytes`, the command's stdin is exactly those bytes and then closed. With `env`, that is its whole
     environment, as `bounded_process.run_bounded` takes it. Every program the command started is ended with it, once
-    it has finished or been killed.
+    it has finished or been killed. Only the locator finding no git is a missing Git: a FileNotFoundError from the run,
+    such as a temporary file the runner cannot make, is a start that failed.
     """
+    located = _located_git(command)
     tree = process_tree(hidden_window=True)
     try:
         if input_bytes is None:
-            finished = run_bounded(located_command(command, kept=FOUND), timeout, env=env, tree=tree)
+            finished = run_bounded(located, timeout, env=env, tree=tree)
         else:
-            finished = run_bounded(
-                located_command(command, kept=FOUND), timeout, input_bytes=input_bytes, env=env, tree=tree
-            )
-    except FileNotFoundError as exc:
-        raise GitError(MISSING_GIT, kind="prerequisite") from exc
+            finished = run_bounded(located, timeout, input_bytes=input_bytes, env=env, tree=tree)
     except subprocess.TimeoutExpired as exc:
         raise GitError(f"{' '.join(command)} did not finish within {timeout:g} seconds", kind="timeout") from exc
     except TreeNotEnded as exc:
@@ -1380,19 +1387,18 @@ class GitClient:
         program that could not be ended fails the block as an `execution` GitError.
         """
         command = self._command(arguments, directory, pattern)
+        located = _located_git(command)
         try:
             with ExitStack() as stack:
                 try:
                     running = stack.enter_context(
                         streaming(
-                            located_command(command, kept=FOUND),
+                            located,
                             idle_timeout=self.timeout if idle_timeout is None else idle_timeout,
                             env=isolated_git_environment() if self.isolated else None,
                             tree=process_tree(hidden_window=True),
                         )
                     )
-                except FileNotFoundError as exc:
-                    raise GitError(MISSING_GIT, kind="prerequisite") from exc
                 except TreeNotEnded:
                     raise
                 except OSError as exc:

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import errno
 import inspect
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
@@ -731,16 +733,47 @@ class SubprocessRunnerTests(unittest.TestCase):
         self.assertEqual(GitResult(0, "id\n", ""), result)
 
     def test_missing_git_is_a_prerequisite_error(self) -> None:
+        # Only the locator says a program is missing: it raises FileNotFoundError when it finds none.
         with (
-            mock.patch.object(git_client, "run_bounded", side_effect=FileNotFoundError("git")),
+            mock.patch.object(git_client, "located_command", side_effect=FileNotFoundError("git")),
+            mock.patch.object(git_client, "run_bounded") as run,
             self.assertRaises(GitError) as context,
         ):
             GitClient().run(["status"])
         self.assertEqual("prerequisite", context.exception.kind)
         self.assertIn("install Git", str(context.exception))
+        run.assert_not_called()
         with self.assertRaises(GitError) as context:
             git_client.subprocess_runner(["coding-agent-skills-no-such-git"], 60)
         self.assertEqual("prerequisite", context.exception.kind)
+
+    def test_a_temporary_file_the_runner_cannot_make_is_an_execution_error_never_a_missing_git(self) -> None:
+        # With no writable temporary directory, as in a read-only sandbox, tempfile raises FileNotFoundError before git
+        # starts; the real runner and stream meet it here, with git installed.
+        refused = FileNotFoundError(errno.ENOENT, "No usable temporary directory found in ['a read-only folder']")
+
+        def no_temporary_file(*_: object, **__: object) -> None:
+            raise refused
+
+        attempts: dict[str, Callable[[], object]] = {
+            "output": lambda: GitClient().output(["--version"]),
+            "input": lambda: GitClient().output(["hash-object", "--stdin"], input_bytes=b"blob"),
+            "stream": lambda: GitClient().stream(["cat-file", "--batch"]).__enter__(),
+        }
+        for name, attempt in attempts.items():
+            with self.subTest(attempt=name):
+                with (
+                    mock.patch.object(
+                        bounded_process, "tempfile", types.SimpleNamespace(TemporaryFile=no_temporary_file)
+                    ),
+                    self.assertRaises(GitError) as context,
+                ):
+                    attempt()
+                self.assertEqual(
+                    ("execution", f"Git could not be started: {refused}"),
+                    (context.exception.kind, str(context.exception)),
+                )
+                self.assertIs(refused, context.exception.__cause__)
 
     def test_git_that_cannot_start_is_an_execution_error(self) -> None:
         with (
@@ -1065,10 +1098,17 @@ class StreamTests(unittest.TestCase):
         self.assertRegex(str(context.exception), r" had not exited after 0\.5 seconds$")
 
     def test_missing_git_or_git_that_cannot_start_is_classified(self) -> None:
-        for error, kind in ((FileNotFoundError("git"), "prerequisite"), (PermissionError("denied"), "execution")):
+        # Only the locator finding no git is a missing Git; any OSError starting the stream, a FileNotFoundError
+        # included, is a start that failed.
+        failures = (
+            ("located_command", FileNotFoundError("git"), "prerequisite"),
+            ("streaming", FileNotFoundError("a temporary file"), "execution"),
+            ("streaming", PermissionError("denied"), "execution"),
+        )
+        for step, error, kind in failures:
             with (
-                self.subTest(kind=kind),
-                mock.patch.object(git_client, "streaming", side_effect=error),
+                self.subTest(step=step, error=error),
+                mock.patch.object(git_client, step, side_effect=error),
                 self.assertRaises(GitError) as context,
                 GitClient().stream(["cat-file", "--batch"]),
             ):
