@@ -219,6 +219,17 @@ class CatalogueTests(unittest.TestCase):
         self.assertIn("--directory", hub_guard.GIT_WRITING_OPTIONS["am"])
         self.assertEqual(frozenset({"--unsafe-paths"}), hub_guard.GIT_UNREAD_MODES["apply"].modes)
 
+    def test_the_script_commands_a_twin_sweep_found_writing_the_hub_are_in_the_tables(self) -> None:
+        # Pinned against literals, not the tables: git subtree and git send-email are scripts, not builtins, so no
+        # catalogue test reads them. subtree push writes the repository its second operand names, after its action,
+        # with the options `git subtree -h` lists with a value; send-email is refused given any word.
+        row = hub_guard.GIT_OPERAND_WRITERS["subtree"]
+        self.assertEqual((1, 1, "push", True, True), (row.first, row.count, row.action, row.repository, row.transport))
+        self.assertEqual(
+            frozenset({"-P", "--prefix", "-b", "--branch", "-m", "--message", "--annotate", "--onto"}), row.valued
+        )
+        self.assertIn("send-email", hub_guard.GIT_RUNNING_OPERANDS)
+
     def test_each_subcommand_with_an_option_that_writes_or_runs_refuses_a_word_the_text_does_not_settle(self) -> None:
         # Pinned against literals, not the tables: the subcommands a probe found writing --output.
         for subcommand in ("diff", "log", "show", "rev-list", "shortlog", "reflog", "blame", "range-diff", "revert"):
@@ -479,6 +490,11 @@ class EffectsTests(unittest.TestCase):
             ("worktree", ["add", "-b", "topic", "out", "HEAD"], ["out"]),
             ("worktree", ["add", "--reason=r", "-fbtopic", "out"], ["out"]),
             ("worktree", ["list"], []),
+            ("subtree", ["push", "-P", "docs", "r", "main"], ["r", "r.git"]),
+            ("subtree", ["-Pdocs", "--branch", "b", "push", "r", "main"], ["r", "r.git"]),
+            ("subtree", ["--prefix=docs", "--", "push", "r", "main"], ["r", "r.git"]),
+            ("subtree", ["-P", "push", "r", "main"], []),
+            ("subtree", ["pull", "-P", "docs", "r", "main"], []),
         ):
             with self.subTest(subcommand=subcommand, words=words):
                 self.assertEqual(written, hub_guard.git_effects(subcommand, words).written)
@@ -496,6 +512,9 @@ class EffectsTests(unittest.TestCase):
             ("submodule", ["--quiet", "foreach", "true"], "foreach"),
             ("submodule", ["status", "foreach"], None),
             ("fetch", ["origin"], None),
+            ("send-email", ["x.patch"], "x.patch"),
+            ("send-email", ["-sendmail-cmd=true", "x.patch"], "-sendmail-cmd=true x.patch"),
+            ("send-email", [], None),
             # carried_option reads every word wherever it stands, so a value spelled like one is refused too.
             ("rebase", ["--", "-x"], "-x"),
         ):
