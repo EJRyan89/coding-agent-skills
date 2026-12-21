@@ -59,6 +59,7 @@ LOADED = sorted(
                 "process_identity",
                 "python_names",
                 "python_reader",
+                "refusing_rename",
                 "release_levels",
                 "release_tags",
                 "skill_menu",
