@@ -617,7 +617,7 @@ A review version's JSON record, the archive's source of truth, validated by `val
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `source` | string | yes | One of `checkout`, `checkout-lazy`, or `tarball`. Where the snapshot came from: the configured checkout's git objects (a fixture canary's throwaway repository counts as a checkout), written whole, or `checkout-lazy`, its changed files, analyzer settings, and paths holding a `$` written and every other file fetched when a reviewer asked for it; or GitHub's tarball. |
+| `source` | string | yes | One of `checkout`, `checkout-lazy`, or `tarball`. Where the snapshot came from: the configured checkout's git objects (a fixture canary's throwaway repository counts as a checkout), written whole, or `checkout-lazy`, its changed files, analyzer settings, and paths holding a `$` or a character of the reviewer guard's `VALUE_BREAKS` written and every other file fetched when a reviewer asked for it; or GitHub's tarball. |
 | `files` | integer | yes | How many files it held when `prepare` wrote it, its own manifest left out. Not negative, as for each count here. |
 | `bytes` | integer | yes | Their total size in bytes. |
 | `diff` | object | no | Where the [diff came from](#diff-source-recordreviewsnapshotdiff) when GitHub's diff endpoint refused it over one of its limits. Absent when the endpoint served it, and from older records. |
