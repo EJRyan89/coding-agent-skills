@@ -660,6 +660,72 @@ run_subject "$CLONE" main
 expect_failed "FAILED git status failed: " "status failed"
 expect_not_deployed "status failed"
 
+# Another program's text reaches the terminal only as ejryan89-skill-core's flat_output.py shows it: each control
+# character, such as ESC, which starts a terminal escape, as a space, and each invisible one, such as U+202E, a
+# right-to-left override, as its escape. A stand-in for git prints both where the step UNSAFE_STEP names fails: git
+# status, whose error is the reason on a FAILED line, and the switch to main and the fast-forward, whose errors are the
+# lines below CHECKOUT_FAILED and NOT_FAST_FORWARD. A pulled commit whose subject holds both is listed the same way.
+begin_case 'terminal and format characters'
+UNSAFE_SHIM="$FIXTURE/unsafe shim"
+mkdir -p "$UNSAFE_SHIM"
+cat >"$UNSAFE_SHIM/git" <<'EOF'
+#!/usr/bin/env bash
+case "$UNSAFE_STEP $* " in
+  "status "*" status --porcelain "* | "switch "*" switch --quiet main "* | "merge "*" merge --ff-only "*)
+    printf 'error: \033[31mred\033[0m\n\342\200\256right to left\n' >&2
+    exit 1
+    ;;
+  "back "*" merge --ff-only "* | "back "*" switch --quiet topic"*)
+    printf 'error: \033[31mred\033[0m\n\342\200\256right to left\n' >&2
+    exit 1
+    ;;
+esac
+exec "$REAL_GIT" "$@"
+EOF
+chmod +x "$UNSAFE_SHIM/git"
+REAL_GIT=$(command -v git)
+export REAL_GIT
+unsafe_run() {
+  UNSAFE_STEP=$1 PATH="$UNSAFE_SHIM:$PATH" run_subject "$CLONE" main
+}
+# No line holds ESC or U+202E as it came, and the output is exactly the lines given after the case's name.
+expect_shown() {
+  local name=$1 expected
+  shift
+  expected=$(printf '%s\n' "$@")
+  expect_status 1 "$name"
+  expect_no_stderr "$name"
+  [ "$OUTPUT" = "$expected" ] || fail "$name: expected: $expected; got: $OUTPUT"
+  expect_not_deployed "$name"
+}
+UNSAFE_LINE='error: [31mred [0m \u202eright to left'
+new_clone
+unsafe_run status
+expect_shown "unsafe status" "FAILED git status failed: $UNSAFE_LINE"
+git_quiet -C "$CLONE" checkout -b topic
+unsafe_run switch
+expect_shown "unsafe checkout" CHECKOUT_FAILED 'error:  [31mred [0m' '\u202eright to left'
+git_quiet -C "$CLONE" checkout main
+publish "behind an unsafe fast-forward"
+unsafe_run merge
+expect_shown "unsafe fast-forward" NOT_FAST_FORWARD 'error:  [31mred [0m' '\u202eright to left'
+# The branch the clone was found on is git's text too: when the switch back to it fails, the still-on-main line names
+# it as flat_output.py shows it. Here the step "back" fails the fast-forward and the switch back to a branch whose name
+# ends in U+202E.
+git_quiet -C "$CLONE" checkout -b $'topic\342\200\256'
+unsafe_run back
+expect_shown "unsafe branch" NOT_FAST_FORWARD 'error:  [31mred [0m' '\u202eright to left' \
+  'still on main: cannot switch back to topic\u202e: error: [31mred [0m \u202eright to left'
+git_quiet -C "$CLONE" checkout main
+publish $'unsafe \033[2J subject \342\200\256'
+run_subject "$CLONE" main
+expect_status 0 "unsafe subject"
+grep -qxF "$(head_of "$SEED" HEAD) unsafe  [2J subject \\u202e" <<<"$OUTPUT" ||
+  fail "unsafe subject: the commit was not listed as flat_output.py shows it: $OUTPUT"
+case "$OUTPUT" in
+  *$'\033'* | *$'\342\200\256'*) fail "unsafe subject: ESC or U+202E reached the output: $OUTPUT" ;;
+esac
+
 # A script that cannot make its temporary copy stops before any Git command. TMPDIR names a folder no file can be made
 # in, and a mktemp wrapper does what macOS's mktemp does: given no template, it makes the file in a folder of its own,
 # the user's temporary folder there, ahead of TMPDIR. So the copy fails on every platform only while update.sh names its

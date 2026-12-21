@@ -264,6 +264,24 @@ class CoreLifecycleTests(DeployerTestCase):
         self.assertEqual(removed, self.report_groups(result.output, "DEPLOYED")["REMOVED"])
         self.assert_adapter_kept(result)
 
+    def test_a_runtime_adapter_holding_what_its_comparison_leaves_out_keeps_its_own_line_on_adoption(self) -> None:
+        # The manifest is moved aside, so the next run adopts what it finds. Only the adapter's folder holds a
+        # left-out file, so only the adapter's line names the backup the run keeps.
+        self.make_source_json()
+        self.make_skill("alpha", "Alpha")
+        self.make_config()
+        self.deploy_ok("--all")
+        self.plant_left_out(self.agents_dir / "alpha")
+        (self.skills_dir / ".deploy-manifest.json").unlink()
+        adopted = [
+            "alpha (byte-identical)",
+            "alpha (runtime adapter, identical but for files the comparison leaves out, previous copy backed up)",
+        ]
+        self.assertEqual(adopted, self.report_groups(self.deploy_ok("--all", "--dry-run").output, "DRY RUN")["ADOPT"])
+        result = self.deploy_ok("--all")
+        self.assertEqual(adopted, self.report_groups(result.output, "DEPLOYED")["ADOPTED"])
+        self.assert_adapter_kept(result)
+
     def test_a_copy_holding_what_its_comparison_leaves_out_stays_beside_its_item_when_it_cannot_be_kept(
         self,
     ) -> None:

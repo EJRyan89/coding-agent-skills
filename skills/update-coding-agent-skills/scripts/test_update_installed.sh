@@ -63,11 +63,9 @@ new_clone
 INSTALLED_SKILLS="$FIXTURE/installed (no core)/skills"
 install_update "$INSTALLED_SKILLS" "without the core"
 SUBJECT="$INSTALLED_SKILLS/update-coding-agent-skills/scripts/update.sh" run_subject "$CLONE" release
-# Where the platform has user ids, the temporary directory is judged through the core first.
-case "${OSTYPE:-}" in
-  msys* | cygwin*) MISSING_CORE=release_tags.py ;;
-  *) MISSING_CORE=private_folder.py ;;
-esac
+# The core's flat_output.py is required first, since every line the update prints from another program's output, a
+# refusal of the temporary directory included, goes through it.
+MISSING_CORE=flat_output.py
 expect_failed "FAILED no ejryan89-skill-core $MISSING_CORE deployed beside update.sh: " "no core beside the script"
 expect_nothing_run "no core beside the script"
 
@@ -214,6 +212,43 @@ case "${OSTYPE:-}" in
     done
     ;;
 esac
+
+# A flat_output.py that fails never lets the text it was given through: the update prints, in the text's place, that it
+# is not shown and why. Here an installed copy prints what it was given, as it came, and exits 3, and git status fails
+# with an error holding ESC and U+202E, which a stand-in for git prints.
+begin_case 'flat_output.py fails'
+new_clone
+INSTALLED_SKILLS="$FIXTURE/installed (flat_output fails)/skills"
+install_update "$INSTALLED_SKILLS"
+printf '%s\n' 'import sys' 'sys.stdout.write(sys.stdin.read())' 'sys.exit(3)' \
+  >"$INSTALLED_SKILLS/ejryan89-skill-core/scripts/flat_output.py"
+STATUS_SHIM="$FIXTURE/status shim"
+mkdir -p "$STATUS_SHIM"
+cat >"$STATUS_SHIM/git" <<EOF
+#!/usr/bin/env bash
+case " \$* " in
+  *" status --porcelain "*) printf 'error: \\033[2J\\342\\200\\256\\n' >&2; exit 1 ;;
+esac
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$STATUS_SHIM/git"
+PATH="$STATUS_SHIM:$PATH" SUBJECT="$INSTALLED_SKILLS/update-coding-agent-skills/scripts/update.sh" \
+  run_subject "$CLONE" main
+expect_status 1 "flat_output.py fails"
+expect_no_stderr "flat_output.py fails"
+[ "$OUTPUT" = "FAILED git status failed: (text not shown: flat_output.py exited 3)" ] ||
+  fail "flat_output.py fails: got: $OUTPUT"
+expect_nothing_run "flat_output.py fails"
+# The lines below a status line fail closed the same way: a changed file whose name holds U+202E is listed below
+# DIRTY only as a line that says the lines are not shown. Windows refuses a file name holding ESC.
+printf 'edit\n' >>"$CLONE/notes.txt"
+git_quiet -C "$CLONE" mv notes.txt $'notes \342\200\256.txt'
+SUBJECT="$INSTALLED_SKILLS/update-coding-agent-skills/scripts/update.sh" run_subject "$CLONE" main
+expect_status 1 "flat_output.py fails on lines"
+expect_no_stderr "flat_output.py fails on lines"
+[ "$OUTPUT" = $'DIRTY\n(lines not shown: flat_output.py exited 3)' ] ||
+  fail "flat_output.py fails on lines: got: $OUTPUT"
+expect_nothing_run "flat_output.py fails on lines"
 
 # The deploy can back up the installed skill directory the script runs from, and the temporary copy is removed.
 begin_case 'self backup'

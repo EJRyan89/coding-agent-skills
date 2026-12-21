@@ -132,6 +132,8 @@ for CHECK in "1||" "0||" "1||ERROR: Could not read the manifest." "0|Deployed co
   CHECK_OUTPUT=${CHECK_OUTPUT%%|*}
   case "$CHECK_OUTPUT$CHECK_ERROR" in
     "") REASON="deploy.py check exited $CODE and printed nothing" ;;
+    # The line is shown as flat_output.py shows a reason, with no space at its end.
+    "Deployed commit: "*" ") REASON="deploy.py check printed: ${CHECK_OUTPUT% }" ;;
     "Deployed commit: "*) REASON="deploy.py check printed: $CHECK_OUTPUT" ;;
     *) REASON="deploy.py check exited $CODE without naming the deployed commit: $CHECK_ERROR" ;;
   esac
@@ -210,5 +212,33 @@ expect_no_stderr "pinned, read from main's tree"
 [ "$(git -C "$CLONE" rev-parse origin/main)" = "$FETCHED" ] || fail "pinned, read from main's tree: fetched anyway"
 [ "$(git -C "$CLONE" rev-parse HEAD)" = "$BEFORE" ] || fail "pinned, read from main's tree: HEAD moved"
 [ "$(git -C "$CLONE" branch --show-current)" = "topic" ] || fail "pinned, read from main's tree: branch switched"
+
+# A pin's ref is the deployer's text, read from check's line or from the deployer's refusal, so each line naming it
+# shows it as flat_output.py prints it: ESC, which holds no space, so the ref reads as one, as a space, and U+202E as
+# its escape. The main channel stops before the fetch and the release channel after it, each with PINNED, and the
+# deployer's refusal of a pin check did not name ends the update with DEPLOY_PINNED.
+begin_case 'pin ref with terminal and format characters'
+UNSAFE_REF=$'v1\033[2J\342\200\256'
+SHOWN_REF='v1 [2J\u202e'
+for CHANNEL in main release; do
+  new_clone
+  publish "after an unsafe pin, $CHANNEL"
+  FAKE_CHECK_OUTPUT="Deployed commit: v1.0.0 ($PINNED_COMMIT), pinned with --at $UNSAFE_REF" \
+    run_subject "$CLONE" "$CHANNEL"
+  expect_status 1 "unsafe pin $CHANNEL"
+  [ "$OUTPUT" = "PINNED $SHOWN_REF $PINNED_COMMIT" ] || fail "unsafe pin $CHANNEL: expected PINNED $SHOWN_REF $PINNED_COMMIT, got: $OUTPUT"
+  expect_no_stderr "unsafe pin $CHANNEL"
+done
+new_clone
+publish "after an unsafe pin check does not name"
+FAKE_CHECK_OUTPUT="Deployed commit: $(git -C "$CLONE" rev-parse HEAD)" FAKE_DEPLOY_EXIT=1 \
+  FAKE_DEPLOY_STDERR=$'\n'"ERROR: Refusing to replace the deployment pinned with --at $UNSAFE_REF to $PINNED_COMMIT without --unpin."$'\n' \
+  run_subject "$CLONE" main
+expect_status 1 "unsafe pin refused"
+[ "$(printf '%s\n' "$OUTPUT" | tail -n 1)" = "DEPLOY_PINNED $SHOWN_REF $PINNED_COMMIT" ] ||
+  fail "unsafe pin refused: expected DEPLOY_PINNED $SHOWN_REF $PINNED_COMMIT last, got: $OUTPUT"
+case "$OUTPUT" in
+  *$'\033'* | *$'\342\200\256'*) fail "unsafe pin refused: ESC or U+202E reached the output: $OUTPUT" ;;
+esac
 
 echo "update.sh pin tests passed"

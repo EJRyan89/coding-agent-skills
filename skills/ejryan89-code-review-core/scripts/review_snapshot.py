@@ -24,6 +24,7 @@ from path_keys import path_key
 from review_analyzers import reads_settings
 from review_documents import EXTRACTED_WHEN_TEXT, ExtractionRefused, document_diff, document_format, extract, locations
 from review_github import DiffOverLimit
+from review_guard import VALUE_BREAKS
 from review_io import atomic_write_text, read_diff
 from review_operation import validate_canary_pull
 from review_records import DIFF_SOURCES, Comment, DiffFallback
@@ -363,9 +364,10 @@ def _snapshot(
     the manifest materializing it verified, which the request and the plan take in place of verifying the snapshot
     again.
 
-    A checkout's snapshot is lazy: it holds the changed files, the analyzer settings, and every path holding a dollar
-    sign (see `lazy_upfront`), and its reviewers fetch the rest through review_source.py. `_retake_snapshot` makes it
-    whole where they cannot, and adds the paths the run's condition scripts declare they read."""
+    A checkout's snapshot is lazy: it holds the changed files, the analyzer settings, and every path holding a
+    character a reviewer could not name (see `lazy_upfront`), and its reviewers fetch the rest through
+    review_source.py. `_retake_snapshot` makes it whole where they cannot, and adds the paths the run's condition
+    scripts declare they read."""
     fetched = 0.0
     refused: dict[str, str] = {}
     started = services.timer()
@@ -430,19 +432,22 @@ def exclusion_counts(excluded: dict[str, str]) -> dict[str, int]:
     return {reason: counts[reason] for reason in sorted(counts)}
 
 
-# A lazy snapshot writes every path holding this character from the start, whatever follows it. Claude Code asks
-# before it runs a granted command in which a `$` stands before a letter, even inside single quotes, and which other
-# forms it asks about is not established, so a headless reviewer could not name such a path to review_source.py's
-# `source-file`.
-UPFRONT_CHARACTER = "$"
+# A lazy snapshot writes every path holding one of these characters from the start, whatever follows it, since a
+# headless reviewer could not name such a path to review_source.py's `source-file`. Claude Code asks before it runs a
+# granted command in which a `$` stands before a letter, even inside single quotes, and which other forms it asks about
+# is not established; and the reviewer guard denies every source command whose value holds one of its VALUE_BREAKS,
+# such as PowerShell's typographic single quotes.
+UPFRONT_CHARACTERS = frozenset("$") | VALUE_BREAKS
 
 
 def lazy_upfront(reads: Sequence[str]) -> Callable[[str], bool]:
     """The paths a lazy snapshot holds from the start beside the changed files: the analyzer settings, every path that
-    holds UPFRONT_CHARACTER, which a snapshot written whole would write too, and those the `reads` glob patterns of its
-    condition scripts match."""
+    holds one of UPFRONT_CHARACTERS, which a snapshot written whole would write too, and those the `reads` glob
+    patterns of its condition scripts match."""
     matchers = [glob_matcher(pattern) for pattern in reads]
-    return lambda path: UPFRONT_CHARACTER in path or reads_settings(path) or any(matches(path) for matches in matchers)
+    return lambda path: (
+        not UPFRONT_CHARACTERS.isdisjoint(path) or reads_settings(path) or any(matches(path) for matches in matchers)
+    )
 
 
 def _snapshot_reads(
