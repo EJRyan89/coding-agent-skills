@@ -128,11 +128,14 @@ ARGUMENT_REFUSALS = re.compile(
     re.MULTILINE | re.IGNORECASE,
 )
 # What each runtime prints once it is past its arguments and has started its session, signed out: Claude Code's init
-# event or its sign-in refusal, Codex exec's thread start, after which it retries the unreachable model until the time
-# limit, and Copilot CLI's sign-in refusal.
+# event or its sign-in refusal, Codex exec's sign-in refusal or, before Codex 0.176.0, its thread start, after which it
+# retried the unreachable model until the time limit, and Copilot CLI's sign-in refusal. Codex refuses in `run_main` of
+# codex-rs/exec/src/lib.rs (https://github.com/openai/codex/blob/main/codex-rs/exec/src/lib.rs), which is handed the
+# arguments clap has already parsed and refuses after it has read every `-c` override, so a flag or value it does not
+# take is still refused first; judge reads each argument refusal before this in any case.
 SESSION_STARTED = {
     "claude": re.compile(r'"subtype":"init"|Not logged in'),
-    "codex": re.compile(r'"type":"thread\.started"'),
+    "codex": re.compile(r'"type":"thread\.started"|Not logged in\. Run `codex login`'),
     "copilot": re.compile(r"No authentication information found"),
 }
 # The facts that end the check in exit 1, and those about a runtime rather than one of its command lines.
