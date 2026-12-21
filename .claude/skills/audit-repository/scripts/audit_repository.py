@@ -1194,11 +1194,13 @@ def merged_fixes(git: GitClient, repository: Path, base: str, head: str) -> list
 
 
 # The diff construct_of reads a fix's removed lines from, whatever the configuration sets: hunks with no context, which
-# diff.interHunkContext would join with the lines between them, git's own diff rather than diff.external's program, and
-# each file's own lines rather than a textconv driver's.
+# diff.interHunkContext would join with the lines between them, git's own diff rather than diff.external's program,
+# each file's own lines rather than a textconv driver's, and a file's lines even where an attribute marks it binary,
+# which removed_lines then judges by its content.
 REMOVED_LINES_DIFF = (
     "diff",
     "-U0",
+    "--text",
     "--inter-hunk-context=0",
     "--no-ext-diff",
     "--no-textconv",
@@ -1208,26 +1210,42 @@ REMOVED_LINES_DIFF = (
 
 
 def removed_lines(diff: str) -> tuple[list[str], set[str]]:
-    """The lines a `git diff -U0` removes, in order, and the lines it adds, each stripped, read by each hunk's counts
-    so a removed line that starts with `---` is never taken for a header. A line of neither side ends its hunk early
-    and is read as any line outside one, so a hunk cut short loses no header after it."""
+    """The lines a `git diff -U0 --text` removes, in order, and the lines it adds, each stripped, read by each hunk's
+    counts so a removed line that starts with `---` is never taken for a header. A line of neither side ends its hunk
+    early and is read as any line outside one, so a hunk cut short loses no header after it. A file whose changed lines
+    hold a NUL, which git reads as binary, gives neither side any line: its byte runs are no source line, and git grep
+    refuses a pattern that holds a NUL."""
     removed: list[str] = []
     added: set[str] = set()
+    # The current file's lines of each side, and whether any of them holds a NUL.
+    file_removed: list[str] = []
+    file_added: set[str] = set()
+    binary = False
     # The lines of each side the current hunk has still to give.
     old = new = 0
     for line in diff.split("\n"):
         if line.startswith("-") and old:
-            removed.append(line[1:].strip())
+            file_removed.append(line[1:].strip())
+            binary = binary or "\0" in line
             old -= 1
             continue
         if line.startswith("+") and new:
-            added.add(line[1:].strip())
+            file_added.add(line[1:].strip())
+            binary = binary or "\0" in line
             new -= 1
             continue
         if line.startswith("\\") and (old or new):
             continue
+        if line.startswith("diff --git "):
+            if not binary:
+                removed += file_removed
+                added |= file_added
+            file_removed, file_added, binary = [], set(), False
         header = HUNK_HEADER.match(line)
         old, new = (0, 0) if header is None else hunk_counts(header)
+    if not binary:
+        removed += file_removed
+        added |= file_added
     return removed, added
 
 

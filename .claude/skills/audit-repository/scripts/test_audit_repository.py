@@ -2179,33 +2179,58 @@ class TwinTests(Fixture):
 
     def test_git_s_diff_settings_change_no_fix_s_construct(self) -> None:
         # The construct is read from `git diff -U0`, whose hunk ends at its first context line, so context git keeps
-        # between two hunks cut the first fix's second hunk off; an external diff program replaces the diff, and a
-        # textconv driver rewrites its lines. Each is turned off by the options the audit gives git. git_client
-        # refuses to write a setting that starts a program, so the test writes the repository's configuration file.
+        # between two hunks cut the first fix's second hunk off; an external diff program replaces the diff, a
+        # textconv driver rewrites its lines, and an attribute that marks a file binary leaves "Binary files differ"
+        # in place of its hunks. Each is turned off by the options the audit gives git. git_client refuses to write a
+        # setting that starts a program, so the test writes the repository's configuration file.
         _, expected = self.run_main("twins")
         listed = ["-- a removed line that starts with two dashes", self.CONSTRUCT, self.SIXTEEN]
         self.assertEqual(listed, self.construct_listed(self.briefs(expected)["twins"]))
         configuration = self.root / git(self.root, "rev-parse", "--git-path", "config")
         attributes = self.root / git(self.root, "rev-parse", "--git-path", "info/attributes")
         original = configuration.read_text(encoding="utf-8")
+
+        def searched(lines: list[str], marked: str) -> list[str]:
+            return [line for line in lines if not (marked and line.startswith("HITS "))]
+
+        # Each setting's configuration section and the attributes it is read with.
         settings = {
-            "inter-hunk context": "[diff]\n\tinterHunkContext = 6\n",
+            "inter-hunk context": ("[diff]\n\tinterHunkContext = 6\n", ""),
             # A program that prints no diff at all.
-            "external diff": "[diff]\n\texternal = true\n",
+            "external diff": ("[diff]\n\texternal = true\n", ""),
             # A driver that prints the name of the file it is given, not its lines.
-            "textconv": '[diff "shout"]\n\ttextconv = echo\n',
+            "textconv": ('[diff "shout"]\n\ttextconv = echo\n', "* diff=shout\n"),
+            "-diff attribute": ("", "* -diff\n"),
+            "binary attribute": ("", "* binary\n"),
         }
         attributes.parent.mkdir(parents=True, exist_ok=True)
-        attributes.write_text("* diff=shout\n", encoding="utf-8")
-        for name, section in settings.items():
+        for name, (section, marked) in settings.items():
             with self.subTest(setting=name):
                 configuration.write_text(original + section, encoding="utf-8")
+                attributes.write_text(marked, encoding="utf-8")
                 try:
                     code, lines = self.run_main("twins")
                 finally:
                     configuration.write_text(original, encoding="utf-8")
-                self.assertEqual((0, expected[:29]), (code, lines[:29]))
+                    attributes.write_text("", encoding="utf-8")
+                # git grep reads a file an attribute marks binary as binary too, so the search passes over that
+                # file's twin; only the construct is the diff's.
+                self.assertEqual((0, searched(expected[:29], marked)), (code, searched(lines[:29], marked)))
                 self.assertEqual(listed, self.construct_listed(self.briefs(lines)["twins"]))
+
+    def test_a_fix_s_binary_file_gives_its_construct_no_line(self) -> None:
+        # The diff is read as text whatever the attributes say, so a file whose changed lines hold a NUL, which git
+        # reads as binary, gives the construct none of them: its byte runs are no source line, and one holding a NUL
+        # could not be given to git grep at all.
+        blob = self.root / "tools" / "blob.bin"
+        blob.write_bytes(b"\0\1\2\na binary run long enough to search for\nnul\0 inside a run long enough to search\n")
+        self.commit("chore: add a binary file")
+        blob.write_bytes(b"\0\1\3\n")
+        self.commit("fix: replace the binary file")
+        fix = git(self.root, "rev-parse", "HEAD")
+        code, lines = self.run_main("twins")
+        self.assertEqual(0, code, lines)
+        self.assertIn(f"CONSTRUCT {fix} 0", lines)
 
     def test_a_binary_file_holding_a_construct_line_is_no_hit(self) -> None:
         # git grep is told to pass over binary files, so one that holds a construct line prints no "Binary file ...
@@ -2814,6 +2839,33 @@ def test_removed_lines_are_read_by_each_hunks_counts() -> None:
         "first of two added",
         "second of two added",
     }
+
+
+def test_a_file_whose_changed_lines_hold_a_nul_gives_no_line_and_the_files_around_it_keep_theirs() -> None:
+    diff = "\n".join(
+        [
+            "diff --git a/before b/before",
+            "@@ -1 +1 @@",
+            "-before, removed",
+            "+before, added",
+            "diff --git a/blob b/blob",
+            "@@ -1,2 +1 @@",
+            "-a run with no NUL",
+            "-a run \0 with one",
+            "+an added run",
+            "diff --git a/after b/after",
+            "@@ -1 +1 @@",
+            "-after, removed",
+            "+after, added \0",
+            "diff --git a/last b/last",
+            "@@ -1 +0,0 @@",
+            "-last, removed",
+        ]
+    )
+    removed, added = audit.removed_lines(diff)
+    assert removed == ["before, removed", "last, removed"]
+    assert added == {"before, added"}
+    assert audit.removed_lines("diff --git a/blob b/blob\n@@ -1 +0,0 @@\n-a run \0 at the end") == ([], set())
 
 
 def test_a_hunk_count_past_the_digit_limit_is_refused_with_its_header() -> None:
