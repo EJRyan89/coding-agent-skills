@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import dataclasses
+import errno
 import json
 import os
 import sys
 import tempfile
+import types
 import unittest
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -573,6 +575,43 @@ class DecodingTests(unittest.TestCase):
         self.assertEqual("prerequisite", context.exception.kind)
         self.assertEqual(github_client.MISSING_CLI, str(context.exception))
         run.assert_not_called()
+
+    def test_a_temporary_file_or_folder_the_runner_cannot_use_is_an_execution_error_never_a_missing_cli(self) -> None:
+        # With no writable temporary directory, as in a read-only sandbox, tempfile raises FileNotFoundError before gh
+        # starts, and a working folder that does not exist fails the start the same way; gh is installed in both.
+        install_gh(sanitized_environment(self)[0])
+        refused = FileNotFoundError(errno.ENOENT, "No usable temporary directory found in ['a read-only folder']")
+
+        def no_temporary_file(*_: object, **__: object) -> None:
+            raise refused
+
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary) / "out"
+            attempts: dict[str, Callable[[], object]] = {
+                "run": lambda: github_client.subprocess_runner(["gh", "--version"]),
+                "download": lambda: github_client.subprocess_downloader(["gh", "--version"], target),
+            }
+            for name, attempt in attempts.items():
+                with self.subTest(attempt=name):
+                    with (
+                        mock.patch.object(
+                            bounded_process, "tempfile", types.SimpleNamespace(TemporaryFile=no_temporary_file)
+                        ),
+                        self.assertRaises(GitHubError) as context,
+                    ):
+                        attempt()
+                    self.assertEqual(
+                        ("execution", f"GitHub CLI could not be started: {refused}"),
+                        (context.exception.kind, str(context.exception)),
+                    )
+                    self.assertIs(refused, context.exception.__cause__)
+            with self.subTest(attempt="missing working folder"):
+                missing = Path(temporary) / "no such folder"
+                with self.assertRaises(GitHubError) as context:
+                    github_client.subprocess_runner(["gh", "--version"], cwd=missing)
+                self.assertEqual("execution", context.exception.kind)
+                self.assertIsInstance(context.exception.__cause__, OSError)
+                self.assertNotEqual(github_client.MISSING_CLI, str(context.exception))
 
     def test_a_cli_that_cannot_start_is_an_execution_error(self) -> None:
         install_gh(sanitized_environment(self)[0])
