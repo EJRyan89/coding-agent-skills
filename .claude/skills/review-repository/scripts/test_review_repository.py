@@ -635,8 +635,9 @@ class ManifestTests(unittest.TestCase):
 
     def test_the_skill_audit_route_audits_the_source_tree_skills_and_fetches_their_trigger_scenarios(self) -> None:
         # The suite's skill-audit specialist, as "Skill folders" in docs/code-review-operations.md shows it: it
-        # measures only skills in the source tree, so an agent folder's skill, which the snapshot leaves out, and the
-        # deliberately broken skills of the fixtures start no route; and it reads the trigger scenarios where this
+        # measures only skills in the source tree and their deploy metadata, which its condition measures as the
+        # skill's and its profile anchors a finding on, so an agent folder's skill, which the snapshot leaves out, and
+        # the deliberately broken skills of the fixtures start no route; and it reads the trigger scenarios where this
         # repository keeps them, which the suite cannot know.
         entry = next(item for item in MANIFEST["specialists"] if item["id"] == "skill-audit")
         self.assertEqual(
@@ -644,7 +645,7 @@ class ManifestTests(unittest.TestCase):
                 "id": "skill-audit",
                 "category": "Skill audit",
                 "profile": "suite:skill-audit",
-                "include": ["(?i)(^|/)skills/[^/]+/"],
+                "include": ["(?i)(^|/)skills/[^/]+/", "(?i)(^|/)deploy-meta/[^/]+\\.json$"],
                 "exclude": ["(?i)(^|/)\\.(claude|agents)/skills/", "(?i)(^|/)tests/fixtures/"],
                 "resources": [],
                 "when": "skill-audit",
@@ -666,17 +667,30 @@ class ManifestTests(unittest.TestCase):
             "skills/repo-cleanup/SKILL.md",
             "skills/repo-cleanup/scripts/test_repo_cleanup.py",
             "skills/ejryan89-skill-core/scripts/console.py",
+            "deploy-meta/repo-cleanup.json",
         ]
         others = [
             ".claude/skills/review-repository/SKILL.md",
             ".agents/skills/review-repository/SKILL.md",
             "tests/fixtures/skill-evals/review-prs/skill-audit-grants/head/skills/open-issues/SKILL.md",
-            "deploy-meta/repo-cleanup.json",
             "agents/code-review-reviewer.md",
             "tools/audit_rules.py",
         ]
         self.assertEqual(audited, route(MANIFEST, [*audited, *others], lambda name: True)["skill-audit"])
         self.assertEqual([], sorted({*audited, *others} - set(tracked_files())))
+
+    def test_the_skill_audit_route_is_the_one_skill_folders_documents(self) -> None:
+        # The manifest adds the specialist as the snippet under "Skill folders" in docs/code-review-operations.md shows
+        # it, so a repository copying the snippet routes what this repository's reviewer routes; the snippet's
+        # condition names no `reads`, which only this repository's evaluation folder needs.
+        text = (REPOSITORY / "docs" / "code-review-operations.md").read_text(encoding="utf-8")
+        section = text.split("#### Skill folders", 1)[1]
+        snippet = json.loads("{" + section.split("```json\n", 1)[1].split("```", 1)[0] + "}")
+        entry = next(item for item in MANIFEST["specialists"] if item["id"] == "skill-audit")
+        self.assertEqual(snippet["specialists"], [entry])
+        self.assertEqual(
+            snippet["conditions"]["skill-audit"], {"script": MANIFEST["conditions"]["skill-audit"]["script"]}
+        )
 
     def test_no_route_sets_an_effort_or_a_size_effort(self) -> None:
         # Every route runs at the configuration's reviewer_effort whatever the change's size: no review record yet
@@ -723,7 +737,8 @@ class ManifestTests(unittest.TestCase):
 
     def test_each_file_reaches_the_reviewers_its_route_names(self) -> None:
         script = {"documentation-drift", "untested-changes", "sibling-search"}
-        # Every file of a skill folder under skills/ reaches the skill-audit route, whose condition measures the folder.
+        # Every file of a skill folder under skills/, and each skill's deploy metadata, reaches the skill-audit route,
+        # whose condition measures the folder.
         skill_script = {"skill-scripts", "skill-audit", *script}
         trusted = {"trust-boundary", *skill_script}
         expected = {
@@ -736,7 +751,7 @@ class ManifestTests(unittest.TestCase):
             "skills/repo-cleanup/scripts/test_repo_cleanup.py": {"skill-audit", *script},
             "skills/repo-cleanup/references/cleanup-policy.json": {"skill-audit"},
             f"{SKILL}/scripts/doc_passages.py": skill_script - {"skill-audit"},
-            "deploy-meta/review-prs.json": {"skill-contract", "upgrade-notes"},
+            "deploy-meta/review-prs.json": {"skill-contract", "skill-audit", "upgrade-notes"},
             "agents/code-review-reviewer.md": {"skill-contract", "trust-boundary"},
             "skills/ejryan89-code-review-core/references/generic-reviewer.md": {"trust-boundary", "skill-audit"},
             "skills/ejryan89-code-review-core/references/design-reviewer.md": {"trust-boundary", "skill-audit"},
