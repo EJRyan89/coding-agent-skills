@@ -70,6 +70,7 @@ import private_folder
 import whole_number
 from console import run_main
 from flat_text import flat_text, single_line
+from git_client import GitError
 from github_client import GitHubError, Runner, subprocess_runner
 from review_archive import ArchiveError, every_version, pull_directory, record_paths
 from review_config import (
@@ -95,7 +96,8 @@ from review_records import (
     validate_adapter_result,
     validate_record_pair,
 )
-from review_run import failure_reason
+from review_run import Services, failure_reason
+from review_snapshot import read_pull_diff
 from review_specialists import parse_unified_diff
 from review_vocabularies import SEVERITIES, SEVERITY_SECTIONS
 
@@ -285,22 +287,33 @@ def file_findings(path: Path, repository: str, pull: int, names: list[str]) -> t
     ]
 
 
-def open_head(client: GitHubClient, repository: str, pull: int) -> str:
-    """The pull request's head; refused unless it is open."""
+def open_pull(client: GitHubClient, repository: str, pull: int) -> dict[str, Any]:
+    """The pull request as GitHub gives it; refused unless it is open."""
     state = client.get_pull(repository, pull)
     if state["state"] != "OPEN":
         raise PostError(f"{repository}#{pull} is {state['state'].lower()}, not open")
-    head: str = state["headRefOid"]
+    return state
+
+
+def open_head(client: GitHubClient, repository: str, pull: int) -> str:
+    """The pull request's head; refused unless it is open."""
+    head: str = open_pull(client, repository, pull)["headRefOid"]
     return head
 
 
-def added_lines(client: GitHubClient, repository: str, pull: int, head: str) -> dict[str, set[int]]:
-    """The lines the pull request adds or changes at `head`, by path; refused when its head moves while its diff is
-    read."""
-    diff, _ = client.get_pull_diff(repository, pull)
-    after = open_head(client, repository, pull)
+def added_lines(
+    client: GitHubClient, config: dict[str, Any], repository: str, number: int, pull: dict[str, Any]
+) -> dict[str, set[int]]:
+    """The lines the pull request adds or changes at its head, by path, from its diff as prepare read it for the
+    review (`read_pull_diff`): GitHub's diff endpoint, or, for a pull request over one of its limits, git in the
+    repository's configured checkout, else GitHub's files API. Refused when its head moves while its diff is read."""
+    head = pull["headRefOid"]
+    entry = config["repositories"][repository]
+    checkout = Path(entry["checkout_path"]) if entry.get("checkout_path") else None
+    diff = read_pull_diff(repository, number, pull, checkout, Services(github=client)).text
+    after = open_head(client, repository, number)
     if after != head:
-        raise PostError(f"{repository}#{pull}'s head moved from {head} to {after} while its diff was read; run again")
+        raise PostError(f"{repository}#{number}'s head moved from {head} to {after} while its diff was read; run again")
     return {path: set(entry["added"]) for path, entry in parse_unified_diff(diff).items()}
 
 
@@ -345,13 +358,14 @@ def review(args: argparse.Namespace, config: dict[str, Any], client: GitHubClien
     else:
         reviewed, chosen = file_findings(args.findings_file, repository, args.pull, args.findings)
         source = "the findings file was measured at"
-    head = open_head(client, repository, args.pull)
+    pull = open_pull(client, repository, args.pull)
+    head: str = pull["headRefOid"]
     if reviewed != head:
         raise PostError(
             f"{source} {reviewed}, but {repository}#{args.pull}'s head is now {head}; review it again at its head "
             "and post from that review"
         )
-    check_lines(chosen, added_lines(client, repository, args.pull, head), repository, args.pull, head)
+    check_lines(chosen, added_lines(client, config, repository, args.pull, pull), repository, args.pull, head)
     payload = pending_review_payload(head, [{"path": c.path, "line": c.line, "body": c.body} for c in chosen])
     digest = check_digest(pending_review_endpoint(repository, args.pull), payload, args.post)
     folder = new_folder()
@@ -451,7 +465,15 @@ def main(arguments: list[str] | None = None, runner: Runner = subprocess_runner)
         config = load_config(args.config)
         client = GitHubClient(runner)
         lines = review(args, config, client) if args.command == "review" else edit(args, config, client)
-    except (GitHubError, ArchiveError, PersistenceError, private_folder.UnsafeFolderError, OSError, ValueError) as exc:
+    except (
+        GitHubError,
+        GitError,
+        ArchiveError,
+        PersistenceError,
+        private_folder.UnsafeFolderError,
+        OSError,
+        ValueError,
+    ) as exc:
         print(f"FAILED {flat_text(failure_reason(exc))}")
         return 1
     print("\n".join(single_line(line) for line in lines))
