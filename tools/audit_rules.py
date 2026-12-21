@@ -12,7 +12,9 @@ them. This is the one writer of those copies: validation compares each with its 
 
 --root DIR works on another checkout of this repository, as the regression suite does. It refuses, as a usage error,
 a directory that does not hold source.json and .claude/skills, or that lies in a skills directory the deployer owns.
-A file it cannot read or write ends the run with a FAILED line.
+A file it cannot read or write ends the run with a FAILED line. --write writes each copy through a synced copy beside
+it, so a link at a copy's path is replaced, never written through, and it refuses with a FAILED line, writing nothing, a
+link at a folder on the way to a copy, which would put the copies wherever it leads.
 
 Exit status:
   0  every copy is current, or --write wrote them
@@ -29,9 +31,11 @@ from pathlib import Path, PurePosixPath
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import atomic_file
 from console import run_main
-from file_presence import is_occupied, is_present
+from file_presence import is_present
 
+from deployer import platform_support
 from tools.checkout import ROOT_HELP, checkout_root
 from tools.stale_lines import report
 
@@ -67,9 +71,24 @@ def problems(root: Path) -> list[str]:
     return found
 
 
+def refuse_linked_folders(root: Path) -> None:
+    """Raise OSError naming a link of any kind, a symbolic link, a junction, or another reparse point, a link to nothing
+    included, at a folder below `root` on the way to a copy: a link a branch commits there would put every copy
+    wherever it leads. A missing folder passes, and one whose metadata cannot be read raises its OSError."""
+    for copy in COPIES.values():
+        place = root
+        for part in PurePosixPath(copy).parent.parts:
+            place = place / part
+            if platform_support.is_link_or_junction(place):
+                raise OSError(f"{place} is a link, which --write never writes through")
+
+
 def write(root: Path) -> list[str]:
     """Copy each source whose copy is missing or stale, byte for byte, and return the copies written. A source
-    audit-skill lacks is left for `problems` to report."""
+    audit-skill lacks is left for `problems` to report. Each copy replaces what is at its path, so a link there, to a
+    file or to nothing, is replaced rather than written through; a link at a folder on the way raises OSError before
+    anything is written."""
+    refuse_linked_folders(root)
     written = []
     for source, copy in COPIES.items():
         source_path, copy_path = _at(root, source), _at(root, copy)
@@ -78,12 +97,7 @@ def write(root: Path) -> list[str]:
         data = source_path.read_bytes()
         if is_present(copy_path) and copy_path.read_bytes() == data:
             continue
-        copy_path.parent.mkdir(parents=True, exist_ok=True)
-        if is_occupied(copy_path) and not is_present(copy_path):
-            # A link to nothing reads as a missing copy, and writing through it would create the file it leads to,
-            # wherever that is, so the link itself is removed and the copy written in its place.
-            copy_path.unlink()
-        copy_path.write_bytes(data)
+        atomic_file.replace_bytes(copy_path, data, mode=atomic_file.TRACKED_FILE_MODE)
         written.append(copy)
     return written
 
