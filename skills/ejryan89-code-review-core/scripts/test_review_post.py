@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import review_post
 import test_review_fixture
+from git_client import GitError
 from github_client import CommandResult, GitHubError
 from review_config import write_config
 from review_github import UPDATE_COMMENT_MUTATION, GitHubClient, PendingComment, pending_review_payload
@@ -461,6 +462,17 @@ class PostTests(PostFixture):
             code, lines = self.review(github, "--version", "3", "F002")
         self.assertEqual(0, code, lines)
         self.assertEqual([(REPOSITORY, int(PULL), HEAD, checkout)], reads)
+
+    def test_a_git_failure_reading_the_diff_in_the_checkout_is_one_failed_line_with_nothing_written(self) -> None:
+        # git in the checkout raises GitError, a RuntimeError, where it cannot start or finish.
+        def read(repository: str, number: int, pull: dict[str, Any], given: Path | None, services: Any) -> PullDiff:
+            raise GitError("git diff did not finish in the checkout")
+
+        github = FakeGitHub(diff_refusal=OVER_LIMIT)
+        with mock.patch.object(review_post, "read_pull_diff", read):
+            self.assert_refused(
+                github, self.review(github, "--version", "3", "F002"), "git diff did not finish in the checkout"
+            )
 
     def test_post_with_the_drafts_digest_creates_a_pending_review_whose_payload_has_no_event(self) -> None:
         _, draft = self.review(FakeGitHub(), "--version", "3", "F001", "F002")
