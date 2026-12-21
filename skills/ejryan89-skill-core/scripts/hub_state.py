@@ -14,6 +14,10 @@ Each difference is a kind and a sentence:
     ahead     it is <n> commit(s) ahead of <remote>/<default>
     behind    it is <n> commit(s) behind <remote>/<default>
 
+Each list of paths or setting names, in these kinds and the ones below, gives each as `listed_name` does: a name
+holding a comma, a semicolon, or a double quote, or beginning with "and ", in double quotes with JSON's escapes, as
+repo-cleanup's own lists name one, so it reads as one name and never as the count of the rest.
+
 The changed paths are read through git_worktrees.changes, so reading them never refreshes the hub's index or takes
 its lock, which a session committing or a fast-forward in the hub at that moment needs. A checkout git cannot read
 raises GitError with git's reason.
@@ -124,6 +128,16 @@ class Difference:
     text: str
 
 
+def listed_name(name: str) -> str:
+    """`name` as a sentence's comma-separated list gives it: as `flat_text` gives it, or, when it holds a comma, a
+    semicolon, or a double quote, or begins with "and ", in double quotes with JSON's escapes, then as `flat_text`
+    gives that, so no name reads as two, as the end of its clause, or as the count of the rest. Its control characters
+    are JSON's escapes, and its invisible ones the escapes `flat_text` shows, inside the quotes as outside them."""
+    if any(mark in name for mark in ',;"') or name.startswith("and "):
+        return flat_text(json_writer.dumps(name, ensure_ascii=False))
+    return flat_text(name)
+
+
 def plural(count: int, noun: str) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
@@ -144,7 +158,7 @@ def differences(git: GitClient, checkout: Path, branch: str, remote: str = "orig
     found: list[Difference] = []
     paths = [change.path for change in git_worktrees.changes(git, checkout)]
     if paths:
-        named = ", ".join(flat_text(path) for path in paths[:NAMED_PATHS])
+        named = ", ".join(listed_name(path) for path in paths[:NAMED_PATHS])
         rest = f", and {len(paths) - NAMED_PATHS} more" if len(paths) > NAMED_PATHS else ""
         found.append(
             Difference("changed", f"it has {plural(len(paths), 'uncommitted or untracked path')}: {named}{rest}")
@@ -362,7 +376,7 @@ def named_changes(previous: Mapping[str, str], current: Mapping[str, str]) -> st
     """Each key added, changed, or removed between two maps of digests, the first few named and the rest counted, or
     nothing where none was."""
     changed = [
-        f"{flat_text(key)} {'added' if key not in previous else 'removed' if key not in current else 'changed'}"
+        f"{listed_name(key)} {'added' if key not in previous else 'removed' if key not in current else 'changed'}"
         for key in sorted(previous.keys() | current.keys())
         if previous.get(key) != current.get(key)
     ]

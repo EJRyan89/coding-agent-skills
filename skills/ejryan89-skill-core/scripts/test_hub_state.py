@@ -83,6 +83,32 @@ class DifferenceTests(HubTestCase):
             [Difference("changed", "it has 5 uncommitted or untracked paths: a, b, c, and 2 more")], self.found()
         )
 
+    def test_a_path_that_would_read_as_two_or_as_the_count_is_named_in_quotes(self) -> None:
+        # Each name repo-cleanup's own lists quote: one holding a comma or a semicolon, or beginning with "and ", in
+        # double quotes with JSON's escapes, so it reads as one name and never as the count of the rest.
+        for name, shown in (("a, b.txt", '"a, b.txt"'), ("x; y", '"x; y"'), ("and 2 more", '"and 2 more"')):
+            with self.subTest(name=name):
+                path = self.hub / name
+                path.write_text("x", encoding="utf-8")
+                found = self.found()
+                path.unlink()
+                self.assertEqual([Difference("changed", f"it has 1 uncommitted or untracked path: {shown}")], found)
+        # A name that needs no quotes is named as before, beside one that does.
+        (self.hub / "plain.txt").write_text("x", encoding="utf-8")
+        (self.hub / "a, b.txt").write_text("x", encoding="utf-8")
+        self.assertEqual(
+            [Difference("changed", 'it has 2 uncommitted or untracked paths: "a, b.txt", plain.txt')], self.found()
+        )
+
+    if sys.platform != "win32":  # Windows refuses a file name holding a double quote or a control character
+
+        def test_a_quoted_path_shows_its_quotes_and_its_control_and_format_characters_escaped(self) -> None:
+            (self.hub / 'say "hi", \x1b[2J‮').write_text("x", encoding="utf-8")
+            self.assertEqual(
+                [Difference("changed", 'it has 1 uncommitted or untracked path: "say \\"hi\\", \\u001b[2J\\u202e"')],
+                self.found(),
+            )
+
     def test_an_ignored_file_is_no_change(self) -> None:
         self.commit(self.seed, ".gitignore", "ignored.txt")
         self.git(self.seed, "push", "-q", "origin", "main")
@@ -302,6 +328,21 @@ class ConfigurationTests(ConfigurationCase):
             self.tick(),
         )
         self.assertNotIn("secret value", self.record.read_text(encoding="utf-8"), "the record keeps digests only")
+
+    def test_a_setting_whose_name_would_read_as_two_is_named_in_quotes(self) -> None:
+        # A subsection may hold ", ", so its setting's name is quoted as a changed path is.
+        self.tick()
+        self.configure("remote.a, b.url", "elsewhere")
+        self.configure("alias.sneak", "status")
+        self.assertEqual(
+            [
+                Difference(
+                    "configured",
+                    'its git configuration changed since the previous tick: alias.sneak added, "remote.a, b.url" added',
+                )
+            ],
+            self.tick(),
+        )
 
     def test_a_value_added_to_a_setting_that_holds_several_changes_it(self) -> None:
         self.configure("--add", "remote.origin.fetch", "+refs/notes/*:refs/notes/*")
