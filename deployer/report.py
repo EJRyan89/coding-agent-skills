@@ -46,9 +46,12 @@ def _detail(*parts: str) -> str:
 
 SKIPPED_WITH_SKILL = "its skill was skipped"
 KEPT_WITH_SKILL = "its skill stays"
-# An unmodified owned copy that holds what the hash leaves out, whose backup finalization keeps
-# (journal.backup_disposition), so the dry run says so as the deployment's BACKED UP and warning will.
-HELD = "holds files the comparison leaves out, previous copy backed up"
+# The words that end a line whose run keeps the item's previous copy as a backup: a forced REPLACE, and a copy that
+# holds what the hash leaves out, whose backup finalization keeps (journal.backup_disposition). The dry run says so as
+# the deployment's BACKED UP and warning will, and an adapter whose line says so keeps its own line (_fold_adapters).
+BACKUP_KEPT = "previous copy backed up"
+# An unmodified owned copy that holds what the hash leaves out.
+HELD = f"holds files the comparison leaves out, {BACKUP_KEPT}"
 
 DRY_RUN = "DRY RUN"
 DEPLOYED = "DEPLOYED"
@@ -89,12 +92,13 @@ def _fold_adapters(lines: list[ReportLine]) -> list[ReportLine]:
 
     An adapter is a thin pointer to its skill, so it keeps its own line only when it needs attention for a
     reason of its own, when it does something other than its skill and other than staying unchanged, or when its
-    previous copy is kept as a backup (HELD), which is its own change, whatever its skill's line says.
+    previous copy is kept as a backup (BACKUP_KEPT), which is its own change, whatever its skill's line says: a forced
+    replacement, or an adoption, update, removal, or rename of an adapter folder that holds what the hash leaves out.
     """
     skill_actions = {line.name: line.action for line in lines if not line.kind}
 
     def repeats_skill(line: ReportLine) -> bool:
-        if line.kind != ADAPTER or line.name not in skill_actions or HELD in line.detail:
+        if line.kind != ADAPTER or line.name not in skill_actions or BACKUP_KEPT in line.detail:
             return False
         if line.action == "UNCHANGED" or line.detail in (SKIPPED_WITH_SKILL, KEPT_WITH_SKILL):
             return True
