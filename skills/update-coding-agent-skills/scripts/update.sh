@@ -56,6 +56,11 @@
 # Each list of commits above that git cannot read, or that has no commit to start from, as when check names no deployed
 # commit the clone holds and the clone has no local main, is one UNLISTED <range> <reason> line in its place, after any
 # status line, never an empty list.
+# Each line above that holds git's or another program's text, a reason, a ref, a listed path or commit, or an error,
+# shows it as ejryan89-skill-core's flat_output.py prints it: each control character, such as ESC, as a space, and each
+# invisible character, such as a right-to-left override, as its escape; where flat_output.py fails, the text is
+# "(text not shown: flat_output.py exited <code>)", or a "(lines not shown: flat_output.py exited <code>)" line in place
+# of the lines, never the text as it came.
 # A stop leaves the clone on the branch it was found on unless a "still on main:" line says otherwise; an update
 # switches it to main and leaves it there.
 # Exit: 0 deployed; 1 any other status line, or FAILED; 2 usage (the wrong arguments, on stderr).
@@ -103,10 +108,31 @@ for OPTION in "${@:3}"; do
 done
 [ -z "$CHANNEL_NEXT" ] || usage
 
-# A command's error output as one line, for a FAILED reason: its lines joined by spaces, blank ones left out, as the
-# deployer prints its errors between blank lines.
+# Another program's output as the update prints it, through ejryan89-skill-core's flat_output.py (FLAT_OUTPUT below), so
+# each character shows as on every line a skill's Python prints: a control character, such as ESC, which starts a
+# terminal escape, as a space, and an invisible one, such as U+202E, a right-to-left override, as its escape, such as
+# \u202e. one_line gives a command's output on one line, for a FAILED reason or another status line: its lines joined by
+# single spaces, blank ones left out, as the deployer prints its errors between blank lines. shown_lines prints each of
+# its lines below a status line, its layout kept. Either fails closed: when flat_output.py fails, it gives, in the text's
+# place, that the text is not shown and the status flat_output.py exited with, never the text as it came.
 one_line() {
-  printf '%s\n' "$1" | tr -d '\r' | awk 'NF { printf "%s%s", separator, $0; separator = " " }'
+  local flat code=0
+  [ -n "$1" ] || return 0
+  flat=$(printf '%s' "$1" | "$PYTHON" -B "$FLAT_OUTPUT" line 2>/dev/null) || code=$?
+  if [ "$code" -ne 0 ]; then
+    printf '(text not shown: flat_output.py exited %s)' "$code"
+    return 0
+  fi
+  printf '%s' "$flat"
+}
+shown_lines() {
+  local shown code=0
+  shown=$(printf '%s' "$1" | "$PYTHON" -B "$FLAT_OUTPUT" lines 2>/dev/null) || code=$?
+  if [ "$code" -ne 0 ]; then
+    printf '(lines not shown: flat_output.py exited %s)\n' "$code"
+    return 0
+  fi
+  printf '%s\n' "$shown"
 }
 
 # Whether a regular file is at a path, following links, answered as ejryan89-skill-core's file_presence.refusal_reason
@@ -151,6 +177,19 @@ require_file() {
   exit 1
 }
 
+# ejryan89-skill-core's scripts, as the deployment that installed this script put them beside it, found from the
+# folder the script was copied from once it runs from its temporary copy below. flat_output.py is required first, since
+# every line the update prints from another program's output goes through it, a refusal of the temporary directory
+# included.
+if [ "${UPDATE_SKILLS_COPY:-}" = "$0" ]; then
+  CORE_SCRIPTS="$UPDATE_SKILLS_SCRIPTS/../../ejryan89-skill-core/scripts"
+else
+  CORE_SCRIPTS="$(dirname -- "$0")/../../ejryan89-skill-core/scripts"
+fi
+FLAT_OUTPUT="$CORE_SCRIPTS/flat_output.py"
+require_file "$FLAT_OUTPUT" "no ejryan89-skill-core flat_output.py deployed beside update.sh: $FLAT_OUTPUT" \
+  "ejryan89-skill-core flat_output.py beside update.sh at $FLAT_OUTPUT"
+
 # Bash keeps its script open while running, and Windows refuses to rename a directory holding an open
 # file, so the deploy below could not back up this skill's own directory. Run from a temporary copy.
 # Every temporary file is named from a template under TMPDIR, as macOS's mktemp, given no template, takes the user's
@@ -164,11 +203,7 @@ TEMPORARY="${TMPDIR:-/tmp}"
 case "${OSTYPE:-}" in
   msys* | cygwin*) ;;
   *)
-    if [ "${UPDATE_SKILLS_COPY:-}" = "$0" ]; then
-      PRIVATE_FOLDER="$UPDATE_SKILLS_SCRIPTS/../../ejryan89-skill-core/scripts/private_folder.py"
-    else
-      PRIVATE_FOLDER="$(dirname -- "$0")/../../ejryan89-skill-core/scripts/private_folder.py"
-    fi
+    PRIVATE_FOLDER="$CORE_SCRIPTS/private_folder.py"
     require_file "$PRIVATE_FOLDER" \
       "no ejryan89-skill-core private_folder.py deployed beside update.sh: $PRIVATE_FOLDER" \
       "ejryan89-skill-core private_folder.py beside update.sh at $PRIVATE_FOLDER"
@@ -361,7 +396,7 @@ if [ "$STATUS_CODE" -ne 0 ]; then
 fi
 if [ -n "$DIRTY" ]; then
   echo "DIRTY"
-  printf '%s\n' "$DIRTY" | tr -d '\r'
+  shown_lines "$DIRTY"
   exit 1
 fi
 
@@ -429,7 +464,7 @@ log_lines() {
     echo "UNLISTED $1 ${reason:-git log exited $code and printed nothing}"
     return 1
   fi
-  [ -z "$listed" ] || printf '%s\n' "$listed" | tr -d '\r'
+  [ -z "$listed" ] || shown_lines "$listed"
 }
 # The short name of a commit given by its full object id, for display alone; when git cannot give it, a FAILED line
 # naming the second argument, and status 1.
@@ -603,7 +638,7 @@ fi
 # replace a user's pin without --unpin, which ends the update with DEPLOY_PINNED below. So does a pin the user made
 # over the update's own after check named it: the deployer decides whose the pin is under its lock.
 if [ "$CHANNEL" = main ] && [ -n "$USER_PIN" ]; then
-  echo "PINNED $PIN_REF $DEPLOYED"
+  echo "PINNED $(one_line "$PIN_REF") $DEPLOYED"
   exit 1
 fi
 
@@ -694,7 +729,7 @@ if [ "$CHANNEL" = release ]; then
   # A user's pin at the release's own commit is the deployment the update would make, so it does not stop it; the
   # deployer keeps the pin's ref as the user wrote it, so the next release stops here again.
   if [ -n "$USER_PIN" ] && [ "$DEPLOYED_COMMIT" != "$RELEASE_COMMIT" ]; then
-    echo "PINNED $PIN_REF $DEPLOYED"
+    echo "PINNED $(one_line "$PIN_REF") $DEPLOYED"
     exit 1
   fi
 fi
@@ -843,14 +878,14 @@ else
   OUTPUT=$(git -C "$CLONE" switch --quiet --create main --track "$ORIGIN_MAIN" 2>&1)
 fi || {
   echo "CHECKOUT_FAILED"
-  printf '%s\n' "$OUTPUT" | tr -d '\r'
+  shown_lines "$OUTPUT"
   exit 1
 }
 # A branch is switched back to with switch, which takes a branch alone, so a tag of the same name cannot be picked; a
 # detached HEAD is returned to its commit. Git's error is printed only when a step fails, as the step's reason.
 if ! OUTPUT=$(git -C "$CLONE" merge --ff-only --quiet "$AFTER_COMMIT" 2>&1); then
   echo "NOT_FAST_FORWARD"
-  printf '%s\n' "$OUTPUT" | tr -d '\r'
+  shown_lines "$OUTPUT"
   FOUND_BRANCH=${FOUND_ON#refs/heads/}
   if [ "$FOUND_ON" != "$MAIN" ]; then
     if [ "$FOUND_BRANCH" != "$FOUND_ON" ]; then
@@ -928,7 +963,7 @@ if [ "$CODE" -eq 1 ]; then
     "$PIN_REFUSAL"*" to "*"$PIN_REFUSAL_END")
       # A ref holds no space, so the first " to " ends it.
       REFUSED=${REFUSED#"$PIN_REFUSAL"} && REFUSED=${REFUSED%"$PIN_REFUSAL_END"}
-      echo "DEPLOY_PINNED ${REFUSED%% to *} $(commit_named "${REFUSED#* to }")"
+      echo "DEPLOY_PINNED $(one_line "${REFUSED%% to *}") $(one_line "$(commit_named "${REFUSED#* to }")")"
       exit 1
       ;;
   esac

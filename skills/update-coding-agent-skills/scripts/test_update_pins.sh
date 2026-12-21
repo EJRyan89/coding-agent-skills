@@ -132,6 +132,8 @@ for CHECK in "1||" "0||" "1||ERROR: Could not read the manifest." "0|Deployed co
   CHECK_OUTPUT=${CHECK_OUTPUT%%|*}
   case "$CHECK_OUTPUT$CHECK_ERROR" in
     "") REASON="deploy.py check exited $CODE and printed nothing" ;;
+    # The line is shown as flat_output.py shows a reason, with no space at its end.
+    "Deployed commit: "*" ") REASON="deploy.py check printed: ${CHECK_OUTPUT% }" ;;
     "Deployed commit: "*) REASON="deploy.py check printed: $CHECK_OUTPUT" ;;
     *) REASON="deploy.py check exited $CODE without naming the deployed commit: $CHECK_ERROR" ;;
   esac
