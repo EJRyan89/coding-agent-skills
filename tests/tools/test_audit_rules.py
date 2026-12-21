@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import stat
 import sys
 import tempfile
 import unittest
@@ -76,6 +77,13 @@ class AuditRulesTestCase(unittest.TestCase):
         self.assertEqual(RULES, self.read(JUDGMENT_COPY))
         self.assertEqual(self.read(DELEGATION), self.read(DELEGATION_COPY))
         self.assertEqual((0, ""), self.run_main())
+
+    @unittest.skipIf(sys.platform == "win32", "Windows keeps no permission bits beyond the read-only flag")
+    def test_a_written_copy_is_readable_by_everyone_as_a_tracked_file_never_owner_only(self) -> None:
+        self.write(JUDGMENT_COPY, b"stale\n")
+        self.run_main("--write")
+        for copy in (JUDGMENT_COPY, DELEGATION_COPY):
+            self.assertEqual(0o644, stat.S_IMODE((self.root / copy).stat().st_mode), copy)
 
     def test_a_current_copy_is_left_alone(self) -> None:
         self.run_main("--write")
