@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 import job_tree
 import path_keys
 import process_identity
+import refusing_rename
 from harness import REPOSITORY_ROOT, DeployerTestCase, forward, make_directory_link
 from test_presence_reads import stat_failing_at
 
@@ -361,6 +362,15 @@ class IndexFileTests(DeployerTestCase):
                         [sys.executable, "-c", self.PROGRAM], environment, index_file=index_file
                     )
                     self.assertEqual(expected, result.output.strip())
+
+
+class RenameReplacesTests(unittest.TestCase):
+    def test_the_deployer_and_the_review_lock_read_the_same_answer_to_whether_a_rename_replaces(self) -> None:
+        # platform_support's value is refusing_rename's, bound at import, so the deployer's fallback and the review
+        # lock's move-back judge the platform alike; the deployer's suites patch platform_support's, which no call of
+        # refusing_rename reads, since the deployer reaches it only through rename_refusing_existing.
+        self.assertIs(refusing_rename.RENAME_REPLACES, platform_support.RENAME_REPLACES)
+        self.assertEqual(sys.platform != "win32", platform_support.RENAME_REPLACES)
 
 
 class HiddenWindowTests(unittest.TestCase):

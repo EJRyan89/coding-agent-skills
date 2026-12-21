@@ -489,7 +489,7 @@ LEGS = (LINUX_LEG, WINDOWS_LEG)
 # The modules a module's behavior differs on Windows through by design: the platform seam, and the ejryan89-skill-core
 # modules CLAUDE.md names as its exceptions, which find a program, hold a process tree, probe a process, hold every
 # ctypes binding, name a reserved device, probe a link or a junction, key a path by asking each directory on it whether
-# it folds case, hint how to install the PDF tool, and hold a file lock.
+# it folds case, hint how to install the PDF tool, hold a file lock, and rename refusing an existing destination.
 PLATFORM_MODULES = frozenset(
     {
         "platform_support",
@@ -502,6 +502,7 @@ PLATFORM_MODULES = frozenset(
         "path_keys",
         "pdf_tool",
         "file_lock",
+        "refusing_rename",
     }
 )
 # The values Python gives each platform its own of, which PLATFORM_TOKENS does not catalogue, since reading them is
