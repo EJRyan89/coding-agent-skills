@@ -65,6 +65,11 @@
       "captured": "2026-11-08",
       "how": "The stderr of the same start, with the throwaway folder written <temp> and the profile folder <home>."
     },
+    "codex/signed-out-refusal.stderr.txt": {
+      "versions": {"codex": "0.178.0"},
+      "captured": "2026-12-16",
+      "how": "The last line of the stderr of the runtime canary's and the outside review's `codex exec` command lines, as tools/runtime_command_lines.py's FAILED lines quoted it, the same on its Linux and Windows runners, in the scheduled run 49857629942 of .github/workflows/runtime-command-lines.yml, signed out in the environment its signed_out builds; the run kept neither the rest of the stderr nor the exit status."
+    },
     "codex/exec-policy-rejection.stderr.txt": {
       "versions": {"codex": "0.160.0"},
       "captured": "2026-10-03",
