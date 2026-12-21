@@ -1750,9 +1750,9 @@ def decide_arguments(item: dict[str, Any]) -> str:
     subject (a category, an analyzer's coverage, tool, and rule, or a synthesized title), and its linked flags.
 
     Each value is double-quoted and screened as every line prints it: on one line, with `?` for each character a shell
-    would expand in double quotes, so the arguments pass through Bash and PowerShell unchanged, and `decide` matches a
-    subject named as printed (see _as_printed). A subject that begins with `-` is bound to its option (see
-    bound_values), so it is read as the value it is."""
+    would expand in double quotes or end them at, a curly double quote in PowerShell among them, so the arguments pass
+    through Bash and PowerShell unchanged, and `decide` matches a subject named as printed (see _as_printed). A
+    subject that begins with `-` is bound to its option (see bound_values), so it is read as the value it is."""
     if item["kind"] == "category":
         subject = f"--category {_quoted(item['category'])}"
     elif item["kind"] == "analyzer":
