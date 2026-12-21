@@ -502,11 +502,15 @@ The configuration's limits:
   operand. `bugreport`, `clone`, `diagnose`, `format-patch` without `--stdout`, `init`, `init-db`, and
   `unpack-file` write in the directory git starts in when no option or operand names another
   (`GIT_DEFAULT_WRITES`), and `bundle create`, `clone`, `index-pack`, `init`, `init-db`, `interpret-trailers`,
-  `mailinfo`, `merge-file`, `pack-objects`, `push`, `receive-pack`, `send-pack`, `worktree add`, and `worktree move`
-  at a path an operand names (`GIT_OPERAND_WRITERS`), each judged the same way: `push` and `send-pack`, and
+  `mailinfo`, `merge-file`, `pack-objects`, `push`, `receive-pack`, `send-pack`, `subtree`, `worktree add`, and
+  `worktree move` at a path an operand names (`GIT_OPERAND_WRITERS`), each judged the same way: `push` and `send-pack`, and
   `receive-pack` on the side that receives, update the refs and objects of the repository each names and run that
   repository's hooks, `push --mirror` deleting refs there too, while `upload-pack` only reads the one it serves.
-  `push` takes that repository from `--repo` as well as from its first operand, and both are judged. Such a repository is read as written, also with `.git` after it,
+  `push` takes that repository from `--repo` as well as from its first operand, and both are judged. `subtree push`
+  hands the repository it names to `git push`, so its repository, the operand after its action, is judged as `push`'s
+  is; `git subtree` reads its options through git's own parser, which lets them stand before its action as after it,
+  so the action is its first word that is no option and no option's value, and its other actions, which fetch from a
+  repository or write only the checkout they run in, write nothing there. Such a repository is read as written, also with `.git` after it,
   where git looks for the repository too, and one starting `~`, which git expands to a home folder, is refused while
   a hub is guarded. `receive-pack` reads its repository as a path and never as a URL, so `file:///x` is the path
   `file:/x` from where git starts. `send-pack` reads its repository as a transport's, resolving no remote's name and
@@ -545,8 +549,12 @@ The configuration's limits:
   `send-pack --receive-pack`, and `shell -c`. So is a `bisect` or `submodule` action outside the ones
   `git_client.PLAIN_ACTIONS` lists, as `bisect run` and `submodule foreach` are. `shell -c` is among them because its
   command may be `git-receive-pack` naming any repository. So is a subcommand `GIT_RUNNING_OPERANDS` names given any
-  word, as it starts the command line its words name: `remote-ext`, the `ext::` remote helper, which takes no options,
-  so `--` and a word starting `-` are its words too. A word the text does not settle may be any of these options, so
+  word, whose words the guard cannot read as git's option parser reads them: `remote-ext` and `send-email`, the first
+  the `ext::` remote helper, which starts the command line its words name and takes no options, so `--` and a word
+  starting `-` are its words too, and the second a Perl script that runs the commands its `--sendmail-cmd`,
+  `--to-cmd`, `--cc-cmd`, and `--header-cmd` name and the program an absolute `--smtp-server` names, reads its options
+  with one dash, a `+`, or in any case, and passes a word it does not know to `git format-patch`, whose
+  `--output-directory` then writes the patches where it names. A word the text does not settle may be any of these options, so
   one given to a subcommand these tables name, or to one `GIT_OUTPUT_SUBCOMMANDS` names as taking `--output`, is
   refused while a hub is guarded; a word after `--` is not. `tests/tools/test_hub_guard_git_options.py` holds to
   these tables every option the installed git's `git <subcommand> -h` lists with a path for its value or names as a
@@ -984,7 +992,10 @@ Within what it reads, it judges only what the text shows, so these too are left 
 - `set -a` before a plain assignment to a variable git reads, which Bash then exports to every later git call, as
   `export` would;
 - a work tree set in a repository's own configuration: the guard judges such a call by the checkout it runs in;
-- a `push` to a remote by its name, or with no repository, whose configured URL, after any `url.<base>.insteadOf`
+- a `git subtree` bundle in which `-S`, whose key is optional, comes before a letter that takes a value, as `-Sm`:
+  `git subtree` reads the rest of the bundle as the key, while the guard reads `-m` taking the next word, so that word,
+  which may be the action or the repository, is not judged; no code in this repository signs a subtree's commits;
+- a `push` or `subtree push` to a remote by its name, or with no repository, whose configured URL, after any `url.<base>.insteadOf`
   or `pushInsteadOf` rewrite, names a guarded hub: the guard reads the name as the path it spells from where git
   starts, and no code in this repository configures a remote that names its hub;
 - git started with a dashed name as its `argv[0]`, as `exec -a git-receive-pack git <repository>` or `env --argv0`,

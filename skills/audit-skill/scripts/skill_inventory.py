@@ -5251,7 +5251,9 @@ def named_scripts(
     found: set[Path] = set()
     if tree is None:
         for line in text_lines(text):
-            if line.lstrip().startswith("#"):
+            # A line is a comment where its `#` follows spaces and tabs, Bash's blanks; a PowerShell line whose `#`
+            # follows another blank pwsh skips, such as U+00A0, is read as code too, which reads more, never less.
+            if line.lstrip(" \t").startswith("#"):
                 continue  # a comment runs nothing
             names = [re.split(r"[\\/]", match.group(0).strip("\"'"))[-1] for match in SCRIPT_FILE.finditer(line)]
             named = {script for name in names for script in by_name(name)}
