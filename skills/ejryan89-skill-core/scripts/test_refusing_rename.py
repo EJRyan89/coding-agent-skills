@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import os
 import sys
 import tempfile
 import unittest
@@ -63,7 +64,7 @@ class RenameOrRefuseTests(unittest.TestCase):
             self.assertEqual(
                 (str(self.source), str(self.destination)), (raised.exception.filename, raised.exception.filename2)
             )
-            self.assertIn("no rename here refuses an existing destination", str(raised.exception))
+            self.assertEqual("no rename here refuses an existing destination", raised.exception.strerror)
             self.assertFalse(self.destination.exists())
             self.assertTrue((self.source / "owner.json").is_file())
 
@@ -87,7 +88,25 @@ class RenameOrRefuseTests(unittest.TestCase):
             mock.patch.object(ctypes_bindings, "no_replace_rename", side_effect=OSError("none on Windows")),
             mock.patch.object(refusing_rename, "RENAME_REPLACES", False),
             mock.patch.object(Path, "rename", side_effect=refused),
+            # The refusal's text is EEXIST's as the platform words it; the test words it, so no platform's text is
+            # asserted.
+            mock.patch.object(os, "strerror", side_effect=lambda code: f"refused with {code}"),
             self.assertRaises(FileExistsError) as raised,
         ):
             refusing_rename.rename_or_refuse(self.source, self.destination)
         self.assertEqual((str(self.destination), None), (raised.exception.filename, raised.exception.filename2))
+        self.assertEqual(
+            (errno.EEXIST, f"refused with {errno.EEXIST}"), (raised.exception.errno, raised.exception.strerror)
+        )
+
+    def test_a_path_holding_a_nul_byte_is_refused_with_its_reason_before_anything_is_looked_up(self) -> None:
+        # As os.rename refuses one where the fallback renames, and before the no-replace rename is looked up.
+        with mock.patch.object(ctypes_bindings, "no_replace_rename") as looked_up:
+            for source, destination in ((self.root / "mo\0ved", self.destination), (self.source, self.root / "lo\0ck")):
+                with self.subTest(source=source.name, destination=destination.name):
+                    with self.assertRaises(ValueError) as raised:
+                        refusing_rename.rename_refusing_existing(source, destination)
+                    self.assertEqual("embedded null byte", str(raised.exception))
+        looked_up.assert_not_called()
+        self.assertFalse(self.destination.exists())
+        self.assertTrue((self.source / "owner.json").is_file())
