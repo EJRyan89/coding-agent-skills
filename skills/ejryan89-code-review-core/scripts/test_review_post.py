@@ -24,9 +24,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import review_post
 import test_review_fixture
+from git_client import GitError
 from github_client import CommandResult, GitHubError
 from review_config import write_config
 from review_github import UPDATE_COMMENT_MUTATION, GitHubClient, PendingComment, pending_review_payload
+from review_snapshot import PullDiff
 from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON
 from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
@@ -61,6 +63,32 @@ DIFF_KEEPING_14 = DIFF.replace(
     "@@ -12,2 +12,4 @@\n context\n+    log()\n+    return None\n",
     "@@ -12,3 +12,4 @@\n context\n+    log()\n     return None\n",
 )
+# gh's answer to the diff of a pull request over the diff endpoint's file limit.
+OVER_LIMIT = (
+    "gh: Sorry, the diff exceeded the maximum number of files (300). Consider using 'List pull requests files' API "
+    "or locally cloning the repository instead. (HTTP 406)"
+)
+# DIFF's change as GitHub's files API lists it.
+FILES = [
+    [
+        {
+            "filename": "src/lock.py",
+            "status": "modified",
+            "changes": 2,
+            "additions": 2,
+            "sha": "1" * 40,
+            "patch": "@@ -12,2 +12,4 @@\n context\n+    log()\n+    return None\n context",
+        },
+        {
+            "filename": "src/retry.py",
+            "status": "added",
+            "changes": 5,
+            "additions": 5,
+            "sha": "2" * 40,
+            "patch": "@@ -0,0 +1,5 @@\n+a\n+b\n+c\n+d\n+for attempt in range(3):",
+        },
+    ]
+]
 REVIEW_ANSWER = {
     "id": 77,
     "state": "PENDING",
@@ -85,8 +113,12 @@ class FakeGitHub:
         failing_writes: bool = False,
         failing_reads: bool = False,
         edited: dict[str, Any] | None = None,
+        diff_refusal: str | None = None,
+        files: list[list[dict[str, Any]]] | None = None,
     ) -> None:
         self.number = pull
+        self.diff_refusal = diff_refusal
+        self.files = FILES if files is None else files
         self.failing_reads = failing_reads
         self.edited = edited
         self.failing_writes = failing_writes
@@ -110,7 +142,11 @@ class FakeGitHub:
             head = self.heads.pop(0) if len(self.heads) > 1 else self.heads[0]
             return answer(self.pull(head))
         if arguments == ["api", "-H", "Accept: application/vnd.github.diff", f"repos/{REPOSITORY}/pulls/{self.number}"]:
+            if self.diff_refusal is not None:
+                return CommandResult(1, "", self.diff_refusal)
             return CommandResult(0, self.diff, "")
+        if arguments == ["api", "--paginate", "--slurp", f"repos/{REPOSITORY}/pulls/{self.number}/files?per_page=100"]:
+            return answer(self.files)
         if "--input" in arguments and self.failing_writes:
             return CommandResult(1, "", "HTTP 502: Bad Gateway")
         if "--input" in arguments:
@@ -137,6 +173,7 @@ class FakeGitHub:
             "draft": False,
             "base": {"ref": "main", "sha": "0" * 40},
             "head": {"ref": "fix", "sha": head},
+            "changed_files": 2,
             "merged_at": self.merged_at,
             "body": "",
         }
@@ -378,6 +415,64 @@ class PostTests(PostFixture):
             },
             payload,
         )
+
+    def test_a_pull_request_over_githubs_diff_limit_is_drafted_from_the_diff_its_review_read(self) -> None:
+        # The diff endpoint refuses it, so its lines are read as prepare read them for the review: from GitHub's files
+        # API, the configuration naming no checkout for the repository.
+        github = FakeGitHub(diff_refusal=OVER_LIMIT)
+        code, lines = self.review(github, "--version", "3", "F002", "v3 F001")
+        self.assertEqual(0, code, lines)
+        self.assertEqual(
+            [
+                "COMMENT F002 src/retry.py:5 Name the retry limit Name the retry limit so its purpose is clear.",
+                "COMMENT v3 F001 src/lock.py:14 Lock leaks on the timeout path The timeout branch returns before "
+                "releasing the lock.",
+            ],
+            lines[1:3],
+        )
+        self.assertEqual([], github.writes())
+
+    def test_a_pull_request_over_githubs_diff_limit_whose_files_github_lists_in_part_is_refused_naming_the_limit(
+        self,
+    ) -> None:
+        github = FakeGitHub(diff_refusal=OVER_LIMIT, files=[FILES[0][:1]])
+        self.assert_refused(
+            github,
+            self.review(github, "--version", "3", "F002"),
+            f"{REPOSITORY}#{PULL} is over GitHub's diff limit of 300 files",
+            "lists 1 of its 2 changed files",
+            f"set checkout_path for {REPOSITORY}",
+        )
+
+    def test_the_diff_is_read_through_the_repository_s_configured_checkout_as_prepare_reads_it(self) -> None:
+        # Over GitHub's limit read_pull_diff takes the diff from git in the checkout the configuration names, so the
+        # repository's checkout_path reaches it, with the pull request GitHub gave.
+        checkout = self.root / "checkout with spaces"
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        config["repositories"][REPOSITORY]["checkout_path"] = str(checkout)
+        write_config(config, self.config)
+        reads: list[tuple[Any, ...]] = []
+
+        def read(repository: str, number: int, pull: dict[str, Any], given: Path | None, services: Any) -> PullDiff:
+            reads.append((repository, number, pull["headRefOid"], given))
+            return PullDiff(DIFF, 0)
+
+        github = FakeGitHub(diff_refusal=OVER_LIMIT)
+        with mock.patch.object(review_post, "read_pull_diff", read):
+            code, lines = self.review(github, "--version", "3", "F002")
+        self.assertEqual(0, code, lines)
+        self.assertEqual([(REPOSITORY, int(PULL), HEAD, checkout)], reads)
+
+    def test_a_git_failure_reading_the_diff_in_the_checkout_is_one_failed_line_with_nothing_written(self) -> None:
+        # git in the checkout raises GitError, a RuntimeError, where it cannot start or finish.
+        def read(repository: str, number: int, pull: dict[str, Any], given: Path | None, services: Any) -> PullDiff:
+            raise GitError("git diff did not finish in the checkout")
+
+        github = FakeGitHub(diff_refusal=OVER_LIMIT)
+        with mock.patch.object(review_post, "read_pull_diff", read):
+            self.assert_refused(
+                github, self.review(github, "--version", "3", "F002"), "git diff did not finish in the checkout"
+            )
 
     def test_post_with_the_drafts_digest_creates_a_pending_review_whose_payload_has_no_event(self) -> None:
         _, draft = self.review(FakeGitHub(), "--version", "3", "F001", "F002")
@@ -669,11 +764,14 @@ class PostTests(PostFixture):
             github,
             self.review(github, "--version", "3", "F001", "F002"),
             "F001 is on src/lock.py:14",
-            f"does not add or change at {HEAD}",
+            f"a line {REPOSITORY}#{PULL} does not add or change at {HEAD}",
         )
         github = FakeGitHub(diff=DIFF.split("diff --git a/src/retry.py")[0])
         self.assert_refused(
-            github, self.review(github, "--version", "3", "F002"), "F002 is on src/retry.py:5", "does not add"
+            github,
+            self.review(github, "--version", "3", "F002"),
+            "F002 is on src/retry.py:5",
+            f"a line {REPOSITORY}#{PULL} does not add or change at {HEAD}",
         )
 
     def test_a_pull_request_that_is_not_open_is_refused(self) -> None:

@@ -76,7 +76,7 @@ from test_review_documents import (
     word_document,
 )
 from test_review_pipeline import checked_run_list, claim
-from test_review_post import NODE, FakeGitHub, PostFixture
+from test_review_post import NODE, OVER_LIMIT, FakeGitHub, PostFixture
 from test_review_source import short_alias, short_name
 
 REPOSITORY = "example/one"
@@ -3966,7 +3966,7 @@ class PostedFindingTests(PostFixture):
     """A finding's text, which a reviewer writes after reading the author's content, reaches GitHub only as a string
     in the request file the program writes, never as an argument, and never adds a field of its own; and nothing is
     written without the digest of the drafts, to a repository the configuration does not name, or to a comment that is
-    not the user's pending review's."""
+    not the user's pending review's; and no checkout of another repository is fetched into."""
 
     def test_a_hostile_finding_body_reaches_github_only_as_the_comments_text(self) -> None:
         body = (
@@ -3993,6 +3993,26 @@ class PostedFindingTests(PostFixture):
         request = json.loads(sent[0])
         self.assertEqual({"commit_id", "comments"}, set(request))
         self.assertEqual([{"path": "src/a.py", "line": 3, "side": "RIGHT", "body": body}], request["comments"])
+
+    def test_a_checkout_whose_origin_is_another_repository_is_refused_before_it_is_fetched_into(self) -> None:
+        # Over GitHub's diff limit, review reads the diff from git in the configured checkout, as prepare does, and
+        # fetches the pull request's head there; a checkout of another repository is refused before git fetches or
+        # diffs anything in it, and nothing is written to GitHub.
+        checkout = self.root / "checkout with spaces"
+        checkout.mkdir(parents=True)
+        git(checkout, "init", "-q", "-b", "main")
+        git(checkout, "remote", "add", "origin", "https://github.com/other/two.git")
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        config["repositories"][REPOSITORY]["checkout_path"] = str(checkout)
+        write_config(config, self.config)
+        github = FakeGitHub(diff_refusal=OVER_LIMIT)
+        self.assert_refused(
+            github,
+            self.review(github, "--version", "3", "F001"),
+            "Checkout origin mismatch: expected example/one, found other/two",
+        )
+        self.assertEqual("", git_text(checkout, "for-each-ref"))
+        self.assertEqual([], [call for call in github.calls if "compare" in " ".join(call)])
 
     def test_nothing_is_written_without_the_drafts_digest_elsewhere_or_with_an_event(self) -> None:
         github = FakeGitHub()
