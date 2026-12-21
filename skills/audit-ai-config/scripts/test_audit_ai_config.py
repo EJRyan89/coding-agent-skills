@@ -2522,7 +2522,8 @@ class CopilotConfigurationTests(unittest.TestCase):
                 self.assertTrue(all(finding.severity == "ERROR" for finding in found))
         # Each structural reading of an entry's lines takes off YAML's blanks alone, so such a line ends a list where it
         # stands at the key's indentation, is no list item or nested key where the blank comes first, and is no
-        # list item among the items; ejryan89-skill-core's reader refuses a plain value it starts.
+        # list item among the items; ejryan89-skill-core's reader refuses a plain value it starts. An item whose colon
+        # is followed by a Unicode blank is text, never a nested key, so it reaches that reader, which refuses it.
         refused = "Frontmatter entry cannot be read as YAML: "
         every = {
             "---\nname:\n  - a\n\xa0\n  - b\n---\n": [(4, unreadable), (5, unreadable)],
@@ -2530,6 +2531,7 @@ class CopilotConfigurationTests(unittest.TestCase):
             "---\nname:\n  - a\n  \xa0- b\n---\n": [(4, unreadable)],
             "---\nname:\n  - \xa0key: v\n---\n": [(2, refused)],
             "---\nname:\n  \xa0key: v\n---\n": [(2, refused)],
+            "---\nname:\n  - key:\xa0\n---\n": [(2, refused)],
         }
         for text, expected in every.items():
             with self.subTest(text=text):
