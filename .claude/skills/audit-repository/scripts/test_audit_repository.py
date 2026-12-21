@@ -2177,6 +2177,36 @@ class TwinTests(Fixture):
         self.assertEqual((0, expected[:29]), (code, lines[:29]))
         self.assertIn(f'- `"tools/other reader.py:1"`: `{json.dumps(self.CONSTRUCT)}`', self.briefs(lines)["twins"])
 
+    def test_git_s_diff_settings_change_no_fix_s_construct(self) -> None:
+        # The construct is read from `git diff -U0`, whose hunk ends at its first context line, so context git keeps
+        # between two hunks cut the first fix's second hunk off; an external diff program replaces the diff, and a
+        # textconv driver rewrites its lines. Each is turned off by the options the audit gives git. git_client
+        # refuses to write a setting that starts a program, so the test writes the repository's configuration file.
+        _, expected = self.run_main("twins")
+        listed = ["-- a removed line that starts with two dashes", self.CONSTRUCT, self.SIXTEEN]
+        self.assertEqual(listed, self.construct_listed(self.briefs(expected)["twins"]))
+        configuration = self.root / git(self.root, "rev-parse", "--git-path", "config")
+        attributes = self.root / git(self.root, "rev-parse", "--git-path", "info/attributes")
+        original = configuration.read_text(encoding="utf-8")
+        settings = {
+            "inter-hunk context": "[diff]\n\tinterHunkContext = 6\n",
+            # A program that prints no diff at all.
+            "external diff": "[diff]\n\texternal = true\n",
+            # A driver that prints the name of the file it is given, not its lines.
+            "textconv": '[diff "shout"]\n\ttextconv = echo\n',
+        }
+        attributes.parent.mkdir(parents=True, exist_ok=True)
+        attributes.write_text("* diff=shout\n", encoding="utf-8")
+        for name, section in settings.items():
+            with self.subTest(setting=name):
+                configuration.write_text(original + section, encoding="utf-8")
+                try:
+                    code, lines = self.run_main("twins")
+                finally:
+                    configuration.write_text(original, encoding="utf-8")
+                self.assertEqual((0, expected[:29]), (code, lines[:29]))
+                self.assertEqual(listed, self.construct_listed(self.briefs(lines)["twins"]))
+
     def test_a_binary_file_holding_a_construct_line_is_no_hit(self) -> None:
         # git grep is told to pass over binary files, so one that holds a construct line prints no "Binary file ...
         # matches" line, which the sweep could not read as a hit.

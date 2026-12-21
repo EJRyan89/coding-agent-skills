@@ -1193,6 +1193,20 @@ def merged_fixes(git: GitClient, repository: Path, base: str, head: str) -> list
     return [(commit, title) for commit, title in zip(fields[::2], fields[1::2], strict=True) if FIX_TITLE.match(title)]
 
 
+# The diff construct_of reads a fix's removed lines from, whatever the configuration sets: hunks with no context, which
+# diff.interHunkContext would join with the lines between them, git's own diff rather than diff.external's program, and
+# each file's own lines rather than a textconv driver's.
+REMOVED_LINES_DIFF = (
+    "diff",
+    "-U0",
+    "--inter-hunk-context=0",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--no-color",
+)
+
+
 def removed_lines(diff: str) -> tuple[list[str], set[str]]:
     """The lines a `git diff -U0` removes, in order, and the lines it adds, each stripped, read by each hunk's counts
     so a removed line that starts with `---` is never taken for a header. A line of neither side ends its hunk early
@@ -1243,9 +1257,7 @@ def construct_of(git: GitClient, repository: Path, commit: str) -> list[str]:
     removed: list[str] = []
     added: set[str] = set()
     for batch in pathspec_batches(paths):
-        diff = git_output(
-            git, repository, ["diff", "-U0", "--no-renames", "--no-color", f"{commit}^", commit, "--", *batch]
-        )
+        diff = git_output(git, repository, [*REMOVED_LINES_DIFF, f"{commit}^", commit, "--", *batch])
         batch_removed, batch_added = removed_lines(diff)
         removed += batch_removed
         added |= batch_added
