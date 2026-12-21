@@ -77,6 +77,7 @@ from file_presence import NotAFile
 from flat_text import LINE_UNSAFE, fact_line, flat_text, prints_as_is, single_line
 from folder_walk import LINKED, LOOP, NESTED_CHECKOUT, SKIPPED_FOLDERS, UNEXAMINED, UNLISTABLE
 from frontmatter import (
+    BLANKS,
     COMMENT,
     NESTED_KEY,
     SEQUENCE_ITEM,
@@ -1085,8 +1086,9 @@ def _frontmatter(root: Path, path: Path) -> tuple[dict[str, FrontmatterValue], l
         line = lines[index]
         index += 1
         number = index
-        # YAML reads a line as a comment only where its `#` follows spaces and tabs.
-        if not line.strip() or line.lstrip(" \t").startswith("#"):
+        # YAML's blanks are a space and a tab: a line of them alone is blank, a line whose `#` follows them alone is a
+        # comment, and a line holding U+00A0 or another character str.strip takes off is text.
+        if not line.strip(BLANKS) or line.lstrip(BLANKS).startswith("#"):
             continue
         match = FRONTMATTER_ENTRY.match(line)
         if not match:
@@ -1130,7 +1132,7 @@ def _entry_lines(lines: list[str], listed: bool) -> list[str]:
     for position, line in enumerate(lines, start=1):
         if line.startswith((" ", "\t")) or (listed and line.startswith("-")):
             count = position
-        elif line.strip() and not line.startswith("#"):
+        elif line.strip(BLANKS) and not line.startswith("#"):
             break
     return lines[:count]
 
@@ -1144,22 +1146,25 @@ def _entry_value(key: str, inline: str, body: list[str]) -> tuple[FrontmatterVal
     content = [
         (offset, line)
         for offset, line in enumerate(body, start=1)
-        if line.strip() and not line.lstrip(" \t").startswith("#")
+        if line.strip(BLANKS) and not line.lstrip(BLANKS).startswith("#")
     ]
     if not content and (not inline or inline[0] not in "\"'["):
         return inline, None
     if not inline:
         first = content[0][1]
         indent = _indentation(first)
-        if SEQUENCE_ITEM.match(first.strip()):
+        if SEQUENCE_ITEM.match(first.strip(BLANKS)):
             for offset, line in content:
                 if _indentation(line) < indent or (
-                    _indentation(line) == indent and not SEQUENCE_ITEM.match(line.strip())
+                    _indentation(line) == indent and not SEQUENCE_ITEM.match(line.strip(BLANKS))
                 ):
                     return NESTED, (offset, UNREADABLE_ENTRY)
-            if any(_indentation(line) > indent or NESTED_KEY.match(line.strip()[1:].strip()) for _, line in content):
+            if any(
+                _indentation(line) > indent or NESTED_KEY.match(line.strip(BLANKS)[1:].strip(BLANKS))
+                for _, line in content
+            ):
                 return NESTED, None
-        elif NESTED_KEY.match(first.strip()):
+        elif NESTED_KEY.match(first.strip(BLANKS)):
             stray = next((offset for offset, line in content if _indentation(line) < indent), None)
             return NESTED, (stray, UNREADABLE_ENTRY) if stray else None
     try:
@@ -1189,7 +1194,7 @@ def _block_scalar_indent(lines: list[str], header: re.Match[str]) -> int:
     if explicit:
         return int(explicit)
     for line in lines:
-        if line.strip():
+        if line.strip(BLANKS):
             return len(line) - len(line.lstrip(" "))
     return 0
 
@@ -1201,7 +1206,7 @@ def _block_scalar_lines(lines: list[str], header: re.Match[str]) -> list[str]:
     if indent == 0:
         return body
     for line in lines:
-        if line.strip() and not line.startswith(" " * indent):
+        if line.strip(BLANKS) and not line.startswith(" " * indent):
             break
         body.append(line)
     return body
@@ -1220,7 +1225,7 @@ def _block_scalar(key: str, inline: str, body: list[str], header: re.Match[str])
 def _block_scalar_value(body: list[str], header: re.Match[str]) -> str:
     """The value YAML gives a block scalar, with its chomping applied."""
     indent = _block_scalar_indent(body, header)
-    content = [line[indent:] if line.strip() else "" for line in body]
+    content = [line[indent:] if line.strip(BLANKS) else "" for line in body]
     trailing = len(content)
     while trailing and not content[trailing - 1]:
         trailing -= 1
