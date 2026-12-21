@@ -24,8 +24,10 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import ctypes_bindings
 import file_lock
 import process_identity
+import refusing_rename
 import review_io
 from process_identity import ProcessStatus
 from review_io import (
@@ -412,6 +414,74 @@ class StateAndLockTests(unittest.TestCase):
                 pass
             self.assertEqual(taken, read_json(path / "owner.json"))
             self.assertEqual(["resource.lock"], [item.name for item in Path(temporary).iterdir()])
+
+    def test_a_move_back_never_replaces_a_folder_an_older_holder_made_after_the_move_aside(self) -> None:
+        # A holder from before the file lock takes the lock with a bare mkdir. One that makes the folder after the
+        # reclaim moved the lock aside, before it writes its owner file, must keep it: a bare rename on macOS and
+        # Linux replaced the empty folder with the moved lock, and two writers held the lock.
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "resource.lock"
+            self._old_lock(path, {"pid": 4242, "start_time": 1234})
+            taken = {"pid": 5151, "token": "b" * 32, "created_unix": time.time(), "start_time": 1}
+            inspect = ResourceLock._inspect
+
+            def probe(pid: int) -> ProcessStatus:
+                if pid == 4242:
+                    shutil.rmtree(path)  # another waiter reclaims the stale lock and takes it
+                    path.mkdir()
+                    atomic_write_json(path / "owner.json", taken)
+                    return ProcessStatus(False, None)
+                return ProcessStatus(True, 1)
+
+            def older_holder_takes_it(directory: Path) -> Any:
+                if directory != path:
+                    path.mkdir()  # the moved lock is not the one judged, and an older holder takes the free name
+                return inspect(directory)
+
+            with (
+                mock.patch.object(ResourceLock, "_inspect", staticmethod(older_holder_takes_it)),
+                self.assertRaisesRegex(PersistenceError, "could not be moved back") as raised,
+                ResourceLock(path, place=PLACE, timeout_seconds=0.1, probe=probe),
+            ):
+                pass
+            self.assertEqual([], list(path.iterdir()), "the older holder's folder is left as it made it")
+            [moved] = [item for item in Path(temporary).iterdir() if item.name.startswith("resource.lock.stale.")]
+            self.assertEqual(taken, read_json(moved / "owner.json"))
+            message = str(raised.exception)
+            self.assertIn(f"was moved to {moved} and could not be moved back to {path}", message)
+            self.assertTrue(message.endswith("; delete it once no review is running"), message)
+
+    def test_a_move_back_where_no_rename_refuses_an_existing_folder_moves_nothing_back(self) -> None:
+        # On macOS and Linux without the no-replace rename, as on a file system that refuses its flag, rename(2) could
+        # replace a folder an older holder made, so the move-back fails closed: the lock taken meanwhile stays aside,
+        # named in the refusal with what to do.
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "resource.lock"
+            self._old_lock(path, {"pid": 4242, "start_time": 1234})
+            taken = {"pid": 5151, "token": "b" * 32, "created_unix": time.time(), "start_time": 1}
+
+            def probe(pid: int) -> ProcessStatus:
+                if pid == 4242:
+                    shutil.rmtree(path)  # another waiter reclaims the stale lock and takes it
+                    path.mkdir()
+                    atomic_write_json(path / "owner.json", taken)
+                    return ProcessStatus(False, None)
+                return ProcessStatus(True, 1)
+
+            with (
+                mock.patch.object(ctypes_bindings, "no_replace_rename", side_effect=OSError("none here")),
+                mock.patch.object(refusing_rename, "RENAME_REPLACES", True),
+                self.assertRaisesRegex(PersistenceError, "could not be moved back") as raised,
+                ResourceLock(path, place=PLACE, timeout_seconds=0.1, probe=probe),
+            ):
+                pass
+            self.assertFalse(path.exists())
+            [moved] = [item for item in Path(temporary).iterdir() if item.name.startswith("resource.lock.stale.")]
+            self.assertEqual(taken, read_json(moved / "owner.json"))
+            message = str(raised.exception)
+            self.assertIn(f"was moved to {moved} and could not be moved back to {path}", message)
+            self.assertIn("no rename here refuses an existing destination", message)
+            self.assertTrue(message.endswith("; delete it once no review is running"), message)
 
     def test_release_succeeds_while_a_waiter_reads_the_owner_file(self) -> None:
         # A waiter reading the owner file made the holder's release fail, and the lock outlived both sessions.
