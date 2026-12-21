@@ -764,7 +764,7 @@ class PostTests(PostFixture):
             github,
             self.review(github, "--version", "3", "F001", "F002"),
             "F001 is on src/lock.py:14",
-            f"does not add or change at {HEAD}",
+            f"a line {REPOSITORY}#{PULL} does not add or change at {HEAD}",
         )
         github = FakeGitHub(diff=DIFF.split("diff --git a/src/retry.py")[0])
         self.assert_refused(
