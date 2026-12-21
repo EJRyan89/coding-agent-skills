@@ -239,6 +239,16 @@ expect_no_stderr "flat_output.py fails"
 [ "$OUTPUT" = "FAILED git status failed: (text not shown: flat_output.py exited 3)" ] ||
   fail "flat_output.py fails: got: $OUTPUT"
 expect_nothing_run "flat_output.py fails"
+# The lines below a status line fail closed the same way: a changed file whose name holds U+202E is listed below
+# DIRTY only as a line that says the lines are not shown. Windows refuses a file name holding ESC.
+printf 'edit\n' >>"$CLONE/notes.txt"
+git_quiet -C "$CLONE" mv notes.txt $'notes \342\200\256.txt'
+SUBJECT="$INSTALLED_SKILLS/update-coding-agent-skills/scripts/update.sh" run_subject "$CLONE" main
+expect_status 1 "flat_output.py fails on lines"
+expect_no_stderr "flat_output.py fails on lines"
+[ "$OUTPUT" = $'DIRTY\n(lines not shown: flat_output.py exited 3)' ] ||
+  fail "flat_output.py fails on lines: got: $OUTPUT"
+expect_nothing_run "flat_output.py fails on lines"
 
 # The deploy can back up the installed skill directory the script runs from, and the temporary copy is removed.
 begin_case 'self backup'

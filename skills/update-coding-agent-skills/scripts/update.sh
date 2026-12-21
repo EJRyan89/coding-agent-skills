@@ -56,11 +56,13 @@
 # Each list of commits above that git cannot read, or that has no commit to start from, as when check names no deployed
 # commit the clone holds and the clone has no local main, is one UNLISTED <range> <reason> line in its place, after any
 # status line, never an empty list.
-# Each line above that holds git's or another program's text, a reason, a ref, a listed path or commit, or an error,
-# shows it as ejryan89-skill-core's flat_output.py prints it: each control character, such as ESC, as a space, and each
-# invisible character, such as a right-to-left override, as its escape; where flat_output.py fails, the text is
-# "(text not shown: flat_output.py exited <code>)", or a "(lines not shown: flat_output.py exited <code>)" line in place
-# of the lines, never the text as it came.
+# Each line above that holds text the update takes from git or from a step's own output, a reason, a ref, a branch, a
+# listed path or commit, or an error, shows it as ejryan89-skill-core's flat_output.py prints it: each control
+# character, such as ESC, as a space, and each invisible character, such as a right-to-left override, as its escape;
+# where flat_output.py fails, the text is "(text not shown: flat_output.py exited <code>)", or a "(lines not shown:
+# flat_output.py exited <code>)" line in place of the lines, never the text as it came. The deploy output is the
+# deployer's own, which prints through ejryan89-skill-core's choke points, so it passes through as it came, its errors on
+# stderr.
 # A stop leaves the clone on the branch it was found on unless a "still on main:" line says otherwise; an update
 # switches it to main and leaves it there.
 # Exit: 0 deployed; 1 any other status line, or FAILED; 2 usage (the wrong arguments, on stderr).
@@ -892,7 +894,7 @@ if ! OUTPUT=$(git -C "$CLONE" merge --ff-only --quiet "$AFTER_COMMIT" 2>&1); the
       OUTPUT=$(git -C "$CLONE" switch --quiet "$FOUND_BRANCH" 2>&1)
     else
       OUTPUT=$(git -C "$CLONE" switch --quiet --detach "$FOUND_ON" 2>&1)
-    fi || echo "still on main: cannot switch back to $FOUND_BRANCH: $(one_line "$OUTPUT")"
+    fi || echo "still on main: cannot switch back to $(one_line "$FOUND_BRANCH"): $(one_line "$OUTPUT")"
   fi
   exit 1
 fi

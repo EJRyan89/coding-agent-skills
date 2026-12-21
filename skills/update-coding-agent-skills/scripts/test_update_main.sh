@@ -675,6 +675,10 @@ case "$UNSAFE_STEP $* " in
     printf 'error: \033[31mred\033[0m\n\342\200\256right to left\n' >&2
     exit 1
     ;;
+  "back "*" merge --ff-only "* | "back "*" switch --quiet topic"*)
+    printf 'error: \033[31mred\033[0m\n\342\200\256right to left\n' >&2
+    exit 1
+    ;;
 esac
 exec "$REAL_GIT" "$@"
 EOF
@@ -705,6 +709,14 @@ git_quiet -C "$CLONE" checkout main
 publish "behind an unsafe fast-forward"
 unsafe_run merge
 expect_shown "unsafe fast-forward" NOT_FAST_FORWARD 'error:  [31mred [0m' '\u202eright to left'
+# The branch the clone was found on is git's text too: when the switch back to it fails, the still-on-main line names
+# it as flat_output.py shows it. Here the step "back" fails the fast-forward and the switch back to a branch whose name
+# ends in U+202E.
+git_quiet -C "$CLONE" checkout -b $'topic\342\200\256'
+unsafe_run back
+expect_shown "unsafe branch" NOT_FAST_FORWARD 'error:  [31mred [0m' '\u202eright to left' \
+  'still on main: cannot switch back to topic\u202e: error: [31mred [0m \u202eright to left'
+git_quiet -C "$CLONE" checkout main
 publish $'unsafe \033[2J subject \342\200\256'
 run_subject "$CLONE" main
 expect_status 0 "unsafe subject"
