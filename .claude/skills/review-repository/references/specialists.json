@@ -91,7 +91,7 @@
       "id": "skill-audit",
       "category": "Skill audit",
       "profile": "suite:skill-audit",
-      "include": ["(?i)(^|/)skills/[^/]+/"],
+      "include": ["(?i)(^|/)skills/[^/]+/", "(?i)(^|/)deploy-meta/[^/]+\\.json$"],
       "exclude": ["(?i)(^|/)\\.(claude|agents)/skills/", "(?i)(^|/)tests/fixtures/"],
       "resources": [],
       "when": "skill-audit",
