@@ -36,7 +36,13 @@ from review_archive import commit_record
 from review_config import load_config, write_config
 from review_flags import add_flag
 from review_github import GitHubClient
-from review_records import ReviewRecord, build_record, validate_adapter_result, validate_record_pair
+from review_records import (
+    ReviewRecord,
+    build_record,
+    review_hashes,
+    validate_adapter_result,
+    validate_record_pair,
+)
 from test_atomic_file import BACK_OFF, hidden_for_a_moment, without_waits
 from test_review_archive import unstatable
 from update_pr_dashboard import TrackerError, normalize_pull_keys, update_dashboard_rows
@@ -1772,7 +1778,7 @@ class UpdateTests(TrackerPipelineFixture):
                 self.assertEqual(["current"], [row.ai_review for row in rows])
 
     def test_the_findings_cell_counts_flagged_open_findings(self) -> None:
-        review_fixture.commit_fixture(self.archive)
+        records = review_fixture.commit_fixture(self.archive)
         add_flag(
             self.flags_path,
             category="noise",
@@ -1781,6 +1787,7 @@ class UpdateTests(TrackerPipelineFixture):
             pull_number=12,
             review_version=3,
             finding_id="F001",
+            review_sha256=review_hashes(records)[3],
         )
         item, row = self.collect_fixture([])
         self.assertEqual(1, item["ai_review"]["flagged"])
@@ -1796,6 +1803,26 @@ class UpdateTests(TrackerPipelineFixture):
             ),
             (code, out, err),
         )
+
+    def test_the_findings_cell_counts_a_flag_only_against_the_review_its_hash_names(self) -> None:
+        # A flag naming v3 F001 by another record's hash, as one left from an archive that started again does, and one
+        # naming no review by hash, as one written before flags did, count for nothing, as the verdict reads them.
+        records = review_fixture.commit_fixture(self.archive)
+        for named, flagged in ((review_hashes(records)[2], 0), (None, 0), (review_hashes(records)[3], 1)):
+            with self.subTest(named=named):
+                self.flags_path.unlink(missing_ok=True)
+                add_flag(
+                    self.flags_path,
+                    category="noise",
+                    body="Handled by the caller.",
+                    repository="example/one",
+                    pull_number=12,
+                    review_version=3,
+                    finding_id="F001",
+                    review_sha256=named,
+                )
+                item, _ = self.collect_fixture([])
+                self.assertEqual(flagged, item["ai_review"]["flagged"])
 
     def test_the_findings_cell_counts_unverified_findings_beside_open_ones(self) -> None:
         # A fourth review keeps the must-fix open and cannot verify the suggestion version 3 raised: the verdict counts
@@ -1820,6 +1847,7 @@ class UpdateTests(TrackerPipelineFixture):
             pull_number=12,
             review_version=3,
             finding_id="F002",
+            review_sha256=review_hashes(records)[3],
         )
         reviews = [{"id": REVIEW_ID, "state": "COMMENTED", "commit": {"oid": review_fixture.HEADS[1]}}]
         item, row = self.collect_fixture(reviews, version=4)

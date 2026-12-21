@@ -82,9 +82,11 @@ from review_records import (
     LedgerEntry,
     RecordError,
     ReviewRecord,
+    flag_anchored,
     flagged_entries,
     ledger_history,
     ledger_id,
+    review_hashes,
 )
 from typed_fields import FieldError
 from update_pr_dashboard import (
@@ -445,7 +447,11 @@ def tracker_item(
         ledger = ledger_history(records)[reviewed["version"]]
         # The entries the verdict counts, open and unverified alike, as the Findings cell shows them.
         counted = {ledger_id(entry["version"], entry["id"]) for entry in ledger if entry["state"] in COUNTED_STATES}
-        item["ai_review"]["flagged"] = len(counted & set(flagged_entries(ledger, flags, repository, number)))
+        # A flag counts against the finding of the review its hash names, as the verdict reads it, so one left from an
+        # archive that started again, whose finding IDs now name other findings, counts for nothing.
+        reviews = review_hashes(records)
+        anchored = [flag for flag in flags if flag_anchored(flag, reviews)]
+        item["ai_review"]["flagged"] = len(counted & set(flagged_entries(ledger, anchored, repository, number)))
         baseline = _baseline(records, item["user_review_sha"], submitted_at, repository, ancestry)
         item["ai_review"]["since_review"] = None if baseline is None else _since_review(ledger, baseline)
     return item

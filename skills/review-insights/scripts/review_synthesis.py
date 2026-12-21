@@ -372,9 +372,13 @@ def flag_ref(flag: dict[str, Any]) -> str | None:
     return finding_reference(*named)
 
 
-def scoped_flags(flags: list[dict[str, Any]], repositories: list[str], start: date, end: date) -> list[dict[str, Any]]:
-    """Every open flag on these repositories, or on none, with the finding each names when it names one: an open flag
-    is feedback no report has acted on yet, often recorded after the period it is about."""
+def scoped_flags(
+    flags: list[dict[str, Any]], repositories: list[str], start: date, end: date, anchored: Container[str]
+) -> list[dict[str, Any]]:
+    """Every open flag on these repositories, or on none, with the finding each names when it names one by the hash
+    of its review's archived record, the flags `anchored` holds: an open flag is feedback no report has acted on yet,
+    often recorded after the period it is about. One left from an archive that started again, whose version and
+    finding ID now name another finding, or one recorded before flags named their review so, names no finding."""
     lines = []
     scope = {repository.lower() for repository in repositories}
     for flag in flags:
@@ -391,7 +395,7 @@ def scoped_flags(flags: list[dict[str, Any]], repositories: list[str], start: da
                 "in_range": start <= created <= end,
                 "repository": repository,
                 "pull_number": flag["pull_number"],
-                "finding": flag_ref(flag),
+                "finding": flag_ref(flag) if flag["id"] in anchored else None,
                 "body": _line(flag["body"], FLAG_BODY),
             }
         )
@@ -832,15 +836,17 @@ def prepare(
     analyzed: Analyzed,
     *,
     flags: list[dict[str, Any]],
+    anchored: Container[str],
     guidance: Guidance,
     previous: tuple[Path, dict[str, Any]] | None,
     script: Path,
 ) -> Staged:
     """A report's pending synthesis, staged with its input, context, and the facts of its prompt; one with no findings
-    and no open flags in scope is skipped, with no file."""
+    and no open flags in scope is skipped, with no file. A flag line names its finding only for a flag `anchored`
+    holds (see scoped_flags)."""
     report = analyzed.report
     start, end = date.fromisoformat(report["start_date"]), date.fromisoformat(report["end_date"])
-    flag_lines = scoped_flags(flags, report["repositories"], start, end)
+    flag_lines = scoped_flags(flags, report["repositories"], start, end, anchored)
     # A result may cite any finding the input names: an analyzed one, or one an open flag names outside the range.
     refs = {finding_ref(record, finding) for record in analyzed.records for finding in record["findings"]}
     refs.update(line["finding"] for line in flag_lines if line["finding"] is not None)
