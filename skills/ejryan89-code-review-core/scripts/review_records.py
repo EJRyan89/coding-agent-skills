@@ -1096,7 +1096,7 @@ def carried_findings(records: Iterable[ReviewRecord], flags: Iterable[dict[str, 
     by_version: dict[int, ReviewRecord] = {record["review"]["version"]: record for record in records}
     latest = by_version[max(history)]
     reviews = review_hashes(records)
-    anchored = [flag for flag in flags if _anchored(flag, reviews)]
+    anchored = [flag for flag in flags if flag_anchored(flag, reviews)]
     flagged = flagged_entries(history[max(history)], anchored, latest["repository"], latest["pull_request"]["number"])
     carried: list[CarriedFinding] = []
     for entry in history[max(history)]:
@@ -1192,10 +1192,12 @@ def review_hashes(records: Iterable[ReviewRecord]) -> dict[int, str]:
     return {record["review"]["version"]: payload_hash(record) for record in records}
 
 
-def _anchored(flag: dict[str, Any], reviews: Mapping[int, str]) -> bool:
-    """Whether the flag names its review by the payload hash of the record the archive holds for that version, so a
-    flag left from an archive that started again, whose finding IDs now name other findings, or one written before
-    flags named their review so, sets nothing aside."""
+def flag_anchored(flag: dict[str, Any], reviews: Mapping[int, str]) -> bool:
+    """Whether the flag names its review by the payload hash of the record the archive holds for that version
+    (`review_hashes`), so a flag left from an archive that started again, whose finding IDs now name other findings,
+    or one written before flags named their review so, sets nothing aside and is tied to no finding. Every reader
+    that ties a flag to a finding asks it: the verdict, a re-review's carried findings, the pull request dashboard's
+    flagged count, and review-insights' links."""
     named = flag.get("review_sha256")
     return named is not None and reviews.get(flag["review_version"]) == named
 
@@ -1221,7 +1223,7 @@ def set_aside_entries(
         wrong = sorted(
             flag["id"]
             for flag in flagged.get(identifier, [])
-            if flag["category"] in SET_ASIDE_CATEGORIES and _anchored(flag, reviews)
+            if flag["category"] in SET_ASIDE_CATEGORIES and flag_anchored(flag, reviews)
         )
         if entry["state"] in COUNTED_STATES and wrong:
             set_aside[identifier] = wrong
@@ -2673,7 +2675,9 @@ class _Ledger:
         entry aside, naming the review it was added against. A flag that does not, such as one left from an archive
         that started again, still has its **Flagged** line, but says nothing is wrong."""
         flags = self.flags.get(ledger_id(entry["version"], entry["id"]), [])
-        return [flag for flag in flags if flag["category"] in SET_ASIDE_CATEGORIES and _anchored(flag, self.reviews)]
+        return [
+            flag for flag in flags if flag["category"] in SET_ASIDE_CATEGORIES and flag_anchored(flag, self.reviews)
+        ]
 
     def occurrences(self, entry: LedgerEntry) -> list[FindingReference]:
         """Where an entry's finding was raised, then each repeat of it, by version and finding ID."""

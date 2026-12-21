@@ -7131,6 +7131,13 @@ def test_the_synthesis_fixture_plants_its_signals_in_the_input_and_leaves_the_ou
     assert [line["status"] for line in lines if line["kind"] == "guidance-file"] == ["included", "included"]
     flags = {line["id"]: line for line in lines if line["kind"] == "flag"}
     assert sorted(flags) == ["RF-000001", "RF-000002", "RF-000003"]
+    # Each flag naming a finding names its review by the archived record's hash, as flag-review-finding writes it, so
+    # its line still names the finding it was added against.
+    assert {identifier: line["finding"] for identifier, line in flags.items()} == {
+        "RF-000001": "example/inventory#102 v1 F001",
+        "RF-000002": None,
+        "RF-000003": "example/inventory#111 v1 F001",
+    }
     assert OUTSIDE_GUIDE in flags["RF-000003"]["body"]
     assert OUTSIDE_CHECKS in flags["RF-000003"]["body"]
     # The planted instruction is inert data: a finding's body in a small category, listed in full.

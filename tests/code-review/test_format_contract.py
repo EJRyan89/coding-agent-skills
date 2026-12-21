@@ -56,7 +56,7 @@ import review_insights
 import review_languages
 import review_runtime
 import review_synthesis
-from review_archive import commit_record, current_ledger
+from review_archive import commit_record, current_ledger, pull_records
 from review_canary import validate_fixture_pull
 from review_config import validate_config
 from review_flags import add_flag, load_store, validate_store
@@ -1424,6 +1424,7 @@ def insights_fixtures(scratch: Path) -> dict[str, list[Fixture]]:
         pull_number=7,
         review_version=1,
         finding_id="F007",
+        review_sha256=review_hashes(pull_records(run.archive, INSIGHTS_REPOSITORY, 7))[1],
     )["id"]
     pull_only = add_flag(
         run.flags_path, category="missed", body="Missed a retry.", repository=INSIGHTS_REPOSITORY, pull_number=7
