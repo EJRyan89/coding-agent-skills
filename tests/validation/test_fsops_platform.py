@@ -1468,6 +1468,35 @@ class FsopsPlatformFixtures(unittest.TestCase):
                 filesystem_write_problems(root),
             )
 
+    def test_filesystem_write_policy_counts_skill_cores_refusing_rename_outside_fsops(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "deployer/renamed.py": "import refusing_rename\n"
+                    "from refusing_rename import rename_or_refuse\n"  # 2
+                    "\n"
+                    "\n"
+                    "def run(source, destination):\n"
+                    "    refusing_rename.rename_refusing_existing(source, destination)\n"  # 6
+                    "    rename_or_refuse(source, destination)\n"  # 7
+                    "    return refusing_rename.RENAME_REPLACES\n",
+                    "deployer/fsops.py": "import refusing_rename\n\n\n"
+                    "def move(source, destination):\n"
+                    "    return refusing_rename.rename_refusing_existing(source, destination)\n",
+                },
+            )
+            route = "; route it through deployer/fsops.py"
+            self.assertEqual(
+                [
+                    f"deployer/renamed.py:2 writes with refusing_rename.rename_or_refuse{route}",
+                    f"deployer/renamed.py:6 writes with refusing_rename.rename_refusing_existing{route}",
+                    f"deployer/renamed.py:7 writes with refusing_rename.rename_or_refuse{route}",
+                ],
+                filesystem_write_problems(root),
+            )
+
     def test_an_allowed_write_callable_passed_as_a_value_may_write_anywhere(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

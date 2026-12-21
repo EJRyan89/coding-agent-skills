@@ -43,18 +43,18 @@ PRESENCE_ALLOWED = {
 def move(source: Path, destination: Path) -> None:
     """Rename refusing an existing destination: a FileExistsError naming the destination leaves both as they were.
 
-    Journal finalization and recovery rely on it, and so does the lock's removal of a stale record, which moves a
-    record another deployment took meanwhile back only while nothing is in its place. The rename refuses an existing
+    Journal finalization and recovery rely on it, and so does the lock's removal of a stale record, which moves a record
+    another deployment took meanwhile back only while nothing is in its place. The rename refuses an existing
     destination itself, atomically: Windows' own rename does, and on macOS and Linux the C library's no-replace rename
     (ejryan89-skill-core's `refusing_rename.rename_refusing_existing`). Where that rename is missing or refused
     (`refusing_rename.NO_REPLACE_UNAVAILABLE`), a folder is renamed onto an empty folder of the move's own made at the
     destination first, which the platform's rename replaces only while it is empty (`_rename_onto_reservation`), and a
-    file, or a folder whose destination could not be
-    reserved, keeps the check-then-rename it made before: on each try platform_support refuses an existing destination
-    before the platform's rename, so a file made at the destination between a try's check and its rename is replaced, a
-    known defect of the fallback, whose issue the decisions in docs/design.md link. Keeping the fallback, rather than
-    refusing to move, is the maintainer's decision of 2026-12-15, and reserving a folder's destination the decision of
-    2026-12-17, which docs/design.md records with what recovery does with a reservation a kill leaves.
+    file, or a folder whose destination could not be reserved, keeps the check-then-rename it made before: on each try
+    platform_support refuses an existing destination before the platform's rename, so a file made at the destination
+    between a try's check and its rename is replaced, a known defect of the fallback, whose issue the decisions in
+    docs/design.md link. Keeping the fallback, rather than refusing to move, is the maintainer's decision of 2026-12-15,
+    and reserving a folder's destination the decision of 2026-12-17, which docs/design.md records with what recovery
+    does with a reservation a kill leaves.
 
     A destination that is the source's own entry, as the same path, a case-only variant of it on a case-insensitive
     volume, or a hard link to it, is refused on macOS and Linux as the check refuses it, where renamex_np would rename
