@@ -251,6 +251,8 @@ or removed fails validation until its pattern follows it.
   `tests/deployer/test_render_contexts.py::RenderedRefusalStepTests::test_a_bash_syntax_check_that_fails_printing_nothing_is_bash_s_failure_not_the_source_s`,
   `tests/deployer/test_check.py::CodexSandboxProbeTests::test_a_failed_or_silent_probe_names_no_mode_and_says_why_on_one_line_or_by_its_exit_code`,
   `skills/ejryan89-skill-core/scripts/test_pdf_tool.py::PdfPolicyTests::test_a_probe_that_fails_is_named_by_its_status_before_its_output_is_decoded_or_read_as_a_banner`,
+  `skills/ejryan89-skill-core/scripts/test_git_client.py::SubprocessRunnerTests::test_a_temporary_file_the_runner_cannot_make_is_an_execution_error_never_a_missing_git`,
+  `skills/ejryan89-skill-core/scripts/test_github_client.py::DecodingTests::test_a_temporary_file_or_folder_the_runner_cannot_use_is_an_execution_error_never_a_missing_cli`,
   `tests/validation/python_checks.py::PythonChecksPolicies::test_every_failure_names_the_reason_it_gave`, which
   refuses a formatted string that names a command's exit status without its output or the reason line of it, but as
   the fallback for a command that printed nothing, and a handler of an OSError that answers with a message of its own
@@ -274,9 +276,12 @@ or removed fails validation until its pattern follows it.
   not be measured, or a file a reader skips where its docstring says the command fails on one;
   `rg -n "\.resolve\(" -g '*.py'` on a path taken from input or the environment, never `__file__`, under a handler of
   `OSError` alone, whose RuntimeError on Python 3.12 for a symbolic link loop ends the run in `FAILED RuntimeError`,
-  outside the modules the resolve policy reads, such as a test suite's helper.
+  outside the modules the resolve policy reads, such as a test suite's helper; an `except FileNotFoundError` around a
+  program's start, `run_bounded`, `streaming`, or `Popen`, read as the program missing, where a temporary file the
+  runner cannot make or a working folder that does not exist raises it too, and only
+  `executable_locator:located_command` decides that a program is missing.
 - **Examples:** #1511, #1840, #1855, #1910, #2022, #2181, #2207, #2209, #2477, #2548, #2596, #2697, #2738, #2763,
-  #2766, #2794, #2805, #2824, #2754, #3186
+  #2766, #2794, #2805, #2824, #2754, #3186, #4205
 
 ### A refusal ends with the step to take
 

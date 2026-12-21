@@ -210,12 +210,15 @@ def _bounded(
     """Run gh through the bounded, non-interactive layer, classifying why it could not run or finish.
 
     gh runs at the path ejryan89-skill-core's locator finds, the one `deploy.py check` reports, so a GitHub CLI only in
-    WinGet's Links folder runs too.
+    WinGet's Links folder runs too. Only the locator finding none is a missing CLI: a FileNotFoundError from the run,
+    such as a temporary file the runner cannot make or a working folder that does not exist, is a start that failed.
     """
     try:
-        return run_bounded(located_command(arguments), timeout, stdout=stdout, cwd=cwd)
+        command = located_command(arguments)
     except FileNotFoundError as exc:
         raise GitHubError(MISSING_CLI, kind="prerequisite") from exc
+    try:
+        return run_bounded(command, timeout, stdout=stdout, cwd=cwd)
     except subprocess.TimeoutExpired as exc:
         raise GitHubError(f"GitHub CLI did not finish within {timeout:g} seconds", kind="timeout") from exc
     except OSError as exc:

@@ -430,7 +430,7 @@ class RetryTests(unittest.TestCase):
 
     def test_missing_cli_fails_with_prerequisite_error(self) -> None:
         with (
-            mock.patch("github_client.run_bounded", side_effect=FileNotFoundError("gh")),
+            mock.patch("github_client.located_command", side_effect=FileNotFoundError("gh")),
             self.assertRaises(GitHubError) as context,
         ):
             subprocess_runner(["gh", "api", "user"])
