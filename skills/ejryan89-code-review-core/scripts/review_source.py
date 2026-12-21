@@ -1,11 +1,11 @@
 """A reviewer's way to search the head commit's source, and to the rest of it when its run's snapshot is lazy.
 
-On the checkout route, `prepare` writes only the changed files, the analyzer settings, and every path holding a `$` or
-a PowerShell smart single quote into the snapshot and lists every other path the snapshot can hold, with its blob id,
-in the snapshot's manifest. A reviewer whose prompt names these commands reads any other file, and searches the
-commit, through them. A snapshot that holds every file already has only the search, over the snapshot's own files,
-which serves a reviewer the runtime gives no Grep or Glob, as Claude Code does not give a subagent that lists Bash on
-macOS, Linux, and WSL:
+On the checkout route, `prepare` writes only the changed files, the analyzer settings, and every path holding one of
+review_snapshot's UPFRONT_CHARACTERS, a `$` or a character of the reviewer guard's VALUE_BREAKS, into the snapshot and
+lists every other path the snapshot can hold, with its blob id, in the snapshot's manifest. A reviewer whose prompt
+names these commands reads any other file, and searches the commit, through them. A snapshot that holds every file
+already has only the search, over the snapshot's own files, which serves a reviewer the runtime gives no Grep or Glob,
+as Claude Code does not give a subagent that lists Bash on macOS, Linux, and WSL:
 
   python -B "<this script>" source-file --run "<run>" --role "<role>" --path='<path>'
       Writes the head file at <path> into the snapshot from the commit, by the blob id the manifest lists, and
@@ -25,7 +25,8 @@ granted command in which a `$` stands before a letter, as in `'a$b'`, even insid
 `$(`, `${`, and a double quote there run unasked, so the prompt tells a reviewer to write a dollar sign in a pattern
 as `[$]` and the guard denies a pattern that does not. A path holding one is asked about, so `prepare` writes every
 path holding a `$` into a lazy snapshot from the start, where the reviewer reads it without this command. The guard
-denies a path holding a PowerShell smart single quote in every review, so `prepare` writes such a path up front too.
+denies in every review a path holding one of its VALUE_BREAKS (a line break, NUL, or a PowerShell smart single quote),
+so `prepare` writes such a path up front too.
 
 The reviewer guard allows exactly these two commands for a reviewer's own run and role (see review_guard.py). The
 blob is read from the repository the run names in `run.json` as `source_repository`: the configured checkout, or the

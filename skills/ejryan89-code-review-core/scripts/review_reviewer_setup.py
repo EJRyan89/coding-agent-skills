@@ -440,9 +440,10 @@ def _snapshot_line(
     unreviewed_suffixes: Sequence[str] = (),
 ) -> str:
     """The source snapshot prepare would write for this commit on the route `_route_reads` gave, or the reason prepare
-    would refuse it: lazy, writing the changed files, the analyzer settings, every path holding a `$` or a PowerShell
-    smart single quote, and the paths the `reads` patterns match, and listing the rest as fetchable, or whole when
-    `reads` is None, probing as prepare probes with the repository's `unreviewed_suffixes`."""
+    would refuse it: lazy, writing the changed files, the analyzer settings, every path `lazy_upfront` holds for a
+    character a reviewer could not name (review_snapshot's UPFRONT_CHARACTERS), and the paths the `reads` patterns
+    match, and listing the rest as fetchable, or whole when `reads` is None, probing as prepare probes with the
+    repository's `unreviewed_suffixes`."""
     size = measure_source_snapshot(
         checkout,
         commit,
