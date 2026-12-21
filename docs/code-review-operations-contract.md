@@ -976,7 +976,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `finding_count` | integer | yes | The findings it covers, or for a synthesized one, its evidence references. |
 | `decision` | string | yes | One of `accepted`, `rejected`, or `deferred`: the latest decision, `deferred` until one is recorded. |
 | `decision_history` | array | yes | Every decision recorded, oldest first. |
-| `linked_flags` | array | yes | The open flag IDs linked when the report was written: for a category or analyzer recommendation, the flags naming one of its findings; for a synthesized one, the flags its synthesis named. |
+| `linked_flags` | array | yes | The open flag IDs linked when the report was written: for a category or analyzer recommendation, the flags naming one of its findings, by the hash it stores (`review_sha256`) of the archived record of the review it names; for a synthesized one, the flags its synthesis named. |
 | `reviewers` | array | yes | Its findings counted by the reviewer and model that raised them; empty for a synthesized one. |
 | `category` | string | no | A category recommendation's finding category. |
 | `recommendation` | string | no | A category or analyzer recommendation's suggested action. |
@@ -1000,7 +1000,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `reviewer` | string | yes | The reviewer that raised the findings. |
 | `model` | string | yes | The model it ran on, or `unknown` when its record names none. |
 | `findings` | integer | yes | The recommendation's findings it raised. |
-| `flagged_findings` | integer | yes | How many of them an open flag names. |
+| `flagged_findings` | integer | yes | How many of them an open flag names, by the hash it stores (`review_sha256`) of the archived record of the review it names. |
 | `addressed` | integer or null | yes | How many of them a later review judged addressed; null in a report upgraded from before version 6 until it is regenerated. |
 | `still_present` | integer or null | yes | How many of them a later review judged still present; null as `addressed` is. |
 
@@ -1373,7 +1373,7 @@ The analyst agent's input, `synthesis-input.jsonl` beside the report: JSON Lines
 | `severity` | object | yes | Its findings keyed by severity, each a count. |
 | `sources` | object | yes | Its findings keyed by the reviewer source that raised them, the five most common, each a count. |
 | `outcomes` | object | yes | Its findings keyed by their latest later disposition, or `unjudged`, each a count. |
-| `flagged` | integer | yes | How many of its findings an open flag names. |
+| `flagged` | integer | yes | How many of its findings an open flag names, by the hash it stores (`review_sha256`) of the archived record of the review it names. |
 | `paths` | array | yes | Its three most common files, each with its count. |
 | `analyzers` | array | yes | The analyzer rules reviewers said could catch its findings, as `<coverage> <tool> <rule>`. May be empty. |
 | `examples` | array | yes | Its first two findings. |

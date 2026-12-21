@@ -784,15 +784,17 @@ TRACKER_INPUT = "{root}/tracker-input.json"
 REPORT_ARGUMENTS = ("report", "--start", "2026-01-01", "--end", "2026-01-31")
 REPORT_OUTPUTS = ("{root}/summary",)
 # Builds the review-insights fixture with the suite's own helpers: a record of owner/repo#7 with a Correctness finding
-# and one a custom-candidate analyzer rule could catch, an open flag on the second, and the report of January 2026.
+# and one a custom-candidate analyzer rule could catch, an open flag on the second, naming its review by the record's
+# hash as flag-review-finding writes it, and the report of January 2026.
 INSIGHTS_BUILDER = """
 import sys
 from pathlib import Path
 scripts = Path(sys.argv[1]) / "skills" / "review-insights" / "scripts"
 sys.path.insert(0, str(scripts))
 import test_review_insights as fixtures
-from review_archive import commit_record
+from review_archive import commit_record, pull_records
 from review_flags import add_flag
+from review_records import review_hashes
 import review_insights
 archive = Path(sys.argv[2])
 commit_record(
@@ -803,7 +805,7 @@ commit_record(
     expected_latest_version=None,
 )
 add_flag(Path(sys.argv[3]), category="Correctness", body="Observation.", repository="owner/repo", pull_number=7,
-         review_version=1, finding_id="F002")
+         review_version=1, finding_id="F002", review_sha256=review_hashes(pull_records(archive, "owner/repo", 7))[1])
 sys.exit(review_insights.main(["report", "--start", "2026-01-01", "--end", "2026-01-31"]))
 """
 

@@ -116,7 +116,9 @@ from review_records import (
     ReviewRecord,
     artifact_hashes,
     finding_reference,
+    flag_anchored,
     ledger_history,
+    review_hashes,
     source_parts,
     valid_analyzer,
     validate_record_pair,
@@ -271,11 +273,13 @@ SCRIPT = Path(__file__).resolve()
 
 @dataclass
 class Ledgers:
-    """Each finding's ledger entry, keyed like a finding by the version and ID where the entry first appeared, and
-    each entry's outcome (see read_ledgers). A finding with no entry is its own."""
+    """Each finding's ledger entry, keyed like a finding by the version and ID where the entry first appeared, each
+    entry's outcome, and each pull request's review hashes by version, keyed by lowercase repository and number (see
+    read_ledgers). A finding with no entry is its own."""
 
     entries: dict[FindingKey, FindingKey]
     outcomes: dict[FindingKey, str]
+    reviews: dict[tuple[str, int], dict[int, str]] = field(default_factory=dict)
 
     def entry(self, key: FindingKey) -> FindingKey:
         return self.entries.get(key, key)
@@ -448,11 +452,15 @@ def _finding_key(record: ReviewRecord, finding: Finding) -> FindingKey:
 
 
 def flags_by_entry(flags: list[dict[str, Any]], ledgers: Ledgers) -> dict[FindingKey, list[str]]:
-    """Open flag IDs by the ledger entry of the finding each names, in the review version it names."""
+    """Open flag IDs by the ledger entry of the finding each names, in the review version it names, when the flag
+    names that review by the archived record's hash, as the verdict reads it: one left from an archive that started
+    again, whose finding IDs now name other findings, or one that names no review so, links no finding."""
     linked: dict[FindingKey, list[str]] = {}
     for flag in flags:
         named = (flag["repository"], flag["pull_number"], flag["review_version"], flag["finding_id"])
         if flag["status"] != "open" or None in named:
+            continue
+        if not flag_anchored(flag, ledgers.reviews.get((flag["repository"].lower(), flag["pull_number"]), {})):
             continue
         key = (flag["repository"].lower(), flag["pull_number"], flag["review_version"], flag["finding_id"])
         linked.setdefault(ledgers.entry(key), []).append(flag["id"])
@@ -478,7 +486,8 @@ def read_ledgers(archive_root: Path, records: list[tuple[Path, ReviewRecord]], p
     """The ledger entry of every finding of each analyzed pull request, and each entry's outcome, read from every
     review of it, in range or not. An entry is read from the ledger that ends its chain: the last review before the
     next initial review, which starts a new ledger. Its outcome is the latest disposition a review made after the
-    last review that raised or repeated it; an entry no later review judged has none."""
+    last review that raised or repeated it; an entry no later review judged has none. Each pull request's review
+    hashes are kept too, which a flag must name its review by to link a finding (`flags_by_entry`)."""
     ledgers = Ledgers({}, {})
     pulls = sorted({(record["repository"].lower(), record["pull_request"]["number"]) for _, record in records})
     for repository, number in pulls:
@@ -487,6 +496,7 @@ def read_ledgers(archive_root: Path, records: list[tuple[Path, ReviewRecord]], p
             history = [pairs.read(record_paths(directory, version)[0]) for version in every_version(directory)]
         except (KeyError, ValueError, OSError, RecordError, PersistenceError, ArchiveError) as exc:
             raise InsightError(f"Invalid review history for {repository}#{number}: {exc}") from exc
+        ledgers.reviews[(repository, number)] = review_hashes(history)
         by_version = ledger_history(history)
         versions = sorted(by_version)
         # A record pair beside the version chain, such as one converted from another tool, has no ledger.
