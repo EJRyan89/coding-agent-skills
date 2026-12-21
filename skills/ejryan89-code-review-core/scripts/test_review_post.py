@@ -768,7 +768,10 @@ class PostTests(PostFixture):
         )
         github = FakeGitHub(diff=DIFF.split("diff --git a/src/retry.py")[0])
         self.assert_refused(
-            github, self.review(github, "--version", "3", "F002"), "F002 is on src/retry.py:5", "does not add"
+            github,
+            self.review(github, "--version", "3", "F002"),
+            "F002 is on src/retry.py:5",
+            f"a line {REPOSITORY}#{PULL} does not add or change at {HEAD}",
         )
 
     def test_a_pull_request_that_is_not_open_is_refused(self) -> None:
