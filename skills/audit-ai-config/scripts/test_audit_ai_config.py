@@ -2496,6 +2496,53 @@ class CopilotConfigurationTests(unittest.TestCase):
         skill.write_text("---\nname: d\n\u00a0# x\n---\n", encoding="utf-8")
         self.assertEqual([unreadable], [finding.message for finding in audit._frontmatter(self.root, skill)[1]])
 
+    def test_a_line_of_unicode_blanks_is_text_as_yaml_reads_it(self) -> None:
+        # YAML's blanks are a space and a tab, so a line holding U+00A0, U+3000, or U+2028, which str.strip takes off,
+        # is text to YAML: a line with no key, or a line of the value, never a blank line to skip.
+        unreadable = "Frontmatter must use key: value entries, block scalars, block lists, or nested mappings"
+        skill = self.root / ".github/skills/demo/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        errors = {
+            # Between two entries.
+            "---\nname: probe\n\u00a0\ndescription: probe\n---\n": 3,
+            "---\nname: probe\n\u3000\ndescription: probe\n---\n": 3,
+            # Between a list's items, at the key's indentation and at the items'.
+            "---\nname:\n  - a\n\u00a0\n  - b\n---\n": 4,
+            "---\nname:\n  - a\n  \u00a0\n  - b\n---\n": 4,
+            # Inside a block scalar, which it ends, and before its first line, which it sets the indentation of.
+            "---\ndescription: |\n  one\n\u00a0\n  two\n---\n": 4,
+            "---\ndescription: |\n\u00a0\n  one\n---\n": 3,
+        }
+        for text, line in errors.items():
+            with self.subTest(text=text):
+                skill.write_text(text, encoding="utf-8")
+                _, found = audit._frontmatter(self.root, skill)
+                self.assertTrue(found)
+                self.assertEqual((line, unreadable), (found[0].line, found[0].message))
+                self.assertTrue(all(finding.severity == "ERROR" for finding in found))
+        # Indented past its key, the line is a line of the value, kept as YAML keeps it.
+        values = {
+            "---\ndescription: one\n  \u2028\n  two\n---\n": "one \u2028 two",
+            "---\ndescription: one\n  \u00a0\n  two\n---\n": "one \u00a0 two",
+            "---\ndescription: |\n  one\n  \u3000\n  two\n---\n": "one\n\u3000\ntwo\n",
+        }
+        for text, value in values.items():
+            with self.subTest(text=text):
+                skill.write_text(text, encoding="utf-8")
+                self.assertEqual(({"description": value}, []), audit._frontmatter(self.root, skill))
+        # The nearest forms YAML reads as blank lines: spaces and tabs alone.
+        for blank in ("", "  ", "\t", " \t "):
+            with self.subTest(blank=blank):
+                skill.write_text(f"---\nname: probe\n{blank}\ndescription: |\n  one\n{blank}\n  two\n---\n", "utf-8")
+                self.assertEqual(
+                    ({"name": "probe", "description": "one\n\ntwo\n"}, []), audit._frontmatter(self.root, skill)
+                )
+        # A block scalar ejryan89-skill-core refuses is read here, and keeps such a line as text too.
+        header = audit.BLOCK_SCALAR_HEADER.fullmatch("|")
+        assert header is not None
+        self.assertEqual("one\n\u00a0\ntwo\n", audit._block_scalar_value(["  one", "  \u00a0", "  two"], header))
+        self.assertEqual("one\n\ntwo\n", audit._block_scalar_value(["  one", " \t", "  two"], header))
+
     def test_an_empty_block_scalar_description_is_a_missing_description(self) -> None:
         skill = self.root / ".github/skills/demo/SKILL.md"
         skill.parent.mkdir(parents=True)
