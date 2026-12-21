@@ -9640,6 +9640,23 @@ def test_a_name_a_script_runs_is_resolved_once_and_never_with_a_drive(
     assert (found, sorted(path.name for path in resolved)) == ({opened(stop)}, ["stop.py", "stop.py"])
 
 
+@pytest.mark.parametrize("name", ["tool.sh", "tool.ps1"])
+def test_a_script_line_is_a_comment_only_where_its_hash_follows_spaces_and_tabs(tmp_path: Path, name: str) -> None:
+    # Bash reads a `#` as a comment's only after a space or a tab, so a line whose `#` follows a form feed, a vertical
+    # tab, U+001C to U+001F, U+00A0, or U+3000, which str.lstrip skips, runs. A PowerShell line whose `#` follows
+    # another blank pwsh skips, such as U+00A0, is read as code too, which reads more of it, never less.
+    core = tmp_path / "core"
+    stop = skill_inventory.opened_path(core / "stop.py")
+    command = ' ; python3 "$CORE/stop.py"\n'
+    for lead in ("\x0c", "\x0b", "\x1c", "\x1d", "\x1e", "\x1f", "\xa0", chr(0x3000), " \x0c", "\t\xa0"):
+        text = f"{lead}#{command}"
+        assert skill_inventory.named_scripts(tmp_path / name, text, None, [core], {stop: None}) == {stop}, repr(lead)
+    # The nearest forms a comment holds: a `#` at the line's start, or after spaces and tabs alone.
+    for lead in ("", " ", "\t", "  \t "):
+        text = f"{lead}#{command}"
+        assert skill_inventory.named_scripts(tmp_path / name, text, None, [core], {stop: None}) == set(), repr(lead)
+
+
 def test_a_path_run_path_is_given_is_read_as_a_path_and_a_module_no_script_holds_reaches_nothing(
     tmp_path: Path,
 ) -> None:
