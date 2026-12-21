@@ -833,6 +833,40 @@ class DollarPathSizeTests(LazySnapshotFixture):
                     self.assertEqual(self.ROUTE, (destination / "src" / "route.$id.tsx").read_bytes())
 
 
+class UnnameablePathTests(LazySnapshotFixture):
+    """A path the guard denies every source-file command for is written up front, so no reviewer has to fetch it."""
+
+    # The typographic single quotes PowerShell ends a single-quoted value at, each in a file the change leaves alone.
+    QUOTES: ClassVar[tuple[str, ...]] = ("\u2018", "\u2019", "\u201a", "\u201b")
+    EXTRA: ClassVar[dict[str, bytes]] = {f"docs/Don{quote}t.md": b"# Don't\n" for quote in QUOTES}
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.write_run()
+
+    def test_a_path_holding_a_typographic_single_quote_is_written_up_front_as_the_guard_denies_its_fetch(self) -> None:
+        # #4146: lazy_upfront wrote only a path holding a dollar sign up front, so such a file was listed to fetch,
+        # and the guard denied the fetch in every review.
+        fetch, _ = review_source.source_commands(self.run_directory, "generic-review")
+        upfront = review_snapshot.lazy_upfront(())
+        destination = self.root / "upfront"
+        metadata = materialize_source_snapshot(
+            self.checkout, REPOSITORY, self.head, destination, changed_paths=["src/changed.py"], upfront=upfront
+        )
+        for path in self.EXTRA:
+            with self.subTest(path=path):
+                self.assertIsNone(review_guard.source_value(review_source.filled(fetch, path), "path"))
+                self.assertTrue(upfront(path))
+                self.assertIn(path, metadata["source_hashes"])
+                self.assertNotIn(path, metadata["fetchable"])
+                self.assertEqual(self.EXTRA[path], destination.joinpath(*path.split("/")).read_bytes())
+        # The plain apostrophe a reviewer names in single quotes is still fetched, as before.
+        self.assertFalse(upfront("docs/Don't.md"))
+        plain = review_source.filled(fetch, "docs/Don't.md")
+        self.assertEqual("docs/Don't.md", review_guard.source_value(plain, "path"))
+
+
 class SearchTests(LazySnapshotFixture):
     def search(self, pattern: str) -> tuple[list[tuple[str, str, str]], bool]:
         return search_source(self.checkout, self.source, pattern, repository=REPOSITORY, commit=self.head)
