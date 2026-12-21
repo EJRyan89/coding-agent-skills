@@ -5048,6 +5048,89 @@ class UnderstoodSetTests(GuardTestCase):
                 self.assertEqual("deny", self.bash(command, self.tree))
                 self.assertIn("`git push` writes a file the text does not settle", self.reason)
 
+    def test_subtree_push_s_repository_is_judged_as_push_s_is(self) -> None:
+        # git subtree push hands its repository to git push, so it is judged as push's is. git subtree reads its
+        # options through git's own parser, which lets them stand before its action, so the action is its first
+        # operand wherever it stands.
+        hub, other = self.hub.as_posix(), (self.root / "other.git").as_posix()
+        local = "file://" if hub.startswith("/") else "file:///"
+        for command, expected in (
+            (f'git subtree push --prefix=docs "{hub}" main', "deny"),
+            (f'git subtree push -P docs "{hub}" main', "deny"),
+            (f'git subtree -P docs push "{hub}" main', "deny"),
+            (f'git subtree --prefix docs push "{hub}" main', "deny"),
+            (f'git subtree --pre docs push "{hub}" main', "deny"),
+            (f'git subtree -Pdocs push "{hub}/.git" main', "deny"),
+            (f'git subtree push -P docs "{local}{hub}" main', "deny"),
+            (f'git subtree push -P docs -m "a message" -b split --onto abc --annotate "x " "{hub}" main', "deny"),
+            (f'git subtree push -P docs -- "{hub}" main', "deny"),
+            (f'git subtree -P docs -- push "{hub}" main', "deny"),
+            # From the worktree, three folders up is the hub.
+            ("git subtree push -P docs ../../.. main", "deny"),
+            (f'git subtree push -P docs "{other}" main', None),
+            (f'git subtree push -P docs "{other}" "{hub}"', None),
+            ("git subtree push -P docs origin main", None),
+            # The other actions fetch from the repository they name, or write only the checkout they run in.
+            (f'git subtree pull -P docs "{hub}" main', None),
+            (f'git subtree add -P docs "{hub}" main', None),
+            (f'git subtree split -P docs -b "{hub}"', None),
+            # A word an option takes as its value is no action: git subtree reads `push` here as the message.
+            (f'git subtree -m push -P docs "{hub}" main', None),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(expected, self.bash(command, self.tree))
+                if expected:
+                    self.assertIn("`git subtree` writes", self.reason)
+        # Any other form names a repository the guard cannot place, which may be this machine's hub, so while a hub
+        # is guarded it is refused, as push's is.
+        for command in (
+            f'git subtree push -P docs "ssh://localhost/{hub.lstrip("/")}" main',
+            f'git subtree push -P docs "localhost:{hub}" main',
+            "git subtree push -P docs https://example.com/owner/repository.git main",
+            "git subtree push -P docs 'ext::sh -c touch% x' main",
+            f'git subtree push -P docs "~/{self.hub.name}" main',
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn("`git subtree` writes a file the text does not settle", self.reason)
+        # A word the text does not settle, which may be the action or the repository, is refused for every action.
+        for command in ('git subtree push -P docs "$R" main', 'git subtree "$A" -P docs x main'):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn("`git subtree` is given a word the text does not settle", self.reason)
+
+    def test_git_send_email_given_any_word_is_refused(self) -> None:
+        # git send-email runs the commands its --sendmail-cmd, --to-cmd, --cc-cmd, and --header-cmd name, and the
+        # program an absolute --smtp-server names, and its Perl option reader takes spellings git's does not: one
+        # dash, a `+`, any case. A word it does not know goes to git format-patch after its own output folder, so
+        # --output-directory writes the patches there instead. So any word given it is refused while a hub is
+        # guarded.
+        hub = self.hub.as_posix()
+        for command in (
+            f"git send-email --sendmail-cmd='git -C {hub} commit --allow-empty -m x' x.patch",
+            "git send-email -sendmail-cmd=true x.patch",
+            "git send-email --SENDMAIL-CMD=true x.patch",
+            "git send-email +sendmail-cmd=true x.patch",
+            "git send-email --sendmail true x.patch",
+            "git send-email --to-cmd=true x.patch",
+            "git send-email --cc-cmd=true x.patch",
+            "git send-email --header-cmd=true x.patch",
+            "git send-email --smtp-server=/bin/true x.patch",
+            f'git send-email --output-directory="{hub}" HEAD~1',
+            "git send-email x.patch",
+            "git send-email -- x.patch",
+            'git send-email "$P"',
+            "git-send-email --to-cmd=true x.patch",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("deny", self.bash(command, self.tree))
+                self.assertIn("runs a command its words name", self.reason)
+                self.assertIn("`git send-email ", self.reason)
+        with self.subTest(command="git send-email --to-cmd=x a.patch", tool="PowerShell"):
+            self.assertEqual("deny", self.powershell("git send-email --to-cmd=x a.patch", self.tree))
+            self.assertIn("`git send-email ", self.reason)
+        self.assertIsNone(self.bash("git send-email", self.tree))
+
     def test_git_shell_s_command_is_one_its_words_run(self) -> None:
         # git shell -c runs the command it is given, git-receive-pack naming any repository among them, so it is
         # refused while a hub is guarded, as a running option is, by any spelling of its program.
@@ -7511,7 +7594,7 @@ class ContractListTests(unittest.TestCase):
             for subcommand, options in hub_guard.GIT_RUNNING_OPTIONS.items()
         }
         self.assertEqual(entries(spellings), sorted(running))
-        operands = contract_names("as it starts the command line its words name:", ", the")
+        operands = contract_names("whose words the guard cannot read as git's option parser reads them:", ", the")
         self.assertEqual(sorted(hub_guard.GIT_RUNNING_OPERANDS), sorted(operands))
         sections = contract_names("every setting of a section `GIT_SECTIONS_UNDERSTOOD` names (", ")")
         self.assertEqual(sorted(hub_guard.GIT_SECTIONS_UNDERSTOOD), sorted(sections))
