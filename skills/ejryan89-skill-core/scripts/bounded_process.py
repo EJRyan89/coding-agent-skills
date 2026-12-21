@@ -196,9 +196,11 @@ def run_bounded(
     says, and every process it started that stays in the tree is ended once it has finished or been killed. With
     `index_file`, the command's GIT_INDEX_FILE names that file, the one repository-selecting variable a caller can set,
     and only through this keyword: one in `env` or this process's environment is left out as every other is.
-    Raises OSError when the command cannot start (FileNotFoundError when it does not exist), and
-    subprocess.TimeoutExpired, after killing it, when it does not finish within `timeout` seconds; the exception
-    carries the output written by then, read back as a result's would be.
+    Raises OSError when the command cannot start, and subprocess.TimeoutExpired, after killing it, when it does not
+    finish within `timeout` seconds; the exception carries the output written by then, read back as a result's would
+    be. A FileNotFoundError is no sign that the program is missing: a temporary file this cannot make, with no writable
+    temporary directory, and a `cwd` that does not exist raise one too, so only `executable_locator.located_command`
+    decides that a program is missing.
     """
     environment = command_environment(env)
     if index_file is not None:
@@ -266,7 +268,8 @@ def streaming(
 
     With `timeout`, the whole session, from starting the command to closing it, lasts at most that many seconds, as
     `Streaming` describes. Its environment is `command_environment(env)`, as `run_bounded` describes. Raises OSError
-    when the command cannot start (FileNotFoundError when it does not exist). With `merge_stderr`, both output
+    when the command cannot start, a FileNotFoundError among them for a temporary file or a `cwd` as well as a
+    program, as `run_bounded` says. With `merge_stderr`, both output
     streams go through the bounded stdout reader, rather than keeping diagnostics in a file. With `tree`, the command
     starts as the tree says, and every process it started that stays in the tree is ended once it has been closed.
     """
