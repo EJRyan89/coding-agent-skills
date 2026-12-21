@@ -2520,8 +2520,33 @@ class CopilotConfigurationTests(unittest.TestCase):
                 self.assertTrue(found)
                 self.assertEqual((line, unreadable), (found[0].line, found[0].message))
                 self.assertTrue(all(finding.severity == "ERROR" for finding in found))
+        # Each structural reading of an entry's lines takes off YAML's blanks alone, so such a line ends a list where it
+        # stands at the key's indentation, is no list item or nested key where the blank comes first, and is no
+        # list item among the items; ejryan89-skill-core's reader refuses a plain value it starts.
+        refused = "Frontmatter entry cannot be read as YAML: "
+        every = {
+            "---\nname:\n  - a\n\xa0\n  - b\n---\n": [(4, unreadable), (5, unreadable)],
+            "---\nname:\n  \xa0- a\n---\n": [(2, refused)],
+            "---\nname:\n  - a\n  \xa0- b\n---\n": [(4, unreadable)],
+            "---\nname:\n  - \xa0key: v\n---\n": [(2, refused)],
+            "---\nname:\n  \xa0key: v\n---\n": [(2, refused)],
+        }
+        for text, expected in every.items():
+            with self.subTest(text=text):
+                skill.write_text(text, encoding="utf-8")
+                _, found = audit._frontmatter(self.root, skill)
+                self.assertEqual(
+                    expected,
+                    [
+                        (finding.line, finding.message[: len(message)])
+                        for finding, (_, message) in zip(found, expected, strict=False)
+                    ],
+                )
+                self.assertEqual(len(expected), len(found))
         # Indented past its key, the line is a line of the value, kept as YAML keeps it.
         values = {
+            # A block scalar's first line that is not blank to YAML sets its indentation.
+            "---\ndescription: |\n \xa0\n  one\n---\n": "\xa0\n one\n",
             "---\ndescription: one\n  \u2028\n  two\n---\n": "one \u2028 two",
             "---\ndescription: one\n  \u00a0\n  two\n---\n": "one \u00a0 two",
             "---\ndescription: |\n  one\n  \u3000\n  two\n---\n": "one\n\u3000\ntwo\n",
