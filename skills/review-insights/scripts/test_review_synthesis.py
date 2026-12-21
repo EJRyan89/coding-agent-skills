@@ -199,6 +199,11 @@ class ScreeningTests(unittest.TestCase):
             [rs.screened(value) for value in ("a\\b", "\x7f", "\x9b", "\x00", "Correctness")],
         )
 
+    def test_a_curly_double_quote_is_marked_as_powershell_ends_a_double_quoted_argument_there(self) -> None:
+        # PowerShell ends a double-quoted argument at U+201C, U+201D, and U+201E as at `"`; a smart single quote is text
+        # inside double quotes in both shells, so it stays.
+        self.assertEqual("Don\u2019t ?safe? paths?", rs.screened("Don\u2019t \u201csafe\u201d paths\u201e"))
+
     def test_a_format_character_is_shown_and_screening_what_was_shown_changes_nothing(self) -> None:
         # The DECIDE arguments name a subject as a line printed it, and decide screens them again: a screened value
         # must screen to itself, or a subject holding a format character never matches again.
@@ -2052,6 +2057,19 @@ class ChangeTypeTests(SynthesisFixture):
         for name, (target, message) in cases.items():
             with self.subTest(name):
                 self.refused(json_path, self.recommendation(json_path, "move-to-script", "Move", target), message)
+
+    def test_a_title_or_move_to_script_path_holding_a_curly_double_quote_is_refused(self) -> None:
+        # decide takes a title back inside double quotes, which PowerShell ends at a curly double quote.
+        json_path, _ = self.run_report()
+        target = {"repository": "owner/repo", "path": "tools/check.py"}
+        for quote in ("\u201c", "\u201d", "\u201e"):
+            with self.subTest(quote=quote):
+                title = f"Don't trust {quote}safe{quote} paths"
+                recommendation = self.recommendation(json_path, "move-to-script", title, target)
+                self.refused(json_path, recommendation, "title must be one line")
+                path = {"repository": "owner/repo", "path": f"tools/check{quote}.py"}
+                recommendation = self.recommendation(json_path, "move-to-script", "Move", path)
+                self.refused(json_path, recommendation, "path must name the script")
 
     def test_a_move_to_script_path_of_260_characters_is_accepted_and_a_longer_or_shell_expanded_one_refused(
         self,
