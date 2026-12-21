@@ -164,15 +164,15 @@ TREE_READ_ALLOWED = {
     ),
     "RecordPairs.read": (
         "reads a review record pair under the configured archive_root: the pipeline's own store. It is reached through "
-        "an instance, so its callers are not read; collect_records and read_ledgers call it with a pair they found"
+        "an instance, so its callers are not read; collect_records and _review_history call it with a pair they found"
     ),
     "collect_records": (
         "lists a repository's review records under the configured archive_root: the pipeline's own store",
         ("create_report",),
     ),
-    "read_ledgers": (
+    "_review_history": (
         "lists a pull request's review versions under the configured archive_root: the pipeline's own store",
-        ("create_report",),
+        ("read_ledgers", "anchored_flags"),
     ),
     "load_report": (
         "reads an insights report the skill wrote under the configured summary_root, or one the user names: the "
@@ -482,6 +482,36 @@ def raised_by(record: ReviewRecord, finding: Finding) -> list[tuple[str, str]]:
     return named or [(part, UNKNOWN_MODEL) for part in parts]
 
 
+def _review_history(archive_root: Path, repository: str, number: int, pairs: RecordPairs) -> list[ReviewRecord]:
+    """Every review record of a pull request, oldest first, in range or not."""
+    try:
+        directory = pull_directory(archive_root, repository, number)
+        return [pairs.read(record_paths(directory, version)[0]) for version in every_version(directory)]
+    except (KeyError, ValueError, OSError, RecordError, PersistenceError, ArchiveError) as exc:
+        raise InsightError(f"Invalid review history for {repository}#{number}: {exc}") from exc
+
+
+def anchored_flags(
+    flags: list[dict[str, Any]], repositories: list[str], ledgers: Ledgers, archive_root: Path, pairs: RecordPairs
+) -> set[str]:
+    """The IDs of the open flags on these repositories that name their finding's review by the archived record's
+    hash (`flag_anchored`), so the finding they name is still the one they were added against. A pull request no
+    analyzed review is of, as a flag recorded about an earlier period names, has its records read here."""
+    scope = {repository.lower() for repository in repositories}
+    reviews = dict(ledgers.reviews)
+    anchored: set[str] = set()
+    for flag in flags:
+        named = (flag["repository"], flag["pull_number"], flag["review_version"], flag["finding_id"])
+        if flag["status"] != "open" or None in named or flag["repository"].lower() not in scope:
+            continue
+        pull = (flag["repository"].lower(), flag["pull_number"])
+        if pull not in reviews:
+            reviews[pull] = review_hashes(_review_history(archive_root, *pull, pairs))
+        if flag_anchored(flag, reviews[pull]):
+            anchored.add(flag["id"])
+    return anchored
+
+
 def read_ledgers(archive_root: Path, records: list[tuple[Path, ReviewRecord]], pairs: RecordPairs) -> Ledgers:
     """The ledger entry of every finding of each analyzed pull request, and each entry's outcome, read from every
     review of it, in range or not. An entry is read from the ledger that ends its chain: the last review before the
@@ -491,11 +521,7 @@ def read_ledgers(archive_root: Path, records: list[tuple[Path, ReviewRecord]], p
     ledgers = Ledgers({}, {})
     pulls = sorted({(record["repository"].lower(), record["pull_request"]["number"]) for _, record in records})
     for repository, number in pulls:
-        try:
-            directory = pull_directory(archive_root, repository, number)
-            history = [pairs.read(record_paths(directory, version)[0]) for version in every_version(directory)]
-        except (KeyError, ValueError, OSError, RecordError, PersistenceError, ArchiveError) as exc:
-            raise InsightError(f"Invalid review history for {repository}#{number}: {exc}") from exc
+        history = _review_history(archive_root, repository, number, pairs)
         ledgers.reviews[(repository, number)] = review_hashes(history)
         by_version = ledger_history(history)
         versions = sorted(by_version)
@@ -1318,6 +1344,7 @@ def create_report(
             json_path.parent,
             analyzed,
             flags=flags or [],
+            anchored=anchored_flags(flags or [], report["repositories"], ledgers, archive_root, pairs),
             guidance=guidance,
             previous=(previous_report := synthesis_stage.previous_period(set_root, start, load_report)),
             script=SCRIPT,

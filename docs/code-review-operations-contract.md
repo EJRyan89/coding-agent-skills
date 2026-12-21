@@ -1409,7 +1409,7 @@ The analyst agent's input, `synthesis-input.jsonl` beside the report: JSON Lines
 | `in_range` | boolean | yes | Whether it was recorded within the range. |
 | `repository` | string or null | yes | The repository it names, lowercase, or null. |
 | `pull_number` | integer or null | yes | The pull request it names, or null. |
-| `finding` | string or null | yes | The reference of the finding it names, in the range or not, or null when it names none. |
+| `finding` | string or null | yes | The reference of the finding it names, in the range or not, when it names its review by the hash it stores (`review_sha256`) of that review's archived record; null when it names no finding, or names one by another hash or none, as a flag left from an archive that started again, or one added before flags stored the hash, does. |
 | `body` | string | yes | Its body on one line of at most 1500 characters. |
 
 ### Synthesis context
