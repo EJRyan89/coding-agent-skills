@@ -2095,6 +2095,46 @@ class BashTests(GuardFixture):
                 with self.subTest(command=command, quote=quote):
                     self.assertIsNone(self.decide("Bash", command=filled(command, f"Service{quote}; x; #")))
 
+    def test_a_smart_single_quote_in_the_run_or_script_path_keeps_every_source_command_prepare_gives(self) -> None:
+        # Inside the double quotes of the run and the script, both shells read a smart single quote as text, and
+        # prepare accepts such a path, as a Windows profile name or a TMPDIR holding one gives it; the guard refuses a
+        # smart single quote only in the single-quoted path or pattern, where PowerShell ends the string.
+        values = {"path": "app/Service.cs", "pattern": "def main"}
+        for quote in ("\u2018", "\u2019", "\u201a", "\u201b"):
+            run = make_run(self.root / f"Ed{quote}s temp" / "code-review-run-q", ["csharp-review"])
+            script = guard.SOURCE_SCRIPT.parent / quote / ".." / guard.SOURCE_SCRIPT.name
+            self.assertIsNone(guard.unquotable_command_path("run", run))
+            self.assertIsNone(guard.unquotable_command_path("script", script))
+            self.claim(run=run, agent=f"agent-{ord(quote)}")
+            for commands in (
+                source_commands(run, "csharp-review"),
+                source_commands(self.run_directory, "csharp-review", script=script),
+            ):
+                for command, option in zip(commands, ("path", "pattern"), strict=True):
+                    written = filled(command, values[option])
+                    with self.subTest(quote=quote, command=written):
+                        self.assertEqual(values[option], guard.source_value(written, option))
+            for command in source_commands(run, "csharp-review", script=script):
+                with self.subTest(quote=quote, command=command):
+                    written = filled(command, values["path" if "<path>" in command else "pattern"])
+                    self.assertIsNone(self.decide("Bash", agent=f"agent-{ord(quote)}", command=written))
+
+    def test_a_nul_anywhere_in_a_source_command_is_denied(self) -> None:
+        # A NUL ends a program's argument, so the guard would judge another path than the one the program reads. In the
+        # script, resolving the path raises before source_value is asked, which the hook's main denies, failing closed.
+        self.claim()
+        fetch, _ = source_commands(self.run_directory, "csharp-review")
+        written = filled(fetch, "app/Service.cs")
+        in_script = written.replace(f'"{guard.SOURCE_SCRIPT}"', f'"{guard.SOURCE_SCRIPT}\0x"')
+        self.assertIsNone(guard.source_value(in_script, "path"))
+        for bad in (
+            written.replace(f'"{self.run_directory}"', f'"{self.run_directory}\0x"'),
+            filled(fetch, "app/Service.cs\0x"),
+        ):
+            with self.subTest(command=bad):
+                self.assertIsNone(guard.source_value(bad, "path"))
+                self.assert_denied(self.decide("Bash", command=bad))
+
     def test_bash_runs_only_the_self_check_of_its_own_role_and_run_with_every_value_kept_in_quotes(self) -> None:
         command = review_run.self_check_command(self.run_directory, "csharp-review")
         self.assert_denied(self.decide("Bash", command=command), "read the prompt file your task names first")

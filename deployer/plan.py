@@ -23,6 +23,7 @@ from .names import JOURNAL_FILE, checking_name, require_safe_name, transient_nam
 from .paths import Paths
 from .report import (
     ACTION_LABELS,
+    BACKUP_KEPT,
     DRY_RUN,
     DRY_RUN_ACTIONS,
     HELD,
@@ -49,7 +50,7 @@ DIFF_LINES_REPORTED = 40
 # The line that ends a deployment report's diff past DIFF_LINES_REPORTED, with the count of the lines it leaves out.
 DIFF_CUT = "... {count}; run with --dry-run for the whole diff"
 # An unmanaged copy whose hash matches the rendered one while it holds what the hash leaves out (hashing.left_out).
-ADOPTED_LEAVING_OUT = "identical but for files the comparison leaves out, previous copy backed up"
+ADOPTED_LEAVING_OUT = f"identical but for files the comparison leaves out, {BACKUP_KEPT}"
 
 
 @dataclass(frozen=True)
@@ -140,7 +141,7 @@ def _plan_selected(
             # An update replaces the copy, and finalization keeps its backup when it holds what the hash leaves out.
             return found("unmodified", "UPDATE", HELD if hashing.left_out(destination) else "")
         if forced:
-            return found("modified", "REPLACE", "forced, previous copy backed up")
+            return found("modified", "REPLACE", f"forced, {BACKUP_KEPT}")
         return found("modified", "SKIP", MODIFIED)
     if existing == staged_hash:
         # The hash leaves bytecode and sidecars out, so a copy holding any is not byte-identical, and finalization
@@ -148,7 +149,7 @@ def _plan_selected(
         reason = ADOPTED_LEAVING_OUT if hashing.left_out(destination) else "byte-identical"
         return found("unmanaged and identical", "ADOPT", reason)
     if forced:
-        return found("unmanaged and differs", "REPLACE", "forced, was unmanaged, previous copy backed up")
+        return found("unmanaged and differs", "REPLACE", f"forced, was unmanaged, {BACKUP_KEPT}")
     diff = _tree_diff(destination, staged_tree, f"staged/{name}") if staged_tree is not None else []
     return found("unmanaged and differs", "SKIP", kind.unmanaged_reason, diff)
 
