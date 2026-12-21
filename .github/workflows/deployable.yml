@@ -21,7 +21,7 @@ on:
       claude-version:
         description: Claude Code version to install from npm, or latest. The default is the README's tested version.
         type: string
-        default: '2.1.353'
+        default: '2.1.332'
       codex-version:
         description: Codex CLI version to install from npm, or latest. The default is the README's tested version.
         type: string
@@ -52,7 +52,7 @@ jobs:
         # the inputs' defaults, and beside them the latest release of every runtime.
         runtimes: ${{ github.event_name == 'schedule' && fromJSON('["readme", "latest"]') || fromJSON('["requested"]') }}
     env:
-      CLAUDE_VERSION: ${{ matrix.runtimes == 'latest' && 'latest' || inputs.claude-version || '2.1.353' }}
+      CLAUDE_VERSION: ${{ matrix.runtimes == 'latest' && 'latest' || inputs.claude-version || '2.1.332' }}
       CODEX_VERSION: ${{ matrix.runtimes == 'latest' && 'latest' || inputs.codex-version || '0.179.0' }}
       COPILOT_VERSION: ${{ matrix.runtimes == 'latest' && 'latest' || inputs.copilot-version || '1.0.129' }}
       # Copilot CLI otherwise runs the newest package it has downloaded, not the one installed and checked here.
@@ -283,7 +283,7 @@ jobs:
         # the inputs' defaults, and beside them the latest release of every runtime.
         runtimes: ${{ github.event_name == 'schedule' && fromJSON('["readme", "latest"]') || fromJSON('["requested"]') }}
     env:
-      CLAUDE_VERSION: ${{ matrix.runtimes == 'latest' && 'latest' || inputs.claude-version || '2.1.353' }}
+      CLAUDE_VERSION: ${{ matrix.runtimes == 'latest' && 'latest' || inputs.claude-version || '2.1.332' }}
       CODEX_VERSION: ${{ matrix.runtimes == 'latest' && 'latest' || inputs.codex-version || '0.179.0' }}
       COPILOT_VERSION: ${{ matrix.runtimes == 'latest' && 'latest' || inputs.copilot-version || '1.0.129' }}
       # Copilot CLI otherwise runs the newest package it has downloaded, not the one installed and checked here.
@@ -452,7 +452,7 @@ jobs:
         # the inputs' defaults, and beside them the latest release of every runtime.
         runtimes: ${{ github.event_name == 'schedule' && fromJSON('["readme", "latest"]') || fromJSON('["requested"]') }}
     env:
-      CLAUDE_VERSION: ${{ matrix.runtimes == 'latest' && 'latest' || inputs.claude-version || '2.1.353' }}
+      CLAUDE_VERSION: ${{ matrix.runtimes == 'latest' && 'latest' || inputs.claude-version || '2.1.332' }}
       CODEX_VERSION: ${{ matrix.runtimes == 'latest' && 'latest' || inputs.codex-version || '0.179.0' }}
       COPILOT_VERSION: ${{ matrix.runtimes == 'latest' && 'latest' || inputs.copilot-version || '1.0.129' }}
       # Copilot CLI otherwise runs the newest package it has downloaded, not the one installed and checked here.
