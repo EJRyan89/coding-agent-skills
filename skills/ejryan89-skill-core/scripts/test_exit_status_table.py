@@ -43,3 +43,33 @@ class ExitTableTests(unittest.TestCase):
         self.assertIsNone(exit_status_table.ROW.match("  2"))
         self.assertIsNotNone(exit_status_table.CONTINUATION.match("     more"))
         self.assertIsNone(exit_status_table.CONTINUATION.match("   three"))
+
+
+class RowCodesTests(unittest.TestCase):
+    def test_only_the_rows_under_an_exit_status_heading_are_read_each_by_its_index(self) -> None:
+        lines = [
+            "Steps:",
+            "  1  read the tree",
+            "  2  write it",
+            "",
+            "Exit status:",
+            "  0  done",
+            "  1  a row whose text",
+            "     continues",
+            "  3  a timeout",
+            "",
+            "  4  past the blank line that ends the table",
+        ]
+        self.assertEqual({5: "0", 6: "1", 8: "3"}, exit_status_table.row_codes(lines))
+
+    def test_a_table_out_of_form_gives_the_rows_before_the_line_that_breaks_it(self) -> None:
+        lines = [
+            "    Exit status:",
+            "      0  indented as a nested block",
+            "Exit status:",
+            "  2  usage",
+            "prose",
+            "  3  x",
+        ]
+        self.assertEqual({3: "2"}, exit_status_table.row_codes(lines))
+        self.assertEqual({}, exit_status_table.row_codes(["Exit status:", "     continues with no row", "  0  done"]))

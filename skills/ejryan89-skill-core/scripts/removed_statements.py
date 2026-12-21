@@ -23,8 +23,12 @@ statements are no one's to keep, such as another repository's tree a test reads:
                 another program, such as git's, is that program's
     word        an upper-case word of four or more characters, such as `NOT_READY`, opening a string a removed script
                 line holds, that the changed file's new text no longer holds at all
-    exit        a code of a removed `Exit status:` row (`  <code>  <meaning>`) of a Python file, when no added row of
-                that file gives the same code
+    exit        a code of a row a Python file's hunks remove from an `Exit status:` table (`  <code>  <meaning>`
+                under that heading, as exit_status_table's `row_codes` reads one), when no such table of the file's
+                new text gives the same code; the file's text before the change is built from its new text and its
+                hunks, so a heading above a hunk counts, and a numbered row under any other heading is none; where
+                the new text cannot be read, or is not the one the hunks were taken against, the tables are read from
+                the hunks alone, so a row whose heading no hunk shows is none
 
 A text states an identifier only where it is not an attribute (`path.read_text` is another thing's), a path only
 where no folder precedes it (`.github/SECURITY.md` is another file than `SECURITY.md`, a link's `../` is none). An
@@ -47,6 +51,7 @@ from dataclasses import dataclass
 import whole_number
 from diff_paths import HUNK_HEADER
 from exit_status_table import ROW as EXIT_ROW
+from exit_status_table import row_codes
 from suite_names import SUITE_EXTENSIONS, is_suite_name
 from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts
 from unified_diff import FileDiff
@@ -65,6 +70,10 @@ OPENING_WORD = re.compile(r"""(?<![\w])[fFrRbB]{0,2}["']([A-Z][A-Z0-9]*(?:_[A-Z0
 MIN_WORD_LENGTH = 4
 # The most digits a hunk header's line number has: git numbers no file past a billion lines.
 LINE_NUMBER_DIGITS = 10
+# A line that is no table's, which opens each hunk when the hunks are read alone, since the lines between are unknown.
+HUNK_GAP = "@@"
+# A hunk header's new side: the line it starts at, and how many lines it holds, one when it gives no count.
+NEW_RANGE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 
 @dataclass(frozen=True)
@@ -162,18 +171,82 @@ def _still_held(word: str, new_text: str) -> bool:
     return re.search(rf"(?<![\w-]){word}(?![\w-])", new_text) is not None
 
 
-def _exit_codes(file: FileDiff) -> Iterator[str]:
-    kept = {match.group(1) for line in added_lines(file).values() if (match := EXIT_ROW.match(line))}
-    for line in removed_lines(file):
-        if (match := EXIT_ROW.match(line)) is not None and match.group(1) not in kept:
-            yield match.group(1)
+def _sides(file: FileDiff, text: str) -> tuple[list[str], set[int], list[str]] | None:
+    """The file's lines before the change, built from `text`, its text after it, and its hunks, with the index of each
+    line there the hunks remove, and its lines after it, each read at LF alone and without the CR before it, as the
+    diff holds them; None where a hunk's context or added lines are not `text`'s at the lines its header numbers, so
+    the text is not the one the diff was taken against. A hunk header numbering a line past LINE_NUMBER_DIGITS
+    digits raises ValueError, as `added_lines` does."""
+    after = [line.removesuffix("\r") for line in text.split("\n")]
+    before: list[str] = []
+    removed: set[int] = set()
+    copied = 0
+    for line in file.lines:
+        if match := NEW_RANGE.match(line):
+            start = whole_number.read(
+                match.group(1),
+                ValueError(f"a hunk header numbers its lines past any file's: {match.group(0)}"),
+                limit=LINE_NUMBER_DIGITS,
+            )
+            # A hunk that adds or keeps no line starts after the line its header numbers, any other one at it.
+            first = start if match.group(2) == "0" else start - 1
+            if first < copied:
+                return None
+            before.extend(after[copied:first])
+            copied = first
+        elif line.startswith("-"):
+            removed.add(len(before))
+            before.append(line[1:])
+        elif line and not line.startswith("\\"):
+            # An empty line is the end the diff's last newline leaves: git writes a blank line of a hunk as " ".
+            if copied >= len(after) or after[copied] != line[1:]:
+                return None
+            if not line.startswith("+"):
+                before.append(line[1:])
+            copied += 1
+    before.extend(after[copied:])
+    return before, removed, after
+
+
+def _hunk_sides(file: FileDiff) -> tuple[list[str], set[int], list[str]]:
+    """The lines the file's hunks show before and after the change, as `_sides` gives them, each hunk opened by a line
+    that is no table's, so a table is read only as far as a hunk shows it."""
+    before: list[str] = []
+    removed: set[int] = set()
+    after: list[str] = []
+    for line in file.lines:
+        if HUNK_HEADER.match(line):
+            before.append(HUNK_GAP)
+            after.append(HUNK_GAP)
+        elif line.startswith("-"):
+            removed.add(len(before))
+            before.append(line[1:])
+        elif line and not line.startswith("\\"):
+            if not line.startswith("+"):
+                before.append(line[1:])
+            after.append(line[1:])
+    return before, removed, after
+
+
+def _exit_codes(file: FileDiff, text: str | None) -> Iterator[str]:
+    """Each code of a row of an `Exit status:` table the file held before the change that its hunks remove, when no
+    such table of its text after the change gives the same code. Where `text` is None or not the one the diff was taken
+    against (`_sides`), the tables are read from the hunks alone (`_hunk_sides`), so a row whose heading no hunk
+    shows above it is none."""
+    sides = None if text is None else _sides(file, text)
+    before, removed, after = _hunk_sides(file) if sides is None else sides
+    kept = set(row_codes(after).values())
+    for index, code in row_codes(before).items():
+        if index in removed and code not in kept:
+            yield code
 
 
 def statements(files: Sequence[FileDiff], new_text: Callable[[FileDiff], str | None]) -> list[Statement]:
     """Each statement the diff's files rename or remove, once for each changed file it was removed from, in diff
     order, so a document naming only the second of two scripts that drop the same word still states it. `new_text`
-    gives a changed file's text after the change, asked only for a file a removed line of which holds an option or a
-    word: "" for a deleted file, None for one it cannot read, which then gives no option and no word."""
+    gives a changed file's text after the change, asked only for a file a removed line of which holds an option, a
+    word, or, in a Python file, a line in an exit row's form: "" for a deleted file, None for one it cannot read,
+    which then gives no option and no word, and its exit codes from its hunks alone."""
     again = _defined_again(files)
     found: dict[tuple[str, str, str], Statement] = {}
 
@@ -191,12 +264,14 @@ def statements(files: Sequence[FileDiff], new_text: Callable[[FileDiff], str | N
         if python:
             for name in _identifiers(file, again):
                 add(IDENTIFIER, name, file.path)
-            for code in _exit_codes(file):
-                add(EXIT, code, file.path)
         options = _option_candidates(file) if python else []
         words = _word_candidates(file)
-        # The new text is read only when a removed line holds an option or a word to look for in it.
-        text = new_text(file) if options or words else None
+        rows = python and any(EXIT_ROW.match(line) for line in removed_lines(file))
+        # The new text is read only when a removed line holds an option, a word, or an exit row to look for in it.
+        text = new_text(file) if options or words or rows else None
+        if rows:
+            for code in _exit_codes(file, text):
+                add(EXIT, code, file.path)
         if text is None:
             continue
         for option in options:

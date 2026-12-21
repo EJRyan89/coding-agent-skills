@@ -96,9 +96,90 @@ class ExtractionTests(unittest.TestCase):
     def test_an_exit_code_its_table_drops_is_a_statement_and_a_reworded_row_is_not(self) -> None:
         diff = changed(
             "tools/sweep.py",
-            ["   0  done", "-  1  a stale sample", "+  1  a stale or missing sample", "-  3  a timeout"],
+            [
+                " Exit status:",
+                "   0  done",
+                "-  1  a stale sample",
+                "+  1  a stale or missing sample",
+                "-  3  a timeout",
+            ],
+            start=3,
         )
-        self.assertEqual([("exit", "3", "tools/sweep.py")], found(diff))
+        new = '"""Sweep.\n\nExit status:\n  0  done\n  1  a stale or missing sample\n'
+        self.assertEqual([("exit", "3", "tools/sweep.py")], found(diff, {"tools/sweep.py": new}))
+
+    def test_a_removed_numbered_row_outside_an_exit_table_is_no_exit_code(self) -> None:
+        diff = changed(
+            "tools/sweep.py",
+            [
+                " Steps:",
+                "   1  read the tree",
+                "-  2  read the tree, then write it",
+                " ",
+                " Exit status:",
+                "   0  done",
+            ],
+            start=3,
+        )
+        new = '"""Sweep.\n\nSteps:\n  1  read the tree\n\nExit status:\n  0  done\n  1  a stale sample\n"""\n'
+        self.assertEqual([], found(diff, {"tools/sweep.py": new}))
+
+    def test_a_row_another_list_adds_keeps_no_code_its_exit_table_drops(self) -> None:
+        diff = changed(
+            "tools/sweep.py",
+            [
+                ' """Sweep.',
+                " ",
+                " Steps:",
+                "   1  read",
+                "+  3  then write it",
+                " ",
+                " Exit status:",
+                "   0  done",
+                "   1  a stale sample",
+                "-  3  a timeout",
+                ' """',
+            ],
+        )
+        new = (
+            '"""Sweep.\n\nSteps:\n  1  read\n  3  then write it\n\nExit status:\n  0  done\n  1  a stale sample\n"""\n'
+        )
+        self.assertEqual([("exit", "3", "tools/sweep.py")], found(diff, {"tools/sweep.py": new}))
+
+    def test_an_exit_row_whose_heading_lies_above_its_hunk_is_read_in_its_table(self) -> None:
+        diff = changed(
+            "tools/sweep.py",
+            ["   0  done", "   1  a stale sample", "   2  a bad argument", "-  3  a timeout", ' """'],
+            start=4,
+        )
+        new = '"""Sweep.\n\nExit status:\n  0  done\n  1  a stale sample\n  2  a bad argument\n"""\n'
+        self.assertEqual([("exit", "3", "tools/sweep.py")], found(diff, {"tools/sweep.py": new}))
+
+    def test_a_hunk_with_no_context_that_keeps_no_line_is_placed_after_the_line_its_header_numbers(self) -> None:
+        diff = (
+            "diff --git a/tools/sweep.py b/tools/sweep.py\n--- a/tools/sweep.py\n+++ b/tools/sweep.py\n"
+            "@@ -5 +4,0 @@\n-  3  a timeout\n"
+        )
+        new = '"""Sweep.\n\nExit status:\n  0  done\n"""\n'
+        self.assertEqual([("exit", "3", "tools/sweep.py")], found(diff, {"tools/sweep.py": new}))
+
+    def test_a_deleted_file_s_exit_rows_are_its_table_s_alone(self) -> None:
+        diff = deleted(
+            "tools/sweep.py", ['"""Sweep.', "", "Steps:", "  4  read", "", "Exit status:", "  0  done", '"""']
+        )
+        self.assertEqual([("path", "tools/sweep.py", "tools/sweep.py"), ("exit", "0", "tools/sweep.py")], found(diff))
+
+    def test_without_a_new_text_its_diff_was_taken_against_an_exit_row_is_read_in_its_hunk_alone(self) -> None:
+        # A new text that cannot be read, or that is not the one the hunks were taken against, is not read: a row
+        # counts only under a heading its hunk shows, and a code an added row of that table gives is kept.
+        shown = changed("tools/sweep.py", [" Exit status:", "   0  done", "-  3  a timeout"], start=3)
+        hidden = changed("tools/sweep.py", ["   0  done", "-  3  a timeout"], start=4)
+        moved = changed("tools/sweep.py", [" Exit status:", "-  3  a timeout", "+  3  a time-out"], start=3)
+        for new in (None, '"""Sweep.\n\nSomething else:\n  0  done\n'):
+            with self.subTest(new=new):
+                self.assertEqual([("exit", "3", "tools/sweep.py")], found(shown, {"tools/sweep.py": new}))
+                self.assertEqual([], found(hidden, {"tools/sweep.py": new}))
+                self.assertEqual([], found(moved, {"tools/sweep.py": new}))
 
     def test_a_removed_multi_part_definition_is_a_statement(self) -> None:
         diff = changed(
@@ -172,7 +253,13 @@ class ExtractionTests(unittest.TestCase):
     def test_a_new_text_it_cannot_read_gives_no_option_and_no_word(self) -> None:
         diff = changed(
             ".claude/skills/demo/scripts/run.py",
-            ['-    parser.add_argument("--dry-run")', '-    print("NOT_READY")', "-def run_check():", "-  4  stale"],
+            [
+                '-    parser.add_argument("--dry-run")',
+                '-    print("NOT_READY")',
+                "-def run_check():",
+                "-Exit status:",
+                "-  4  stale",
+            ],
         )
         self.assertEqual(
             [
@@ -180,6 +267,7 @@ class ExtractionTests(unittest.TestCase):
                 ("exit", "4", ".claude/skills/demo/scripts/run.py"),
             ],
             found(diff, {".claude/skills/demo/scripts/run.py": None}),
+            "its exit codes come from its hunks alone",
         )
 
     def test_a_document_s_own_lines_give_only_its_path(self) -> None:
@@ -283,15 +371,14 @@ class StatedTests(unittest.TestCase):
         )
         self.assertEqual([2, 3, 4], [number for number, _ in stated(text, [path])])
 
-    def test_a_file_without_an_option_or_a_word_removed_is_never_read(self) -> None:
-        files, _ = read_files(changed("tools/sweep.py", ["-def run_check():", "-  3  a timeout"]), ROOT)
+    def test_a_file_without_an_option_a_word_or_an_exit_row_removed_is_never_read(self) -> None:
+        files, _ = read_files(changed("tools/sweep.py", ["-def run_check():", "-    return 3"]), ROOT)
 
         def unread(file: FileDiff) -> str | None:
             raise AssertionError(f"read {file.path}")
 
         self.assertEqual(
-            [("identifier", "run_check"), ("exit", "3")],
-            [(item.kind, item.text) for item in statements.statements(files, unread)],
+            [("identifier", "run_check")], [(item.kind, item.text) for item in statements.statements(files, unread)]
         )
 
     def test_a_hunk_header_numbering_past_any_file_is_refused(self) -> None:
