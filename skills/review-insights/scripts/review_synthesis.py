@@ -162,8 +162,10 @@ EXAMPLES_LIMIT = 3
 EVIDENCE_LIMIT = 10
 TEXT_LIMITS = {"short": 300, "rationale": 1500, "change": 2000}
 # A title, category, or analyzer name is passed back on the command line inside double quotes as the subject of a
-# decision, and printed on a fact line, so it holds no character a shell expands there and no control character.
-UNSAFE_ARGUMENT = re.compile(r'["`$\\\x00-\x1f\x7f-\x9f\u2028\u2029]')
+# decision, and printed on a fact line, so it holds no character a shell expands or ends double quotes at there,
+# among them the curly double quotes U+201C, U+201D, and U+201E, which PowerShell reads as `"`, and no control
+# character.
+UNSAFE_ARGUMENT = re.compile(r'["`$\\\x00-\x1f\x7f-\x9f\u2028\u2029\u201c\u201d\u201e]')
 # What UNSAFE_ARGUMENT matches, as the prompt states the limit and a problem names it.
 UNSAFE_TEXT = (
     "quotes, backticks, dollar signs, backslashes, the line separators U+2028 and U+2029, or control characters such "
