@@ -21,6 +21,90 @@ A pull request whose change no user meets writes `None` under its `## Upgrade no
 
 Level: minor.
 
+### The documented skill-audit route includes a skill's deploy metadata
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: a repository that added the skill-audit specialist from the "Skill folders" snippet in `docs/code-review-operations.md` adds `"(?i)(^|/)deploy-meta/[^/]+\\.json$"` to its `include`, so a change to a skill's metadata alone is audited.
+- Pull request: #4224
+
+### review_post drafts the findings of a pull request over GitHub's diff limit
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none.
+- Pull request: #4225
+
+### The review lock never replaces a lock folder when it moves one back
+
+- Level: patch, a fix of the review lock.
+- Contract: none.
+- User action: none. On a macOS or Linux file system without a no-replace rename, a stale-lock reclaim that must move a lock back now stops with the warning it gives for a failed move-back; delete the folder it names once no review is running.
+- Pull request: #4219
+
+### review-insights refuses a curly double quote in a synthesized title or a script target, and shows one in a category or analyzer name as `?`
+
+- Level: patch, a fix.
+- Contract: none.
+- User action: none.
+- Pull request: #4222
+
+### The dashboard and review-insights count a flag only against the review whose archived record it names by hash
+
+- Level: minor: a defect fix after which a flag added before `flag-review-finding` stored its review's hash no longer counts on the dashboard or in review-insights until the user adds it again, a loss the user acts on. Before 1.0.0 a minor carries this.
+- Contract: `docs/code-review-operations-contract.md`, under Formats: the Recommendation table's `linked_flags`, the Reviewer count table's `flagged_findings`, and the Group line table's `flagged` count a flag only when it names its review by the hash of that review's archived record (`review_sha256`), and the Flag line table's `finding` names its finding only then, otherwise null.
+- User action: a flag added before `flag-review-finding` stored the hash no longer counts; add it again with `flag-review-finding add` to have it counted, and regenerate a review-insights report written before this change.
+- Pull request: #4223
+
+### A git or GitHub CLI start that fails for want of a temporary file or a working folder is named as itself, not as a missing program
+
+- Level: patch, a defect fix that changes the reason a failure gives, and no argument, status line, or exit code.
+- Contract: none.
+- User action: none. With no writable temporary directory, as in a read-only sandbox, a skill that runs git or the GitHub CLI fails with `Git could not be started:` or `GitHub CLI could not be started:` and the error that says no temporary directory is usable, where it said to install Git or the GitHub CLI. A working folder that does not exist is named the same way.
+- Pull request: #4218
+
+### update-coding-agent-skills shows control and format characters in git's text as escapes
+
+- Level: minor: the `FAILED`, `DIRTY`, `CHECKOUT_FAILED`, `NOT_FAST_FORWARD`, `UNLISTED`, `PINNED`, and `DEPLOY_PINNED` lines show another program's text in a new form and gain a withheld-text form, status lines an agent parses given a new form, and the update gains a stop for a missing `flat_output.py` that names its remedy.
+- Contract: `update-coding-agent-skills` `FAILED`, `update-coding-agent-skills` `DIRTY`, `update-coding-agent-skills` `CHECKOUT_FAILED`, `update-coding-agent-skills` `NOT_FAST_FORWARD`, `update-coding-agent-skills` `UNLISTED`, `update-coding-agent-skills` `PINNED`, `update-coding-agent-skills` `DEPLOY_PINNED`.
+- User action: none. In what the update prints from git or `deploy.py check`, each control character, such as ESC, shows as a space, and each Unicode format or other invisible character, such as a right-to-left override, as its escape, such as `\u202e`, as on every other line a skill prints. These are a `FAILED` reason, the lines below `DIRTY`, `CHECKOUT_FAILED` and `NOT_FAST_FORWARD`, a listed commit's subject, the branch a `still on main:` line names, and a pin's ref. A `FAILED` reason now folds each run of whitespace to one space. If ejryan89-skill-core's `flat_output.py` cannot run, the text reads `(text not shown: flat_output.py exited <code>)` in its place, and the lines below a status are one `(lines not shown: flat_output.py exited <code>)` line; SKILL.md tells the agent to say the text was withheld. An installation without `flat_output.py` beside the skill stops with `FAILED no ejryan89-skill-core flat_output.py deployed beside update.sh: <path>`; redeploy to restore it.
+- Pull request: #4217
+
+### repo-cleanup's MAIN_DIFFERS line quotes a path that a comma, semicolon, quote, or leading "and " would blur
+
+- Level: minor: the `MAIN_DIFFERS` line gains a quoted form for such a path, a status line an agent parses given a new form, as #3815 gave `REMOVED` and `PRESERVED` earlier in this release, though the user does nothing.
+- Contract: `repo-cleanup` `MAIN_DIFFERS`.
+- User action: none. Expect a `MAIN_DIFFERS` line naming an uncommitted or untracked path that holds a comma, a semicolon, or a double quote, or begins with `and `, to show that path in double quotes, as JSON writes a string, as `REMOVED` and `PRESERVED` already do. Every other path prints as before.
+- Pull request: #4215
+
+### The reviewer guard keeps source commands whose run or script path holds a smart single quote
+
+- Level: patch, a fix of what a review reads.
+- Contract: none.
+- User action: none.
+- Pull request: #4221
+
+### A lazy snapshot writes a path holding a typographic single quote up front
+
+- Level: patch, a fix of what a review reads.
+- Contract: `docs/code-review-operations-contract.md` (under Formats, the snapshot record's `source` row, which said a `checkout-lazy` snapshot writes the paths holding a `$` and now says it writes those holding a `$` or a character of the reviewer guard's `VALUE_BREAKS`; the field's values are unchanged).
+- User action: none.
+- Pull request: #4210
+
+### The hub guard refuses git subtree push to the hub and git send-email given any word
+
+- Level: patch, a fix that fails closed where the guard failed open, in a repository tool no skill ships.
+- Contract: none.
+- User action: none. In a clone that opts in with `coding-agent-skills.hubGuard`, a session's `git subtree push` to the hub, or to a repository the guard cannot place such as a URL, is refused, as `git push` is. So is `git subtree` given a word the text does not settle, and `git send-email` given any word. Run those from a terminal.
+- Pull request: #4212
+
+### audit-ai-config reports a frontmatter line of a Unicode blank alone
+
+- Level: patch, a defect fix: the audit reads such a line as YAML reads it, with the finding it already reports for a line YAML cannot read.
+- Contract: none.
+- User action: none. A repository whose Copilot skill or agent frontmatter holds a line of U+00A0, U+3000, or another non-YAML blank alone now gets a `copilot-config` ERROR naming that line; delete the line or make it empty.
+- Pull request: #4203
+
 ### A re-review that closes every open finding lists them as addressed
 
 - Level: patch, a fix that makes a re-review report keep the promise "Report" in `docs/code-review-operations.md` already made: that a re-review lists each entry it closed, with the version that closed it and why.
@@ -1044,7 +1128,7 @@ Level: minor.
 
 - Level: minor, a new output line and a kept backup where the run used to delete the copy, which fixes a loss of the user's files.
 - Contract: none.
-- User action: none. When a deployment adopts, updates, removes, or renames a skill whose folder holds `*.pyc` files, a `__pycache__` folder, or macOS `._<name>` sidecars, the previous copy is now kept in `.backups/<run-id>/<name>`, listed under `BACKED UP`, with `WARNING: <name>'s previous copy holds <file>, which the deployer's comparison leaves out, so it was kept at .backups/<run-id>/<name> instead of being deleted.`, and a recovery that finishes such a run prints `Preserved backup: <name> -> .backups/<run-id>/<name>`. Delete the backup once you have checked it. Such an adoption is reported as `identical but for files the comparison leaves out, previous copy backed up` instead of `byte-identical`. The dry run and the deployment's `UPDATE`, `REMOVE`, and `RENAME` lines for such a skill add `holds files the comparison leaves out, previous copy backed up`. A rollback of a run that fails before its commit is not covered by this check; #3809 later in this release makes such a rollback keep the installed copy and stop, as its own entry says.
+- User action: none. When a deployment adopts, updates, removes, or renames a skill whose folder holds `*.pyc` files, a `__pycache__` folder, or macOS `._<name>` sidecars, the previous copy is now kept in `.backups/<run-id>/<name>`, listed under `BACKED UP`, with `WARNING: <name>'s previous copy holds <file>, which the deployer's comparison leaves out, so it was kept at .backups/<run-id>/<name> instead of being deleted.`, and a recovery that finishes such a run prints `Preserved backup: <name> -> .backups/<run-id>/<name>`. Delete the backup once you have checked it. Such an adoption is reported as `identical but for files the comparison leaves out, previous copy backed up` instead of `byte-identical`. The dry run and the deployment's `UPDATE`, `REMOVE`, and `RENAME` lines for such a skill add `holds files the comparison leaves out, previous copy backed up`. A runtime adapter whose own folder alone holds such files keeps its own line naming `previous copy backed up` in the dry run and the deployment, as `docs/installation.md` says (#4214). A rollback of a run that fails before its commit is not covered by this check; #3809 later in this release makes such a rollback keep the installed copy and stop, as its own entry says.
 - Pull request: #3700
 
 ### `deploy.py check` names both Codex sandbox settings Windows needs
