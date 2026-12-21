@@ -152,6 +152,9 @@ git_quiet init --bare -b main "$UPSTREAM"
 git_quiet init -b main "$SEED"
 cat >"$SEED/deploy.py" <<'EOF'
 import os, re, subprocess, sys
+# As the real deploy.py's run_main does, so text a code page cannot encode, such as a pin ref's U+202E, prints.
+sys.stdout.reconfigure(encoding="utf-8")
+sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
 here = os.path.dirname(os.path.abspath(__file__))
 record = os.environ.get("FAKE_DEPLOY_RECORD") or os.path.join(here, ".fake-deployed")
 arguments = sys.argv[1:]
