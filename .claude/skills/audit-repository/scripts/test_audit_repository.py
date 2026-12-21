@@ -2868,6 +2868,16 @@ def test_a_file_whose_changed_lines_hold_a_nul_gives_no_line_and_the_files_aroun
     assert audit.removed_lines("diff --git a/blob b/blob\n@@ -1 +0,0 @@\n-a run \0 at the end") == ([], set())
 
 
+def test_each_file_s_lines_are_kept_however_many_files_follow_it() -> None:
+    diff = "\n".join(
+        f"diff --git a/{name} b/{name}\n@@ -1 +1 @@\n-{name}, removed\n+{name}, added"
+        for name in ("first", "second", "third")
+    )
+    removed, added = audit.removed_lines(diff)
+    assert removed == ["first, removed", "second, removed", "third, removed"]
+    assert added == {"first, added", "second, added", "third, added"}
+
+
 def test_a_hunk_count_past_the_digit_limit_is_refused_with_its_header() -> None:
     for header in (f"@@ -1,{'9' * 5000} +1 @@", f"@@ -1 +1,{'9' * 5000} @@"):
         with pytest.raises(audit.AuditError) as refused:
