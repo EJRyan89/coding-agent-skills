@@ -16,9 +16,11 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import git_worktrees
 import hub_state
 import json_writer
 from git_client import GitClient, GitError, GitResult
+from git_worktrees import Change
 from hub_state import (
     GUARD_SETTING,
     RECORD_NAME,
@@ -82,6 +84,50 @@ class DifferenceTests(HubTestCase):
         self.assertEqual(
             [Difference("changed", "it has 5 uncommitted or untracked paths: a, b, c, and 2 more")], self.found()
         )
+
+    def test_a_path_that_would_read_as_two_or_as_the_count_is_named_in_quotes(self) -> None:
+        # Each name repo-cleanup's own lists quote: one holding a comma or a semicolon, or beginning with "and ", in
+        # double quotes with JSON's escapes, so it reads as one name and never as the count of the rest.
+        for name, shown in (("a, b.txt", '"a, b.txt"'), ("x; y", '"x; y"'), ("and 2 more", '"and 2 more"')):
+            with self.subTest(name=name):
+                path = self.hub / name
+                path.write_text("x", encoding="utf-8")
+                found = self.found()
+                path.unlink()
+                self.assertEqual([Difference("changed", f"it has 1 uncommitted or untracked path: {shown}")], found)
+        # A name that needs no quotes is named as before, beside one that does.
+        (self.hub / "plain.txt").write_text("x", encoding="utf-8")
+        (self.hub / "a, b.txt").write_text("x", encoding="utf-8")
+        self.assertEqual(
+            [Difference("changed", 'it has 2 uncommitted or untracked paths: "a, b.txt", plain.txt')], self.found()
+        )
+
+    if sys.platform != "win32":  # Windows refuses a file name holding a double quote or a control character
+
+        def test_a_quoted_path_shows_its_quotes_and_its_control_and_format_characters_escaped(self) -> None:
+            (self.hub / 'say "hi", \x1b[2J\u202e').write_text("x", encoding="utf-8")
+            self.assertEqual(
+                [Difference("changed", 'it has 1 uncommitted or untracked path: "say \\"hi\\", \\u001b[2J\\u202e"')],
+                self.found(),
+            )
+
+    def test_a_quoted_path_holding_a_byte_that_is_not_utf_8_shows_it_as_the_replacement_character(self) -> None:
+        # GitClient decodes a path's bytes that are not UTF-8 with surrogateescape, so such a path holding a comma is
+        # quoted with each such byte shown as U+FFFD, as repo-cleanup's own lists show it, and never refused.
+        given = [Change("??", "a,\udce9.txt"), Change("??", "plain\udce9.txt")]
+        with mock.patch.object(git_worktrees, "changes", return_value=given):
+            found = self.found()
+        self.assertEqual(
+            [Difference("changed", 'it has 2 uncommitted or untracked paths: "a,\ufffd.txt", plain\udce9.txt')], found
+        )
+
+    if sys.platform.startswith("linux"):  # macOS and Windows refuse a file name whose bytes are not UTF-8
+
+        def test_an_untracked_file_whose_name_is_not_utf_8_and_holds_a_comma_is_named(self) -> None:
+            (self.hub / os.fsdecode(b"a,\xe9.txt")).write_text("x", encoding="utf-8")
+            self.assertEqual(
+                [Difference("changed", 'it has 1 uncommitted or untracked path: "a,\ufffd.txt"')], self.found()
+            )
 
     def test_an_ignored_file_is_no_change(self) -> None:
         self.commit(self.seed, ".gitignore", "ignored.txt")
@@ -302,6 +348,21 @@ class ConfigurationTests(ConfigurationCase):
             self.tick(),
         )
         self.assertNotIn("secret value", self.record.read_text(encoding="utf-8"), "the record keeps digests only")
+
+    def test_a_setting_whose_name_would_read_as_two_is_named_in_quotes(self) -> None:
+        # A subsection may hold ", ", so its setting's name is quoted as a changed path is.
+        self.tick()
+        self.configure("remote.a, b.url", "elsewhere")
+        self.configure("alias.sneak", "status")
+        self.assertEqual(
+            [
+                Difference(
+                    "configured",
+                    'its git configuration changed since the previous tick: alias.sneak added, "remote.a, b.url" added',
+                )
+            ],
+            self.tick(),
+        )
 
     def test_a_value_added_to_a_setting_that_holds_several_changes_it(self) -> None:
         self.configure("--add", "remote.origin.fetch", "+refs/notes/*:refs/notes/*")
