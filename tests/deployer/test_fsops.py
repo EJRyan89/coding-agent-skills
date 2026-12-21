@@ -675,7 +675,8 @@ class FilesystemOperationTests(unittest.TestCase):
             ):
                 fsops.move(source, destination)
             self.assertEqual(
-                (os.strerror(errno.EEXIST), str(destination)), (raised.exception.strerror, raised.exception.filename)
+                (errno.EEXIST, os.strerror(errno.EEXIST), str(destination)),
+                (raised.exception.errno, raised.exception.strerror, raised.exception.filename),
             )
         renamed.assert_not_called()
         self.assertEqual(["linked.txt", "new.txt"], sorted(path.name for path in self.root.iterdir()))

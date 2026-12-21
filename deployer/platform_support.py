@@ -22,6 +22,7 @@ import job_tree
 import link_probe
 import path_keys
 import process_identity
+import refusing_rename
 import versions
 from bounded_process import ProcessTree, run_bounded, without_repository_variables
 from flat_text import flat_text
@@ -457,8 +458,9 @@ def canonical_directory(path: str | os.PathLike[str]) -> str:
     return normalize(os.path.realpath(path))
 
 
-# Windows' rename refuses an existing destination; a POSIX rename replaces a file or an empty directory.
-RENAME_REPLACES = sys.platform != "win32"
+# Windows' rename refuses an existing destination; a POSIX rename replaces a file or an empty directory. Its one
+# owner is ejryan89-skill-core's refusing_rename, which the review lock's move-back reads too.
+RENAME_REPLACES = refusing_rename.RENAME_REPLACES
 
 
 def refuse_existing_destination(destination: Path) -> None:

@@ -151,6 +151,10 @@ NOT_HELD: dict[str, str] = {
     "directory, written whole through json_writer.write; a failure is a problem line beside the report, never a "
     "refusal",
     "json_writer.write": "ejryan89-skill-core's JSON write over atomic_file, held through the places calling it",
+    "refusing_rename.rename_or_refuse": (
+        "ejryan89-skill-core's rename that refuses an existing destination, held through the places calling it: "
+        "review_io's lock move-back, which LOCK names"
+    ),
     "repo_cleanup.save_plan": "a plan or sweep record in the folder a sweep made for them",
     "repo_cleanup.prune_empty_parents": "removes, by rmdir, only the empty folders a confirmed worktree removal left",
     "repo_cleanup.delete_tree": (
