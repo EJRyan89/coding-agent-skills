@@ -1173,6 +1173,21 @@ public static class BlankProbe
 """
 
 
+class LineRangeTests(unittest.TestCase):
+    def test_an_entry_names_at_most_max_line_ranges_runs_and_marks_the_cut(self) -> None:
+        sys.path.insert(0, str(SCRIPT.parent))
+        sys.path.insert(0, str(SCRIPT.parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+        import untested_functions
+
+        self.assertEqual(10, untested_functions.MAX_LINE_RANGES)
+        # Ten runs of added lines are all named; an eleventh is cut, and the cut says so.
+        self.assertEqual(
+            "1,3,5-6,8,10,12,14,16,18,20", untested_functions._line_ranges([1, 3, 5, 6, 8, *range(10, 21, 2)])
+        )
+        self.assertEqual("1,3,5,7,9,11,13,15,17,19,…", untested_functions._line_ranges(list(range(1, 22, 2))))
+        self.assertEqual("none (it only removes lines)", untested_functions._line_ranges([]))
+
+
 class PowerShellBlankTests(unittest.TestCase):
     """The PowerShell comment line and function header are read after the blanks pwsh's own parser skips there, held
     character by character to pwsh itself, which validation requires."""

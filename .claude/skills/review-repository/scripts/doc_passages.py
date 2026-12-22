@@ -56,8 +56,8 @@ removes, as ejryan89-skill-core's `removed_statements.py` takes those statements
 file's old path, a removed identifier, a long option a script declares, a printed word, and an `Exit status:` code, each
 as that module says, the statements implement-change's `local_checks.py` sweeps the repository for before a push, of
 which this route gives a subset: the hits in the documents it searches, up to MAX_STATEMENTS. A line the pull request
-adds is left out, and so is an option or a word of a changed file the snapshot records leaving out, such as a repository
-skill's script; a changed file it neither holds nor records leaving out fails the review, as a missing snapshot does.
+adds is left out, and so is an option or a word of a changed file the snapshot records leaving out, such as one past
+its size limit; a changed file it neither holds nor records leaving out fails the review, as a missing snapshot does.
 Each is written as `STATEMENT <document>:<line> states <kind> <text> (removed from <changed file>)`, then the line,
 after the EXCLUDED and COPY lines and before the passages, at most MAX_STATEMENTS of them in document order, with an
 `OMITTED <n> more statements` line for the rest. A STATEMENT opens the route as a passage does, and the run prints
@@ -75,7 +75,7 @@ Prints `PASSAGES <found> given=<n> excluded=<n>`.
 Exit status:
   0  it wrote passages, statements, excluded documents, COPY lines, or REFUSED lines, which opens the route
   1  every changed file was read, every document it searches was read and none names what changed or states what
-     it removed, and every Python copy was read whole, which closes the route
+     it removed, and every Python copy was read whole, or the diff names nothing to look for, which closes the route
   2  a usage error or a last line FAILED <reason>, which fails the review
 """
 

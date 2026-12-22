@@ -18,8 +18,9 @@ method is the method's, not its class's; a removed definition is gone and needs 
 new name, changed.
 
 A test is a suite by validation's rule, at the head: a file under tests/ (outside tests/fixtures/) or a skill's
-scripts/ whose name or stem matches SUITE_NAMES in conditions.py, with a SCRIPT_SUFFIXES extension, so a test the
-pull request deletes names nothing. A test names a Python definition only through the module it imports:
+scripts/ whose name or stem matches SUITE_NAME_PATTERNS in ejryan89-skill-core's suite_names.py, with a
+conditions.SCRIPT_SUFFIXES extension, so a test the pull request deletes names nothing. A test names a Python
+definition only through the module it imports:
 `module.name`, or `from module import name`; a method as an attribute in a test that names its class, and a dunder
 method by naming its class.
 A string or a comment never counts, so neither a patch target nor a note does, and neither does `run` in
