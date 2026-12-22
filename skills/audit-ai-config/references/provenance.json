@@ -36,6 +36,14 @@
         "passage": "PreSkillShellCommand runs before a shell command a skill or command injects as it loads, matches on the tool that runs it, Bash or PowerShell, evaluates the if field, and requires Claude Code v2.1.332 or later; it supports command, http, and mcp_tool hooks but not prompt or agent, as do the other events \"Prompt-based hooks\" lists with it, and a prompt or agent hook on it blocks each command it matches. SessionStart supports only command and mcp_tool hooks, Setup runs only command hooks, and PermissionRequest supports every type but agent, whose hook Claude Code skips."
       },
       {
+        "page": "https://code.claude.com/docs/en/hooks",
+        "passage": "The if field is evaluated only on PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, PermissionDenied, and PreSkillShellCommand, and on other events a hook with if set doesn't run; a matcher on an event without matcher support, which the Matcher patterns table gives as UserPromptSubmit, PostToolBatch, Stop, TeammateIdle, TaskCreated, TaskCompleted, WorktreeCreate, WorktreeRemove, MessageDisplay, and CwdChanged, is silently ignored and the event fires on every occurrence."
+      },
+      {
+        "page": "https://code.claude.com/docs/en/hooks",
+        "passage": "async and asyncRewake are command hook fields that run a hook in the background, and async hooks can't block or control Claude's behavior; onFailure has no effect on Stop, SubagentStop, TaskCompleted, and TeammateIdle hooks or on command hooks that set async or asyncRewake; and Claude Code skips the mcp_tool hooks of SessionStart at launch, including with --continue or --resume, running them only when SessionStart fires again after /clear or a compaction, so a command hook should do what the session needs at launch."
+      },
+      {
         "page": "https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md",
         "passage": "Claude Code 2.1.332 added a PreSkillShellCommand hook event that can refuse a skill or command's inline shell commands as it loads."
       },
@@ -95,6 +103,10 @@
       {
         "page": "https://learn.chatgpt.com/docs/config-file/config-reference",
         "passage": "approval_policy takes on-request or never, untrusted is unsupported, and on-failure is deprecated; default_permissions names the default permissions profile, and must not be combined with sandbox_mode or [sandbox_workspace_write]; Codex ignores profile and profiles in a project's config."
+      },
+      {
+        "page": "https://learn.chatgpt.com/docs/config-file/config-reference",
+        "passage": "Codex ignores openai_base_url, chatgpt_base_url, apps_mcp_product_sku, model_provider, model_providers, notify, profile, profiles, experimental_realtime_ws_base_url, and otel when they appear in a project-local .codex/config.toml; put provider, notification, and telemetry keys in user-level config instead."
       },
       {
         "page": "https://learn.chatgpt.com/docs/agent-approvals-security",

@@ -3392,6 +3392,17 @@ class HookRules:
     on_failure: bool
     # Events whose hooks guard the operation, which a hook run in the background, with async set, cannot block.
     guard_events: frozenset[str]
+    # The handler fields that run a hook in the background, each read as set when it is true.
+    background_fields: tuple[str, ...]
+    # Events on which the page says onFailure has no effect.
+    on_failure_ignored_events: frozenset[str]
+    # Events the page says evaluate a handler's if field, a hook that sets it elsewhere never running; None where the
+    # page gives the runtime no if field, which is then not read.
+    if_events: tuple[str, ...] | None
+    # Events the page gives no matcher support, which ignore a group's matcher and run its hooks on every occurrence.
+    matcherless_events: frozenset[str]
+    # Events whose mcp_tool hooks the page says are skipped when the session starts, continues, or resumes.
+    launch_skipped_mcp_events: frozenset[str]
 
 
 DEFAULT_HOOK_TIMEOUT = 600
@@ -3501,7 +3512,63 @@ CLAUDE_HOOKS = HookRules(
     timeout_limits={},
     long_timeout_types=frozenset({"command", "http", "mcp_tool"}),
     on_failure=True,
-    guard_events=frozenset(),
+    # The events "Exit code 2 behavior per event" says a hook can block, and PermissionRequest, whose hook decides
+    # through its decision object: "Async hooks can't block or control Claude's behavior".
+    guard_events=frozenset(
+        {
+            "PreToolUse",
+            "PermissionRequest",
+            "UserPromptSubmit",
+            "UserPromptExpansion",
+            "PreSkillShellCommand",
+            "Stop",
+            "SubagentStop",
+            "TeammateIdle",
+            "TaskCreated",
+            "TaskCompleted",
+            "ConfigChange",
+            "PostToolBatch",
+            "PreCompact",
+            "PreModelSwitch",
+            "Elicitation",
+            "ElicitationResult",
+            "WorktreeCreate",
+            "WorktreeRemove",
+        }
+    ),
+    background_fields=("async", "asyncRewake"),
+    # "Block the action when a hook fails": "The field has no effect on these hooks: Stop, SubagentStop,
+    # TaskCompleted, and TeammateIdle hooks", and on command hooks that set async or asyncRewake.
+    on_failure_ignored_events=frozenset({"Stop", "SubagentStop", "TaskCompleted", "TeammateIdle"}),
+    # Common fields, if: "Only evaluated on PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest,
+    # PermissionDenied, and PreSkillShellCommand. On other events, a hook with if set doesn't run".
+    if_events=(
+        "PreToolUse",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "PermissionRequest",
+        "PermissionDenied",
+        "PreSkillShellCommand",
+    ),
+    # Matcher patterns: the events the table gives "no matcher support", and "If you add a matcher field to an event
+    # without matcher support, it is silently ignored."
+    matcherless_events=frozenset(
+        {
+            "UserPromptSubmit",
+            "PostToolBatch",
+            "Stop",
+            "TeammateIdle",
+            "TaskCreated",
+            "TaskCompleted",
+            "WorktreeCreate",
+            "WorktreeRemove",
+            "MessageDisplay",
+            "CwdChanged",
+        }
+    ),
+    # Events that fire before MCP servers are available: "SessionStart at launch, including with --continue or
+    # --resume ... Claude Code skips their mcp_tool hooks without calling the tool"; Setup supports no mcp_tool hook.
+    launch_skipped_mcp_events=frozenset({"SessionStart"}),
 )
 ON_FAILURE_VALUES = ("continue", "block")
 # The hooks page: "set "onFailure": "block" on a command, http, or mcp_tool hook"; mcp_tool from Claude Code v2.1.328.
@@ -3597,8 +3664,17 @@ def hook_problems(rules: HookRules, hooks: Any) -> list[tuple[str, str]]:
                 problems.append(("ERROR", f"Hook event '{event}': each matcher group needs a 'hooks' list"))
                 continue
             # A matcher that is not text matches no tool the runtime names, so its hooks never run.
-            if not isinstance(group.get("matcher", ""), str):
+            matcher = group.get("matcher", "")
+            if not isinstance(matcher, str):
                 problems.append(("ERROR", f"Hook event '{event}': a matcher must be text naming the tools it matches"))
+            elif matcher not in ("", "*") and event in rules.matcherless_events:
+                problems.append(
+                    (
+                        "WARNING",
+                        f"Hook event '{event}' has no matcher support, so {rules.runtime} ignores the matcher "
+                        f"{matcher!r} and runs the group's hooks on every {event}",
+                    )
+                )
             for handler in handlers:
                 problems.extend(_hook_handler_problems(rules, event, handler))
     return problems
@@ -3631,15 +3707,57 @@ def _hook_handler_problems(rules: HookRules, event: str, handler: Any) -> list[t
         for name in rules.types[kind]
         if not (isinstance(handler.get(name), str) and handler[name].strip())
     ]
-    if handler.get("async") is True and event in rules.guard_events:
+    # Each runtime's hooks page makes running in the background a command hook's field.
+    background = next((name for name in rules.background_fields if handler.get(name) is True), None)
+    background = background if kind == "command" else None
+    return [
+        *problems,
+        *_hook_scope_problems(rules, event, kind, handler, background),
+        *_hook_timeout_problems(rules, event, kind, handler.get("timeout")),
+        *_hook_on_failure_problems(rules, event, kind, handler.get("onFailure"), background),
+    ]
+
+
+def _hook_scope_problems(
+    rules: HookRules, event: str, kind: str, handler: dict[str, Any], background: str | None
+) -> list[tuple[str, str]]:
+    """A handler the page says runs other than its author meant: in the background on an event whose hooks guard the
+    operation (`background`, the field that sets it, or None), an mcp_tool hook skipped at launch, or one whose if
+    field its event does not evaluate, which never runs."""
+    problems: list[tuple[str, str]] = []
+    if background is not None and event in rules.guard_events:
         problems.append(
             (
                 "WARNING",
-                f"Hook on '{event}' runs in the background (async), so it cannot block or control the operation; "
-                "a guard must run synchronously",
+                f"Hook on '{event}' runs in the background ({background}), so it cannot block or control the "
+                "operation; a guard must run synchronously",
             )
         )
-    timeout = handler.get("timeout")
+    if kind == "mcp_tool" and event in rules.launch_skipped_mcp_events:
+        problems.append(
+            (
+                "WARNING",
+                f"Hook on '{event}': {rules.runtime} skips an mcp_tool hook when the session starts, continues, or "
+                "resumes, since the session's MCP servers are not yet available, and runs it only after /clear or a "
+                "compaction; use a command hook for what the session needs at launch",
+            )
+        )
+    if rules.if_events is not None and handler.get("if") is not None and event not in rules.if_events:
+        events = f"{', '.join(rules.if_events[:-1])}, and {rules.if_events[-1]}"
+        problems.append(
+            (
+                "ERROR",
+                f"Hook on '{event}': {rules.runtime} evaluates 'if' only on {events}, and does not run a hook that "
+                "sets it on another event",
+            )
+        )
+    return problems
+
+
+def _hook_timeout_problems(rules: HookRules, event: str, kind: str, timeout: object) -> list[tuple[str, str]]:
+    """A handler that leaves its timeout to the long default, gives one that is not a positive number of seconds, or
+    gives one over its event's limit."""
+    problems: list[tuple[str, str]] = []
     if timeout is None:
         if kind in rules.long_timeout_types and event not in rules.short_timeout_events:
             problems.append(
@@ -3659,13 +3777,37 @@ def _hook_handler_problems(rules: HookRules, event: str, handler: Any) -> list[t
                 f"seconds {rules.runtime} supports for {event} hooks",
             )
         )
-    on_failure = handler.get("onFailure")
+    return problems
+
+
+def _hook_on_failure_problems(
+    rules: HookRules, event: str, kind: str, on_failure: object, background: str | None
+) -> list[tuple[str, str]]:
+    """An onFailure the runtime does not read on this handler, of a value it does not know, or one the page says has no
+    effect: on its event, or on a command hook run in the background (`background`)."""
+    problems: list[tuple[str, str]] = []
     if rules.on_failure and on_failure is not None:
         if kind not in ON_FAILURE_TYPES:
             kinds = f"{', '.join(ON_FAILURE_TYPES[:-1])}, and {ON_FAILURE_TYPES[-1]}"
             problems.append(("ERROR", f"Hook on '{event}': onFailure applies to {kinds} hooks only"))
         elif on_failure not in ON_FAILURE_VALUES:
             problems.append(("ERROR", f"Hook on '{event}': onFailure must be 'continue' or 'block'"))
+        elif event in rules.on_failure_ignored_events:
+            problems.append(
+                (
+                    "WARNING",
+                    f"Hook on '{event}': onFailure has no effect on {event} hooks, so a failure of this hook blocks "
+                    "nothing",
+                )
+            )
+        elif background is not None:
+            problems.append(
+                (
+                    "WARNING",
+                    f"Hook on '{event}': onFailure has no effect on a command hook that runs in the background "
+                    f"({background}), so a failure of this hook blocks nothing",
+                )
+            )
     return problems
 
 
@@ -4412,6 +4554,11 @@ CODEX_HOOKS = HookRules(
     long_timeout_types=frozenset({"command", "mcp_tool"}),
     on_failure=False,
     guard_events=frozenset({"PreToolUse", "PermissionRequest", "UserPromptSubmit", "Stop"}),
+    background_fields=("async",),
+    on_failure_ignored_events=frozenset(),
+    if_events=None,
+    matcherless_events=frozenset(),
+    launch_skipped_mcp_events=frozenset(),
 )
 # The fields Codex's subagents page requires of a custom agent file, and the session settings it says such a file
 # cannot override.
@@ -4425,6 +4572,21 @@ CODEX_RETIRED_APPROVALS = {
     "untrusted": ("ERROR", "Codex no longer supports it, and the retired setting can prevent Codex from starting"),
     "on-failure": ("WARNING", "Codex has deprecated it"),
 }
+# The keys the configuration reference says Codex ignores in a project-local .codex/config.toml, reading them only from
+# user-level config: machine-local provider, auth, host-owned app request metadata, notification, configuration profile
+# selection, and telemetry routing keys.
+CODEX_PROJECT_IGNORED = (
+    "openai_base_url",
+    "chatgpt_base_url",
+    "apps_mcp_product_sku",
+    "model_provider",
+    "model_providers",
+    "notify",
+    "profile",
+    "profiles",
+    "experimental_realtime_ws_base_url",
+    "otel",
+)
 # The configuration reference says not to combine default_permissions with either of these.
 CODEX_LEGACY_SANDBOX = {"sandbox_mode": "sandbox_mode", "sandbox_workspace_write": "a [sandbox_workspace_write] table"}
 
@@ -4436,12 +4598,22 @@ def check_codex(root: Path) -> list[Finding]:
 
 
 def _codex_settings(root: Path) -> list[Finding]:
-    """The session settings of .codex/config.toml the configuration reference retires or says not to combine: a
-    retired approval_policy, and default_permissions beside sandbox_mode or a [sandbox_workspace_write] table. Its
-    profiles are not read, since the reference says Codex ignores profiles in a project's config. check_mcp reports a
-    config.toml that does not parse."""
+    """The session settings of .codex/config.toml the configuration reference ignores, retires, or says not to
+    combine: a key Codex ignores in a project's config, a retired approval_policy, and default_permissions beside
+    sandbox_mode or a [sandbox_workspace_write] table. What its profiles hold is not read, since the reference says
+    Codex ignores profiles in a project's config. check_mcp reports a config.toml that does not parse."""
     config = _codex_config(root)
-    findings: list[Finding] = []
+    findings = [
+        Finding(
+            "WARNING",
+            "codex-config",
+            CODEX_CONFIG,
+            message=f"{key} is set in the project's .codex/config.toml, where Codex ignores it; Codex reads it only "
+            "from the user-level ~/.codex/config.toml",
+        )
+        for key in CODEX_PROJECT_IGNORED
+        if key in config
+    ]
     approval = config.get("approval_policy")
     if isinstance(approval, str) and approval in CODEX_RETIRED_APPROVALS:
         severity, reason = CODEX_RETIRED_APPROVALS[approval]
