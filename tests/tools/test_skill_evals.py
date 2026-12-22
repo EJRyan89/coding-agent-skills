@@ -6038,6 +6038,42 @@ def test_the_report_script_s_base_and_head_agree_on_a_folder_with_no_report_and_
         assert ran == {"base": expected, "head": expected}, folder.name
 
 
+CACHE_TRIMS = sorted(
+    path.relative_to(REVIEW_REPOSITORY).as_posix() for path in REVIEW_REPOSITORY.glob("*/*/tools/cache_trim.sh")
+)
+
+
+@pytest.mark.parametrize("script", CACHE_TRIMS)
+def test_each_scenario_s_cache_trim_keeps_the_newest_caches_with_the_find_every_platform_installs(
+    script: str, tmp_path: Path
+) -> None:
+    # The cache trim is the part of its scenario a correct review leaves alone, so it must do what its comment says on
+    # each platform CI tests, macOS's find included, or a review that flags it would be right to.
+    assert {
+        "undocumented-change/base/tools/cache_trim.sh",
+        "undocumented-change/head/tools/cache_trim.sh",
+        "drifted-guide/base/tools/cache_trim.sh",
+        "drifted-guide/head/tools/cache_trim.sh",
+    } <= set(CACHE_TRIMS)
+    bash = platform_support.find_bash()
+    assert bash is not None, "Git Bash is required"
+    empty, caches = tmp_path / "no caches", tmp_path / "report cache"
+    empty.mkdir()
+    caches.mkdir()
+    (caches / "notes.txt").write_text("not a cache\n", encoding="utf-8")
+    names = [f"entry {index:02}.cache" for index in range(52)]
+    for age, name in enumerate(reversed(names)):
+        (caches / name).write_text(name, encoding="utf-8")
+        stamp = 1_700_000_000 + 60 * (len(names) - age)
+        os.utime(caches / name, (stamp, stamp))
+    for folder in (empty, caches):
+        ran = platform_support.run_tool([bash, (REVIEW_REPOSITORY / script).as_posix(), folder.as_posix()], timeout=60)
+        assert (ran.returncode, ran.output) == (0, ""), folder.name
+    assert sorted(item.name for item in empty.iterdir()) == []
+    # The newest fifty caches stay, with the file that is no cache; the two oldest go.
+    assert sorted(item.name for item in caches.iterdir()) == sorted([*names[2:], "notes.txt"])
+
+
 FIXTURE_SHELL_SUITES = sorted(
     path.relative_to(REVIEW_REPOSITORY).as_posix() for path in REVIEW_REPOSITORY.glob("*/*/tests/test_*.sh")
 )
