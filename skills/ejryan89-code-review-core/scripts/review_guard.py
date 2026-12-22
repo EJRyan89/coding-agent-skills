@@ -348,7 +348,7 @@ NO_HARD_LINKS = (
     "the reviewer guard makes each claim whole through a hard link, which the file system holding {folder} refuses; "
     "give the guard a runtime or temporary directory on a file system with hard links, such as a local disk's"
 )
-# Why a tracked claim is denied when its attempt's read log cannot be made: no claim is made without it.
+# Why a claim is denied when its attempt's read log cannot be made, tracked or not: no claim is made without it.
 UNLOGGED = "this reviewer's claim could not be made, since its attempt's read log could not be made: {reason}"
 # Why a first read of a role's prompt is denied when another reviewer already holds the role's current attempt: one
 # attempt is one reviewer's, so no reads count toward another's result. It tells the reviewer to stop nothing, since an
@@ -463,17 +463,14 @@ class AttemptHeld(Exception):
 def _start_log(run: Path, role: str, attempt: int, *, stops: bool = False) -> tuple[Path, ...]:
     """Create the read log of the attempt at the role a claim is being made at, exclusively, so a reviewer the guard
     held is told from one no guard held, which has none, and one attempt is one claim's: a log or its marker already
-    there, a file, raises AttemptHeld. With `stops`, the log holds STOPS_ENTRY, as `_start_tracked_log` makes it, and
-    a log it cannot make denies the claim; without it, the log is created empty.
+    there, a file, raises AttemptHeld. With `stops`, the log holds STOPS_ENTRY, as `_start_tracked_log` makes it;
+    without it, the log is created empty. Either way, a role ID no log is named for, a log it could not create, or
+    something other than a file in its place denies the claim naming why, as UNLOGGED: a claim left with no log would
+    have its result refused at check as UNGUARDED, a guard that never ran, which sends the user to the hook settings.
 
-    Returns the files it created, for `_drop_log` to remove should the claim then not be made. Without `stops` it
-    returns none for a role ID no log is named for, a log it could not create, or something other than a file in its
-    place, which leaves the claim with no log, as every earlier release left it, and check refuses the result as
-    UNGUARDED."""
+    Returns the files it created, for `_drop_log` to remove should the claim then not be made."""
     if not ROLE_ID.fullmatch(role):
-        if stops:
-            raise Denied(UNLOGGED.format(reason=f"no read log is named for the role ID {role!r}"))
-        return ()
+        raise Denied(UNLOGGED.format(reason=f"no read log is named for the role ID {role!r}"))
     log = read_log(run, role, attempt)
     if stops:
         return _start_tracked_log(log)
@@ -484,9 +481,9 @@ def _start_log(run: Path, role: str, attempt: int, *, stops: bool = False) -> tu
     except FileExistsError:
         if _held(log):
             raise AttemptHeld from None
-        return ()
-    except OSError:
-        return ()
+        raise Denied(UNLOGGED.format(reason=f"something other than a file is at {log}")) from None
+    except OSError as exc:
+        raise Denied(UNLOGGED.format(reason=exc)) from exc
     return (log,)
 
 
