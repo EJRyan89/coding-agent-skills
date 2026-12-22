@@ -249,8 +249,8 @@ VALIDATION_FLOORS: dict[str, tuple[int, ...]] = {
     "ShellCheck": (0, 9, 0),
     "PSScriptAnalyzer": (1, 25, 0),
     "PowerShell 7 (pwsh)": (7, 0),
-    "ruff": (0, 17, 6),
-    "mypy": (2, 4, 1),
+    "ruff": (0, 17, 7),
+    "mypy": (2, 5, 0),
     "pytest": (9, 2, 0),
 }
 
@@ -695,8 +695,8 @@ class ToolchainPolicies(unittest.TestCase):
                 "ShellCheck": (0, 9, 0),
                 "PSScriptAnalyzer": (1, 25, 0),
                 "PowerShell 7 (pwsh)": (7, 0),
-                "ruff": (0, 17, 6),
-                "mypy": (2, 4, 1),
+                "ruff": (0, 17, 7),
+                "mypy": (2, 5, 0),
                 "pytest": (9, 2, 0),
             },
             VALIDATION_FLOORS,
@@ -708,8 +708,8 @@ class ToolchainPolicies(unittest.TestCase):
             "| ShellCheck | 0.9.0 |",
             "| PSScriptAnalyzer | 1.25.0 |",
             "| PowerShell 7 (`pwsh`) | 7.0 |",
-            "| ruff | 0.17.6 |",
-            "| mypy | 2.4.1 |",
+            "| ruff | 0.17.7 |",
+            "| mypy | 2.5.0 |",
             "| pytest | 9.2.0 |",
         ):
             with self.subTest(row=row):
@@ -902,7 +902,7 @@ class ToolchainPolicies(unittest.TestCase):
         self.assertIn("python -m mypy --version", workflow)
         requirements = (REPOSITORY_ROOT / DEVELOPMENT_INPUT).read_text(encoding="utf-8")
         self.assertEqual(
-            ["ruff==0.17.6", "mypy==2.4.1", "pytest==9.2.0", "hypothesis==6.170.39"],
+            ["ruff==0.17.7", "mypy==2.5.0", "pytest==9.2.0", "hypothesis==6.177.1"],
             [line for line in requirements.splitlines() if "==" in line],
         )
         # Every other line is a comment or blank, and the packages are the ones the dependency document lists.
