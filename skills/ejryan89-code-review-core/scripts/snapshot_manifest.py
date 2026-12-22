@@ -1,9 +1,10 @@
 """A source snapshot's manifest, read and checked without walking or hashing the files it lists.
 
 This module holds what the reviewer guard needs to judge a read of the snapshot: the manifest's name and fields, the
-reader of its fields, and the paths it holds. It runs no program and imports no module that runs gh or pdftotext, so
-a skill that reaches the reviewer guard, such as review-insights, reaches neither through it. review_runtime writes and
-verifies the whole snapshot with it.
+reader of its fields, and the paths it holds. It runs no program and imports no module that starts one, so a skill
+that reaches the reviewer guard, such as review-insights, reaches neither gh nor pdftotext through it, and the guard,
+which loads it on every tool call, loads no process machinery. review_runtime writes and verifies the whole snapshot
+with it.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 from agent_configuration import HELD_TEXT_FOLDER
-from review_io import CONTENT_ERRORS, content_reason, parse_json
+from review_json import CONTENT_ERRORS, content_reason, parse_json
 from typed_fields import FieldError, FieldReader
 
 # A repository's condition scripts read a snapshot's recorded exclusions from its manifest.
