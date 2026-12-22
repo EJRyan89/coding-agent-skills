@@ -46,7 +46,7 @@ from test_path_keys import case_sensitive_folder, hard_link_pair
 from test_review_archive import unstatable
 from test_review_io import UNPARSEABLE_JSON
 from test_review_runtime_validation import directory_link
-from test_review_source import filled
+from test_review_source import CORPUS_PIECES, filled
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 REAL_LINK = os.link
@@ -2158,6 +2158,24 @@ class BashTests(GuardFixture):
                 with self.subTest(quote=quote, command=command):
                     written = filled(command, values["path" if "<path>" in command else "pattern"])
                     self.assertIsNone(self.decide("Bash", agent=f"agent-{ord(quote)}", command=written))
+
+    def test_a_run_folder_holding_each_piece_prepare_accepts_keeps_both_source_commands(self) -> None:
+        # One case of each piece of #4208's corpus through the hook's own judgment, with a real run folder: a run path
+        # prepare accepts gives commands the guard allows. Windows names no file with `*` or `?`.
+        for number, piece in enumerate(dict.fromkeys(CORPUS_PIECES)):
+            folder = self.root / f"x{piece}y" / "code-review-run-e"
+            if "\0" in piece or guard.unquotable_command_path("run", folder) is not None:
+                continue
+            if sys.platform == "win32" and piece in "*?":
+                continue
+            agent = f"agent-piece-{number}"
+            run = make_run(folder, ["csharp-review"])
+            self.claim(run=run, agent=agent)
+            for command, value in zip(
+                source_commands(run, "csharp-review"), ("app/Service.cs", "def main"), strict=True
+            ):
+                with self.subTest(piece=piece, command=command):
+                    self.assertIsNone(self.decide("Bash", agent=agent, command=filled(command, value)))
 
     def test_a_nul_anywhere_in_a_source_command_is_denied(self) -> None:
         # A NUL ends a program's argument, so the guard would judge another path than the one the program reads. In the

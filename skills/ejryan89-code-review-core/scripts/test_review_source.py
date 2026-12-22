@@ -70,6 +70,35 @@ def filled(command: str, value: str) -> str:
     raise ValueError(f"the command holds neither {' nor '.join(PLACEHOLDERS)}: {command}")
 
 
+# One of each kind of character the review's command builders and the reviewer guard treat apart: each the guard's
+# QUOTE_BREAK_NAMES and VALUE_BREAK_NAMES name, each of its GLOB_SPECIAL, a dollar sign before a letter, and the
+# punctuation a shell reads (a space, a single quote, a backslash alone and two in a row, `%`, `!`, `&`, `;`, `#`, and
+# parentheses), with a letter outside ASCII. A builder's output and the guard's reading of it are held to each other
+# over every one, at the start, in the middle, and at the end of a name, so a fix to one side that the other does not
+# follow fails here (#4208).
+CORPUS_PIECES = (
+    *review_guard.QUOTE_BREAK_NAMES,
+    *review_guard.VALUE_BREAK_NAMES,
+    *sorted(review_guard.GLOB_SPECIAL),
+    "$a",
+    " ",
+    "'",
+    "\\\\",
+    "%",
+    "&",
+    ";",
+    "#",
+    "(",
+    ")",
+    "\u00e9",
+)
+
+
+def corpus_names() -> list[str]:
+    """Each of CORPUS_PIECES at the start, in the middle, and at the end of a file or folder name."""
+    return [name for piece in dict.fromkeys(CORPUS_PIECES) for name in (f"{piece}x", f"x{piece}y", f"x{piece}")]
+
+
 REPOSITORY = "example/one"
 UNCHANGED = "def helper(value):\n    return value * 2\n"
 NESTED = "class Store:\n    def load(self):\n        return {}\n"
@@ -2061,6 +2090,56 @@ class ConfiguredExclusionTests(LazySnapshotFixture):
         )
         for snapshot in (self.manifest, metadata):
             self.assertEqual(["src/changed.py"], review_runtime.review_coverage(diff, snapshot)["unavailable_sources"])
+
+
+class BuilderJudgeTests(unittest.TestCase):
+    """Each command builder's output read back through the reviewer guard's reader, over every name of
+    `corpus_names` (#4208)."""
+
+    VALUES: ClassVar[dict[str, str]] = {"path": "app/Service.cs", "pattern": "def main"}
+
+    def test_every_run_or_script_path_prepare_accepts_gives_commands_the_guard_reads_whole(self) -> None:
+        # prepare refuses a run or script path through source_commands; every path it accepts must give commands
+        # SOURCE_COMMAND matches with that path, and whose value source_value reads back, or every source read in the
+        # review is denied. A NUL is left out: no file system names one, so prepare is never given one.
+        base = Path(tempfile.gettempdir())
+        for name in corpus_names():
+            if "\0" in name:
+                continue
+            for which, path in (("run", base / name / "code-review-run-a"), ("script", base / name / "x.py")):
+                run, script = (path, review_source.SCRIPT) if which == "run" else (base / "run", path)
+                with self.subTest(which=which, name=name):
+                    try:
+                        commands = review_source.source_commands(run, "generic-review", script=script)
+                    except RuntimeContractError as refused:
+                        reason = review_guard.quoted_value_refusal(str(path))
+                        self.assertIsNotNone(reason, "prepare refuses only what the guard's double quotes cannot keep")
+                        self.assertIn(f"'{path}' {reason}", str(refused))
+                        continue
+                    for command, option in zip(commands, ("path", "pattern"), strict=True):
+                        written = filled(command, self.VALUES[option])
+                        match = review_guard.SOURCE_COMMAND.fullmatch(written)
+                        self.assertIsNotNone(match, written)
+                        assert match is not None
+                        self.assertEqual(str(path), match.group(which))
+                        self.assertEqual(self.VALUES[option], review_guard.source_value(written, option))
+
+    def test_every_path_a_lazy_snapshot_leaves_to_fetching_is_one_the_guard_reads_whole(self) -> None:
+        # A path the snapshot does not hold up front is fetched with source-file, so the guard must read it back from
+        # the command its prompt teaches; a path held up front is one the guard cannot read, or one holding a dollar
+        # sign, which Claude Code asks about.
+        fetch, _ = review_source.source_commands(Path(tempfile.gettempdir()) / "run", "generic-review")
+        upfront = review_snapshot.lazy_upfront(())
+        for name in corpus_names():
+            for path in (name, f"docs/{name}"):
+                with self.subTest(path=path):
+                    read = review_guard.source_value(filled(fetch, path), "path")
+                    if not upfront(path):
+                        self.assertEqual(path, read)
+                    elif review_guard.VALUE_BREAKS.isdisjoint(path):
+                        self.assertIn("$", path)
+                    else:
+                        self.assertIsNone(read)
 
 
 class GlobMatcherTests(unittest.TestCase):
