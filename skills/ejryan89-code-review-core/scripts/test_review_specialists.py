@@ -2164,6 +2164,30 @@ class BinaryFactPromptTests(unittest.TestCase):
                 self.assertEqual(not dispositions_only, rs.BINARY_SCOPE in prompt)
                 self.assertNotIn("native/Foo.dll", prompt)
 
+    def test_a_role_whose_binaries_are_all_past_the_cap_is_still_given_the_block_naming_them(self) -> None:
+        # A binary past MAX_BINARY_FACTS has no facts, but it stays in the role's facts, so a role holding only such
+        # binaries is still told of each and that its facts were not gathered.
+        request = {
+            "repository": "example/one",
+            "mode": "initial",
+            "pull_request": {},
+            "source_snapshot": {"root": "C:/source"},
+            "coverage": {"unavailable_sources": [], "binary_facts": self.FACTS},
+        }
+        role = {
+            "id": GENERIC_SPECIALIST,
+            "instructions": "generic.md",
+            "files": ["z/late.dll"],
+            "dispositions_only": False,
+            "result_file": "C:/work/result.json",
+        }
+        prompt = rs.render_prompt(role, request=request, work=Path("C:/work"), trusted_root=None, prior=[], links={})
+        self.assertIn(
+            '- "z/late.dll" (facts not gathered: the review gathers them for at most 20 binaries)\n',
+            prompt,
+        )
+        self.assertIn(rs.BINARY_RULE, prompt)
+
     def test_an_entrypoint_is_given_every_binary(self) -> None:
         tests = EntrypointPromptTests()
         request = tests.request(coverage={"unavailable_sources": [], "binary_facts": self.FACTS})
