@@ -530,8 +530,8 @@ UNHELD = "the review's snapshot holds no file or folder spelled so"
 @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
 class SpecialFileTests(unittest.TestCase):
     """Each file the guard and check read or append to in a run, or the guard prunes in its claims folder, with a FIFO
-    in its place: refused as not a file before anything opens it, since the open would wait for the pipe's other end
-    (#3226's siblings)."""
+    in its place: refused as not a file before anything opens it, since the open would wait for the pipe's other
+    end."""
 
     @override
     def setUp(self) -> None:

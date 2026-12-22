@@ -434,7 +434,7 @@ class LazySnapshotTests(LazySnapshotFixture):
         elsewhere = self.root / "elsewhere"
         elsewhere.mkdir()
         directory_link(self.source / "src" / "deep", elsewhere)
-        with self.assertRaisesRegex(RuntimeContractError, "reparse-point directory"):
+        with self.assertRaisesRegex(RuntimeContractError, "contains a reparse point"):
             self.fetch("src/deep/nested/store.py")
         self.assertEqual([], list(elsewhere.iterdir()), "nothing is written through the junction")
 

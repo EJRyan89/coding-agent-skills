@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -177,13 +178,14 @@ def read_json(
     path: Path, *, maximum_bytes: int = 4 * 1024 * 1024, replaced: bool = False, reviewer_written: bool = False
 ) -> Any:
     """The value the JSON file at `path` holds, as parse_json reads it, or a PersistenceError naming why it is too large
-    or not valid JSON, and a FileUnreadable when it cannot be read. The size check's stat and the read are tried again
-    together, after `atomic_file.while_refused`'s short waits, while either is refused with one of
-    `atomic_file.read_refusals`, as `json_reader.read_file` tries a read: on Windows a read that meets another process's
-    replace of the file through `atomic_file`, such as a concurrent run's write of the batch state or the dashboard's
-    tracker record, may be refused while the replace runs, or, for a file the caller says another process `replaced`,
-    find its name absent for a moment. A file not marked `replaced` that is absent is unreadable at once. Every try
-    reads the whole file.
+    or not valid JSON, and a FileUnreadable when it cannot be read or something other than a regular file is there, such
+    as a folder or a FIFO, whose open would wait for a writer, which the size check's stat finds before anything opens
+    it. The size check's stat and the read are tried again together, after `atomic_file.while_refused`'s short waits,
+    while either is refused with one of `atomic_file.read_refusals`, as `json_reader.read_file` tries a read: on Windows
+    a read that meets another process's replace of the file through `atomic_file`, such as a concurrent run's write of
+    the batch state or the dashboard's tracker record, may be refused while the replace runs, or, for a file the caller
+    says another process `replaced`, find its name absent for a moment. A file not marked `replaced` that is absent is
+    unreadable at once. Every try reads the whole file.
 
     The refusal of content not valid JSON gives the parser's own words, a repeated key's name included, which the
     maintainer needs to find it in a file of their own. For a file the caller says a reviewer wrote, `reviewer_written`,
@@ -191,8 +193,10 @@ def read_json(
     text the pull request under review can steer, it gives `content_reason`, which quotes none of the file."""
 
     def read() -> str:
-        size = path.stat().st_size
-        if size > maximum_bytes:
+        status = path.stat()
+        if not stat.S_ISREG(status.st_mode):  # judged before anything opens it, as a FIFO's open waits for a writer
+            raise file_presence.NotAFile(path, directory=stat.S_ISDIR(status.st_mode))
+        if status.st_size > maximum_bytes:
             raise PersistenceError(f"JSON file exceeds {maximum_bytes} bytes: {path}")
         return path.read_text(encoding="utf-8-sig")
 

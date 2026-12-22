@@ -267,7 +267,7 @@ class ReadFileTests(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
     def test_a_fifo_is_refused_as_not_a_file_before_anything_opens_it(self) -> None:
-        # read_bytes() on a FIFO with no writer blocked forever (#3226); its kind is judged before anything opens it.
+        # read_bytes() on a FIFO with no writer blocked forever; its kind is judged before anything opens it.
         os.mkfifo(self.path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
         for replaced in (False, True):
             with self.subTest(replaced=replaced), writers_opened(self.path) as opened:
