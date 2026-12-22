@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from github_client import CommandResult, GitHubClient
+from markdown_sections import markdown_section
 
 from tools import project_release_sync
 
@@ -404,7 +405,8 @@ def test_cli_entry_point_has_the_exact_status_output_and_process_exit_code(
 
 def test_contributing_runs_the_sync_after_filing_an_issue() -> None:
     text = (REPOSITORY_ROOT / ".github/CONTRIBUTING.md").read_text(encoding="utf-8")
-    section = text.split("\n## Issues and pull requests\n", 1)[1].split("\n## ", 1)[0]
+    section = markdown_section(text, "## Issues and pull requests")
+    assert section is not None
     for phrase in ("Release", "python tools/project_release_sync.py", "version order"):
         assert phrase in section
     assert "grouped by milestone" not in section
@@ -412,15 +414,18 @@ def test_contributing_runs_the_sync_after_filing_an_issue() -> None:
 
 def test_the_release_procedure_adds_the_option_and_checks_the_board() -> None:
     text = (REPOSITORY_ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
-    milestones = text.split("\n## Milestones\n", 1)[1].split("\n## ", 1)[0]
-    before_tagging = text.split("\n## Before tagging\n", 1)[1].split("\n## ", 1)[0]
+    milestones = markdown_section(text, "## Milestones")
+    before_tagging = markdown_section(text, "## Before tagging")
+    assert milestones is not None
+    assert before_tagging is not None
     assert "Release" in milestones
     assert "python tools/project_release_sync.py --check" in before_tagging
 
 
 def test_after_tagging_closes_the_milestone_and_syncs_the_next_one() -> None:
     text = (REPOSITORY_ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
-    after_tagging = text.split("\n## After tagging\n", 1)[1].split("\n## ", 1)[0]
+    after_tagging = markdown_section(text, "## After tagging")
+    assert after_tagging is not None
     step = next(line for line in after_tagging.splitlines() if "**Milestones.**" in line)
     for phrase in ("Close the released milestone", "tag date", "python tools/project_release_sync.py", "`SYNCED`"):
         assert phrase in step

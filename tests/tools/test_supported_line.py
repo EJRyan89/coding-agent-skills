@@ -3,9 +3,13 @@ agree."""
 
 from __future__ import annotations
 
-import re
+import sys
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
+
+from markdown_sections import markdown_section
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 SECURITY = REPOSITORY_ROOT / ".github/SECURITY.md"
@@ -19,10 +23,10 @@ FORMER_LINE = "`main` is the supported line"
 
 
 def section(text: str, heading: str) -> str:
-    """The body of one second-level heading, or an empty string when the heading is absent."""
-    parts = re.split(r"^## (.+)$", text, flags=re.MULTILINE)
-    bodies = {parts[index].strip(): parts[index + 1] for index in range(1, len(parts), 2)}
-    return bodies.get(heading, "")
+    """The body of one second-level heading, or an empty string when the heading is absent, as markdown_sections'
+    markdown_section reads it: a heading-shaped line a code block, a list item, or a blockquote holds is the
+    section's text, never its heading or its end."""
+    return markdown_section(text, f"## {heading}") or ""
 
 
 class SupportedLineTest(unittest.TestCase):
@@ -47,5 +51,16 @@ class SupportedLineTest(unittest.TestCase):
 
     def test_section_reads_only_the_named_heading(self) -> None:
         text = "# Title\n\n## Updating\n\nKept.\n\n## Uninstalling\n\nDropped.\n"
-        self.assertEqual("\n\nKept.\n\n", section(text, "Updating"))
+        # The body is the section's lines joined, as markdown_section gives them: it no longer carries the heading
+        # line's break and the next heading's leading one, which no caller reads, since each asks whether it holds text.
+        self.assertEqual("\nKept.\n", section(text, "Updating"))
         self.assertEqual("", section(text, "Missing"))
+
+
+class SectionReadingTest(unittest.TestCase):
+    def test_a_heading_shaped_line_in_a_code_block_neither_starts_nor_ends_a_section(self) -> None:
+        text = "## Updating\n\n```bash\n## Other\n```\n\nland here\n\n## Next\n\nnot here\n"
+        body = section(text, "Updating")
+        self.assertIn("land here", body)
+        self.assertNotIn("not here", body)
+        self.assertEqual("", section("```\n## Updating\n```\n\nland here\n", "Updating"))

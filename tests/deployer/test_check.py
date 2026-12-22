@@ -42,6 +42,7 @@ from harness import (
     forward,
     meeting_a_replace,
 )
+from markdown_sections import markdown_section
 from pdf_tool import MINIMUMS, PdfIdentity, PdfToolRefused, parse_banner
 
 from deployer import platform_support, tools
@@ -1539,14 +1540,13 @@ class DeployWarningTests(DeployerTestCase):
 class InstallationGuideTests(unittest.TestCase):
     def test_the_section_install_messages_name_exists(self) -> None:
         guide = (REPOSITORY_ROOT / "docs" / "installation.md").read_text(encoding="utf-8")
-        self.assertIn("Installing the tools", re.findall(r"^## (.+)$", guide, re.MULTILINE))
+        self.assertIsNotNone(markdown_section(guide, "## Installing the tools"))
 
     def test_the_sections_the_setting_lines_name_exist(self) -> None:
         guide = (REPOSITORY_ROOT / "docs" / "codex-support.md").read_text(encoding="utf-8")
-        headings = re.findall(r"^## (.+)$", guide, re.MULTILINE)
         for section in ("Windows sandbox mode", "Python app execution aliases", "PowerShell app execution alias"):
             with self.subTest(section=section):
-                self.assertIn(section, headings)
+                self.assertIsNotNone(markdown_section(guide, f"## {section}"))
 
 
 class StandardCommandTests(unittest.TestCase):
@@ -1681,7 +1681,8 @@ class VersionTests(unittest.TestCase):
         }
         self.assertEqual(floors, catalogued)
         text = (REPOSITORY_ROOT / "docs" / "dependency-updates.md").read_text(encoding="utf-8")
-        section = text.split("\n## Runtime tool floors\n", 1)[1].split("\n## ", 1)[0]
+        section = markdown_section(text, "## Runtime tool floors")
+        assert section is not None
         self.assertEqual(floors, dict(re.findall(r"(?m)^\| `([a-z-]+)` \| ([0-9.]+) \|", section)))
         self.assertIs(MINIMUMS, tools.SKILL_TOOLS["pdftotext"].provider_minimum)
         self.assertEqual({"Xpdf": (4, 6), "Poppler": (26, 10, 0)}, MINIMUMS)

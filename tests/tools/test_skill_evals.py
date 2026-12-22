@@ -51,6 +51,7 @@ import search_boundary
 import skill_inventory
 from checkout_fixture import follow, own_checkout
 from git_client import GitClient, GitError, GitResult
+from markdown_sections import markdown_section
 from presence_denial import denied
 from review_config import write_config
 from review_documents import document_format, extract, locations, split_label
@@ -6643,7 +6644,8 @@ def notes_problems(text: str) -> list[str]:
             for part in cells[by_scenario].split(", ")
             if part.endswith(" not run")
         }
-    notes = text.split("### Notes", 1)[1].split("\n## ", 1)[0]
+    notes = markdown_section(text, "### Notes")
+    assert notes is not None
     noted = {
         (skill, scenario)
         for skill, scenario, body in re.findall(r"^- \*\*`([^`]+)`, `([^`]+)`:\*\*(.*?)(?=^- |\Z)", notes, re.M | re.S)
