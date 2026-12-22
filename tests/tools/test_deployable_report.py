@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -47,6 +48,14 @@ SIGN_IN = "it exited before answering with exit code 1: You are not logged in. R
 CODEX_FAILED = "Verification failed for Codex CLI.\nSee docs/codex-support.md.\n"
 COPILOT_FAILED = "Verification failed for Copilot CLI.\nSee docs/copilot-support.md.\n"
 BYTE_ORDER_MARK = chr(0xFEFF)
+# The step each results-file and listing refusal ends with, pinned as the reader of the workflow's log reads it.
+READ_STEP = "Check that --results names a file you can read, then run the command again."
+FOREIGN_STEP = (
+    "The file is not a record this tool wrote: point --results at a new file, or delete this one to start the record "
+    "again."
+)
+WRITE_STEP = "Check that you can write --results and the folder that holds it, then run the command again."
+LIST_STEP = "Check that the folder exists and that you can read it, then run the command again."
 # The step the report names when nothing is deployed, pinned as each platform's literal: python on Windows, python3 on
 # Linux, where a distribution may install no python command.
 DEPLOY_FIRST = (
@@ -528,7 +537,7 @@ class DeployableReportTests(unittest.TestCase):
         )
         results_line = (
             f"ERROR: Cannot read the results file: {self.results_file}: [Errno 13] Access is denied:"
-            f" {str(self.results_file)!r}"
+            f" {str(self.results_file)!r} {READ_STEP}"
         )
         cases = (
             ("verify", manifest_file, 1, manifest_line),
@@ -718,6 +727,7 @@ class DeployableReportTests(unittest.TestCase):
             self.assertIn(
                 f"ERROR: Cannot list {platform_support.normalize(agents)}: [Errno 13] Access is denied", output
             )
+            self.assertTrue(output.endswith(f" {LIST_STEP}\n"), output)
 
     def test_an_item_the_manifest_still_owns_fails_even_when_its_file_is_gone(self) -> None:
         self.deploy_everything()
@@ -792,6 +802,8 @@ class DeployableReportTests(unittest.TestCase):
                     self.assertEqual(2, code, output)
                     self.assertIn(f"{self.results_file}", output)
                     self.assertIn("ERROR: ", output)
+                    # Each refusal ends with the step to take, whichever way the file is wrong.
+                    self.assertRegex(output, f"(?:{re.escape(READ_STEP)}|{re.escape(FOREIGN_STEP)})\n$")
                     # The tool's own error, never run_main's line for an exception that escaped it.
                     self.assertNotRegex(output, r"FAILED \w+(Error|Exception)")
                     self.assertEqual(content, self.results_file.read_bytes())
@@ -817,7 +829,9 @@ class DeployableReportTests(unittest.TestCase):
                 self.results_file.write_text(json.dumps(passes), encoding="utf-8")
                 code, output = self.results_command("summary")
                 self.assertEqual(2, code, output)
-                self.assertIn(f"ERROR: Results file is malformed: {self.results_file}: {problem}\n", output)
+                self.assertIn(
+                    f"ERROR: Results file is malformed: {self.results_file}: {problem} {FOREIGN_STEP}\n", output
+                )
         # A pass of every field this tool writes is read.
         whole = [{"label": "first deploy", "results": [{"runtime": "codex", "status": "PASSED", "detail": "ok"}]}]
         self.results_file.write_text(json.dumps([*whole, {"label": "uninstall", "left": ["alpha"]}]), encoding="utf-8")
@@ -831,11 +845,17 @@ class DeployableReportTests(unittest.TestCase):
                 code, output = self.results_command(command)
                 self.assertEqual(2, code, output)
                 self.assertIn(f"ERROR: Cannot read the results file: {self.results_file}: ", output)
+                self.assertTrue(output.endswith(f" {READ_STEP}\n"), output)
         self.results_file.rmdir()
+        self.results_file.write_text("{}", encoding="utf-8")
+        code, output = self.results_command("summary")
+        self.assertEqual(2, code, output)
+        self.assertIn(f"ERROR: Results file is not a JSON array: {self.results_file} {FOREIGN_STEP}\n", output)
+        self.results_file.unlink()
         with mock.patch.object(Path, "replace", side_effect=PermissionError("denied")):
             code, output = self.results_command("layout")
         self.assertEqual(2, code, output)
-        self.assertIn(f"ERROR: Cannot write the results file: {self.results_file}: denied", output)
+        self.assertIn(f"ERROR: Cannot write the results file: {self.results_file}: denied {WRITE_STEP}\n", output)
 
     def test_a_result_no_json_file_can_hold_is_the_write_refusal_and_leaves_the_file_untouched(self) -> None:
         # A runtime's detail is its output, which may hold a lone surrogate no UTF-8 file can hold.
@@ -844,9 +864,12 @@ class DeployableReportTests(unittest.TestCase):
             report._write_results(self.results_file, [{"label": "first deploy", "detail": "\ud800"}])
         self.assertEqual(report.INPUT_ERROR, raised.exception.exit_code)
         self.assertEqual(
-            f"ERROR: Cannot write the results file: {self.results_file}: "
-            "the value holds a lone surrogate U+D800, which UTF-8 cannot encode",
-            str(raised.exception),
+            (
+                f"ERROR: Cannot write the results file: {self.results_file}: "
+                "the value holds a lone surrogate U+D800, which UTF-8 cannot encode",
+                WRITE_STEP,
+            ),
+            raised.exception.lines,
         )
         self.assertEqual(b"[]\n", self.results_file.read_bytes())
 
