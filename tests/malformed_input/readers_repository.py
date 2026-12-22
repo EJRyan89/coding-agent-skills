@@ -7,11 +7,8 @@ line, or a problem line is called through an adapter that raises that answer as 
 
 from __future__ import annotations
 
-import contextlib
-import io
 import json
 import sys
-import tempfile
 from pathlib import Path
 from typing import cast
 from unittest import mock
@@ -37,7 +34,6 @@ from tools import (
     claude_stream,
     context_probe,
     deployable_report,
-    hub_guard,
     mutation_gate,
     plugin_build,
     plugin_canary,
@@ -385,22 +381,6 @@ class _ProtectionGh:
 def _protection(path: Path) -> object:
     document = branch_protection._read(cast(GitHubClient, _ProtectionGh(path)), branch_protection.PROTECTION_ENDPOINT)
     return branch_protection.protection_problems(document, document, document, document, document)
-
-
-# A PreToolUse event of an edit to a file outside every checkout, which the guard reads and lets through.
-HUB_EVENT = json.dumps(
-    {"tool_name": "Write", "tool_input": {"file_path": "example.txt"}, "cwd": tempfile.gettempdir()}
-).encode()
-
-
-def _hub_guard(path: Path) -> object:
-    """The guard on the event as its hook gives it on stdin: an event it skips, or a refusal it prints, is Refused."""
-    printed, noted = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(noted):
-        code = hub_guard.guard(text_of(path))
-    if printed.getvalue() or "hub guard skipped" in noted.getvalue():
-        raise Refused(f"{printed.getvalue()}{noted.getvalue()}")
-    return code
 
 
 # Each Claude Code stream reader reads tools.claude_stream.events, which refuses a JSON line that is no object or that
@@ -843,13 +823,6 @@ READERS = [
         refuses_links=True,
         open_fields="the probe counts each hook event and the handlers its groups list, and a value of another kind "
         "counts as no event or no handler: only bucketed counts of names Claude Code documents reach the profile",
-    ),
-    Reader(
-        "tools.hub_guard.guard",
-        "json",
-        HUB_EVENT,
-        _hub_guard,
-        (Refused,),
     ),
     Reader(
         "tools.runtime_canary.claude_stream",

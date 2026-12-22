@@ -144,18 +144,14 @@ TRUST_BOUNDARY_SCRIPTS = (
     "tests/tools/test_plugin_canary.py",
     "tests/tools/test_runtime_canary.py",
     "tests/tools/test_skill_evals.py",
-    # The hub guard, the readers it reads a command and a checkout through, the platform seam it reads paths and
-    # programs through, and its suites.
-    "tools/hub_guard.py",
+    # The worktree tool's checkout reading, the one Bash grammar, the platform seam paths and programs are read
+    # through, and their suites.
     f"{SKILL_CORE}/bash_syntax.py",
     "tools/worktrees.py",
     "deployer/platform_support.py",
     "tests/tools/test_bash_syntax.py",
-    "tests/tools/test_hub_guard.py",
-    "tests/tools/test_hub_guard_git_options.py",
-    "tests/tools/test_hub_guard_pwsh.py",
     "tests/tools/test_command_wrapper_catalogues.py",
-    # The check that reports a hub the guard let a write reach, which the shepherd and repo-cleanup run.
+    # The check that reports a write that reached the hub, which the shepherd and repo-cleanup run.
     f"{SKILL_CORE}/hub_state.py",
     f"{SKILL_CORE}/test_hub_state.py",
     # The merge shepherd's admission of a pull request whose head branch is in this repository.
@@ -338,7 +334,7 @@ PROFILE_SECTIONS = {
     "trust-boundary": {
         "docs/code-review-operations-contract.md": ["## Threat model", "Formats"],
         "docs/design.md": ["Trust model"],
-        "docs/parallel-sessions.md": ["The guard's contract"],
+        "docs/parallel-sessions.md": ["The hub-state check"],
     },
     "sibling-search": {"docs/implementing-changes.md": ["Pull requests"]},
     "sibling-spellings": {
@@ -346,7 +342,7 @@ PROFILE_SECTIONS = {
         "docs/adding-a-skill.md": ["Validation"],
         "docs/code-review-operations-contract.md": ["## Threat model"],
         "docs/lessons.md": ["## Patterns"],
-        "docs/parallel-sessions.md": ["The guard's contract"],
+        "docs/parallel-sessions.md": ["The hub-state check"],
     },
     "untested-changes": {
         "docs/design.md": ["Tested scripts over prose"],
@@ -773,9 +769,7 @@ class ManifestTests(unittest.TestCase):
                 else trusted - {"skill-audit"}
                 for path in trust_boundary_modules()
             },
-            "tools/hub_guard-powershell.ps1": {"trust-boundary", *script},
             ".claude/settings.json": {"trust-boundary"},
-            "tests/tools/test_hub_guard.py": {"trust-boundary", *script},
             f"{SKILL_CORE}/pdf_tool.py": {"upgrade-notes", *trusted},
             f"{PIPELINE_SCRIPTS}/test_adversarial_inputs.py": {"trust-boundary", "skill-audit", *script},
             "skills/ejryan89-code-review-core/references/review-adapter.schema.json": {"upgrade-notes", "skill-audit"},
@@ -991,29 +985,21 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(named - set(NAMED_ELSEWHERE), {path.rsplit("/", 1)[-1] for path in paths})
         self.assertEqual([], [path for path in paths if "trust-boundary" not in reached([path])[path]])
 
-    def test_the_hub_guard_s_option_suite_reaches_the_trust_boundary_reviewers(self) -> None:
-        # The option suite holds the guard's allowlist of git's options to its catalogues, so a change that loosens
-        # it reaches the reviewers a change to tools/hub_guard.py reaches, and on a fix the sibling-spellings one.
-        path = "tests/tools/test_hub_guard_git_options.py"
-        self.assertIn("trust-boundary", reached([path])[path])
-        on_a_fix = route(MANIFEST, [path], lambda name: True, title="fix(hub-guard): refuse an option")
-        self.assertEqual([path], on_a_fix.get("sibling-spellings"))
-
     def test_the_wrapper_option_catalogues_reach_the_trust_boundary_reviewers(self) -> None:
         # Each catalogue lists a wrapper program's options, and the catalogue suite holds command_wrappers.py's rows,
-        # which the hub guard reads git through, to them, so a change that drops an option loosens what the suite
-        # proves. Each is read from the tree, so a catalogue added later must be routed too.
+        # which git_subcommands reads a wrapped git through, to them, so a change that drops an option loosens what the
+        # suite proves. Each is read from the tree, so a catalogue added later must be routed too.
         catalogues = sorted(path for path in tracked_files() if path.startswith(CATALOGUE_FIXTURES))
         self.assertIn(f"{CATALOGUE_FIXTURES}option-catalogues.json", catalogues)
         self.assertIn(f"{CATALOGUE_FIXTURES}option-catalogues-bsd.json", catalogues)
         self.assertEqual([], [path for path in catalogues if "trust-boundary" not in reached([path])[path]])
-        on_a_fix = route(MANIFEST, catalogues, lambda name: True, title="fix(hub-guard): read a wrapper option")
+        on_a_fix = route(MANIFEST, catalogues, lambda name: True, title="fix(command-wrappers): read a wrapper option")
         self.assertEqual(catalogues, on_a_fix.get("sibling-spellings"))
 
     def test_every_file_the_design_trust_model_names_reaches_the_trust_boundary_reviewer(self) -> None:
         # docs/design.md's trust model names the code that holds each boundary and the suites that hold it, so a file
-        # one of its rows names in code, such as skill_evals.py's refusal of a foreign checkout, the hub guard and its
-        # hook, or a guard's suite, where an open spelling shows, is one the trust-boundary reviewer holds to that row,
+        # one of its rows names in code, such as skill_evals.py's refusal of a foreign checkout, or a guard's suite,
+        # where an open spelling shows, is one the trust-boundary reviewer holds to that row,
         # and so the sibling-spellings reviewer on a fix, unless another route or the row itself holds it for the
         # reason given. A document a row names states the boundary, and the documentation routes review it; a
         # validation policy a row names is the boundary's guard, which the validation-policy route reviews.
@@ -1021,10 +1007,6 @@ class ManifestTests(unittest.TestCase):
         for path in (
             "tools/skill_evals.py",
             "tools/checkout_trust.py",
-            "tools/hub_guard.py",
-            "tools/hub_guard-powershell.ps1",
-            ".claude/settings.json",
-            "tests/tools/test_hub_guard.py",
             f"{PIPELINE_SCRIPTS}/test_adversarial_inputs.py",
         ):
             self.assertIn(path, named)
@@ -1059,20 +1041,20 @@ class ManifestTests(unittest.TestCase):
         # The guard above is only as wide as this reader, so it is held to a row of each kind: a path, a bare file
         # name, a Markdown link it leaves to the documentation routes, and a name that is no file.
         row = (
-            "| A boundary | Held by `tools/hub_guard.py`, `test_review_guard.py`, and `allowed-tools`. | Why. | "
-            "[Parallel sessions](parallel-sessions.md#the-guard) and `skills/audit-ai-config/scripts/`. |"
+            "| A boundary | Held by `tools/checkout_trust.py`, `test_review_guard.py`, and `allowed-tools`. | Why. | "
+            "[Parallel sessions](parallel-sessions.md#the-hub-state-check) and `skills/audit-ai-config/scripts/`. |"
         )
         design = f"# Design\n\n## Trust model\n\n| Boundary | What | Why | Where |\n| --- | --- | --- | --- |\n{row}\n"
         self.assertEqual(
             {
-                "tools/hub_guard.py",
+                "tools/checkout_trust.py",
                 f"{PIPELINE_SCRIPTS}/test_review_guard.py",
                 *(path for path in EXAMINING_SCRIPTS if path.startswith("skills/audit-ai-config/")),
             },
             design_trust_model_files(design),
         )
-        with self.assertRaisesRegex(AssertionError, "tools/hub_guard_renamed.py"):
-            design_trust_model_files(design.replace("tools/hub_guard.py", "tools/hub_guard_renamed.py"))
+        with self.assertRaisesRegex(AssertionError, "tools/checkout_trust_renamed.py"):
+            design_trust_model_files(design.replace("tools/checkout_trust.py", "tools/checkout_trust_renamed.py"))
 
     def test_each_profile_names_trusted_files_the_manifest_declares_and_sections_they_hold(self) -> None:
         # A reviewer reads its briefing from the trusted files its profile names, so a file no specialist declares,

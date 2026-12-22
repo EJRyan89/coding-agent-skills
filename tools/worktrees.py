@@ -3,30 +3,20 @@
 Usage:
   python tools/worktrees.py new <kind> <name>   create .claude/worktrees/<kind>-<name> on branch <kind>/<name>
   python tools/worktrees.py list                one row per worktree: branch, state, ahead/behind main, dirt
-  python tools/worktrees.py guard               runs the hub guard, tools/hub_guard.py, for a session that loaded
-                                                the hook command from before the guard moved there
 
 new takes as the kind a pull request title type, which the title check then holds the branch's pull request to, or inv
 for an investigation, and refuses any other kind with the list of those it takes, exiting 1.
 
 Exit status:
-  0  the worktree was created, the list printed, or the hub guard answered
+  0  the worktree was created or the list printed
   1  an ERROR: line, such as a kind new refuses, or a last line FAILED <reason>
   2  a usage error
-
-The hub guard, the Claude Code PreToolUse hook .claude/settings.json runs, is tools/hub_guard.py. It imports from here
-only what both share: MAIN, same_path, Checkout, checkout_of, existing_directory, is_folder, the branch kinds new takes,
-KINDS, and the name it takes after one, SLUG, and git with its client, CLIENT, and the time one git call of the guard
-may take, GUARD_GIT_TIMEOUT_SECONDS, and it wraps checkout_of and git so that each git call keeps to its reading
-time. This module imports nothing from it, and its guard subcommand
-only runs it as a program.
 """
 
 from __future__ import annotations
 
 import argparse
 import re
-import runpy
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,13 +42,6 @@ TITLE_TYPES = ("feat", "fix", "docs", "test", "refactor", "chore", "ci", "build"
 # The kinds new accepts: a title type, or an investigation's, which may produce no commits and so no pull request.
 INVESTIGATION = "inv"
 KINDS = (*TITLE_TYPES, INVESTIGATION)
-# A Claude Code session keeps the hook command it loaded when it started, so one started before the hub guard
-# moved into hub_guard.py still runs this script's guard subcommand, which runs the guard as its own program.
-HUB_GUARD = Path(__file__).with_name("hub_guard.py")
-INDIRECTION_ALLOWED = {
-    "guard": "runs hub_guard.py as its own program, as the hook it moved to would, for a session that still holds "
-    "the old hook command",
-}
 # What list shows for an ahead or behind count git could not take.
 UNKNOWN = "?"
 
@@ -81,25 +64,20 @@ class UsageError(Exception):
 
 
 # The one git this tool runs: ejryan89-skill-core's client, which starts git at the path the locator finds on this
-# process's PATH, never by its bare name, which Windows looks up in the working directory first, and never on the PATH a
-# judged command is given, which the guard only reads; without git's repository-selecting variables, which would point
-# it at another repository, index, or object store than the checkout's own; with no prompt; and within a time limit.
+# process's PATH, never by its bare name, which Windows looks up in the working directory first; without git's
+# repository-selecting variables, which would point it at another repository, index, or object store than the
+# checkout's own; with no prompt; and within the client's own time limit.
 CLIENT = GitClient()
-# Bounds each git call the hub guard makes through git(), so a git that hangs fails the call well inside the hook's own
-# 30-second timeout in .claude/settings.json. new and list run under the client's own limit, since adding a worktree
-# checks out a tree.
-GUARD_GIT_TIMEOUT_SECONDS = 10.0
 
 
-def git(cwd: Path, *arguments: str, timeout: float | None = GUARD_GIT_TIMEOUT_SECONDS) -> GitResult:
-    """Runs git on the checkout at cwd through CLIENT, within timeout seconds, or the client's own limit for None.
+def git(cwd: Path, *arguments: str) -> GitResult:
+    """Runs git on the checkout at cwd through CLIENT, within the client's own time limit.
 
-    Raises GitError when git is missing, cannot start, or does not finish in time; the hub guard then allows an edit
-    with a note, refuses a command that names git while a guarded hub is in view, and allows any other with a note.
-    new and list end with an ERROR line when it fails the lookup of the checkout that holds the working directory, and
-    with a FAILED line when a later git call fails.
+    Raises GitError when git is missing, cannot start, or does not finish in time. new and list end with an ERROR line
+    when it fails the lookup of the checkout that holds the working directory, and with a FAILED line when a later git
+    call fails.
     """
-    return CLIENT.run(arguments, directory=cwd, timeout=timeout)
+    return CLIENT.run(arguments, directory=cwd)
 
 
 def same_path(left: Path, right: Path) -> bool:
@@ -116,10 +94,9 @@ class Checkout:
         return same_path(self.toplevel, self.hub)
 
 
-def checkout_of(path: Path, timeout: float = GUARD_GIT_TIMEOUT_SECONDS) -> Checkout | None:
+def checkout_of(path: Path) -> Checkout | None:
     """The worktree containing path, and the hub that owns it; None outside a non-bare repository, and inside a git
-    directory, where git has no work tree to show. git answers within timeout seconds, which the hub guard lowers to
-    what is left of its reading time.
+    directory, where git has no work tree to show.
 
     Raises GitError when git answers nonzero for a directory below a checkout, one that a `.git` beside it or above
     it marks, outside any git directory: a checkout git cannot read, as one it refuses to trust, is not one outside
@@ -128,9 +105,7 @@ def checkout_of(path: Path, timeout: float = GUARD_GIT_TIMEOUT_SECONDS) -> Check
     directory = existing_directory(path)
     if directory is None:
         return None
-    result = git(
-        directory, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", timeout=timeout
-    )
+    result = git(directory, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
     lines = output_lines(result.stdout)
     if result.returncode != 0 and below_a_checkout(directory):
         said = reason_line(result.stderr) or f"git rev-parse exited with {result.returncode}"
@@ -184,13 +159,6 @@ def below_a_checkout(directory: Path) -> bool:
 # Subcommands
 
 
-def guard() -> int:
-    """Runs the hub guard as its own program, as the hook it moved to would, with this process's stdin and
-    environment; it exits with the guard's status."""
-    runpy.run_path(str(HUB_GUARD), run_name="__main__")
-    return 0
-
-
 def current_hub() -> Path:
     """The hub of the checkout holding the working directory. A checkout git cannot read, of any kind of GitError, is an
     unknown place, refused naming git's reason, never read as no checkout."""
@@ -227,7 +195,7 @@ def new(kind: str, name: str) -> int:
         reason = flat_text(failure_message(ignored, checked))
         raise UsageError(f"git could not tell whether {WORKTREES.as_posix()}/ is ignored: {reason}")
     adding = ["worktree", "add", "--no-track", "-b", branch, str(path), MAIN]
-    result = git(hub, *adding, timeout=None)
+    result = git(hub, *adding)
     if result.returncode != 0:
         raise UsageError(flat_text(failure_message(adding, result)))
     print(f"Created {platform_support.normalize(path)} on {branch} from {MAIN}.")
@@ -254,7 +222,7 @@ def row(hub: Path, tree: git_worktrees.Worktree) -> Row:
     if not file_presence.is_directory(path, other_is_absent=True):
         state = "not a folder" if file_presence.is_there(path) else "missing"
         return Row(branch, state, "-", "-", "-", shown)
-    counted = git(hub, "rev-list", "--left-right", "--count", f"{MAIN}...{tree.head or 'HEAD'}", timeout=None)
+    counted = git(hub, "rev-list", "--left-right", "--count", f"{MAIN}...{tree.head or 'HEAD'}")
     counts = output_line(counted.stdout).split("\t")
     # A count git could not take is unknown, never read as a branch with commits of its own.
     known = counted.returncode == 0 and len(counts) == 2 and all(count.isdigit() for count in counts)
@@ -295,11 +263,8 @@ def main(arguments: list[str]) -> int:
     create.add_argument("kind", help=f"branch prefix: {', '.join(KINDS)}")
     create.add_argument("name", help="task name")
     commands.add_parser("list", help="survey every worktree of this repository")
-    commands.add_parser("guard", help="run the hub guard, tools/hub_guard.py, for a session started before it moved")
     options = parser.parse_args(arguments)
     try:
-        if options.command == "guard":
-            return guard()
         if options.command == "new":
             return new(options.kind, options.name)
         return list_worktrees()

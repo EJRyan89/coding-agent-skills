@@ -639,8 +639,8 @@ class GitHubTreeReaderFixtures(TreeReaderCase):
 
 
 class GrepGrammarTests(unittest.TestCase):
-    """The policy reads git grep's option grammar from ejryan89-skill-core's git_client, its one home, which the hub
-    guard reads too, so a valued option taught to one is taught to both."""
+    """The policy reads git grep's option grammar from ejryan89-skill-core's git_client, its one home, so a valued
+    option taught there is taught to the policy."""
 
     def test_the_policy_reads_git_grep_s_grammar_from_git_client(self) -> None:
         for name in (

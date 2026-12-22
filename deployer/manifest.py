@@ -495,7 +495,7 @@ def load(path: Path, *, replaced: bool = False) -> Manifest:
         raise DeployError(
             f"ERROR: Manifest schema version '{version}' is newer than supported version {MANIFEST_VERSION}",
             # A newer deployer wrote it, so this checkout is older than the one that last deployed. The pull is the
-            # form a guarded hub allows, since a deployment runs from the hub.
+            # fast-forward that keeps a hub a clean checkout of main, since a deployment runs from the hub.
             "Update this checkout with 'git pull --ff-only origin main', or deploy from the checkout that wrote the "
             "manifest.",
         )

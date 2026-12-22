@@ -1101,7 +1101,7 @@ def test_a_function_name_bash_refuses_defines_nothing_when_bash_runs_it(definiti
         # refuse them before running them: where the rest of the line parses, as when a newline ends the pattern's
         # commands, it runs `x= b` in the shell around the substitution and refuses only the next line. It reads the
         # empty case and the backquoted one as these do. The grammar keeps the one reading of Bash 4 and later and
-        # marks such a substitution, bare_case, which the hub guard refuses while a hub is guarded.
+        # marks such a substitution, bare_case, for a reader to refuse.
         (
             'os=$(case "$(uname)" in Darwin) echo mac;; *) echo linux;; esac)',
             [[], ["uname"], ["echo", "mac"], ["echo", "linux"]],
@@ -1977,8 +1977,7 @@ def test_set_or_shopt_given_a_word_the_text_does_not_settle_is_not_read(text: st
 
 
 def test_parse_reads_a_command_that_turns_on_a_refused_option_as_any_other() -> None:
-    # The hub guard reads a tree by parse and follows no option's effect, so the tree stays Bash's reading up to the
-    # option and past it.
+    # A reader by parse follows no option's effect, so the tree stays Bash's reading up to the option and past it.
     tree = parse("shopt -s extglob\ngit commit -m x")
     assert simple_commands(tree) == [["shopt", "-s", "extglob"], ["git", "commit", "-m", "x"]]
 
@@ -2550,8 +2549,8 @@ def test_a_process_id_before_a_quote_whose_readings_agree_is_read(text: str) -> 
     ],
 )
 def test_parse_reads_a_refused_form_and_the_commands_beside_it_and_the_walk_refuses_it(text: str) -> None:
-    # parse reads the tree as Bash does, so a reader by parse, as the hub guard, still reads the git call beside the
-    # form; the form's refusal rides on its word, which simple_commands and every_command raise.
+    # parse reads the tree as Bash does, so a reader by parse still reads the git call beside the form; the form's
+    # refusal rides on its word, which simple_commands and every_command raise.
     commands = bash_agreement.simple_commands(bash_syntax.parse(text))
     assert [word.raw for word in commands[0].words] == ["git", "commit", "-m", "x"]
     assert commands[1].words[-1].refusal

@@ -2598,11 +2598,11 @@ class ReviewerScenarioTests(unittest.TestCase):
         spec = reviewer_spec()
         spec["expectations"] = [{**clean, "source": "sibling-spellings"}]
         directory = write_reviewer_scenario(self.root, spec)
-        # sibling-spellings routes a fix's change to tools/hub_guard.py, so its expectation judges an added line.
+        # sibling-spellings routes a fix's change to tools/worktrees.py, so its expectation judges an added line.
         pull = json.loads((directory / "pull.json").read_text(encoding="utf-8"))
         (directory / "pull.json").write_text(json.dumps({**pull, "title": "fix: guard"}), encoding="utf-8")
         (directory / "head" / "tools").mkdir()
-        (directory / "head" / "tools" / "hub_guard.py").write_text("GUARD = 1\n", encoding="utf-8")
+        (directory / "head" / "tools" / "worktrees.py").write_text("MAIN = 1\n", encoding="utf-8")
         self.assertEqual(1, len(skill_evals_scenarios.load_scenarios("review-repository", root=self.root)))
         spec["expectations"] = [{**clean, "source": "sibling-spelling"}]
         write_reviewer_scenario(self.root, spec)

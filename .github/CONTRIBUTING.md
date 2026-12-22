@@ -51,7 +51,7 @@ python3 -m venv ~/.venvs/coding-agent-skills
 ~/.venvs/coding-agent-skills/bin/python -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt
 ```
 
-In a clone that guards its hub ([The guard](../docs/parallel-sessions.md#the-guard)), run it from a worktree with the hub's interpreter, as `<hub>/.venv/bin/python -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt`, so the hub stays a clean checkout of `main`.
+In a clone where parallel sessions keep a hub ([Parallel sessions](../docs/parallel-sessions.md)), run it from a worktree with the hub's interpreter, as `<hub>/.venv/bin/python -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt`, so the hub stays a clean checkout of `main`.
 
 `requirements/requirements-dev.in` pins the only ones, `ruff`, `mypy`, `pytest`, and `hypothesis`, the library the generated suites run on, as contributor and CI tools, and `requirements/requirements-dev.txt` is its lock, every package they install pinned and hashed, which the command installs as CI does, checking every hash and building no source distribution, while the deployer and every shipped skill stay standard-library. [Python checks](#python-checks) states what validation runs with them, and [Dependency updates](../docs/dependency-updates.md#development-dependencies) records the decision and how the pins are updated.
 
@@ -80,7 +80,7 @@ python3 -m venv ~/.venvs/coding-agent-skills
 ~/.venvs/coding-agent-skills/bin/python -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt
 ```
 
-Then run validation with that environment's interpreter, `~/.venvs/coding-agent-skills/bin/python -B tests/run_validation.py`. In a clone that guards its hub ([The guard](../docs/parallel-sessions.md#the-guard)), install and validate from a worktree with the interpreter this section creates, so the hub stays a clean checkout of `main`.
+Then run validation with that environment's interpreter, `~/.venvs/coding-agent-skills/bin/python -B tests/run_validation.py`. In a clone where parallel sessions keep a hub, install and validate from a worktree with the interpreter this section creates, so the hub stays a clean checkout of `main`.
 
 ## Working in a worktree
 
@@ -91,7 +91,7 @@ git pull --ff-only origin main
 python tools/worktrees.py new feat '<name>'
 ```
 
-That creates `.claude/worktrees/feat-<name>` on the branch `feat/<name>`; edit, commit, validate, and push from there (in Claude Code, move the session in with `EnterWorktree`). [Parallel sessions](../docs/parallel-sessions.md) explains the layout, the optional hub guard, and how to retire a worktree after its pull request merges.
+That creates `.claude/worktrees/feat-<name>` on the branch `feat/<name>`; edit, commit, validate, and push from there (in Claude Code, move the session in with `EnterWorktree`). [Parallel sessions](../docs/parallel-sessions.md) explains the layout, the hub-state check, and how to retire a worktree after its pull request merges.
 
 ## The repository skills
 

@@ -392,7 +392,7 @@ against a change to a script.
 A fix stays narrow. It adds no allowance: whatever lets more through, a read allowance, a narrower refusal, or a
 reader learning a new form, is a change of its own, with its own adversarial check. It states whether it fails open or
 closed, with a test for each, and fails closed by default at a trust boundary or a write. A reader of another
-program's language, such as the Bash grammar, the PowerShell reader, the hub guard, or a command reader, keeps the
+program's language, such as the Bash grammar, the PowerShell reader, or a command reader, keeps the
 forms it reads and refuses the rest; it learns a new form only when a skill this repository ships writes that form, and
 any other crafted form is a stated limit in its contract. [Decisions](design.md#decisions) gives the reasons.
 
@@ -401,8 +401,8 @@ refuses or fails closed. A gap that gives a wrong result on the real inputs the 
 count, a lost or replaced line, a result accepted that should be refused, or a figure inflated or short, is a defect:
 the pull request that finds it fixes it or files it as a bug, never writes it down as a limit, and no test asserts the
 wrong value. A check's or a guard's miss of a crafted form no repository code writes stays an allowed stated limit, as
-the paragraph above says: a Bash, PowerShell, or Python form a validation policy or a command reader leaves unread, a
-command the hub guard does not see, or a closing-reference spelling `closing_references` names as one it does not see.
+the paragraph above says: a Bash, PowerShell, or Python form a validation policy or a command reader leaves unread, or a
+closing-reference spelling `closing_references` names as one it does not see.
 
 A gap the change itself introduces or exposes, such as a line a script newly prints that its `SKILL.md` does not name,
 a document its rename leaves stale, or a test its new branch lacks, is fixed in the same pull request, even when that
@@ -546,7 +546,7 @@ Each fact has one owner; update the owner in the same change.
 | `docs/skills.md` | Each skill's reference. Generated blocks come from `python tools/skill_reference.py --write`. |
 | `README.md` | The "Included skills" table and the front-door summary. |
 | `docs/adding-a-skill.md` | The skill contract. |
-| `docs/parallel-sessions.md` | Worktrees and the hub guard. |
+| `docs/parallel-sessions.md` | Worktrees and the hub-state check. |
 | `docs/releasing.md` | Versioning, contracts, and the release procedure. |
 | `docs/code-review-operations.md` | Code-review configuration and records. |
 | `docs/dotnet.md` | What the `dotnet` bundle's skills share: its selection, the projects they see, and their requirements. |
