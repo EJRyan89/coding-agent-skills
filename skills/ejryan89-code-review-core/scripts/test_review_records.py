@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from typing import Any, cast
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
 import review_records
 from review_config import verdict_policy
 from review_records import (
@@ -40,6 +42,7 @@ from review_records import (
     validate_record_pair,
     write_record_pair,
 )
+from test_file_lock import writers_opened
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 
@@ -733,6 +736,29 @@ class RecordTests(unittest.TestCase):
             markdown_path.write_bytes(markdown_path.read_bytes() + b"\xff")
             with self.assertRaisesRegex(RecordError, r"^Review Markdown .*review\.md is not UTF-8: "):
                 validate_record_pair(json_path, markdown_path)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+    def test_a_fifo_in_the_markdown_s_place_is_refused_before_anything_opens_it(self) -> None:
+        record = build_record(
+            valid_request(),
+            validate_adapter_result(
+                valid_adapter_result(),
+                expected_repository="example/one",
+                expected_number=12,
+                expected_head_sha="b" * 40,
+            ),
+            version=1,
+            policy={"request_changes_for": ["MUST_FIX"], "should_fix_threshold": 3},
+            reviewed_at="2026-01-01T00:00:00+00:00",
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            json_path, markdown_path = Path(temporary) / "review.json", Path(temporary) / "review.md"
+            write_record_pair(json_path, markdown_path, record)
+            markdown_path.unlink()
+            os.mkfifo(markdown_path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+            with writers_opened(markdown_path) as opened, self.assertRaises(file_presence.NotAFile):
+                validate_record_pair(json_path, markdown_path)
+        self.assertEqual([], opened)
 
     def test_a_record_pair_without_artifact_hashes_is_refused(self) -> None:
         # The contract reads a null `artifacts` as absent, and an archived pair without them cannot be verified.

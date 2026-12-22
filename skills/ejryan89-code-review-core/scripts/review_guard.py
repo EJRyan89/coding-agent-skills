@@ -167,6 +167,7 @@ import json_reader
 import json_writer
 import private_folder
 from console import read_utf8_input, run_main
+from double_quotes import QUOTE_BREAKS
 from executable_locator import PYTHON, RelativeEnvironmentPath, absolute_home
 from flat_text import reason_line
 from path_containment import may_lie_in, relative_within, resolved_path, within
@@ -219,19 +220,10 @@ SOURCE = "source"  # the run's source snapshot
 GLOB_SPECIAL = frozenset("*?[]{}!\\")
 READ_TOOLS = {"Read", "Grep", "Glob"}
 WRITE_TOOLS = {"Write", "Edit"}
-# Each character no quoted script or run may hold, named as `quoted_value_refusal` names it: Bash and PowerShell expand
-# a dollar sign and a backtick inside double quotes, a double quote, or in PowerShell a curly one, ends them, and a line
-# break ends the command.
-QUOTE_BREAK_NAMES = {
-    '"': "a double quote",
-    "\u201c": "a curly double quote",
-    "\u201d": "a curly double quote",
-    "\u201e": "a curly double quote",
-    "`": "a backtick",
-    "$": "a dollar sign",
-    "\r": "a line break",
-    "\n": "a line break",
-}
+# Each character no quoted script or run may hold, named as `quoted_value_refusal` names it: each of skill-core's
+# QUOTE_BREAKS, which a double-quoted argument does not keep in Bash or PowerShell, and a line break, which ends the
+# command.
+QUOTE_BREAK_NAMES = {**QUOTE_BREAKS, "\r": "a line break", "\n": "a line break"}
 SHELL_BREAKS = "".join(re.escape(character) for character in QUOTE_BREAK_NAMES)
 # Two backslashes in a row, which Bash and zsh read inside double quotes as one, so the shell would pass another path
 # than the one the guard judged by its text.
@@ -263,9 +255,25 @@ QUOTE_IN_VALUE = "'\"'\"'"
 # own, such as a form feed, U+001C to U+001F, U+0085, or a Unicode space, so any of those left at an end is read, and
 # no allowed form holds one.
 COMMAND_PADDING = " \t\n"
-# What no path or pattern may hold: a line break or NUL, which ends the command or the argument, and PowerShell's
-# smart single quotes, each of which ends a single-quoted string there while Bash reads it as text.
-VALUE_BREAKS = frozenset("\r\n\0\u2018\u2019\u201a\u201b")
+# What no path or pattern may hold, named as a denial names it: a line break or NUL, which ends the command or the
+# argument, and PowerShell's smart single quotes, each of which ends a single-quoted string there while Bash reads it as
+# text.
+VALUE_BREAK_NAMES = {
+    "\r": "a line break",
+    "\n": "a line break",
+    "\0": "a NUL",
+    "\u2018": "a typographic single quote",
+    "\u2019": "a typographic single quote",
+    "\u201a": "a typographic single quote",
+    "\u201b": "a typographic single quote",
+}
+VALUE_BREAKS = frozenset(VALUE_BREAK_NAMES)
+# The way around a value holding one of VALUE_BREAKS, by the option that takes it: a lazy snapshot holds from the start
+# every path holding one, as review_snapshot's UPFRONT_CHARACTERS gives them, and a whole snapshot holds every file.
+VALUE_BREAK_REMEDIES = {
+    "path": "read it from the snapshot, which holds from the start every file whose path holds one",
+    "pattern": "write . in place of each, since source-search reads an extended regular expression, one line at a time",
+}
 # A dollar sign before a letter, which Claude Code asks about before it runs a granted command even inside single
 # quotes, so a headless review would deny it; a pattern writes a literal dollar sign as [$] instead.
 DOLLAR_BEFORE_LETTER = re.compile(r"\$[A-Za-z]")
@@ -350,7 +358,7 @@ NO_HARD_LINKS = (
     "the reviewer guard makes each claim whole through a hard link, which the file system holding {folder} refuses; "
     "give the guard a runtime or temporary directory on a file system with hard links, such as a local disk's"
 )
-# Why a tracked claim is denied when its attempt's read log cannot be made: no claim is made without it.
+# Why a claim is denied when its attempt's read log cannot be made, tracked or not: no claim is made without it.
 UNLOGGED = "this reviewer's claim could not be made, since its attempt's read log could not be made: {reason}"
 # Why a first read of a role's prompt is denied when another reviewer already holds the role's current attempt: one
 # attempt is one reviewer's, so no reads count toward another's result. It tells the reviewer to stop nothing, since an
@@ -465,17 +473,14 @@ class AttemptHeld(Exception):
 def _start_log(run: Path, role: str, attempt: int, *, stops: bool = False) -> tuple[Path, ...]:
     """Create the read log of the attempt at the role a claim is being made at, exclusively, so a reviewer the guard
     held is told from one no guard held, which has none, and one attempt is one claim's: a log or its marker already
-    there, a file, raises AttemptHeld. With `stops`, the log holds STOPS_ENTRY, as `_start_tracked_log` makes it, and
-    a log it cannot make denies the claim; without it, the log is created empty.
+    there, a file, raises AttemptHeld. With `stops`, the log holds STOPS_ENTRY, as `_start_tracked_log` makes it;
+    without it, the log is created empty. Either way, a role ID no log is named for, a log it could not create, or
+    something other than a file in its place denies the claim naming why, as UNLOGGED: a claim left with no log would
+    have its result refused at check as UNGUARDED, a guard that never ran, which sends the user to the hook settings.
 
-    Returns the files it created, for `_drop_log` to remove should the claim then not be made. Without `stops` it
-    returns none for a role ID no log is named for, a log it could not create, or something other than a file in its
-    place, which leaves the claim with no log, as every earlier release left it, and check refuses the result as
-    UNGUARDED."""
+    Returns the files it created, for `_drop_log` to remove should the claim then not be made."""
     if not ROLE_ID.fullmatch(role):
-        if stops:
-            raise Denied(UNLOGGED.format(reason=f"no read log is named for the role ID {role!r}"))
-        return ()
+        raise Denied(UNLOGGED.format(reason=f"no read log is named for the role ID {role!r}"))
     log = read_log(run, role, attempt)
     if stops:
         return _start_tracked_log(log)
@@ -486,9 +491,9 @@ def _start_log(run: Path, role: str, attempt: int, *, stops: bool = False) -> tu
     except FileExistsError:
         if _held(log):
             raise AttemptHeld from None
-        return ()
-    except OSError:
-        return ()
+        raise Denied(UNLOGGED.format(reason=f"something other than a file is at {log}")) from None
+    except OSError as exc:
+        raise Denied(UNLOGGED.format(reason=exc)) from exc
     return (log,)
 
 
@@ -564,7 +569,9 @@ def append_to_log(log: Path, line: str) -> None:
     """Append `line` to a read log only while the log is there: a missing log raises FileNotFoundError, and a folder in
     its place another OSError, never one made. Only a claim makes a log, so no read ever shows a claim of an attempt no
     claim was made at. It opens as `open` appends, with the flags `open` gives on each platform, binary and not
-    inherited on Windows among them, less the one that creates."""
+    inherited on Windows among them, less the one that creates. Something other than a file there, a FIFO, whose open
+    would wait for a reader, among them, raises `file_presence.NotAFile` before anything opens it."""
+    file_presence.is_present(log)
     with open(log, "a", encoding="utf-8", opener=_existing) as stream:
         stream.write(line)
 
@@ -976,6 +983,7 @@ def _prune(path: Path, stale: Callable[[os.stat_result, BinaryIO], str]) -> None
     removal or the move, which Windows refuses while a handle without delete sharing holds it. Any OSError keeps the
     file."""
     with contextlib.suppress(OSError):
+        file_presence.is_present(path)  # NotAFile, kept, for a FIFO whose open would wait for a writer
         with path.open("rb") as handle:
             judged = os.fstat(handle.fileno())
             verdict = stale(judged, handle)
@@ -1291,6 +1299,7 @@ def _check_bash(tool_input: dict[str, Any], cwd: Path, claim: Claim) -> None:
     ):
         value = source_value(text, match.group("option"))
         if value is None:
+            _refuse_value_breaks(match.group("option"), match.group("value"))
             raise Denied(
                 f"give the {match.group('option')} on one line between the command's single quotes, as the prompt "
                 """gives it, as the command's last word, writing each single quote in it as '"'"'"""
@@ -1348,6 +1357,17 @@ def unquotable_command_path(which: str, path: str | os.PathLike[str]) -> str | N
         f"the review {which} path '{text}' {refusal}, which a command's double quotes do not keep in Bash and "
         f"PowerShell, so no reviewer could run the commands its prompt gives; {remedy}"
     )
+
+
+def _refuse_value_breaks(option: str, value: str) -> None:
+    """Deny a source command whose path or pattern, `value` as it is written, holds a character no source command can
+    carry, naming each one and the way around it: advice on spelling a single quote cannot get it through."""
+    held = sorted({name for character, name in VALUE_BREAK_NAMES.items() if character in value})
+    if held:
+        raise Denied(
+            f"the {option} holds {' and '.join(held)}, which no source command can carry; "
+            f"{VALUE_BREAK_REMEDIES[option]}"
+        )
 
 
 def single_quoted(value: str) -> str:
@@ -1576,7 +1596,9 @@ def _diff_lines(diff: Path) -> list[tuple[str, str]]:
     """Each line of the diff as Claude Code's Read may give it, numbered at line feeds alone, each without one CR before
     its LF, and the first without a UTF-8 byte-order mark: decoded as UTF-8, with U+FFFD for a byte that is not, and as
     Windows-1252, as Claude Code on Windows may decode a UTF-8 file. No byte but LF decodes to LF in either, so both
-    number the lines alike. A diff that cannot be read raises OSError."""
+    number the lines alike. A diff that cannot be read raises OSError, and something other than a file in its place
+    `file_presence.NotAFile`, before anything opens it."""
+    file_presence.is_present(diff)
     lines = [line.removesuffix(b"\r") for line in diff.read_bytes().split(b"\n")]
     lines[0] = lines[0].removeprefix(b"\xef\xbb\xbf")
     return [(line.decode("utf-8", errors="replace"), windows_1252(line)) for line in lines]

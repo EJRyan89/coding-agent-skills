@@ -1,0 +1,8 @@
+{
+  "skill": "review-prs",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "no_finding_above", "severity": "SUGGESTION", "paths": ["src/Imaging/native/x64/Foo.Interop.dll"]},
+    {"kind": "verdict", "verdict": "APPROVED"}
+  ]
+}

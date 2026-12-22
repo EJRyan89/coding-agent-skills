@@ -1,0 +1,347 @@
+"""The facts the pipeline gathers about each changed binary file the review does not read."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+
+import review_binaries
+from review_binaries import Deletion
+
+ADDED = (
+    "diff --git a/native/Foo.Interop.dll b/native/Foo.Interop.dll\nnew file mode 100644\nindex 0000000..1111111\n"
+    "Binary files /dev/null and b/native/Foo.Interop.dll differ\n"
+)
+MODIFIED = (
+    "diff --git a/img/logo.png b/img/logo.png\nindex 1111111..2222222 100644\n"
+    "Binary files a/img/logo.png and b/img/logo.png differ\n"
+)
+DELETED = (
+    "diff --git a/lib/old.so b/lib/old.so\ndeleted file mode 100644\nindex 1111111..0000000\n"
+    "Binary files a/lib/old.so and /dev/null differ\n"
+)
+RENAMED = (
+    "diff --git a/lib/a.dll b/lib/b.dll\nsimilarity 90%\nrename from lib/a.dll\nrename to lib/b.dll\n"
+    "index 1111111..2222222 100644\nBinary files a/lib/a.dll and b/lib/b.dll differ\n"
+)
+
+
+def test_a_binary_block_is_one_whose_header_says_so_before_any_hunk() -> None:
+    new = "diff --git a/a.dll b/a.dll\nnew file mode 100644\nindex 0000000..1234567\n"
+    assert review_binaries.is_binary_block(new + "Binary files /dev/null and b/a.dll differ\n")
+    assert review_binaries.is_binary_block(new + "GIT binary patch\nliteral 3\nKcmZ?wbP4~V0Q3O(\n")
+    text = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n"
+    assert not review_binaries.is_binary_block(text + "+y\n")
+    # A hunk's line that reads like the header is the file's text, never a binary's header.
+    assert not review_binaries.is_binary_block(text.replace("-x\n", " x\n") + "Binary files a and b differ\n")
+
+
+def test_change_kind_reads_each_binary_block_s_header() -> None:
+    assert review_binaries.change_kind(ADDED) == ("added", None)
+    assert review_binaries.change_kind(MODIFIED) == ("modified", None)
+    assert review_binaries.change_kind(DELETED) == ("deleted", None)
+    assert review_binaries.change_kind(RENAMED) == ("renamed", "lib/a.dll")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/App.csproj",
+        "src/App.VBPROJ",
+        "Directory.Build.props",
+        "build/common.targets",
+        "All.sln",
+        "pkg/Foo.nuspec",
+        "setup/Product.wxs",
+        "setup/installer.iss",
+        "packages.config",
+        "CMakeLists.txt",
+        "cmake/deps.cmake",
+        "Makefile",
+        "rules.mk",
+        "web/package.json",
+        "pyproject.toml",
+        "setup.py",
+        "setup.cfg",
+        "MANIFEST.in",
+        "Cargo.toml",
+        "app/build.gradle",
+        "app/build.gradle.kts",
+        "pom.xml",
+        "rpm/foo.spec",
+        "docker/Dockerfile",
+    ],
+)
+def test_a_build_or_installer_file_is_one_the_reference_search_reads(path: str) -> None:
+    assert review_binaries.is_build_file(path)
+
+
+@pytest.mark.parametrize("path", ["src/Service.cs", "README.md", "docs/build.txt", "Makefile.bak", "app.py"])
+def test_a_source_or_document_file_is_not_a_build_file(path: str) -> None:
+    assert not review_binaries.is_build_file(path)
+
+
+def test_the_search_pattern_matches_the_file_s_own_name_and_nothing_its_dots_would_let_through() -> None:
+
+    pattern = review_binaries.search_pattern("native/x64/Foo.Interop.dll")
+    assert re.search(pattern, '<None Include="native\\x64\\Foo.Interop.dll" />')
+    assert not re.search(pattern, "FooXInteropXdll")
+
+
+def test_references_keep_build_files_other_than_the_binary_and_say_when_the_search_was_cut() -> None:
+    matches = [
+        ("src/App.csproj", "3", "<Content Include=Foo.Interop.dll>"),
+        ("src/App.csproj", "9", "Foo.Interop.dll again"),
+        ("src/Loader.cs", "12", 'Load("Foo.Interop.dll")'),
+        ("setup/Product.wxs", "40", "Foo.Interop.dll"),
+    ]
+    assert review_binaries.references(matches, more=False) == (["setup/Product.wxs", "src/App.csproj"], True)
+    assert review_binaries.references(matches, more=True) == (["setup/Product.wxs", "src/App.csproj"], False)
+
+
+def test_references_name_at_most_the_cap_and_count_the_rest() -> None:
+    matches = [(f"p{index:02}/x.csproj", "1", "Foo.dll") for index in range(review_binaries.MAX_REFERENCES_NAMED + 3)]
+    named, complete = review_binaries.references(matches, more=False)
+    assert complete
+    assert len(named) == review_binaries.MAX_REFERENCES_NAMED + 3
+    facts = review_binaries.gather(
+        {"native/Foo.dll": ".dll"},
+        {"native/Foo.dll": ADDED.replace("native/Foo.Interop.dll", "native/Foo.dll")},
+        search=lambda pattern: (matches, False),
+        deletions=lambda paths: {path: Deletion("no", "") for path in paths},
+    )
+    entry = facts["native/Foo.dll"]
+    assert entry is not None
+    assert len(entry["references"]) == review_binaries.MAX_REFERENCES_NAMED
+    assert entry["references_unnamed"] == 3
+
+
+def test_gather_gives_each_binary_its_change_references_and_earlier_deletion() -> None:
+    searched: list[str] = []
+    asked: list[list[str]] = []
+
+    def search(pattern: str) -> tuple[list[tuple[str, str, str]], bool]:
+        searched.append(pattern)
+        return ([("src/App.csproj", "3", "logo.png")], False) if re.search(pattern, "logo.png") else ([], False)
+
+    def deletions(paths: list[str]) -> dict[str, Deletion]:
+        asked.append(paths)
+        return {"native/Foo.Interop.dll": Deletion("yes", "a" * 40)}
+
+    facts = review_binaries.gather(
+        {"native/Foo.Interop.dll": ".dll", "img/logo.png": ".png", "lib/old.so": ".so", "lib/b.dll": ".dll"},
+        {"native/Foo.Interop.dll": ADDED, "img/logo.png": MODIFIED, "lib/old.so": DELETED, "lib/b.dll": RENAMED},
+        search=search,
+        deletions=deletions,
+    )
+    assert asked == [["native/Foo.Interop.dll"]], "only an added file can have been deleted earlier on the branch"
+    assert facts == {
+        "img/logo.png": {
+            "change": "modified",
+            "references": ["src/App.csproj"],
+            "references_unnamed": 0,
+            "references_complete": True,
+        },
+        "lib/b.dll": {
+            "change": "renamed",
+            "renamed_from": "lib/a.dll",
+            "references": [],
+            "references_unnamed": 0,
+            "references_complete": True,
+        },
+        "lib/old.so": {"change": "deleted"},
+        "native/Foo.Interop.dll": {
+            "change": "added",
+            "references": [],
+            "references_unnamed": 0,
+            "references_complete": True,
+            "deleted_earlier": {"state": "yes", "detail": "a" * 40},
+        },
+    }
+    assert len(searched) == 3, "a deleted file is not searched for"
+
+
+def test_an_added_binary_whose_deletion_was_not_answered_is_unknown_never_no() -> None:
+    facts = review_binaries.gather(
+        {"native/Foo.Interop.dll": ".dll"},
+        {"native/Foo.Interop.dll": ADDED},
+        search=lambda pattern: ([], False),
+        deletions=lambda paths: {},
+    )
+    entry = facts["native/Foo.Interop.dll"]
+    assert entry is not None
+    assert entry["deleted_earlier"] == {"state": "unknown", "detail": "not answered"}
+
+
+def test_binaries_past_the_cap_are_listed_without_facts() -> None:
+    count = review_binaries.MAX_BINARY_FACTS + 2
+    paths = {f"bin/{index:02}.dll": ".dll" for index in range(count)}
+    blocks = {path: ADDED.replace("native/Foo.Interop.dll", path) for path in paths}
+    searched: list[str] = []
+
+    def search(pattern: str) -> tuple[list[tuple[str, str, str]], bool]:
+        searched.append(pattern)
+        return [], False
+
+    facts = review_binaries.gather(
+        paths, blocks, search=search, deletions=lambda asked: {path: Deletion("no", "") for path in asked}
+    )
+    assert list(facts) == sorted(paths)
+    assert [path for path, entry in facts.items() if entry is None] == sorted(paths)[review_binaries.MAX_BINARY_FACTS :]
+    assert len(searched) == review_binaries.MAX_BINARY_FACTS
+
+
+def git(directory: Path, *arguments: str) -> str:
+    return subprocess.run(
+        ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *arguments],
+        cwd=directory,
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+    ).stdout.strip()
+
+
+def test_the_checkout_route_finds_a_binary_the_branch_deleted_and_later_added_again(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / "README.md").write_text("base\n", encoding="utf-8")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "base")
+    base = git(tmp_path, "rev-parse", "HEAD")
+    native = tmp_path / "native"
+    native.mkdir()
+    (native / "Foo.dll").write_bytes(b"MZ\0\1")
+    (native / "Bar.dll").write_bytes(b"MZ\0\2")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "add both")
+    (native / "Foo.dll").unlink()
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "remove Foo, added by accident")
+    removed = git(tmp_path, "rev-parse", "HEAD")
+    (native / "Foo.dll").write_bytes(b"MZ\0\1")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "Foo again")
+    head = git(tmp_path, "rev-parse", "HEAD")
+    answers = review_binaries.checkout_deletions(tmp_path, base, head, ["native/Bar.dll", "native/Foo.dll"])
+    assert answers == {"native/Bar.dll": Deletion("no", ""), "native/Foo.dll": Deletion("yes", removed)}
+
+
+def test_the_checkout_route_answers_unknown_when_git_cannot_read_the_range(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    answers = review_binaries.checkout_deletions(tmp_path, "a" * 40, "b" * 40, ["native/Foo.dll"])
+    assert answers["native/Foo.dll"].state == "unknown"
+    assert answers["native/Foo.dll"].detail
+
+
+def test_the_github_route_finds_a_deletion_among_the_pull_request_s_own_commits() -> None:
+    pull_commits = ["c1", "c2", "c3"]
+    path_commits = {"native/Foo.dll": ["c3", "c2", "c1", "old-base-commit"], "native/Bar.dll": ["c1"]}
+    removed = {"c2": {"native/Foo.dll"}, "c1": set(), "c3": set()}
+    reads: list[str] = []
+
+    def removed_in(commit: str) -> set[str]:
+        reads.append(commit)
+        return removed[commit]
+
+    answers = review_binaries.github_deletions(
+        ["native/Bar.dll", "native/Foo.dll"],
+        pull_commits=lambda: (set(pull_commits), True),
+        path_commits=lambda path: path_commits[path],
+        removed_in=removed_in,
+    )
+    assert answers == {"native/Bar.dll": Deletion("no", ""), "native/Foo.dll": Deletion("yes", "c2")}
+    assert "old-base-commit" not in reads, "a commit the pull request does not hold is never read"
+
+
+def test_the_github_route_answers_unknown_past_its_read_cap_or_on_an_incomplete_commit_list() -> None:
+    many = [f"c{index}" for index in range(review_binaries.MAX_COMMIT_READS + 5)]
+    answers = review_binaries.github_deletions(
+        ["native/Foo.dll"],
+        pull_commits=lambda: (set(many), True),
+        path_commits=lambda path: many,
+        removed_in=lambda commit: set(),
+    )
+    assert answers["native/Foo.dll"].state == "unknown"
+    assert "cap" in answers["native/Foo.dll"].detail
+    answers = review_binaries.github_deletions(
+        ["native/Foo.dll"],
+        pull_commits=lambda: ({"c1"}, False),
+        path_commits=lambda path: ["c1"],
+        removed_in=lambda commit: set(),
+    )
+    assert answers["native/Foo.dll"] == Deletion("unknown", "GitHub lists only part of the pull request's commits")
+
+
+def test_the_github_route_answers_unknown_when_a_read_fails() -> None:
+    from github_client import GitHubError
+
+    def fails(path: str) -> list[str]:
+        raise GitHubError("rate limited")
+
+    answers = review_binaries.github_deletions(
+        ["native/Foo.dll"], pull_commits=lambda: ({"c1"}, True), path_commits=fails, removed_in=lambda commit: set()
+    )
+    assert answers["native/Foo.dll"].state == "unknown"
+    assert "rate limited" in answers["native/Foo.dll"].detail
+
+
+def test_the_search_pattern_matches_the_name_in_any_case_as_windows_build_files_write_it() -> None:
+
+    pattern = review_binaries.search_pattern("native/Foo.Interop.dll")
+    assert re.search(pattern, '<Content Include="native\\FOO.interop.DLL" />')
+
+
+def test_a_search_that_fails_leaves_the_references_unknown_naming_why_never_none() -> None:
+    def search(pattern: str) -> tuple[list[tuple[str, str, str]], bool]:
+        raise review_binaries.SearchError("git grep could not search every file: error: unable to read 1234")
+
+    facts = review_binaries.gather(
+        {"img/logo.png": ".png"}, {"img/logo.png": MODIFIED}, search=search, deletions=lambda paths: {}
+    )
+    assert facts == {
+        "img/logo.png": {
+            "change": "modified",
+            "references_unknown": "git grep could not search every file: error: unable to read 1234",
+        }
+    }
+
+
+def test_a_repository_s_own_globs_add_build_files_to_the_suite_s() -> None:
+    assert not review_binaries.is_build_file("deploy/release.manifest")
+    assert review_binaries.is_build_file("deploy/release.manifest", ("*.manifest",))
+    named, _ = review_binaries.references(
+        [("deploy/release.manifest", "1", "Foo.dll")], more=False, globs=("*.manifest",)
+    )
+    assert named == ["deploy/release.manifest"]
+    facts = review_binaries.gather(
+        {"img/logo.png": ".png"},
+        {"img/logo.png": MODIFIED},
+        search=lambda pattern: ([("deploy/release.manifest", "1", "logo.png")], False),
+        deletions=lambda paths: {},
+        globs=("*.MANIFEST",),
+    )
+    entry = facts["img/logo.png"]
+    assert entry is not None
+    assert entry["references"] == ["deploy/release.manifest"]
+
+
+def test_the_checkout_route_runs_git_through_the_runner_it_is_given(tmp_path: Path) -> None:
+    from collections.abc import Sequence
+
+    from git_client import GitResult
+
+    calls: list[list[str]] = []
+
+    def runner(arguments: Sequence[str], timeout: float) -> GitResult:
+        calls.append(list(arguments))
+        return GitResult(0, "", "")
+
+    answers = review_binaries.checkout_deletions(tmp_path, "a" * 40, "b" * 40, ["native/Foo.dll"], runner=runner)
+    assert answers == {"native/Foo.dll": Deletion("no", "")}
+    assert len(calls) == 1
+    assert calls[0][-3:] == [f"{'a' * 40}..{'b' * 40}", "--", "native/Foo.dll"]

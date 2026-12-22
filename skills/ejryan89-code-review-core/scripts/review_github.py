@@ -25,6 +25,8 @@ from review_state import utc_date
 from typed_fields import FieldError, FieldReader
 
 PULL_PAGE_SIZE = 100  # the most GitHub's REST API returns per page
+# The most commits GitHub lists of one pull request; a pull request with more has the rest left off.
+PULL_COMMITS_LISTED = 250
 # The entries GitHub's contents API answers as one object that is not a file, in words: a symbolic link whose target
 # is not a file in the repository, and a submodule.
 NOT_FILE_ENTRIES = {"symlink": "symbolic link", "submodule": "submodule"}
@@ -548,6 +550,50 @@ class GitHubClient:
         ARGUMENTS.hex_digest(base, "base commit", 40, 64)
         ARGUMENTS.hex_digest(head, "head commit", 40, 64)
         return read_merge_base_commit(self.api_json(f"repos/{repository}/compare/{base}...{head}?per_page=1"))
+
+    def list_pull_commit_ids(self, repository: str, number: int) -> tuple[set[str], bool]:
+        """The pull request's own commits, and whether GitHub listed them all: it lists at most PULL_COMMITS_LISTED,
+        so a list that long may be cut."""
+        repository = validate_repository_identity(repository)
+        ARGUMENTS.integer(number, "pull number", minimum=1)
+        pages = self.api_json(f"repos/{repository}/pulls/{number}/commits?per_page={PULL_PAGE_SIZE}", paginate=True)
+        listed = READ.array(pages, "pages", lambda page, path: READ.array(page, path, READ.json_object))
+        commits = {
+            READ.hex_digest(commit.get("sha"), f"pages[{index}][{place}].sha", 40, 64)
+            for index, page in enumerate(listed)
+            for place, commit in enumerate(page)
+        }
+        return commits, sum(len(page) for page in listed) < PULL_COMMITS_LISTED
+
+    def list_path_commit_ids(self, repository: str, head: str, path: str) -> list[str]:
+        """The commits the head reaches that touched `path`, newest first, from GitHub's first page of them."""
+        repository = validate_repository_identity(repository)
+        ARGUMENTS.hex_digest(head, "head commit", 40, 64)
+        answer = self.api_json(
+            f"repos/{repository}/commits?sha={head}&path={quote(path, safe='/')}&per_page={PULL_PAGE_SIZE}"
+        )
+        commits = READ.array(answer, "commits", READ.json_object)
+        return [
+            READ.hex_digest(commit.get("sha"), f"commits[{index}].sha", 40, 64) for index, commit in enumerate(commits)
+        ]
+
+    def removed_paths(self, repository: str, commit: str) -> set[str]:
+        """The paths `commit` deletes, from every page of its files."""
+        repository = validate_repository_identity(repository)
+        ARGUMENTS.hex_digest(commit, "commit", 40, 64)
+        pages = READ.array(
+            self.api_json(f"repos/{repository}/commits/{commit}?per_page={PULL_PAGE_SIZE}", paginate=True),
+            "pages",
+            READ.json_object,
+        )
+        removed: set[str] = set()
+        for index, page in enumerate(pages):
+            for place, entry in enumerate(READ.array(page.get("files", []), f"pages[{index}].files", READ.json_object)):
+                where = f"pages[{index}].files[{place}]"
+                path = READ.repository_path(entry.get("filename"), f"{where}.filename")
+                if READ.string(entry.get("status"), f"{where}.status") == "removed":
+                    removed.add(path)
+        return removed
 
     def get_file_blob(self, repository: str, commit: str, path: str, *, maximum: int) -> tuple[str, bytes | None]:
         """The blob id of the file at `path` in `commit`, and its bytes, or None for a file over `maximum` bytes, whose

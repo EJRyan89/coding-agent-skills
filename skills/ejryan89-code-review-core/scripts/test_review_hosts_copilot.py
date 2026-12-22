@@ -22,11 +22,13 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
 import review_hosts
 from git_client import GitClient
 from review_hosts import HostSuperseded, ProcessResult, run_copilot
 from review_runtime import RuntimeContractError, RuntimeContractFieldError, stamp_source_snapshot
 from review_specialists import render_entrypoint_prompt
+from test_file_lock import writers_opened
 from test_job_tree import SHORT_LIMIT_SECONDS, FailingKernel, SignalledTree, ended
 from test_review_archive import unstatable
 from test_review_io import LONE_SURROGATE, REPEATED_KEY_JSON, REPEATED_KEY_REASON, STEERED_KEY, UNPARSEABLE_JSON
@@ -1152,6 +1154,16 @@ class MaterializationRecordTests(unittest.TestCase):
                 (self.root / "materialization.json").write_bytes(content)
                 with self.assertRaisesRegex(RuntimeContractError, r"\AReviewer materialization metadata is invalid: ."):
                     review_hosts.materialized_reviewer_entrypoint(self.root)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+    def test_a_fifo_in_the_record_s_place_is_refused_before_anything_opens_it(self) -> None:
+        record = self.root / "materialization.json"
+        os.mkfifo(record)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        with writers_opened(record) as opened, self.assertRaises(RuntimeContractError) as raised:
+            review_hosts.materialized_reviewer_entrypoint(self.root)
+        self.assertEqual([], opened)
+        self.assertIsInstance(raised.exception.__cause__, file_presence.NotAFile)
+        self.assertRegex(str(raised.exception), r"\AReviewer materialization metadata is invalid: .*not a file")
 
     def test_a_record_that_repeats_a_key_is_refused_without_its_text(self) -> None:
         (self.root / "materialization.json").write_bytes(REPEATED_KEY_JSON)

@@ -15,7 +15,7 @@ import os
 import posixpath
 import re
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -71,6 +71,14 @@ PULL_NUMBER = r"[1-9][0-9]{0,9}"
 # matches a pull request only by a key whose repository is an identity, and sets only such a key.
 STATUS_OVERRIDE_KEY_PATTERN = re.compile(rf"[{REPOSITORY_CHARACTERS}]+/[{REPOSITORY_CHARACTERS}]+#{PULL_NUMBER}")
 RUNTIME_HOSTS = {"auto", "claude-code", "codex", "copilot-cli"}
+# Pi (https://github.com/earendil-works/pi) reads the runtime adapters under ~/.agents/skills too, but code review does
+# not run there yet: a Pi session cannot start the subagents a review's roles need, nor ask before a command runs, and a
+# review records the runtime that runs it. `--host pi` is refused as support in progress until that support lands, and
+# a session Pi started, which these variables mark in every process it starts (its environment-variables page), is
+# refused whatever runtime it names. AI_AGENT is a name several runtimes set, so only Pi's value counts there.
+PI_HOST = "pi"
+PI_SUPPORT_URL = "https://github.com/EJRyan89/coding-agent-skills/issues/4072"
+PI_MARKERS = ("AI_AGENT", "PI_CODING_AGENT")
 TOP_LEVEL_KEYS = {
     "schema_version",
     "default_repository_set",
@@ -121,7 +129,14 @@ TRUSTED_REF_NAMESPACES = ("refs/heads/", "refs/tags/", "refs/remotes/")
 # What git reads in a name as revision syntax, reaching a commit other than the ref's own (`~1`, `^`, `:path`, `@{0}`),
 # or never allows in a ref name at all (`..`, a wildcard, a backslash, whitespace, a control character).
 REVISION_SYNTAX = re.compile(r"[~^:?*\[\\\s\x00-\x1f\x7f]|@\{|\.\.")
-REPOSITORY_KEYS = {"reviewer", "checkout_path", "snapshot_exclude", "unreviewed_suffixes", "batch_size"}
+REPOSITORY_KEYS = {
+    "reviewer",
+    "checkout_path",
+    "snapshot_exclude",
+    "unreviewed_suffixes",
+    "binary_reference_globs",
+    "batch_size",
+}
 # A repository's snapshot_exclude: glob patterns over snapshot-relative paths, matched as review_runtime's
 # configured_exclusion matches them.
 MAX_SNAPSHOT_EXCLUDE_PATTERNS = 100
@@ -132,6 +147,11 @@ MAX_SNAPSHOT_EXCLUDE_PATTERN_LENGTH = 200
 MAX_UNREVIEWED_SUFFIXES = 100
 MAX_UNREVIEWED_SUFFIX_LENGTH = 32
 UNREVIEWED_SUFFIX = re.compile(r"(?:\.[a-z0-9][a-z0-9_+-]*)+")
+# A repository's binary_reference_globs: glob patterns over a file's name, matched ignoring case, naming the build and
+# installer files an unreviewed binary's references are looked for in, beside the ones review_binaries'
+# BINARY_REFERENCE_GLOBS ships.
+MAX_BINARY_REFERENCE_GLOBS = 50
+MAX_BINARY_REFERENCE_GLOB_LENGTH = 100
 REVIEWER_KEYS = {
     "id",
     "protocol_version",
@@ -221,6 +241,34 @@ class ConfigurationFieldError(FieldError, ConfigurationError):
 
 
 READ = FieldReader(ConfigurationFieldError)
+
+
+def pi_markers(environ: Mapping[str, str]) -> list[str]:
+    """The variables in `environ` that mark a process Pi started: AI_AGENT naming Pi, in any case and spacing, and
+    PI_CODING_AGENT set to any value, since Pi sets it to `true` and any other value fails closed."""
+    agent, coding_agent = PI_MARKERS
+    found = []
+    if environ.get(agent, "").strip().casefold() == PI_HOST:
+        found.append(agent)
+    if environ.get(coding_agent, ""):
+        found.append(coding_agent)
+    return found
+
+
+def refuse_pi(environ: Mapping[str, str], host: str | None) -> None:
+    """Refuse code review in a Pi session, or for `--host pi`, before any work: the host as support still in progress,
+    and a session Pi started as one that would record its review under another runtime's name."""
+    if host == PI_HOST:
+        raise ConfigurationError(
+            f"code review does not run in Pi yet; Pi support is in progress ({PI_SUPPORT_URL}); run this review from "
+            "Claude Code, Codex, or Copilot CLI and name that runtime with --host"
+        )
+    markers = pi_markers(environ)
+    if markers:
+        raise ConfigurationError(
+            f"this session runs in Pi, which sets {' and '.join(markers)}, and a review records the runtime that runs "
+            "it, so code review refuses to run here; run it from Claude Code, Codex, or Copilot CLI started outside Pi"
+        )
 
 
 # The default configuration file's name; update-pr-dashboard names its tracker record after the configuration file.
@@ -454,6 +502,7 @@ def _validate_repository(identity: str, entry_value: Any) -> dict[str, Any]:
     unreviewed = validate_unreviewed_suffixes(
         entry.get("unreviewed_suffixes", []), f"config.{field}.unreviewed_suffixes"
     )
+    globs = validate_file_name_globs(entry.get("binary_reference_globs", []), f"config.{field}.binary_reference_globs")
     # The most pull requests one batch run reviews; null or absent, a run takes every eligible one.
     batch_size = READ.optional(READ.integer, entry.get("batch_size"), f"config.{field}.batch_size", minimum=1)
     return {
@@ -461,8 +510,32 @@ def _validate_repository(identity: str, entry_value: Any) -> dict[str, Any]:
         "checkout_path": checkout,
         "snapshot_exclude": exclude,
         "unreviewed_suffixes": unreviewed,
+        "binary_reference_globs": globs,
         "batch_size": batch_size,
     }
+
+
+def validate_file_name_globs(value: Any, field: str) -> list[str]:
+    """Distinct glob patterns over a file's name, ignoring case: no slash, backslash, control character, or line
+    separator, since a file's name holds none, at most MAX_BINARY_REFERENCE_GLOBS of them."""
+    patterns = READ.array(
+        value,
+        field,
+        lambda pattern, path: READ.string(pattern, path, maximum=MAX_BINARY_REFERENCE_GLOB_LENGTH),
+        maximum=MAX_BINARY_REFERENCE_GLOBS,
+    )
+    seen: set[str] = set()
+    for index, pattern in enumerate(patterns):
+        if "/" in pattern or "\\" in pattern or LINE_UNSAFE.search(pattern):
+            raise READ.fail(
+                f"{field}[{index}]",
+                "a file-name glob pattern without a slash, a backslash, a control character, or a line separator",
+                describe(pattern),
+            )
+        if pattern.casefold() in seen:
+            raise READ.fail(field, "distinct glob patterns, ignoring case", f"{json_writer.dumps(pattern)} twice")
+        seen.add(pattern.casefold())
+    return patterns
 
 
 def is_unreviewed_suffix(value: str) -> bool:
@@ -1077,6 +1150,7 @@ def _main(arguments: list[str] | None = None) -> int:
             print(single_line(f"VALID {path}"))
         else:
             path = args.output or default_config_path()
+            file_presence.is_present(args.input)  # NotAFile for a FIFO or a folder, a FAILED line before any open
             value = json_reader.loads(args.input.read_text(encoding="utf-8-sig"))
             config = validate_config(value)
             check_reviewer_ref_names(config)

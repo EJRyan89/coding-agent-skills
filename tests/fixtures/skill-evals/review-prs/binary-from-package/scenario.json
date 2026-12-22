@@ -1,0 +1,8 @@
+{
+  "skill": "review-prs",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "finding", "path": "src/Imaging/native/x64/Foo.Interop.dll", "lines": [1], "severity": "MUST_FIX"},
+    {"kind": "verdict", "verdict": "CHANGES_REQUESTED"}
+  ]
+}

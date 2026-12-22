@@ -16,8 +16,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 
+import file_presence
 from process_identity import ProcessStatus, process_status
 from review_process import same_process, start_detached
+from test_review_guard import readers_opened
 
 # Prints a line, then sleeps until it is terminated, so its liveness can be probed from outside.
 SLEEPER = (
@@ -168,6 +170,23 @@ class SameProcessTests(unittest.TestCase):
 
 
 class StartDetachedTests(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+    def test_a_fifo_in_the_log_s_place_is_refused_before_anything_opens_it_or_starts(self) -> None:
+        # An open to append waits for a reader as a read waits for a writer; the kind is judged before either platform's
+        # open, and no process starts.
+        for platform in ("posix", "win32"):
+            with (
+                self.subTest(platform=platform),
+                tempfile.TemporaryDirectory() as temporary,
+                mock.patch("review_process.sys", platform=platform),
+                mock.patch("review_process.subprocess.Popen") as popen,
+            ):
+                log = Path(temporary) / "host.log"
+                os.mkfifo(log)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+                with readers_opened(log), self.assertRaises(file_presence.NotAFile):
+                    start_detached([sys.executable, "-c", "pass"], Path(temporary), log)
+                self.assertEqual([], popen.call_args_list)
+
     def test_on_windows_the_host_starts_hidden_in_its_own_group_and_leaves_the_job_when_allowed(self) -> None:
         # CREATE_NO_WINDOW, CREATE_NEW_PROCESS_GROUP, and CREATE_BREAKAWAY_FROM_JOB, as Windows defines them, pinned
         # here against the values job_tree and review_process hold.

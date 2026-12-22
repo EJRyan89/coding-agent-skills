@@ -151,6 +151,7 @@ def _expected() -> dict[str, Any]:
                 "checkout_path": None,
                 "snapshot_exclude": [],
                 "unreviewed_suffixes": [],
+                "binary_reference_globs": [],
                 "batch_size": None,
             }
         },
@@ -265,6 +266,7 @@ def _full_expected() -> dict[str, Any]:
                 "checkout_path": native("C:\\src\\repo"),
                 "snapshot_exclude": [],
                 "unreviewed_suffixes": [],
+                "binary_reference_globs": [],
                 "batch_size": None,
             },
             "owner/tools": {
@@ -281,6 +283,7 @@ def _full_expected() -> dict[str, Any]:
                 "checkout_path": native("C:\\src\\tools"),
                 "snapshot_exclude": [],
                 "unreviewed_suffixes": [],
+                "binary_reference_globs": [],
                 "batch_size": None,
             },
             "owner/committed": {
@@ -297,6 +300,7 @@ def _full_expected() -> dict[str, Any]:
                 "checkout_path": native("C:\\src\\committed"),
                 "snapshot_exclude": [],
                 "unreviewed_suffixes": [],
+                "binary_reference_globs": [],
                 "batch_size": None,
             },
             "owner/generic": {
@@ -313,6 +317,7 @@ def _full_expected() -> dict[str, Any]:
                 "checkout_path": native("D:\\src\\generic"),
                 "snapshot_exclude": [],
                 "unreviewed_suffixes": [],
+                "binary_reference_globs": [],
                 "batch_size": None,
             },
         },
@@ -450,6 +455,7 @@ def _repository_expected(**reviewer: Any) -> Mutation:
             "checkout_path": native("C:\\src\\repo"),
             "snapshot_exclude": [],
             "unreviewed_suffixes": [],
+            "binary_reference_globs": [],
             "batch_size": None,
         },
     )
@@ -479,6 +485,19 @@ ACCEPTED_SUFFIXES: list[tuple[str, list[str]]] = [
     ("100 suffixes", [f".x{index}" for index in range(100)]),
 ]
 TOO_MANY_SUFFIXES = [f".x{index}" for index in range(101)]
+# A repository's own build and installer file names, as file-name globs validate_config accepts as given: one, a
+# class, a pattern as long as allowed, and as many as allowed.
+ACCEPTED_GLOBS: list[tuple[str, list[str]]] = [
+    ("one", ["*.manifest"]),
+    ("with a class and a wildcard", ["[Bb]uild.?ml", "release-*.list"]),
+    ("of 100 characters", ["a" * 100]),
+    ("50 patterns", [f"*.x{index}" for index in range(50)]),
+]
+TOO_MANY_GLOBS = [f"*.x{index}" for index in range(51)]
+GLOB_MESSAGE = (
+    f"config.{FIELD}.binary_reference_globs[0] must be a file-name glob pattern without a slash, a backslash, a "
+    "control character, or a line separator, found "
+)
 SUFFIX_MESSAGE = (
     f"config.{FIELD}.unreviewed_suffixes[0] must be a lowercase file-name suffix: a dot, then letters, digits, '_', "
     "'+', or '-', in parts each starting with a letter or digit and joined by dots, found "
@@ -507,6 +526,14 @@ ACCEPTED: list[tuple[str, Mutation, Mutation]] = [
             _set((*REPO, "unreviewed_suffixes"), suffixes),
         )
         for name, suffixes in ACCEPTED_SUFFIXES
+    ],
+    *[
+        (
+            f"binary_reference_globs {name}",
+            _set((*REPO, "binary_reference_globs"), globs),
+            _set((*REPO, "binary_reference_globs"), globs),
+        )
+        for name, globs in ACCEPTED_GLOBS
     ],
     (
         "every optional section at its default",
@@ -1425,6 +1452,34 @@ REJECTED: list[Case] = [
             ("with a control character", ".zip\n", 'string ".zip\\n"'),
         ]
     ],
+    *[
+        (
+            f"binary_reference_globs pattern {name}",
+            _set((*REPO, "binary_reference_globs"), [value]),
+            F,
+            f"config.{FIELD}.binary_reference_globs[0] must be a non-empty string of at most 100 characters, found "
+            f"{found}",
+        )
+        for name, value, found in [
+            *((name, value, _found(value)) for name, value in NOT_PATTERNS),
+            ("empty", "", "an empty string"),
+            ("of 101 characters", "a" * 101, "a string of 101 characters"),
+        ]
+    ],
+    *[
+        (
+            f"binary_reference_globs pattern {name}",
+            _set((*REPO, "binary_reference_globs"), [pattern]),
+            F,
+            GLOB_MESSAGE + found,
+        )
+        for name, pattern, found in [
+            ("with a slash", "build/*.list", 'string "build/*.list"'),
+            ("with a backslash", "build\\*.list", 'string "build\\\\*.list"'),
+            ("with a control character", "*.list\n", 'string "*.list\\n"'),
+            ("with a line separator", "*.list\u2028", 'string "*.list\\u2028"'),
+        ]
+    ],
     (
         "unreviewed_suffixes listing a suffix twice",
         _set((*REPO, "unreviewed_suffixes"), [".bin", ".dat", ".bin"]),
@@ -2043,6 +2098,37 @@ STAGES: list[Case] = [
         f'config.{FIELD}.unreviewed_suffixes must be distinct file-name suffixes, found ".bin" twice',
     ),
     (
+        "binary_reference_globs not an array",
+        _set((*REPO, "binary_reference_globs"), "*.manifest"),
+        F,
+        f'config.{FIELD}.binary_reference_globs must be an array of at most 50 items, found string "*.manifest"',
+    ),
+    (
+        "binary_reference_globs too long",
+        _set((*REPO, "binary_reference_globs"), TOO_MANY_GLOBS),
+        F,
+        f"config.{FIELD}.binary_reference_globs must be an array of at most 50 items, found an array of 51 items",
+    ),
+    (
+        "binary_reference_globs pattern not a string",
+        _set((*REPO, "binary_reference_globs"), ["*.list", 1, "a/b"]),
+        F,
+        f"config.{FIELD}.binary_reference_globs[1] must be a non-empty string of at most 100 characters, found "
+        "integer 1",
+    ),
+    (
+        "binary_reference_globs pattern",
+        _set((*REPO, "binary_reference_globs"), ["a/b", "*.list", "*.list"]),
+        F,
+        GLOB_MESSAGE + 'string "a/b"',
+    ),
+    (
+        "binary_reference_globs duplicate",
+        _set((*REPO, "binary_reference_globs"), ["*.List", "*.list"]),
+        F,
+        f'config.{FIELD}.binary_reference_globs must be distinct glob patterns, ignoring case, found "*.list" twice',
+    ),
+    (
         "batch_size",
         _set((*REPO, "batch_size"), 0),
         F,
@@ -2396,6 +2482,8 @@ VALUE_VARIANTS = {
     "snapshot_exclude[0] must be a non-empty string of at most 200 characters",
     SUFFIX_MESSAGE,
     "unreviewed_suffixes[0] must be a non-empty string of at most 32 characters",
+    GLOB_MESSAGE,
+    "binary_reference_globs[0] must be a non-empty string of at most 100 characters",
     " twice",
     "verdict_policy.request_changes_for[1] ",
     NOT_A_FULL_REF,
