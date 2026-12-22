@@ -408,6 +408,12 @@ def libc() -> Libc:
     return Libc(sysctlbyname=library.sysctlbyname)
 
 
+def char_buffer(size: int) -> ctypes.Array[ctypes.c_char]:
+    """A zeroed buffer of `size` bytes a foreign function writes text into, such as sysctlbyname's answer, whose
+    `value` reads it up to its first NUL."""
+    return ctypes.create_string_buffer(size)
+
+
 @functools.cache
 def no_replace_rename() -> NoReplaceRename:
     """The C library this process is linked to, keeping the errno each call sets, with this platform's rename that

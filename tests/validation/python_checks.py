@@ -7285,6 +7285,9 @@ CTYPES_OWNER_ONLY = frozenset(
         "ctypes.LittleEndianUnion",
         "ctypes.Array",
         "ctypes.ARRAY",
+        # A buffer a foreign function writes into, an array of characters made by its size or from its text.
+        "ctypes.create_string_buffer",
+        "ctypes.create_unicode_buffer",
         # A function prototype, which makes a foreign function or a callback with its own declaration, and the
         # completion of an incomplete pointer type, which lays one out.
         "ctypes.CFUNCTYPE",

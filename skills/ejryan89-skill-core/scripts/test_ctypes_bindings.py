@@ -452,6 +452,12 @@ class DeclarationTests(unittest.TestCase):
             self.assert_declared(ctypes_bindings.libc(), library)
         load.assert_called_once_with(None, use_errno=True)
 
+    def test_a_char_buffer_is_zeroed_bytes_of_its_size_whose_value_ends_at_the_first_nul(self) -> None:
+        buffer = ctypes_bindings.char_buffer(6)
+        self.assertEqual((6, b"\0" * 6, b""), (len(buffer), buffer.raw, buffer.value))
+        ctypes.memmove(buffer, b"15.2\0x", 6)
+        self.assertEqual(b"15.2", buffer.value)
+
     def test_the_no_replace_rename_is_the_c_library_s_own_with_errno_kept_and_this_platform_s_function(self) -> None:
         for platform, name in (("darwin", "renamex_np"), ("linux", "renameat2")):
             with self.subTest(platform=platform):
