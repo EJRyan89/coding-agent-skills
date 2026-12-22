@@ -445,13 +445,13 @@ TREE_READ_ALLOWED = {
     "main_worktree": (
         "compares and resolves the Git directories git names for the repository, to find the main worktree the memory "
         "directory's name derives from",
-        ("locate",),
+        ("derived_directory", "locate"),
     ),
     "long_project_folder": (
         "lists the configuration directory's projects folder for the one folder whose name starts with the first 200 "
         "characters of a longer derived name, which Claude Code cuts and ends with a hash it does not document: Claude "
         "Code's own state, outside every tree the audit examines",
-        ("locate",),
+        ("derived_directory",),
     ),
     "candidate_directories": (
         "lists the configuration directory's projects folder for the memory directories Claude Code keeps there: "
@@ -475,7 +475,7 @@ TREE_READ_ALLOWED = {
     ),
     "project_folder": (
         "resolves a folder in no Git repository, as Claude Code names its project",
-        ("locate", "resolve_command"),
+        ("derived_directory", "resolve_command"),
     ),
     "output_refusal": (
         "judges the --output path the user names for the skill's own report before it is written",

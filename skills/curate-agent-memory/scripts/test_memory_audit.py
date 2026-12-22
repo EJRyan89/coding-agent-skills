@@ -3216,7 +3216,7 @@ class ResolveTests(unittest.TestCase):
             git("-C", str(self.repo), "add", "-f", ".claude/settings.local.json")
             git("-C", str(self.repo), "commit", "-q", "-m", "track the local settings")
             tracked = ["git", "-C", str(worktree), "ls-files", ".claude/settings.local.json"]
-            self.assertEqual("", subprocess.run(tracked, check=True, capture_output=True, text=True).stdout)
+            self.assertEqual("", subprocess.run(tracked, check=True, capture_output=True, encoding="utf-8").stdout)
             result = self.resolve(repo=worktree)
         self.assertIsNone(result["memory_dir"])
         self.assertIn(f"permissions.{memory_audit.BLOCK_READS} is on in user settings", result["notes"][-1])
