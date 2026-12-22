@@ -545,6 +545,7 @@ OUTCOMES_FILE = "outcomes-{leg}.json"
 SHARD_FILE = "outcomes-{leg}-{shard}.json"
 LOCAL_FILE = "local-{leg}.json"
 REACH_FILE = "reach-{leg}-{shard}.json"
+DEAL_FILE = "deal.json"
 STATUSES = (KILLED, TIMED_OUT, SURVIVED, NOT_REACHED, NOT_RUN, ERRORED)
 # Why a leg left a mutant not run: its leg step stopped before its end, the local run that ran it again did, or a cap,
 # the leg's or the local run's, cut the run short, which is the one cause a step that reached its end leaves; and how
@@ -562,6 +563,10 @@ CUT_BY = {
 # them, at most MAX_SHARDS, so a small change runs as one job and a large one in a shard's share of the time.
 SHARD_MUTANTS = 40
 MAX_SHARDS = 8
+# The deal step deals each leg's mutants by what each costs when it survives every suite planned for it, into one
+# shard for each MUTANT_FILL of what a leg's cap of LEG_WORKERS workers holds, at most MAX_SHARDS and at most one a
+# mutant: a mutant a suite kills ends sooner, so a shard so dealt ends early rather than late.
+MUTANT_FILL = 0.8
 # Where a finished run's join leaves its verdict for the next run of the pull request, under the folder it was given,
 # and where the select step finds the one the workflow restored.
 VERDICT_FOLDER = "verdict"
@@ -1963,12 +1968,47 @@ def estimated_seconds(mutant: Mutant, reach: Mapping[str, Reach]) -> float:
     suite's tests the mutant runs when it runs only some, and nothing for a mutant no suite reached. A mutant every
     suite passes runs each of them, so the estimate is what a mutant the first suite kills at its last test costs."""
     plan = suite_plan(mutant, reach)
-    if not plan:
-        return 0.0
-    suite, tests = plan[0]
-    measured = reach[suite]
+    return suite_share(reach[plan[0][0]], plan[0][1]) if plan else 0.0
+
+
+def suite_share(measured: Reach, tests: Sequence[str]) -> float:
+    """A suite's unmutated seconds, shared out by the count of its tests a mutant runs when it runs only some."""
     # The tests a mutant runs are among those pytest listed, so their share is at most the whole suite.
     return measured.seconds * len(tests) / measured.collected if tests and measured.collected else measured.seconds
+
+
+def planned_seconds(mutant: Mutant, reach: Mapping[str, Reach]) -> float:
+    """What a mutant costs when it survives: each suite planned for it, each its share as suite_share gives it, and
+    nothing for a mutant no suite reached."""
+    return sum(suite_share(reach[suite], tests) for suite, tests in suite_plan(mutant, reach))
+
+
+def dealt_mutants(
+    leg: str, selected: Selected, reach: Mapping[str, Reach], minutes: int = DEFAULT_MINUTES
+) -> tuple[int, dict[str, list[int]]]:
+    """How many shards a leg's mutants are dealt into, and the shard, from 1, that runs each of a module's mutants in
+    the order of its places: each weighed by its planned_seconds, the heaviest first onto the lightest as dealing.deal
+    deals Validation's, into one shard for each MUTANT_FILL of what `minutes` of LEG_WORKERS workers hold, at least
+    one, at most MAX_SHARDS, and at most one a mutant."""
+    modules = leg_modules(leg, selected)
+    # A name of a mutant that sorts its module's places in order, for deal's tie on equal seconds.
+    names = {
+        (chosen.module, place): f"{chosen.module}\0{place:09}"
+        for chosen in modules
+        for place in range(len(chosen.mutants))
+    }
+    cost = {
+        names[chosen.module, place]: planned_seconds(mutant, reach)
+        for chosen in modules
+        for place, mutant in enumerate(chosen.mutants)
+    }
+    held = minutes * 60 * LEG_WORKERS * MUTANT_FILL
+    count = min(MAX_SHARDS, len(cost), max(1, math.ceil(sum(cost.values()) / held)))
+    shards = deal(list(cost), count, cost)
+    return count, {
+        chosen.module: [shards[names[chosen.module, place]] + 1 for place in range(len(chosen.mutants))]
+        for chosen in modules
+    }
 
 
 def left_worker_seconds(deadline: float, now: float, workers: int) -> float:
@@ -2979,6 +3019,83 @@ def leg_record(leg: LegRun) -> dict[str, Any]:
         "available": leg.available,
         "outcomes": {module: [outcome_record(outcome) for outcome in found] for module, found in leg.outcomes.items()},
     }
+
+
+def deal_record(selected: Selected, dealt: Mapping[str, tuple[int, Mapping[str, list[int]]]]) -> dict[str, Any]:
+    """The deal step's deal of each needed leg's mutants into shards, as dealt_mutants deals them, at the selection's
+    commit."""
+    return {
+        "head": selected.head,
+        "legs": {leg: {"shards": count, "places": dict(places)} for leg, (count, places) in dealt.items()},
+    }
+
+
+def read_deal(path: Path, selected: Selected) -> dict[str, tuple[int, dict[str, list[int]]]]:
+    """The deal the deal step wrote: a deal at another commit than the selection's, one that leaves out a leg with a
+    mutant to run or deals one with none, deals a module's mutants other than one each, or deals no mutant to a
+    shard it counts stops the read."""
+    record = read_record(path, ("head", "legs"))
+    head = READ.hex_digest(record["head"], f"{path.name}.head", 40, 64)
+    if head != selected.head:
+        raise RecordError(f"{path.name} dealt the mutants at {head}, not {selected.head}, the selection's")
+    legs = READ.json_object(record["legs"], f"{path.name}.legs")
+    needed = needed_legs(selected)
+    for leg in needed:
+        if leg not in legs:
+            raise RecordError(f"{path.name} deals no shard of the {leg} leg, whose mutants the selection runs")
+    for leg in legs:
+        if leg not in needed:
+            raise RecordError(f"{path.name} deals the {leg} leg, which runs none of the selection's mutants")
+    dealt: dict[str, tuple[int, dict[str, list[int]]]] = {}
+    for leg in needed:
+        at = f"{path.name}.legs.{leg}"
+        entry = READ.json_object(legs[leg], at, required=("shards", "places"))
+        count = READ.integer(entry["shards"], f"{at}.shards", minimum=1, maximum=MAX_SHARDS)
+        places = READ.json_object(entry["places"], f"{at}.places")
+        modules = leg_modules(leg, selected)
+        for module in places:
+            if module not in {chosen.module for chosen in modules}:
+                raise RecordError(f"{path.name} deals {module}, whose mutants the {leg} leg does not run")
+        found: dict[str, list[int]] = {}
+        for chosen in modules:
+            listed = READ.array(
+                places.get(chosen.module, []),
+                f"{at}.places.{chosen.module}",
+                functools.partial(READ.integer, minimum=1, maximum=count),
+            )
+            if len(listed) != len(chosen.mutants):
+                raise RecordError(
+                    f"{path.name} deals {len(listed)} of {chosen.module}'s mutants on the {leg} leg, not one for each "
+                    f"of its {len(chosen.mutants)}"
+                )
+            found[chosen.module] = listed
+        used = {shard for listed in found.values() for shard in listed}
+        empty = [shard for shard in range(1, count + 1) if shard not in used]
+        if empty:
+            raise RecordError(f"{path.name} deals no mutant to shard {empty[0]} of the {leg} leg")
+        dealt[leg] = (count, found)
+    return dealt
+
+
+def joined_reach(folder: Path, selected: Selected, leg: str) -> ReachRun:
+    """A leg's reach from each of its reach shards' records in `folder`, a shard with none read as unwritten_reach
+    reads it: every suite each measured, each one's failed and unmeasured suites, and the suites the selection names
+    unmeasurable, as one run of shard 0 that reached its end only if every shard did."""
+    runs = []
+    for shard in range(1, len(selected.reach.get(leg, ())) + 1):
+        path = folder / reach_name(leg, shard)
+        present = file_presence.is_present(path)
+        runs.append(read_reach(path, selected, leg, shard) if present else unwritten_reach(leg, selected, shard))
+    return ReachRun(
+        leg,
+        0,
+        len(runs),
+        selected.head,
+        {suite: measured for run in runs for suite, measured in run.reach.items()},
+        {suite: reason for run in runs for suite, reason in run.failed_suites.items()},
+        [*(suite for run in runs for suite in run.unmeasured_suites), *selected.unmeasurable.get(leg, ())],
+        all(run.ended for run in runs),
+    )
 
 
 def measured_record(measured: Reach) -> dict[str, Any]:
@@ -4015,6 +4132,33 @@ def select_step(gate: Gate, folder: Path, environment: Mapping[str, str]) -> Non
             print(f"The {leg} leg never measures {suite}, recorded past {REACH_MINUTES} minutes", flush=True)
 
 
+def deal_step(gate: Gate, folder: Path, environment: Mapping[str, str]) -> None:
+    """Write the deal of each needed leg's mutants into shards, from the selection and the leg's reach records in
+    `folder`, as dealt_mutants deals them under the gate's cap, and, as step outputs, the shards of each leg, as a JSON
+    list of their numbers, empty for a leg with no mutant to run; a leg whose mutants need more than MAX_SHARDS shards'
+    caps hold puts too_large_line's advice on the run's annotations."""
+    selected = read_selection(folder / MUTANTS_FILE)
+    dealt: dict[str, tuple[int, dict[str, list[int]]]] = {}
+    for leg in needed_legs(selected):
+        reach = joined_reach(folder, selected, leg).reach
+        dealt[leg] = dealt_mutants(leg, selected, reach, gate.minutes)
+        needed = {
+            chosen.module: sum(estimated_seconds(mutant, reach) for mutant in chosen.mutants)
+            for chosen in leg_modules(leg, selected)
+        }
+        held = float(MAX_SHARDS * gate.minutes * 60 * LEG_WORKERS)
+        too_large = too_large_line(LegRun(leg, gate.minutes, 0.0, LEG_WORKERS, {}, {}, [], needed, held))
+        if too_large:
+            # A workflow command, which puts the estimate on the run's annotations before any mutant runs.
+            print(f"::warning title=Mutation gate too large::{too_large}", flush=True)
+    json_writer.write(folder / DEAL_FILE, deal_record(selected, dealt))
+    shards = {leg: list(range(1, dealt[leg][0] + 1)) if leg in dealt else [] for leg in LEGS}
+    append_step_outputs(environment, {leg.casefold(): f"[{', '.join(map(str, shards[leg]))}]" for leg in LEGS})
+    for leg in dealt:
+        count = len(shards[leg])
+        print(f"The {leg} leg runs in {count} {'shard' if count == 1 else 'shards'}", flush=True)
+
+
 def parse_arguments(argv: Sequence[str] | None, environment: Mapping[str, str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Mutate a pull request's changed lines and report the survivors.")
     parser.add_argument(
@@ -4035,6 +4179,11 @@ def parse_arguments(argv: Sequence[str] | None, environment: Mapping[str, str]) 
             "reach",
             "measure the reach of the suites the select step dealt one reach shard of this platform's leg, and write "
             "it to reach-<leg>-<shard>.json beside them",
+        ),
+        (
+            "deal",
+            "deal each leg's mutants into shards by what each costs, from the folder's reach records, and write the "
+            "deal to deal.json beside them",
         ),
         ("leg", "run this platform's leg of the folder's mutants and write its outcomes beside them"),
         ("join", "report the folder's mutants and every leg's outcomes"),
@@ -4080,6 +4229,9 @@ def main(argv: Sequence[str] | None = None, environment: Mapping[str, str] = os.
             lambda run: json_writer.write(written, leg_record(run)),
         )
         json_writer.write(written, leg_record(leg))
+        return 0
+    if arguments.step == "deal":
+        deal_step(gate, arguments.folder, environment)
         return 0
     if arguments.step == "reach":
         # Every write replaces the file whole, so a step stopped between two leaves the last for its upload.

@@ -6594,6 +6594,205 @@ def test_a_local_run_completes_a_sharded_leg_from_its_own_file() -> None:
     assert result.finished
 
 
+DEAL_MODULE = "tools/calc.py"
+
+
+def deal_mutant(line: int) -> Mutant:
+    return Mutant(DEAL_MODULE, line, "a", "b", Change(0, 0, ""), False, None)
+
+
+def deal_selection(lines: Sequence[int]) -> Selected:
+    """A selection of one module the Windows leg does not run, a mutant at each of `lines`, and its two reaching
+    suites dealt into a reach shard each."""
+    chosen = SelectedModule(DEAL_MODULE, len(lines), tuple(deal_mutant(line) for line in lines), (), False)
+    return Selected(
+        "origin/main",
+        "3.8.0",
+        (chosen,),
+        "cd" * 20,
+        ("tests/big.py", "tests/small.py"),
+        reach={LINUX_LEG: (("tests/big.py",), ("tests/small.py",))},
+        unmeasurable={LINUX_LEG: ()},
+    )
+
+
+def deal_reach(big: float, small: float, small_lines: Sequence[int]) -> dict[str, Reach]:
+    """The big suite executes line 1 alone, and the small one each of `small_lines`, each run whole."""
+    return {
+        "tests/big.py": Reach(big, {DEAL_MODULE: frozenset({1})}),
+        "tests/small.py": Reach(small, {DEAL_MODULE: frozenset(small_lines)}),
+    }
+
+
+def test_a_mutants_planned_seconds_are_every_planned_suites_share_of_its_time() -> None:
+    reach = {
+        "tests/a.py": Reach(10.0, {DEAL_MODULE: frozenset({3})}, {DEAL_MODULE: {3: frozenset({"t1", "t2"})}}, 4),
+        "tests/b.py": Reach(30.0, {DEAL_MODULE: frozenset({3})}),
+    }
+    # Half of tests/a.py's tests and the whole of tests/b.py: what the mutant costs when it survives both.
+    assert mutation_gate.planned_seconds(deal_mutant(3), reach) == 35.0
+    assert estimated_seconds(deal_mutant(3), reach) == 5.0
+    assert mutation_gate.planned_seconds(deal_mutant(4), reach) == 0.0
+
+
+def test_the_deal_weighs_each_mutant_by_its_planned_seconds_not_by_count() -> None:
+    lines = range(1, 12)
+    # A shard holds 40 minutes of 4 workers filled to 80%: 7,680 seconds. The import-time mutant at line 1 costs
+    # 7,000 and the ten others 400 each, so two shards: the costly one alone, and the ten together.
+    dealt = mutation_gate.dealt_mutants(LINUX_LEG, deal_selection(lines), deal_reach(7000.0, 400.0, range(2, 12)))
+    assert dealt == (2, {DEAL_MODULE: [1] + [2] * 10})
+
+
+def test_the_deal_needs_a_shard_a_mutant_at_most_and_stops_at_eight() -> None:
+    def shards(count: int, seconds: float) -> int:
+        lines = range(2, 2 + count)
+        return mutation_gate.dealt_mutants(LINUX_LEG, deal_selection(lines), deal_reach(1.0, seconds, lines))[0]
+
+    assert shards(3, 7680.0) == 3
+    assert shards(20, 7680.0) == 8
+    # Three mutants never fill four shards, and mutants no suite reaches cost nothing, so one shard holds them.
+    assert shards(3, 100000.0) == 3
+    assert shards(5, 0.0) == 1
+
+
+def joined_deal_reach() -> Any:
+    """The Linux leg's reach of deal_selection(range(1, 12)), joined from its two shards."""
+    return mutation_gate.ReachRun(
+        LINUX_LEG, 0, 2, "cd" * 20, deal_reach(7000.0, 400.0, range(2, 12)), {}, [], ended=True
+    )
+
+
+def write_deal_reach(folder: Path, selected: Selected, second: bool = True) -> None:
+    """The Linux leg's reach records of deal_selection, each shard's own share; the second left out when not
+    `second`."""
+    reach = deal_reach(7000.0, 400.0, range(2, 12))
+    for shard, suite in ((1, "tests/big.py"), (2, "tests/small.py")):
+        if shard == 2 and not second:
+            continue
+        run = mutation_gate.ReachRun(LINUX_LEG, shard, 2, selected.head, {suite: reach[suite]}, {}, [])
+        (folder / f"reach-linux-{shard}.json").write_text(json.dumps(mutation_gate.reach_record(run)), encoding="utf-8")
+
+
+def test_a_legs_reach_joins_its_shards_and_a_shard_with_no_record_and_the_unmeasurable_suites_go_unmeasured() -> None:
+    selected = replace(
+        deal_selection(range(1, 12)),
+        suites=("tests/big.py", "tests/small.py", "tests/long.py"),
+        unmeasurable={LINUX_LEG: ("tests/long.py",)},
+    )
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = Path(temporary)
+        write_deal_reach(folder, selected)
+        assert mutation_gate.joined_reach(folder, selected, LINUX_LEG) == replace(
+            joined_deal_reach(), unmeasured_suites=["tests/long.py"]
+        )
+        (folder / "reach-linux-2.json").unlink()
+        assert mutation_gate.joined_reach(folder, selected, LINUX_LEG) == mutation_gate.ReachRun(
+            LINUX_LEG,
+            0,
+            2,
+            "cd" * 20,
+            {"tests/big.py": deal_reach(7000.0, 400.0, ())["tests/big.py"]},
+            {},
+            ["tests/small.py", "tests/long.py"],
+            ended=False,
+        )
+
+
+def test_the_deal_record_reads_back_and_one_the_deal_step_does_not_write_is_refused() -> None:
+    selected = deal_selection(range(1, 12))
+    dealt = {LINUX_LEG: (2, {DEAL_MODULE: [1] + [2] * 10})}
+    written = mutation_gate.deal_record(selected, dealt)
+    assert written == {"head": "cd" * 20, "legs": {LINUX_LEG: {"shards": 2, "places": {DEAL_MODULE: [1] + [2] * 10}}}}
+
+    def read(record: dict[str, Any]) -> Any:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "deal.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+            return mutation_gate.read_deal(path, selected)
+
+    assert read(written) == dealt
+    refusals = [
+        (
+            {**written, "head": "ef" * 20},
+            f"deal.json dealt the mutants at {'ef' * 20}, not {'cd' * 20}, the selection's",
+        ),
+        ({**written, "legs": {}}, "deal.json deals no shard of the Linux leg, whose mutants the selection runs"),
+        (
+            {**written, "legs": {**written["legs"], WINDOWS_LEG: {"shards": 1, "places": {}}}},
+            "deal.json deals the Windows leg, which runs none of the selection's mutants",
+        ),
+        (
+            set_field(json.loads(json.dumps(written)), ("legs", LINUX_LEG, "places", DEAL_MODULE), [1] * 10),
+            "deal.json deals 10 of tools/calc.py's mutants on the Linux leg, not one for each of its 11",
+        ),
+        (
+            set_field(json.loads(json.dumps(written)), ("legs", LINUX_LEG, "places"), {}),
+            "deal.json deals 0 of tools/calc.py's mutants on the Linux leg, not one for each of its 11",
+        ),
+        (
+            set_field(json.loads(json.dumps(written)), ("legs", LINUX_LEG, "places", DEAL_MODULE, 0), 3),
+            "deal.json.legs.Linux.places.tools/calc.py[0] must be an integer from 1 to 2, found integer 3",
+        ),
+        (
+            set_field(json.loads(json.dumps(written)), ("legs", LINUX_LEG, "places", DEAL_MODULE, 0), 2),
+            "deal.json deals no mutant to shard 1 of the Linux leg",
+        ),
+        (
+            set_field(json.loads(json.dumps(written)), ("legs", LINUX_LEG, "shards"), 9),
+            "deal.json.legs.Linux.shards must be an integer from 1 to 8, found integer 9",
+        ),
+    ]
+    for record, message in refusals:
+        with pytest.raises(RecordError) as refused:
+            read(record)
+        assert str(refused.value) == message
+
+
+def test_the_deal_step_deals_each_legs_mutants_from_its_reach_records_and_names_each_legs_shards() -> None:
+    selected = deal_selection(range(1, 12))
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = Path(temporary)
+        (folder / "mutants.json").write_text(json.dumps(selection_record(selected)), encoding="utf-8")
+        write_deal_reach(folder, selected)
+        outputs = folder / "outputs.txt"
+        with mock.patch("sys.stdout", io.StringIO()) as printed:
+            assert mutation_gate.main(["deal", str(folder)], {"GITHUB_OUTPUT": str(outputs)}) == 0
+        assert outputs.read_text(encoding="utf-8") == "linux=[1, 2]\nwindows=[]\n"
+        assert printed.getvalue() == "The Linux leg runs in 2 shards\n"
+        assert mutation_gate.read_deal(folder / "deal.json", selected) == {
+            LINUX_LEG: (2, {DEAL_MODULE: [1] + [2] * 10})
+        }
+        # Without the second shard's record, the ten mutants only the small suite reaches cost nothing yet.
+        (folder / "reach-linux-2.json").unlink()
+        outputs.unlink()
+        with mock.patch("sys.stdout", io.StringIO()):
+            assert mutation_gate.main(["deal", str(folder)], {"GITHUB_OUTPUT": str(outputs)}) == 0
+        assert outputs.read_text(encoding="utf-8") == "linux=[1]\nwindows=[]\n"
+
+
+def test_the_deal_step_warns_when_a_legs_mutants_need_more_than_its_eight_shards_hold() -> None:
+    lines = range(2, 30)
+    selected = deal_selection(lines)
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = Path(temporary)
+        (folder / "mutants.json").write_text(json.dumps(selection_record(selected)), encoding="utf-8")
+        for shard, suite in ((1, "tests/big.py"), (2, "tests/small.py")):
+            reach = deal_reach(1.0, 3000.0, lines)
+            run = mutation_gate.ReachRun(LINUX_LEG, shard, 2, selected.head, {suite: reach[suite]}, {}, [])
+            (folder / f"reach-linux-{shard}.json").write_text(
+                json.dumps(mutation_gate.reach_record(run)), encoding="utf-8"
+            )
+        with mock.patch("sys.stdout", io.StringIO()) as printed:
+            assert mutation_gate.main(["deal", str(folder)], {}) == 0
+    # 28 mutants of 3,000 seconds need 1,400 worker-minutes, and eight shards hold 1,280.
+    assert printed.getvalue() == (
+        "::warning title=Mutation gate too large::Too large for the Linux leg's cap: its mutants were estimated to "
+        "need 1400 worker-minutes once its reach was measured, each at its first suite's unmutated time, and its cap "
+        "left 1280 worker-minutes, so split the change to `tools/calc.py` (1400 worker-minutes), whose changed lines "
+        "alone need more than that.\nThe Linux leg runs in 8 shards\n"
+    )
+
+
 class ReachStepFixtures(unittest.TestCase):
     """The reach step over a fixture repository: real worktrees, the select step's real deal, and the reach stubbed,
     since coverage.py is not a development dependency."""
