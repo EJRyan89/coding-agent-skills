@@ -38,7 +38,6 @@ from tools import (
     plugin_build,
     plugin_canary,
     plugin_release,
-    pull_request_state,
     runtime_canary,
     runtime_changelogs,
     runtime_prompts,
@@ -415,41 +414,6 @@ class _ProtectionGh:
         except OSError as error:
             raise NotText(f"{type(error).__name__}: {error}") from error
         return CommandResult(0, output.decode("utf-8", "surrogateescape"), "")
-
-
-# The runs a text run reads for the head's full result, and the event its run starts from, each trimmed to the fields
-# the tool reads, in the shape the Actions API and GitHub's event payload give them.
-PULL_REQUEST_RUNS = json.dumps(
-    {
-        "workflow_runs": [
-            {
-                "id": 5,
-                "display_title": "fix: a title",
-                "created_at": "2026-12-22T10:00:00Z",
-                "status": "completed",
-                "conclusion": "success",
-                "html_url": "https://github.com/owner/repo/actions/runs/5",
-            }
-        ]
-    }
-).encode()
-PULL_REQUEST_EVENT = json.dumps(
-    {
-        "action": "edited",
-        "changes": {"title": {"from": "a"}},
-        "pull_request": {"number": 42, "head": {"sha": "ab" * 20}},
-    }
-).encode()
-
-
-def _pull_request_runs(path: Path) -> object:
-    found = pull_request_state.Event("owner/repo", 900, 42, "ab" * 20, True)
-    return pull_request_state.code_runs(cast(GitHubClient, _ProtectionGh(path)), found)
-
-
-def _pull_request_event(path: Path) -> object:
-    environment = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_RUN_ID": "900", "GITHUB_EVENT_PATH": str(path)}
-    return pull_request_state.event(environment)
 
 
 def _protection(path: Path) -> object:
@@ -877,26 +841,6 @@ READERS = [
         (Refused, ValueError),
         open_fields="protection_problems reads each field through _get and compares it with the value it expects, so "
         "a field of another type is a drifted setting it reports",
-    ),
-    Reader(
-        "tools.pull_request_state._read",
-        "json",
-        PULL_REQUEST_RUNS,
-        _pull_request_runs,
-        (Refused, ValueError),
-        open_fields="the Actions API answers with many fields the tool never reads, so each object is read for the "
-        "fields it names alone, each of its own kind",
-    ),
-    Reader(
-        "tools.pull_request_state.event",
-        "json",
-        PULL_REQUEST_EVENT,
-        _pull_request_event,
-        (Refused, ValueError),
-        accepts={"bom": "json_reader decodes the payload's bytes as UTF-8 with an optional byte-order mark"},
-        open_fields="GitHub's event payload carries many fields the tool never reads, and is_text_event reads the "
-        "action and the base's old commit by kind, so a field of another kind reads as no edit of the title or body: "
-        "the tool then adopts nothing, as in a code run, whose legs the workflow's own condition decides",
     ),
     Reader(
         "tools.captured_samples.read",

@@ -119,34 +119,8 @@ def hub(fixture: Fixture) -> None:
     fixture.repository({".gitignore": ".claude/worktrees/\n"})
 
 
-def edited_pull_request(fixture: Fixture) -> None:
-    """The event payload of an edit of a pull request's title alone, as GitHub writes it for the run."""
-    payload = {
-        "action": "edited",
-        "changes": {"title": {"from": "an earlier title"}},
-        "pull_request": {"number": 42, "head": {"sha": "ab" * 20}},
-    }
-    (fixture.work / "event.json").write_text(json.dumps(payload), encoding="utf-8")
-
-
 DRIVERS: list[Driver] = [
     Driver("tools/branch_protection.py", "", (), gh=True),
-    # An edit of the title alone: the tool writes the text, then reads the head's runs.
-    Driver(
-        "tools/pull_request_state.py",
-        "",
-        ("{work}/pull-request",),
-        prepare=edited_pull_request,
-        inputs=("{work}/event.json",),
-        gh=True,
-        environment={
-            "GITHUB_REPOSITORY": "owner/repo",
-            "GITHUB_RUN_ID": "900",
-            "GITHUB_EVENT_PATH": "{work}/event.json",
-        },
-        outputs=("{work}/pull-request",),
-        not_run={STAT_RAISES: OPENED_ONLY},
-    ),
     # The probe's git calls read its own checkout's top and commit; a git that fails there stops the run.
     Driver(
         "tools/context_probe.py",
