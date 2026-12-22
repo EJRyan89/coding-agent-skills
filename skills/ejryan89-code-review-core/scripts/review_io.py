@@ -445,7 +445,8 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
     @staticmethod
     def _inspect(directory: Path) -> tuple[LockIdentity, dict[str, Any]] | None:
         """Who a lock directory belongs to, with its owner file's content (empty without a valid one): RELEASED when
-        the directory or its owner file vanished while it looked, and None when that cannot be told."""
+        the directory or its owner file vanished while it looked, and None when that cannot be told, as when anything
+        but a regular file is in the owner file's place, which is never opened."""
         owner_path = directory / "owner.json"
         try:
             status = owner_path.stat()
@@ -458,6 +459,8 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
                 return None
             return LockIdentity(unowned=(status.st_dev, status.st_ino, status.st_mtime_ns)), {}
         except OSError:
+            return None
+        if not stat.S_ISREG(status.st_mode):  # judged before anything opens it, as a FIFO's open waits for a writer
             return None
         try:
             with open_shared(owner_path) as stream:
