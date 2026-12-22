@@ -834,10 +834,12 @@ class TrackerTests(unittest.TestCase):
         # The user has a review in each state GitHub keeps; a review comment that starts a thread alone leaves a
         # COMMENTED review.
         states = ("APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED")
-        reviewing = [reviewed(3 + index, state) | {"requested_reviewers": []} for index, state in enumerate(states)]
+        reviewing: list[dict[str, Any]] = [
+            reviewed(3 + index, state) | {"requested_reviewers": []} for index, state in enumerate(states)
+        ]
         # Pushing commits, commenting on the conversation, or replying to a review thread, which `collect` does not take
         # as a review, leaves the user no review and asks for none.
-        unreviewed = item(number=7) | {"requested_reviewers": []}
+        unreviewed: dict[str, Any] = item(number=7) | {"requested_reviewers": []}
         detector = FakeDetector({(number, USER_REVIEWED): CHANGED for number in range(3, 7)})
         items = validate_items([authored, requested, *reviewing, unreviewed])
         self.assertEqual([f"owner/repo#{number}" for number in range(1, 7)], tracked_pulls(items, "reviewer"))
