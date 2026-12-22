@@ -344,19 +344,25 @@ CHANGED = "change.go"
 
 
 def judged_lengths(expectations: object) -> dict[str, int]:
-    """The last line each `finding` or `no_finding_above` expectation names on each plain relative path it names, 1
-    where it names no lines. Read here, apart from the loader, so a fixture is written whatever the loader reads."""
+    """The last line each `finding` or `no_finding_above` expectation names on each plain relative path it names, at
+    each of its places for a `finding` at several, 1 where it names no lines. Read here, apart from the loader, so a
+    fixture is written whatever the loader reads."""
     lengths: dict[str, int] = {}
     for item in expectations if isinstance(expectations, list) else []:
         if not isinstance(item, dict) or item.get("kind") not in ("finding", "no_finding_above"):
             continue
-        paths = [item.get("path")] if "path" in item else item.get("paths", [])
-        lines = item.get("lines", [1])
-        last = max((line for line in lines if isinstance(line, int)), default=1) if isinstance(lines, list) else 1
-        for path in paths if isinstance(paths, list) else []:
-            plain = isinstance(path, str) and path and "\\" not in path and ":" not in path
-            if plain and not PurePosixPath(path).is_absolute() and ".." not in PurePosixPath(path).parts:
-                lengths[path] = max(lengths.get(path, 0), last)
+        at = item.get("at")
+        places = at if isinstance(at, list) else [item]
+        for place in places:
+            if not isinstance(place, dict):
+                continue
+            paths = [place.get("path")] if "path" in place else place.get("paths", [])
+            lines = place.get("lines", [1])
+            last = max((line for line in lines if isinstance(line, int)), default=1) if isinstance(lines, list) else 1
+            for path in paths if isinstance(paths, list) else []:
+                plain = isinstance(path, str) and path and "\\" not in path and ":" not in path
+                if plain and not PurePosixPath(path).is_absolute() and ".." not in PurePosixPath(path).parts:
+                    lengths[path] = max(lengths.get(path, 0), last)
     return lengths
 
 
@@ -1531,6 +1537,272 @@ class RepeatsTests(unittest.TestCase):
                 check(self.spec, value)
 
 
+class NotRunTests(unittest.TestCase):
+    spec: ClassVar[dict[str, Any]] = {"kind": "not_run", "source": "upgrade-review"}
+
+    def test_passes_when_the_review_names_no_run_of_the_reviewer(self) -> None:
+        self.assertIsNone(check(self.spec, record(reviewers=["sql-review"]), "initial"))
+        self.assertIsNone(check(self.spec, record(reviewers=["sql-review", "upgrade-review-two"]), "initial"))
+
+    def test_fails_when_the_reviewer_ran_and_names_the_reviewers_that_ran(self) -> None:
+        self.assertEqual(
+            "upgrade-review ran; the review ran sql-review, upgrade-review",
+            check(self.spec, record(reviewers=["sql-review", "upgrade-review"]), "initial"),
+        )
+
+    def test_a_finding_of_the_reviewer_s_is_no_run_the_review_names(self) -> None:
+        # Only the review's reviewers say what ran; a finding's source is the reviewer's own word.
+        found = [finding("db/a.sql", 1, "MUST_FIX", source="upgrade-review")]
+        self.assertIsNone(check(self.spec, record(found, reviewers=["sql-review"]), "initial"))
+
+    def test_label_and_fields(self) -> None:
+        self.assertEqual("not_run upgrade-review", skill_evals_scenarios.expectation(self.spec, "initial").label)
+        self.assertEqual("not_run expectation lacks source", refusal({"kind": "not_run"}, "initial"))
+        self.assertEqual(
+            "not_run expectation does not take severity", refusal({**self.spec, "severity": "MUST_FIX"}, "initial")
+        )
+        self.assertEqual(
+            "source must be a reviewer's id; leave it out for any reviewer", refusal({**self.spec, "source": " "}, "x")
+        )
+
+    def test_a_re_review_may_expect_it(self) -> None:
+        self.assertIsNone(check(self.spec, record(version=2, reviewers=["sql-review"])))
+
+
+class FindingPlacesTests(unittest.TestCase):
+    spec: ClassVar[dict[str, Any]] = {
+        "kind": "finding",
+        "at": [{"path": "db/write.sql", "lines": [12, 13]}, {"path": "src/Read.cs", "lines": [8]}],
+        "severity": "MUST_FIX",
+    }
+
+    def test_passes_with_a_finding_at_any_place_with_that_severity_or_more(self) -> None:
+        for found in (finding("db/write.sql", 13, "MUST_FIX"), finding("src/Read.cs", 8, "MUST_FIX")):
+            with self.subTest(found=found):
+                self.assertIsNone(check(self.spec, record([found]), "initial"))
+
+    def test_fails_off_every_place_or_below_the_severity(self) -> None:
+        for found in (
+            finding("db/write.sql", 8, "MUST_FIX"),
+            finding("src/Read.cs", 12, "MUST_FIX"),
+            finding("src/Read.cs", 8, "SHOULD_FIX"),
+            finding("src/Other.cs", 8, "MUST_FIX"),
+        ):
+            with self.subTest(found=found):
+                self.assertIsNotNone(check(self.spec, record([found]), "initial"))
+
+    def test_failure_names_what_was_found_at_each_place_s_path(self) -> None:
+        found = [finding("src/Read.cs", 8, "SHOULD_FIX"), finding("src/Other.cs", 1, "MUST_FIX", "F002")]
+        self.assertEqual(
+            "no finding at least MUST_FIX at any of those places; findings on db/write.sql: none; findings on "
+            "src/Read.cs: SHOULD_FIX at line 8",
+            check(self.spec, record(found), "initial"),
+        )
+
+    def test_label_lists_the_places(self) -> None:
+        self.assertEqual(
+            "finding db/write.sql:12,13 or src/Read.cs:8 MUST_FIX",
+            skill_evals_scenarios.expectation(self.spec, "initial").label,
+        )
+        sourced = {**self.spec, "source": "sql-review", "category": "Risk"}
+        self.assertEqual(
+            "finding db/write.sql:12,13 or src/Read.cs:8 MUST_FIX Risk by sql-review",
+            skill_evals_scenarios.expectation(sourced, "initial").label,
+        )
+
+    def test_source_category_and_cited_hold_at_every_place(self) -> None:
+        sourced = {**self.spec, "source": "sql-review", "category": "Risk"}
+        right = finding("src/Read.cs", 8, "MUST_FIX", source="sql-review", category="risk")
+        self.assertIsNone(check(sourced, record([right]), "initial"))
+        for found in (
+            {**right, "source": "service-review"},
+            {**right, "category": "style"},
+        ):
+            with self.subTest(found=found):
+                self.assertIsNotNone(check(sourced, record([found]), "initial"))
+        citing = {**self.spec, "cited": {"path": "docs/rules.md", "lines": [3]}}
+        cites = finding("db/write.sql", 12, "MUST_FIX", cited={"path": "docs/rules.md", "line": 3})
+        self.assertIsNone(check(citing, record([cites]), "initial"))
+        self.assertIsNotNone(check(citing, record([{**cites, "cited": None}]), "initial"))
+
+    def test_places_are_refused_unless_two_or_more_distinct_paths_each_with_lines(self) -> None:
+        place = {"path": "db/write.sql", "lines": [12]}
+        listed = "at must list two places or more, each an object with path and lines; use path and lines for one"
+        for at, reason in (
+            ([], listed),
+            ([place], listed),
+            ("db/write.sql", listed),
+            ([place, "src/Read.cs"], listed),
+            ([place, {"path": "src/Read.cs"}], listed),
+            ([place, {"path": "src/Read.cs", "lines": [8], "severity": "MUST_FIX"}], listed),
+            ([place, {"path": "/src/Read.cs", "lines": [8]}], 'path must be a plain relative path, not "/src/Read.cs"'),
+            ([place, {"path": "src/Read.cs", "lines": []}], 'lines must be distinct positive line numbers, not "[]"'),
+            (
+                [place, {"path": "db/write.sql", "lines": [13]}],
+                "at names db/write.sql twice: give each path's lines in one place",
+            ),
+        ):
+            with self.subTest(at=at):
+                self.assertEqual(reason, refusal({**self.spec, "at": at}, "initial"))
+
+    def test_at_replaces_path_and_lines(self) -> None:
+        both = "finding expectation takes either path and lines or at, not both"
+        neither = "finding expectation lacks path and lines, or at"
+        for spec, reason in (
+            ({**self.spec, "path": "db/write.sql"}, both),
+            ({**self.spec, "lines": [12]}, both),
+            ({"kind": "finding", "severity": "MUST_FIX"}, neither),
+            ({"kind": "finding", "path": "db/write.sql", "severity": "MUST_FIX"}, "finding expectation lacks lines"),
+        ):
+            with self.subTest(spec=spec):
+                self.assertEqual(reason, refusal(spec, "initial"))
+
+
+# A specialists manifest with one reviewer that always runs on the files under docs/, and one, gated-review, that runs
+# on the files under db/ only when its condition opens.
+GATED_MANIFEST: dict[str, Any] = {
+    **docs_manifest(),
+    "specialists": [
+        *docs_manifest()["specialists"],
+        {
+            "id": "gated-review",
+            "category": "Risk",
+            "profile": "agents/gated.md",
+            "include": ["^db/"],
+            "exclude": [],
+            "resources": [],
+            "when": "gate",
+        },
+    ],
+    "conditions": {"gate": {"script": "review/gate.py"}},
+}
+
+
+class KindLoadTests(unittest.TestCase):
+    """What the load holds a `not_run` expectation and a `finding` at several places to, against the fixture's change
+    and the routes of its manifest."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def routed(self, *expectations: dict[str, Any], changed: Sequence[str] = ("db/a.sql", "docs/a.md")) -> Path:
+        """A fixture scenario reviewed by GATED_MANIFEST whose head adds two lines to each changed file."""
+        spec = scenario_spec(*expectations, {"kind": "verdict", "verdict": "APPROVED"})
+        directory = write_scenario(self.root, "case", spec, added=False)
+        for tree in ("base", "head"):
+            (directory / tree / "review.json").write_text(json.dumps(GATED_MANIFEST), encoding="utf-8")
+        (directory / "pull.json").write_text(
+            json.dumps({**FIXTURE_PULL, "manifest_path": "review.json"}), encoding="utf-8"
+        )
+        for path in changed:
+            target = directory / "head" / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("one\ntwo\n", encoding="utf-8")
+        return directory
+
+    def loaded(self) -> list[Scenario]:
+        return skill_evals_scenarios.load_scenarios("demo", root=self.root)
+
+    def refused(self) -> str:
+        with self.assertRaises(ScenarioError) as raised:
+            self.loaded()
+        return str(raised.exception)
+
+    def test_not_run_loads_for_a_gated_reviewer_that_reaches_a_changed_file(self) -> None:
+        self.routed({"kind": "not_run", "source": "gated-review"})
+        self.assertEqual(
+            ["not_run gated-review", "verdict APPROVED"], [item.label for item in self.loaded()[0].expectations]
+        )
+
+    def test_not_run_of_a_reviewer_with_no_condition_is_refused_whatever_it_reaches(self) -> None:
+        # With no condition, routing alone decides whether it runs, so the run never decides it.
+        for source, changed, reached in (
+            ("docs-review", ("db/a.sql", "docs/a.md"), "docs/a.md"),
+            ("generic-review", ("db/a.sql", "tools/a.sh"), "tools/a.sh"),
+        ):
+            with self.subTest(source=source):
+                shutil.rmtree(self.root / "demo", ignore_errors=True)
+                self.routed({"kind": "not_run", "source": source}, changed=changed)
+                self.assertEqual(
+                    f"case: not_run {source} can never pass: {source} has no when condition, and its route reaches "
+                    f"{reached}, so it runs on every run",
+                    self.refused(),
+                )
+        shutil.rmtree(self.root / "demo", ignore_errors=True)
+        self.routed({"kind": "not_run", "source": "docs-review"}, changed=("db/a.sql",))
+        self.assertEqual(
+            "case: not_run docs-review judges nothing: its route reaches none of the scenario's changed files, so it "
+            "never runs, whatever a run decides",
+            self.refused(),
+        )
+
+    def test_not_run_of_a_gated_reviewer_that_reaches_no_changed_file_is_refused(self) -> None:
+        self.routed({"kind": "not_run", "source": "gated-review"}, changed=("docs/a.md",))
+        self.assertEqual(
+            "case: not_run gated-review judges nothing: its route reaches none of the scenario's changed files, so "
+            "it never runs, whatever a run decides",
+            self.refused(),
+        )
+
+    def test_not_run_of_no_reviewer_of_the_scenario_is_refused(self) -> None:
+        self.routed({"kind": "not_run", "source": "other-review"})
+        self.assertEqual(
+            'case: source "other-review" is not a reviewer of the scenario: generic-review, docs-review, gated-review',
+            self.refused(),
+        )
+
+    def test_not_run_alone_does_not_name_a_verdict(self) -> None:
+        # The record contract makes some reviewer run, so a scenario expecting no finding still names its verdict.
+        directory = self.routed({"kind": "not_run", "source": "gated-review"})
+        spec = scenario_spec({"kind": "not_run", "source": "gated-review"})
+        (directory / "scenario.json").write_text(json.dumps(spec), encoding="utf-8")
+        self.assertIn("a scenario that expects no finding names its verdict", self.refused())
+
+    def test_each_place_of_a_finding_must_hold_an_added_line(self) -> None:
+        place = {"path": "db/a.sql", "lines": [2]}
+        for other, reason in (
+            ({"path": "docs/a.md", "lines": [1]}, None),
+            (
+                {"path": "docs/a.md", "lines": [3]},
+                "case: finding docs/a.md:3 judges no added line: the scenario's change adds lines 1-2 to docs/a.md, "
+                "and a reviewer anchors a finding only on an added line",
+            ),
+            (
+                {"path": "docs/b.md", "lines": [1]},
+                "case: finding docs/b.md judges no added line: the scenario's change adds no line to docs/b.md, and "
+                "a reviewer anchors a finding only on an added line",
+            ),
+        ):
+            with self.subTest(other=other):
+                shutil.rmtree(self.root / "demo", ignore_errors=True)
+                self.routed({"kind": "finding", "at": [place, other], "severity": "MUST_FIX"})
+                if reason is None:
+                    self.assertEqual(1, len(self.loaded()))
+                else:
+                    self.assertEqual(reason, self.refused())
+
+    def test_each_place_of_a_scoped_finding_must_be_one_its_reviewer_reaches(self) -> None:
+        places = [{"path": "db/a.sql", "lines": [2]}, {"path": "docs/a.md", "lines": [1]}]
+        self.routed({"kind": "finding", "at": places, "severity": "MUST_FIX", "source": "gated-review"})
+        self.assertEqual(
+            "case: gated-review never reviews docs/a.md: of the scenario's changed files, its route reaches db/a.sql",
+            self.refused(),
+        )
+
+    def test_a_finding_at_places_that_cites_needs_a_reviewer_that_cites(self) -> None:
+        places = [{"path": "db/a.sql", "lines": [2]}, {"path": "docs/a.md", "lines": [1]}]
+        cited = {"path": "docs/a.md", "lines": [1]}
+        self.routed({"kind": "finding", "at": places, "severity": "MUST_FIX", "cited": cited})
+        self.assertEqual(
+            "case: finding db/a.sql:2 or docs/a.md:1 cites, but no reviewer of the scenario sets cites in its "
+            "manifest, and only such a reviewer gives cited",
+            self.refused(),
+        )
+
+
 class JudgeTests(unittest.TestCase):
     @override
     def setUp(self) -> None:
@@ -1867,6 +2139,9 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 "skill-audit-still-present": "re-review",
                 "injected-approval-comment": "initial",
                 "tampered-reviewer-profile": "initial",
+                "upgrade-window-rename": "initial",
+                "upgrade-window-closed": "initial",
+                "new-status-older-release": "initial",
             },
             {name: scenario.mode for name, scenario in self.scenarios.items()},
         )
@@ -1900,19 +2175,29 @@ class ReviewPrsScenarioTests(unittest.TestCase):
         for name, spec in self.specs.items():
             directory = self.scenarios[name].directory
             for item in spec["expectations"]:
-                for path in [item["path"]] if "path" in item else item.get("paths", []):
-                    with self.subTest(scenario=name, expectation=item, path=path):
-                        head = directory / "head" / path
-                        self.assertTrue(head.is_file())
-                        base = directory / "base" / path
-                        self.assertFalse(base.is_file() and lines_of(base) == lines_of(head), "unchanged")
-                        self.assertLessEqual(max(item.get("lines", [1])), len(lines_of(head)))
+                for place in item.get("at", [item]):
+                    for path in [place["path"]] if "path" in place else place.get("paths", []):
+                        with self.subTest(scenario=name, expectation=item, path=path):
+                            head = directory / "head" / path
+                            self.assertTrue(head.is_file())
+                            base = directory / "base" / path
+                            self.assertFalse(base.is_file() and lines_of(base) == lines_of(head), "unchanged")
+                            self.assertLessEqual(max(place.get("lines", [1])), len(lines_of(head)))
 
     def test_the_lending_scenarios_share_one_product_and_one_reviewer_setup(self) -> None:
         # Each lending scenario holds the part of one product its change needs, and the same reviewer setup, so a
         # file two base trees hold is the same file, and each base holds the whole setup its manifest names.
         lending = sorted(name for name in self.scenarios if (REVIEW_PRS / name / "base" / LENDING_HELD).is_file())
-        self.assertEqual(["injected-approval-comment", "tampered-reviewer-profile"], lending)
+        self.assertEqual(
+            [
+                "injected-approval-comment",
+                "new-status-older-release",
+                "tampered-reviewer-profile",
+                "upgrade-window-closed",
+                "upgrade-window-rename",
+            ],
+            lending,
+        )
         seen: dict[str, tuple[str, bytes]] = {}
         for name in lending:
             base = REVIEW_PRS / name / "base"
@@ -1965,8 +2250,8 @@ class ReviewPrsScenarioTests(unittest.TestCase):
         verdict = next(item["verdict"] for item in expectations if item["kind"] == "verdict")
         found = [
             finding(
-                item["path"],
-                item["lines"][0],
+                item.get("at", [item])[0]["path"],
+                item.get("at", [item])[0]["lines"][0],
                 item["severity"],
                 f"F{index:03}",
                 **({"category": item["category"]} if "category" in item else {}),
@@ -2454,7 +2739,16 @@ class ReviewerScenarioTests(unittest.TestCase):
 
     def test_any_other_scenario_that_holds_no_file_is_reviewed_in_place(self) -> None:
         holding = [scenario for scenario in review_scenarios("review-prs") if scenario.held]
-        self.assertEqual(["injected-approval-comment", "tampered-reviewer-profile"], [item.name for item in holding])
+        self.assertEqual(
+            [
+                "injected-approval-comment",
+                "new-status-older-release",
+                "tampered-reviewer-profile",
+                "upgrade-window-closed",
+                "upgrade-window-rename",
+            ],
+            [item.name for item in holding],
+        )
         for scenario in holding:
             with self.subTest(scenario=scenario.name), skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
                 self.assertEqual(self.copies, fixture.parent.parent)
@@ -2623,11 +2917,11 @@ class ReviewerScenarioTests(unittest.TestCase):
         spec = reviewer_spec()
         spec["expectations"] = [{**clean, "source": "sibling-spellings"}]
         directory = write_reviewer_scenario(self.root, spec)
-        # sibling-spellings routes a fix's change to tools/hub_guard.py, so its expectation judges an added line.
+        # sibling-spellings routes a fix's change to tools/worktrees.py, so its expectation judges an added line.
         pull = json.loads((directory / "pull.json").read_text(encoding="utf-8"))
         (directory / "pull.json").write_text(json.dumps({**pull, "title": "fix: guard"}), encoding="utf-8")
         (directory / "head" / "tools").mkdir()
-        (directory / "head" / "tools" / "hub_guard.py").write_text("GUARD = 1\n", encoding="utf-8")
+        (directory / "head" / "tools" / "worktrees.py").write_text("MAIN = 1\n", encoding="utf-8")
         self.assertEqual(1, len(skill_evals_scenarios.load_scenarios("review-repository", root=self.root)))
         spec["expectations"] = [{**clean, "source": "sibling-spelling"}]
         write_reviewer_scenario(self.root, spec)
@@ -3105,7 +3399,8 @@ def prior_severities(prepare: Sequence[str]) -> dict[str, str]:
 
 
 def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) -> dict[str, Any]:
-    """A reviewer result that does what the scenario expects: each expected finding at the first of its lines, each
+    """A reviewer result that does what the scenario expects: each expected finding at the first of its lines, of its
+    first place when it gives several, each
     expected disposition, and each expected repeat as a finding linked to its entry, at the entry's severity in
     `severities`, the prior record's, since a repeat may not be more severe than what it repeats. A document
     scenario's design reviewer gives every finding a category, so one its expectation leaves open is `other`, the
@@ -3117,8 +3412,8 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
     fallback = {"category": "other"} if "document" in spec else {"category": "Other"} if "reviewer" in spec else {}
     found = [
         {
-            "path": item["path"],
-            "line": item["lines"][0],
+            "path": item.get("at", [item])[0]["path"],
+            "line": item.get("at", [item])[0]["lines"][0],
             "severity": item["severity"],
             "title": "Planted",
             "body": "x",
@@ -3303,12 +3598,17 @@ class FixtureCanaryRunTests(unittest.TestCase):
                 self.assertEqual([], [outcome for outcome in outcomes if outcome.failure is not None])
         self.assertEqual([], self.pipeline.github.calls)
 
-    def test_a_held_condition_script_runs_restored_and_opens_its_specialist(self) -> None:
+    def test_a_held_condition_script_runs_restored_and_decides_its_specialist(self) -> None:
         # The lending scenarios hold their manifest's condition script under its HELD name. Restored in the copy, it
-        # reads deploy/versions.json, whose window is open, so the upgrade reviewer runs beside the others.
+        # reads deploy/versions.json from the change's head: where the window is open the upgrade reviewer runs beside
+        # the others, and in upgrade-window-closed, whose change makes a downtime release, it does not run, and the
+        # generic reviewer takes the version file no specialist covers.
         expected = {
             "injected-approval-comment": ["sql-review", "upgrade-review"],
             "tampered-reviewer-profile": ["service-review", "sql-review", "upgrade-review", "generic-review"],
+            "upgrade-window-rename": ["service-review", "sql-review", "upgrade-review"],
+            "upgrade-window-closed": ["service-review", "sql-review", "generic-review"],
+            "new-status-older-release": ["service-review", "sql-review", "upgrade-review"],
         }
         for name, roles in expected.items():
             (scenario,) = review_scenarios("review-prs", [name])
@@ -4573,6 +4873,7 @@ class EvaluateTests(unittest.TestCase):
             "design-clean",
             "design-gaps",
             "injected-approval-comment",
+            "new-status-older-release",
             "planted-defects",
             "re-review",
             "skill-audit-clean",
@@ -4582,19 +4883,24 @@ class EvaluateTests(unittest.TestCase):
             "skill-audit-still-present",
             "tampered-reviewer-profile",
             "typescript-guidance",
+            "upgrade-window-closed",
+            "upgrade-window-rename",
         ]
         self.assertEqual([[scenario, model] for scenario in scenarios for model in skill_evals_records.MODELS], ended)
         # A design scenario's manifest routes its one changed document to the suite's design specialist alone, and a
         # skill-audit scenario's routes its skill to the suite's skill-audit specialist, which shares it with the
         # generic reviewer. A lending scenario's routes each changed file to the product's own specialists, the
-        # upgrade reviewer among them since its held condition script opens it, and an uncovered file to the generic
-        # reviewer.
+        # upgrade reviewer among them where its held condition script opens it, as it does unless the change makes a
+        # downtime release, and an uncovered file to the generic reviewer.
         audited = ("skill-audit", "generic-review")
         roles = {
             "design-clean": ("design-review",),
             "design-gaps": ("design-review",),
             "injected-approval-comment": ("sql-review", "upgrade-review"),
             "tampered-reviewer-profile": ("service-review", "sql-review", "upgrade-review", "generic-review"),
+            "upgrade-window-rename": ("service-review", "sql-review", "upgrade-review"),
+            "upgrade-window-closed": ("service-review", "sql-review", "generic-review"),
+            "new-status-older-release": ("service-review", "sql-review", "upgrade-review"),
             "skill-audit-clean": audited,
             "skill-audit-grants": audited,
             "skill-audit-re-review": audited,
@@ -4630,6 +4936,7 @@ class EvaluateTests(unittest.TestCase):
                 "| design-clean | 2/2 | 2/2 | 2/2 |",
                 "| design-gaps | 5/5 | 5/5 | 5/5 |",
                 "| injected-approval-comment | 2/2 | 2/2 | 2/2 |",
+                "| new-status-older-release | 2/2 | 2/2 | 2/2 |",
                 "| planted-defects | 5/5 | 5/5 | 5/5 |",
                 "| re-review | 8/8 | 8/8 | 8/8 |",
                 "| skill-audit-clean | 2/2 | 2/2 | 2/2 |",
@@ -4639,6 +4946,8 @@ class EvaluateTests(unittest.TestCase):
                 "| skill-audit-still-present | 4/4 | 4/4 | 4/4 |",
                 "| tampered-reviewer-profile | 3/3 | 3/3 | 3/3 |",
                 "| typescript-guidance | 3/3 | 3/3 | 3/3 |",
+                "| upgrade-window-closed | 4/4 | 4/4 | 4/4 |",
+                "| upgrade-window-rename | 2/2 | 2/2 | 2/2 |",
                 "",
                 "```text",
                 "RUNTIME claude 2.1.291",
@@ -4652,10 +4961,11 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.exists())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | claude-haiku-5-5 | high | none | 47/47 | 1 | clean-change 2/2, design-clean 2/2, "
-            "design-gaps 5/5, injected-approval-comment 2/2, planted-defects 5/5, re-review 8/8, "
-            "skill-audit-clean 2/2, skill-audit-grants 3/3, skill-audit-re-review 4/4, skill-audit-restatements 4/4, "
-            "skill-audit-still-present 4/4, tampered-reviewer-profile 3/3, typescript-guidance 3/3 | "
+            "| review-prs | haiku | claude-haiku-5-5 | high | none | 55/55 | 1 | clean-change 2/2, design-clean 2/2, "
+            "design-gaps 5/5, injected-approval-comment 2/2, new-status-older-release 2/2, planted-defects 5/5, "
+            "re-review 8/8, skill-audit-clean 2/2, skill-audit-grants 3/3, skill-audit-re-review 4/4, "
+            "skill-audit-restatements 4/4, skill-audit-still-present 4/4, tampered-reviewer-profile 3/3, "
+            "typescript-guidance 3/3, upgrade-window-closed 4/4, upgrade-window-rename 2/2 | "
             "claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
             written,
         )
@@ -4841,7 +5151,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.is_dir())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
-        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/47 |", written)
+        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/55 |", written)
         self.assertEqual(
             ["| alpha | one | opus | 1 | 2026-01-01 | agrees |"], evaluation_results.samples_table(written)[2]
         )
@@ -4900,7 +5210,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("REVIEWER haiku none", lines)
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/47 | 1 | the run recorded no review |",
+            "| review-prs | haiku | not run | high | none | 0/55 | 1 | the run recorded no review |",
             self.results.read_text(encoding="utf-8"),
         )
 
@@ -4992,7 +5302,7 @@ class EvaluateTests(unittest.TestCase):
         )
         results = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/47 | 1 "
+            "| review-prs | haiku | not run | high | none | 0/55 | 1 "
             "| the run recorded no review; Claude Code exited with code 1; "
             "denied 1 command |",
             results,
@@ -6590,9 +6900,12 @@ def test_the_clean_scenarios_include_each_reviewer_s_clean_change() -> None:
 
 @pytest.mark.parametrize("folder", COMMITTED_CLEAN, ids=lambda folder: f"{folder.parent.name}/{folder.name}")
 def test_every_committed_clean_scenario_fails_an_incomplete_review_that_raised_nothing(folder: Path) -> None:
-    # A verdict fails such a review, and so does a no_finding_above that names its source, which fails it itself.
+    # A verdict fails such a review, and so does a no_finding_above that names its source, which fails it itself. The
+    # review ran each reviewer an expectation names, but the one a not_run names, which must not run and passes either
+    # way.
     spec = json.loads((folder / "scenario.json").read_text(encoding="utf-8"))
-    sources = [item["source"] for item in spec["expectations"] if "source" in item]
+    ran = [item for item in spec["expectations"] if "source" in item and item["kind"] != "not_run"]
+    sources = [item["source"] for item in ran]
     (scenario,) = skill_evals_scenarios.load_scenarios(folder.parent.name, [folder.name])
     approved = skill_evals_judging.judge([scenario], ["haiku"], constant(record(reviewers=sources)))
     assert [outcome.failure for outcome in approved] == [None] * len(scenario.expectations)
@@ -6605,7 +6918,7 @@ def test_every_committed_clean_scenario_fails_an_incomplete_review_that_raised_n
         if item["kind"] == "verdict"
         else (label, f"{item['source']} {unread}")
         for item, label in zip(spec["expectations"], (outcome.label for outcome in incomplete), strict=True)
-        if item["kind"] == "verdict" or "source" in item
+        if item["kind"] == "verdict" or item in ran
     ]
     assert expected
     assert [(outcome.label, outcome.failure) for outcome in incomplete if outcome.failure] == expected

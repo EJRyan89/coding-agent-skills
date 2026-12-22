@@ -945,6 +945,39 @@ class UpgradeNotesPolicy(unittest.TestCase):
         self.commit(f"Name the schema\n\n{self.body(own)}")
         self.assertEqual([], upgrade_notes_problems(self.root))
 
+    def test_a_contract_file_that_is_not_utf8_in_the_working_tree_is_refused_as_content_never_a_traceback(self) -> None:
+        # A strict read of the working tree raised UnicodeDecodeError out of the readers, and _review_schemas' handler
+        # read the file again, so the policy ended in a traceback. The working tree's text keeps a byte that is not
+        # UTF-8 as a surrogate escape instead, which each reader refuses as it refuses any other content: a schema or
+        # the formats table compares as its text, deploy metadata as unreadable, each named as changed, and a Python
+        # contract file is refused by file. The notes file and the Versioning section hold no contract item, so their
+        # byte changes nothing.
+        undecodable = {
+            "skills/ejryan89-code-review-core/references/record.schema.json": b'{"type": "object"}\xff\n',
+            "deploy-meta/alpha.json": b'{"required_vars": ["ALPHA"], "tools": []}\xff\n',
+            "docs/code-review-operations-contract.md": self.RELEASED["docs/code-review-operations-contract.md"].encode()
+            + b"| `\xff` | string |\n",
+            "docs/upgrade-notes.md": self.NOTES.encode() + b"\xff\n",
+            "docs/releasing.md": self.RELEASING.encode() + b"\xff\n",
+        }
+        self.release()
+        for name, data in undecodable.items():
+            with self.subTest(name=name):
+                (self.root / name).write_bytes(data)
+                problems = upgrade_notes_problems(self.root, self.body())
+                expected = [] if name in ("docs/upgrade-notes.md", "docs/releasing.md") else [name]
+                self.assertEqual(expected, [problem.split(": ", 1)[0] for problem in problems], problems)
+                self.restore()
+        (self.root / "deployer/manifest.py").write_bytes(b"MANIFEST_VERSION = 7\nOLDEST_READABLE_VERSION = 6\n# \xff\n")
+        problems = upgrade_notes_problems(self.root, self.body())
+        self.assertTrue(
+            problems[0].startswith(
+                "deployer/manifest.py does not parse, so the upgrade-notes check cannot read its contract values: "
+            ),
+            problems,
+        )
+        self.assertTrue(all(problem.startswith("deployer/manifest.py") for problem in problems), problems)
+
     def test_a_contract_value_the_check_cannot_follow_to_a_literal_fails_it(self) -> None:
         self.release()
         tools = 'import versions\nMINIMUM_PYTHON = (3, 11)\nGH = Tool("gh", "gh", find, minimum=versions.GH_MIN)\n'

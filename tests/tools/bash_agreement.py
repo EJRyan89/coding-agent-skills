@@ -2,8 +2,8 @@
 goes through `bash -n`, Git Bash on Windows and the system Bash elsewhere, and the two must agree on whether Bash
 reads it.
 
-tests/tools/test_bash_syntax.py and tests/tools/test_hub_guard.py import it from beside them, and
-tests/deployer/test_rendering_locking.py from here; it holds no test.
+tests/tools/test_bash_syntax.py imports it from beside it, and tests/deployer/test_rendering_locking.py from here; it
+holds no test.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ WORKSPACE = tempfile.TemporaryDirectory(prefix="bash-agreement.")
 NAMES = itertools.count()
 # Bash's builtins as the newest Bash prints them with `compgen -b`, pinned so a runner whose Bash is older, as macOS's
 # /bin/bash 3.2, which has no mapfile, still holds every reader's decisions to each one: the one catalogue
-# command_wrappers' suite and the hub guard's are held to. PINNED_FROM_BASH is the release every pinned Bash catalogue
+# command_wrappers' suite is held to. PINNED_FROM_BASH is the release every pinned Bash catalogue
 # was printed by, the builtins here and the reserved words, options, and expansion forms test_bash_syntax.py pins, from
 # which on every pinned entry must still be one the runner's Bash prints.
 PINNED_BUILTINS = frozenset(

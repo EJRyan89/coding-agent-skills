@@ -559,6 +559,30 @@ class WorkflowScriptTextTests(unittest.TestCase):
         self.assertIn(f'["owner/café#7", "{folder}", [["generic-review", ', text)
         self.assertNotIn("\\u00e9", text)
 
+    def test_a_plugin_that_cannot_be_told_marks_no_run_and_names_its_manifest(self) -> None:
+        # The reviewer agent's plugin name is looked up with the configurations, before any run is marked.
+        with tempfile.TemporaryDirectory() as temporary:
+            run = Path(temporary).resolve() / "run"
+            run.mkdir()
+            state = {
+                "selector": "owner/repo#7",
+                "runtime": "claude-code",
+                "config_path": str(run / "config.json"),
+                "roles": [{"id": "generic-review", "prompt_file": str(run / "prompts" / "generic.md")}],
+            }
+            unreadable = ValueError("/plugin/.claude-plugin/plugin.json names no plugin")
+            with (
+                mock.patch.object(review_dispatch, "load_run", return_value=state),
+                mock.patch.object(review_dispatch, "run_dispatch", return_value="workflow"),
+                mock.patch.object(review_dispatch, "mark_dispatched") as marked,
+                mock.patch.object(review_dispatch, "load_config", return_value={}),
+                mock.patch.object(review_dispatch, "plugin_name", side_effect=unreadable, create=True),
+                self.assertRaisesRegex(ValueError, "^/plugin/.claude-plugin/plugin.json names no plugin$"),
+            ):
+                review_dispatch.workflow_script([run])
+            self.assertEqual([], marked.call_args_list)
+            self.assertEqual([], list(run.iterdir()))
+
 
 class FixtureTemplateTests(unittest.TestCase):
     def test_a_copied_checkout_matches_a_freshly_built_one(self) -> None:

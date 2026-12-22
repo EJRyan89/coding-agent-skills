@@ -51,7 +51,7 @@ python3 -m venv ~/.venvs/coding-agent-skills
 ~/.venvs/coding-agent-skills/bin/python -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt
 ```
 
-In a clone that guards its hub ([The guard](../docs/parallel-sessions.md#the-guard)), run it from a worktree with the hub's interpreter, as `<hub>/.venv/bin/python -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt`, so the hub stays a clean checkout of `main`.
+In a clone where parallel sessions keep a hub ([Parallel sessions](../docs/parallel-sessions.md)), run it from a worktree with the hub's interpreter, as `<hub>/.venv/bin/python -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt`, so the hub stays a clean checkout of `main`.
 
 `requirements/requirements-dev.in` pins the only ones, `ruff`, `mypy`, `pytest`, and `hypothesis`, the library the generated suites run on, as contributor and CI tools, and `requirements/requirements-dev.txt` is its lock, every package they install pinned and hashed, which the command installs as CI does, checking every hash and building no source distribution, while the deployer and every shipped skill stay standard-library. [Python checks](#python-checks) states what validation runs with them, and [Dependency updates](../docs/dependency-updates.md#development-dependencies) records the decision and how the pins are updated.
 
@@ -80,7 +80,7 @@ python3 -m venv ~/.venvs/coding-agent-skills
 ~/.venvs/coding-agent-skills/bin/python -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt
 ```
 
-Then run validation with that environment's interpreter, `~/.venvs/coding-agent-skills/bin/python -B tests/run_validation.py`. In a clone that guards its hub ([The guard](../docs/parallel-sessions.md#the-guard)), install and validate from a worktree with the interpreter this section creates, so the hub stays a clean checkout of `main`.
+Then run validation with that environment's interpreter, `~/.venvs/coding-agent-skills/bin/python -B tests/run_validation.py`. In a clone where parallel sessions keep a hub, install and validate from a worktree with the interpreter this section creates, so the hub stays a clean checkout of `main`.
 
 ## Working in a worktree
 
@@ -91,7 +91,7 @@ git pull --ff-only origin main
 python tools/worktrees.py new feat '<name>'
 ```
 
-That creates `.claude/worktrees/feat-<name>` on the branch `feat/<name>`; edit, commit, validate, and push from there (in Claude Code, move the session in with `EnterWorktree`). [Parallel sessions](../docs/parallel-sessions.md) explains the layout, the optional hub guard, and how to retire a worktree after its pull request merges.
+That creates `.claude/worktrees/feat-<name>` on the branch `feat/<name>`; edit, commit, validate, and push from there (in Claude Code, move the session in with `EnterWorktree`). [Parallel sessions](../docs/parallel-sessions.md) explains the layout, the hub-state check, and how to retire a worktree after its pull request merges.
 
 ## The repository skills
 
@@ -231,7 +231,7 @@ Names follow PEP 8: a module's name is snake_case, such as `atomic_file`, a clas
 
 The repository's security settings back this up: secret scanning, push protection, private vulnerability reporting, and Dependabot security updates are enabled, and the default workflow token is read-only.
 
-The workflows themselves are held by `tests/validation/workflows.py`. Every file under `.github/workflows/` is one `WORKFLOW_GUARDS` there names, with the triggers, actions, and crons it expects, and validation fails on any other file, so a new workflow is added to `WORKFLOW_GUARDS` in the pull request that adds the file. Each one it names is held to those triggers and crons, `contents: read` at the top, no job permission beyond reading, no secret and no `GITHUB_TOKEN` but at the steps `TOKEN_STEPS` names, and every action pinned to a full commit SHA with its version in a comment. An expression may read the `github` context only as `github.event_name`, `github.ref`, or `github.workflow`, which hold no text a pull request's author writes: the whole context, the event payload, `github.token`, and any field reached through `toJSON`, `fromJSON`, `format`, or brackets fail, and so does an expression the policy cannot read. A step reads the event payload from the file `GITHUB_EVENT_PATH` names, as `validate.yml` reads a pull request's body and title.
+The workflows themselves are held by `tests/validation/workflows.py`. Every file under `.github/workflows/` is one `WORKFLOW_GUARDS` there names, with the triggers, actions, and crons it expects, and validation fails on any other file, so a new workflow is added to `WORKFLOW_GUARDS` in the pull request that adds the file. Each one it names is held to those triggers and crons, `contents: read` at the top, no job permission beyond reading, no secret and no `GITHUB_TOKEN` but at the steps `TOKEN_STEPS` names, and every action pinned to a full commit SHA with its version in a comment. An expression may read the `github` context only as `github.event_name`, `github.ref`, or `github.workflow`, which hold no text a pull request's author writes, or as `github.event.pull_request.draft`, a boolean, which carries no text into a step and which the mutation gate reads to skip a draft: the whole context, the rest of the event payload, `github.token`, and any field reached through `toJSON`, `fromJSON`, `format`, or brackets fail, and so does an expression the policy cannot read. A step reads the event payload from the file `GITHUB_EVENT_PATH` names, as `validate.yml` reads a pull request's body and title.
 
 Branch protection and these settings are live repository settings, not tracked files, so they can drift without a diff. `python tools/branch_protection.py` reads them, the merge settings, and the two issue settings [Questions](#questions) names through `gh api` and prints `PROTECTED`, or `DRIFTED` and each invariant that no longer holds, then each security setting as it found it; reading branch protection and the security settings needs admin rights on the repository. The [release procedure](../docs/releasing.md#before-tagging) runs it before every tag.
 
@@ -262,7 +262,7 @@ The template's sections ask for the problem and the chosen behavior, for a `fix`
 - for a change to a skill's prompt, description, model guidance, or reviewer instructions, the `evaluate-skill` run is cited with its table, and `docs/skill-evaluations.md` holds its result;
 - for a skill change, `audit-skill` audited each changed skill from the source tree with no MUST FIX left, and any SUGGESTION left is named with why;
 - for a contract change, the body's `## Upgrade note` has an entry naming each changed contract item;
-- each surviving mutant the `Mutation gate` job's summary names on a changed line, where the mutation alters behavior a caller relies on, is killed by a new test or named with why it is equivalent;
+- each surviving mutant the `Mutation gate` job's summary names on a changed line, where the mutation alters behavior a caller relies on, is killed by a new test or named with why it is equivalent, in the pull request's "Mutation survivors" comment once the gate has run, which may be after the merge: it runs when the pull request is marked ready, and its summary is the record of the head it names;
 - documentation is updated in the same change; and
 - the diff is reviewed for personal paths, organization names, credentials, and generated artifacts.
 

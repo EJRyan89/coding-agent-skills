@@ -17,8 +17,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from repository_hygiene import (
-    hub_guard_failure_problems,
-    hub_guard_matcher_problems,
     private_references,
     tracked_settings_problems,
 )
@@ -30,8 +28,11 @@ ATTRIBUTION_OFF = {"commit": "", "pr": "", "sessionUrl": False}
 
 class RepositoryHygieneFixtures(unittest.TestCase):
     def test_tracked_settings_policy_pins_the_keys_the_schema_and_no_attribution(self) -> None:
+        self.assertEqual([], tracked_settings_problems({"$schema": SCHEMA, "attribution": ATTRIBUTION_OFF}))
+        # The tracked settings hold no hook.
         self.assertEqual(
-            [], tracked_settings_problems({"$schema": SCHEMA, "hooks": {}, "attribution": ATTRIBUTION_OFF})
+            ["tracked settings may not set hooks"],
+            tracked_settings_problems({"$schema": SCHEMA, "hooks": {}, "attribution": ATTRIBUTION_OFF}),
         )
         self.assertEqual([], tracked_settings_problems({"attribution": ATTRIBUTION_OFF}))
         self.assertEqual(
@@ -44,71 +45,6 @@ class RepositoryHygieneFixtures(unittest.TestCase):
             ["$schema is 'https://example.com/other.json', not " + SCHEMA],
             tracked_settings_problems({"$schema": "https://example.com/other.json", "attribution": ATTRIBUTION_OFF}),
         )
-
-    def test_hub_guard_failure_policy_requires_the_hook_to_block_when_it_fails(self) -> None:
-        command = 'python -B "$CLAUDE_PROJECT_DIR/tools/hub_guard.py"'
-
-        def settings(**handler: object) -> dict[str, object]:
-            group = {"matcher": "Bash", "hooks": [{"type": "command", "command": command, **handler}]}
-            return {"hooks": {"PreToolUse": [group]}}
-
-        self.assertEqual([], hub_guard_failure_problems(settings(onFailure="block")))
-        self.assertEqual(
-            ["the hub guard's hook declares onFailure None, not 'block'"], hub_guard_failure_problems(settings())
-        )
-        self.assertEqual(
-            ["the hub guard's hook declares onFailure 'continue', not 'block'"],
-            hub_guard_failure_problems(settings(onFailure="continue")),
-        )
-        # Settings that run no hub guard hook give the policy nothing to hold, which is a refusal, never a pass.
-        missing = ["no PreToolUse hook runs tools/hub_guard.py"]
-        self.assertEqual(missing, hub_guard_failure_problems({}))
-        other: dict[str, object] = {
-            "hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "python -B other.py"}]}]}
-        }
-        self.assertEqual(missing, hub_guard_failure_problems(other))
-
-    def test_hub_guard_matcher_policy_detects_a_missing_tool_or_hook(self) -> None:
-        command = 'python -B "$CLAUDE_PROJECT_DIR/tools/hub_guard.py"'
-
-        def settings(matcher: str, hook_command: str = command) -> dict[str, object]:
-            group = {"matcher": matcher, "hooks": [{"type": "command", "command": hook_command}]}
-            return {"hooks": {"PreToolUse": [group]}}
-
-        every = "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor"
-        self.assertEqual([], hub_guard_matcher_problems(settings(every)))
-        self.assertEqual([], hub_guard_matcher_problems(settings("*")))
-        # A name no tool the guard reads carries, such as the retired MultiEdit, is dead weight in the matcher.
-        self.assertEqual(
-            ["the hub guard's hook names MultiEdit, which is no tool the guard reads"],
-            hub_guard_matcher_problems(settings(f"{every}|MultiEdit")),
-        )
-        # The tracked command checks the opt-in before starting Python; the guard it runs is still the one matched.
-        gated = '[ "$(git config --type=bool --get coding-agent-skills.hubGuard)" = true ] || exit 0; ' + command
-        self.assertEqual([], hub_guard_matcher_problems(settings(every, gated)))
-        self.assertEqual(
-            ["the hub guard's hook does not match the PowerShell tool"],
-            hub_guard_matcher_problems(settings("Edit|Write|NotebookEdit|Bash|Monitor")),
-        )
-        # Monitor runs a shell command, so a matcher naming every editing tool and both shells still misses one.
-        self.assertEqual(
-            ["the hub guard's hook does not match the Monitor tool"],
-            hub_guard_matcher_problems(settings("Edit|Write|NotebookEdit|Bash|PowerShell")),
-        )
-        self.assertEqual(
-            ["the hub guard's hook does not match the Bash tool", "the hub guard's hook does not match the Write tool"],
-            hub_guard_matcher_problems(settings("Edit|NotebookEdit|PowerShell|Monitor")),
-        )
-        broken_settings: list[dict[str, object]] = [
-            settings("Bash|PowerShell", "python -B tools/other.py guard"),
-            # The command from before the guard moved into its own module.
-            settings(every, 'python -B "$CLAUDE_PROJECT_DIR/tools/worktrees.py" guard'),
-            {},
-            {"hooks": {}},
-        ]
-        for broken in broken_settings:
-            with self.subTest(settings=broken):
-                self.assertEqual(["no PreToolUse hook runs tools/hub_guard.py"], hub_guard_matcher_problems(broken))
 
     def test_a_private_reference_scan_given_no_file_reports_that_it_measured_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -174,7 +110,7 @@ class RepositoryHygieneFixtures(unittest.TestCase):
     ],
 )
 def test_tracked_settings_with_any_other_attribution_fail(attribution: dict[str, object] | None) -> None:
-    settings: dict[str, object] = {"hooks": {}}
+    settings: dict[str, object] = {"$schema": SCHEMA}
     if attribution is not None:
         settings["attribution"] = attribution
     assert [f"attribution is {attribution!r}, not {ATTRIBUTION_OFF!r}"] == tracked_settings_problems(settings)
