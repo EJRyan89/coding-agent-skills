@@ -119,6 +119,17 @@ def change_kind(block: str) -> tuple[ChangeKind, str | None]:
     return ("renamed", renamed_from) if renamed_from is not None else ("modified", None)
 
 
+def is_binary_block(block: str) -> bool:
+    """Whether a file's diff block is a binary's: git writes `Binary files ... differ`, or a `GIT binary patch`, in
+    its header, before any hunk, and the block holds no line a finding on a line may name."""
+    for line in block.split("\n"):
+        if line.startswith("@@"):
+            return False
+        if line.startswith(("Binary files ", "GIT binary patch")):
+            return True
+    return False
+
+
 def is_build_file(path: str, globs: Iterable[str] = ()) -> bool:
     """Whether the file at `path` is a build, project, or installer file, by its name: one BINARY_REFERENCE_GLOBS or
     the repository's own `globs` matches, ignoring case."""

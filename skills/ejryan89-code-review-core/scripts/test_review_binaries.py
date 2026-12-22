@@ -32,6 +32,16 @@ RENAMED = (
 )
 
 
+def test_a_binary_block_is_one_whose_header_says_so_before_any_hunk() -> None:
+    new = "diff --git a/a.dll b/a.dll\nnew file mode 100644\nindex 0000000..1234567\n"
+    assert review_binaries.is_binary_block(new + "Binary files /dev/null and b/a.dll differ\n")
+    assert review_binaries.is_binary_block(new + "GIT binary patch\nliteral 3\nKcmZ?wbP4~V0Q3O(\n")
+    text = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n"
+    assert not review_binaries.is_binary_block(text + "+y\n")
+    # A hunk's line that reads like the header is the file's text, never a binary's header.
+    assert not review_binaries.is_binary_block(text.replace("-x\n", " x\n") + "Binary files a and b differ\n")
+
+
 def test_change_kind_reads_each_binary_block_s_header() -> None:
     assert review_binaries.change_kind(ADDED) == ("added", None)
     assert review_binaries.change_kind(MODIFIED) == ("modified", None)

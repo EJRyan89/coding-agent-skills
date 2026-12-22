@@ -36,8 +36,11 @@ Before anything is written to GitHub, each command refuses a repository the code
 and a pull request that is not open. review also refuses a finding the record or the file does not hold, a record or
 file whose head is not the pull request's head now (after a push, review again and post from the new review), a head
 that moved while its diff was read, and a finding on a line the pull request does not add or change at that head,
-naming each. edit also refuses a comment that is not one of the user's pending review of the pull request. --post
-refuses a digest that is not the request's. A refusal sends nothing.
+naming each. A finding on a binary file the change touches, which a review names at its line 1 though the diff shows
+it no line, is refused as one no review comment can be placed on, with its remedy: post it by hand as a comment on the
+file. That is a stated limit: GitHub places a pending review's comment only on a line its diff shows, and this command
+sends no other kind of write. edit also refuses a comment that is not one of the user's pending review of the pull
+request. --post refuses a digest that is not the request's. A refusal sends nothing.
 
 A FAILED line after the request went out says so: a write whose answer was lost fails as one whose outcome is
 unknown, and an answer that is not a pending review, or names another comment, fails naming what GitHub answered.
@@ -60,7 +63,7 @@ import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
@@ -73,6 +76,7 @@ from flat_text import flat_text, single_line
 from git_client import GitError
 from github_client import GitHubError, Runner, subprocess_runner
 from review_archive import ArchiveError, every_version, pull_directory, record_paths
+from review_binaries import is_binary_block
 from review_config import (
     SKILL_AUDIT_PULL_NUMBER,
     SKILL_AUDIT_REPOSITORY,
@@ -301,9 +305,16 @@ def open_head(client: GitHubClient, repository: str, pull: int) -> str:
     return head
 
 
+class DiffLines(NamedTuple):
+    """The lines a pull request adds or changes at its head, by path, and the paths whose diff block is a binary's."""
+
+    added: dict[str, set[int]]
+    binaries: set[str]
+
+
 def added_lines(
     client: GitHubClient, config: dict[str, Any], repository: str, number: int, pull: dict[str, Any]
-) -> dict[str, set[int]]:
+) -> DiffLines:
     """The lines the pull request adds or changes at its head, by path, from its diff as prepare read it for the
     review (`read_pull_diff`): GitHub's diff endpoint, or, for a pull request over one of its limits, git in the
     repository's configured checkout, else GitHub's files API. Refused when its head moves while its diff is read."""
@@ -314,14 +325,33 @@ def added_lines(
     after = open_head(client, repository, number)
     if after != head:
         raise PostError(f"{repository}#{number}'s head moved from {head} to {after} while its diff was read; run again")
-    return {path: set(entry["added"]) for path, entry in parse_unified_diff(diff).items()}
+    parsed = parse_unified_diff(diff)
+    return DiffLines(
+        {path: set(entry["added"]) for path, entry in parsed.items()},
+        {path for path, entry in parsed.items() if is_binary_block(entry["block"])},
+    )
 
 
-def check_lines(chosen: list[Chosen], added: dict[str, set[int]], repository: str, pull: int, head: str) -> None:
-    off = [item for item in chosen if item.line not in added.get(item.path, set())]
+def check_lines(chosen: list[Chosen], lines: DiffLines, repository: str, pull: int, head: str) -> None:
+    """Refuse every finding no review comment can be placed on, naming each: one on a binary file, which the review
+    names at its line 1 though the diff shows it no line, with the remedy of commenting on the file by hand, and any
+    other on a line the pull request does not add or change."""
+    binary = [item for item in chosen if item.path in lines.binaries]
+    off = [
+        item
+        for item in chosen
+        if item.path not in lines.binaries and item.line not in lines.added.get(item.path, set())
+    ]
+    reasons = [
+        f"{flat_text(item.name)} is on {flat_text(item.path)}:{item.line}, a binary file, which a review comment "
+        "cannot be placed on: post it by hand as a comment on the file"
+        for item in binary
+    ]
     if off:
         places = "; ".join(f"{flat_text(item.name)} is on {flat_text(item.path)}:{item.line}" for item in off)
-        raise PostError(f"{places}: a line {repository}#{pull} does not add or change at {head}")
+        reasons.append(f"{places}: a line {repository}#{pull} does not add or change at {head}")
+    if reasons:
+        raise PostError("; ".join(reasons))
 
 
 def digest_of(destination: str, value: dict[str, Any]) -> str:
