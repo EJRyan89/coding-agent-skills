@@ -15,15 +15,15 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import file_presence
+import runtime_support
+from duplication import DUPLICATION_ROOTS, SKILL_CORE_SCRIPTS
 from python_names import import_aliases, qualified_name
 from runtime_support import RUNTIMES
 from validation_support import REPOSITORY_ROOT, is_test_script, module_allowance, python_trees
 
-# The modules whose tables are read: the repository's non-test Python, as the duplication policy reads it.
-RUNTIME_TABLE_ROOTS = ("skills", "deployer", "tools", ".claude/skills", "tests/validation")
 # The marker, by the dotted name an import gives it, and the module that defines it, where it is a bare name.
-MARKER = "runtime_support.RuntimeTable"
-MARKER_MODULE = "skills/ejryan89-skill-core/scripts/runtime_support.py"
+MARKER = f"{runtime_support.__name__}.RuntimeTable"
+MARKER_MODULE = f"{SKILL_CORE_SCRIPTS}/{runtime_support.__name__}.py"
 RUNTIME_ALLOWANCE = "RUNTIME_ALLOWED"
 
 
@@ -119,7 +119,8 @@ def runtime_table_problems(root: Path, runtimes: Sequence[str]) -> list[str]:
     """
     files = [
         path
-        for top in RUNTIME_TABLE_ROOTS
+        # The repository's non-test Python, as the duplication policy reads it.
+        for top in DUPLICATION_ROOTS
         for path in file_presence.matching(root / top, "**/*.py")
         if not is_test_script(path)
     ]
