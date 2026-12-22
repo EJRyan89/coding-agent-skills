@@ -367,7 +367,7 @@ class TokenMentionsTests(unittest.TestCase):
         for path in ("../outside.md", "docs/why?.md", "docs/a:b.md", "docs/x\\y.md"):
             with self.subTest(path=path):
                 quoted = '"b/' + path.replace("\\", "\\\\") + '"' if "\\" in path else f"b/{path}"
-                diff = changed("docs/notes.md", 1, ["+The job never receives the token."]).replace(
+                diff = changed("docs/notes.md", 1, ["+The job reads the token."]).replace(
                     "+++ b/docs/notes.md", f"+++ {quoted}"
                 )
                 self.assertEqual(
@@ -381,7 +381,7 @@ class TokenMentionsTests(unittest.TestCase):
                 )
 
     def test_a_refused_path_s_nearest_admitted_form_is_read_for_mentions(self) -> None:
-        status, stdout, written = self.run_condition(changed("docs/why.md", 1, ["+The job never receives the token."]))
+        status, stdout, written = self.run_condition(changed("docs/why.md", 1, ["+The job reads the token."]))
         self.assertEqual((0, "MENTIONS 1 given=1\n"), (status, stdout))
         self.assertTrue(written.startswith('MENTION "docs/why.md":1 token near job (added lines 1-1)\n'), written)
 
@@ -394,6 +394,8 @@ class TokenMentionsTests(unittest.TestCase):
         self.assertEqual(0, status)
         self.assertLess(given, 60)
         self.assertEqual(given, written.count("\nMENTION "))
+        # The OMITTED line counts the mentions left out, not the refused paths' block.
+        self.assertTrue(written.endswith(f"\nOMITTED {60 - given}\n"), written[-80:])
         self.assertTrue(written.startswith('REFUSED "../'), written[:80])
         self.assertLessEqual(len(written.encode("utf-8")), token_mentions.MAX_FILE_BYTES + 64)
         self.assertRegex(written, r"\nOMITTED \d+\n\Z")

@@ -101,6 +101,10 @@ class ReadFilesTests(unittest.TestCase):
         self.assertEqual(f"{line}\n" * fitting + "OMITTED 3 more files not read\n", written)
         self.assertLessEqual(len(written.encode("utf-8")) - len("OMITTED 3 more files not read\n"), 4096)
         self.assertEqual("OMITTED 1 more files not read\n", conditions.unread_lines(["x" * 5000]))
+        # A line that fills the bound exactly, with its line break, is kept; one byte more is not.
+        exact = "x" * (conditions.UNREAD_BYTES - 1)
+        self.assertEqual(f"{exact}\n", conditions.unread_lines([exact]))
+        self.assertEqual("OMITTED 1 more files not read\n", conditions.unread_lines([exact + "x"]))
         self.assertEqual(f"{line}\n", conditions.unread_lines([line]))
         self.assertEqual("", conditions.unread_lines([]))
 
