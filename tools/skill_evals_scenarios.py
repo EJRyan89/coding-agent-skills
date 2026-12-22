@@ -1602,12 +1602,13 @@ def reviewed_fixture(scenario: Scenario) -> Iterator[Path]:
         for relative in scenario.held:
             held = fixture / relative
             held.rename(held.with_name(held.name.removesuffix(HELD)))
-        for relative in scenario.placed if checkout is not None else ():
-            content = (checkout / relative).read_bytes()
-            for tree in ("base", "head"):
-                target = fixture / tree / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(content)
+        if checkout is not None:  # only a repository reviewer's scenario places its reviewer's files
+            for relative in scenario.placed:
+                content = (checkout / relative).read_bytes()
+                for tree in ("base", "head"):
+                    target = fixture / tree / relative
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(content)
         yield fixture
     finally:
         fsops.remove(copy)
