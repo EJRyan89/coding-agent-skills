@@ -1796,15 +1796,20 @@ def locate(
         policy = managed_policy(managed)
     except UnreadableSettings as exc:
         return unresolved([*notes, str(exc)])
-    # Managed settings outrank every local file, so a folder they choose needs no main checkout found, and git is asked
-    # for it only once a choice below them may hang on it.
+    # Managed settings outrank every local file, so a folder they choose needs no main checkout found. Git is asked for
+    # the main checkout before the settings files only where Claude Code reads the local file at its root, which
+    # outranks the user's settings and CLAUDE_CODE_PROJECT_DIR_NAME and so could override either; elsewhere it is asked
+    # only to derive the folder's name, when nothing chose one. A linked worktree git cannot name the main checkout of
+    # stays unresolved where that answer is needed, never only where it is not.
     if policy.directory is not None:
         origin, value = policy.directory
         return chosen_directory(repo, home, ((), policy), ("managed", origin, value), notes)
-    try:
-        root = main_worktree(repo)
-    except UnknownMainWorktree as exc:
-        return unresolved([*notes, str(exc)])
+    root: Path | None = None
+    if WORKTREE_SHARES_LOCAL_SETTINGS:
+        try:
+            root = main_worktree(repo)
+        except UnknownMainWorktree as exc:
+            return unresolved([*notes, str(exc)])
     # Claude Code reads autoMemoryDirectory from every settings scope, in their precedence order, and honors a
     # project's settings.json or settings.local.json under workspace trust, but not while reads outside the working
     # directories are blocked (https://code.claude.com/docs/en/memory, "Storage location"); the --settings scope
@@ -1832,23 +1837,38 @@ def locate(
         directory = projects / name / "memory"
         source = PROJECT_DIR_VARIABLE
     else:
-        if root is None:
-            # Claude Code uses the project's own folder for a project in no Git repository.
-            root = project_folder(repo)
-            source = f"derived from the folder ({root}), which is in no Git repository"
-        else:
-            source = f"derived from the repository's main worktree ({root})"
-        name = encode_project(str(root))
-        if len(name) > PROJECT_NAME_LIMIT:
-            folder, why = long_project_folder(projects, name)
-            if folder is None:
-                return unresolved([*notes, why])
-            name = folder
-            source += f", matched by its first {PROJECT_NAME_LIMIT} characters"
-            notes.append(why)
-        directory = projects / name / "memory"
-        notes.append("The directory name is derived by convention; confirm it before changing anything.")
+        derived, source = derived_directory(repo, projects, root, notes)
+        if derived is None:
+            return unresolved([*notes, source])
+        directory = derived
     return {"memory_dir": str(directory), "source": source, **directory_state(directory), "notes": notes}
+
+
+def derived_directory(repo: Path, projects: Path, root: Path | None, notes: list[str]) -> tuple[Path | None, str]:
+    """The memory folder under `projects` Claude Code derives for `repo` when nothing names one, with its source, or
+    None with why it cannot be told. `root` is the main checkout `locate` asked git for where the local file at its
+    root applies; elsewhere git is asked for it here. Adds the notes the derivation needs to `notes`."""
+    if not WORKTREE_SHARES_LOCAL_SETTINGS:
+        try:
+            root = main_worktree(repo)
+        except UnknownMainWorktree as exc:
+            return None, str(exc)
+    if root is None:
+        # Claude Code uses the project's own folder for a project in no Git repository.
+        root = project_folder(repo)
+        source = f"derived from the folder ({root}), which is in no Git repository"
+    else:
+        source = f"derived from the repository's main worktree ({root})"
+    name = encode_project(str(root))
+    if len(name) > PROJECT_NAME_LIMIT:
+        folder, why = long_project_folder(projects, name)
+        if folder is None:
+            return None, why
+        name = folder
+        source += f", matched by its first {PROJECT_NAME_LIMIT} characters"
+        notes.append(why)
+    notes.append("The directory name is derived by convention; confirm it before changing anything.")
+    return projects / name / "memory", source
 
 
 def long_project_folder(projects: Path, name: str) -> tuple[str | None, str]:

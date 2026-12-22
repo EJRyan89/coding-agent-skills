@@ -3201,6 +3201,26 @@ class ResolveTests(unittest.TestCase):
         git("-C", str(main), "worktree", "add", "-q", "-b", "feature", str(worktree))
         return worktree, main / ".claude" / "settings.local.json", worktree / ".claude" / "settings.local.json"
 
+    def test_the_local_file_at_the_main_checkouts_root_is_judged_by_the_main_checkouts_own_tracking(self) -> None:
+        # The main checkout tracks its settings.local.json, so Claude Code counts it as supplied by the repository and
+        # ignores its choice while reads outside the working directories are blocked. The worktree branched before
+        # the file was committed, so the worktree tracks none: judged there, the choice would be the user's own.
+        worktree, at_root, _ = self.worktree_with_local_settings()
+        write(at_root, json.dumps({"autoMemoryDirectory": "~/memory-root"}))
+        write(
+            self.home / ".claude" / "settings.json",
+            json.dumps({"permissions": {memory_audit.BLOCK_READS: True}}),
+        )
+        with mock.patch.object(memory_audit, "WORKTREE_SHARES_LOCAL_SETTINGS", True):
+            self.assertEqual(str(self.home / "memory-root"), self.resolve(repo=worktree)["memory_dir"])
+            git("-C", str(self.repo), "add", "-f", ".claude/settings.local.json")
+            git("-C", str(self.repo), "commit", "-q", "-m", "track the local settings")
+            tracked = ["git", "-C", str(worktree), "ls-files", ".claude/settings.local.json"]
+            self.assertEqual("", subprocess.run(tracked, check=True, capture_output=True, text=True).stdout)
+            result = self.resolve(repo=worktree)
+        self.assertIsNone(result["memory_dir"])
+        self.assertIn(f"permissions.{memory_audit.BLOCK_READS} is on in user settings", result["notes"][-1])
+
     def test_a_worktree_reads_the_local_settings_at_the_main_checkouts_root_first(self) -> None:
         # Before, only the worktree's own file was read. Claude Code uses the file at the main checkout's root in a
         # worktree, and still reads one an earlier version left in the starting directory, the root's value winning
@@ -4187,9 +4207,35 @@ class ResolveTests(unittest.TestCase):
         failing = mock.patch.object(memory_audit, "main_worktree", side_effect=GitError("git did not finish"))
         with failing:
             self.assertEqual(str(self.home / "memory-managed"), self.resolve()["memory_dir"])
-        self.managed.unlink()
-        write(self.home / ".claude" / "settings.json", json.dumps({"autoMemoryDirectory": "~/memory-user"}))
-        self.assertIsNone(self.resolve(repo=linked)["memory_dir"])
+
+    def test_a_choice_below_the_local_files_waits_on_the_main_checkout_only_where_its_local_file_applies(self) -> None:
+        # A user setting and CLAUDE_CODE_PROJECT_DIR_NAME both rank below the local file at the main checkout's root,
+        # which could choose another folder, so where Claude Code reads that file a worktree git cannot name the main
+        # checkout of stays unresolved. On Windows it keeps the local file in the starting directory alone, so neither
+        # choice depends on the main checkout, and git is asked for it only to derive the folder's name.
+        separate = self.new_repository(self.root / "separate", f"--separate-git-dir={self.root / 'separate git'}")
+        linked = self.root / "separate worktree"
+        git("-C", str(separate), "worktree", "add", "-q", "-b", "feature", str(linked))
+        config = self.home / ".claude"
+        user = config / "settings.json"
+        named = {"CLAUDE_CONFIG_DIR": str(config), "CLAUDE_CODE_PROJECT_DIR_NAME": "shared"}
+        unknown = "names no main worktree; run resolve with --repo naming the main worktree, or pass --memory-dir."
+        for shares, expected in ((False, True), (True, False)):
+            with self.subTest(shares=shares), mock.patch.object(memory_audit, "WORKTREE_SHARES_LOCAL_SETTINGS", shares):
+                write(user, json.dumps({"autoMemoryDirectory": "~/memory-user"}))
+                result = self.resolve(repo=linked)
+                self.assertEqual(str(self.home / "memory-user") if expected else None, result["memory_dir"])
+                user.unlink()
+                result = self.resolve(named, repo=linked)
+                self.assertEqual(
+                    str(config / "projects" / "shared" / "memory") if expected else None, result["memory_dir"]
+                )
+                if not expected:
+                    self.assertTrue(result["notes"][-1].endswith(unknown), result["notes"])
+                # With nothing chosen, the folder's name is derived from the main checkout, which git cannot name.
+                result = self.resolve(repo=linked)
+                self.assertIsNone(result["memory_dir"])
+                self.assertTrue(result["notes"][-1].endswith(unknown), result["notes"])
 
     def test_an_empty_core_worktree_is_reported_not_followed(self) -> None:
         separate = self.new_repository(self.root / "separate", f"--separate-git-dir={self.root / 'separate git'}")
