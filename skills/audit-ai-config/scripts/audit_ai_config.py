@@ -3851,9 +3851,10 @@ def read_claude_imports(text: str) -> ClaudeImports:
 def claude_injected_text(text: str) -> str:
     """A CLAUDE.md as Claude Code injects it into the agent's context, as far as the import reader reads its blocks:
     what its loader leaves of the file (`_lexed_body`), line ends read as marked reads them, without each comment a
-    comment block at a block's start closes, which the memory page says are stripped. A comment in code, one within a
-    line, one a paragraph or other block holds, and one that does not close are kept, where the reader does not place
-    a comment block surely, so a rule they hold is read as the agent's."""
+    comment block at a block's start closes, which the memory page says are stripped: after a blank line, at the file's
+    start, or on the line after a heading, a paragraph, or a list item the reader reads. A comment in code, one within
+    a line, one under a line the reader does not read surely, and one that does not close are kept, where the reader
+    does not place a comment block surely, so a rule they hold is read as the agent's."""
     reading = _claude_reading(text)
     kept = reading.text
     for start, end in reversed(reading.stripped):
@@ -3946,6 +3947,8 @@ class _ImportReading:
     unknown: dict[str, bool] = field(default_factory=dict)
     # Where each comment a comment block closes starts and ends in `text`, which Claude Code strips.
     stripped: list[tuple[int, int]] = field(default_factory=list)
+    # False once every import to the end is named unknown and the walk reads on only for the comments it strips.
+    placing: bool = True
     text: str = field(init=False)
     starts: list[int] = field(init=False)
 
@@ -3954,7 +3957,9 @@ class _ImportReading:
         self.starts = list(accumulate((len(line) + 1 for line in self.lines), initial=0))
 
     def name(self, paths: list[tuple[str, bool]]) -> None:
-        """Name each path unknown, with whether it was written with no markup."""
+        """Name each path unknown, with whether it was written with no markup, while the walk places imports."""
+        if not self.placing:
+            return
         for path, plain in paths:
             self.unknown[path] = self.unknown.get(path, False) or plain
 
@@ -3988,26 +3993,49 @@ class _ImportReading:
         """Read the chunk that starts at `index`, its lines up to a blank line or a fence that ends a paragraph; the
         index after it. Where every line is a form the reader reads (`_chunk_blocks`), each block's imports are placed
         by `_block_imports`; otherwise every import of the chunk is named unknown, and of the rest of the file too
-        when a line of the chunk may open a construct that reaches past a blank line (`_crosses_blanks`)."""
+        when a line of the chunk may open a construct that reaches past a blank line (`_crosses_blanks`). Where that
+        line is a comment's opening at a line's start under lines the reader reads (`_comment_under_read_lines`), the
+        comment block is one Claude Code strips, so the walk reads on from it for the comments it strips alone."""
         end = index + 1
         while end < len(self.lines) and not _ends_chunk(self.lines, end):
             end += 1
         chunk = self.lines[index:end]
         blocks = _chunk_blocks(chunk)
         if blocks is None:
+            opening = _comment_under_read_lines(chunk)
+            if opening is not None:
+                self.to_end(index)
+                self.placing = False
+                return index + opening
             if any(_crosses_blanks(line) for line in chunk):
                 return self.to_end(index)
             self.name_unknown("\n".join(chunk))
             return end
-        for block in blocks:
-            placed, unknown = _block_imports(block)
-            self.loaded.extend(placed)
-            self.name([(path, plain) for path, plain in unknown if path not in placed])
+        if self.placing:
+            for block in blocks:
+                placed, unknown = _block_imports(block)
+                self.loaded.extend(placed)
+                self.name([(path, plain) for path, plain in unknown if path not in placed])
         return end
 
     def result(self) -> ClaudeImports:
         unknown = [path for path in self.unknown if path not in self.loaded]
         return ClaudeImports(self.loaded, unknown, [path for path in unknown if self.unknown[path]])
+
+
+def _comment_under_read_lines(chunk: list[str]) -> int | None:
+    """The index in a chunk of the first line that opens a comment at its start under lines the reader reads
+    (`_chunk_blocks`), or None. marked v15.0.0 ends a heading at its line, a paragraph at a line its html interruption
+    matches, and a list item at one its htmlBeginRegex matches, each of which <!-- at a line's start is, so the comment
+    opens an HTML block of its own, which Claude Code strips."""
+    return next(
+        (
+            number
+            for number in range(1, len(chunk))
+            if _line_kind(chunk[number]) == "comment" and _chunk_blocks(chunk[:number]) is not None
+        ),
+        None,
+    )
 
 
 def _crosses_blanks(line: str) -> bool:

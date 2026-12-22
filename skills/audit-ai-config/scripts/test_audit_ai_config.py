@@ -2027,15 +2027,22 @@ class BehavioralConstraintTests(unittest.TestCase):
         ]
         self.assertEqual(every_rule_missing, warnings(f"<!--\n{rules}-->\n"))
         self.assertEqual(every_rule_missing, warnings(f"Overview.\n\n<!-- {rules} -->\n\nMore.\n"))
+        # marked v15.0.0 ends a heading at its line, and a paragraph (its paragraph rule's html interruption) and a
+        # list item (its list tokenizer's htmlBeginRegex) at a line that opens with <!--, so a comment on the line
+        # right after one is a block of its own, and so is one after such a comment, with the walk read on past it.
+        for before in ("## Rules\n", "Overview.\n", "- Run the generator.\n"):
+            with self.subTest(before=before):
+                self.assertEqual(every_rule_missing, warnings(f"{before}<!--\n{rules}-->\n"))
+        self.assertEqual(every_rule_missing, warnings(f"## Rules\n<!-- a -->\n<!--\n{rules}-->\n\n<!-- {rules} -->\n"))
         # A comment the agent sees, inside code, holds rules it reads; so does the text a block comment's line holds
         # after its -->.
         self.assertEqual([], warnings(f"```text\n<!--\n{rules}-->\n```\n"))
         self.assertEqual([], warnings(f"<!-- notes --> {rules}"))
         # Where the audit does not read the comment as Claude Code's lexer surely does, it keeps the text, so a rule
-        # there is never reported missing: a comment that does not close, one inside a paragraph, and one within a
-        # line.
+        # there is never reported missing: a comment that does not close, one under a line the reader does not read
+        # surely, such as an HTML tag's, which the comment may continue, and one within a line.
         self.assertEqual([], warnings(f"<!--\n{rules}"))
-        self.assertEqual([], warnings(f"Overview.\n<!--\n{rules}-->\n"))
+        self.assertEqual([], warnings(f"<b>\n<!--\n{rules}-->\n"))
         self.assertEqual([], warnings(f"Overview <!-- {rules.replace(chr(10), ' ')} --> text.\n"))
 
     def test_the_injected_text_is_the_file_without_its_block_comments(self) -> None:
@@ -2047,6 +2054,10 @@ class BehavioralConstraintTests(unittest.TestCase):
             "```\n<!-- a -->\n```\n": "```\n<!-- a -->\n```\n",
             "kept <!-- a -->\n": "kept <!-- a -->\n",
             "<!-- open\nkept\n": "<!-- open\nkept\n",
+            "# T\n<!-- a -->\nkept\n": "# T\n\nkept\n",
+            "kept\n<!--\na\n-->\n": "kept\n\n",
+            "- kept\n<!-- a -->\n": "- kept\n\n",
+            "<b>\n<!-- a -->\n": "<b>\n<!-- a -->\n",
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
