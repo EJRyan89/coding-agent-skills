@@ -115,8 +115,8 @@ def private_references(root: Path, paths: list[Path]) -> list[str]:
     return found
 
 
-# Tracked settings reach every developer's sessions, so they may name their schema, add hooks, and turn off Claude
-# Code's commit trailers, pull request footer, and session links, but never decide what a developer allows.
+# Tracked settings reach every developer's sessions, so they may name their schema and turn off Claude Code's commit
+# trailers, pull request footer, and session links, but never decide what a developer allows or add a hook.
 TRACKED_SETTINGS = frozenset({"$schema", "attribution"})
 SETTINGS_SCHEMA = "https://json.schemastore.org/claude-code-settings.json"
 NO_ATTRIBUTION = {"commit": "", "pr": "", "sessionUrl": False}
