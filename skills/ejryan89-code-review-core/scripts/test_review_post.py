@@ -29,6 +29,7 @@ from github_client import CommandResult, GitHubError
 from review_config import write_config
 from review_github import UPDATE_COMMENT_MUTATION, GitHubClient, PendingComment, pending_review_payload
 from review_snapshot import PullDiff
+from test_file_lock import writers_opened
 from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON
 from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
@@ -1102,6 +1103,19 @@ class PostTests(PostFixture):
         self.assert_refused(github, self.edit(github, b"MUST_FIX:  \n"), "has no text")
         self.assert_refused(github, self.edit(github, b"Text\x00."), "holds a NUL character")
         self.assert_refused(github, self.edit(github, b"x" * (review_post.BODY_LIMIT + 1)), "more than the 65536")
+        self.assertEqual([], github.calls)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+    def test_a_fifo_in_the_body_file_s_place_is_refused_before_anything_opens_it(self) -> None:
+        # read_bytes() on a FIFO with no writer blocked the edit; its kind is judged before anything opens it.
+        github = FakeGitHub()
+        path = self.root / "body.md"
+        os.mkfifo(path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        arguments = ("--repository", REPOSITORY, "--pull", PULL, "--comment", NODE, "--body-file", str(path))
+        with writers_opened(path) as opened:
+            result = self.run_post(github, "edit", *arguments)
+        self.assert_refused(github, result, "not a file")
+        self.assertEqual([], opened)
         self.assertEqual([], github.calls)
 
     def test_a_body_files_byte_order_mark_is_no_part_of_the_body(self) -> None:
