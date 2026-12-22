@@ -54,7 +54,9 @@ Validation is continuous integration's job: the `Validation` check runs `python 
 across its Windows legs, its Linux legs, and its macOS legs, in full on every push and on every pull request that is not
 documentation-only. A documentation-only pull request runs the subset the runner selects (the policy checks, the suites
 that name a changed file, and, when a changed file is Markdown, the Markdown fence checks), and a pull request merges
-only when the check passes on every platform.
+only when the check passes on every platform. The pull request checks run in a job of their own, on the title and the
+body as they stand when it runs; an edit of only the title or the body reruns them alone and adopts the head's full
+result, so an edit never needs the legs again, and fails while the head's own run has not started its `Validation` job.
 
 Locally, while the change takes shape, run what it directly touches:
 
