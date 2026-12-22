@@ -109,7 +109,7 @@ It prints `BASE <base> <commit>`, then a `STATEMENT <file>:<line> <kind> <text> 
 
 ## 8. Pull request
 
-`.claude/skills/implement-change/scripts/pull_request.py` does the deterministic part: it drafts the body from the repository's pull request template, checks the title, the body, and the branch, and opens the pull request with the title read from its file, so no title is pasted into a command. Any command of it that cannot finish prints a last line `FAILED <reason>`: report it and stop. Take these in order:
+`.claude/skills/implement-change/scripts/pull_request.py` does the deterministic part: it drafts the body from the repository's pull request template, checks the title, the body, and the branch, and opens the pull request as a draft with the title read from its file, so no title is pasted into a command. Any command of it that cannot finish prints a last line `FAILED <reason>`: report it and stop. Take these in order:
 
 1. Draft the body, with one `--closes` for each issue the change resolves and none when it resolves none:
 
@@ -126,7 +126,7 @@ It prints `BASE <base> <commit>`, then a `STATEMENT <file>:<line> <kind> <text> 
    ```
 
 4. Push the branch under its own name, as *Pull requests* says, so the pull request has a branch to open from, once `local_checks.py` (step 7), given the title and body files, prints `READY`.
-5. Open the pull request. `open` repeats the check, refuses a branch whose upstream does not hold `HEAD` with `UNPUSHED <upstream>`, or `UNPUSHED no upstream`, so push it (step 4), and prints `PULL_REQUEST <url>`:
+5. Open the pull request, as a draft: *Pull requests* says when it is marked ready, which a check that waits for a ready pull request, such as a mutation gate, waits for. `open` repeats the check, refuses a branch whose upstream does not hold `HEAD` with `UNPUSHED <upstream>`, or `UNPUSHED no upstream`, so push it (step 4), and prints `PULL_REQUEST <url>`:
 
    ```bash
    python -B .claude/skills/implement-change/scripts/pull_request.py open --title-file "<title file>" --body-file "<body file>" --base "<base>"

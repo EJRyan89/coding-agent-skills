@@ -22,7 +22,16 @@ from agent_skills import MAX_NAME, SKILL_FILE
 from bash_syntax import refusing
 from link_destinations import link_destinations
 from link_targets import Cover, link_spans
-from markdown_sections import CODE, EXECUTABLE_FENCES, FENCE_LANGUAGES, Block, blocks, code_spans, markdown_section
+from markdown_sections import (
+    CODE,
+    EXECUTABLE_FENCES,
+    FENCE_LANGUAGES,
+    TABLE_ROW,
+    Block,
+    blocks,
+    code_spans,
+    markdown_section,
+)
 from path_containment import within
 from runtime_support import RUNTIME_TITLES, RUNTIMES
 from skill_menu import PLUGIN_HOOKS, PLUGIN_MANIFEST
@@ -439,8 +448,19 @@ RUNTIME_STATEMENT = re.compile(
     rf"(?<![\w-])(?:(?:GitHub )?(?:{RUNTIME_NAME})|{RUNTIME_COMMAND})(?:'s)?(?: (?!(?:{NOT_VERBS}|{NOT_SUBJECT})\b)"
     rf"[a-z-]+)? (?:(?:{ADVERBS}) )?(?:(?:{AUXILIARIES})\b|(?!(?:{NOT_VERBS})\b)[a-z]+s\b)"
 )
-# Each sentence of a support page that states how a runtime behaves with no source the guidance record rereads, by
-# its page and its text as page_sentences gives it, with why it needs none.
+# The pages whose sentences runtime_statement_source_problems holds to a source: each runtime's support page, and the
+# installation guide, which states how a runtime behaves where a reader installs it. Kept apart from RUNTIME_PAGES,
+# which runtime_page_problems reads as one page per runtime.
+RUNTIME_STATEMENT_PAGES = (*RUNTIME_PAGES.values(), "docs/installation.md")
+# A sentence whose subject, at its start, is this repository's own program: the deployer, a command line of deploy.py,
+# or its check or verify command. It states what the repository does, which its own suites hold, so it is not read as a
+# runtime's behavior. Only these spellings count, a list item's marker before them included; a sentence that names the
+# deployer after its start, or a check line by its name, such as `codex sandbox`, is read.
+DEPLOYER_SUBJECT = re.compile(
+    r"^(?:[-*+] |\d+[.)] )?(?:The deployer|`python3? deploy\.py(?: [^`]*)?`|`(?:check|verify)`) "
+)
+# Each sentence of a page RUNTIME_STATEMENT_PAGES names that states how a runtime behaves with no source the guidance
+# record rereads, by its page and its text as page_sentences gives it, with why it needs none.
 UNSOURCED_STATEMENTS: dict[tuple[str, str], str] = {
     (
         "docs/codex-support.md",
@@ -506,6 +526,46 @@ UNSOURCED_STATEMENTS: dict[tuple[str, str], str] = {
         "value from the directory each session starts in, so no one folder holds the skills it reads.",
     ): "observed with copilot skill list --json in throwaway homes (#2330), which Copilot's configuration directory "
     "reference does not state; the deployer refuses the value whatever Copilot does with it",
+    (
+        "docs/installation.md",
+        "Install PowerShell 7's MSI build, as the table's `--installer-type wix` does: WinGet's default is now the "
+        "packaged (MSIX) PowerShell, whose `pwsh` is an app execution alias that Codex CLI's sandbox cannot start, "
+        "which stops every command Codex runs ([PowerShell app execution "
+        "alias](codex-support.md#powershell-app-execution-alias)).",
+    ): "observed in the runtime canary's Windows runs (#1423), which no Codex page documents, as "
+    "docs/codex-support.md's entries above say; deploy.py check's pwsh command line reports the alias that breaks it",
+    (
+        "docs/installation.md",
+        "Where `pwsh` is on `PATH`, a `pwsh command` line is `UNUSABLE` while it is the packaged PowerShell's alias, "
+        "which stops every command Codex runs, as [PowerShell app execution "
+        "alias](codex-support.md#powershell-app-execution-alias) shows.",
+    ): "the same canary observation (#1423), which no Codex page documents; the sentence otherwise states what "
+    "deploy.py check's pwsh command line reports",
+    (
+        "docs/installation.md",
+        "The `codex sandbox` line reports the configured mode, not whether the sandbox starts a command; [Windows "
+        "sandbox mode](codex-support.md#windows-sandbox-mode) gives the command that confirms it without starting a "
+        "model.",
+    ): "states what deploy.py check's codex sandbox line reports, which the deployer's check suites hold; Codex is "
+    "named only as the line's subject",
+    (
+        "docs/installation.md",
+        "Codex CLI's sandbox cannot start those aliases, so turn them off under **Settings > Apps > Advanced app "
+        "settings > App execution aliases** whichever Python installer you used, and keep `py` and `pymanager` on if "
+        "they are listed.",
+    ): "the Windows behavior docs/codex-support.md's python alias entry above names, which no Codex page states; "
+    "deploy.py check's python command line reports the alias that breaks it",
+    (
+        "docs/installation.md",
+        "Deployed authoritative skills and the ownership manifest are stored under `~/.claude/skills/`; generated thin "
+        "runtime adapters for Codex and GitHub Copilot CLI are transactionally maintained under `~/.agents/skills/`.",
+    ): "states where the deployer keeps its files, which the deployer's suites hold; the runtimes are named only as "
+    "the adapters' readers",
+    (
+        "docs/installation.md",
+        "With `COPILOT_HOME` naming another directory, Copilot reads none of the adapters, which `verify` names.",
+    ): "what deploy.py verify reports from Copilot's own skill listing, as docs/copilot-support.md's configuration "
+    "directory section states and sources; the links in its block source the sentences before it, not this one",
 }
 
 
@@ -533,8 +593,9 @@ def statement_prose(sentence: str) -> str:
 
 
 def runtime_statement_source_problems(root: Path) -> list[str]:
-    """Report a sentence of a runtime's support page that states how a runtime behaves without a link, in its block,
-    to a page or changelog the guidance record lists, so that the guidance audit and the changelog watch reread it.
+    """Report a sentence of a page RUNTIME_STATEMENT_PAGES names, a runtime's support page or the installation guide,
+    that states how a runtime behaves without a link, in its block, to a page or changelog the guidance record lists,
+    so that the guidance audit and the changelog watch reread it.
 
     A sentence is read as page_sentences gives it. It states how a runtime behaves when RUNTIME_STATEMENT matches it
     as statement_prose reads it: a runtime's name or a code span that starts its program, then a finite verb, as in
@@ -544,14 +605,19 @@ def runtime_statement_source_problems(root: Path) -> list[str]:
     not list. A sentence UNSOURCED_STATEMENTS names needs none, for the reason it gives, and an entry that names no
     sentence of its page fails.
 
+    A table row is not read, since its cells run together into no sentence, and neither is a sentence that starts with
+    a deployer subject, as DEPLOYER_SUBJECT gives them.
+
     Limits: a name read as a verb's subject is a guess: a verb that follows the name after more than one word, or more
     than one adverb, is not read, as in `Codex CLI before 0.88.0 does not say`, and a name followed by a verb it is not
     the subject of, as in `when Codex is installed`, is read as a statement. A link that sits in another block, such as
     a list of sources below the paragraph, does not count for it. Any recorded link in a sentence's block holds every
     statement in it, whatever the page covers; whether the page states the claim is the guidance audit's reading. An
     UNSOURCED_STATEMENTS entry whose block later links a recorded page still exempts it, and an exempt sentence's block
-    is not checked for unrecorded links. Only the runtime support pages RUNTIME_PAGES names are read, so a runtime
-    statement in another document, such as docs/installation.md, is not.
+    is not checked for unrecorded links. Only the pages RUNTIME_STATEMENT_PAGES names are read, so a runtime statement
+    in another document is not. Leaving out a table row and a sentence that starts with a deployer subject is a
+    heuristic too: a runtime's behavior a table cell states, or one a sentence that starts with the deployer states as
+    its main claim, as in `The deployer keeps the adapters where Codex never looks`, is left unread.
     """
     try:
         record = guidance_record.read(root / guidance_record.GUIDANCE_PATH, [*RUNTIMES, guidance_record.PYTHON_SUBJECT])
@@ -564,11 +630,13 @@ def runtime_statement_source_problems(root: Path) -> list[str]:
     problems: list[str] = []
     statements = 0
     held: set[tuple[str, str]] = set()
-    for page in RUNTIME_PAGES.values():
+    for page in RUNTIME_STATEMENT_PAGES:
         path = root / page
         if not file_presence.is_present(path):
             continue
         for block, sentence in page_sentences(path.read_text(encoding="utf-8")):
+            if block.kind == TABLE_ROW or DEPLOYER_SUBJECT.match(sentence):
+                continue
             if RUNTIME_STATEMENT.search(statement_prose(sentence)) is None:
                 continue
             statements += 1
@@ -600,7 +668,7 @@ def runtime_statement_source_problems(root: Path) -> list[str]:
     ]
     if not statements:
         problems.append(
-            f"could not measure: no sentence of {', '.join(RUNTIME_PAGES.values())} states how a runtime behaves, so "
+            f"could not measure: no sentence of {', '.join(RUNTIME_STATEMENT_PAGES)} states how a runtime behaves, so "
             f"none was held to its source"
         )
     return problems

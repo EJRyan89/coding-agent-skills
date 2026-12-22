@@ -70,7 +70,7 @@ Such a module names each catalogue it decides, with the test that holds every en
 CATALOGUE_TESTS = {catalogue: "<suite path>::<test>"}, which ejryan89-skill-core's catalogue_tests.py reads: a module
 that binds NOT_READ names at least one, each value names a test its tracked suite defines that pytest collects, a
 top-level function or a method of a top-level class pytest collects, and the table is held to its one literal as
-NOT_READ is. A module that decides a catalogue under another table's name, as the hub guard's builtins, declares it
+NOT_READ is. A module that decides a catalogue under another table's name declares it
 too, and is held once it does. Which entries a named test holds is review's judgment: the policy reads no test's body,
 so a test of another module passes. catalogue_tests.refusal says which tests pytest collects, and why it refuses any
 other, and this module's suite holds it to what pytest itself collects. Stated limits: a suite under tests/fixtures/,

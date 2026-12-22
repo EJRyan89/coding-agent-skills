@@ -2088,9 +2088,74 @@ def test_the_runtime_statement_policy_reports_an_unreadable_record_and_pages_wit
     ]
     write_sources_fixture(tmp_path, "Codex support.\n\n```text\nCodex runs hooks.\n```\n")
     assert runtime_statement_source_problems(tmp_path) == [
-        "could not measure: no sentence of docs/codex-support.md, docs/copilot-support.md states how a runtime "
-        "behaves, so none was held to its source"
+        "could not measure: no sentence of docs/codex-support.md, docs/copilot-support.md, docs/installation.md "
+        "states how a runtime behaves, so none was held to its source"
     ]
+
+
+@pytest.mark.usefixtures("no_exemptions")
+def test_the_installation_guide_s_runtime_statements_are_held_to_a_recorded_source(tmp_path: Path) -> None:
+    write_fixture_tree(
+        tmp_path,
+        {
+            GUIDANCE: SOURCES_RECORD,
+            "docs/installation.md": "# Installation\n\n"
+            "Codex runs hooks.\n\n"
+            "Codex runs rules ([Hooks](https://example.com/codex/hooks)).\n",
+        },
+    )
+    assert runtime_statement_source_problems(tmp_path) == [
+        f"docs/installation.md:3 states how a runtime behaves with no link in its block to a page {GUIDANCE} lists: "
+        "'Codex runs hooks.'; link the runtime's page that says so, or name the sentence in UNSOURCED_STATEMENTS "
+        f"with why it needs none; see {LESSON}"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sentence", "read"),
+    [
+        pytest.param("| Codex | Codex runs hooks. |", False, id="a-table-row"),
+        pytest.param("The deployer keeps the adapters where Codex never looks.", False, id="the-deployer"),
+        pytest.param("- The deployer keeps the adapters where Codex never looks.", False, id="the-deployer-in-an-item"),
+        pytest.param("`python deploy.py check` reports Codex as it finds it.", False, id="a-deploy-py-command-line"),
+        pytest.param("`python3 deploy.py` reads what Codex lists.", False, id="python3-deploy-py"),
+        pytest.param("`verify` exits 1 when Codex fails.", False, id="verify"),
+        pytest.param("`check` reports what Codex runs.", False, id="check"),
+        pytest.param("When Codex runs, the deployer waits.", True, id="the-deployer-after-the-start"),
+        pytest.param("The `codex sandbox` line reports the mode.", True, id="a-check-line-s-name"),
+        pytest.param("`deploy.py check` reports what Codex runs.", True, id="deploy-py-without-python"),
+        pytest.param("`check --all` reports what Codex runs.", True, id="check-with-arguments"),
+        pytest.param("The deployer's copy is what Codex reads.", True, id="the-deployer-s"),
+    ],
+)
+@pytest.mark.usefixtures("no_exemptions")
+def test_a_table_row_and_a_sentence_whose_subject_is_the_deployer_are_left_unread(
+    sentence: str, read: bool, tmp_path: Path
+) -> None:
+    # Leaving these out is a heuristic, as the policy's limits say: the first deployer sentence's main claim is about
+    # Codex, and it is left unread all the same.
+    page = f"Codex runs hooks ([Hooks](https://example.com/codex/hooks)).\n\n{sentence}\n"
+    for name in ("docs/codex-support.md", "docs/installation.md"):
+        with tempfile.TemporaryDirectory(dir=tmp_path) as temporary:
+            root = Path(temporary)
+            write_fixture_tree(root, {GUIDANCE: SOURCES_RECORD, name: page})
+            problems = runtime_statement_source_problems(root)
+            assert [problem.split(" ", 1)[0] for problem in problems] == ([f"{name}:3"] if read else []), problems
+
+
+def test_the_runtime_page_policy_reads_no_skill_support_in_the_installation_guide(tmp_path: Path) -> None:
+    # runtime_page_problems reads RUNTIME_PAGES as one page per runtime; the installation guide is no runtime's page,
+    # so a skill's level stated there is not compared with its metadata.
+    write_fixture_tree(
+        tmp_path,
+        {
+            "deploy-meta/fetcher.json": json.dumps(
+                {"runtime_support": {"claude-code": "full", "codex": "full", "copilot-cli": "full"}}
+            ),
+            "docs/installation.md": "`fetcher` is `none`.\n",
+        },
+    )
+    assert runtime_page_problems(tmp_path) == []
 
 
 def test_the_runtime_programs_a_code_span_may_start_are_each_runtimes_command() -> None:

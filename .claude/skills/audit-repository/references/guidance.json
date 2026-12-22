@@ -358,6 +358,24 @@
       ]
     },
     {
+      "url": "https://code.claude.com/docs/en/plugins/cli-reference",
+      "subject": "claude-code",
+      "governs": "plugin commands: claude plugin install with --config, configure, update, and uninstall, as docs/installation.md's plugin install and update give them",
+      "read": []
+    },
+    {
+      "url": "https://code.claude.com/docs/en/plugins/install",
+      "subject": "claude-code",
+      "governs": "installing plugins: the /<plugin>:<skill> name and marketplace auto-update, off by default, as docs/installation.md's plugin update and both-routes paragraphs state them",
+      "read": []
+    },
+    {
+      "url": "https://code.claude.com/docs/en/plugins/loading",
+      "subject": "claude-code",
+      "governs": "plugin loading: the copy in the plugin cache and its replacement at an update, as docs/installation.md's plugin guarantees and both-routes paragraphs state them",
+      "read": []
+    },
+    {
       "url": "https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md",
       "subject": "claude-code",
       "governs": "the changelog: each release's new and changed behavior",

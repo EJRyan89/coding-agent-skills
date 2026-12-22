@@ -238,7 +238,7 @@ def missing_prerequisites(
 # floor's minor version, and ShellCheck at its floor on every leg: Chocolatey's on the Windows legs, and on the Linux
 # and macOS legs the pinned release's own archive, checked against its pinned digest. PowerShell 7 and Bash arrive
 # unpinned with each runner image, and the macOS legs install Homebrew's Bash. The shell scripts need no Bash 4, but the
-# suites hold ejryan89-skill-core's bash_syntax.py and the hub guard to the Bash validation finds, and the reader reads
+# suites hold ejryan89-skill-core's bash_syntax.py to the Bash validation finds, and the reader reads
 # Bash as 5.2 and later do, where macOS's own /bin/bash is 3.2. ruff's, mypy's, and pytest's floors are their pins in
 # requirements/requirements-dev.txt, because a newer release can change the formatting style, report new errors, or
 # collect and report tests differently in an unchanged tree.
@@ -463,6 +463,33 @@ def hash_install_problems(workflow: str, locks: tuple[str, ...]) -> list[str]:
         for number, words, line in pip_installs(workflow)
         if not checks_hashes(words, locks)
     ]
+
+
+DEVELOPMENT_HEADING = "## Development environment"
+LINUX_VALIDATION_HEADING = "### Validating on Linux"
+# The virtual environment .github/CONTRIBUTING.md installs the development dependencies into on macOS and Linux, and
+# the Debian and Ubuntu package that ships Python's venv module apart from Python.
+VENV_FOLDER = "~/.venvs/coding-agent-skills"
+VENV_MODULE_PACKAGE = "python3-venv"
+
+
+def venv_route(section: str) -> list[str]:
+    """The commands a section's fences run, in order, to install the development dependencies into VENV_FOLDER: each
+    `&&`-joined command that names the folder, and, from a package install that names VENV_MODULE_PACKAGE among others,
+    that install with its options and VENV_MODULE_PACKAGE alone."""
+    lines = text_lines(section)
+    route: list[str] = []
+    for fence in find_fences(lines):
+        for index in fence.body():
+            for command in (part.strip() for part in lines[index].split("&&")):
+                words = command.split()
+                if VENV_FOLDER in command:
+                    route.append(command)
+                elif VENV_MODULE_PACKAGE in words and "install" in words:
+                    start = words.index("install") + 1
+                    options = [word for word in words[start:] if word.startswith("-")]
+                    route.append(" ".join([*words[:start], *options, VENV_MODULE_PACKAGE]))
+    return route
 
 
 def fence_install_problems(markdown: str, locks: tuple[str, ...]) -> list[str]:
@@ -720,7 +747,8 @@ class ToolchainPolicies(unittest.TestCase):
         # Every workflow is read, and one that installs no lock may run no pip install.
         expected = {
             "validate.yml": (("requirements/requirements-dev.txt",), 3),
-            "mutation.yml": (("requirements/requirements-mutation.txt",), 3),
+            # The select job, each leg's reach job, and each leg's job of mutants.
+            "mutation.yml": (("requirements/requirements-mutation.txt",), 5),
             "python-diagnostics.yml": (("requirements/requirements-dev.txt",), 1),
         }
         workflows = file_presence.matching(REPOSITORY_ROOT / ".github" / "workflows", "*.y*ml")
@@ -748,11 +776,37 @@ class ToolchainPolicies(unittest.TestCase):
         self.assertLessEqual({".github/CONTRIBUTING.md", DEPENDENCY_DOC}, documented)
         # The command validation prints for a missing or outdated development dependency, each one with a floor,
         # installs the lock the same way, on each platform.
-        for hints in (platform_support.WINDOWS_INSTALL_HINTS, platform_support.LINUX_INSTALL_HINTS):
+        for hints in (
+            platform_support.WINDOWS_INSTALL_HINTS,
+            platform_support.LINUX_INSTALL_HINTS,
+            platform_support.MACOS_INSTALL_HINTS,
+        ):
             for package in (package for package in DEVELOPMENT_PACKAGES if package in VALIDATION_FLOORS):
                 with self.subTest(hint=hints[package]):
                     self.assertEqual(1, len(pip_installs(hints[package])))
                     self.assertEqual([], hash_install_problems(hints[package], (DEVELOPMENT_LOCK,)))
+
+    def test_each_unix_development_install_hint_runs_contributings_virtual_environment_commands(self) -> None:
+        # Homebrew's, Debian's, and Ubuntu's Pythons refuse a pip install as an externally managed environment (PEP
+        # 668), so on macOS and Linux the hint validation prints for a missing or outdated development dependency runs
+        # the route the section of .github/CONTRIBUTING.md it names gives, in order, taken from that section's fences
+        # rather than restated here: on Linux, the install of the venv module Debian and Ubuntu ship apart first.
+        contributing = (REPOSITORY_ROOT / ".github" / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        linux = markdown_section(contributing, LINUX_VALIDATION_HEADING) or ""
+        development = markdown_section(contributing, DEVELOPMENT_HEADING) or ""
+        # The macOS route is the development section's own, before the Linux section it holds.
+        macos = development.split(LINUX_VALIDATION_HEADING, 1)[0]
+        for name, section, hints in (
+            ("Linux", linux, platform_support.LINUX_INSTALL_HINTS),
+            ("macOS", macos, platform_support.MACOS_INSTALL_HINTS),
+        ):
+            route = venv_route(section)
+            # The route holds the environment's creation and the lock's install into it, so an empty reading fails.
+            self.assertEqual(2, sum(VENV_FOLDER in command for command in route), (name, route))
+            for package in (package for package in DEVELOPMENT_PACKAGES if package in VALIDATION_FLOORS):
+                with self.subTest(platform=name, package=package):
+                    self.assertIn(" && ".join(route), hints[package])
+        self.assertIn(VENV_MODULE_PACKAGE, " ".join(venv_route(linux)))
 
     def test_no_document_or_install_hint_names_a_package_homebrew_removed(self) -> None:
         documents = [path for path in repository_files(REPOSITORY_ROOT) if path.suffix == ".md"]

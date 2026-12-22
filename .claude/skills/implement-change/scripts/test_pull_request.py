@@ -1135,13 +1135,27 @@ class OpenCommandTests(Repository):
         self.assertEqual((1, "FORMS_CONSIDERED placeholder"), (code, lines[-1]), lines)
         self.assertEqual([], self.gh_calls)
 
-    def test_a_pushed_ready_branch_opens_with_the_title_passed_unchanged(self) -> None:
+    def test_a_pushed_ready_branch_opens_a_draft_with_the_title_passed_unchanged(self) -> None:
+        # A draft, so the profile's checks that wait for a ready pull request, such as a mutation gate, wait for it.
         git(self.root, "push", "--quiet", "-u", "origin", "HEAD")
         code, lines = self.run_script("open", *self.files_arguments())
         self.assertEqual((0, "PULL_REQUEST https://github.com/o/r/pull/9"), (code, lines[-1]), lines)
         self.assertNotIn("READY", lines)
         self.assertEqual(
-            [["gh", "pr", "create", "--title", AWKWARD_TITLE, "--body-file", str(self.body), "--base", "main"]],
+            [
+                [
+                    "gh",
+                    "pr",
+                    "create",
+                    "--draft",
+                    "--title",
+                    AWKWARD_TITLE,
+                    "--body-file",
+                    str(self.body),
+                    "--base",
+                    "main",
+                ]
+            ],
             self.gh_calls,
         )
 

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -20,6 +21,7 @@ from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("audit-skill")))
 
+import skill_grants
 import skill_inventory
 from frontmatter import FrontmatterError
 from skill_grants import (
@@ -503,6 +505,93 @@ class SkillGrantsFixtures(unittest.TestCase):
                     ],
                     status_line_problems(root, [root / core / "SKILL.md"]),
                 )
+
+    def test_status_line_policy_fails_a_command_naming_a_script_that_does_not_exist(self) -> None:
+        # The inventory reports a command whose script is missing as SCRIPT_MISSING, which audit-skill's SKILL.md
+        # makes a MUST FIX, so the policy fails it: a shipped skill's command through ${CLAUDE_SKILL_DIR} and a
+        # repository skill's from the repository root alike. The root holds a space, so a path with one is read
+        # whole, and the UNPRINTED line after the missing script's is still reported.
+        shipped = (
+            '---\nname: gone\n---\n\n```bash\npython -B "${CLAUDE_SKILL_DIR}/scripts/gone.py"\n```\n\n'
+            "It prints `GADGET_READY`.\n"
+        )
+        local = "---\nname: local\n---\n\n```bash\npython -B tools/no_such_tool.py\n```\n\nRun it.\n"
+        with tempfile.TemporaryDirectory(prefix="a space ") as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    ".git/HEAD": "ref: refs/heads/main\n",
+                    "deploy-meta/gone.json": "{}",
+                    "skills/gone/SKILL.md": shipped,
+                    "skills/gone/scripts/helper.py": "VALUE = 1\n",
+                    ".claude/skills/local/SKILL.md": local,
+                },
+            )
+            self.assertEqual(
+                [
+                    "skills/gone/SKILL.md:6 runs ${CLAUDE_SKILL_DIR}/scripts/gone.py, which does not exist, so the "
+                    f"command fails on every run; correct the path or add the script; see {RESULTS_DOC}",
+                    "skills/gone/SKILL.md:9 names GADGET_READY as output, which no script the skill reaches prints; "
+                    f"see {RESULTS_DOC}",
+                    ".claude/skills/local/SKILL.md:6 runs tools/no_such_tool.py, which does not exist, so the "
+                    f"command fails on every run; correct the path or add the script; see {RESULTS_DOC}",
+                ],
+                status_line_problems(root),
+            )
+
+    def test_status_line_policy_fails_an_inventory_line_of_a_kind_it_does_not_read(self) -> None:
+        # The audit and this policy cannot disagree only while the policy reads every kind of line the inventory's
+        # status_lines gives, so a kind it does not read, such as one the inventory adds later, fails by its line
+        # rather than passing unread; the line after it is still read.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            skill_md = root / "skills" / "new" / "SKILL.md"
+            lines = [
+                f"SCRIPT_GONE {skill_md.as_posix()} 6 scripts/gone.py",
+                f"UNPRINTED {skill_md.as_posix()} 9 GADGET_READY",
+            ]
+            with mock.patch.object(skill_inventory, "status_lines", return_value=lines):
+                problems = status_line_problems(root, [skill_md])
+        self.assertEqual(
+            [
+                f"skills/new/SKILL.md: the audit-skill inventory reports {lines[0]!r}, a kind of status line this "
+                "policy does not read, so the audit and validation would disagree on it; read it in "
+                "status_line_problems as audit-skill's SKILL.md reads it",
+                f"skills/new/SKILL.md:9 names GADGET_READY as output, which no script the skill reaches prints; see "
+                f"{RESULTS_DOC}",
+            ],
+            problems,
+        )
+
+    def test_a_suite_profile_word_is_read_past_another_kind_of_line_and_from_a_path_holding_a_space(self) -> None:
+        # suite_profile_word_problems reads only the UNPRINTED lines of the owner's inventory, the others being the
+        # owner's own and status_line_problems' to report, so a SCRIPT_MISSING line the owner's SKILL.md gives first
+        # must not end the reading; and it splits an UNPRINTED line's detail from the right, so a profile file whose
+        # name holds a space is named whole, with its line.
+        core = "skills/ejryan89-code-review-core"
+        profile = f"{core}/references/skill audit/the reviewer.md"
+        tree = {
+            "skills/ejryan89-skill-core/scripts/helper.py": "VALUE = 1\n",
+            "skills/audit-skill/SKILL.md": (
+                '---\nname: audit-skill\n---\n\n```bash\npython -B "${CLAUDE_SKILL_DIR}/scripts/gone.py"\n```\n'
+            ),
+            "skills/audit-skill/scripts/measure.py": 'print("GADGET_READY demo")\n',
+            profile: "---\nname: x\n---\n\nIntro.\n\nEach `GADGET_GONE` line it prints names a script.\n",
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(root, tree)
+            owner = root / "skills" / "audit-skill"
+            self.assertTrue(skill_inventory.status_lines(owner)[0].startswith("SCRIPT_MISSING "))
+            with mock.patch.dict(
+                skill_grants.STATUS_WORDS_ELSEWHERE, {profile: ("audit-skill", "suite:x")}, clear=True
+            ):
+                problems = suite_profile_word_problems(root)
+        self.assertEqual(
+            [f"{profile}:7 names GADGET_GONE as output, which no script audit-skill reaches prints; see {RESULTS_DOC}"],
+            problems,
+        )
 
     def test_a_suite_profile_file_that_is_missing_is_reported(self) -> None:
         core = "skills/ejryan89-code-review-core"

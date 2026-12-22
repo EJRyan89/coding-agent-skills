@@ -95,27 +95,19 @@ class MainStateTests(SweepFixture):
         self.assertTrue(differing[0][0].startswith("it could not be read: "), differing)
         self.assertIn("fatal: index file corrupt", differing[0][0])
 
-    def test_a_hub_guard_turned_off_in_a_clone_a_tick_recorded_opting_in_is_named(self) -> None:
-        guarded = self.make_clone("guarded repo")
-        self.make_clone("never recorded repo")
-        root = self.repos.as_posix()
-        git(guarded, "config", "coding-agent-skills.hubGuard", "true")
-        hub_state.changes(GitClient(), guarded, "main", keep=True)
+    def test_a_shepherd_tick_s_record_is_no_difference_of_the_report(self) -> None:
+        # The report reads the checkout alone: a record of version 1, which held a removed hub guard's opt-in as on, and
+        # a configuration changed since a tick recorded it are the shepherd's to name, never a MAIN_DIFFERS line.
+        recorded = self.make_clone("recorded repo")
+        changed = self.make_clone("changed repo")
+        hub_state.changes(GitClient(), changed, "main", keep=True)
+        git(changed, "config", "alias.sneak", "!true")
+        earlier = '{"version": 1, "guarded": true, "opted_in": true, "settings": {}}'
+        (recorded / ".git" / hub_state.RECORD_NAME).write_text(earlier, encoding="utf-8")
         self.sweep()
 
         code, lines = self.report()
         self.assertEqual(0, code, lines)
-        self.assertIn(f"{root}/guarded repo", facts(lines, "QUIET")[0], "a guard that is on is no difference")
-
-        for repository in (guarded, self.repos / "never recorded repo"):
-            git(repository, "config", "coding-agent-skills.hubGuard", "false")
-        code, lines = self.report()
-        self.assertEqual(0, code, lines)
-        blocks = self.blocks(lines)
-        self.assertEqual(
-            [["its coding-agent-skills.hubGuard is not true, though a tick recorded that this clone opted in"]],
-            facts(blocks["guarded repo"], "MAIN_DIFFERS"),
-        )
-        self.assertIn(
-            f"{root}/never recorded repo", facts(lines, "QUIET")[0], "a clone no tick recorded opting in is not named"
-        )
+        quiet = facts(lines, "QUIET")[0]
+        for name in ("recorded repo", "changed repo"):
+            self.assertIn(f"{self.repos.as_posix()}/{name}", quiet, lines)

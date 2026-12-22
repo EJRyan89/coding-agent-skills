@@ -1,6 +1,6 @@
-"""The hub and its task worktree the hub guard's and the worktrees suites run in, built once per process and copied.
+"""The hub and its task worktree the worktrees suite runs in, built once per process and copied.
 
-tests/tools/test_hub_guard.py and tests/tools/test_worktrees.py import it from beside them; it holds no test.
+tests/tools/test_worktrees.py imports it from beside it; it holds no test.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from typing import ClassVar, override
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 WORKTREES_SCRIPT = REPOSITORY_ROOT / "tools" / "worktrees.py"
-GUARD_SCRIPT = REPOSITORY_ROOT / "tools" / "hub_guard.py"
 
 HUB = "Repo With Spaces"
 TREE = Path(".claude") / "worktrees" / "feat-demo"
@@ -55,7 +54,7 @@ def run_script(
 
 
 def build_hub(hub: Path, environment: dict[str, str]) -> None:
-    """A hub on main with one commit, the guard enabled, and a feat/demo task worktree made by `new`."""
+    """A hub on main with one commit and a feat/demo task worktree made by `new`."""
     hub.mkdir()
     run_git(hub, environment, "init", "-q", "-b", "main").check_returncode()
     (hub / "README.md").write_text("hub\n", encoding="utf-8")
@@ -65,7 +64,6 @@ def build_hub(hub: Path, environment: dict[str, str]) -> None:
     created = run_script(WORKTREES_SCRIPT, ["new", "feat", "demo"], cwd=hub, environment=environment)
     if created.returncode != 0:
         raise AssertionError(created.stderr)
-    run_git(hub, environment, "config", "coding-agent-skills.hubGuard", "true").check_returncode()
 
 
 # Building the hub starts about eight git processes and a Python one, so each process builds it once and every test
@@ -112,24 +110,7 @@ class HubTestCase(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         return result.stdout
 
-    def enable(self, value: str | None) -> None:
-        if value is None:
-            subprocess.run(
-                ["git", "-C", str(self.hub), "config", "--unset", "coding-agent-skills.hubGuard"],
-                env=self.environment,
-                check=False,
-            )
-        else:
-            self.git(self.hub, "config", "coding-agent-skills.hubGuard", value)
-
     def run_script(
         self, arguments: list[str], cwd: Path, stdin: str = "", environment: dict[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
         return run_script(self.script, arguments, cwd, environment or self.environment, stdin)
-
-    def other_repository(self) -> Path:
-        """A throwaway repository outside the hub, for a location variable to name."""
-        other = self.root / "other repository"
-        other.mkdir()
-        self.git(other, "init", "-q")
-        return other
