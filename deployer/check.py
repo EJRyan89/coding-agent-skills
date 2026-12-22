@@ -97,6 +97,8 @@ def _git_deploy_line() -> ReportLine:
     detail = f"{NEEDED_TO_DEPLOY} from a Git checkout; used by every skill"
     if probe.path is None:
         return ReportLine(tools.GIT.label, "MISSING", detail)
+    if probe.refusal is not None:
+        return ReportLine(tools.GIT.label, "UNUSABLE", f"{detail}; {probe.refusal}")
     return ReportLine(f"{tools.GIT.label}{_version_text(probe)}", "FOUND", detail)
 
 
@@ -124,6 +126,9 @@ def _deploy_lines(checkout: bool) -> list[ReportLine]:
         if probe.path is None:
             hint = platform_support.install_hint(tool.label)
             lines.append(ReportLine(tool.label, "MISSING", f"{NEEDED_TO_DEPLOY}; {hint}"))
+        elif probe.refusal is not None:
+            # Found, but its version probe could not start it, so no deployment could run it either.
+            lines.append(ReportLine(tool.label, "UNUSABLE", f"{NEEDED_TO_DEPLOY}; {probe.refusal}"))
         elif tool.name == "git-bash":
             lines.append(
                 ReportLine(tool.label, "FOUND", f"{NEEDED_TO_DEPLOY}; {platform_support.normalize(probe.path)}")
