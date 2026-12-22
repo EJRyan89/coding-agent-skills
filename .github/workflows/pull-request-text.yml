@@ -3,8 +3,8 @@ name: Pull request title and body
 # The checks that judge a pull request's title and body: the title's type, the closing lines, the upgrade note, the
 # forms considered, the silent reverts, and the known failures a closed issue still owes. Branch protection requires
 # this job's check beside Validation. It runs on every event that changes the text and on every push, since the checks
-# also read the branch, and each run reads the text as of its own event from the payload, so the newest run is the
-# verdict on the newest text. Validation no longer runs on an edit, so an edit of the text never touches its legs. It
+# also read the branch, and each run reads the text its own event carries in the payload, so the newest run is the
+# verdict on the newest text. Validation does not run on an edit, so an edit of the text never touches its legs. It
 # runs no pull_request_target, so a pull request's code never runs with the base repository's token or secrets, and
 # the job's command runs with no token in its environment.
 on:
@@ -40,7 +40,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      # A base change no longer reruns Validation, so it fails this check until a push, or closing and reopening the
+      # A base change does not rerun Validation, so it fails this check until a push, or closing and reopening the
       # pull request, runs both again against the new base. The title and the body are the author's text, so each
       # goes from the event payload to a file the checks read, never through an expression into this script, and the
       # runner runs the checks that judge the pull request alone, with none of the validation tools.

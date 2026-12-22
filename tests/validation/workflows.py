@@ -1090,7 +1090,7 @@ def validate_text_problems(workflow: str) -> list[str]:
 # run, whose text it replaces.
 TEXT_TRIGGERS = ["opened", "synchronize", "reopened", "edited"]
 TEXT_CONCURRENCY = {"group": "${{ github.workflow }}-${{ github.ref }}", "cancel-in-progress": "true"}
-# The one step's script but its comments: a base change, which no longer reruns Validation, fails the check until a
+# The one step's script but its comments: a base change, which does not rerun Validation, fails the check until a
 # push or a reopening runs both again; then the title and the body go from the payload to files, never through an
 # expression, and the runner runs the checks that judge them alone.
 TEXT_SCRIPT = [
