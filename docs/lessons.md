@@ -1673,8 +1673,8 @@ or removed fails validation until its pattern follows it.
   git, so a checkout git calls clean holds one and a walk that refuses or copies every name stops or ships it.
 - **Use:** `apple_double:is_sidecar`, the one test of a sidecar given its folder's listing, and
   `folder_walk:is_sidecar_entry`, which applies it to a listed entry that is a regular file by its own metadata, so no
-  link, pipe, or device is opened to decide; and `ds_store:is_ds_store`, the one test of Finder's `.DS_Store` by its
-  name and its header, which the deployer's tree hash and agents listing apply to a regular file.
+  link, pipe, or device is opened to decide; and `ds_store:is_ds_store`, the one test of the file Finder writes there,
+  by its name and its header, which the deployer's tree hash and agents listing apply to a regular file.
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_folder_walk.py::SidecarTests`,
   `skills/ejryan89-skill-core/scripts/test_apple_double.py::SidecarTests`,
   `skills/ejryan89-skill-core/scripts/test_file_presence.py::SidecarTests`,
