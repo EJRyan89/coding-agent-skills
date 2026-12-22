@@ -262,9 +262,25 @@ QUOTE_IN_VALUE = "'\"'\"'"
 # own, such as a form feed, U+001C to U+001F, U+0085, or a Unicode space, so any of those left at an end is read, and
 # no allowed form holds one.
 COMMAND_PADDING = " \t\n"
-# What no path or pattern may hold: a line break or NUL, which ends the command or the argument, and PowerShell's
-# smart single quotes, each of which ends a single-quoted string there while Bash reads it as text.
-VALUE_BREAKS = frozenset("\r\n\0\u2018\u2019\u201a\u201b")
+# What no path or pattern may hold, named as a denial names it: a line break or NUL, which ends the command or the
+# argument, and PowerShell's smart single quotes, each of which ends a single-quoted string there while Bash reads it as
+# text.
+VALUE_BREAK_NAMES = {
+    "\r": "a line break",
+    "\n": "a line break",
+    "\0": "a NUL",
+    "\u2018": "a typographic single quote",
+    "\u2019": "a typographic single quote",
+    "\u201a": "a typographic single quote",
+    "\u201b": "a typographic single quote",
+}
+VALUE_BREAKS = frozenset(VALUE_BREAK_NAMES)
+# The way around a value holding one of VALUE_BREAKS, by the option that takes it: a lazy snapshot holds from the start
+# every path holding one, as review_snapshot's UPFRONT_CHARACTERS gives them, and a whole snapshot holds every file.
+VALUE_BREAK_REMEDIES = {
+    "path": "read it from the snapshot, which holds from the start every file whose path holds one",
+    "pattern": "write . in place of each, since source-search reads an extended regular expression, one line at a time",
+}
 # A dollar sign before a letter, which Claude Code asks about before it runs a granted command even inside single
 # quotes, so a headless review would deny it; a pattern writes a literal dollar sign as [$] instead.
 DOLLAR_BEFORE_LETTER = re.compile(r"\$[A-Za-z]")
@@ -1286,6 +1302,7 @@ def _check_bash(tool_input: dict[str, Any], cwd: Path, claim: Claim) -> None:
     ):
         value = source_value(text, match.group("option"))
         if value is None:
+            _refuse_value_breaks(match.group("option"), match.group("value"))
             raise Denied(
                 f"give the {match.group('option')} on one line between the command's single quotes, as the prompt "
                 """gives it, as the command's last word, writing each single quote in it as '"'"'"""
@@ -1343,6 +1360,17 @@ def unquotable_command_path(which: str, path: str | os.PathLike[str]) -> str | N
         f"the review {which} path '{text}' {refusal}, which a command's double quotes do not keep in Bash and "
         f"PowerShell, so no reviewer could run the commands its prompt gives; {remedy}"
     )
+
+
+def _refuse_value_breaks(option: str, value: str) -> None:
+    """Deny a source command whose path or pattern, `value` as it is written, holds a character no source command can
+    carry, naming each one and the way around it: advice on spelling a single quote cannot get it through."""
+    held = sorted({name for character, name in VALUE_BREAK_NAMES.items() if character in value})
+    if held:
+        raise Denied(
+            f"the {option} holds {' and '.join(held)}, which no source command can carry; "
+            f"{VALUE_BREAK_REMEDIES[option]}"
+        )
 
 
 def single_quoted(value: str) -> str:
