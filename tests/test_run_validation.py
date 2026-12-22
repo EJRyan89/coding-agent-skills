@@ -881,6 +881,31 @@ class RunnerFailures(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn("validation FAILED (2 policy checks and 0 suite jobs failed).", printed.getvalue())
 
+    def test_a_run_of_only_the_pull_request_checks_needs_no_validation_tool_and_any_other_run_does(self) -> None:
+        # The pull request checks read text and git alone, so the job that runs them installs no ShellCheck, PowerShell,
+        # or PSScriptAnalyzer; a run that selects suites still stops while one is missing.
+        passing = (unittest.TestResult(), PoolResult([], []))
+        with tempfile.TemporaryDirectory() as temporary:
+            title = Path(temporary) / "title.txt"
+            title.write_text("ci: a title\n", encoding="utf-8")
+            for arguments, expected in (
+                (["--pr-title", str(title)], 0),
+                (["--pr-title", str(title), "-k", "suite x.py"], 2),
+                (["-k", "suite x.py"], 2),
+            ):
+                job = Job("suite x.py", "suite x.py", 1, print)
+                with (
+                    self.subTest(arguments=arguments),
+                    mock.patch.object(run_validation, "tool_versions", return_value={}) as versions,
+                    mock.patch.object(run_validation, "report_prerequisite_problems", return_value=True) as problems,
+                    mock.patch.object(run_validation, "all_jobs", return_value=[job]),
+                    mock.patch.object(run_validation, "run_beside", return_value=passing),
+                ):
+                    code = main(arguments, out=io.StringIO(), errors=io.StringIO(), environment={})
+                    self.assertEqual(expected, code)
+                    self.assertEqual(expected == 2, problems.called)
+                    self.assertEqual(expected == 2, versions.called)
+
     def test_a_worker_count_that_is_not_a_whole_number_is_a_usage_error_before_any_check_runs(self) -> None:
         error = io.StringIO()
         with mock.patch.object(run_validation, "tool_versions") as versions:

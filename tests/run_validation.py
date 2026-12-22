@@ -41,8 +41,8 @@ filled for a fix; CI passes the body this way. Without it, the check reads the
 notes in the commit messages since that tag on HEAD, the branch's own included. --pr-title names a file holding the
 pull request's title, which the title check holds to the typed prefix; CI passes it the same way, and without it the
 check passes. Given with no -k, --changed, --full, or --shard, either one limits the run to the checks that judge the
-pull request, PULL_REQUEST_POLICIES, and starts no suite, so the local check of a title and a body is never a full
-run; CI always passes --shard, so its legs select as they would without them.
+pull request, PULL_REQUEST_POLICIES, starts no suite, and needs none of the validation tools, since those checks read
+text and git alone, so the local check of a title and a body is never a full run.
 
 --shard 2/4 runs the second of four legs, as CI's runners do: once -k or the documentation path has selected the
 policy checks and suite jobs, tests/validation/job_selection.py deals them across the legs the same way on every leg,
@@ -630,15 +630,17 @@ def main(
     except ValueError as error:
         print(f"run_validation.py: error: {error}", file=errors)
         return 2
-    versions = tool_versions()
-    if report_prerequisite_problems(versions):
+    limited = pull_request_only(arguments)
+    # The pull request checks read text and git alone, so a run of only them needs none of the validation tools, and
+    # the job that runs them on each edit of a pull request installs none.
+    versions = {} if limited else tool_versions()
+    if not limited and report_prerequisite_problems(versions):
         return 2
     started = time.perf_counter()
     patterns = name_patterns(arguments.patterns)
     loader = PolicyLoader(PullRequest(arguments.pr_body, arguments.pr_title))
     if patterns:
         loader.testNamePatterns = patterns
-    limited = pull_request_only(arguments)
     if limited:
         policies = unittest.TestSuite(loader.loadTestsFromTestCase(check) for check in PULL_REQUEST_POLICIES)
     else:
