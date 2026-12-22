@@ -1097,6 +1097,31 @@ class LockFoldersLeftTests(unittest.TestCase):
         lock.__exit__(None, None, None)
         self.assertEqual([self.path.parent], removed)
 
+    def test_a_lock_folder_that_cannot_be_made_again_is_refused_and_leaves_none_it_made(self) -> None:
+        # The lock file's folder is gone at the open, and making it again is refused: the take ends as a refused
+        # parent, naming the folder, and the folders this call made are removed.
+        real_mkdir = Path.mkdir
+        makes: list[Path] = []
+
+        def mkdir(path: Path, *arguments: object, **options: object) -> None:
+            if path == self.path.parent and options.get("exist_ok"):
+                makes.append(path)
+                if len(makes) > 1:  # `_take`'s own make passes; the make after the open found no folder is refused
+                    raise PermissionError(errno.EACCES, "Access is denied", str(path))
+            real_mkdir(path, *arguments, **options)  # type: ignore[arg-type]  # the arguments Path.mkdir was given
+
+        gone = FileNotFoundError(errno.ENOENT, "No such file or directory")
+        with (
+            mock.patch.object(file_lock, "take", side_effect=gone),
+            mock.patch.object(Path, "mkdir", mkdir),
+            self.assertRaisesRegex(
+                PersistenceError, f"^Cannot prepare lock parent {re.escape(str(self.path.parent))}: "
+            ),
+        ):
+            ResourceLock(self.path, place=PLACE).__enter__()
+        self.assertEqual([self.path.parent, self.path.parent], makes)
+        self.assertEqual([], self.listing())
+
     def test_a_lock_folder_removed_before_every_open_ends_as_the_timeout(self) -> None:
         # Making the folder again is one more look within the take's one deadline, so a cleanup that races every look
         # ends as the timeout, never a spin.
