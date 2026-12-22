@@ -3171,6 +3171,64 @@ class ResolveTests(unittest.TestCase):
         write(directory / "MEMORY.md", "")
         return directory
 
+    LONG_NAME = "-Users-" + "x" * 223
+
+    def long_resolve(self) -> dict[str, Any]:
+        """resolve for a repository whose derived folder name is LONG_NAME, 230 characters."""
+        with mock.patch.object(memory_audit, "encode_project", return_value=self.LONG_NAME):
+            return self.resolve()
+
+    def test_a_derived_name_over_200_characters_is_the_one_folder_its_first_200_start(self) -> None:
+        # Before, the 230-character name was used as it is, which Claude Code never names a folder: it cuts the name
+        # to 200 characters and ends it with a hash of the path (https://code.claude.com/docs/en/sessions, "Where
+        # transcripts are stored"), which no page documents, so the folder is found by its first 200.
+        projects = self.home / ".claude" / "projects"
+        folder = projects / (self.LONG_NAME[:200] + "-1a2b3c")
+        (folder / "memory").mkdir(parents=True)
+        (projects / self.LONG_NAME[:200]).mkdir()
+        (projects / ("-Users-other" + "y" * 200)).mkdir()
+        result = self.long_resolve()
+        self.assertEqual((str(folder / "memory"), True), (result["memory_dir"], result["exists"]))
+        self.assertIn("matched by its first 200 characters", result["source"])
+        self.assertIn(
+            "The derived project folder name is longer than 200 characters, which Claude Code cuts to 200 and ends "
+            "with a hash it does not document; the one folder whose name starts with its first 200 was taken.",
+            result["notes"],
+        )
+
+    def test_a_derived_name_over_200_characters_with_no_folder_or_several_is_left_unresolved(self) -> None:
+        projects = self.home / ".claude" / "projects"
+        for count in (0, 2):
+            for index in range(count):
+                (projects / f"{self.LONG_NAME[:200]}-{index}" / "memory").mkdir(parents=True)
+            with self.subTest(count=count):
+                result = self.long_resolve()
+                self.assertIsNone(result["memory_dir"])
+                self.assertIn(
+                    "The derived project folder name is longer than 200 characters, which Claude Code cuts to 200 and "
+                    f"ends with a hash it does not document, and {count} folders under {str(projects)!r} start with "
+                    "its first 200, so which is this project's cannot be told.",
+                    result["notes"],
+                )
+                self.assertEqual(
+                    sorted(str(projects / f"{self.LONG_NAME[:200]}-{index}" / "memory") for index in range(count)),
+                    result["candidates"],
+                )
+
+    def test_a_derived_name_over_200_characters_under_a_projects_folder_that_cannot_be_listed_is_unresolved(
+        self,
+    ) -> None:
+        projects = self.home / ".claude" / "projects"
+        projects.mkdir(parents=True)
+        with stat_failing_at(projects):
+            result = self.long_resolve()
+        self.assertIsNone(result["memory_dir"])
+        self.assertIn(
+            f"The derived project folder name is longer than 200 characters, and {str(projects)!r}, where Claude Code "
+            "keeps the folder it cuts to 200 and ends with a hash, cannot be read: Permission denied",
+            result["notes"],
+        )
+
     def test_default_is_derived_from_the_main_worktree_and_shared_by_worktrees(self) -> None:
         self.derived().mkdir(parents=True)
         worktree = self.root / "wt"

@@ -223,6 +223,13 @@ PROJECT_DIR_UNCONFIGURED = (
     f"{PROJECT_DIR_VARIABLE} is set, but Claude Code ignores it while CLAUDE_CONFIG_DIR is unset, so the name was "
     "derived."
 )
+# Claude Code cuts a derived project folder name longer than this and ends it with a hash of the path, which no page
+# documents (https://code.claude.com/docs/en/sessions, "Where transcripts are stored").
+PROJECT_NAME_LIMIT = 200
+LONG_NAME = (
+    f"The derived project folder name is longer than {PROJECT_NAME_LIMIT} characters, which Claude Code cuts to "
+    f"{PROJECT_NAME_LIMIT} and ends with a hash it does not document"
+)
 PROJECT_DIR_REFUSED = (
     f"{PROJECT_DIR_VARIABLE} is not 1 to 64 letters, digits, hyphens, or underscores naming no Windows device, so "
     "Claude Code ignores it and the name was derived: "
@@ -406,6 +413,12 @@ TREE_READ_ALLOWED = {
     "main_worktree": (
         "compares and resolves the Git directories git names for the repository, to find the main worktree the memory "
         "directory's name derives from",
+        ("locate",),
+    ),
+    "long_project_folder": (
+        "lists the configuration directory's projects folder for the one folder whose name starts with the first 200 "
+        "characters of a longer derived name, which Claude Code cuts and ends with a hash it does not document: Claude "
+        "Code's own state, outside every tree the audit examines",
         ("locate",),
     ),
     "candidate_directories": (
@@ -1648,9 +1661,42 @@ def locate(
             source = f"derived from the folder ({root}), which is in no Git repository"
         else:
             source = f"derived from the repository's main worktree ({root})"
-        directory = projects / encode_project(str(root)) / "memory"
+        name = encode_project(str(root))
+        if len(name) > PROJECT_NAME_LIMIT:
+            folder, why = long_project_folder(projects, name)
+            if folder is None:
+                return unresolved([*notes, why])
+            name = folder
+            source += f", matched by its first {PROJECT_NAME_LIMIT} characters"
+            notes.append(why)
+        directory = projects / name / "memory"
         notes.append("The directory name is derived by convention; confirm it before changing anything.")
     return {"memory_dir": str(directory), "source": source, **directory_state(directory), "notes": notes}
+
+
+def long_project_folder(projects: Path, name: str) -> tuple[str | None, str]:
+    """The project folder under `projects` for a derived `name` longer than PROJECT_NAME_LIMIT, with a note saying how
+    it was found, or None with why it cannot be told. Claude Code cuts such a name and ends it with a hash it does not
+    document, so the folder is the one entry whose name starts with the cut name and is longer; none, or several,
+    leaves it unknown rather than guessed."""
+    prefix = name[:PROJECT_NAME_LIMIT]
+    try:
+        entries = list(projects.iterdir()) if is_directory(projects, other_is_absent=True) else []
+    except OSError as exc:
+        return None, (
+            f"The derived project folder name is longer than {PROJECT_NAME_LIMIT} characters, and {str(projects)!r}, "
+            f"where Claude Code keeps the folder it cuts to {PROJECT_NAME_LIMIT} and ends with a hash, cannot be read: "
+            f"{reason(exc)}"
+        )
+    matches = sorted(entry.name for entry in entries if entry.name.startswith(prefix) and len(entry.name) > len(prefix))
+    if len(matches) == 1:
+        return matches[0], (
+            f"{LONG_NAME}; the one folder whose name starts with its first {PROJECT_NAME_LIMIT} was taken."
+        )
+    return None, (
+        f"{LONG_NAME}, and {len(matches)} folders under {str(projects)!r} start with its first {PROJECT_NAME_LIMIT}, "
+        "so which is this project's cannot be told."
+    )
 
 
 def project_directory_name(environment: dict[str, str]) -> tuple[str | None, str | None]:
