@@ -1,8 +1,12 @@
 name: Validation
+# A run an edit of only a pull request's title or body started, a text run, is named apart, so
+# tools/pull_request_state.py tells it from the head's full runs; every other run keeps GitHub's own name.
+run-name: ${{ github.event.action == 'edited' && !github.event.changes.base.sha.from && 'Validation of an edited title or body' || '' }}
 
 on:
-  # `edited` reruns validation when the body or the title changes, since the upgrade-notes check reads the body's
-  # `## Upgrade note` and the title check the title.
+  # `edited` starts a text run when the title or the body changes, since the title check reads the title and the
+  # upgrade-notes and the other body checks the body: it judges the two as they stand when it runs and adopts the
+  # head's full result, and runs no leg. An `edited` that changes the base is a code run, as a push is.
   pull_request:
     types: [opened, synchronize, reopened, edited]
   push:
@@ -26,15 +30,18 @@ env:
   # pin publishes an x86_64 build alone, which the arm64 runner runs under Rosetta 2.
   SHELLCHECK_MACOS_SHA256: '7d3730694707605d6e60cec4efcb79a0632d61babc035aa16cda1b897536acf5'
 
-# A newer push to a pull request cancels its older run; every commit on main keeps its own result.
+# A newer push to a pull request cancels its older run; every commit on main keeps its own result. A text run joins a
+# group of its own, so an edit never cancels the head's full run, and a newer edit cancels an older text run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ (github.event.action == 'edited' && !github.event.changes.base.sha.from) && '-text' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   suite:
     # The name says Windows beside the Linux job; tools/record_job_seconds.py reads each leg's shard from it.
     name: Windows shard ${{ matrix.shard }}, Python ${{ matrix.python-version }}
+    # Every leg, and the known-failure query, runs on each event but a text run, which adopts the head's full result.
+    if: ${{ !(github.event.action == 'edited' && !github.event.changes.base.sha.from) }}
     runs-on: windows-latest
     timeout-minutes: 30
     # The legs read the checkout and nothing else: no command a step here runs is given the token, so no suite
@@ -166,20 +173,10 @@ jobs:
           SHARD: ${{ matrix.shard }}
           VALIDATION_MYPY_CACHE: ${{ runner.temp }}/mypy-cache
         run: |
-          # Outside a pull request there is no base to compare with, so run every suite.
+          # Outside a pull request there is no base to compare with, so run every suite. The pull request's title and
+          # body are judged in the pull-request job, on the text as it stands when that job runs.
           $arguments = @('-B', 'tests/run_validation.py', '-v', '--shard', $env:SHARD)
           if ($env:GITHUB_EVENT_NAME -ne 'pull_request') { $arguments += '--full' }
-          else {
-            # The body and the title are the author's text, so each goes from the event payload to a file the
-            # upgrade-notes and title checks read, never through an expression into this script.
-            $payload = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw -Encoding utf8 | ConvertFrom-Json
-            $bodyFile = Join-Path $env:RUNNER_TEMP 'pull-request-body.md'
-            [System.IO.File]::WriteAllText($bodyFile, [string]$payload.pull_request.body)
-            $arguments += @('--pr-body', $bodyFile)
-            $titleFile = Join-Path $env:RUNNER_TEMP 'pull-request-title.txt'
-            [System.IO.File]::WriteAllText($titleFile, [string]$payload.pull_request.title)
-            $arguments += @('--pr-title', $titleFile)
-          }
           python @arguments
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -205,6 +202,7 @@ jobs:
     # Named as the Windows legs are, with the Python setup-python installs, read from the matrix, so the name cannot
     # say another; tools/record_job_seconds.py reads each Linux leg's shard from the name.
     name: Linux shard ${{ matrix.shard }}, Python ${{ matrix.python-version }}
+    if: ${{ !(github.event.action == 'edited' && !github.event.changes.base.sha.from) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # As the Windows legs: the checkout and nothing else, and no command a step runs is given the token.
@@ -332,19 +330,9 @@ jobs:
           # legs' summed seconds by about a fifth with no retry or timeout, where the Windows legs gained nothing.
           VALIDATION_JOBS: '6'
         run: |
-          # The Windows legs' step: outside a pull request there is no base to compare with, so every suite runs, and
-          # a pull request's body and title reach the checks as files written from the event payload.
+          # The Windows legs' step: outside a pull request there is no base to compare with, so every suite runs.
           $arguments = @('-B', 'tests/run_validation.py', '-v', '--shard', $env:SHARD)
           if ($env:GITHUB_EVENT_NAME -ne 'pull_request') { $arguments += '--full' }
-          else {
-            $payload = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw -Encoding utf8 | ConvertFrom-Json
-            $bodyFile = Join-Path $env:RUNNER_TEMP 'pull-request-body.md'
-            [System.IO.File]::WriteAllText($bodyFile, [string]$payload.pull_request.body)
-            $arguments += @('--pr-body', $bodyFile)
-            $titleFile = Join-Path $env:RUNNER_TEMP 'pull-request-title.txt'
-            [System.IO.File]::WriteAllText($titleFile, [string]$payload.pull_request.title)
-            $arguments += @('--pr-title', $titleFile)
-          }
           python @arguments
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -356,6 +344,7 @@ jobs:
   macos:
     # Named as the Linux legs are; tools/record_job_seconds.py reads each macOS leg's shard from the name.
     name: macOS shard ${{ matrix.shard }}, Python ${{ matrix.python-version }}
+    if: ${{ !(github.event.action == 'edited' && !github.event.changes.base.sha.from) }}
     runs-on: macos-latest
     timeout-minutes: 30
     # As the Windows legs: the checkout and nothing else, and no command a step runs is given the token.
@@ -489,25 +478,15 @@ jobs:
           SHARD: ${{ matrix.shard }}
           VALIDATION_MYPY_CACHE: ${{ runner.temp }}/mypy-cache
         run: |
-          # The other legs' step: outside a pull request there is no base to compare with, so every suite runs, and a
-          # pull request's body and title reach the checks as files written from the event payload.
+          # The other legs' step: outside a pull request there is no base to compare with, so every suite runs.
           $arguments = @('-B', 'tests/run_validation.py', '-v', '--shard', $env:SHARD)
           if ($env:GITHUB_EVENT_NAME -ne 'pull_request') { $arguments += '--full' }
-          else {
-            $payload = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw -Encoding utf8 | ConvertFrom-Json
-            $bodyFile = Join-Path $env:RUNNER_TEMP 'pull-request-body.md'
-            [System.IO.File]::WriteAllText($bodyFile, [string]$payload.pull_request.body)
-            $arguments += @('--pr-body', $bodyFile)
-            $titleFile = Join-Path $env:RUNNER_TEMP 'pull-request-title.txt'
-            [System.IO.File]::WriteAllText($titleFile, [string]$payload.pull_request.title)
-            $arguments += @('--pr-title', $titleFile)
-          }
           python @arguments
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   # The one check that reads GitHub, run alone: it asks gh whether each issue the malformed-input known failures,
-  # pending readers, and fault drivers' refusal gaps name is open. It is the only job whose command is given the run's token, as GH_TOKEN in its one
-  # step that runs anything, tests/known_failure_issues.py, which loads the query's own modules and none of the policy
+  # pending readers, and fault drivers' refusal gaps name is open. It is one of the two jobs whose command is given
+  # the run's token, as GH_TOKEN in its one step that runs anything, tests/known_failure_issues.py, which loads the query's own modules and none of the policy
   # checks or suites. The token reaches that program, the modules it imports, the Python actions/setup-python
   # installs, gh, which sends it, and this job's pinned actions, which take it as the default of their `token` input,
   # the checkout's post step running after the query; nothing else. The checkout takes no input but
@@ -517,6 +496,7 @@ jobs:
   # it; a fork's pull request is given a read-only token whatever it changes.
   known-failures:
     name: Known-failure issues
+    if: ${{ !(github.event.action == 'edited' && !github.event.changes.base.sha.from) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -540,24 +520,119 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python -B tests/known_failure_issues.py
 
-  # Branch protection requires the single check named `Validation`, this job's name, so every leg on each platform
-  # reports through this job: a matrix job's result is success only when every one of its legs succeeded. It runs
-  # when a leg fails, since a skipped required check would count as passing.
+  # Reads the pull request's title and body as they stand now, after every code-run job, so a later edit's text is the
+  # one judged, and in a text run reports the head's full result: tools/pull_request_state.py finds the head's newest
+  # run that is not a text run and adopts its Validation job's conclusion, waiting for it a bounded time, and fails
+  # when that job has not started or no such run is on record. It is the other job whose command is given the run's
+  # token, as GH_TOKEN in its one step that runs anything, which reads the pull request and the head's runs and jobs.
+  # The token reaches that program, the modules it imports, the Python actions/setup-python installs, gh, which sends
+  # it, and this job's pinned actions, which take it as the default of their `token` input, the checkout's post step
+  # running after the program; nothing else. The checkout takes no input but persist-credentials and the base's
+  # commit, so on a pull request, the token reaches the code the pull request's base commit holds at those paths, and
+  # Python starts isolated from the environment and the working folder. GitHub reads this workflow from the pull
+  # request's merge commit, so a pull request from a branch of this repository can change the job itself, its
+  # permissions included, which the workflow policy refuses beside this job, not before it; a fork's pull request is
+  # given a read-only token whatever it changes. The text goes on to the next job whatever the program found.
+  pull-request-state:
+    name: Pull request state
+    needs: [suite, linux, macos, known-failures]
+    if: ${{ github.event_name == 'pull_request' && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    steps:
+      - name: Check out the base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No later step needs git's credential, so the checkout stores none for them to read.
+          persist-credentials: false
+          # The base's copy of the program reads with the token, never the pull request's.
+          ref: ${{ github.event.pull_request.base.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Read the pull request and the head's full result
+        env:
+          # gh reads the token from here; this step's command is the only one in the job given it.
+          GH_TOKEN: ${{ github.token }}
+        run: python -I -B tools/pull_request_state.py "$RUNNER_TEMP/pull-request"
+
+      - name: Hand the title and the body to the checks
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pull-request
+          path: ${{ runner.temp }}/pull-request
+
+  # Judges the title and the body the state job read, with the pull request checks alone, from the pull request's own
+  # checkout with its history, which the silent-revert check reads; no command here is given the token.
+  pull-request:
+    name: Pull request title and body
+    needs: pull-request-state
+    if: ${{ github.event_name == 'pull_request' && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No later step needs git's credential, so the checkout stores none for them to read.
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Receive the title and the body
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pull-request
+          path: ${{ runner.temp }}/pull-request
+
+      - name: Check the title and the body
+        run: python -B tests/run_validation.py -v --pr-title "$RUNNER_TEMP/pull-request/title.txt" --pr-body "$RUNNER_TEMP/pull-request/body.md"
+
+  # Branch protection requires the single check named `Validation`, this job's name, so every job of the run reports
+  # through this job: a matrix job's result is success only when every one of its legs succeeded. It runs when a job
+  # it needs fails, since a skipped required check would count as passing. A text run requires the state job, whose
+  # result is the head's full result, and the title and body checks; every other run requires every leg and the
+  # known-failure query, and on a pull request the state job and the checks beside them.
   validate:
     name: Validation
     if: ${{ !cancelled() }}
-    needs: [suite, linux, macos, known-failures]
+    needs: [suite, linux, macos, known-failures, pull-request-state, pull-request]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every leg to pass
+      - name: Require every job the run's path runs to pass
         env:
           WINDOWS: ${{ needs.suite.result }}
           LINUX: ${{ needs.linux.result }}
           MACOS: ${{ needs.macos.result }}
           ISSUES: ${{ needs.known-failures.result }}
+          STATE: ${{ needs.pull-request-state.result }}
+          PULL_REQUEST: ${{ needs.pull-request.result }}
         run: |
           echo "Windows legs: $WINDOWS; Linux legs: $LINUX; macOS legs: $MACOS; known-failure issues: $ISSUES"
+          echo "Pull request state: $STATE; pull request title and body: $PULL_REQUEST"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            test "$STATE" = success
+            test "$PULL_REQUEST" = success
+            # A text run skipped every leg and the known-failure query; the state job's result stands for them.
+            if jq -e '.action == "edited" and (.changes.base.sha.from // "") == ""' "$GITHUB_EVENT_PATH" > /dev/null; then
+              exit 0
+            fi
+          fi
           test "$WINDOWS" = success
           test "$LINUX" = success
           test "$MACOS" = success

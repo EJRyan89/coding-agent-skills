@@ -19,6 +19,7 @@ from toolchain import VALIDATION_FLOORS, removed_install_problems
 from validation_support import REPOSITORY_ROOT, repository_files
 
 from deployer import config, platform_support
+from tools.pull_request_state import TEXT_RUN_NAME
 
 
 def required_match(pattern: str, text: str) -> re.Match[str]:
@@ -578,7 +579,13 @@ WORKFLOW_GUARDS: dict[str, tuple[list[str], set[str], tuple[str, ...]]] = {
     ),
     "validate.yml": (
         ["pull_request", "push", "schedule", "workflow_dispatch"],
-        {"actions/checkout", "actions/setup-python", "actions/cache"},
+        {
+            "actions/checkout",
+            "actions/setup-python",
+            "actions/cache",
+            "actions/upload-artifact",
+            "actions/download-artifact",
+        },
         ("23 6 * * 1",),
     ),
 }
@@ -588,22 +595,34 @@ WORKFLOW_GUARDS: dict[str, tuple[list[str], set[str], tuple[str, ...]]] = {
 CHANGELOG_WATCH = 'python3 tools/runtime_changelogs.py --summary "$GITHUB_STEP_SUMMARY"'
 
 
+# validate.yml's pull request state job: the scopes it reads with, its one command step, and the command, which runs
+# the base's copy of the tool with Python isolated from the environment and the working folder.
+STATE_PERMISSIONS = {"contents": "read", "pull-requests": "read", "actions": "read"}
+STATE_STEP = "Read the pull request and the head's full result"
+STATE_COMMAND = 'python -I -B tools/pull_request_state.py "$RUNNER_TEMP/pull-request"'
+
+
 # Each step, by its job and its name, that is given the token, with the one command it runs: validate.yml's open-issue
 # query, which asks GitHub whether each issue a malformed-input known failure names is open, from a program that
-# imports none of the policy checks and starts no suite; and runtime-changelogs.yml's watch, which sends it to
+# imports none of the policy checks and starts no suite; validate.yml's pull request state, which reads the pull
+# request's title and body and, in a run an edit of either started, the head's runs, from the base's copy of
+# tools/pull_request_state.py; and runtime-changelogs.yml's watch, which sends it to
 # api.github.com alone, so the releases API answers under the token's limit rather than a hosted runner address's
 # shared one. No other step of any workflow is given it, and no other step of its job runs a command.
 TOKEN_STEPS: dict[str, dict[tuple[str, str], str]] = {
     "validate.yml": {
         ("known-failures", "Ask whether each known failure's issue is open"): "python -B tests/known_failure_issues.py",
+        ("pull-request-state", STATE_STEP): STATE_COMMAND,
     },
     "runtime-changelogs.yml": {
         ("changelogs", "Watch the changelogs and the guidance pages"): CHANGELOG_WATCH,
     },
 }
 # Each token step's job, by its workflow and its name, whose permissions are not TOKEN_JOB_PERMISSIONS: the watch reads
-# the checkout and GitHub's public releases, and no issue, so its job reads `contents` alone.
+# the checkout and GitHub's public releases, and no issue, so its job reads `contents` alone; the pull request state
+# reads the base's checkout, the pull request, and the head's runs.
 TOKEN_STEP_PERMISSIONS: dict[str, dict[str, dict[str, str]]] = {
+    "validate.yml": {"pull-request-state": STATE_PERMISSIONS},
     "runtime-changelogs.yml": {"changelogs": {"contents": "read"}},
 }
 
@@ -1042,17 +1061,136 @@ LINUX_LEG_NAME = "Linux shard ${{ matrix.shard }}, Python ${{ matrix.python-vers
 # release beside it on the weekly schedule only, so the Linux-only branches meet a new interpreter without it blocking
 # a pull request through the required check.
 LINUX_PYTHON = "${{ github.event_name == 'schedule' && fromJSON('[\"3.12\", \"3.x\"]') || fromJSON('[\"3.12\"]') }}"
-# What each Linux leg's validation step runs, as the Windows legs' step does: its own shard, every suite outside a pull
-# request, and a pull request's body and title as files written from the event payload.
+# What each Linux leg's validation step runs, as the Windows legs' step does: its own shard, and every suite outside a
+# pull request. The pull request's title and body are judged by the pull-request job, never by a leg.
 LINUX_VALIDATION_LINES = (
     "$arguments = @('-B', 'tests/run_validation.py', '-v', '--shard', $env:SHARD)",
     "if ($env:GITHUB_EVENT_NAME -ne 'pull_request') { $arguments += '--full' }",
-    "[System.IO.File]::WriteAllText($bodyFile, [string]$payload.pull_request.body)",
-    "$arguments += @('--pr-body', $bodyFile)",
-    "[System.IO.File]::WriteAllText($titleFile, [string]$payload.pull_request.title)",
-    "$arguments += @('--pr-title', $titleFile)",
     "python @arguments",
 )
+
+# The event validate.yml reads as an edit of only a pull request's title or body, a text run: `edited` with no change
+# of base, read from the base's commit before the change, a hash. A text run skips every leg and the known-failure
+# query, and its Validation adopts the head's full result, which tools/pull_request_state.py reads by the run's name.
+TEXT_RUN_CONDITION = "github.event.action == 'edited' && !github.event.changes.base.sha.from"
+VALIDATE_RUN_NAME = f"${{{{ {TEXT_RUN_CONDITION} && '{TEXT_RUN_NAME}' || '' }}}}"
+# A text run joins a group of its own, so it never cancels a code run, and a newer edit cancels an older text run, as a
+# newer push still cancels an older push's run.
+VALIDATE_CONCURRENCY = {
+    "group": f"${{{{ github.workflow }}}}-${{{{ github.ref }}}}${{{{ ({TEXT_RUN_CONDITION}) && '-text' || '' }}}}",
+    "cancel-in-progress": "${{ github.ref != 'refs/heads/main' }}",
+}
+CODE_RUN_IF = f"${{{{ !({TEXT_RUN_CONDITION}) }}}}"
+CODE_RUN_JOBS = ("suite", "linux", "macos", "known-failures")
+PULL_REQUEST_JOBS = ("pull-request-state", "pull-request")
+PULL_REQUEST_IF = "${{ github.event_name == 'pull_request' && !cancelled() }}"
+PULL_REQUEST_TEXT = "${{ runner.temp }}/pull-request"
+PULL_REQUEST_COMMAND = (
+    'python -B tests/run_validation.py -v --pr-title "$RUNNER_TEMP/pull-request/title.txt" '
+    '--pr-body "$RUNNER_TEMP/pull-request/body.md"'
+)
+# How the Validation job tells a text run, from the event payload, as TEXT_RUN_CONDITION does.
+TEXT_RUN_TEST = 'jq -e \'.action == "edited" and (.changes.base.sha.from // "") == ""\' "$GITHUB_EVENT_PATH"'
+
+
+def _job_steps(tree: Node, job: str) -> list[dict[str, Node]]:
+    return _steps(_mapping(tree, "jobs", job))
+
+
+def _action(step: Mapping[str, Node]) -> str:
+    return str(step.get("uses", "")).split("@")[0]
+
+
+def _state_job_problems(tree: Node) -> list[str]:
+    """How the pull-request-state job departs from its shape: after every code-run job, on a pull request, reading the
+    base's tool with the token, and handing the text on whatever the tool's verdict."""
+    job = _mapping(tree, "jobs", "pull-request-state")
+    problems: list[str] = []
+    if job.get("needs") != list(CODE_RUN_JOBS):
+        problems.append(f"the pull-request-state job's needs are {job.get('needs')}, not {list(CODE_RUN_JOBS)}")
+    if job.get("if") != PULL_REQUEST_IF:
+        problems.append(f"the pull-request-state job's if is {job.get('if')!r}, not {PULL_REQUEST_IF!r}")
+    if job.get("permissions") != STATE_PERMISSIONS:
+        problems.append(
+            f"the pull-request-state job's permissions are {job.get('permissions')}, not {STATE_PERMISSIONS}"
+        )
+    steps = _job_steps(tree, "pull-request-state")
+    shape = [(_action(step) or "run", step.get("run"), _mapping(step, "with"), step.get("if")) for step in steps]
+    expected = [
+        ("actions/checkout", None, {**NO_STORED_CREDENTIAL, **BASE_CHECKOUT_INPUT}, None),
+        ("actions/setup-python", None, {"python-version": "3.12"}, None),
+        ("run", STATE_COMMAND, {}, None),
+        ("actions/upload-artifact", None, {"name": "pull-request", "path": PULL_REQUEST_TEXT}, "always()"),
+    ]
+    if shape != expected:
+        problems.append(
+            "the pull-request-state job's steps are not the base's checkout, Python, the state tool, and the text's "
+            f"upload whatever the tool found: {shape}"
+        )
+    if [step.get("name") for step in steps if "run" in step] != [STATE_STEP]:
+        problems.append(f"the pull-request-state job's one command step is not named {STATE_STEP!r}")
+    return problems
+
+
+def _pull_request_job_problems(tree: Node) -> list[str]:
+    """How the pull-request job departs from its shape: after the state job, on a pull request, judging the text the
+    state job read, from the pull request's checkout with the history, with no token."""
+    job = _mapping(tree, "jobs", "pull-request")
+    problems: list[str] = []
+    if job.get("needs") != "pull-request-state":
+        problems.append(f"the pull-request job's needs are {job.get('needs')}, not 'pull-request-state'")
+    if job.get("if") != PULL_REQUEST_IF:
+        problems.append(f"the pull-request job's if is {job.get('if')!r}, not {PULL_REQUEST_IF!r}")
+    if job.get("permissions") != {"contents": "read"}:
+        problems.append(f"the pull-request job's permissions are {job.get('permissions')}, not {{'contents': 'read'}}")
+    steps = _job_steps(tree, "pull-request")
+    shape = [(_action(step) or "run", step.get("run"), _mapping(step, "with")) for step in steps]
+    expected = [
+        ("actions/checkout", None, {**NO_STORED_CREDENTIAL, "fetch-depth": "0"}),
+        ("actions/setup-python", None, {"python-version": "3.12"}),
+        ("actions/download-artifact", None, {"name": "pull-request", "path": PULL_REQUEST_TEXT}),
+        ("run", PULL_REQUEST_COMMAND, {}),
+    ]
+    if shape != expected:
+        problems.append(
+            "the pull-request job's steps are not the pull request's checkout with its history, Python, the text's "
+            f"download, and the pull request checks: {shape}"
+        )
+    return problems
+
+
+def validate_path_problems(workflow: str) -> list[str]:
+    """Report how validate.yml departs from its two paths: a text run, an edit of only the title or the body, named
+    for tools/pull_request_state.py, in a concurrency group of its own, skipping every leg and the known-failure query,
+    and judging the title and body while adopting the head's full result; and a code run, every other event, running
+    them all. The title and body are judged in the pull-request job alone, never in a leg, on the text the state job
+    reads when it runs, and the Validation job requires the jobs each path runs."""
+    tree = read_workflow(workflow)
+    problems: list[str] = []
+    if not isinstance(tree, dict):
+        return ["the workflow is not a mapping"]
+    if tree.get("run-name") != VALIDATE_RUN_NAME:
+        problems.append(f"the workflow's run-name is {tree.get('run-name')!r}, not {VALIDATE_RUN_NAME!r}")
+    if tree.get("concurrency") != VALIDATE_CONCURRENCY:
+        problems.append(f"the workflow's concurrency is {tree.get('concurrency')}, not {VALIDATE_CONCURRENCY}")
+    for job in CODE_RUN_JOBS:
+        if _mapping(tree, "jobs", job).get("if") != CODE_RUN_IF:
+            problems.append(f"the {job} job's if is {_mapping(tree, 'jobs', job).get('if')!r}, not {CODE_RUN_IF!r}")
+        reads = [
+            step.get("name")
+            for step in _job_steps(tree, job)
+            if any(text in str(step.get("run", "")) for text in ("--pr-title", "--pr-body", "GITHUB_EVENT_PATH"))
+        ]
+        if reads:
+            problems.append(
+                f"the {job} job's steps {reads} judge the pull request's text, which the pull-request job alone does"
+            )
+    problems += _state_job_problems(tree)
+    problems += _pull_request_job_problems(tree)
+    validate = _job_steps(tree, "validate")
+    if not any(TEXT_RUN_TEST in str(step.get("run", "")) for step in validate):
+        problems.append(f"no step of the validate job tells a text run by {TEXT_RUN_TEST!r}")
+    return problems
 
 
 # The Linux legs check ShellCheck's release archive against the workflow's pinned digest before extracting it, and
@@ -2659,24 +2797,17 @@ class WorkflowsPolicies(unittest.TestCase):
         self.assertEqual([], mutation_checkout_problems(workflow, validate))
         self.assertEqual([], mutation_windows_shellcheck_problems(validate))
 
-    def test_validate_workflow_reads_the_pull_requests_body_and_title_from_the_event_payload(self) -> None:
+    def test_validate_workflow_judges_the_pull_requests_current_title_and_body_on_each_edit(self) -> None:
         workflow = (REPOSITORY_ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")
         # The upgrade-notes check reads the pull request body and the title check its title, so an edit to either
-        # reruns validation, and each reaches the runner as a file written from the event payload, which the guard
-        # above keeps out of expressions.
+        # starts a run, which judges them alone and adopts the head's full result; every other event runs every leg.
         tree = read_workflow(workflow)
         triggers = tree.get("on") if isinstance(tree, dict) else None
         self.assertEqual(
             {"types": ["opened", "synchronize", "reopened", "edited"]},
             triggers.get("pull_request") if isinstance(triggers, dict) else None,
         )
-        self.assertIn(
-            "Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw -Encoding utf8 | ConvertFrom-Json", workflow
-        )
-        self.assertIn("[System.IO.File]::WriteAllText($bodyFile, [string]$payload.pull_request.body)", workflow)
-        self.assertIn("$arguments += @('--pr-body', $bodyFile)", workflow)
-        self.assertIn("[System.IO.File]::WriteAllText($titleFile, [string]$payload.pull_request.title)", workflow)
-        self.assertIn("$arguments += @('--pr-title', $titleFile)", workflow)
+        self.assertEqual([], validate_path_problems(workflow))
 
     def test_validate_workflow_runs_six_legs_and_restores_the_pinned_tools_from_caches(self) -> None:
         workflow = (REPOSITORY_ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")
@@ -2725,7 +2856,7 @@ class WorkflowsPolicies(unittest.TestCase):
         # The image ships the pinned analyzer, so the cache and the install run only on an image that lacks it.
         self.assertEqual([], image_module_problems(workflow, "linux"))
         # Every supported platform gates a merge through the one check branch protection requires.
-        self.assertEqual([], required_check_problems(workflow, ("suite", "linux", "macos", "known-failures")))
+        self.assertEqual([], required_check_problems(workflow, (*CODE_RUN_JOBS, *PULL_REQUEST_JOBS)))
 
     def test_validate_workflow_runs_the_whole_run_on_macos(self) -> None:
         workflow = (REPOSITORY_ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")

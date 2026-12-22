@@ -28,6 +28,8 @@ from validation_support import REPOSITORY_ROOT
 from workflows import (
     ACTION_INPUT_STATEMENT,
     BASE_CODE_STATEMENT,
+    CODE_RUN_IF,
+    CODE_RUN_JOBS,
     CREDENTIALS_ROW,
     DEFENDER_LINES,
     IMAGE_MODULE_LINES,
@@ -35,12 +37,15 @@ from workflows import (
     PINNED_TOOL_LINES,
     POWERSHELL_PACKAGE_LINES,
     PULL_REQUEST_CODE_STATEMENT,
+    PULL_REQUEST_JOBS,
     RETIRED_TOKEN_CLAIMS,
     SAME_REPOSITORY_STATEMENT,
+    TEXT_RUN_CONDITION,
     TOKEN_CLAIM_OMISSIONS,
     TOKEN_CLAIM_SPANS,
     TOKEN_STEP_PERMISSIONS,
     TOKEN_STEPS,
+    VALIDATE_RUN_NAME,
     WORKFLOW_GUARDS,
     WorkflowSyntaxError,
     action_pins,
@@ -75,6 +80,7 @@ from workflows import (
     tool_cache_problems,
     uninstall_check_problems,
     unknown_workflow_problems,
+    validate_path_problems,
     validation_path_problems,
     verify_log_problems,
     workflow_guard_problems,
@@ -499,10 +505,6 @@ LINUX = (
     "      - name: Run\n        shell: pwsh\n        env:\n          SHARD: ${{ matrix.shard }}\n        run: |\n"
     "          $arguments = @('-B', 'tests/run_validation.py', '-v', '--shard', $env:SHARD)\n"
     "          if ($env:GITHUB_EVENT_NAME -ne 'pull_request') { $arguments += '--full' }\n"
-    "          [System.IO.File]::WriteAllText($bodyFile, [string]$payload.pull_request.body)\n"
-    "          $arguments += @('--pr-body', $bodyFile)\n"
-    "          [System.IO.File]::WriteAllText($titleFile, [string]$payload.pull_request.title)\n"
-    "          $arguments += @('--pr-title', $titleFile)\n"
     "          python @arguments\n"
     "  validate:\n    needs: suite\n"
 )
@@ -681,9 +683,6 @@ class LinuxJobFixtures(unittest.TestCase):
         ),
         pytest.param(LINUX.replace(", '--shard', $env:SHARD)", ")"), "--shard", id="the whole run on each leg"),
         pytest.param(LINUX.replace("{ $arguments += '--full' }", "{ }"), "--full", id="never --full"),
-        pytest.param(
-            LINUX.replace("          $arguments += @('--pr-title', $titleFile)\n", ""), "--pr-title", id="no title"
-        ),
         pytest.param(
             LINUX.replace("      - name: Run\n", "      - run: python tests/run_validation.py\n      - name: Run\n"),
             "not one",
@@ -2757,7 +2756,10 @@ def test_the_changelog_watch_alone_is_given_the_token_beside_the_open_issue_quer
         "validate.yml": {
             ("known-failures", "Ask whether each known failure's issue is open"): (
                 "python -B tests/known_failure_issues.py"
-            )
+            ),
+            ("pull-request-state", "Read the pull request and the head's full result"): (
+                'python -I -B tools/pull_request_state.py "$RUNNER_TEMP/pull-request"'
+            ),
         },
         "runtime-changelogs.yml": {
             ("changelogs", "Watch the changelogs and the guidance pages"): (
@@ -2765,7 +2767,10 @@ def test_the_changelog_watch_alone_is_given_the_token_beside_the_open_issue_quer
             )
         },
     }
-    assert TOKEN_STEP_PERMISSIONS == {"runtime-changelogs.yml": {"changelogs": {"contents": "read"}}}
+    assert TOKEN_STEP_PERMISSIONS == {
+        "validate.yml": {"pull-request-state": {"contents": "read", "pull-requests": "read", "actions": "read"}},
+        "runtime-changelogs.yml": {"changelogs": {"contents": "read"}},
+    }
 
 
 @pytest.mark.parametrize(
@@ -3849,3 +3854,98 @@ def test_a_claim_span_s_markers_open_lines_a_lone_cr_ends() -> None:
     first, after = workflows.TOKEN_CLAIM_SPANS["tests/validation/workflows.py"][:2]
     text = f"a\r{first}\rclaim\r{after}\rz"
     assert workflows._outside_claim_span("tests/validation/workflows.py", text) == f"a\n\n\n{after}\nz"
+
+
+VALIDATE = (REPOSITORY_ROOT / ".github" / "workflows" / "validate.yml").read_text(encoding="utf-8")
+TEXT_CONDITION = "github.event.action == 'edited' && !github.event.changes.base.sha.from"
+
+
+def test_the_text_run_condition_and_the_jobs_it_decides_are_pinned_to_their_words() -> None:
+    assert TEXT_RUN_CONDITION == TEXT_CONDITION
+    assert f"${{{{ {TEXT_CONDITION} && 'Validation of an edited title or body' || '' }}}}" == VALIDATE_RUN_NAME
+    assert f"${{{{ !({TEXT_CONDITION}) }}}}" == CODE_RUN_IF
+    assert (CODE_RUN_JOBS, PULL_REQUEST_JOBS) == (
+        ("suite", "linux", "macos", "known-failures"),
+        ("pull-request-state", "pull-request"),
+    )
+    assert validate_path_problems(VALIDATE) == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        pytest.param(
+            "run-name: ", "x-run-name: ", "the workflow's run-name is None", id="a text run named as a code run"
+        ),
+        pytest.param(
+            " && '-text' || '' }}",
+            " && '' || '' }}",
+            "the workflow's concurrency",
+            id="a text run cancelling a code run",
+        ),
+        *(
+            pytest.param(
+                f"  {job}:\n",
+                f"  {job}:\n    if: ${{{{ true }}}}\n  {job}-x:\n",
+                f"the {job} job's if",
+                id=f"the {job} job on a text run",
+            )
+            for job in ("known-failures",)
+        ),
+        pytest.param(
+            "          # The base's copy of the program reads with the token, never the pull request's.\n"
+            "          ref: ${{ github.event.pull_request.base.sha }}\n",
+            "",
+            "the pull-request-state job's steps",
+            id="the state tool from the pull request's own tree",
+        ),
+        pytest.param(
+            "python -I -B tools/pull_request_state.py",
+            "python -B tools/pull_request_state.py",
+            "the pull-request-state job's steps",
+            id="the state tool reading the working folder's modules",
+        ),
+        pytest.param(
+            "        if: always()\n        uses: actions/upload-artifact",
+            "        uses: actions/upload-artifact",
+            "the pull-request-state job's steps",
+            id="no text to judge once the head's result fails",
+        ),
+        pytest.param(
+            "    name: Pull request state\n    needs: [suite, linux, macos, known-failures]\n",
+            "    name: Pull request state\n",
+            "the pull-request-state job's needs",
+            id="the text read before the legs end",
+        ),
+        pytest.param(
+            '--pr-body "$RUNNER_TEMP/pull-request/body.md"',
+            "",
+            "the pull-request job's steps",
+            id="the body unjudged",
+        ),
+        pytest.param(
+            "          persist-credentials: false\n          fetch-depth: 0\n",
+            "          persist-credentials: false\n",
+            "the pull-request job's steps",
+            id="the checks without main's history",
+        ),
+        pytest.param(
+            'if jq -e \'.action == "edited" and (.changes.base.sha.from // "") == ""\' "$GITHUB_EVENT_PATH"',
+            "if false",
+            "no step of the validate job tells a text run",
+            id="a text run held to legs it skipped",
+        ),
+        pytest.param(
+            "          python @arguments\n          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n\n"
+            "  # The whole validation run on macOS",
+            "          python @arguments --pr-title $env:RUNNER_TEMP/t.txt\n"
+            "          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n\n  # The whole validation run on macOS",
+            "judge the pull request's text",
+            id="a leg judging the text",
+        ),
+    ],
+)
+def test_validate_off_its_two_paths_fails(old: str, new: str, problem: str) -> None:
+    assert VALIDATE.count(old) == 1, old
+    problems = validate_path_problems(VALIDATE.replace(old, new))
+    assert any(problem in found for found in problems), problems

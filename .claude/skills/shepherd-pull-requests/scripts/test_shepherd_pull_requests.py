@@ -2359,10 +2359,11 @@ class SourceTest(unittest.TestCase):
         self.assertEqual("E   boom", [line for line in blocks[0][1] if line][-1])
 
     def test_the_validation_steps_are_the_workflow_s_steps_that_run_the_runner(self) -> None:
-        # The runner's steps, and the known-failure issues' query, which runs as a program of its own.
+        # The runner's steps, the pull request checks' among them, the known-failure issues' query, which runs as a
+        # program of its own, and the pull request state, whose failure is the head's full result it adopted.
         workflow = (Path(__file__).resolve().parents[4] / ".github" / "workflows" / "validate.yml").read_text("utf-8")
         steps = re.split(r"^\s*- name: ", workflow, flags=re.MULTILINE)[1:]
-        programs = ("tests/run_validation.py", "tests/known_failure_issues.py")
+        programs = ("tests/run_validation.py", "tests/known_failure_issues.py", "tools/pull_request_state.py")
         running = {step.split("\n", 1)[0].strip() for step in steps if any(program in step for program in programs)}
         self.assertEqual(shepherd.VALIDATION_STEPS, running)
 
