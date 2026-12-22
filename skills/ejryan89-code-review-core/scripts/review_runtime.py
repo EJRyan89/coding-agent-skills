@@ -2781,7 +2781,9 @@ def cited_file(
     never opens that file. An excluded path gives its exclusion's reason. A held file's bytes must hash as the
     manifest lists them; a fetchable one is fetched as `source-file` fetches it, which gives NAME_COLLISION or
     `binary`, or raises SnapshotFull at the snapshot's size limit, and its bytes must hash to its blob id. A mismatch,
-    a checkout that does not return the blob, and a manifest that does not verify raise RuntimeContractError."""
+    a checkout that does not return the blob, and a manifest that does not verify raise RuntimeContractError. Anything
+    but a regular file where a held file lies, such as a FIFO, whose open would wait for a writer, raises
+    `file_presence.NotAFile`, an OSError, before anything opens it."""
     if _is_reserved_snapshot_path(relative):
         return SNAPSHOT_WRITTEN
     metadata, _ = _read_snapshot_metadata(root)
@@ -2795,7 +2797,9 @@ def cited_file(
     if place in excluded:
         return str(excluded[place])
     if place in hashes:
-        content = _snapshot_path(root, place).read_bytes()
+        held = _snapshot_path(root, place)
+        file_presence.is_present(held)  # NotAFile for a FIFO or a folder, before anything opens it
+        content = held.read_bytes()
         if hashlib.sha256(content).hexdigest() != hashes[place]:
             raise RuntimeContractError(f"Source snapshot hash mismatch: {place}")
         return content
