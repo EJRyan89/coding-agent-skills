@@ -17,6 +17,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
 from agent_configuration import HELD_TEXT_FOLDER
 from review_json import CONTENT_ERRORS, content_reason, parse_json
 from typed_fields import FieldError, FieldReader
@@ -71,6 +72,7 @@ def _read_snapshot_metadata(root: Path) -> tuple[Any, str]:
     supported schema version, and the SHA-256 of the bytes it was read from."""
     metadata_path = root / SOURCE_SNAPSHOT_MANIFEST
     try:
+        file_presence.is_present(metadata_path)  # NotAFile for a FIFO or a folder, before anything opens it
         content = metadata_path.read_bytes()
         metadata = parse_json(content.decode("utf-8-sig"))
     except OSError as exc:

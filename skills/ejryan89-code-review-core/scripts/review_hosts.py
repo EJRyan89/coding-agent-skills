@@ -426,9 +426,11 @@ def copilot_variable(name: str) -> bool:
 def materialized_reviewer_entrypoint(materialized_root: Path) -> Path:
     """The entrypoint of a materialized entrypoint reviewer, once every file its metadata hashes still has that hash
     and nothing else is under the root. The Copilot CLI host checks it when it starts, and check and finalize before
-    any result counts, on every runtime."""
+    any result counts, on every runtime. Anything but a regular file in the record's place, such as a FIFO, whose open
+    would wait for a writer, is refused as invalid metadata before anything opens it."""
     metadata_path = materialized_root / MATERIALIZATION_FILE
     try:
+        file_presence.is_present(metadata_path)  # NotAFile for a FIFO or a folder, before anything opens it
         metadata = parse_json(metadata_path.read_text(encoding="utf-8-sig"))
     except OSError as exc:
         raise RuntimeContractError(f"Reviewer materialization metadata is invalid: {exc}") from exc

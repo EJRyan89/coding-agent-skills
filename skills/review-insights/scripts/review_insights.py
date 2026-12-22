@@ -59,10 +59,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import re
 import sys
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -90,9 +91,11 @@ from path_containment import resolved_path, within
 from path_keys import name_key
 from review_archive import ArchiveError, every_version, pull_directory, record_files, record_paths
 from review_config import (
+    PI_HOST,
     RUNTIME_HOSTS,
     ConfigurationError,
     load_config,
+    refuse_pi,
     resolve_repositories,
     selected_repository_set,
     validate_repository_identity,
@@ -299,6 +302,8 @@ class Services:
     report_lock: Callable[[Path], AbstractContextManager[object]] = lambda json_path: ResourceLock(
         json_path.parent / ".locks" / "insights.lock", place=REPORT_LOCK_PLACE
     )
+    # The environment the session runs in, which says whether Pi started it (review_config.refuse_pi).
+    environ: Mapping[str, str] = field(default_factory=lambda: os.environ)
 
 
 def current_repository(config: dict[str, Any], services: Services) -> str | None:
@@ -1924,7 +1929,10 @@ def _run_report(args: argparse.Namespace, services: Services | None) -> int:
 def _run_synthesize(args: argparse.Namespace, services: Services | None) -> int:
     """`synthesize`: a refused result prints each problem, so the agent can fix them all before checking again.
     Recording names the runtime the session runs in: on Claude Code a result a subagent wrote, not one the session
-    worked `--inline`, must come from the guarded agent."""
+    worked `--inline`, must come from the guarded agent. A synthesis is reviewer work that records the runtime it ran
+    on, so a Pi session can neither check nor record one, and `--host pi` is refused as support still in progress; the
+    deterministic commands still run there."""
+    refuse_pi(os.environ if services is None else services.environ, args.host)
     if not args.check and args.host is None:
         raise InsightError("synthesize needs --host, the runtime this session runs in, to record a result")
     guarded = args.host == "claude-code" and not args.inline
@@ -1975,7 +1983,9 @@ def _add_synthesize_parser(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--report", required=True, type=Path, help="the insights.json a report printed")
     parser.add_argument("--result", required=True, type=Path, help="the SYNTHESIS_RESULT file")
     parser.add_argument("--check", action="store_true", help="only check the result; record nothing")
-    parser.add_argument("--host", choices=sorted(RUNTIME_HOSTS - {"auto"}), help="the runtime this session runs in")
+    parser.add_argument(
+        "--host", choices=sorted((RUNTIME_HOSTS - {"auto"}) | {PI_HOST}), help="the runtime this session runs in"
+    )
     parser.add_argument("--inline", action="store_true", help="this session followed the prompt itself")
 
 
