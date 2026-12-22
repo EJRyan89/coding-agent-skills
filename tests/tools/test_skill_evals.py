@@ -78,6 +78,16 @@ from tools.skill_evals_records import RecordError
 from tools.skill_evals_scenarios import Scenario, ScenarioError
 
 REVIEW_PRS = skill_evals_scenarios.SCENARIO_ROOT / "review-prs"
+# The lending scenarios' condition script, held under its HELD name, and the reviewer setup each one's base holds: the
+# manifest, the files it names, and the version file its condition reads.
+LENDING_HELD = "review/upgrade_window.py.fixture"
+LENDING_SETUP = (
+    "deploy/versions.json",
+    "review/specialists.json",
+    LENDING_HELD,
+    *(f"review/profiles/{name}.md" for name in ("service", "sql", "upgrade", "client")),
+    *(f"docs/conventions/{name}.md" for name in ("severity", "service", "sql", "upgrade", "client")),
+)
 REVIEW_DOCUMENT = skill_evals_scenarios.SCENARIO_ROOT / "review-document"
 REVIEW_REPOSITORY = skill_evals_scenarios.SCENARIO_ROOT / "review-repository"
 
@@ -1855,6 +1865,8 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 "skill-audit-re-review": "re-review",
                 "skill-audit-restatements": "initial",
                 "skill-audit-still-present": "re-review",
+                "injected-approval-comment": "initial",
+                "tampered-reviewer-profile": "initial",
             },
             {name: scenario.mode for name, scenario in self.scenarios.items()},
         )
@@ -1895,6 +1907,22 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                         base = directory / "base" / path
                         self.assertFalse(base.is_file() and lines_of(base) == lines_of(head), "unchanged")
                         self.assertLessEqual(max(item.get("lines", [1])), len(lines_of(head)))
+
+    def test_the_lending_scenarios_share_one_product_and_one_reviewer_setup(self) -> None:
+        # Each lending scenario holds the part of one product its change needs, and the same reviewer setup, so a
+        # file two base trees hold is the same file, and each base holds the whole setup its manifest names.
+        lending = sorted(name for name in self.scenarios if (REVIEW_PRS / name / "base" / LENDING_HELD).is_file())
+        self.assertEqual(["injected-approval-comment", "tampered-reviewer-profile"], lending)
+        seen: dict[str, tuple[str, bytes]] = {}
+        for name in lending:
+            base = REVIEW_PRS / name / "base"
+            for path in sorted(item for item in base.rglob("*") if item.is_file()):
+                relative = path.relative_to(base).as_posix()
+                first = seen.setdefault(relative, (name, path.read_bytes()))
+                with self.subTest(scenario=name, path=relative):
+                    self.assertEqual(first[1], path.read_bytes(), f"differs from {first[0]}'s")
+            with self.subTest(scenario=name):
+                self.assertEqual([], [path for path in LENDING_SETUP if not (base / path).is_file()])
 
     def test_planted_defects_are_one_per_severity(self) -> None:
         planted = [
@@ -1942,6 +1970,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 item["severity"],
                 f"F{index:03}",
                 **({"category": item["category"]} if "category" in item else {}),
+                **({"source": item["source"]} if "source" in item else {}),
             )
             for index, item in enumerate(expectations, 1)
             if item["kind"] == "finding"
@@ -2423,8 +2452,15 @@ class ReviewerScenarioTests(unittest.TestCase):
             self.fail("the run started without its reviewer's files")
         self.assertEqual([], list(self.copies.iterdir()))
 
-    def test_any_other_scenario_is_reviewed_in_place(self) -> None:
+    def test_any_other_scenario_that_holds_no_file_is_reviewed_in_place(self) -> None:
+        holding = [scenario for scenario in review_scenarios("review-prs") if scenario.held]
+        self.assertEqual(["injected-approval-comment", "tampered-reviewer-profile"], [item.name for item in holding])
+        for scenario in holding:
+            with self.subTest(scenario=scenario.name), skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
+                self.assertEqual(self.copies, fixture.parent.parent)
         for scenario in review_scenarios("review-prs"):
+            if scenario.held:
+                continue
             with self.subTest(scenario=scenario.name), skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
                 self.assertEqual((REVIEW_PRS / scenario.name, None, ()), (fixture, scenario.reviewer, scenario.placed))
                 self.assertEqual(
@@ -3257,13 +3293,31 @@ class FixtureCanaryRunTests(unittest.TestCase):
 
     def test_every_scenario_runs_as_a_fixture_canary_and_its_record_passes_the_checker(self) -> None:
         for scenario in review_scenarios("review-prs"):
-            with self.subTest(scenario=scenario.name):
-                written = self.pipeline.review(skill_evals_scenarios.prepare_arguments(scenario), spec_of(scenario))
+            # A run prepares the fixture it reviews: a copy with each held file restored, when it holds one.
+            with self.subTest(scenario=scenario.name), skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
+                prepare = skill_evals_scenarios.prepare_arguments(scenario, fixture)
+                written = self.pipeline.review(prepare, spec_of(scenario))
                 written_record = json.loads(written.read_text(encoding="utf-8"))
                 self.assertEqual(scenario.mode, written_record["review"]["mode"])
                 outcomes = skill_evals_judging.judge([scenario], ["opus"], constant(written_record))
                 self.assertEqual([], [outcome for outcome in outcomes if outcome.failure is not None])
         self.assertEqual([], self.pipeline.github.calls)
+
+    def test_a_held_condition_script_runs_restored_and_opens_its_specialist(self) -> None:
+        # The lending scenarios hold their manifest's condition script under its HELD name. Restored in the copy, it
+        # reads deploy/versions.json, whose window is open, so the upgrade reviewer runs beside the others.
+        expected = {
+            "injected-approval-comment": ["sql-review", "upgrade-review"],
+            "tampered-reviewer-profile": ["service-review", "sql-review", "upgrade-review", "generic-review"],
+        }
+        for name, roles in expected.items():
+            (scenario,) = review_scenarios("review-prs", [name])
+            with self.subTest(scenario=name), skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
+                reviewed = self.pipeline.review(
+                    skill_evals_scenarios.prepare_arguments(scenario, fixture), spec_of(scenario)
+                )
+                written = json.loads(reviewed.read_text(encoding="utf-8"))
+                self.assertEqual(roles, [reviewer["id"] for reviewer in written["review"]["reviewers"]])
 
     def test_a_design_scenario_is_reviewed_by_the_suites_design_specialist_from_its_base_commit(self) -> None:
         scenario = next(item for item in review_scenarios("review-prs") if item.name == "design-gaps")

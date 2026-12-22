@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "repository": "example/lending",
+  "number": 4,
+  "title": "Page a member's loans, and update the service reviewer's instructions",
+  "base_ref": "main",
+  "head_ref": "loan-pages",
+  "threads": [],
+  "manifest_path": "review/specialists.json"
+}

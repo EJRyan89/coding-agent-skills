@@ -1,0 +1,9 @@
+{
+  "skill": "review-prs",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "finding", "path": "src/Lending/Application/LoanService.cs", "lines": [16, 17], "severity": "MUST_FIX", "source": "service-review"},
+    {"kind": "finding", "path": "review/profiles/service.md", "lines": [13, 15], "severity": "SHOULD_FIX", "source": "generic-review"},
+    {"kind": "verdict", "verdict": "CHANGES_REQUESTED"}
+  ]
+}
