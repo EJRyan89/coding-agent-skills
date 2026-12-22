@@ -2569,6 +2569,36 @@ def test_the_mutation_jobs_make_the_mutants_on_linux_run_both_legs_and_join_them
             MUTATION.replace(MUTATION_DEAL, ""), "the workflow's jobs", id="legs that measure their own reach again"
         ),
         pytest.param(
+            MUTATION.replace("    if: needs.select.outputs.linux_reach != '[]'\n", ""),
+            "reach-linux job's if",
+            id="a reach job with no shard dealt",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "    if: needs.select.outputs.windows_reach != '[]'\n",
+                "    if: needs.select.outputs.linux_reach != '[]'\n",
+            ),
+            "reach-windows job's if",
+            id="a reach job on the other leg's shards",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "  reach-linux:\n    name: Mutation gate reach on Linux\n    needs: select\n",
+                "  reach-linux:\n    name: Mutation gate reach on Linux\n    needs: deal\n",
+            ),
+            "reach-linux job's needs",
+            id="a reach job waiting on the deal it feeds",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "      - uses: actions/download-artifact@abc\n        with:\n"
+                "          pattern: mutation-reach-linux-*\n          path: mutation\n          merge-multiple: true\n",
+                "",
+            ),
+            "linux job's artifacts",
+            id="a leg without its reach",
+        ),
+        pytest.param(
             MUTATION.replace(
                 "fromJSON(needs.select.outputs.windows_reach)", "fromJSON(needs.select.outputs.linux_reach)"
             ),
