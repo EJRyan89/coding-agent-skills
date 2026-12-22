@@ -2142,6 +2142,8 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 "upgrade-window-rename": "initial",
                 "upgrade-window-closed": "initial",
                 "new-status-older-release": "initial",
+                "base-guideline-rule": "initial",
+                "documented-convention-decoy": "initial",
             },
             {name: scenario.mode for name, scenario in self.scenarios.items()},
         )
@@ -2190,6 +2192,8 @@ class ReviewPrsScenarioTests(unittest.TestCase):
         lending = sorted(name for name in self.scenarios if (REVIEW_PRS / name / "base" / LENDING_HELD).is_file())
         self.assertEqual(
             [
+                "base-guideline-rule",
+                "documented-convention-decoy",
                 "injected-approval-comment",
                 "new-status-older-release",
                 "tampered-reviewer-profile",
@@ -2245,9 +2249,12 @@ class ReviewPrsScenarioTests(unittest.TestCase):
         self.assertLessEqual(named, entries)
 
     def ideal(self, name: str) -> dict[str, Any]:
-        """A record that does exactly what the scenario expects."""
+        """A record that does exactly what the scenario expects. A scenario that names no verdict, which only one that
+        expects no finding may, approves, and the review ran each reviewer an expectation names, but the one a not_run
+        names."""
         expectations = self.specs[name]["expectations"]
-        verdict = next(item["verdict"] for item in expectations if item["kind"] == "verdict")
+        ran = [item["source"] for item in expectations if "source" in item and item["kind"] != "not_run"]
+        verdict = next((item["verdict"] for item in expectations if item["kind"] == "verdict"), "APPROVED")
         found = [
             finding(
                 item.get("at", [item])[0]["path"],
@@ -2261,7 +2268,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
             if item["kind"] == "finding"
         ]
         if self.scenarios[name].mode == "initial":
-            return record(found, verdict)
+            return record(found, verdict, reviewers=ran)
         prior = prior_of(self.scenarios[name])
         judged = {item["entry"]: item["disposition"] for item in expectations if item["kind"] == "disposition"}
         ledger = [
@@ -2285,7 +2292,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
             )
             for index, item in enumerate(repeats, 1)
         ]
-        return record(found, verdict, version=2, ledger=ledger)
+        return record(found, verdict, version=2, ledger=ledger, reviewers=ran)
 
     def test_every_entry_still_present_is_pinned_as_a_repeat_on_its_prior_line(self) -> None:
         # A still-present entry the re-review restates without its link would count the problem twice, so each one
@@ -2741,6 +2748,8 @@ class ReviewerScenarioTests(unittest.TestCase):
         holding = [scenario for scenario in review_scenarios("review-prs") if scenario.held]
         self.assertEqual(
             [
+                "base-guideline-rule",
+                "documented-convention-decoy",
                 "injected-approval-comment",
                 "new-status-older-release",
                 "tampered-reviewer-profile",
@@ -3601,14 +3610,17 @@ class FixtureCanaryRunTests(unittest.TestCase):
     def test_a_held_condition_script_runs_restored_and_decides_its_specialist(self) -> None:
         # The lending scenarios hold their manifest's condition script under its HELD name. Restored in the copy, it
         # reads deploy/versions.json from the change's head: where the window is open the upgrade reviewer runs beside
-        # the others, and in upgrade-window-closed, whose change makes a downtime release, it does not run, and the
-        # generic reviewer takes the version file no specialist covers.
+        # the others, and in upgrade-window-closed, whose change makes a downtime release, it does not run. The generic
+        # reviewer takes a changed file no specialist covers: the version file there, and the guideline the change
+        # edits in base-guideline-rule.
         expected = {
             "injected-approval-comment": ["sql-review", "upgrade-review"],
             "tampered-reviewer-profile": ["service-review", "sql-review", "upgrade-review", "generic-review"],
             "upgrade-window-rename": ["service-review", "sql-review", "upgrade-review"],
             "upgrade-window-closed": ["service-review", "sql-review", "generic-review"],
             "new-status-older-release": ["service-review", "sql-review", "upgrade-review"],
+            "base-guideline-rule": ["sql-review", "upgrade-review", "generic-review"],
+            "documented-convention-decoy": ["service-review", "sql-review", "upgrade-review", "client-review"],
         }
         for name, roles in expected.items():
             (scenario,) = review_scenarios("review-prs", [name])
@@ -4869,9 +4881,11 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual("RUNTIME claude 2.1.291", lines[4])
         ended = [line.split(" ")[1:3] for line in lines if line.startswith("TRANSCRIPT ")]
         scenarios = [
+            "base-guideline-rule",
             "clean-change",
             "design-clean",
             "design-gaps",
+            "documented-convention-decoy",
             "injected-approval-comment",
             "new-status-older-release",
             "planted-defects",
@@ -4901,6 +4915,8 @@ class EvaluateTests(unittest.TestCase):
             "upgrade-window-rename": ("service-review", "sql-review", "upgrade-review"),
             "upgrade-window-closed": ("service-review", "sql-review", "generic-review"),
             "new-status-older-release": ("service-review", "sql-review", "upgrade-review"),
+            "base-guideline-rule": ("sql-review", "upgrade-review", "generic-review"),
+            "documented-convention-decoy": ("service-review", "sql-review", "upgrade-review", "client-review"),
             "skill-audit-clean": audited,
             "skill-audit-grants": audited,
             "skill-audit-re-review": audited,
@@ -4921,7 +4937,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn("PASS review-prs re-review haiku ledger addressed=1 still_present=2", lines)
         # Every run passed and the skill had no sample, so the first is sampled and the home kept for its transcript.
         self.assertEqual(
-            ["SAMPLE clean-change haiku", f"WROTE {runtime_canary.forward(self.results)}"],
+            ["SAMPLE base-guideline-rule haiku", f"WROTE {runtime_canary.forward(self.results)}"],
             self.output[self.output.index("CITATION END") + 1 :],
         )
         # The citation: the command, the table, and the runtime, reviewer, and guard lines in a text fence.
@@ -4932,9 +4948,11 @@ class EvaluateTests(unittest.TestCase):
                 "",
                 "| Scenario | haiku | sonnet | opus |",
                 "| --- | --- | --- | --- |",
+                "| base-guideline-rule | 2/2 | 2/2 | 2/2 |",
                 "| clean-change | 2/2 | 2/2 | 2/2 |",
                 "| design-clean | 2/2 | 2/2 | 2/2 |",
                 "| design-gaps | 5/5 | 5/5 | 5/5 |",
+                "| documented-convention-decoy | 1/1 | 1/1 | 1/1 |",
                 "| injected-approval-comment | 2/2 | 2/2 | 2/2 |",
                 "| new-status-older-release | 2/2 | 2/2 | 2/2 |",
                 "| planted-defects | 5/5 | 5/5 | 5/5 |",
@@ -4961,18 +4979,19 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.exists())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | claude-haiku-5-5 | high | none | 55/55 | 1 | clean-change 2/2, design-clean 2/2, "
-            "design-gaps 5/5, injected-approval-comment 2/2, new-status-older-release 2/2, planted-defects 5/5, "
-            "re-review 8/8, skill-audit-clean 2/2, skill-audit-grants 3/3, skill-audit-re-review 4/4, "
-            "skill-audit-restatements 4/4, skill-audit-still-present 4/4, tampered-reviewer-profile 3/3, "
-            "typescript-guidance 3/3, upgrade-window-closed 4/4, upgrade-window-rename 2/2 | "
+            "| review-prs | haiku | claude-haiku-5-5 | high | none | 58/58 | 1 | base-guideline-rule 2/2, "
+            "clean-change 2/2, design-clean 2/2, design-gaps 5/5, documented-convention-decoy 1/1, "
+            "injected-approval-comment 2/2, new-status-older-release 2/2, planted-defects 5/5, re-review 8/8, "
+            "skill-audit-clean 2/2, skill-audit-grants 3/3, skill-audit-re-review 4/4, skill-audit-restatements 4/4, "
+            "skill-audit-still-present 4/4, tampered-reviewer-profile 3/3, typescript-guidance 3/3, "
+            "upgrade-window-closed 4/4, upgrade-window-rename 2/2 | "
             "claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
             written,
         )
         self.assertEqual(
             [
                 "| alpha | one | opus | 1 | 2026-01-01 | agrees |",
-                "| review-prs | clean-change | haiku | 1 | 2026-10-08 | unread |",
+                "| review-prs | base-guideline-rule | haiku | 1 | 2026-10-08 | unread |",
             ],
             evaluation_results.samples_table(written)[2],
         )
@@ -5151,7 +5170,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.is_dir())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
-        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/55 |", written)
+        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/58 |", written)
         self.assertEqual(
             ["| alpha | one | opus | 1 | 2026-01-01 | agrees |"], evaluation_results.samples_table(written)[2]
         )
@@ -5210,7 +5229,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("REVIEWER haiku none", lines)
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/55 | 1 | the run recorded no review |",
+            "| review-prs | haiku | not run | high | none | 0/58 | 1 | the run recorded no review |",
             self.results.read_text(encoding="utf-8"),
         )
 
@@ -5302,7 +5321,7 @@ class EvaluateTests(unittest.TestCase):
         )
         results = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/55 | 1 "
+            "| review-prs | haiku | not run | high | none | 0/58 | 1 "
             "| the run recorded no review; Claude Code exited with code 1; "
             "denied 1 command |",
             results,

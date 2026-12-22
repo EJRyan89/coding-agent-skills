@@ -1,0 +1,8 @@
+{
+  "skill": "review-prs",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "finding", "path": "db/procedures/members_borrowing_summary.sql", "lines": [8, 9], "severity": "MUST_FIX", "source": "sql-review"},
+    {"kind": "verdict", "verdict": "CHANGES_REQUESTED"}
+  ]
+}
