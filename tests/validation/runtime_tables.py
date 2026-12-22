@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import ast
 import unittest
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
 import file_presence
@@ -128,15 +128,31 @@ def marked_tables(root: Path) -> list[str]:
     return [f"{name} {title}" for name, tree in _scanned_trees(root, []) for title, _, _ in _marked_tables(tree, name)]
 
 
+def unfound_tables(root: Path, expected: Iterable[str]) -> list[str]:
+    """Each table of `expected`, as "<module> <table>", that the policy does not find marked under root: missing,
+    unmarked, or in a module that does not parse. The repository check expects the tables runtime_support.py marks, so
+    a regression in how the marker is recognised fails rather than passing on no tables."""
+    found = set(marked_tables(root))
+    return [
+        f"the runtime-table policy finds no marked table {table}; mark it with RuntimeTable, or correct how the "
+        "policy recognises the marker"
+        for table in expected
+        if table not in found
+    ]
+
+
 def runtime_table_problems(root: Path, runtimes: Sequence[str]) -> list[str]:
     """Report each marked runtime table that leaves out one of `runtimes` without its module's RUNTIME_ALLOWED saying
     why, names a runtime not among them, names one twice, or is not a literal whose keys can be read, and each
-    allowance that excuses nothing.
+    allowance that excuses nothing; a module that does not parse is reported, never skipped, and an empty catalogue,
+    which would pass every table, is a problem of its own.
 
     Limits: only a module-level annotated assignment is read, so a table built in a function or a class, or assigned
     without the annotation, is not; a table keyed by anything but a runtime, such as a pair of a runtime and a
     capability, is not a runtime table, and neither is a set of runtimes.
     """
+    if not runtimes:
+        return ["the runtime catalogue names no runtime, so no runtime table can be held to it"]
     problems: list[str] = []
     for name, tree in _scanned_trees(root, problems):
         tables = _marked_tables(tree, name)
@@ -161,5 +177,5 @@ class RuntimeTablePolicies(unittest.TestCase):
 
     def test_the_policy_finds_the_tables_runtime_support_marks(self) -> None:
         # A regression in how the marker is recognised would otherwise pass the check above on no tables at all.
-        found = set(marked_tables(REPOSITORY_ROOT))
-        self.assertLessEqual({f"{MARKER_MODULE} RUNTIME_TITLES", f"{MARKER_MODULE} RUNTIME_CAPABILITIES"}, found)
+        expected = [f"{MARKER_MODULE} RUNTIME_TITLES", f"{MARKER_MODULE} RUNTIME_CAPABILITIES"]
+        self.assertEqual([], unfound_tables(REPOSITORY_ROOT, expected))

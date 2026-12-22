@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
-from runtime_tables import marked_tables, runtime_table_problems
+from runtime_tables import marked_tables, runtime_table_problems, unfound_tables
 from validation_support import write_fixture_tree
 
 # The catalogue every fixture is judged against, written out here rather than read from runtime_support.py.
@@ -193,6 +193,51 @@ class RuntimeTableFixtures(unittest.TestCase):
             "tools/other.py": 'from other_module import RuntimeTable\n\nPAGES: RuntimeTable[str] = {"alpha": "a"}\n',
         }
         self.assertEqual([], self.problems(files))
+
+    def test_an_empty_catalogue_is_a_problem_rather_than_a_pass(self) -> None:
+        # With no runtime to hold a table to, every check would pass on any table at all.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root, {CONSUMER: "from runtime_support import RuntimeTable\n\nX: RuntimeTable[str] = {}\n"}
+            )
+            self.assertEqual(
+                ["the runtime catalogue names no runtime, so no runtime table can be held to it"],
+                runtime_table_problems(root, ()),
+            )
+
+    def test_a_module_that_does_not_parse_is_a_problem_never_skipped(self) -> None:
+        problems = self.problems(
+            {CONSUMER: 'from runtime_support import RuntimeTable\n\nPAGES: RuntimeTable[str] = {"alpha": \n'}
+        )
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(problems[0].startswith(f"{CONSUMER} "), problems)
+
+    def test_a_table_the_check_expects_to_find_and_does_not_is_a_problem(self) -> None:
+        # The repository check expects the tables runtime_support.py marks; a root where they are missing, unmarked,
+        # or unreadable fails it rather than passing on no tables at all.
+        expected = [f"{MARKER_MODULE} TITLES"]
+        for files in (
+            {},
+            {MARKER_MODULE: 'TITLES = {"alpha": "A", "beta": "B", "gamma": "C"}\n'},
+            {MARKER_MODULE: 'RuntimeTable = dict\nTITLES: RuntimeTable[str] = {"alpha": \n'},
+        ):
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                write_fixture_tree(root, files)
+                self.assertEqual(
+                    [
+                        f"the runtime-table policy finds no marked table {MARKER_MODULE} TITLES; mark it with "
+                        "RuntimeTable, or correct how the policy recognises the marker"
+                    ],
+                    unfound_tables(root, expected),
+                )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root, {MARKER_MODULE: 'RuntimeTable = dict\nTITLES: RuntimeTable[str] = {"alpha": "A"}\n'}
+            )
+            self.assertEqual([], unfound_tables(root, expected))
 
     def test_a_test_module_is_not_read(self) -> None:
         self.assertEqual(
