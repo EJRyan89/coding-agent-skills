@@ -27,14 +27,7 @@ import json_reader
 import json_writer
 import private_folder
 import refusing_rename
-from atomic_file import (
-    UnfinishedCopyError,
-    create_exclusive,
-    present_when_replaced,
-    read_refusals,
-    replace_bytes,
-    while_refused,
-)
+from atomic_file import UnfinishedCopyError, present_when_replaced, read_refusals, replace_bytes, while_refused
 from flat_text import prints_as_is
 from process_identity import ProcessStatus, process_status, read_pid
 from review_process import same_process
@@ -68,9 +61,6 @@ PRESENCE_ALLOWED = {
     " removal leaves is debris, never a lock",
     "ResourceLock._inspect": "None is its answer when a lock's owner cannot be told, apart from RELEASED, and the "
     "caller then takes no lock and reclaims none",
-    "ResourceLock._remove_created": "removes the file lock it created only while a stat shows the path still names it, "
-    "before raising the refusal that stopped the lock, which an error of the stat or the removal must not replace; a "
-    "file it cannot stat is left, as every refusal left it before",
 }
 
 
@@ -389,10 +379,6 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
         self.token = secrets.token_hex(16)
         self._held = False
         self._handle: int | None = None
-        # Whether this entry made the folder the file lock sits in, and the device and file index of the file lock
-        # its last open created there, if it created one: what a refusal that may come beside a holder removes.
-        self._own_folder = False
-        self._created: tuple[int, int] | None = None
 
     @property
     def owner_path(self) -> Path:
@@ -409,7 +395,6 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
         this call made, deepest first, and raise that error unchanged."""
         made: list[Path] = []
         _make_folder(self.directory.parent, made)
-        self._own_folder = self.directory.parent in made
         try:
             return self._take(time.monotonic() + self.timeout_seconds)
         except BaseException:
@@ -446,48 +431,17 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
     def _take_file_lock(self) -> int | None:
         """The descriptor holding the file lock, or None while another process holds it."""
         try:
-            return file_lock.take(self.file_lock_path, self._open_lock_file)
+            return file_lock.take(self.file_lock_path)
         except file_lock.FileLockError as exc:
             if exc.unsupported:
                 # A file system with no lock at all lets no process hold this one, so the file is no one's. Any other
                 # refusal may come while a holder runs, whose file this one must not delete.
                 with contextlib.suppress(OSError):
                     self.file_lock_path.unlink()
-            elif self._own_folder and self._created is not None:
-                self._remove_created()
             step = file_lock.refusal_step(exc, LOCK_SUBJECT, self.place)
             raise PersistenceError(f"Cannot lock {self.file_lock_path}: {exc.strerror or exc}; {step}") from exc
         except OSError as exc:
             raise PersistenceError(f"Cannot open lock {self.file_lock_path}: {exc}") from exc
-
-    def _open_lock_file(self, path: Path) -> int:
-        """`file_lock.open_for_lock`, recording in `_created` the identity of the file when this open created it."""
-        self._created = None
-        try:
-            descriptor = create_exclusive(path, os.O_RDWR)
-        except (FileExistsError, FileNotFoundError):
-            return file_lock.open_for_lock(path)
-        try:
-            status = os.fstat(descriptor)
-        except BaseException:
-            os.close(descriptor)
-            raise
-        self._created = (status.st_dev, status.st_ino)
-        return descriptor
-
-    def _remove_created(self) -> None:
-        """Remove the file lock this entry created, in a folder it made, after a refusal that may come beside a holder,
-        while the path still names that file, so the folder can go too; a file another taker made is never removed.
-
-        Another taker may have opened the file meanwhile and taken its lock where this one was refused; a waiter that
-        then makes a new file and takes its lock still meets that holder's lock directory, which keeps the two apart.
-        A removal that fails leaves the file, and the folder, as a refusal left them before."""
-        try:
-            status = self.file_lock_path.lstat()
-            if (status.st_dev, status.st_ino) == self._created:
-                self.file_lock_path.unlink()
-        except OSError:
-            return
 
     def _claim(self, start_time: int | None) -> bool:
         """Make the lock directory and its owner file, holding the file lock, after reclaiming a stale directory;

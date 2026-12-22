@@ -990,10 +990,10 @@ class LockFoldersLeftTests(unittest.TestCase):
         self.assertTrue(str(raised.exception).startswith(f"Cannot lock {self.path.parent / 'resource.lock.held'}: "))
         self.assertEqual(["store", "store/.locks"], self.listing())
 
-    def test_a_refusal_that_may_come_beside_a_holder_removes_the_lock_file_this_call_made_in_its_own_folder(
-        self,
-    ) -> None:
-        # ENOLCK and EIO keep a lock file that may be a holder's; one this call created, in a folder it made, is not.
+    def test_a_refusal_that_may_come_beside_a_holder_keeps_the_lock_file_and_its_folders(self) -> None:
+        # ENOLCK and EIO may come while a holder runs, whose lock file this one must not delete: a removal could unlink
+        # another taker's file lock, after which two reclaimers could race. The lock file, and the folders it sits in,
+        # stay.
         for number in (errno.ENOLCK, errno.EIO):
             with (
                 self.subTest(errno=errno.errorcode[number]),
@@ -1001,22 +1001,8 @@ class LockFoldersLeftTests(unittest.TestCase):
                 self.assertRaisesRegex(PersistenceError, "^Cannot lock "),
             ):
                 ResourceLock(self.path, place=PLACE).__enter__()
-            self.assertEqual([], self.listing())
-
-    def test_a_refusal_that_may_come_beside_a_holder_keeps_a_lock_file_another_process_made_in_its_folder(self) -> None:
-        # Another taker creates the lock file between this call's make of the folder and its open of the file.
-        held = self.path.parent / "resource.lock.held"
-
-        def another_taker_creates_it(_pid: int) -> ProcessStatus:
-            held.write_bytes(b"")
-            return ProcessStatus(True, 1)
-
-        with (
-            mock.patch.object(file_lock, "_lock", side_effect=OSError(errno.ENOLCK, "transient")),
-            self.assertRaisesRegex(PersistenceError, "^Cannot lock "),
-        ):
-            ResourceLock(self.path, place=PLACE, probe=another_taker_creates_it).__enter__()
-        self.assertEqual(["store", "store/.locks", "store/.locks/resource.lock.held"], self.listing())
+            self.assertEqual(["store", "store/.locks", "store/.locks/resource.lock.held"], self.listing())
+            shutil.rmtree(self.folder / "store")
 
     def test_a_lock_folder_whose_make_is_refused_after_its_parents_were_made_leaves_none_of_them(self) -> None:
         real_mkdir = Path.mkdir
