@@ -549,8 +549,8 @@ session governing the work, marks it ready with `gh pr ready <number>` and arms 
 once, while the last `Validation` run does. A push after that which changes a module the gate mutates gets the gate
 again: mark the pull request a draft and ready again, with `gh pr ready <number> --undo` and then `gh pr ready
 <number>`. A push that only merges the base or changes documents does not need it. Each surviving mutant the summary
-names is ruled on after the merge, in the pull request's "Mutation survivors" comment, as [Validation](#validation)
-says.
+names is ruled on once the gate has run, which may be after the merge, in the pull request's "Mutation survivors"
+comment, as [Validation](#validation) says.
 
 ## Documentation
 
