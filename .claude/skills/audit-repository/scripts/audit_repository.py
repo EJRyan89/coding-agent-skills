@@ -390,11 +390,13 @@ ADAPTED_RUNTIME_FACTS = (
     ),
     (
         "CLAUDE.md",
-        "Parallel sessions, on which hooks the runtime runs, and Maintaining AI Agent Config, on which files it reads",
+        "Parallel sessions, on how a session keeps to its worktree, and Maintaining AI Agent Config, on which files it"
+        " reads",
     ),
     (
         "docs/design.md",
-        "the hub guard's row of the Trust model, and Generated instruction projections under Considered and declined",
+        "the reviewer guard's row of the Trust model, and Generated instruction projections under Considered and"
+        " declined",
     ),
     ("docs/installation.md", "Codex CLI settings, and the PowerShell rows of Requirements and Installing the tools"),
     ("docs/code-review-operations.md", "Inline reviews, on the capabilities the runtime offers a review"),
@@ -413,8 +415,7 @@ RUNTIME_FACTS = {
         *SHARED_RUNTIME_FACTS,
         ("agents/code-review-reviewer.md", "the subagent's frontmatter: its description, tools, model, and hooks"),
         ("skills/review-insights/SKILL.md", "Synthesize, on how the synthesis subagent is started"),
-        (".claude/settings.json", "the hooks and attribution it declares"),
-        ("tools/hub_guard.py", "the PreToolUse input it reads and the decision it returns"),
+        (".claude/settings.json", "the attribution it declares"),
         ("tools/skill_evals.py", "how a scenario's runs are started, repeated, and judged by script"),
         ("docs/skill-evaluations.md", "Skill evaluations: the scenarios, the runs, and what is recorded"),
         (".claude/skills/evaluate-skill/SKILL.md", "when a run is owed and how it is cited"),

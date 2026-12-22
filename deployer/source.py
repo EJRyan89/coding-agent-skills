@@ -41,7 +41,7 @@ from .tools import SKILL_TOOLS
 # out of a name.
 AGENT_SKILLS_RULE = "which the Agent Skills frontmatter rules forbid"
 # The step a source.json the deployer cannot read takes: the checkout's own copy is the one to put back. It names a
-# git command a guarded hub allows, where a deployment runs, rather than one that writes the work tree.
+# git command that only reads, since a deployment runs from the hub, rather than one that writes the work tree.
 SOURCE_JSON_REMEDY = (
     "Put back the checkout's source.json as its last commit holds it, which 'git show HEAD:source.json' prints, "
     "then retry."

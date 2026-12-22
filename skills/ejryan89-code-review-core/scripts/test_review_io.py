@@ -29,15 +29,13 @@ import skill_roots
 from atomic_file import ReadOnlyTargetError, UnfinishedCopyError
 from json_reader import JsonRefused
 from review_io import (
-    CONTENT_ERRORS,
     PersistenceError,
-    content_reason,
     map_in_order,
-    parse_json,
     read_json,
     record_present,
     working_path,
 )
+from review_json import CONTENT_ERRORS, content_reason, parse_json
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_file_lock import writers_opened
 

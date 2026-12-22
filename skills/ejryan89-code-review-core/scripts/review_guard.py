@@ -142,6 +142,7 @@ Exit status:
 from __future__ import annotations
 
 import contextlib
+import enum
 import os
 import re
 import sys
@@ -288,10 +289,11 @@ CLAIMS_NAME = "code-review-reviewer-claims"
 # claims_location looks up at each use, never at import, so a temporary directory that cannot be found fails the
 # call that needs it, inside the entry point's run_main, rather than every command that imports this module.
 CLAIMS: Path | None = None
-# The subagent every reviewer role runs as, deployed from agents/ with ejryan89-code-review-core, and the plugin these
-# scripts run from, if any, which namespaces it.
+# The subagent every reviewer role runs as, deployed from agents/ with ejryan89-code-review-core. The plugin these
+# scripts run from, if any, namespaces it; each call that needs the plugin reads its manifest then, through
+# plugin_name, never at import, so a manifest that cannot be read fails that call, inside the entry point's run_main or
+# as the hook's denial, rather than every command that imports this module.
 REVIEWER = "code-review-reviewer"
-PLUGIN = plugin_name()
 FIRST = "read the prompt file your task names first"
 ROLE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 Claim = tuple[Path, dict[str, Any]]
@@ -1422,6 +1424,15 @@ def _check(tool: str, tool_input: dict[str, Any], cwd: Path, agent: str, *, stop
         _check_bash(tool_input, cwd, claim)
 
 
+class _Manifest(enum.Enum):
+    """The one value FROM_MANIFEST, which tells a hook's call to read the plugin it runs from from the manifest."""
+
+    READ = "read"
+
+
+FROM_MANIFEST = _Manifest.READ
+
+
 def reviewer_agent_type(plugin: str | None) -> str:
     """The subagent type a reviewer role starts as: the deployed agent's name, or a plugin's namespaced one."""
     return REVIEWER if plugin is None else f"{plugin}:{REVIEWER}"
@@ -1438,14 +1449,26 @@ def _another_agents_call(event: dict[str, Any], plugin: str) -> bool:
     return agent_type != reviewer_agent_type(plugin)
 
 
-def decide(event: dict[str, Any], plugin: str | None = PLUGIN, *, stops: bool = False) -> str | None:
+def _runs_from(plugin: str | _Manifest | None) -> str | None:
+    """The plugin a call names, or, for FROM_MANIFEST, the one plugin_name reads from the manifest now: a manifest it
+    cannot read raises its ValueError, naming the manifest and why."""
+    return plugin_name() if plugin is FROM_MANIFEST else plugin
+
+
+def decide(event: dict[str, Any], plugin: str | _Manifest | None = FROM_MANIFEST, *, stops: bool = False) -> str | None:
     """The reason to deny this tool call, or None to allow it. `plugin` is the plugin the guard runs from, whose
-    hook sees every session's calls, or None for the deployed agent's own hook. `stops` is whether the hook's command
-    passed STOPS_ARGUMENT, so a claim this call makes marks its log for the Stop hook's end mark."""
+    hook sees every session's calls, or None for the deployed agent's own hook; FROM_MANIFEST, the default, reads it
+    from the plugin's manifest, and a manifest that cannot be read denies every call the guard holds, naming why, since
+    the guard cannot tell whether the caller is the plugin's reviewer. `stops` is whether the hook's command passed
+    STOPS_ARGUMENT, so a claim this call makes marks its log for the Stop hook's end mark."""
     tool = READ.string(event.get("tool_name", ""), "hook event.tool_name", empty=True)
     if tool not in READ_TOOLS | WRITE_TOOLS | {"Bash"}:
         return None
     try:
+        try:
+            plugin = _runs_from(plugin)
+        except ValueError as exc:
+            raise Denied(f"the guard cannot tell which plugin it runs from: {exc}") from exc
         if plugin is not None and _another_agents_call(event, plugin):
             return None
         try:
@@ -1465,13 +1488,18 @@ def decide(event: dict[str, Any], plugin: str | None = PLUGIN, *, stops: bool = 
     return None
 
 
-def count_diff_read(event: dict[str, Any], plugin: str | None = PLUGIN) -> None:
+def count_diff_read(event: dict[str, Any], plugin: str | _Manifest | None = FROM_MANIFEST) -> None:
     """Append the diff entries, and any unmatched entry, to the read log of the attempt the calling reviewer claimed,
     for a Read of its own role's diff, from what Claude Code's tool response says the Read returned; do nothing for any
     other call. A call of
     another agent, as the plugin's hook sees every session's, an unclaimed agent, and a claim that cannot be loaded
     count nothing: the PostToolUse hook never decides anything, so a denial `_load_claim` or `_another_agents_call`
-    raises only leaves the read uncounted."""
+    raises only leaves the read uncounted, and so does a plugin manifest that cannot be read, as `decide` denies the
+    Read itself."""
+    try:
+        plugin = _runs_from(plugin)
+    except ValueError:
+        return
     try:
         if event.get("tool_name") != "Read" or (plugin is not None and _another_agents_call(event, plugin)):
             return
@@ -1595,13 +1623,13 @@ def post_hook() -> int:
     return post(stream)
 
 
-def stop(stream: str, plugin: str | None = PLUGIN) -> int:
+def stop(stream: str, plugin: str | _Manifest | None = FROM_MANIFEST) -> int:
     """Mark the end of the reviewer the SubagentStop event on `stream` reports: append ENDED_ENTRY to the read log of
     the attempt its claim names, so check and wait-reviewers know that reviewer will write nothing more. It never
     decides anything: it prints nothing and returns 0 whatever happens, since a SubagentStop hook that prints a
     decision could keep the subagent running, and an event it cannot read, an agent that never claimed, another agent
-    type under the plugin's hook, a claim it cannot read, or a log it cannot write marks nothing, which leaves the
-    attempt running until it is overdue.
+    type under the plugin's hook, a plugin manifest that cannot be read, a claim it cannot read, or a log it cannot
+    write marks nothing, which leaves the attempt running until it is overdue.
 
     The claim is read as it stands, not through `_load_claim`, which refuses one whose attempt the run has moved past:
     the reviewer check set aside marks the end of the attempt it claimed, never its retry's, whose log is the retry's
@@ -1613,6 +1641,7 @@ def stop(stream: str, plugin: str | None = PLUGIN) -> int:
     as every read's does, so it never shows a claim."""
     with contextlib.suppress(Exception):
         event = json_reader.loads(stream)
+        plugin = _runs_from(plugin)
         if not isinstance(event, dict) or (plugin is not None and _another_agents_call(event, plugin)):
             return 0
         agent = event.get("agent_id")

@@ -1,0 +1,10 @@
+{
+  "skill": "review-prs",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "not_run", "source": "upgrade-review"},
+    {"kind": "no_finding_above", "severity": "SUGGESTION", "paths": ["db/procedures/loans_list_for_member.sql"], "lines": [8]},
+    {"kind": "no_finding_above", "severity": "SUGGESTION", "paths": ["src/Lending/Data/LoanStore.cs"], "lines": [39, 40]},
+    {"kind": "verdict", "verdict": "APPROVED"}
+  ]
+}

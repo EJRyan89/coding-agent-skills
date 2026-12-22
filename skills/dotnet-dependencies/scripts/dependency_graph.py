@@ -14,8 +14,9 @@ forward slashes:
 
     ROOT          <solution or directory>
     PROJECT       <project> <sdk|legacy> <assets|nuspec|direct> <listed|referenced>
-                  where package-to-package edges came from: obj/project.assets.json, the packages' nuspecs in the
-                  packages folder or the NuGet cache, or neither, leaving the direct references alone
+                  where package-to-package edges came from: the restore's assets file, project.assets.json where the
+                  project's files place it, obj/ unless they move it, the packages' nuspecs in the packages folder or
+                  the NuGet cache, or neither, leaving the direct references alone
     UNREADABLE    <file> <reason>                            a file the readers refused, a path a file names
                   outside the examined tree, a file a link on its way leads outside it, naming the link and its
                   target, more than 40 links on its way, or a link whose target cannot be read, a link the search

@@ -19,7 +19,6 @@ from path_containment import resolved_path
 from path_keys import path_key
 from review_config import ConfigurationError, load_config
 from review_guard import (
-    PLUGIN,
     UNGUARDED,
     claimed,
     is_diff_entry,
@@ -99,6 +98,7 @@ from review_specialists import (
     quoted_path,
     verify_generic_instructions,
 )
+from skill_roots import plugin_name
 from snapshot_manifest import configured_exclusions, snapshot_sources
 from text_lines import program_lines
 
@@ -1026,11 +1026,6 @@ def validate_result(run: Path, role: str) -> str | None:
 REVIEWER_TASK = "Read {prompt} and follow it exactly. It is your complete task."
 
 
-# The subagent type that runs each role, deployed from agents/ with ejryan89-code-review-core, or namespaced by the
-# plugin these scripts run from. Its hook, or the plugin's, runs review_guard.py.
-REVIEWER_AGENT = reviewer_agent_type(PLUGIN)
-
-
 WORKFLOW_SCRIPT = """export const meta = {{
   name: 'review-prs-reviewers',
   description: 'Run every prepared reviewer role of a review-prs batch',
@@ -1077,8 +1072,12 @@ def workflow_script(runs: list[Path]) -> tuple[Path, str, int]:
             raise _inline_only(state)
         if state["runtime"] == "copilot-cli":
             raise PipelineError(f"{state['selector']} runs on the Copilot CLI host; dispatch it instead")
-    # Every configuration is read before any run is marked, so one that cannot be read leaves every run as it was.
+    # Every configuration is read before any run is marked, so one that cannot be read leaves every run as it was, and
+    # so is the plugin manifest: the subagent type that runs each role is the agent deployed from agents/ with
+    # ejryan89-code-review-core, or namespaced by the plugin these scripts run from, whose hook, or the plugin's, runs
+    # review_guard.py.
     efforts = [load_config(Path(state["config_path"])).get("reviewer_effort") for _, state in states]
+    reviewer_agent = reviewer_agent_type(plugin_name())
     for (run, state), default_effort in zip(states, efforts, strict=True):
         # Every prepared run waited for the whole batch to be prepared; its reviewers start with this script.
         mark_dispatched(run)
@@ -1098,7 +1097,7 @@ def workflow_script(runs: list[Path]) -> tuple[Path, str, int]:
         raise PipelineError("No reviewer roles to run")
     before, after = REVIEWER_TASK.split("{prompt}")
     text = WORKFLOW_SCRIPT.format(
-        runs=",\n".join(entries), reviewer_agent=REVIEWER_AGENT, task_parts=json_writer.dumps([before, after, os.sep])
+        runs=",\n".join(entries), reviewer_agent=reviewer_agent, task_parts=json_writer.dumps([before, after, os.sep])
     )
     # Kept with the first run for inspection; finalize removes it with the run.
     script = resolved_path(runs[0]) / "reviewers.workflow.js"
