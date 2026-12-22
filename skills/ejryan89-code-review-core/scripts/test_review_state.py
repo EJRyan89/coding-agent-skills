@@ -989,3 +989,61 @@ class LockFoldersLeftTests(unittest.TestCase):
             ResourceLock(self.path, place=PLACE).__enter__()
         self.assertTrue(str(raised.exception).startswith(f"Cannot lock {self.path.parent / 'resource.lock.held'}: "))
         self.assertEqual(["store", "store/.locks"], self.listing())
+
+    def test_a_refusal_that_may_come_beside_a_holder_removes_the_lock_file_this_call_made_in_its_own_folder(
+        self,
+    ) -> None:
+        # ENOLCK and EIO keep a lock file that may be a holder's; one this call created, in a folder it made, is not.
+        for number in (errno.ENOLCK, errno.EIO):
+            with (
+                self.subTest(errno=errno.errorcode[number]),
+                mock.patch.object(file_lock, "_lock", side_effect=OSError(number, "transient")),
+                self.assertRaisesRegex(PersistenceError, "^Cannot lock "),
+            ):
+                ResourceLock(self.path, place=PLACE).__enter__()
+            self.assertEqual([], self.listing())
+
+    def test_a_refusal_that_may_come_beside_a_holder_keeps_a_lock_file_another_process_made_in_its_folder(self) -> None:
+        # Another taker creates the lock file between this call's make of the folder and its open of the file.
+        held = self.path.parent / "resource.lock.held"
+
+        def another_taker_creates_it(_pid: int) -> ProcessStatus:
+            held.write_bytes(b"")
+            return ProcessStatus(True, 1)
+
+        with (
+            mock.patch.object(file_lock, "_lock", side_effect=OSError(errno.ENOLCK, "transient")),
+            self.assertRaisesRegex(PersistenceError, "^Cannot lock "),
+        ):
+            ResourceLock(self.path, place=PLACE, probe=another_taker_creates_it).__enter__()
+        self.assertEqual(["store", "store/.locks", "store/.locks/resource.lock.held"], self.listing())
+
+    def test_a_lock_folder_whose_make_is_refused_after_its_parents_were_made_leaves_none_of_them(self) -> None:
+        real_mkdir = Path.mkdir
+        tries: list[Path] = []
+
+        def mkdir(path: Path, *arguments: object, **options: object) -> None:
+            if path == self.path.parent:
+                tries.append(path)
+                if len(tries) > 1:  # the first try meets no parent; every later one, after the parents are made
+                    raise PermissionError(errno.EACCES, "Access is denied", str(path))
+            real_mkdir(path, *arguments, **options)  # type: ignore[arg-type]  # the arguments Path.mkdir was given
+
+        with (
+            mock.patch.object(Path, "mkdir", mkdir),
+            self.assertRaisesRegex(
+                PersistenceError, f"^Cannot prepare lock parent {re.escape(str(self.path.parent))}: "
+            ),
+        ):
+            ResourceLock(self.path, place=PLACE).__enter__()
+        self.assertEqual([], self.listing())
+
+    def test_a_make_that_finds_no_folder_up_to_the_root_records_none(self) -> None:
+        # A drive that is not there: every make, the root's own included, finds no parent.
+        made: list[Path] = []
+        missing = FileNotFoundError(errno.ENOENT, "No such file or directory")
+        with mock.patch.object(Path, "mkdir", side_effect=missing) as mkdir:
+            review_io._make_folder(self.path.parent, made)
+        self.assertEqual([], made)
+        # Each folder below the root is tried, its parent made, and tried again; the root, its own parent, once.
+        self.assertEqual(2 * len(self.path.parent.parents) + 1, mkdir.call_count)
