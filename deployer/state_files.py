@@ -23,9 +23,8 @@ def parse_json(text: str) -> object | None:
     ValueError covers a decoding error, an integer past Python's digit limit, and the repeated key or undefined
     constant or the nesting past its limit that `json_reader` refuses.
     """
-    value: object
     try:
-        value = json_reader.loads(text)
+        value: object = json_reader.loads(text)
     except ValueError:
         return None
     return value
