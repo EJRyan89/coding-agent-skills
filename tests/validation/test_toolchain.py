@@ -296,6 +296,7 @@ def test_a_lock_names_each_package_with_its_version_and_hashes() -> None:
         pytest.param("-r other.txt\n", id="an included file"),
         pytest.param("ruff @ https://example.invalid/ruff.whl\n", id="a URL"),
         pytest.param("mypy==2.4.0 \\\n    " + FIRST_HASH + "\n", id="a package locked twice"),
+        pytest.param("ruff==0.17.1 \\\n    " + FIRST_HASH + " \\\n    " + FIRST_HASH + "\n", id="a hash listed twice"),
     ],
 )
 def test_a_lock_requirement_that_is_not_a_hashed_pin_fails(requirement: str) -> None:

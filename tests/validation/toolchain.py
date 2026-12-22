@@ -321,8 +321,9 @@ def requirements_problems(text: str, packages: tuple[str, ...], includes: tuple[
 def locked_requirements(text: str) -> tuple[dict[str, Locked], list[str]]:
     """Each package a lock pins, by name, and every requirement in it that is not `name==version` with sha256 hashes
     and nothing else: an unhashed or unpinned package, a marker, an option, an included file, or an install from a URL
-    fails, and so does a package pinned twice. A requirement continues across lines that end in a backslash; a comment
-    line, such as pip-tools' `# via` lines between two requirements, is skipped."""
+    fails, and so does a package pinned twice or a hash listed twice for one package. A requirement continues across
+    lines that end in a backslash; a comment line, such as pip-tools' `# via` lines between two requirements, is
+    skipped."""
     requirements: list[str] = []
     parts: list[str] = []
     for line in text.splitlines():
@@ -346,6 +347,8 @@ def locked_requirements(text: str) -> tuple[dict[str, Locked], list[str]]:
         name = package_name(match.group("name"))
         if name in locked:
             problems.append(f"{name} is locked more than once")
+        if len(options) != len(set(options)):
+            problems.append(f"{name} lists a hash more than once")
         locked[name] = Locked(match.group("version"), frozenset(options))
     return locked, problems
 
