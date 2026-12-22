@@ -168,6 +168,17 @@ def memory(name: str, body: str, kind: str = "feedback") -> str:
     return f"---\nname: {name}\ndescription: {name} description\nmetadata:\n  type: {kind}\n---\n\n{body}\n"
 
 
+def ls_files_failing(real: Callable[..., str]) -> Callable[..., str]:
+    """GitClient.output that raises GitError for `git ls-files` and runs every other command as it is."""
+
+    def output(self: GitClient, arguments: list[str], *rest: Any, **options: Any) -> str:
+        if arguments[:1] == ["ls-files"]:
+            raise GitError("no git")
+        return real(self, arguments, *rest, **options)
+
+    return output
+
+
 @contextmanager
 def stat_failing_at(path: Path) -> Iterator[None]:
     """A stat of one path that fails, as a denied one does: Path.stat, os.stat, and os.lstat raise PermissionError
@@ -3171,6 +3182,74 @@ class ResolveTests(unittest.TestCase):
         write(directory / "MEMORY.md", "")
         return directory
 
+    def worktree_with_local_settings(self, main: Path | None = None) -> tuple[Path, Path, Path]:
+        """A linked worktree of `main`, the test's repository by default, and the settings.local.json at the main
+        checkout's root and in the worktree, neither written."""
+        main = main or self.repo
+        worktree = self.root / "wt"
+        git("-C", str(main), "worktree", "add", "-q", "-b", "feature", str(worktree))
+        return worktree, main / ".claude" / "settings.local.json", worktree / ".claude" / "settings.local.json"
+
+    def test_a_worktree_reads_the_local_settings_at_the_main_checkouts_root_first(self) -> None:
+        # Before, only the worktree's own file was read. Claude Code uses the file at the main checkout's root in a
+        # worktree, and still reads one an earlier version left in the starting directory, the root's value winning
+        # (https://code.claude.com/docs/en/settings, "Where Claude Code keeps the local file in a git repository").
+        worktree, at_root, own = self.worktree_with_local_settings()
+        write(at_root, json.dumps({"autoMemoryDirectory": "~/memory-root"}))
+        with mock.patch.object(memory_audit, "WORKTREE_SHARES_LOCAL_SETTINGS", True):
+            result = self.resolve(repo=worktree)
+            self.assertEqual(str(self.home / "memory-root"), result["memory_dir"])
+            self.assertIn(str(self.repo.resolve() / ".claude" / "settings.local.json"), result["source"])
+            write(own, json.dumps({"autoMemoryDirectory": "~/memory-worktree"}))
+            self.assertEqual(str(self.home / "memory-root"), self.resolve(repo=worktree)["memory_dir"])
+            at_root.unlink()
+            self.assertEqual(str(self.home / "memory-worktree"), self.resolve(repo=worktree)["memory_dir"])
+
+    def test_a_block_on_outside_reads_in_the_main_checkouts_local_settings_counts_in_a_worktree(self) -> None:
+        worktree, at_root, own = self.worktree_with_local_settings()
+        write(at_root, json.dumps({"permissions": {"blockReadsOutsideWorkingDirectories": True}}))
+        # A project's settings.json is always the repository's, so a block in any scope keeps its choice unused.
+        write(own.with_name("settings.json"), json.dumps({"autoMemoryDirectory": "~/memory-worktree"}))
+        with mock.patch.object(memory_audit, "WORKTREE_SHARES_LOCAL_SETTINGS", True):
+            result = self.resolve(repo=worktree)
+        self.assertIsNone(result["memory_dir"])
+        self.assertIn("permissions.blockReadsOutsideWorkingDirectories is on in local settings", result["notes"][-1])
+
+    def test_where_the_local_file_stays_put_a_worktree_reads_only_its_own(self) -> None:
+        # On Windows, and where the root, its .git, or its .claude is not the user's, Claude Code keeps the file in
+        # the starting directory, as when the repository's root is the home folder.
+        worktree, at_root, own = self.worktree_with_local_settings()
+        write(at_root, json.dumps({"autoMemoryDirectory": "~/memory-root"}))
+        write(own, json.dumps({"autoMemoryDirectory": "~/memory-worktree"}))
+        expected = str(self.home / "memory-worktree")
+        with self.subTest("Windows"), mock.patch.object(memory_audit, "WORKTREE_SHARES_LOCAL_SETTINGS", False):
+            self.assertEqual(expected, self.resolve(repo=worktree)["memory_dir"])
+        root = self.repo.resolve()
+        for entry in (root, root / ".git", root / ".claude"):
+            with (
+                self.subTest(entry=entry.name),
+                mock.patch.object(memory_audit, "WORKTREE_SHARES_LOCAL_SETTINGS", True),
+                mock.patch.object(memory_audit, "owned_by_user", side_effect=lambda path, entry=entry: path != entry),
+            ):
+                self.assertEqual(expected, self.resolve(repo=worktree)["memory_dir"])
+
+    def test_where_the_main_checkout_is_the_home_folder_a_worktree_reads_only_its_own_local_settings(self) -> None:
+        git("-C", str(self.repo), "worktree", "add", "-q", "-b", "feature", str(self.root / "wt"))
+        write(self.repo / ".claude" / "settings.local.json", json.dumps({"autoMemoryDirectory": "~/memory-root"}))
+        write(
+            self.root / "wt" / ".claude" / "settings.local.json",
+            json.dumps({"autoMemoryDirectory": str(self.root / "elsewhere")}),
+        )
+        with mock.patch.object(memory_audit, "WORKTREE_SHARES_LOCAL_SETTINGS", True):
+            result = memory_audit.resolve(self.root / "wt", self.repo, {}, self.managed)
+        self.assertEqual(str(self.root / "elsewhere"), result["memory_dir"])
+
+    def test_the_owner_of_an_entry_is_the_user_unless_another_account_owns_it(self) -> None:
+        self.assertTrue(memory_audit.owned_by_user(self.repo))
+        self.assertTrue(memory_audit.owned_by_user(self.repo / "missing"))
+        with mock.patch.object(memory_audit.private_folder, "user_id", return_value=-1):
+            self.assertFalse(memory_audit.owned_by_user(self.repo))
+
     LONG_NAME = "-Users-" + "x" * 223
 
     def long_resolve(self) -> dict[str, Any]:
@@ -3688,7 +3767,11 @@ class ResolveTests(unittest.TestCase):
         for supplied, patch in (
             ("tracked", None),
             ("a link", mock.patch.object(TreeReader, "is_link", return_value=True)),
-            ("unknown to git", mock.patch.object(GitClient, "run", side_effect=GitError("no git"))),
+            # git answers the main worktree, so only the listing of tracked files fails.
+            (
+                "unknown to git",
+                mock.patch.object(GitClient, "output", autospec=True, side_effect=ls_files_failing(GitClient.output)),
+            ),
             # A folder whose own metadata cannot be read cannot tell either.
             (
                 "unreadable",

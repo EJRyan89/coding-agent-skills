@@ -215,6 +215,11 @@ MANAGED_UNKNOWN_NOTE = (
     "autoMemoryDirectory."
 )
 BLOCK_READS = "blockReadsOutsideWorkingDirectories"
+# In a worktree, Claude Code keeps settings.local.json at the main checkout's root, except on Windows, among the
+# exceptions `main_checkout_settings` judges (https://code.claude.com/docs/en/settings, "Where Claude Code keeps the
+# local file in a git repository").
+WORKTREE_SHARES_LOCAL_SETTINGS = sys.platform != "win32"
+LOCAL_SETTINGS = Path(".claude") / "settings.local.json"
 PROJECT_DIR_VARIABLE = "CLAUDE_CODE_PROJECT_DIR_NAME"
 # The project folder names Claude Code takes from CLAUDE_CODE_PROJECT_DIR_NAME, a Windows device name aside
 # (https://code.claude.com/docs/en/sessions, "Name the project directory yourself").
@@ -409,6 +414,16 @@ TREE_READ_ALLOWED = {
         "keys a destination file by its path with links followed, so a file named with --instructions and found by a "
         "pattern is measured once: a tree file only once its reader judged that no link on its way leads out",
         ("destination_sources",),
+    ),
+    "owned_by_user": (
+        "whether this user owns the main checkout's root, its .git, and its .claude, which decide whether Claude Code "
+        "reads the local settings there for a worktree, before the file is read through the root's reader",
+        ("main_checkout_settings",),
+    ),
+    "main_checkout_settings": (
+        "compares the main checkout's root with the worktree and the home folder, each resolved, which decides "
+        "whether Claude Code reads the local settings there for a worktree",
+        ("locate",),
     ),
     "main_worktree": (
         "compares and resolves the Git directories git names for the repository, to find the main worktree the memory "
@@ -1602,6 +1617,33 @@ def repository_supplied(repo: Path, scope: str) -> bool:
     return bool(listed)
 
 
+def main_checkout_settings(root: Path, repo: Path, home: Path) -> Path | None:
+    """The settings.local.json Claude Code uses at the main checkout's root `root` when it starts in the worktree
+    `repo`, or None where it keeps the file in the starting directory alone: on Windows, when `repo` is the main
+    checkout itself, when the root is the home folder, or when the root, its `.git`, or its `.claude` is not the
+    user's (https://code.claude.com/docs/en/settings, "Where Claude Code keeps the local file in a git repository").
+    Raises OSError when an owner cannot be read."""
+    if not WORKTREE_SHARES_LOCAL_SETTINGS or path_key(root, resolve=True) in (
+        path_key(repo, resolve=True),
+        path_key(home, resolve=True),
+    ):
+        return None
+    if not all(owned_by_user(entry) for entry in (root, root / ".git", root / ".claude")):
+        return None
+    return root / LOCAL_SETTINGS
+
+
+def owned_by_user(path: Path) -> bool:
+    """Whether this user owns the entry at `path` itself, a link's own owner for a link, and True where nothing is
+    there, which no other account then owns, or where the platform has no user ids. Raises OSError when the entry
+    cannot be examined."""
+    user = private_folder.user_id()
+    try:
+        return user is None or os.lstat(path).st_uid == user
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+
+
 def blocking_scope(scopes: tuple[tuple[str, Path], ...]) -> str | None:
     """The first scope whose settings turn permissions.blockReadsOutsideWorkingDirectories on, or None.
 
@@ -1626,13 +1668,20 @@ def locate(
     notes = [SETTINGS_NOTE]
     if managed is None:
         notes.append(MANAGED_UNKNOWN_NOTE)
+    try:
+        root = main_worktree(repo)
+    except UnknownMainWorktree as exc:
+        return unresolved([*notes, str(exc)])
     # Claude Code reads autoMemoryDirectory from every settings scope, in their precedence order, and honors a
     # project's settings.json or settings.local.json under workspace trust, but not while reads outside the working
     # directories are blocked (https://code.claude.com/docs/en/memory, "Storage location"); the --settings scope
-    # between managed and local is in the note above.
+    # between managed and local is in the note above. In a worktree, the local file at the main checkout's root comes
+    # before the worktree's own, whose value it overrides.
+    shared_local = None if root is None else main_checkout_settings(root, repo, home)
     scopes = (
         *([] if managed is None else [("managed", managed)]),
-        ("local", repo / ".claude" / "settings.local.json"),
+        *([] if shared_local is None else [("local", shared_local)]),
+        ("local", repo / LOCAL_SETTINGS),
         ("project", repo / ".claude" / "settings.json"),
         ("user", config_dir / "settings.json"),
     )
@@ -1651,10 +1700,6 @@ def locate(
         directory = projects / name / "memory"
         source = PROJECT_DIR_VARIABLE
     else:
-        try:
-            root = main_worktree(repo)
-        except UnknownMainWorktree as exc:
-            return unresolved([*notes, str(exc)])
         if root is None:
             # Claude Code uses the project's own folder for a project in no Git repository.
             root = project_folder(repo)
@@ -1734,7 +1779,9 @@ def chosen_directory(
     if refusal is not None:
         return unresolved([*notes, f"autoMemoryDirectory in {path} {refusal}: {value!r}"])
     directory = home / value[2:] if value.startswith("~/") else Path(value)
-    supplied = repository_supplied(repo, scope)
+    # A local or project file is the repository's whose `.claude` folder holds it: in a worktree, the local file at the
+    # main checkout's root is the main checkout's.
+    supplied = repository_supplied(path.parent.parent if scope in REPOSITORY_SCOPES else repo, scope)
     blocked_by = blocking_scope(scopes) if supplied else None
     if blocked_by:
         return unresolved(
