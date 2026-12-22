@@ -99,7 +99,7 @@ MUTATION_MUTANT = {
     "at_import": False,
     "readers": [5],
 }
-MUTATION_SELECTION = {
+MUTATION_SELECTION: dict[str, object] = {
     "base": "origin/main",
     "mutmut": "3.8.0",
     "head": "cd" * 20,
@@ -115,6 +115,34 @@ MUTATION_SELECTION = {
             "mutants": [MUTATION_MUTANT],
         }
     ],
+    # Each leg's reach in one shard of the selection's one suite.
+    "reach": {mutation_gate.LINUX_LEG: [["tests/c.py"]], mutation_gate.WINDOWS_LEG: [["tests/c.py"]]},
+    "unmeasurable": {mutation_gate.LINUX_LEG: [], mutation_gate.WINDOWS_LEG: []},
+}
+# The Windows leg's one reach shard, which measured the selection's suite, and the deal of each leg's one mutant.
+MUTATION_REACH = {
+    "leg": mutation_gate.WINDOWS_LEG,
+    "shard": 1,
+    "shards": 1,
+    "head": "cd" * 20,
+    "ended": True,
+    "reach": {
+        "tests/c.py": {
+            "seconds": 2.5,
+            "collected": 3,
+            "lines": {"tools/paths.py": [4, 5]},
+            "tests": {"tools/paths.py": {"4": ["tests/c.py::test_one"]}},
+        }
+    },
+    "failed_suites": {},
+    "unmeasured_suites": [],
+}
+MUTATION_DEAL = {
+    "head": "cd" * 20,
+    "legs": {
+        leg: {"shards": 1, "places": {"tools/paths.py": [1]}}
+        for leg in (mutation_gate.LINUX_LEG, mutation_gate.WINDOWS_LEG)
+    },
 }
 MUTATION_LEG = {
     "leg": mutation_gate.WINDOWS_LEG,
@@ -157,6 +185,16 @@ def _mutation_leg(path: Path) -> object:
 
 def _mutation_selection(path: Path) -> None:
     path.with_name(mutation_gate.MUTANTS_FILE).write_text(json.dumps(MUTATION_SELECTION), encoding="utf-8")
+
+
+def _mutation_reach(path: Path) -> object:
+    selected = mutation_gate.read_selection(path.with_name(mutation_gate.MUTANTS_FILE))
+    return mutation_gate.read_reach(path, selected, mutation_gate.WINDOWS_LEG, 1)
+
+
+def _mutation_deal(path: Path) -> object:
+    selected = mutation_gate.read_selection(path.with_name(mutation_gate.MUTANTS_FILE))
+    return mutation_gate.read_deal(path, selected)
 
 
 def _mutation_local(path: Path) -> object:
@@ -666,6 +704,24 @@ READERS = [
         _mutation_leg,
         (mutation_gate.RecordError,),
         filename="outcomes-windows.json",
+        prepare=_mutation_selection,
+    ),
+    Reader(
+        "tools.mutation_gate.read_reach",
+        "json",
+        json.dumps(MUTATION_REACH).encode(),
+        _mutation_reach,
+        (mutation_gate.RecordError,),
+        filename=mutation_gate.reach_name(mutation_gate.WINDOWS_LEG, 1),
+        prepare=_mutation_selection,
+    ),
+    Reader(
+        "tools.mutation_gate.read_deal",
+        "json",
+        json.dumps(MUTATION_DEAL).encode(),
+        _mutation_deal,
+        (mutation_gate.RecordError,),
+        filename=mutation_gate.DEAL_FILE,
         prepare=_mutation_selection,
     ),
     Reader(

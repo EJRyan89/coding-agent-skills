@@ -70,6 +70,8 @@ def gate_folder(fixture: Fixture) -> None:
         "suites": [],
         "carried": None,
         "modules": [],
+        "reach": {},
+        "unmeasurable": {},
     }
     (folder / "mutants.json").write_text(json.dumps(record), encoding="utf-8")
 
@@ -214,6 +216,26 @@ DRIVERS: list[Driver] = [
         inputs=("{work}/gate/mutants.json",),
         not_run={STAT_RAISES: OPENED_ONLY},
         from_checkout=True,
+    ),
+    # A reach shard reads the select step's record first, and refuses a shard the selection deals no suites to before
+    # it asks git for HEAD, which tests/tools/test_mutation_gate.py holds.
+    Driver(
+        "tools/mutation_gate.py",
+        "reach",
+        ("reach", "{work}/gate", "--shard", "1"),
+        prepare=gate_folder,
+        inputs=("{work}/gate/mutants.json",),
+        not_run={STAT_RAISES: OPENED_ONLY},
+        from_checkout=True,
+    ),
+    # The deal reads the select step's record, and the reach records of each leg it runs, of which this one runs none.
+    Driver(
+        "tools/mutation_gate.py",
+        "deal",
+        ("deal", "{work}/gate"),
+        prepare=gate_folder,
+        inputs=("{work}/gate/mutants.json",),
+        not_run={STAT_RAISES: OPENED_ONLY},
     ),
     # The select step reads the changed lines through git before it makes any mutant.
     Driver(

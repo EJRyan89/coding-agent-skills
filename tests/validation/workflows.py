@@ -2109,17 +2109,19 @@ def uninstall_check_problems(workflow: str) -> list[str]:
 # installs the lock, which holds the development dependencies and the mutation tools, with hash checking and wheels
 # only, restores the newest verdict a finished run of the pull request cached under its ref, makes the mutants,
 # carrying that verdict when the gate finds nothing against it, and hands them on as an artifact, with step outputs
-# listing the shards each leg's mutants are dealt into. Each leg runs one job for each of its shards, none stopping
-# another, and checks out what its platform's
-# validation job does, since a suite run unmutated there reads main's history and tags, installs the same lock, and
-# ShellCheck at validate.yml's pin, which the deployer's suites run: the Linux leg from the release's archive checked
-# against its pinned digest, the Windows leg as the Windows validation legs do, from their cache, through Chocolatey
-# only on a miss, each refusing another version on PATH. Each shard runs
-# its share of its platform's leg of the mutants, never mutmut, within its own cap (DEFAULT_MINUTES in
-# tools/mutation_gate.py), which sits well inside the job's time limit, and hands on its outcomes under its shard's
-# name. The join, named as the gate and never as the required check, runs whatever the legs did, reads the files, the
-# standard library, and git alone, fails an unfinished run, and caches a finished run's verdict under the key its
-# `verdict` output names.
+# listing the shards each leg's reaching suites are dealt into. Each job that runs suites, a leg's reach shard or its
+# shard of mutants, runs one job for each shard, none stopping another, checks out what its platform's validation job
+# does, since a suite run unmutated there reads main's history and tags, installs the same lock, and ShellCheck at
+# validate.yml's pin, which the deployer's suites run: the Linux leg from the release's archive checked against its
+# pinned digest, the Windows leg as the Windows validation legs do, from their cache, through Chocolatey only on a
+# miss, each refusing another version on PATH, and hands on its record under its shard's name whatever its step did.
+# A reach shard measures its suites' reach for at most REACH_MINUTES in tools/mutation_gate.py. The deal job, whatever
+# the reach shards did, once the select job made a selection, reads their records and names each leg's shards of
+# mutants as its outputs, and hands the deal on. Each shard of mutants then runs, whatever a reach shard did, once the
+# deal succeeded, its share of the deal on its leg's recorded reach, never mutmut, within its own cap
+# (DEFAULT_MINUTES), which sits well inside the job's time limit. The join, named as the gate and never as the required
+# check, runs whatever the legs did, reads the files, the standard library, and git alone, fails an unfinished run,
+# and caches a finished run's verdict under the key its `verdict` output names.
 MUTATION_INSTALL = (
     "python -m pip install --require-hashes --only-binary :all: -r requirements/requirements-mutation.txt"
 )
@@ -2164,7 +2166,12 @@ MUTATION_LOCKED_PYTHON = {
     "cache-dependency-path": "requirements/requirements-mutation.txt",
 }
 MUTATION_MUTANTS = {"name": "mutation-mutants", "path": "mutation"}
-MUTATION_OUTPUTS = {leg: f"${{{{ steps.select.outputs.{leg} }}}}" for leg in ("linux", "windows")}
+MUTATION_DEAL = {"name": "mutation-deal", "path": "mutation"}
+# The select job names each leg's reach shards, and the deal job each leg's shards of mutants.
+MUTATION_OUTPUTS = {
+    "select": {f"{leg}_reach": f"${{{{ steps.select.outputs.{leg}_reach }}}}" for leg in ("linux", "windows")},
+    "deal": {leg: f"${{{{ steps.deal.outputs.{leg} }}}}" for leg in ("linux", "windows")},
+}
 
 
 MUTATION_SHARD = "${{ matrix.shard }}"
@@ -2174,47 +2181,83 @@ MUTATION_SHARD = "${{ matrix.shard }}"
 MUTATION_TRIGGERS = ["opened", "reopened", "ready_for_review"]
 MUTATION_NOT_DRAFT = "${{ !github.event.pull_request.draft }}"
 MUTATION_VERDICT_PATH = "mutation/verdict"
-# The order of a job's steps: each action by its name after actions/, and each script as `run`.
-MUTATION_LEG_ORDER = ["checkout", "setup-python", "run", "run", "run", "download-artifact", "run", "upload-artifact"]
+# The order of a job's steps that runs suites, before its own downloads: each action by its name after actions/, and
+# each script as `run`.
+MUTATION_SUITES_ORDER = ["checkout", "setup-python", "run", "run", "run", "download-artifact"]
 
 
-def _mutation_leg(
-    platform: str, runner: str, shellcheck: tuple[str, list[str]], cache: dict[str, str] | None = None
+def _mutation_suites_job(
+    platform: str,
+    runner: str,
+    shellcheck: tuple[str, list[str]],
+    cache: dict[str, str] | None,
+    *,
+    reach: bool,
 ) -> dict[str, object]:
-    """The job of one leg: after the select job, only when it dealt the leg a shard, one job for each shard it lists,
-    none cancelling another, on the platform's runner, installing ShellCheck in the shell `shellcheck` names, after
-    restoring it from `cache` when one is given, and verifying it in pwsh before the lock, and running and handing on
-    its own shard."""
+    """The job of one leg that runs its suites, one job for each shard its matrix lists, none cancelling another, on
+    the platform's runner, installing ShellCheck in the shell `shellcheck` names, after restoring it from `cache` when
+    one is given, and verifying it in pwsh before the lock, and running its own shard and handing on its record
+    whatever its step did. With `reach`, it is the leg's reach job: after the select job, only when it dealt the leg's
+    suites a reach shard, measuring them for at most an hour. Otherwise it is the leg's mutant job: after the deal,
+    whatever a reach shard did, only when the deal succeeded and dealt the leg a shard, running its share of the
+    mutants on the deal and its leg's reach records."""
     leg = platform.casefold()
     shell, install = shellcheck
     restore = ["cache/restore"] if cache else []
+    step, record = ("reach", f"reach-{leg}") if reach else ("leg", f"outcomes-{leg}")
+    shards = f"needs.select.outputs.{leg}_reach" if reach else f"needs.deal.outputs.{leg}"
+    downloads: list[list[object]] = (
+        []
+        if reach
+        else [
+            ["download-artifact", MUTATION_DEAL, None],
+            [
+                "download-artifact",
+                {"pattern": f"mutation-reach-{leg}-*", "path": "mutation", "merge-multiple": "true"},
+                None,
+            ],
+        ]
+    )
     return {
-        "name": f"Mutation gate on {platform}",
-        "needs": "select",
-        "if": f"needs.select.outputs.{leg} != '[]'",
-        "strategy": {"fail-fast": "false", "matrix": {"shard": f"${{{{ fromJSON(needs.select.outputs.{leg}) }}}}"}},
+        "name": f"Mutation gate reach on {platform}" if reach else f"Mutation gate on {platform}",
+        "needs": "select" if reach else "deal",
+        "if": (
+            f"{shards} != '[]'"
+            if reach
+            else f"${{{{ !cancelled() && needs.deal.result == 'success' && {shards} != '[]' }}}}"
+        ),
+        "strategy": {"fail-fast": "false", "matrix": {"shard": f"${{{{ fromJSON({shards}) }}}}"}},
         "runs-on": runner,
-        "timeout-minutes": "60",
+        # The reach job's hour, or the mutant job's cap and stop, with room past it for the setup and the upload.
+        "timeout-minutes": "80" if reach else "60",
         "checkout": {"fetch-depth": "0", **NO_STORED_CREDENTIAL},
         "python": MUTATION_LOCKED_PYTHON,
         "scripts": [
             install,
             MUTATION_SHELLCHECK_VERIFY,
             [MUTATION_INSTALL],
-            [f"{MUTATION_GATE} leg mutation --shard {MUTATION_SHARD}"],
+            [f"{MUTATION_GATE} {step} mutation --shard {MUTATION_SHARD}"],
         ],
         "shells": [shell, "pwsh", None, None],
         "envs": [MUTATION_WINDOWS_SHELLCHECK_ENV if cache else None, None, None, None],
         "ids": ["shellcheck"] if cache else [],
-        "order": [*MUTATION_LEG_ORDER[:2], *restore, *MUTATION_LEG_ORDER[2:]],
-        # The outcomes are uploaded whatever the leg step did, so a step stopped partway hands on what it reached.
+        "order": [
+            *MUTATION_SUITES_ORDER[:2],
+            *restore,
+            *MUTATION_SUITES_ORDER[2:],
+            *(["download-artifact"] * len(downloads)),
+            "run",
+            "upload-artifact",
+        ],
+        # The record is uploaded whatever the step did, so a step stopped partway hands on what it reached.
         "artifacts": [
             ["download-artifact", MUTATION_MUTANTS, None],
+            *downloads,
             [
                 "upload-artifact",
                 {
-                    "name": f"mutation-{leg}-{MUTATION_SHARD}",
-                    "path": f"mutation/outcomes-{leg}-{MUTATION_SHARD}.json",
+                    "name": f"mutation-{'reach-' if reach else ''}{leg}-{MUTATION_SHARD}",
+                    "path": f"mutation/{record}-{MUTATION_SHARD}.json",
                     "if-no-files-found": "error",
                 },
                 "always()",
@@ -2222,6 +2265,13 @@ def _mutation_leg(
         ],
         "caches": [["cache/restore", cache, None]] if cache else [],
     }
+
+
+# Each leg's job, platform, runner, ShellCheck install with the shell it runs in, and the cache the install restores.
+MUTATION_PLATFORMS: tuple[tuple[str, str, str, tuple[str, list[str]], dict[str, str] | None], ...] = (
+    ("linux", "Linux", "ubuntu-latest", ("bash", MUTATION_LINUX_SHELLCHECK), None),
+    ("windows", "Windows", "windows-latest", ("pwsh", MUTATION_WINDOWS_SHELLCHECK), MUTATION_WINDOWS_SHELLCHECK_CACHE),
+)
 
 
 # Each job of mutation.yml, in order, with what mutation_job_problems holds it to.
@@ -2260,13 +2310,44 @@ MUTATION_JOBS: dict[str, dict[str, object]] = {
             ]
         ],
     },
-    "linux": _mutation_leg("Linux", "ubuntu-latest", ("bash", MUTATION_LINUX_SHELLCHECK)),
-    "windows": _mutation_leg(
-        "Windows", "windows-latest", ("pwsh", MUTATION_WINDOWS_SHELLCHECK), MUTATION_WINDOWS_SHELLCHECK_CACHE
-    ),
+    **{
+        f"reach-{leg}": _mutation_suites_job(platform, runner, shellcheck, cache, reach=True)
+        for leg, platform, runner, shellcheck, cache in MUTATION_PLATFORMS
+    },
+    "deal": {
+        "name": "Mutation gate deal",
+        "needs": ["select", "reach-linux", "reach-windows"],
+        # It runs whatever the reach shards did, but only once the select job made a selection, which a draft's did
+        # not.
+        "if": "${{ !cancelled() && needs.select.result == 'success' }}",
+        "strategy": None,
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": "15",
+        "checkout": NO_STORED_CREDENTIAL,
+        "python": {"python-version": "3.12"},
+        "scripts": [[f"{MUTATION_GATE} deal mutation"]],
+        "shells": [None],
+        "envs": [None],
+        "ids": ["deal"],
+        "order": ["checkout", "setup-python", "download-artifact", "download-artifact", "run", "upload-artifact"],
+        "artifacts": [
+            ["download-artifact", MUTATION_MUTANTS, None],
+            ["download-artifact", {"pattern": "mutation-reach-*", "path": "mutation", "merge-multiple": "true"}, None],
+            [
+                "upload-artifact",
+                {"name": "mutation-deal", "path": "mutation/deal.json", "if-no-files-found": "error"},
+                None,
+            ],
+        ],
+        "caches": [],
+    },
+    **{
+        leg: _mutation_suites_job(platform, runner, shellcheck, cache, reach=False)
+        for leg, platform, runner, shellcheck, cache in MUTATION_PLATFORMS
+    },
     "mutation": {
         "name": "Mutation gate",
-        "needs": ["select", "linux", "windows"],
+        "needs": ["select", "deal", "linux", "windows"],
         # It runs whatever the legs did, but never for a draft, whose select job and legs skipped.
         "if": "${{ !cancelled() && !github.event.pull_request.draft }}",
         "strategy": None,
@@ -2337,12 +2418,13 @@ def _mutation_job_shape(job: dict[str, Node]) -> dict[str, object]:
 def mutation_job_problems(workflow: str) -> list[str]:
     """Report how mutation.yml departs from the mutation gate: run once a pull request is ready, on its opening or
     reopening when it is not a draft and when a draft is marked ready, but not on a push or an edit of its text, as the
-    jobs MUTATION_JOBS gives, in its order, each with its name, none the required
-    check's, its dependencies and condition, matrix, runner, time limit, checkout, Python, scripts, step ids, the order
-    of its steps, its artifact and cache steps, and each script's own `env`, and the select job's outputs listing each
-    leg's shards. A script step's own `if` or `continue-on-error` is not read, so a step that is skipped, or whose
-    failure is ignored, passes; no leg sets either, and the step-level `if`s the workflow holds, on each leg's upload
-    of its outcomes and on the verdict's save, are read with their artifact and cache steps."""
+    jobs MUTATION_JOBS gives, in its order, each with its name, none the required check's, its dependencies and
+    condition, matrix, runner, time limit, checkout, Python, scripts, step ids, the order of its steps, its artifact and
+    cache steps, and each script's own `env`, and the select job's and the deal job's outputs listing each leg's reach
+    shards and shards of mutants. A script step's own `if`, `timeout-minutes`, or `continue-on-error` is not read, so a
+    step that is skipped, whose limit moved, or whose failure is ignored, passes; no job sets the first or the last,
+    and the step-level `if`s the workflow holds, on each shard's upload of its record and on the verdict's save, are
+    read with their artifact and cache steps."""
     tree = read_workflow(workflow)
     problems: list[str] = []
     types = _mapping(tree, "on", "pull_request").get("types")
@@ -2358,9 +2440,10 @@ def mutation_job_problems(workflow: str) -> list[str]:
             for key, value in expected.items()
             if found[key] != value
         ]
-    outputs = _mapping(jobs, "select").get("outputs")
-    if outputs != MUTATION_OUTPUTS:
-        problems.append(f"the select job's outputs are {outputs}, not {MUTATION_OUTPUTS}")
+    for name, expected_outputs in MUTATION_OUTPUTS.items():
+        outputs = _mapping(jobs, name).get("outputs")
+        if outputs != expected_outputs:
+            problems.append(f"the {name} job's outputs are {outputs}, not {expected_outputs}")
     return problems
 
 
@@ -2410,8 +2493,9 @@ def mutation_windows_shellcheck_problems(validate: str) -> list[str]:
     return problems
 
 
-# Each mutation leg, by its job, and the job of validate.yml that runs the suites on the same platform.
-MUTATION_LEG_VALIDATION_JOBS = {"linux": "linux", "windows": "suite"}
+# Each job of mutation.yml that runs suites, a leg's reach or its mutants, and the job of validate.yml that runs the
+# suites on the same platform.
+MUTATION_LEG_VALIDATION_JOBS = {"reach-linux": "linux", "reach-windows": "suite", "linux": "linux", "windows": "suite"}
 
 
 def _checkout_inputs(tree: Node, job: str) -> list[dict[str, Node]]:
