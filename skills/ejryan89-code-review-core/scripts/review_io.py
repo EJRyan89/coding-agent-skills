@@ -311,6 +311,36 @@ class LockIdentity:
 RELEASED = LockIdentity()
 
 
+def _make_folder(folder: Path, made: list[Path]) -> None:
+    """Make `folder` and each missing folder above it, appending to `made`, highest first, each folder this call made.
+
+    A folder that is there already, or that cannot be made, is not recorded and is left to the caller's own make, whose
+    refusal names it, so `made` holds only folders no other process or earlier run made."""
+    try:
+        folder.mkdir()
+    except FileNotFoundError:
+        if folder.parent == folder:
+            return
+        _make_folder(folder.parent, made)
+        try:
+            folder.mkdir()
+        except OSError:
+            return
+    except OSError:
+        return
+    made.append(folder)
+
+
+def _remove_made(made: list[Path]) -> None:
+    """Remove the folders `_make_folder` made, deepest first, by `rmdir` alone, so a folder another process put
+    something in meanwhile stays, and stop at the first that will not go, since every folder above it holds it."""
+    for folder in reversed(made):
+        try:
+            folder.rmdir()
+        except OSError:
+            return
+
+
 class ResourceLock(AbstractContextManager["ResourceLock"]):
     """Short-lived lock: an operating-system file lock beside a lock directory, with token-checked release.
 
@@ -318,7 +348,9 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
     the holder ends, then makes the directory and its owner file. Only the holder of the file lock reads, reclaims, or
     makes the directory, so two waiters never reclaim at once; the directory keeps out a holder from before the file
     lock, which takes only the directory. A file system that refuses the file lock is refused, never served by the
-    directory alone.
+    directory alone. A stated limit: a refusal that is not `unsupported`, such as ENOLCK or EIO, keeps the `.held`
+    file and the folder it sits in, even one this lock made, since that file may be another taker's file lock;
+    removing it could let a later waiter lock a new one beside that taker, and two reclaimers could then race.
 
     The owner file records the holder's PID and start time. A directory is reclaimed, with a warning on stderr, when
     its holder is provably gone (not running, or its PID now names a process with a different start time), or when it
@@ -361,7 +393,17 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
 
     @override
     def __enter__(self) -> ResourceLock:
-        deadline = time.monotonic() + self.timeout_seconds
+        """Take the lock; when anything raises before it is taken, remove each folder above the lock directory that
+        this call made, deepest first, and raise that error unchanged."""
+        made: list[Path] = []
+        _make_folder(self.directory.parent, made)
+        try:
+            return self._take(time.monotonic() + self.timeout_seconds)
+        except BaseException:
+            _remove_made(made)
+            raise
+
+    def _take(self, deadline: float) -> ResourceLock:
         try:
             self.directory.parent.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -389,9 +431,20 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
             time.sleep(0.05)
 
     def _take_file_lock(self) -> int | None:
-        """The descriptor holding the file lock, or None while another process holds it."""
+        """The descriptor holding the file lock, or None while another process holds it, or while the folder the lock
+        file goes in is gone. Another taker that made that folder removes it when its own take fails, as `__enter__`
+        does, once no lock file is left in it, which may come between this take's make and an open: the folder is made
+        again and None returned, so `_take` looks once more within its one deadline, and a removal that races every
+        look ends as the timeout. A refusal that is not `unsupported`, such as ENOLCK or EIO, keeps the `.held` file,
+        and so the folder it sits in (see the class)."""
         try:
             return file_lock.take(self.file_lock_path)
+        except FileNotFoundError as exc:
+            try:
+                self.directory.parent.mkdir(parents=True, exist_ok=True)
+            except OSError as made:
+                raise PersistenceError(f"Cannot prepare lock parent {self.directory.parent}: {made}") from exc
+            return None
         except file_lock.FileLockError as exc:
             if exc.unsupported:
                 # A file system with no lock at all lets no process hold this one, so the file is no one's. Any other
