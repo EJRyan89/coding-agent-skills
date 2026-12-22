@@ -178,6 +178,17 @@ class ConfigCommandTests(unittest.TestCase):
         self.assertTrue(out.startswith(f"FAILED Cannot read valid JSON from {path}: "), out)
         self.assertIn("not a file", out)
 
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+    def test_a_fifo_in_the_write_input_s_place_is_a_failed_line_not_a_hang(self) -> None:
+        candidate, output = self.root / "candidate.json", self.root / "written.json"
+        os.mkfifo(candidate)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        with writers_opened(candidate) as opened:
+            code, out, err = self.run_main("write", str(candidate), "--output", str(output))
+        self.assertEqual((1, "", []), (code, err, opened))
+        self.assertTrue(out.startswith("FAILED "), out)
+        self.assertIn("not a file", out)
+        self.assertFalse(output.exists())
+
     def test_container_fields_fail_validate_and_write_without_changing_files(self) -> None:
         script = str(SCRIPT_DIRECTORY / "review_config.py")
         output = self.write_json("output.json", valid_config())
