@@ -5718,6 +5718,29 @@ class ReviewLinesTests(unittest.TestCase):
         lines = audit.format_relay(audit.audit(self.root)).splitlines()
         return lines, [line for line in lines if line.startswith(("REVIEW\t", "UNREVIEWED\t"))]
 
+    def test_a_conforming_repository_lists_the_sources_its_manifests_surfaces_read(self) -> None:
+        # A conforming repository takes its scope from the manifest, through the scheme's own checks, so the files
+        # step 2 reads are listed there too, for the Copilot CLI surface the manifest declares.
+        _write_fixture(
+            self.root,
+            {
+                "CLAUDE.md": AGENTS_TEXT,
+                ".github/copilot-instructions.md": AGENTS_TEXT,
+                MANIFEST_PATH: _manifest(surfaces=["copilot_cli"]),
+            },
+        )
+        result = audit.audit(self.root)
+        self.assertEqual("conforming", result.authority)
+        _, review = self.review_lines()
+        self.assertEqual(["REVIEW\t.github/copilot-instructions.md", "REVIEW\tCLAUDE.md"], review)
+        self.assertEqual(
+            [
+                {"path": ".github/copilot-instructions.md", "unreviewed": None},
+                {"path": "CLAUDE.md", "unreviewed": None},
+            ],
+            json.loads(audit.format_json(result))["review"],
+        )
+
     def test_each_effective_source_gets_a_review_line_after_the_findings_and_the_json_carries_the_same(self) -> None:
         _write_fixture(
             self.root,
