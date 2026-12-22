@@ -389,6 +389,109 @@ def test_a_rerun_replaces_the_findings_file(tmp_path: Path) -> None:
     assert result["findings"] == []
 
 
+def changed_folder(tmp_path: Path, skill: Path, report: Path) -> tuple[Path, Path]:
+    (skill / "SKILL.md").write_text("changed\n", encoding="utf-8")
+    report.write_text(EMPTY, encoding="utf-8")
+    return report, skill
+
+
+def finding_on_an_ignored_file(tmp_path: Path, skill: Path, report: Path) -> tuple[Path, Path]:
+    (skill / "notes.md").write_text("ignored\n", encoding="utf-8")
+    (tmp_path / "repo" / ".git" / "info" / "exclude").write_text("notes.md\n", encoding="utf-8")
+    report.write_text(bucketed("### SUGGESTIONS\n- [notes.md:1] A — b."), encoding="utf-8")
+    return report, skill
+
+
+def folder_in_no_checkout(tmp_path: Path, skill: Path, report: Path) -> tuple[Path, Path]:
+    other = tmp_path / "home" / "demo"
+    other.mkdir(parents=True)
+    (other / "SKILL.md").write_text(SKILL_TEXT, encoding="utf-8")
+    report.write_text(EMPTY, encoding="utf-8")
+    return report, other
+
+
+def checkout_with_no_commit(tmp_path: Path, skill: Path, report: Path) -> tuple[Path, Path]:
+    other = tmp_path / "empty" / "demo"
+    other.mkdir(parents=True)
+    (other / "SKILL.md").write_text(SKILL_TEXT, encoding="utf-8")
+    git(tmp_path / "empty", "init", "-q")
+    report.write_text(EMPTY, encoding="utf-8")
+    return report, other
+
+
+def unreadable_bullet(tmp_path: Path, skill: Path, report: Path) -> tuple[Path, Path]:
+    report.write_text(bucketed("### MUST FIX\n- [SKILL.md] A — b."), encoding="utf-8")
+    return report, skill
+
+
+def finding_past_its_file(tmp_path: Path, skill: Path, report: Path) -> tuple[Path, Path]:
+    report.write_text(bucketed("### MUST FIX\n- [SKILL.md:99] A — b."), encoding="utf-8")
+    return report, skill
+
+
+def report_removed(tmp_path: Path, skill: Path, report: Path) -> tuple[Path, Path]:
+    report.unlink()
+    return report, skill
+
+
+@pytest.mark.parametrize(
+    ("second", "outcome"),
+    [
+        (changed_folder, "NO_FINDINGS_FILE the skill folder differs from commit "),
+        (finding_on_an_ignored_file, "NO_FINDINGS_FILE notes.md is not in commit "),
+        (folder_in_no_checkout, "NO_FINDINGS_FILE "),
+        (checkout_with_no_commit, "NO_FINDINGS_FILE the checkout at "),
+        (unreadable_bullet, "FAILED "),
+        (finding_past_its_file, "FAILED report line 12 anchors on SKILL.md:99, past "),
+        (report_removed, "FAILED cannot read "),
+    ],
+    ids=["folder-changed", "finding-untracked", "no-checkout", "no-commit", "unread-bullet", "past-end", "no-report"],
+)
+def test_a_rerun_that_writes_no_file_leaves_no_earlier_one(
+    tmp_path: Path, second: Callable[[Path, Path, Path], tuple[Path, Path]], outcome: str
+) -> None:
+    skill = committed_skill(tmp_path / "repo")
+    report = written_report(tmp_path / "out", TEMPLATE)
+    target = tmp_path / "out" / "report.findings.json"
+    assert run("findings", str(report), str(skill))[1][-1] == f"FINDINGS {target.as_posix()} 3"
+    report, folder = second(tmp_path, skill, report)
+    lines = run("findings", str(report), str(folder))[1]
+    assert lines[-1].startswith(outcome)
+    assert not target.exists()
+
+
+def test_a_rerun_the_core_refuses_leaves_no_earlier_file(tmp_path: Path) -> None:
+    skill = committed_skill(tmp_path / "repo")
+    report = written_report(tmp_path / "out", EMPTY)
+    target = tmp_path / "out" / "report.findings.json"
+    assert run("findings", str(report), str(skill))[0] == 0
+    refused = audit_findings.ReportError("the findings are not a valid reviewer result: refused")
+    with mock.patch.object(audit_findings, "validate", side_effect=refused):
+        assert run("findings", str(report), str(skill)) == (1, [f"FAILED {refused}"])
+    assert not target.exists()
+
+
+def test_an_earlier_findings_file_that_cannot_be_removed_fails_naming_it(tmp_path: Path) -> None:
+    skill = committed_skill(tmp_path / "repo")
+    report = written_report(tmp_path / "out", EMPTY)
+    target = tmp_path / "out" / "report.findings.json"
+    target.mkdir()
+    code, lines = run("findings", str(report), str(skill))
+    assert code == 1
+    assert lines[0].startswith(f"FAILED cannot remove the earlier findings file {target.as_posix()}: ")
+    assert target.is_dir()
+
+
+def test_a_report_inside_a_skills_directory_leaves_the_file_beside_it_untouched(tmp_path: Path) -> None:
+    inside = SKILLS / "audit-skill" / "report.md"
+    beside = SKILLS / "audit-skill" / "report.findings.json"
+    with mock.patch.object(Path, "unlink") as unlink:
+        code, _ = run("findings", str(inside), str(committed_skill(tmp_path / "repo")))
+    assert code == 1
+    assert not beside.exists()
+    unlink.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "change",
     [

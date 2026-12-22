@@ -307,7 +307,9 @@ says, untracked files included and ignored ones not, and git tracks each file a 
 report.findings.json beside the report, a reviewer result ejryan89-code-review-core's validate_adapter_result accepts,
 and prints FINDINGS <path> <count>. A report with no finding writes a result with none. Otherwise it writes nothing and
 prints NO_FINDINGS_FILE <reason>, since the lines it measured are no commit's: the folder lies in no checkout, the
-checkout has no commit, a file of the folder differs from the commit, or a finding's file is not in it. Each finding
+checkout has no commit, a file of the folder differs from the commit, or a finding's file is not in it. It removes a
+findings file an earlier run left beside the report before it reads anything, so a run that writes none, or fails,
+leaves none, and fails naming the file when it cannot remove it. Each finding
 carries the path of its file in the repository, its line, its severity, its bucket as its category, a body of its
 description and recommendation, and the line it anchors on as its evidence; audit_findings names the placeholder
 repository and pull request number the result carries.
@@ -6430,6 +6432,13 @@ def findings(report_path: Path, directory: Path, git: GitClient | None = None) -
             f"{posix(report_path)} lies inside the skills directory {posix(holding)}; write the report "
             "where REPORT names"
         )
+    target = report_path.with_name(report_path.name.removesuffix(".md") + FINDINGS_SUFFIX)
+    # A findings file an earlier run left holds no finding of this report, so it goes before anything else is read,
+    # and a run that writes none, or fails, leaves none for a later reader to take as this report's.
+    try:
+        target.unlink(missing_ok=True)
+    except OSError as error:
+        raise InputError(f"cannot remove the earlier findings file {posix(target)}: {error.strerror or error}") from error
     try:
         found = audit_findings.read_report(require_text(report_path))
     except audit_findings.ReportError as error:
@@ -6460,7 +6469,6 @@ def findings(report_path: Path, directory: Path, git: GitClient | None = None) -
         audit_findings.validate(result, commit)
     except audit_findings.ReportError as error:
         raise InputError(str(error)) from error
-    target = report_path.with_name(report_path.name.removesuffix(".md") + FINDINGS_SUFFIX)
     json_writer.write(target, result, indent=2)
     return [*lines, f"FINDINGS {posix(target)} {len(found)}"]
 
