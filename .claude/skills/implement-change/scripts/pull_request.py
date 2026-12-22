@@ -4,8 +4,9 @@
            place of the template's bare one, to a new folder, and name the file the title goes in
     check  check the title file, the body file, and the branch against --base, a remote's branch such as
            origin/main, which it fetches first
-    open   check as `check` does, check that the branch's upstream holds HEAD, then open the pull request with the
-           title read from its file, so no title is ever pasted into a shell command
+    open   check as `check` does, check that the branch's upstream holds HEAD, then open the pull request as a draft
+           with the title read from its file, so no title is ever pasted into a shell command; the profile's *Pull
+           requests* says when it is marked ready, which a check that waits for a ready pull request waits for
     type-checks
            name each type-check job validation runs that reads a Python file changed since --base, committed,
            uncommitted, or untracked, and print the validation runner's command that runs those jobs and no other,
@@ -62,7 +63,7 @@ Every line is one fact:
     UNPUSHED no upstream           open: the branch has no upstream: push it
     UNPUSHED <upstream>            open: the upstream does not hold HEAD: push it
     READY                          check: nothing to fix
-    PULL_REQUEST <url>             open: the pull request opened
+    PULL_REQUEST <url>             open: the pull request opened, as a draft
     BASE <remote>/<branch> <sha>   type-checks: the base's tip after the fetch, which the changed files are read from
     TYPE_CHECK <job>               type-checks: each job that reads a changed Python file
     TYPE_CHECK_ALL <path> <why>    type-checks: a changed file that reaches every type-check job, and why
@@ -486,7 +487,7 @@ def upstream_problems(git: GitClient, repository: Path) -> list[str]:
 
 
 def open_pull_request(github: GitHubClient, title: str, body_file: Path, base: Base) -> str:
-    arguments = ["pr", "create", "--title", title, "--body-file", str(body_file), "--base", base.branch]
+    arguments = ["pr", "create", "--draft", "--title", title, "--body-file", str(body_file), "--base", base.branch]
     try:
         result = github.run(arguments, retry=False)
     except GitHubError as exc:
