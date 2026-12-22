@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import functools
 import os
-import re
 import secrets
 import shutil
 import sys
@@ -30,23 +29,22 @@ import refusing_rename
 from atomic_file import UnfinishedCopyError, present_when_replaced, read_refusals, replace_bytes, while_refused
 from flat_text import prints_as_is
 from process_identity import ProcessStatus, process_status, read_pid
+from review_json import CONTENT_ERRORS as CONTENT_ERRORS
+from review_json import content_reason as content_reason
+from review_json import parse_json as parse_json
 from review_process import same_process
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader
 
-# What json_reader raises on content it refuses: ValueError covers its decode error, a decoding fault, an integer past
-# its digit limit, and nesting past its depth limit, which it refuses rather than letting the parser's RecursionError
-# escape. A reader of a file it did not just write catches all of them around the parse alone, since most of this
-# package's own errors are ValueErrors too; a parser that recurses per level, such as tomllib, adds RecursionError.
-CONTENT_ERRORS = (ValueError,)
+# review_json holds the parse this module's readers use, its CONTENT_ERRORS, and content_reason, which this module
+# exports for the modules of this skill that load it anyway; snapshot_manifest, which the reviewer guard loads on every
+# tool call, imports them from review_json, so the guard loads none of this module's process and lock machinery.
 CONTENT_ERRORS_ALLOWED = {
     "atomic_write_json": (
         "its one read reads back the text json_writer.dumps just wrote and read back itself, which cannot fail, and "
         "a value dumps refuses is the PersistenceError it promises"
     ),
 }
-# A JSON escape of a UTF-16 surrogate, paired or not.
-SURROGATE_ESCAPE = re.compile(r"\\u[dD][89a-fA-F]")
 
 # Concurrent GitHub and git network calls; small enough to stay clear of GitHub's secondary rate limits.
 NETWORK_WORKERS = 4
@@ -139,26 +137,6 @@ def map_in_order[Item, Value](
             for future in futures:
                 future.cancel()
             raise
-
-
-def parse_json(text: str) -> Any:
-    """The value JSON text holds, once it can be written back as UTF-8. json accepts an escaped lone surrogate, which
-    no UTF-8 file can hold, so a value holding one would otherwise fail only when a later step writes it. Raises one
-    of CONTENT_ERRORS."""
-    value = json_reader.loads(text)
-    if SURROGATE_ESCAPE.search(text):  # only an escape spells a surrogate, so text without one needs no second pass
-        json_writer.dumps(value, ensure_ascii=False).encode("utf-8")
-    return value
-
-
-def content_reason(error: BaseException) -> str:
-    """Why one of CONTENT_ERRORS refused a file's content, in words that quote none of it. json_reader's refusal of a
-    repeated key quotes the key, and a reviewer or a model writes the results the pipeline reads, steered by the pull
-    request under review, so the key is left out; each other refusal names a position, a byte, or a constant, never
-    the content's text, and is given as it is."""
-    if isinstance(error, json_reader.JsonRefused) and error.repeated_key is not None:
-        return "the JSON repeats a key in one object"
-    return str(error)
 
 
 def record_present(path: Path, *, replaced: bool = False) -> bool:

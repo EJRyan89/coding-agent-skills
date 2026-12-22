@@ -340,7 +340,7 @@ or removed fails validation until its pattern follows it.
 - **Use:** each shared reader's family, `json_reader:CONTENT_ERRORS`, `json_writer:CONTENT_ERRORS`,
   `xml_reader:CONTENT_ERRORS`, `frontmatter:CONTENT_ERRORS`, `typed_text:CONTENT_ERRORS`,
   `guidance_record:CONTENT_ERRORS`, `check_provenance:CONTENT_ERRORS`, and `diff_paths:CONTENT_ERRORS`, named whole in
-  the handler, and the readers each module names, such as `json_reader:CONTENT_READERS`; `review_io:CONTENT_ERRORS`
+  the handler, and the readers each module names, such as `json_reader:CONTENT_READERS`; `review_json:CONTENT_ERRORS`
   and `file_presence:NotAFile`; `review_io:PersistenceError`, the family of `review_io:read_json`, which the
   content-errors policy's `tests.validation.python_checks:core_reader_families` names for that reader; and
   `deployer.journal:RECOVERY_FAILURES`, every failure a recovery step meets that a rerun would meet again.
