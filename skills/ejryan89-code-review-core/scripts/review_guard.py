@@ -166,6 +166,7 @@ import json_reader
 import json_writer
 import private_folder
 from console import read_utf8_input, run_main
+from double_quotes import QUOTE_BREAKS
 from executable_locator import PYTHON, RelativeEnvironmentPath, absolute_home
 from flat_text import reason_line
 from path_containment import may_lie_in, relative_within, resolved_path, within
@@ -218,19 +219,10 @@ SOURCE = "source"  # the run's source snapshot
 GLOB_SPECIAL = frozenset("*?[]{}!\\")
 READ_TOOLS = {"Read", "Grep", "Glob"}
 WRITE_TOOLS = {"Write", "Edit"}
-# Each character no quoted script or run may hold, named as `quoted_value_refusal` names it: Bash and PowerShell expand
-# a dollar sign and a backtick inside double quotes, a double quote, or in PowerShell a curly one, ends them, and a line
-# break ends the command.
-QUOTE_BREAK_NAMES = {
-    '"': "a double quote",
-    "\u201c": "a curly double quote",
-    "\u201d": "a curly double quote",
-    "\u201e": "a curly double quote",
-    "`": "a backtick",
-    "$": "a dollar sign",
-    "\r": "a line break",
-    "\n": "a line break",
-}
+# Each character no quoted script or run may hold, named as `quoted_value_refusal` names it: each of skill-core's
+# QUOTE_BREAKS, which a double-quoted argument does not keep in Bash or PowerShell, and a line break, which ends the
+# command.
+QUOTE_BREAK_NAMES = {**QUOTE_BREAKS, "\r": "a line break", "\n": "a line break"}
 SHELL_BREAKS = "".join(re.escape(character) for character in QUOTE_BREAK_NAMES)
 # Two backslashes in a row, which Bash and zsh read inside double quotes as one, so the shell would pass another path
 # than the one the guard judged by its text.
