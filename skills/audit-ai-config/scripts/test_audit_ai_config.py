@@ -7985,6 +7985,16 @@ class CodexConfigurationTests(unittest.TestCase):
             ),
             "an async observer": (hook("PostToolUse", type="command", command="x", timeout=5, **{"async": True}), []),
             "a synchronous guard": (hook(type="command", command="x", timeout=5, **{"async": False}), []),
+            # Codex's hooks page: "Set async to true to run a command hook in the background", so an mcp_tool hook
+            # that sets it still runs synchronously and can block.
+            "an async mcp_tool guard": (
+                hook(type="mcp_tool", server="docs", tool="lookup", timeout=5, **{"async": True}),
+                [],
+            ),
+            # The page gives Codex no asyncRewake, which is Claude Code's field, so a hook that sets it runs as usual.
+            "an asyncRewake guard": (hook(type="command", command="x", timeout=5, asyncRewake=True), []),
+            # The page gives Codex no if field, so Claude Code's rule for the events that evaluate it is not Codex's.
+            "an if on Stop": (hook("Stop", type="command", command="x", timeout=5, **{"if": "Bash(git *)"}), []),
         }
         for name, (hooks, expected) in cases.items():
             with self.subTest(name=name):
