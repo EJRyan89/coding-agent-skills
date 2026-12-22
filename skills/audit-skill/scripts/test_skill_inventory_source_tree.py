@@ -216,3 +216,10 @@ def test_every_quoted_prompt_that_hands_a_subagent_a_file_is_a_runtime_prompt(fo
     printed = lines("scan", main, ("RUNTIME_PROMPT ",))
     found = {int(line.split()[2]) for line in printed if line.split()[1] == main.as_posix()}
     assert [line for line in handed if line not in found] == []
+
+
+@pytest.mark.parametrize("folder", SKILL_FOLDERS, ids=lambda folder: folder.name)
+def test_every_runtime_prompt_a_skill_this_source_ships_or_keeps_hands_a_subagent_has_a_sample(folder: Path) -> None:
+    # tools/runtime_prompts.py keeps a sample for each skill whose subagent reads a prompt a script writes, so the audit
+    # measures what the subagent reads, a repository skill's included.
+    assert lines("scan", folder / "SKILL.md", ("RUNTIME_PROMPT_UNSAMPLED",)) == []

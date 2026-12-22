@@ -362,6 +362,10 @@ class RuntimePromptsTestCase(unittest.TestCase):
         )
         self.assertEqual(
             [
+                "audit-repository/guidance.txt",
+                "audit-repository/release.txt",
+                "audit-repository/rotation.txt",
+                "audit-repository/twins.txt",
                 "review-document/design-review.txt",
                 "review-insights/synthesis.txt",
                 "review-prs/copilot-entrypoint.txt",
@@ -375,7 +379,13 @@ class RuntimePromptsTestCase(unittest.TestCase):
         )
         for sample in samples:
             text = (self.root / "docs" / "runtime-prompts" / sample).read_text(encoding="utf-8")
-            self.assertRegex(text, r"reply with (?:exactly|only)\W+WROTE <temp>", sample)
+            if sample.startswith("audit-repository/"):
+                # An audit's reader reports its findings to the agent, which files them, so the brief bounds what it
+                # does and the sections it reports rather than a line it replies with.
+                self.assertRegex(text, r"read-only[^:\n]*: do not edit, commit, deploy, or open issues", sample)
+                self.assertIn("\n## Report\n", text, sample)
+            else:
+                self.assertRegex(text, r"reply with (?:exactly|only)\W+WROTE <temp>", sample)
             self.assertNotIn(str(runtime_prompts.REPOSITORY_ROOT), text, sample)
         # The role held to reading each file it reviews is told which, at the path the snapshot holds it.
         reader = (self.root / "docs" / "runtime-prompts" / "review-repository" / "reader-change.txt").read_text(
