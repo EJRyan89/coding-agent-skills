@@ -77,6 +77,8 @@ REVIEWER_SCENARIOS = REPOSITORY_ROOT / "tests" / "fixtures" / "skill-evals" / "r
 PULL_FIXTURE = SCENARIOS / "clean-change"
 # The pull request whose new skill the suite's skill-audit specialist audits, from the measurements it is given.
 SKILL_FIXTURE = SCENARIOS / "skill-audit-grants"
+# The pull request whose change to a function other files call reaches its reviewer as a shared-path lead.
+SHARED_PATH_FIXTURE = SCENARIOS / "shared-path-ungated"
 # The design document review-document samples, reviewed whole by the design-review specialist.
 DESIGN_DOCUMENT = SCENARIOS / "design-clean" / "head" / "docs" / "design" / "export-download-links.md"
 WRITE_HINT = "run python tools/runtime_prompts.py --write"
@@ -119,6 +121,7 @@ def review_prs(directory: Path) -> dict[str, str]:
     return {
         **_prepared_prompts(PULL_FIXTURE, directory),
         "skill-audit": _prepared_prompts(SKILL_FIXTURE, directory)["skill-audit"],
+        "generic-review-shared-path": _prepared_prompts(SHARED_PATH_FIXTURE, directory)["generic-review"],
         "copilot-entrypoint": copilot_entrypoint(directory / "copilot"),
     }
 

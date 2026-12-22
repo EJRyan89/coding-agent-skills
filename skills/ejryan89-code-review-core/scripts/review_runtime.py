@@ -76,6 +76,7 @@ from review_records import (
     Comment,
     is_suite_profile,
 )
+from review_shared_paths import SharedPathLeads
 from review_vocabularies import DispatchMode
 from snapshot_manifest import (
     CONFIGURED_EXCLUSION,
@@ -3505,6 +3506,7 @@ class AdapterRequest(TypedDict):
     prior_findings: list[CarriedFinding]
     github_comments: list[Comment]
     coverage: RequestCoverage
+    shared_path_leads: NotRequired[SharedPathLeads]
 
 
 def build_adapter_request(

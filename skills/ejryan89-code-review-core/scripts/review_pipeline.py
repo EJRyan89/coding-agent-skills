@@ -47,7 +47,7 @@ import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -186,14 +186,18 @@ from review_runtime import (
     RUNTIME_CAPABILITIES,
     SNAPSHOT_FETCHABLE,
     PrepareGitRunner,
+    RuntimeContractError,
     build_adapter_request,
     choose_dispatch,
     given_body,
     given_ci_results,
     given_closing_issues,
+    search_source,
     stamp_source_snapshot,
     write_adapter_request,
 )
+from review_shared_paths import SHARED_PATH_LEADS, SearchError, SharedPathLeads
+from review_shared_paths import gather as gather_shared_paths
 from review_snapshot import (
     ChangeRead,
     PullDiff,
@@ -208,6 +212,7 @@ from review_snapshot import (
 from review_source import source_commands
 from review_specialists import (
     CitedFileError,
+    adds_file,
     assemble,
     build_plan,
     generic_instructions_hashes,
@@ -376,12 +381,14 @@ def _write_request(
     unreviewed_suffixes: tuple[str, ...] = (),
     closing_issues: tuple[list[dict[str, Any]], int] | None = None,
     ci: tuple[dict[str, Any], CiResults] | None = None,
+    leads: SharedPathLeads | None = None,
 ) -> None:
     """The adapter request, whose unavailable sources include every changed path whose change no reviewer could be
     given whole, which is then no unreviewed file, and beside it the file of the pull request's description, which is
     never prompt text, and, when `closing_issues` gives them with how many GitHub links, the file of the closing
     issues, which is never prompt text either, and, when `ci` gives the file and account `given_ci_results` writes
-    of the head's check runs, the file of them."""
+    of the head's check runs, the file of them. `leads`, the change's shared-path leads, are written under
+    SHARED_PATH_LEADS when they name a lead or a candidate the run left unchecked."""
     body = pull.get("body", "")
     body_path = request_path.parent / PULL_REQUEST_BODY_FILE
     atomic_write_text(body_path, given_body(body))
@@ -420,7 +427,34 @@ def _write_request(
     coverage["unreviewed_files"] = {
         path: suffix for path, suffix in coverage["unreviewed_files"].items() if path not in gaps
     }
+    if leads is not None and (leads["leads"] or leads["unchecked"]):
+        request[SHARED_PATH_LEADS] = leads
     write_adapter_request(request_path, request)
+
+
+def _shared_path_leads(
+    parsed: Mapping[str, Mapping[str, Any]],
+    *,
+    reviewed: set[str] | None,
+    gaps: Collection[str],
+    source: Path,
+    checkout: Path | None,
+    repository: str,
+    head: str,
+) -> SharedPathLeads:
+    """The change's shared-path leads, from the files a reviewer is given whole: on an incremental re-review only those
+    changed since the last review, and never one the snapshot could not hold, whose function no reviewer can read.
+    Callers are searched as `source-search` searches the head: in the checkout's commit when the snapshot is lazy."""
+
+    def search(pattern: str) -> tuple[list[tuple[str, str, str]], bool]:
+        try:
+            return search_source(checkout, source, pattern, repository=repository, commit=head)
+        except RuntimeContractError as exc:
+            raise SearchError(str(exc)) from exc
+
+    blocks = {path: entry["block"] for path, entry in parsed.items() if path not in gaps}
+    added = {path for path, block in blocks.items() if adds_file(block)}
+    return gather_shared_paths(blocks, new_files=added, reviewed=reviewed, search=search)
 
 
 def _make_run(run: Path, given: Path | None, *, runtime: str, inline: bool, generic: bool) -> None:
@@ -1028,6 +1062,15 @@ def _prepare_run(
             gaps=gaps,
             unreviewed_suffixes=review.unreviewed_suffixes,
             ci=None if read is None else given_ci_results(read),
+            leads=_shared_path_leads(
+                parsed,
+                reviewed=review_files,
+                gaps=gaps,
+                source=source,
+                checkout=repository_path if lazy else None,
+                repository=repository,
+                head=head,
+            ),
         )
         write_request()
         fixture = _run_fixture(review, run)

@@ -98,6 +98,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{PIPELINE_SCRIPTS}/review_reviewers.py",
     f"{PIPELINE_SCRIPTS}/review_run.py",
     f"{PIPELINE_SCRIPTS}/review_runtime.py",
+    f"{PIPELINE_SCRIPTS}/review_shared_paths.py",
     f"{PIPELINE_SCRIPTS}/review_snapshot.py",
     f"{PIPELINE_SCRIPTS}/review_source.py",
     f"{PIPELINE_SCRIPTS}/review_specialists.py",
