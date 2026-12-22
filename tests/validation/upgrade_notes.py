@@ -109,8 +109,11 @@ def last_release_tag(root: Path) -> tuple[str | None, str | None]:
 
 
 def working_snapshot(root: Path) -> Snapshot:
+    """The checkout's files, each read as revision_snapshot reads a commit's through git: UTF-8 with each byte that is
+    not UTF-8 kept as a surrogate escape, so a file compares the same in both trees and no reader meets a decoding
+    error; a reader that cannot read the text refuses it as it refuses any other content."""
     names = frozenset(path.relative_to(root).as_posix() for path in repository_files(root))
-    return Snapshot(names, lambda name: (root / name).read_text(encoding="utf-8"))
+    return Snapshot(names, lambda name: (root / name).read_bytes().decode("utf-8", "surrogateescape"))
 
 
 def revision_snapshot(root: Path, revision: str) -> Snapshot:
@@ -497,10 +500,12 @@ def _required_variables(snapshot: Snapshot) -> dict[str, object]:
 def _review_schemas(snapshot: Snapshot) -> dict[str, object]:
     values: dict[str, object] = {}
     for name in sorted(filter(REVIEW_SCHEMA.fullmatch, snapshot.names)):
+        text = snapshot.text(name) or ""
         try:
-            values[name] = json_reader.loads(snapshot.text(name) or "")
+            values[name] = json_reader.loads(text)
+        # ValueError covers json_reader's whole family; a schema it refuses compares as its text.
         except ValueError:
-            values[name] = snapshot.text(name)
+            values[name] = text
     return values
 
 
@@ -672,7 +677,7 @@ def upgrade_notes_problems(root: Path, body: str | None = None) -> list[str]:
     tag, problem = last_release_tag(root)
     if problem is not None:
         return [*problems, problem]
-    levels = versioning_levels((root / RELEASING_DOC).read_text(encoding="utf-8"))
+    levels = versioning_levels(current.text(RELEASING_DOC) or "")
     if not levels:
         return [f"{RELEASING_DOC} has no **Levels** list under {VERSIONING_HEADING} for upgrade-notes entries to use"]
     sourced: list[SourcedEntry] = []

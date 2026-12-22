@@ -4055,9 +4055,11 @@ class SplitRunFixtures(unittest.TestCase):
             self.assertEqual(
                 "No earlier finished verdict of this pull request was found, so the mutants run\n"
                 "tools/calc.py: 2 mutants, run on Linux, Windows\n"
-                "The Linux leg runs in 1 shard\nThe Windows leg runs in 1 shard\n",
+                "The Linux leg's reach runs in 1 shard\nThe Windows leg's reach runs in 1 shard\n",
                 printed.getvalue(),
             )
+            calc = ("tests/tools/test_calc.py",)
+            self.assertEqual({LINUX_LEG: (calc,), WINDOWS_LEG: (calc,)}, read_selection(folder / "mutants.json").reach)
             asked: list[str] = []
 
             def windows(tree: Path, suite: str, timeout: float, tests: Sequence[str]) -> str:
@@ -4067,7 +4069,7 @@ class SplitRunFixtures(unittest.TestCase):
             self.legs(root, folder, windows)
             result = mutation_gate.join(folder)
             step_outputs = outputs.read_text(encoding="utf-8")
-        self.assertEqual("linux=[1]\nwindows=[1]\n", step_outputs)
+        self.assertEqual("linux_reach=[1]\nwindows_reach=[1]\n", step_outputs)
         self.assertTrue(result.finished)
         self.assertIn(
             "| `tools/calc.py` | Linux, Windows | 10 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 100% (2 of 2) |", result.text
@@ -4100,7 +4102,7 @@ class SplitRunFixtures(unittest.TestCase):
             (folder / "outcomes-linux.json").write_text(json.dumps(leg_record(found)), encoding="utf-8")
             text = mutation_gate.join(folder).text
             step_outputs = outputs.read_text(encoding="utf-8")
-        self.assertEqual("linux=[1]\nwindows=[]\n", step_outputs)
+        self.assertEqual("linux_reach=[1]\nwindows_reach=[]\n", step_outputs)
         self.assertEqual(LegRun(WINDOWS_LEG, 5, 0.0, 0, {}, {}, []), nothing)
         self.assertIn("| `tools/calc.py` | Linux | 6 | 2 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 50% (1 of 2) |", text)
 
@@ -4247,15 +4249,15 @@ class SplitRunFixtures(unittest.TestCase):
             folder = Path(temporary) / "folder"
             with mock.patch.object(Gate, "selection", return_value=selected), mock.patch("sys.stdout", log):
                 self.assertEqual(0, mutation_gate.main(["select", str(folder)], {}))
-            # Each module's line names only the legs that run it, each leg's its shards, and each reaches the log as it
-            # is written.
+            # Each module's line names only the legs that run it, and each reaches the log as it is written.
             lines = [
                 "No earlier finished verdict of this pull request was found, so the mutants run\n",
                 "tools/paths.py: 1 mutants, run on Linux, Windows\n",
                 "tools/calc.py: 1 mutants, run on Linux\n",
                 "tools/none.py: 0 mutants, run on no leg\n",
-                "The Linux leg runs in 1 shard\n",
-                "The Windows leg runs in 1 shard\n",
+                # A selection made here deals no reach.
+                "The Linux leg's reach runs in 0 shards\n",
+                "The Windows leg's reach runs in 0 shards\n",
             ]
             self.assertEqual(["".join(lines[: index + 1]) for index in range(len(lines))], log.flushed)
             self.assertEqual(selected, read_selection(folder / "mutants.json"))
@@ -4265,7 +4267,8 @@ class SplitRunFixtures(unittest.TestCase):
                 mock.patch("sys.stdout", io.StringIO()),
             ):
                 self.assertEqual(0, mutation_gate.main(["leg", str(folder)], {}))
-            leg.assert_called_once_with(selected, 0, mock.ANY)
+            # The whole leg, as a local run writes it, measures its own reach.
+            leg.assert_called_once_with(selected, 0, mock.ANY, None)
             self.assertEqual(unfinished, read_leg(folder / "outcomes-windows.json", selected, WINDOWS_LEG))
             linux_outcomes = {
                 PATH_MODULE: [Outcome(TEXTUAL, SURVIVED, ("t",))],
@@ -5267,7 +5270,10 @@ class UnrunFixtures(unittest.TestCase):
             read_leg(self.folder / "outcomes-linux.json", selected, LINUX_LEG),
         )
         written = summary_file.read_text(encoding="utf-8")
-        self.assertEqual(mutation_gate.join(self.folder).text, written)
+        joined = mutation_gate.join(self.folder)
+        # The summary ends by naming the commit the run tested, as the join's does.
+        self.assertTrue(joined.tested)
+        self.assertEqual(joined.text + joined.tested, written)
         self.assertIn("::error title=Mutation gate unfinished::", printed.getvalue())
         # The local run is named beside the leg with its own count, time, and the suites that failed in it.
         self.assertIn(
@@ -5469,6 +5475,302 @@ def test_a_selections_head_of_either_hash_length_reads_back() -> None:
             record = Path(temporary) / "record.json"
             record.write_text(json.dumps(selection_record(selected)), encoding="utf-8")
             assert read_selection(record) == selected
+
+
+def test_a_selections_pull_request_head_reads_back_and_one_written_before_it_reads_as_none() -> None:
+    selected = replace(READ_SELECTED, head="cd" * 20, pull_head="ef" * 20)
+    written = selection_record(selected)
+    assert written["pull_head"] == "ef" * 20
+    earlier = {name: value for name, value in written.items() if name != "pull_head"}
+    with tempfile.TemporaryDirectory() as temporary:
+        record = Path(temporary) / "record.json"
+        record.write_text(json.dumps(written), encoding="utf-8")
+        assert read_selection(record) == selected
+        record.write_text(json.dumps(earlier), encoding="utf-8")
+        assert read_selection(record) == replace(selected, pull_head="")
+
+
+@pytest.mark.parametrize("value", ["EF" * 20, "ef", 7])
+def test_a_selections_pull_request_head_that_is_not_a_hash_is_refused(value: object) -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        record = Path(temporary) / "record.json"
+        written = {**selection_record(replace(READ_SELECTED, head="cd" * 20)), "pull_head": value}
+        record.write_text(json.dumps(written), encoding="utf-8")
+        with pytest.raises(RecordFieldError) as refused:
+            read_selection(record)
+    assert str(refused.value).startswith("record.json.pull_head must be a lowercase hexadecimal digest")
+
+
+def test_the_reach_deal_puts_the_heaviest_suite_first_onto_the_lightest_shard_by_recorded_seconds() -> None:
+    # A reach shard holds 60 minutes of 4 workers filled to 80%: 11,520 recorded seconds. These hold 11,600, so two.
+    seconds = {"a": 3600.0, "b": 3500.0, "c": 3400.0, "d": 1100.0}
+    assert mutation_gate.dealt_reach(["d", "c", "b", "a"], seconds) == ((("a", "d"), ("b", "c")), ())
+    # 11,520 seconds fill one shard exactly, and one more second needs a second.
+    hour = dict.fromkeys(["a", "b", "c"], 3600.0)
+    assert len(mutation_gate.dealt_reach(["a", "b", "c", "e"], {**hour, "e": 720.0})[0]) == 1
+    assert len(mutation_gate.dealt_reach(["a", "b", "c", "e"], {**hour, "e": 721.0})[0]) == 2
+    # A suite with no recorded seconds weighs a minute, and a leg with no reaching suite deals none.
+    assert mutation_gate.dealt_reach(["x"], {}) == ((("x",),), ())
+    assert mutation_gate.dealt_reach([], {}) == ((), ())
+
+
+def test_the_reach_deal_stops_at_eight_shards_and_names_a_suite_longer_than_its_hour_unmeasurable() -> None:
+    # 40 suites of 3,000 seconds would fill ten shards.
+    suites = [f"s{index:02}" for index in range(40)]
+    shards, unmeasurable = mutation_gate.dealt_reach(suites, dict.fromkeys(suites, 3000.0))
+    assert len(shards) == 8
+    assert sorted(suite for shard in shards for suite in shard) == suites
+    assert unmeasurable == ()
+    # An hour is the most a reach shard gives one suite, so a suite recorded past it is never measured there.
+    assert mutation_gate.dealt_reach(["long", "short"], {"long": 3601.0, "short": 3600.0}) == (
+        (("short",),),
+        ("long",),
+    )
+
+
+def dealt_selection() -> Selected:
+    """READ_SELECTED with three reaching suites, the Linux leg's reach dealt into two shards and one named
+    unmeasurable, and the Windows leg's into one."""
+    return replace(
+        READ_SELECTED,
+        suites=("tests/a.py", "tests/b.py", "tests/c.py"),
+        reach={LINUX_LEG: (("tests/a.py",), ("tests/b.py",)), WINDOWS_LEG: (("tests/b.py",),)},
+        unmeasurable={LINUX_LEG: ("tests/c.py",), WINDOWS_LEG: ()},
+    )
+
+
+def test_each_leg_deals_the_reach_of_its_own_modules_by_its_own_recorded_seconds() -> None:
+    plain, platform = "tools/plain.py", "tools/paths.py"
+    texts = {plain: "X = 1\n", platform: "import sys\n\nNAME = sys.platform\n"}
+    assert [mutation_gate.runs_on_windows(module, text) for module, text in texts.items()] == [False, True]
+    # The Linux leg runs both modules, reached by three suites, and the Windows leg only the platform module, which
+    # one of them reaches; its suite's Windows time passes the hour, while its Linux time does not.
+    reaching = {(plain, platform): ["tests/a.py", "tests/b.py", "tests/w.py"], (platform,): ["tests/w.py"]}
+    seconds = {LINUX_LEG: {"tests/a.py": 100.0, "tests/w.py": 600.0}, WINDOWS_LEG: {"tests/w.py": 3601.0}}
+    with tempfile.TemporaryDirectory() as temporary:
+        tree = Path(temporary)
+        for module, text in texts.items():
+            (tree / module).parent.mkdir(parents=True, exist_ok=True)
+            (tree / module).write_text(text, encoding="utf-8")
+        gate = Gate(tree, "main", 40, 4, mock.create_autospec(GitClient, instance=True), stub_generator)
+        gate = replace(gate, recorded=lambda: seconds)
+        made = {module: (1, [mutant(1, module)], ()) for module in texts}
+        with (
+            mock.patch.object(Gate, "select", return_value=made),
+            mock.patch.object(
+                mutation_gate, "reaching_suites", side_effect=lambda root, modules: reaching[tuple(modules)]
+            ) as reached,
+        ):
+            selected = gate.choose(tree, list(texts))
+    assert [call.args[1] for call in reached.call_args_list] == [[plain, platform], [platform]]
+    assert selected.suites == ("tests/a.py", "tests/b.py", "tests/w.py")
+    assert selected.reach == {LINUX_LEG: (("tests/a.py", "tests/b.py", "tests/w.py"),), WINDOWS_LEG: ()}
+    assert selected.unmeasurable == {LINUX_LEG: (), WINDOWS_LEG: ("tests/w.py",)}
+
+
+def test_the_select_step_names_each_suite_a_leg_never_measures() -> None:
+    selected = replace(
+        deal_selection([1]),
+        suites=("tests/big.py", "tests/small.py", "tests/slow.py"),
+        unmeasurable={LINUX_LEG: ("tests/slow.py",)},
+    )
+    with tempfile.TemporaryDirectory() as temporary:
+        outputs = Path(temporary) / "outputs.txt"
+        with (
+            mock.patch.object(Gate, "selection", return_value=selected),
+            mock.patch("sys.stdout", io.StringIO()) as log,
+        ):
+            mutation_gate.main(["select", str(Path(temporary) / "handed on")], {"GITHUB_OUTPUT": str(outputs)})
+        assert outputs.read_text(encoding="utf-8") == "linux_reach=[1, 2]\nwindows_reach=[]\n"
+    assert log.getvalue().endswith(
+        "The Linux leg's reach runs in 2 shards\nThe Linux leg never measures tests/slow.py, recorded past 60 minutes\n"
+    )
+
+
+def test_a_selections_reach_deal_reads_back_and_one_written_before_it_is_refused_with_the_rerun() -> None:
+    written = selection_record(dealt_selection())
+    assert written["reach"] == {LINUX_LEG: [["tests/a.py"], ["tests/b.py"]], WINDOWS_LEG: [["tests/b.py"]]}
+    assert written["unmeasurable"] == {LINUX_LEG: ["tests/c.py"], WINDOWS_LEG: []}
+    with tempfile.TemporaryDirectory() as temporary:
+        record = Path(temporary) / "record.json"
+        record.write_text(json.dumps(written), encoding="utf-8")
+        assert read_selection(record) == dealt_selection()
+        earlier = {name: value for name, value in written.items() if name not in ("reach", "unmeasurable")}
+        record.write_text(json.dumps(earlier), encoding="utf-8")
+        with pytest.raises(RecordError) as refused:
+            read_selection(record)
+    assert str(refused.value) == (
+        "record.json records no deal of the suites' reach, as an earlier release of the gate wrote it: run the "
+        "Mutation workflow again to make a selection this gate reads"
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("reach", {"Mac": []}, 'record.json.reach.Mac must be a leg, one of "Linux", "Windows", found "Mac"'),
+        ("reach", {LINUX_LEG: [[]]}, "record.json.reach.Linux[0] must be a shard of at least one suite, found none"),
+        (
+            "reach",
+            {LINUX_LEG: [["tests/x.py"]]},
+            "record.json.reach.Linux[0][0] must be a suite of the selection, found tests/x.py",
+        ),
+        (
+            "reach",
+            {LINUX_LEG: [["tests/a.py"], ["tests/a.py"]]},
+            "record.json.reach.Linux must be a deal of each suite once, found tests/a.py twice",
+        ),
+        (
+            "reach",
+            {LINUX_LEG: [["tests/a.py"]] * 9},
+            "record.json.reach.Linux must be at most 8 shards, found 9",
+        ),
+        (
+            "unmeasurable",
+            {LINUX_LEG: ["tests/a.py"]},
+            "record.json.reach.Linux must be a deal of each suite once, found tests/a.py twice",
+        ),
+        (
+            "unmeasurable",
+            {WINDOWS_LEG: ["tests/x.py"]},
+            "record.json.unmeasurable.Windows[0] must be a suite of the selection, found tests/x.py",
+        ),
+    ],
+)
+def test_a_selections_reach_deal_that_the_select_step_does_not_write_is_refused(
+    field: str, value: object, message: str
+) -> None:
+    written = selection_record(dealt_selection())
+    if field == "reach":
+        written["unmeasurable"] = {}
+    written[field] = value
+    with tempfile.TemporaryDirectory() as temporary:
+        record = Path(temporary) / "record.json"
+        record.write_text(json.dumps(written), encoding="utf-8")
+        with pytest.raises(RecordError) as refused:
+            read_selection(record)
+    assert str(refused.value) == message
+
+
+def reach_selection() -> Selected:
+    """dealt_selection at a commit, as the select step records one."""
+    return replace(dealt_selection(), head="cd" * 20)
+
+
+READ_REACH_OF = Reach(
+    2.5,
+    {PATH_MODULE: frozenset({4, 5})},
+    {PATH_MODULE: {4: frozenset({"tests/a.py::test_one", "tests/a.py::test_two"})}},
+    3,
+)
+
+
+def reach_run(**changes: Any) -> Any:
+    """The Linux leg's first reach shard of reach_selection, which measured tests/a.py."""
+    run = mutation_gate.ReachRun(LINUX_LEG, 1, 2, "cd" * 20, {"tests/a.py": READ_REACH_OF}, {}, [])
+    return replace(run, **changes)
+
+
+def read_reach_record(record: dict[str, Any], leg: str = LINUX_LEG, shard: int = 1) -> Any:
+    with tempfile.TemporaryDirectory() as temporary:
+        path = Path(temporary) / "record.json"
+        path.write_text(json.dumps(record), encoding="utf-8")
+        return mutation_gate.read_reach(path, reach_selection(), leg, shard)
+
+
+def test_a_reach_shards_record_reads_back_as_it_was_written() -> None:
+    written = mutation_gate.reach_record(reach_run())
+    assert written["reach"]["tests/a.py"] == {
+        "seconds": 2.5,
+        "collected": 3,
+        "lines": {PATH_MODULE: [4, 5]},
+        "tests": {PATH_MODULE: {"4": ["tests/a.py::test_one", "tests/a.py::test_two"]}},
+    }
+    assert read_reach_record(written) == reach_run()
+    failed = reach_run(reach={}, failed_suites={"tests/a.py": "failed unmutated with exit code 1"})
+    assert read_reach_record(mutation_gate.reach_record(failed)) == failed
+    unmeasured = reach_run(reach={}, unmeasured_suites=["tests/a.py"])
+    assert read_reach_record(mutation_gate.reach_record(unmeasured)) == unmeasured
+    windows = mutation_gate.ReachRun(WINDOWS_LEG, 1, 1, "cd" * 20, {"tests/b.py": READ_REACH_OF}, {}, [])
+    assert read_reach_record(mutation_gate.reach_record(windows), WINDOWS_LEG) == windows
+
+
+def test_a_reach_shard_that_stopped_partway_leaves_the_suites_it_did_not_reach_unmeasured() -> None:
+    stopped = reach_run(reach={}, ended=False)
+    assert read_reach_record(mutation_gate.reach_record(stopped)) == replace(stopped, unmeasured_suites=["tests/a.py"])
+    # A shard whose step left no record measured nothing.
+    assert mutation_gate.unwritten_reach(LINUX_LEG, reach_selection(), 2) == mutation_gate.ReachRun(
+        LINUX_LEG, 2, 2, "cd" * 20, {}, {}, ["tests/b.py"], ended=False
+    )
+
+
+REACH_AT = ("reach", "tests/a.py")
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "message"),
+    [
+        (("leg",), WINDOWS_LEG, "record.json holds the Windows leg's reach, not the Linux leg's"),
+        (("shard",), 2, "record.json holds shard 2 of the Linux leg's reach, not shard 1"),
+        (("shards",), 3, "record.json deals the Linux leg's reach into 3 shards, not the 2 its selection deals"),
+        (("head",), "ef" * 20, f"record.json measured the reach at {'ef' * 20}, not {'cd' * 20}, the selection's"),
+        (
+            ("reach", "tests/b.py"),
+            {"seconds": 1, "collected": 0, "lines": {}, "tests": {}},
+            "record.json.reach.tests/b.py must be a suite of the shard, found tests/b.py",
+        ),
+        (
+            ("failed_suites",),
+            {"tests/a.py": "x"},
+            "record.json.failed_suites.tests/a.py must be a suite the record names once, found it twice",
+        ),
+        (
+            (*REACH_AT, "lines", "tools/other.py"),
+            [1],
+            "record.json.reach.tests/a.py.lines.tools/other.py must be a module the leg mutates, found tools/other.py",
+        ),
+        (
+            (*REACH_AT, "lines", PATH_MODULE),
+            [0],
+            "record.json.reach.tests/a.py.lines.tools/paths.py[0] must be an integer of at least 1, found integer 0",
+        ),
+        (
+            (*REACH_AT, "seconds"),
+            -1,
+            "record.json.reach.tests/a.py.seconds must be a number of at least 0, found -1",
+        ),
+        (
+            (*REACH_AT, "tests", PATH_MODULE, "9"),
+            ["t"],
+            "record.json.reach.tests/a.py.tests.tools/paths.py.9 must be a line the suite executed, found 9",
+        ),
+        (
+            (*REACH_AT, "tests", PATH_MODULE, "four"),
+            ["t"],
+            "record.json.reach.tests/a.py.tests.tools/paths.py.four must be a line the suite executed, found four",
+        ),
+        (
+            (*REACH_AT, "tests", PATH_MODULE, "4"),
+            [""],
+            "record.json.reach.tests/a.py.tests.tools/paths.py.4[0] must be a non-empty string, found an empty string",
+        ),
+    ],
+)
+def test_a_reach_record_the_reach_step_does_not_write_is_refused(
+    path: Sequence[str | int], value: object, message: str
+) -> None:
+    with pytest.raises(RecordError) as refused:
+        read_reach_record(set_field(mutation_gate.reach_record(reach_run()), path, value))
+    assert str(refused.value) == message
+
+
+def test_a_finished_reach_record_that_names_no_outcome_of_a_suite_or_names_a_shard_never_dealt_is_refused() -> None:
+    with pytest.raises(RecordError) as refused:
+        read_reach_record(mutation_gate.reach_record(reach_run(reach={})))
+    assert str(refused.value) == "record.json ended without measuring tests/a.py, which its shard was dealt"
+    with pytest.raises(RecordError) as refused:
+        read_reach_record(mutation_gate.reach_record(reach_run(shard=3)), shard=3)
+    assert str(refused.value) == "the selection deals the Linux leg's reach into 2 shards, so it has no shard 3"
 
 
 @pytest.mark.parametrize(
@@ -5847,72 +6149,142 @@ def many(count: int, module: str = "tools/calc.py", windows: bool = False) -> Se
     return SelectedModule(module, count, tuple(mutant(line, module) for line in range(1, count + 1)), (), windows)
 
 
-@pytest.mark.parametrize(
-    ("count", "shards"),
-    [(0, 0), (1, 1), (40, 1), (41, 2), (80, 2), (81, 3), (240, 6), (241, 7), (320, 8), (321, 8), (1000, 8)],
-)
-def test_a_legs_mutants_are_dealt_one_shard_for_each_forty_and_eight_at_most(count: int, shards: int) -> None:
-    # Pinned contract values: one shard for each 40 mutants, at most 8, which the workflow's matrix runs.
-    selected = Selected("origin/main", "3.8.0", (many(count),))
-    assert mutation_gate.leg_shards(LINUX_LEG, selected) == shards
-    assert mutation_gate.leg_shards(WINDOWS_LEG, selected) == 0
-
-
-def test_the_shards_deal_each_mutant_of_the_leg_once_in_shares_of_near_equal_length() -> None:
+def test_a_legs_shards_follow_the_deal_and_a_selection_read_without_one_holds_each_leg_in_one_shard() -> None:
     selected = Selected(
         "origin/main",
         "3.8.0",
-        (many(50, "tools/a.py"), many(37, "tools/b.py", windows=True), many(0, "tools/c.py")),
+        (many(5, "tools/a.py"), many(3, "tools/b.py", windows=True), many(0, "tools/c.py")),
     )
-    dealt = [mutation_gate.shard_places(LINUX_LEG, selected, shard) for shard in (1, 2, 3)]
-    # 87 mutants cut into runs of 29: the first holds a's first 29, the second a's last 21 and b's first 8.
-    assert [{module: len(places) for module, places in found.items()} for found in dealt] == [
-        {"tools/a.py": 29},
-        {"tools/a.py": 21, "tools/b.py": 8},
-        {"tools/b.py": 29},
+    assert mutation_gate.leg_shards(LINUX_LEG, selected) == 1
+    assert mutation_gate.shard_places(LINUX_LEG, selected, 1) == {
+        "tools/a.py": [0, 1, 2, 3, 4],
+        "tools/b.py": [0, 1, 2],
+    }
+    assert mutation_gate.leg_shards(WINDOWS_LEG, Selected("origin/main", "3.8.0", (many(5, "tools/a.py"),))) == 0
+    dealt = replace(
+        selected,
+        dealt={
+            LINUX_LEG: (2, {"tools/a.py": [1, 2, 1, 2, 1], "tools/b.py": [2, 2, 1]}),
+            WINDOWS_LEG: (1, {"tools/b.py": [1, 1, 1]}),
+        },
+    )
+    assert mutation_gate.leg_shards(LINUX_LEG, dealt) == 2
+    assert mutation_gate.shard_places(LINUX_LEG, dealt, 1) == {"tools/a.py": [0, 2, 4], "tools/b.py": [2]}
+    assert mutation_gate.shard_places(LINUX_LEG, dealt, 2) == {"tools/a.py": [1, 3], "tools/b.py": [0, 1]}
+    second = mutation_gate.shard_modules(LINUX_LEG, dealt, 2)
+    assert [(chosen.module, [found.line for found in chosen.mutants]) for chosen in second] == [
+        ("tools/a.py", [2, 4]),
+        ("tools/b.py", [1, 2]),
     ]
-    for module, count in (("tools/a.py", 50), ("tools/b.py", 37)):
-        assert sorted(place for found in dealt for place in found.get(module, [])) == list(range(count))
-    # The Windows leg deals only the modules it runs.
-    assert mutation_gate.leg_shards(WINDOWS_LEG, selected) == 1
-    assert mutation_gate.shard_places(WINDOWS_LEG, selected, 1) == {"tools/b.py": list(range(37))}
-    second = mutation_gate.shard_modules(LINUX_LEG, selected, 2)
-    assert [(chosen.module, len(chosen.mutants)) for chosen in second] == [("tools/a.py", 21), ("tools/b.py", 8)]
-    assert all(found.line == place + 1 for found, place in zip(second[0].mutants, dealt[1]["tools/a.py"], strict=True))
+    assert mutation_gate.shard_places(WINDOWS_LEG, dealt, 1) == {"tools/b.py": [0, 1, 2]}
+    # The deal is the deal step's, read beside the selection, never the selection's own record.
+    assert "dealt" not in selection_record(dealt)
 
 
-def test_a_modules_mutants_are_spread_across_its_shards_rather_than_cut_into_runs() -> None:
-    # A module's slow lines sit together, so a run of them would fill one shard's cap while shards of the same reach
-    # and the same count idle. Taken in turn, each shard holds every stretch of the module alike.
-    selected = Selected("origin/main", "3.8.0", (many(80),))
-    assert mutation_gate.shard_places(LINUX_LEG, selected, 1) == {"tools/calc.py": list(range(0, 80, 2))}
-    assert mutation_gate.shard_places(LINUX_LEG, selected, 2) == {"tools/calc.py": list(range(1, 80, 2))}
-    # Unequal shares are taken in proportion: 41 mutants in 2 shards give 20 and 21, the larger share first.
-    odd = Selected("origin/main", "3.8.0", (many(41),))
-    assert mutation_gate.dealt_shards(LINUX_LEG, odd) == {"tools/calc.py": [2, 1] * 20 + [2]}
-    # Three shards of 40 each take every third mutant, so each holds a third of every stretch of 30.
-    wide = Selected("origin/main", "3.8.0", (many(120),))
-    for shard in (1, 2, 3):
-        places = mutation_gate.shard_places(LINUX_LEG, wide, shard)["tools/calc.py"]
-        assert places == list(range(shard - 1, 120, 3))
-        assert all(sum(start <= place < start + 30 for place in places) == 10 for start in range(0, 120, 30))
+class RecordedReachFixtures(unittest.TestCase):
+    """A shard of the Linux leg over a fixture repository, run as the workflow runs it: the select step, the reach
+    step, and the deal step, then the leg on the reach they recorded, with the real suite runner."""
+
+    def recorded(self, root: Path, folder: Path) -> Selected:
+        """The select, reach, and deal steps' records in `folder`, and the selection with its deal."""
+        with mock.patch("sys.stdout", io.StringIO()), mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG):
+            mutation_gate.select_step(Gate(root, "main", 5, 2, GitClient(), stub_generator, refuse_reach), folder, {})
+            selected = read_selection(folder / "mutants.json")
+            reaching = Gate(root, "main", 5, 2, GitClient(), stub_generator, stub_reach, measure=measured)
+            run = reaching.reach_step(selected, 1)
+            (folder / "reach-linux-1.json").write_text(json.dumps(mutation_gate.reach_record(run)), encoding="utf-8")
+            mutation_gate.deal_step(reaching, folder, {})
+        return replace(selected, dealt=mutation_gate.read_deal(folder / "deal.json", selected))
+
+    def refusing_gate(self, root: Path) -> Gate:
+        """A gate whose reach and measurement canary fail a test that runs them, at a clock that never moves."""
+
+        def canary(reach: object) -> str:
+            raise AssertionError("a leg on recorded reach runs no measurement canary")
+
+        return Gate(root, "main", 5, 2, GitClient(), stub_generator, refuse_reach, measure=canary, clock=lambda: 100.0)
+
+    def test_a_shard_on_recorded_reach_measures_nothing_and_gives_its_mutants_the_whole_cap(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository"
+            FIXTURE.copy(root)
+            folder = Path(temporary) / "handed on"
+            selected = self.recorded(root, folder)
+            reach = mutation_gate.joined_reach(folder, selected, LINUX_LEG)
+            with (
+                mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
+                mock.patch("sys.stdout", io.StringIO()),
+            ):
+                found = self.refusing_gate(root).leg(selected, 1, reach=reach)
+        self.assertEqual((1, 1), (found.shard, found.shards))
+        self.assertEqual(([], {}), (found.unmeasured_suites, found.failed_suites))
+        self.assertNotIn(NOT_RUN, [outcome.status for outcome in found.outcomes["tools/calc.py"]])
+        self.assertNotIn(NOT_REACHED, [outcome.status for outcome in found.outcomes["tools/calc.py"]])
+        # The cap is 5 minutes of 2 workers, all of it the mutants'.
+        self.assertEqual(5 * 60 * 2, found.available)
+
+    def test_a_suite_its_reach_shard_left_unmeasured_leaves_the_legs_survivors_open(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository"
+            FIXTURE.copy(root)
+            folder = Path(temporary) / "handed on"
+            selected = self.recorded(root, folder)
+            calc = "tests/tools/test_calc.py"
+            stopped = mutation_gate.ReachRun(LINUX_LEG, 1, 1, selected.head, {}, {}, [], ended=False)
+            (folder / "reach-linux-1.json").write_text(
+                json.dumps(mutation_gate.reach_record(stopped)), encoding="utf-8"
+            )
+            reach = mutation_gate.joined_reach(folder, selected, LINUX_LEG)
+            with (
+                mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
+                mock.patch("sys.stdout", io.StringIO()),
+            ):
+                found = self.refusing_gate(root).leg(selected, 1, reach=reach)
+        self.assertEqual([calc], found.unmeasured_suites)
+        self.assertEqual({NOT_REACHED}, {outcome.status for outcome in found.outcomes["tools/calc.py"]})
+
+    def test_the_leg_step_runs_its_shard_on_the_deal_and_the_reach_records_beside_the_selection(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository"
+            FIXTURE.copy(root)
+            folder = Path(temporary) / "handed on"
+            selected = self.recorded(root, folder)
+            ran = LegRun(LINUX_LEG, 5, 1.0, 2, {}, {}, [], shard=1)
+            with (
+                mock.patch.object(Gate, "leg", return_value=ran) as leg,
+                mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
+                mock.patch("sys.stdout", io.StringIO()),
+            ):
+                self.assertEqual(0, mutation_gate.main(["leg", str(folder), "--shard", "1"], {}))
+            leg.assert_called_once_with(selected, 1, mock.ANY, mutation_gate.joined_reach(folder, selected, LINUX_LEG))
+            self.assertEqual(selected.dealt, leg.call_args.args[0].dealt)
+            # Without the deal, the shard has no mutants of its own to run.
+            (folder / "deal.json").unlink()
+            with (
+                mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
+                mock.patch("sys.stdout", io.StringIO()),
+                self.assertRaisesRegex(RecordError, r"^deal\.json cannot be read"),
+            ):
+                mutation_gate.main(["leg", str(folder), "--shard", "1"], {})
 
 
-def test_the_spread_keeps_each_shards_modules_so_no_reach_pass_grows() -> None:
-    # Two modules nearly every suite reaches, with 5 mutants, beside 286 of a module fewer suites reach.
-    # Its shards' reach passes measure the suites that reach their modules, so the widely reached modules stay in the
-    # one shard the cut puts them in, and only the large module's mutants spread across the other seven.
-    selected = Selected(
-        "origin/main",
-        "3.8.0",
-        (many(4, "tools/guard.py", True), many(1, "tools/io.py", True), many(286, "tools/checks.py", True)),
-    )
-    held = [set(mutation_gate.shard_places(WINDOWS_LEG, selected, shard)) for shard in range(1, 9)]
-    assert held == [{"tools/guard.py", "tools/io.py", "tools/checks.py"}] + [{"tools/checks.py"}] * 7
-    assert mutation_gate.shard_places(WINDOWS_LEG, selected, 1)["tools/guard.py"] == [0, 1, 2, 3]
+def test_the_join_refuses_a_legs_shards_without_the_deal_that_dealt_them() -> None:
+    # A leg with neither a deal nor a record reads as one shard stopped before its first, as a stopped deal job
+    # leaves every leg unrun; SplitRunFixtures shows its line.
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = Path(temporary)
+        write_sharded(folder, shard_run(1, lambda found: KILLED), shard_run(2, lambda found: KILLED))
+        assert mutation_gate.join(folder).finished
+        (folder / "deal.json").unlink()
+        with pytest.raises(RecordError) as refused:
+            mutation_gate.join(folder)
+    assert str(refused.value) == "the deal job wrote no deal.json, so the Linux leg's shards have no deal: read its log"
 
 
-SHARDED = Selected("origin/main", "3.8.0", (many(45),), "cd" * 20)
+# 45 mutants of one module, which the deal step dealt into two shards, each holding every other place.
+SHARDED = Selected(
+    "origin/main", "3.8.0", (many(45),), "cd" * 20, dealt={LINUX_LEG: (2, {"tools/calc.py": [2, 1] * 22 + [2]})}
+)
 
 
 def shard_run(shard: int, statuses: Callable[[Mutant], str], **fields: Any) -> LegRun:
@@ -5927,9 +6299,12 @@ def shard_run(shard: int, statuses: Callable[[Mutant], str], **fields: Any) -> L
 
 
 def write_sharded(folder: Path, *runs: LegRun, names: Sequence[str] = ()) -> None:
-    """The selection SHARDED and each shard's run, each in the file of its shard or of `names` at its place."""
+    """The selection SHARDED, its deal, and each shard's run, each in the file of its shard or of `names` at its
+    place."""
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "mutants.json").write_text(json.dumps(selection_record(SHARDED)), encoding="utf-8")
+    deal = mutation_gate.deal_record(SHARDED, SHARDED.dealt)
+    (folder / "deal.json").write_text(json.dumps(deal), encoding="utf-8")
     for index, run in enumerate(runs):
         name = names[index] if index < len(names) else f"outcomes-linux-{run.shard}.json"
         (folder / name).write_text(json.dumps(leg_record(run)), encoding="utf-8")
@@ -6184,10 +6559,24 @@ class LegStopFixtures(unittest.TestCase):
             (tree / "tools").mkdir(parents=True)
             # The bytes the selection's digest names, never with the platform's line endings.
             (tree / "tools" / "calc.py").write_bytes(CALC.encode())
-            (folder / "mutants.json").write_text(json.dumps(selection_record(self.SELECTED)), encoding="utf-8")
+            selected = self.SELECTED
+            if shard:
+                # A shard runs its share of the deal on the reach its leg's reach step recorded.
+                suite = "tests/test_calc.py"
+                selected = replace(
+                    selected, suites=(suite,), reach={LINUX_LEG: ((suite,),)}, unmeasurable={LINUX_LEG: ()}
+                )
+                deal = mutation_gate.deal_record(selected, {LINUX_LEG: (1, {"tools/calc.py": [1] * 5})})
+                (folder / "deal.json").write_text(json.dumps(deal), encoding="utf-8")
+                recorded = mutation_gate.ReachRun(
+                    LINUX_LEG, 1, 1, selected.head, {suite: stub_reach(tree, suite, None, 0.0)}, {}, []
+                )
+                record = mutation_gate.reach_record(recorded)
+                (folder / "reach-linux-1.json").write_text(json.dumps(record), encoding="utf-8")
+            (folder / "mutants.json").write_text(json.dumps(selection_record(selected)), encoding="utf-8")
             self.stopped_leg(folder, tree, reach, run, shard)
             name = f"outcomes-linux-{shard}.json" if shard else "outcomes-linux.json"
-            return read_leg(folder / name, self.SELECTED, LINUX_LEG, shard), mutation_gate.join(folder)
+            return read_leg(folder / name, selected, LINUX_LEG, shard), mutation_gate.join(folder)
 
     def test_a_leg_stopped_after_two_mutants_leaves_their_outcomes_and_the_rest_not_run(self) -> None:
         verdicts = iter((KILLED, SURVIVED))
@@ -6241,14 +6630,15 @@ class LegStopFixtures(unittest.TestCase):
         )
 
     def test_a_leg_stopped_in_its_reach_pass_leaves_every_mutant_not_run(self) -> None:
+        # Only the whole leg, as a local run writes it, measures its own reach; a shard reads its leg's recorded one.
         def reach(tree: Path, suite: str, modules: object, timeout: float) -> Reach:
             raise Stopped
 
         def run(tree: Path, suite: str, timeout: float, tests: Sequence[str]) -> str:
             raise AssertionError("no mutant runs once the reach pass stopped")
 
-        leg, result = self.run_stopped(reach, run)
-        self.assertEqual((1,), leg.stopped)
+        leg, result = self.run_stopped(reach, run, shard=0)
+        self.assertEqual((0,), leg.stopped)
         self.assertEqual([NOT_RUN] * 5, [found.status for found in leg.outcomes["tools/calc.py"]])
         self.assertFalse(result.finished)
         self.assertIn("5 of the 5 mutants of `tools/calc.py` did not run on Linux", result.text)
@@ -6279,7 +6669,13 @@ def test_a_shard_record_of_the_whole_leg_another_deal_or_another_shards_mutants_
 
 
 def test_a_shard_holding_a_module_only_another_shard_runs_names_the_shard() -> None:
-    selected = Selected("origin/main", "3.8.0", (many(41, "tools/a.py"), many(1, "tools/b.py")), "cd" * 20)
+    selected = Selected(
+        "origin/main",
+        "3.8.0",
+        (many(41, "tools/a.py"), many(1, "tools/b.py")),
+        "cd" * 20,
+        dealt={LINUX_LEG: (2, {"tools/a.py": [1] * 41, "tools/b.py": [2]})},
+    )
     (first,) = mutation_gate.shard_modules(LINUX_LEG, selected, 1)
     outcomes = {
         "tools/a.py": [Outcome(found, KILLED, ("t",)) for found in first.mutants],
@@ -6303,8 +6699,9 @@ def test_artifacts_downloaded_into_folders_of_their_own_are_read_and_a_name_foun
         for shard in (1, 2):
             write_sharded(folder / f"mutation-linux-{shard}", shard_run(shard, lambda found: KILLED))
             (folder / f"mutation-linux-{shard}" / "mutants.json").unlink()
+            (folder / f"mutation-linux-{shard}" / "deal.json").unlink()
         assert mutation_gate.join(folder).finished
-        write_sharded(folder)
+        (folder / "mutants.json").write_text(json.dumps(selection_record(SHARDED)), encoding="utf-8")
         with pytest.raises(RuntimeError) as stopped:
             mutation_gate.join(folder)
     assert str(stopped.value).startswith(f"{folder} holds mutants.json twice, at ")
@@ -6337,6 +6734,345 @@ def test_a_local_run_completes_a_sharded_leg_from_its_own_file() -> None:
     assert result.finished
 
 
+DEAL_MODULE = "tools/calc.py"
+
+
+def deal_mutant(line: int) -> Mutant:
+    return Mutant(DEAL_MODULE, line, "a", "b", Change(0, 0, ""), False, None)
+
+
+def deal_selection(lines: Sequence[int]) -> Selected:
+    """A selection of one module the Windows leg does not run, a mutant at each of `lines`, and its two reaching
+    suites dealt into a reach shard each."""
+    chosen = SelectedModule(DEAL_MODULE, len(lines), tuple(deal_mutant(line) for line in lines), (), False)
+    return Selected(
+        "origin/main",
+        "3.8.0",
+        (chosen,),
+        "cd" * 20,
+        ("tests/big.py", "tests/small.py"),
+        reach={LINUX_LEG: (("tests/big.py",), ("tests/small.py",))},
+        unmeasurable={LINUX_LEG: ()},
+    )
+
+
+def deal_reach(big: float, small: float, small_lines: Sequence[int]) -> dict[str, Reach]:
+    """The big suite executes line 1 alone, and the small one each of `small_lines`, each run whole."""
+    return {
+        "tests/big.py": Reach(big, {DEAL_MODULE: frozenset({1})}),
+        "tests/small.py": Reach(small, {DEAL_MODULE: frozenset(small_lines)}),
+    }
+
+
+def test_a_mutants_planned_seconds_are_every_planned_suites_share_of_its_time() -> None:
+    reach = {
+        "tests/a.py": Reach(10.0, {DEAL_MODULE: frozenset({3})}, {DEAL_MODULE: {3: frozenset({"t1", "t2"})}}, 4),
+        "tests/b.py": Reach(30.0, {DEAL_MODULE: frozenset({3})}),
+    }
+    # Half of tests/a.py's tests and the whole of tests/b.py: what the mutant costs when it survives both.
+    assert mutation_gate.planned_seconds(deal_mutant(3), reach) == 35.0
+    assert estimated_seconds(deal_mutant(3), reach) == 5.0
+    assert mutation_gate.planned_seconds(deal_mutant(4), reach) == 0.0
+
+
+def test_the_deal_weighs_each_mutant_by_its_planned_seconds_not_by_count() -> None:
+    lines = range(1, 12)
+    # A shard holds 40 minutes of 4 workers filled to 80%: 7,680 seconds. The import-time mutant at line 1 costs
+    # 7,000 and the ten others 400 each, so two shards: the costly one alone, and the ten together.
+    dealt = mutation_gate.dealt_mutants(LINUX_LEG, deal_selection(lines), deal_reach(7000.0, 400.0, range(2, 12)))
+    assert dealt == (2, {DEAL_MODULE: [1] + [2] * 10})
+
+
+def test_the_deal_needs_a_shard_a_mutant_at_most_and_stops_at_eight() -> None:
+    def shards(count: int, seconds: float) -> int:
+        lines = range(2, 2 + count)
+        return mutation_gate.dealt_mutants(LINUX_LEG, deal_selection(lines), deal_reach(1.0, seconds, lines))[0]
+
+    assert shards(3, 7680.0) == 3
+    assert shards(20, 7680.0) == 8
+    # Three mutants never fill four shards, and mutants no suite reaches cost nothing, so one shard holds them.
+    assert shards(3, 100000.0) == 3
+    assert shards(5, 0.0) == 1
+
+
+def test_mutants_no_suite_reaches_still_fill_every_shard_the_count_names() -> None:
+    # One mutant costs 30,000 seconds, four shards' worth, and two cost nothing, since no suite reaches their lines;
+    # at most one shard a mutant makes three, and each must hold one, or the deal's reader refuses the empty one.
+    selected = deal_selection([1, 2, 3])
+    dealt = mutation_gate.dealt_mutants(LINUX_LEG, selected, deal_reach(30000.0, 0.0, []))
+    assert dealt == (3, {DEAL_MODULE: [1, 2, 3]})
+    with tempfile.TemporaryDirectory() as temporary:
+        path = Path(temporary) / "deal.json"
+        path.write_text(json.dumps(mutation_gate.deal_record(selected, {LINUX_LEG: dealt})), encoding="utf-8")
+        assert mutation_gate.read_deal(path, selected) == {LINUX_LEG: dealt}
+
+
+def joined_deal_reach() -> Any:
+    """The Linux leg's reach of deal_selection(range(1, 12)), joined from its two shards."""
+    return mutation_gate.ReachRun(
+        LINUX_LEG, 0, 2, "cd" * 20, deal_reach(7000.0, 400.0, range(2, 12)), {}, [], ended=True
+    )
+
+
+def write_deal_reach(folder: Path, selected: Selected, second: bool = True) -> None:
+    """The Linux leg's reach records of deal_selection, each shard's own share; the second left out when not
+    `second`."""
+    reach = deal_reach(7000.0, 400.0, range(2, 12))
+    for shard, suite in ((1, "tests/big.py"), (2, "tests/small.py")):
+        if shard == 2 and not second:
+            continue
+        run = mutation_gate.ReachRun(LINUX_LEG, shard, 2, selected.head, {suite: reach[suite]}, {}, [])
+        (folder / f"reach-linux-{shard}.json").write_text(json.dumps(mutation_gate.reach_record(run)), encoding="utf-8")
+
+
+def test_a_legs_reach_joins_its_shards_and_a_shard_with_no_record_and_the_unmeasurable_suites_go_unmeasured() -> None:
+    selected = replace(
+        deal_selection(range(1, 12)),
+        suites=("tests/big.py", "tests/small.py", "tests/long.py"),
+        unmeasurable={LINUX_LEG: ("tests/long.py",)},
+    )
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = Path(temporary)
+        write_deal_reach(folder, selected)
+        assert mutation_gate.joined_reach(folder, selected, LINUX_LEG) == replace(
+            joined_deal_reach(), unmeasured_suites=["tests/long.py"]
+        )
+        (folder / "reach-linux-2.json").unlink()
+        assert mutation_gate.joined_reach(folder, selected, LINUX_LEG) == mutation_gate.ReachRun(
+            LINUX_LEG,
+            0,
+            2,
+            "cd" * 20,
+            {"tests/big.py": deal_reach(7000.0, 400.0, ())["tests/big.py"]},
+            {},
+            ["tests/small.py", "tests/long.py"],
+            ended=False,
+        )
+
+
+def test_the_deal_record_reads_back_and_one_the_deal_step_does_not_write_is_refused() -> None:
+    selected = deal_selection(range(1, 12))
+    dealt = {LINUX_LEG: (2, {DEAL_MODULE: [1] + [2] * 10})}
+    written = mutation_gate.deal_record(selected, dealt)
+    assert written == {"head": "cd" * 20, "legs": {LINUX_LEG: {"shards": 2, "places": {DEAL_MODULE: [1] + [2] * 10}}}}
+
+    def read(record: dict[str, Any]) -> Any:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "deal.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+            return mutation_gate.read_deal(path, selected)
+
+    assert read(written) == dealt
+    refusals = [
+        (
+            {**written, "head": "ef" * 20},
+            f"deal.json dealt the mutants at {'ef' * 20}, not {'cd' * 20}, the selection's",
+        ),
+        ({**written, "legs": {}}, "deal.json deals no shard of the Linux leg, whose mutants the selection runs"),
+        (
+            {**written, "legs": {**written["legs"], WINDOWS_LEG: {"shards": 1, "places": {}}}},
+            "deal.json deals the Windows leg, which runs none of the selection's mutants",
+        ),
+        (
+            set_field(json.loads(json.dumps(written)), ("legs", LINUX_LEG, "places", DEAL_MODULE), [1] * 10),
+            "deal.json deals 10 of tools/calc.py's mutants on the Linux leg, not one for each of its 11",
+        ),
+        (
+            set_field(json.loads(json.dumps(written)), ("legs", LINUX_LEG, "places"), {}),
+            "deal.json deals 0 of tools/calc.py's mutants on the Linux leg, not one for each of its 11",
+        ),
+        (
+            set_field(json.loads(json.dumps(written)), ("legs", LINUX_LEG, "places", DEAL_MODULE, 0), 3),
+            "deal.json.legs.Linux.places.tools/calc.py[0] must be an integer from 1 to 2, found integer 3",
+        ),
+        (
+            set_field(json.loads(json.dumps(written)), ("legs", LINUX_LEG, "places", DEAL_MODULE, 0), 2),
+            "deal.json deals no mutant to shard 1 of the Linux leg",
+        ),
+        (
+            set_field(json.loads(json.dumps(written)), ("legs", LINUX_LEG, "shards"), 9),
+            "deal.json.legs.Linux.shards must be an integer from 1 to 8, found integer 9",
+        ),
+        (
+            set_field(json.loads(json.dumps(written)), ("legs", LINUX_LEG, "places", "tools/other.py"), [1]),
+            "deal.json deals tools/other.py, whose mutants the Linux leg does not run",
+        ),
+    ]
+    for record, message in refusals:
+        with pytest.raises(RecordError) as refused:
+            read(record)
+        assert str(refused.value) == message
+
+
+def test_the_deal_step_deals_each_legs_mutants_from_its_reach_records_and_names_each_legs_shards() -> None:
+    selected = deal_selection(range(1, 12))
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = Path(temporary)
+        (folder / "mutants.json").write_text(json.dumps(selection_record(selected)), encoding="utf-8")
+        write_deal_reach(folder, selected)
+        outputs = folder / "outputs.txt"
+        with mock.patch("sys.stdout", io.StringIO()) as printed:
+            assert mutation_gate.main(["deal", str(folder)], {"GITHUB_OUTPUT": str(outputs)}) == 0
+        assert outputs.read_text(encoding="utf-8") == "linux=[1, 2]\nwindows=[]\n"
+        assert printed.getvalue() == "The Linux leg runs in 2 shards\n"
+        assert mutation_gate.read_deal(folder / "deal.json", selected) == {
+            LINUX_LEG: (2, {DEAL_MODULE: [1] + [2] * 10})
+        }
+        # Without the second shard's record, the ten mutants only the small suite reaches cost nothing yet.
+        (folder / "reach-linux-2.json").unlink()
+        outputs.unlink()
+        with mock.patch("sys.stdout", io.StringIO()):
+            assert mutation_gate.main(["deal", str(folder)], {"GITHUB_OUTPUT": str(outputs)}) == 0
+        assert outputs.read_text(encoding="utf-8") == "linux=[1]\nwindows=[]\n"
+
+
+def test_the_deal_step_warns_when_a_legs_mutants_need_more_than_its_eight_shards_hold() -> None:
+    lines = range(2, 30)
+    selected = deal_selection(lines)
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = Path(temporary)
+        (folder / "mutants.json").write_text(json.dumps(selection_record(selected)), encoding="utf-8")
+        for shard, suite in ((1, "tests/big.py"), (2, "tests/small.py")):
+            reach = deal_reach(1.0, 3000.0, lines)
+            run = mutation_gate.ReachRun(LINUX_LEG, shard, 2, selected.head, {suite: reach[suite]}, {}, [])
+            (folder / f"reach-linux-{shard}.json").write_text(
+                json.dumps(mutation_gate.reach_record(run)), encoding="utf-8"
+            )
+        with mock.patch("sys.stdout", io.StringIO()) as printed:
+            assert mutation_gate.main(["deal", str(folder)], {}) == 0
+    # 28 mutants of 3,000 seconds need 1,400 worker-minutes, and eight shards hold 1,280.
+    assert printed.getvalue() == (
+        "::warning title=Mutation gate too large::Too large for the Linux leg's cap: its mutants were estimated to "
+        "need 1400 worker-minutes once its reach was measured, each at its first suite's unmutated time, and its cap "
+        "left 1280 worker-minutes, so split the change to `tools/calc.py` (1400 worker-minutes), whose changed lines "
+        "alone need more than that.\nThe Linux leg runs in 8 shards\n"
+    )
+
+
+class ReachStepFixtures(unittest.TestCase):
+    """The reach step over a fixture repository: real worktrees, the select step's real deal, and the reach stubbed,
+    since coverage.py is not a development dependency."""
+
+    def selected(self, root: Path, folder: Path) -> Selected:
+        mutation_gate.select_step(Gate(root, "main", 5, 2, GitClient(), stub_generator, refuse_reach), folder, {})
+        return read_selection(folder / "mutants.json")
+
+    def test_a_reach_shard_measures_its_suites_for_an_hour_and_hands_on_its_run_as_it_goes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository"
+            FIXTURE.copy(root)
+            folder = Path(temporary) / "handed on"
+            with mock.patch("sys.stdout", io.StringIO()):
+                selected = self.selected(root, folder)
+            calc = "tests/tools/test_calc.py"
+            self.assertEqual(((calc,),), selected.reach[LINUX_LEG])
+            gate = Gate(root, "main", 5, 2, GitClient(), stub_generator, stub_reach, clock=lambda: 100.0)
+            gate = replace(gate, measure=measured)
+            written: list[Any] = []
+            with (
+                mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
+                mock.patch.object(mutation_gate, "measure_reach", wraps=mutation_gate.measure_reach) as measuring,
+                mock.patch("sys.stdout", io.StringIO()),
+            ):
+                run = gate.reach_step(selected, 1, written.append)
+            path = folder / "reach-linux-1.json"
+            path.write_text(json.dumps(mutation_gate.reach_record(run)), encoding="utf-8")
+            read = mutation_gate.read_reach(path, selected, LINUX_LEG, 1)
+        reached = stub_reach(root, calc, (), 0.0)
+        self.assertEqual(mutation_gate.ReachRun(LINUX_LEG, 1, 1, selected.head, {calc: reached}, {}, []), run)
+        self.assertEqual(run, read)
+        # The reach gets the shard's whole hour from its start, not a share of a leg's cap.
+        self.assertEqual(100.0 + 60 * 60, measuring.call_args.args[3])
+        # A record before the first suite, once the measurement canary passes, and one after each suite, each marked
+        # as stopped before the step's end.
+        self.assertEqual(
+            [
+                mutation_gate.ReachRun(LINUX_LEG, 1, 1, selected.head, {}, {}, [], ended=False),
+                mutation_gate.ReachRun(LINUX_LEG, 1, 1, selected.head, {calc: reached}, {}, [], ended=False),
+            ],
+            written,
+        )
+
+    def test_a_reach_shard_hands_on_each_suite_that_failed_or_its_hour_left_unmeasured(self) -> None:
+        calc, failing, slow = "tests/tools/test_calc.py", "tests/tools/test_failing.py", "tests/tools/test_slow.py"
+
+        def reach(tree: Path, suite: str, modules: object, timeout: float) -> Reach | str | ReachTimedOut:
+            if suite == failing:
+                return "failed unmutated with exit code 1"
+            if suite == slow:
+                return ReachTimedOut()
+            return stub_reach(tree, suite, modules, timeout)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository"
+            FIXTURE.copy(root)
+            folder = Path(temporary) / "handed on"
+            with mock.patch("sys.stdout", io.StringIO()):
+                selected = self.selected(root, folder)
+            selected = replace(selected, suites=(calc, failing, slow), reach={LINUX_LEG: ((calc, failing, slow),)})
+            gate = Gate(root, "main", 5, 2, GitClient(), stub_generator, reach, measure=measured, clock=lambda: 100.0)
+            written: list[Any] = []
+            with (
+                mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
+                mock.patch("sys.stdout", io.StringIO()),
+            ):
+                run = gate.reach_step(selected, 1, written.append)
+            path = folder / "reach-linux-1.json"
+            path.write_text(json.dumps(mutation_gate.reach_record(run)), encoding="utf-8")
+            read = mutation_gate.read_reach(path, selected, LINUX_LEG, 1)
+        reached = stub_reach(root, calc, (), 0.0)
+        failed = {failing: "failed unmutated with exit code 1"}
+        self.assertEqual(mutation_gate.ReachRun(LINUX_LEG, 1, 1, selected.head, {calc: reached}, failed, [slow]), run)
+        self.assertEqual(run, read)
+        # The suites end on two workers in either order, so the records after the first are compared by what the last
+        # one holds: every suite's outcome, the step still marked as not ended.
+        self.assertEqual(4, len(written))
+        self.assertEqual(mutation_gate.ReachRun(LINUX_LEG, 1, 1, selected.head, {}, {}, [], ended=False), written[0])
+        self.assertEqual(replace(run, ended=False), written[-1])
+
+    def test_a_reach_shard_the_selection_never_dealt_another_head_or_a_refused_canary_stops_the_step(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository"
+            FIXTURE.copy(root)
+            with mock.patch("sys.stdout", io.StringIO()):
+                selected = self.selected(root, Path(temporary) / "folder")
+            gate = Gate(root, "main", 5, 2, GitClient(), stub_generator, refuse_reach, measure=measured)
+            written: list[Any] = []
+            with mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG):
+                with self.assertRaisesRegex(
+                    RuntimeError, r"^the selection deals the Linux leg's reach into 1 shards, so it has no shard 2$"
+                ):
+                    gate.reach_step(selected, 2, written.append)
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    rf"^HEAD is {selected.head}, not {'ab' * 20}, the commit the select step made the mutants at, "
+                    r"so this shard's suites would measure their reach at another commit$",
+                ):
+                    gate.reach_step(replace(selected, head="ab" * 20), 1, written.append)
+                refusing = replace(gate, measure=lambda reach: "the canary refused")
+                with self.assertRaisesRegex(RuntimeError, r"^the canary refused$"):
+                    refusing.reach_step(selected, 1, written.append)
+        self.assertEqual([], written)
+
+    def test_the_reach_step_writes_its_shards_record_and_names_the_shard_it_measures(self) -> None:
+        run = mutation_gate.ReachRun(LINUX_LEG, 1, 1, "cd" * 20, {}, {}, ["tests/tools/test_calc.py"])
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            (folder / "mutants.json").write_text(json.dumps(selection_record(reach_selection())), encoding="utf-8")
+            with (
+                mock.patch.object(Gate, "reach_step", return_value=run) as step,
+                mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
+                mock.patch("sys.stdout", io.StringIO()),
+            ):
+                self.assertEqual(0, mutation_gate.main(["reach", str(folder), "--shard", "2"], {}))
+            step.assert_called_once_with(reach_selection(), 2, mock.ANY)
+            written = json.loads((folder / "reach-linux-2.json").read_text(encoding="utf-8"))
+            self.assertEqual(mutation_gate.reach_record(run), written)
+            for missing in ([], ["--shard", "0"]):
+                with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                    mutation_gate.main(["reach", str(folder), *missing], {})
+
+
 class ShardStepFixtures(unittest.TestCase):
     """The leg step of one shard, with the worktrees and the leg's run replaced, so only what it is handed shows."""
 
@@ -6347,7 +7083,12 @@ class ShardStepFixtures(unittest.TestCase):
         handed: list[list[SelectedModule]] = []
 
         def run_leg(
-            name: str, trees: object, modules: list[SelectedModule], started: float, progress: object = None
+            name: str,
+            trees: object,
+            modules: list[SelectedModule],
+            started: float,
+            progress: object = None,
+            recorded: object = None,
         ) -> LegRun:
             handed.append(modules)
             return LegRun(name, 40, 1.0, 4, {}, {}, [])
@@ -6380,22 +7121,26 @@ class ShardStepFixtures(unittest.TestCase):
                 mock.patch("sys.stdout", io.StringIO()) as printed,
             ):
                 self.assertEqual(0, mutation_gate.main(["select", str(folder)], {"GITHUB_OUTPUT": str(outputs)}))
-            self.assertEqual("linux=[1, 2]\nwindows=[]\n", outputs.read_text(encoding="utf-8"))
-            self.assertIn("The Linux leg runs in 2 shards\n", printed.getvalue())
+            # The deal step, not the select step, names each leg's shards.
+            self.assertEqual("linux_reach=[]\nwindows_reach=[]\n", outputs.read_text(encoding="utf-8"))
+            self.assertNotIn("The Linux leg runs in", printed.getvalue())
+            deal = mutation_gate.deal_record(SHARDED, SHARDED.dealt)
+            (folder / "deal.json").write_text(json.dumps(deal), encoding="utf-8")
             with (
                 mock.patch.object(Gate, "leg", return_value=shard) as leg,
                 mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
                 mock.patch("sys.stdout", io.StringIO()),
             ):
                 self.assertEqual(0, mutation_gate.main(["leg", str(folder), "--shard", "2"], {}))
-            leg.assert_called_once_with(SHARDED, 2, mock.ANY)
+            leg.assert_called_once_with(SHARDED, 2, mock.ANY, mock.ANY)
+            self.assertEqual(SHARDED.dealt, leg.call_args.args[0].dealt)
             with (
                 mock.patch.object(Gate, "leg", return_value=shard_run(1, lambda found: KILLED)) as first,
                 mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
                 mock.patch("sys.stdout", io.StringIO()),
             ):
                 self.assertEqual(0, mutation_gate.main(["leg", str(folder), "--shard", "1"], {}))
-            first.assert_called_once_with(SHARDED, 1, mock.ANY)
+            first.assert_called_once_with(SHARDED, 1, mock.ANY, mock.ANY)
             self.assertEqual(shard, read_leg(folder / "outcomes-linux-2.json", SHARDED, LINUX_LEG, 2))
             self.assertFalse((folder / "outcomes-linux.json").exists())
             with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
@@ -6447,7 +7192,7 @@ class CarryFixtures(unittest.TestCase):
     def assert_runs(self, reason: str) -> None:
         selected, printed, outputs = self.select()
         self.assertIsNone(selected.carried)
-        self.assertEqual("linux=[1]\nwindows=[]\n", outputs)
+        self.assertEqual("linux_reach=[1]\nwindows_reach=[]\n", outputs)
         self.assertIn(f"The mutants run, rather than carry {VERDICT_RUN}'s verdict, since {reason}\n", printed)
 
     def test_a_run_of_the_tree_the_verdict_tested_carries_it_and_the_join_names_its_run(self) -> None:
@@ -6457,7 +7202,7 @@ class CarryFixtures(unittest.TestCase):
         result = mutation_gate.join(self.folder)
         self.assertEqual(mutation_gate.Carried(VERDICT_RUN, tested, VERDICT_SUMMARY), selected.carried)
         self.assertEqual(("tests/tools/test_calc.py",), selected.suites)
-        self.assertEqual("linux=[]\nwindows=[]\n", outputs)
+        self.assertEqual("linux_reach=[]\nwindows_reach=[]\n", outputs)
         self.assertIn(f"Carried forward the verdict of {VERDICT_RUN}, which judged these mutants\n", printed)
         self.assertTrue(result.finished)
         self.assertEqual(
@@ -6603,7 +7348,7 @@ class CarryFixtures(unittest.TestCase):
         self.commit({"docs.md": "only documentation\n"})
         selected, printed, outputs = self.select()
         self.assertEqual(("", None), (printed, selected.carried))
-        self.assertEqual("linux=[]\nwindows=[]\n", outputs)
+        self.assertEqual("linux_reach=[]\nwindows_reach=[]\n", outputs)
 
 
 SAVE_ENVIRONMENT = {
@@ -6695,6 +7440,38 @@ class SaveVerdictFixtures(unittest.TestCase):
         self.assertIsInstance(gate, Gate)
         self.assertEqual(mutation_gate.REPOSITORY_ROOT, gate.root)
 
+    def test_the_join_names_the_commit_it_tested_and_leaves_that_line_out_of_the_verdict(self) -> None:
+        head = git(self.root, "rev-parse", "HEAD").strip()
+        self.leg(KILLED)
+        result = mutation_gate.join(self.folder)
+        self.assertEqual("", read_selection(self.folder / "mutants.json").pull_head)
+        self.assertEqual(f"\n**Tested:** `{head}`.\n", result.tested)
+        self.assertNotIn(head, result.text)
+        self.assertEqual(result.text, mutation_gate.read_verdict(self.save()).summary)
+
+    def test_a_pull_requests_run_names_its_head_merged_into_the_base(self) -> None:
+        # A pull request's run checks out the merge of its head into its base, whose second parent is that head.
+        pulled = git(self.root, "rev-parse", "HEAD").strip()
+        git(self.root, "switch", "--quiet", "--detach", "main")
+        git(self.root, "merge", "--quiet", "--no-ff", "--no-edit", pulled)
+        merged = git(self.root, "rev-parse", "HEAD").strip()
+        with mock.patch("sys.stdout", io.StringIO()):
+            mutation_gate.select_step(self.gate, self.folder, {})
+        selected = read_selection(self.folder / "mutants.json")
+        self.assertEqual((merged, pulled), (selected.head, selected.pull_head))
+        self.leg(KILLED)
+        tested = (
+            f"\n**Tested:** the pull request's head `{pulled}`, merged into `main` as `{merged}`; a later push to "
+            "the pull request is not judged here.\n"
+        )
+        self.assertEqual(tested, mutation_gate.join(self.folder).tested)
+        summary = self.folder / "summary.md"
+        environment = {**SAVE_ENVIRONMENT, "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(self.outputs)}
+        with mock.patch.object(mutation_gate, "save_verdict"), mock.patch("sys.stdout", io.StringIO()) as printed:
+            self.assertEqual(0, mutation_gate.main(["--base", "main", "join", str(self.folder)], environment))
+        self.assertTrue(printed.getvalue().endswith(tested))
+        self.assertTrue(summary.read_text(encoding="utf-8").endswith(tested))
+
     def test_a_finished_run_with_no_mutant_to_run_leaves_no_verdict(self) -> None:
         path = self.folder / "mutants.json"
         record = json.loads(path.read_text(encoding="utf-8"))
@@ -6714,7 +7491,16 @@ def test_a_sharded_legs_line_gives_its_longest_shards_minutes() -> None:
 
 
 # A Linux-only module and one both legs run, so the Windows leg deals only the second's mutants: 2 shards, not 3.
-MIXED = Selected("origin/main", "3.8.0", (many(41, "tools/a.py"), many(41, "tools/b.py", windows=True)), "cd" * 20)
+MIXED = Selected(
+    "origin/main",
+    "3.8.0",
+    (many(41, "tools/a.py"), many(41, "tools/b.py", windows=True)),
+    "cd" * 20,
+    dealt={
+        LINUX_LEG: (3, {"tools/a.py": [1, 2, 3] * 13 + [1, 2], "tools/b.py": [3, 1, 2] * 13 + [3, 1]}),
+        WINDOWS_LEG: (2, {"tools/b.py": [2, 1] * 20 + [2]}),
+    },
+)
 
 
 def mixed_shard(leg: str, shard: int) -> LegRun:
@@ -6739,6 +7525,7 @@ def test_the_windows_leg_deals_and_joins_only_the_modules_it_runs() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary)
         (folder / "mutants.json").write_text(json.dumps(selection_record(MIXED)), encoding="utf-8")
+        (folder / "deal.json").write_text(json.dumps(mutation_gate.deal_record(MIXED, MIXED.dealt)), encoding="utf-8")
         for leg, count in ((LINUX_LEG, 3), (WINDOWS_LEG, 2)):
             for shard in range(1, count + 1):
                 (folder / mutation_gate.shard_name(leg, shard)).write_text(
@@ -6751,14 +7538,19 @@ def test_the_windows_leg_deals_and_joins_only_the_modules_it_runs() -> None:
     assert (linux.shards, windows.shards) == (3, 2)
 
 
-def test_the_windows_legs_step_runs_its_own_shards_and_the_select_step_names_them() -> None:
+def test_the_windows_legs_step_runs_its_own_shards_of_the_deal_and_the_select_step_names_only_its_reach() -> None:
     git_client = mock.create_autospec(GitClient, instance=True)
     git_client.output.return_value = MIXED.head + "\n"
     gate = Gate(Path(), "main", 40, 4, git_client)
     handed: list[list[SelectedModule]] = []
 
     def run_leg(
-        name: str, trees: object, modules: list[SelectedModule], started: float, progress: object = None
+        name: str,
+        trees: object,
+        modules: list[SelectedModule],
+        started: float,
+        progress: object = None,
+        recorded: object = None,
     ) -> LegRun:
         handed.append(modules)
         return LegRun(name, 40, 1.0, 4, {}, {}, [])
@@ -6780,7 +7572,7 @@ def test_the_windows_legs_step_runs_its_own_shards_and_the_select_step_names_the
         outputs = Path(temporary) / "outputs.txt"
         with mock.patch.object(Gate, "selection", return_value=MIXED), mock.patch("sys.stdout", io.StringIO()):
             mutation_gate.main(["select", str(Path(temporary) / "handed on")], {"GITHUB_OUTPUT": str(outputs)})
-        assert outputs.read_text(encoding="utf-8") == "linux=[1, 2, 3]\nwindows=[1, 2]\n"
+        assert outputs.read_text(encoding="utf-8") == "linux_reach=[]\nwindows_reach=[]\n"
 
 
 def test_a_whole_legs_record_of_a_selection_dealt_into_shards_reads_as_one_shard() -> None:
@@ -7366,6 +8158,24 @@ def test_each_legs_run_step_ends_after_the_gates_stop_and_before_its_job_so_the_
         assert (run.get("timeout-minutes"), job["timeout-minutes"], upload.get("if")) == ("52", "60", "always()")
         stop = mutation_gate.DEFAULT_MINUTES + mutation_gate.STOP_GRACE_MINUTES
         assert stop < int(str(run["timeout-minutes"])) < int(str(job["timeout-minutes"]))
+
+
+def test_each_reach_step_ends_after_its_hour_and_before_its_job_so_the_reach_is_uploaded() -> None:
+    workflow = read_workflow((REPOSITORY / ".github" / "workflows" / "mutation.yml").read_text(encoding="utf-8"))
+    assert isinstance(workflow, dict)
+    jobs = workflow["jobs"]
+    assert isinstance(jobs, dict)
+    # A reach shard measures its suites for at most an hour, each suite bounded by what is left of it.
+    assert mutation_gate.REACH_MINUTES == 60
+    for leg in ("linux", "windows"):
+        job = jobs[f"reach-{leg}"]
+        assert isinstance(job, dict)
+        steps = job["steps"]
+        assert isinstance(steps, list)
+        run = next(step for step in steps if isinstance(step, dict) and step.get("name") == "Measure the reach")
+        upload = next(step for step in steps if isinstance(step, dict) and step.get("name") == "Upload the reach")
+        assert (run.get("timeout-minutes"), job["timeout-minutes"], upload.get("if")) == ("68", "80", "always()")
+        assert mutation_gate.REACH_MINUTES < int(str(run["timeout-minutes"])) < int(str(job["timeout-minutes"]))
 
 
 def test_a_reach_folder_that_cannot_be_listed_cannot_rule_out_late_data() -> None:

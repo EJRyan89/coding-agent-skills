@@ -54,6 +54,10 @@ STATUS_WORDS_ELSEWHERE: dict[str, tuple[str, str]] = {
     for profile, condition in review_runtime.SUITE_CONDITIONS.items()
     for name in (review_runtime.SUITE_PROFILES[profile], *review_runtime.SUITE_PROFILE_FILES.get(profile, ()))
 }
+# The kinds of line the audit-skill inventory's status_lines gives that status_line_problems reads, each a finding
+# but UNREAD_EXIT, which names what an EXIT_UNREAD rests on. SCRIPT_UNREAD and WITHHELD are given only under a review's
+# confinement, which validation never sets, so they are not read and would fail as unknown.
+STATUS_LINE_KINDS = frozenset({"SCRIPT_MISSING", "UNEXPLAINED", "UNPRINTED", "EXIT_MISMATCH", "EXIT_UNREAD"})
 # Where a suite profile's files are placed among a copy of their owner's references, so no name of the owner's own
 # collides with one of theirs.
 SUITE_PROFILE_COPIES = "references/suite-profile"
@@ -149,11 +153,13 @@ def skill_grant_problems(
 def status_line_problems(root: Path, skill_files: list[Path] | None = None) -> list[str]:
     """Report each status line a skill's Markdown and its scripts disagree on: a line a script the skill runs prints
     whose first word the Markdown never names, a status word the Markdown names as output that none of the scripts
-    the skill reaches prints, and an exit code it states that none of them uses, or none uses as far as the inventory
-    reads when one of them exits with a code the inventory cannot read.
+    the skill reaches prints, an exit code it states that none of them uses, or none uses as far as the inventory
+    reads when one of them exits with a code the inventory cannot read, and a command naming a script that does not
+    exist, which fails on every run and whose lines go uncompared.
 
-    The comparison is the audit-skill inventory's status_lines, so the audit and this policy cannot disagree. A line
-    the agent need not act on is named as such in the Markdown, which is how a reader learns it needs nothing.
+    The comparison is the audit-skill inventory's status_lines, so the audit and this policy cannot disagree: a kind
+    of line the policy does not read, which STATUS_LINE_KINDS names, fails by its line rather than passing unread. A
+    line the agent need not act on is named as such in the Markdown, which is how a reader learns it needs nothing.
     An UNREAD_EXIT line has no finding of its own, as audit-skill's SKILL.md says: it names an exit an EXIT_UNREAD
     rests on by its expression as written, which may hold spaces, so it is passed over before a line is split.
     """
@@ -172,9 +178,23 @@ def status_line_problems(root: Path, skill_files: list[Path] | None = None) -> l
             kind, _, detail = line.partition(" ")
             if kind == "UNREAD_EXIT":
                 continue
+            if kind not in STATUS_LINE_KINDS:
+                problems.append(
+                    f"{shown(skill_md.as_posix())}: the audit-skill inventory reports {line!r}, a kind of status line "
+                    "this policy does not read, so the audit and validation would disagree on it; read it in "
+                    "status_line_problems as audit-skill's SKILL.md reads it"
+                )
+                continue
+            # Each kind read here ends in a path, a line number, and a word or a script, none of which holds a space,
+            # so the detail splits from the right and a path holding one stays whole.
             path, number, word = detail.rsplit(" ", 2)
             where = f"{shown(path)}:{number}"
-            if kind == "UNEXPLAINED":
+            if kind == "SCRIPT_MISSING":
+                problems.append(
+                    f"{where} runs {word}, which does not exist, so the command fails on every run; correct the path "
+                    f"or add the script; see {RESULTS_DOC}"
+                )
+            elif kind == "UNEXPLAINED":
                 problems.append(
                     f"{where} prints a line starting {word}, which {shown(skill_md.as_posix())} never names; name it "
                     f"where the agent acts on it, or say why the agent need not; see {RESULTS_DOC}"

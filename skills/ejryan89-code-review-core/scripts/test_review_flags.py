@@ -154,6 +154,16 @@ class FlagTests(unittest.TestCase):
                 )
                 self.assertEqual(before, path.read_bytes())
 
+    def test_a_first_flag_whose_lock_is_refused_leaves_the_store_s_folder_as_it_was(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "flags.json"
+            with (
+                mock.patch.object(file_lock, "_lock", side_effect=OSError(errno.ENOTSUP, "No locks available")),
+                self.assertRaisesRegex(PersistenceError, "^Cannot lock "),
+            ):
+                add_flag(path, category="Guideline", body="Consider a repository rule.")
+            self.assertEqual([], list(Path(temporary).iterdir()))
+
     def test_a_flag_names_its_review_by_record_hash_only_beside_a_finding(self) -> None:
         finding: dict[str, Any] = {
             "repository": "example/one",

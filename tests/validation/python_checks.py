@@ -259,7 +259,7 @@ CEILING_REMEDIES = {
     "max-args": "group the arguments that travel together into a dataclass or an options object instead",
     "max-positional-args": "make the later parameters keyword-only instead",
 }
-BLIND_EXCEPT_CEILING = 14
+BLIND_EXCEPT_CEILING = 13
 BLIND_EXCEPT = "BLE001"
 
 

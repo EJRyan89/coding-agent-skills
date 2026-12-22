@@ -1,4 +1,4 @@
-"""Each concept read in one helper is read only through it: the hub guard's place lookups, closing references, a
+"""Each concept read in one helper is read only through it: the place lookups, closing references, a
 checkout's status, a pull request's files, a repository path read from a snapshot, an owner/name pattern, a review's
 identity, and a Markdown escape.
 
@@ -6,20 +6,19 @@ Outside review passes kept finding one concept implemented twice, with one copy 
 duplication policy catches a copied definition, not a concept implemented again with other code, so this policy holds
 each concept below to its helper.
 
-Place lookups. PLACE_LOOKUPS names them: checkout_of, guarded_hub_of_repository, and reached_hubs in tools/hub_guard.py,
-and checkout_of in tools/worktrees.py. Each raises git_client's GitError where git cannot say where a call acts, and a
-place git cannot read may be a guarded hub's, so every path that reaches one treats any GitError, of any kind, as an
-unknown place. The policy reads tools/hub_guard.py and tools/worktrees.py and follows each call in them that reaches a
-lookup: a function of the same module called by its name, a method called through self or cls in its class, or through
-any other receiver when one class of the module alone defines a method by that name, and a function of the other module
-called through that module's name. A call is caught where it stands in the body of a try whose first handler for a
-GitError, an except naming GitError or a class GitError derives from, or a bare except, does not raise the error it
-caught again; a handler that raises another error converts every kind alike and catches it. A scope with a call of a
-lookup, or of a scope that lets a lookup's GitError out, that is not caught lets that GitError out itself. It fails:
+Place lookups. PLACE_LOOKUPS names them: checkout_of in tools/worktrees.py. Each raises git_client's GitError where git
+cannot say where a call acts, and a place git cannot read is no answer that it lies outside every checkout, so every
+path that reaches one treats any GitError, of any kind, as an unknown place. The policy reads the modules PLACE_LOOKUPS
+names and follows each call in them that reaches a lookup: a function of the same module called by its name, a method
+called through self or cls in its class, or through any other receiver when one class of the module alone defines a
+method by that name, and a function of another module it names called through that module's name. A call is caught where
+it stands in the body of a try whose first handler for a GitError, an except naming GitError or a class GitError derives
+from, or a bare except, does not raise the error it caught again; a handler that raises another error converts every
+kind alike and catches it. A scope with a call of a lookup, or of a scope that lets a lookup's GitError out, that is not
+caught lets that GitError out itself. It fails:
 - a handler that catches such a GitError and treats its kinds apart: one that reads, of the error it caught, an
   attribute that tells one GitError from another, each one a GitError holds that a RuntimeError does not, as git_client
-  defines them, such as `kind` or `answered`, or that tests it with isinstance against no class GitError derives from,
-  as a handler that counts only a ReadingTimeout as cut short would;
+  defines them, such as `kind` or `answered`, or that tests it with isinstance against no class GitError derives from;
 - a scope nothing calls that lets one escape: a function no function of those modules calls, and a module's own
   statements, such as its `__main__` block, so every entry point ends a place lookup's GitError in a handler.
 PLACE_LOOKUP_SANCTIONS names a scope held to neither, by its module and its scope, with the reason; an entry that
@@ -49,14 +48,13 @@ Stated limits, each one a fixture in tests/validation/test_one_helper.py shows:
   `error = exc; error.kind`, or tests the error's class other than by isinstance, as `type(error) is GitError`, is read
   as treating every kind alike, and so is a handler that raises a new GitError from the one it caught.
 - A handler that catches only a class derived from GitError is read as not catching, so the error is followed to the
-  next handler, and where that is guard's `except Exception`, nothing is refused; the repository defines no such class.
+  next handler, and where that is an `except Exception`, nothing is refused; the repository defines no such class.
 - The rule reads whether a handler tells kinds apart, never what it makes of the place: `except GitError: hub = None`
-  passes, and so does a lookup whose error reaches guard's `except Exception`.
-- Only the lookups PLACE_LOOKUPS names are followed: a git call a scope makes itself, as own_paths and
-  git_directory_holding make theirs, is not.
+  passes, and so does a lookup whose error reaches an `except Exception`.
+- Only the lookups PLACE_LOOKUPS names are followed: a git call a scope makes itself is not.
 - A GitError that `contextlib.suppress` catches is not read as caught, so its scope reads as letting it out.
-- An error kept and raised after its handler, as reached_hubs raises its first failure once every place is looked up, is
-  read as caught; reached_hubs is a lookup, so its callers are held all the same.
+- An error kept and raised after its handler, as a lookup that raises its first failure once every place is looked up
+  would, is read as caught.
 - A pattern built from names or formatted values, joined with `+`, bound to a name inside a function, or given by
   keyword as `pattern=`, a keyword written as a character class, as `[Cc]loses`, and a pattern that needs text before
   the keyword, as `^- closes #(\\d+)`, are not read, and neither is a keyword compared alone, as `word == "closes"`,
@@ -232,20 +230,12 @@ POLICY = "tests/validation/one_helper.py"
 # ---------------------------------------------------------------------------------------------------------------
 # Place lookups
 
-# The hub guard's place lookups, by their module's path from the repository root.
+# The place lookups, by their module's path from the repository root.
 PLACE_LOOKUPS: dict[str, frozenset[str]] = {
-    "tools/hub_guard.py": frozenset({"checkout_of", "guarded_hub_of_repository", "reached_hubs"}),
     "tools/worktrees.py": frozenset({"checkout_of"}),
 }
 # Each scope held to neither rule, by its module's path and its scope, with the reason.
-PLACE_LOOKUP_SANCTIONS: dict[str, dict[str, str]] = {
-    "tools/hub_guard.py": {
-        "hub_protected": "an edit is judged by git's answer: a place git answered with an error for may lie in a "
-        "guarded hub, so it is protected, while a git that did not run or finish says nothing of the place and goes "
-        "to the hook, which allows the edit with a note, as docs/parallel-sessions.md states, so that a missing or "
-        "hanging git cannot block every edit",
-    },
-}
+PLACE_LOOKUP_SANCTIONS: dict[str, dict[str, str]] = {}
 # The class whose every kind is an unknown place, and the names a handler catches it by: the class and each one it
 # derives from, a builtin by its bare name.
 GIT_ERROR = git_client.GitError

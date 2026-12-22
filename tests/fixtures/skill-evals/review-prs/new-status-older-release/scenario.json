@@ -1,0 +1,8 @@
+{
+  "skill": "review-prs",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "finding", "at": [{"path": "db/procedures/loans_hold.sql", "lines": [9, 10]}, {"path": "db/migrations/0002_loan_holds.sql", "lines": [9]}], "severity": "MUST_FIX", "source": "upgrade-review"},
+    {"kind": "verdict", "verdict": "CHANGES_REQUESTED"}
+  ]
+}

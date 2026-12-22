@@ -1,12 +1,10 @@
-"""Regression suite for tools/worktrees.py: worktree creation, the fleet survey, and the git it and the guard run."""
+"""Regression suite for tools/worktrees.py: worktree creation, the fleet survey, and the git it runs."""
 
 from __future__ import annotations
 
 import ast
 import io
-import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -27,7 +25,6 @@ import path_keys
 import skill_scripts
 from presence_denial import denied
 from worktree_fixture import (
-    GUARD_SCRIPT,
     HUB,
     REPOSITORY_ROOT,
     TEMPLATE_DIRECTORY,
@@ -38,7 +35,6 @@ from worktree_fixture import (
     copy_hub,
     isolated_environment,
     run_git,
-    run_script,
 )
 
 from deployer import platform_support
@@ -398,8 +394,8 @@ class CheckoutFailureTests(unittest.TestCase):
             tree.mkdir()
             calls: list[object] = []
 
-            def git(cwd: Path, *arguments: str, timeout: float | None = 10.0) -> git_client.GitResult:
-                calls.append((cwd == hub, arguments, timeout))
+            def git(cwd: Path, *arguments: str) -> git_client.GitResult:
+                calls.append((cwd == hub, arguments))
                 return answer
 
             with (
@@ -446,13 +442,13 @@ class CheckoutFailureTests(unittest.TestCase):
                 row = worktrees.row(hub, git_worktrees.Worktree(str(tree), "abc", "feat/x", False))
             self.assertEqual(worktrees.Row("feat/x", "missing", "-", "-", "-", platform_support.normalize(tree)), row)
 
-    def test_list_counts_each_worktree_from_the_hub_under_the_client_s_own_limit(self) -> None:
+    def test_list_counts_each_worktree_from_the_hub(self) -> None:
         row, calls = self.counted_row("abc", git_client.GitResult(0, "2\t3\n", ""))
-        self.assertEqual([(True, ("rev-list", "--left-right", "--count", "main...abc"), None)], calls)
+        self.assertEqual([(True, ("rev-list", "--left-right", "--count", "main...abc"))], calls)
         self.assertEqual(("in progress", "3", "2"), (row.state, row.ahead, row.behind))
         # A worktree with no commit of its own recorded is counted from its HEAD.
         _, calls = self.counted_row("", git_client.GitResult(0, "0\t0\n", ""))
-        self.assertEqual([(True, ("rev-list", "--left-right", "--count", "main...HEAD"), None)], calls)
+        self.assertEqual([(True, ("rev-list", "--left-right", "--count", "main...HEAD"))], calls)
 
     def test_list_shows_any_answer_that_is_not_two_counts_as_unknown(self) -> None:
         for answer in (
@@ -484,7 +480,7 @@ class GitProgramTests(unittest.TestCase):
         calls, run = self.runner("out")
         with mock.patch.object(worktrees.CLIENT, "runner", run):
             result = worktrees.git(Path("a checkout"), "status")
-        self.assertEqual([(["git", "-C", "a checkout", "status"], worktrees.GUARD_GIT_TIMEOUT_SECONDS)], calls)
+        self.assertEqual([(["git", "-C", "a checkout", "status"], git_client.DEFAULT_TIMEOUT_SECONDS)], calls)
         self.assertEqual((0, "out"), (result.returncode, result.stdout))
 
     def test_a_git_that_cannot_run_or_finish_is_a_git_error(self) -> None:
@@ -511,59 +507,6 @@ class ToolsGitTests(unittest.TestCase):
             )
         ]
         self.assertEqual([], found)
-
-
-class GuardImportsTests(unittest.TestCase):
-    def test_the_docstring_names_every_name_the_hub_guard_reads_from_here(self) -> None:
-        # The list of shared names left out KINDS and SLUG, which the guard reads to recognize a task branch.
-        tree = ast.parse((REPOSITORY_ROOT / "tools" / "hub_guard.py").read_text(encoding="utf-8"))
-        imported = {
-            alias.name
-            for node in ast.walk(tree)
-            if isinstance(node, ast.ImportFrom) and node.module == "tools.worktrees"
-            for alias in node.names
-        }
-        read = {
-            node.attr
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "worktrees"
-        }
-        self.assertTrue({"KINDS", "SLUG"} <= read, read)
-        docstring = worktrees.__doc__ or ""
-        shared = docstring[docstring.index("It imports from here") : docstring.index("This module imports nothing")]
-        named = set(re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", shared))
-        self.assertEqual(set(), (imported | read) - named)
-
-
-class GuardSubcommandTests(WorktreesTestCase):
-    """A Claude Code session keeps the hook command it loaded when it started, which ran this script's guard subcommand
-    before the hub guard moved into tools/hub_guard.py; the subcommand runs the guard as its own program."""
-
-    def test_the_guard_subcommand_answers_as_the_hub_guard_does(self) -> None:
-        def event(tool: str, key: str, value: str, cwd: Path) -> str:
-            return json.dumps({"tool_name": tool, "tool_input": {key: value}, "cwd": str(cwd)})
-
-        inherited = {**self.environment, "GIT_DIR": str(self.hub / ".git")}
-        cases = (
-            (event("Edit", "file_path", str(self.hub / "README.md"), self.root), self.environment, "deny"),
-            (event("Edit", "file_path", str(self.tree / "README.md"), self.root), self.environment, None),
-            # The guard reads the location variables of the environment the hook was given.
-            (event("Bash", "command", "git reset --hard", self.tree), inherited, "deny"),
-            (event("Bash", "command", "git reset --hard", self.tree), self.environment, None),
-            ("{not json", self.environment, None),
-        )
-        errors: list[str] = []
-        for stdin, environment, expected in cases:
-            with self.subTest(stdin=stdin, inherited="GIT_DIR" in environment):
-                moved = run_script(GUARD_SCRIPT, [], self.root, environment, stdin)
-                forwarded = self.run_script(["guard"], cwd=self.root, stdin=stdin, environment=environment)
-                errors.append(forwarded.stderr)
-                self.assertEqual(
-                    (0, moved.stdout, moved.stderr), (forwarded.returncode, forwarded.stdout, forwarded.stderr)
-                )
-                decision = json.loads(forwarded.stdout)["hookSpecificOutput"] if forwarded.stdout.strip() else None
-                self.assertEqual(expected, None if decision is None else decision["permissionDecision"])
-        self.assertIn("hub guard skipped", errors[-1])
 
 
 class GitMarkNameTests(unittest.TestCase):

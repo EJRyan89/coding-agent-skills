@@ -145,12 +145,12 @@ CONVERTING_OPTIONS = frozenset({"--filters", "--textconv"})
 CAT_FILE = "cat-file"
 GIT = "git"
 # git grep's option grammar, which options take a value and how, is git_client's GREP_VALUED_LONG, GREP_VALUED_SHORT,
-# GREP_PATTERN_SHORT, GREP_OPTIONAL_SHORT, and GREP_GROUPS, held there once for this policy and the hub guard. With no
-# revision before `--`, or given --no-index, grep reads the files of the working tree, unless --cached sends it to the
-# index's blobs; --index or --no-no-index undoes --no-index, and --no-cached undoes --cached, the last word deciding, as
-# parse-options sets an OPT_NEGBIT and an OPT_BOOL. Each git resolves an abbreviated long option against its own
-# options, so a proper prefix of any of these spellings, or of a valued option or its negation, is refused rather than
-# read.
+# GREP_PATTERN_SHORT, GREP_OPTIONAL_SHORT, and GREP_GROUPS, held there once for this policy and its other readers. With
+# no revision before `--`, or given --no-index, grep reads the files of the working tree, unless --cached sends it to
+# the index's blobs; --index or --no-no-index undoes --no-index, and --no-cached undoes --cached, the last word
+# deciding, as parse-options sets an OPT_NEGBIT and an OPT_BOOL. Each git resolves an abbreviated long option against
+# its own options, so a proper prefix of any of these spellings, or of a valued option or its negation, is refused
+# rather than read.
 GREP = "grep"
 GREP_FILES = "--no-index"
 GREP_NOT_FILES = frozenset({"--index", "--no-no-index"})

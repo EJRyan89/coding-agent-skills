@@ -5,22 +5,33 @@ name: Mutation
 # summary. It is not a required check; the summary is the record, which the author reads. A run its cap cuts short
 # fails the job, since it is no verdict. A body or title edit does not rerun it, since it reads neither.
 #
+# It runs once a pull request is ready, never on a push to one, so it does not hold runners the required Validation
+# check waits for on every push: when a pull request opens or reopens other than as a draft, and when a draft is marked
+# ready. The select job and the join skip a draft, and the reach jobs, the deal, and the legs, which wait on the select
+# job's success, skip with it; a draft's opening therefore starts no job. To run it again on a later head, mark the pull request a draft and ready again
+# (`gh pr ready <number> --undo`, then `gh pr ready <number>`); re-running a run's jobs replays its event, and so tests
+# the commit that run tested. The summary ends by naming the pull request's head it tested, and GitHub shows the run's
+# checks on that head alone, so a later push leaves the new head without them rather than with a stale verdict.
+#
 # Each leg step rewrites its record after each mutant and uploads it whatever the step did, its own time limit ending it
 # before the job's would, and the join reads a shard whose step stopped before its end, or left no record, as having
 # run the mutants it reached and no other, which fails the job too.
 #
 # mutmut refuses Windows, so one Linux job makes the mutants and hands them on as an artifact. The Linux leg runs every
 # module's mutants, and the Windows leg, which never runs mutmut, those of the modules whose behavior differs on Windows,
-# as tools/mutation_gate.py's rule selects them. The select job deals each leg's mutants into shards, one job each, as
-# its outputs list them, so a large change gets its verdict in a shard's share of the time. The `Mutation gate` job
-# joins the shards' outcomes: a mutant either leg killed is killed, and the summary names the legs that ran each module.
+# as tools/mutation_gate.py's rule selects them. Each leg's reach, the suites that reach its modules run once
+# unmutated, is measured once, in reach jobs of its own that the select job deals the suites into by their recorded
+# time, each for at most an hour. The deal job then deals each leg's mutants into shards, one job each, by what each
+# mutant costs when it survives, as the reach shows, so a large change gets its verdict in a shard's share of the time
+# and no shard measures the reach again. The `Mutation gate` job joins the shards' outcomes: a mutant either leg killed
+# is killed, and the summary names the legs that ran each module.
 #
 # A finished run that made mutants leaves its verdict in the cache, under the pull request's ref, and the next run's
 # select job carries it, running no mutant, when it makes the same mutants and nothing changed since reaches a suite
 # that reaches them or the gate; the summary names the run the verdict came from.
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, reopened, ready_for_review]
 
 permissions:
   contents: read
@@ -32,8 +43,9 @@ env:
   SHELLCHECK_VERSION: '0.9.0'
   SHELLCHECK_LINUX_SHA256: '700324c6dd0ebea0117591c6cc9d7350d9c7c5c287acbad7630fa17b1d4d9e2f'
 
-# A newer push to a pull request cancels its older run: whether the newer one can carry a verdict is known only once
-# its select job has run, and a run cancelled before its join leaves none to carry.
+# A newer run of a pull request, as marking it ready again starts, cancels its older run, which tested an older head:
+# whether the newer one can carry a verdict is known only once its select job has run, and a run cancelled before its
+# join leaves none to carry.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -41,11 +53,13 @@ concurrency:
 jobs:
   select:
     name: Mutation gate mutants
+    # A draft opens and reopens without the gate, which runs once it is marked ready.
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
-      linux: ${{ steps.select.outputs.linux }}
-      windows: ${{ steps.select.outputs.windows }}
+      linux_reach: ${{ steps.select.outputs.linux_reach }}
+      windows_reach: ${{ steps.select.outputs.windows_reach }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,15 +101,234 @@ jobs:
           path: mutation/mutants.json
           if-no-files-found: error
 
-  linux:
-    name: Mutation gate on Linux
+  reach-linux:
+    name: Mutation gate reach on Linux
     needs: select
-    if: needs.select.outputs.linux != '[]'
-    # One job for each shard the select job dealt, each run to its end whatever another does, so the join names each.
+    if: needs.select.outputs.linux_reach != '[]'
+    # One job for each shard the select job dealt the leg's reaching suites into, by their recorded time, each
+    # run to its end whatever another does, so the deal reads what each measured.
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.select.outputs.linux) }}
+        shard: ${{ fromJSON(needs.select.outputs.linux_reach) }}
+    runs-on: ubuntu-latest
+    # tools/mutation_gate.py measures a shard's suites for at most an hour (REACH_MINUTES), each suite bounded by
+    # what is left of it; the measuring step's own limit leaves it room past that hour to end, and this one room
+    # for the setup and the upload.
+    timeout-minutes: 80
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No later step needs git's credential, so the checkout stores none for them to read.
+          persist-credentials: false
+          # The suites run unmutated in a worktree of this checkout, and some read main's history and the tags, as
+          # the silent-revert suite's replay of this repository does, so the leg checks out what Validation does.
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements/requirements-mutation.txt
+
+      # The pinned release's own Linux build, checked against its pinned digest and kept in its own folder ahead of the
+      # image's ShellCheck on PATH.
+      - name: Install ShellCheck
+        shell: bash
+        run: |
+          shellcheck="$RUNNER_TEMP/shellcheck"
+          release="https://github.com/koalaman/shellcheck/releases/download/v$SHELLCHECK_VERSION"
+          archive="$RUNNER_TEMP/shellcheck.tar.xz"
+          curl --fail --silent --show-error --location --retry 3 --output "$archive" "$release/shellcheck-v$SHELLCHECK_VERSION.linux.x86_64.tar.xz"
+          echo "$SHELLCHECK_LINUX_SHA256  $archive" | sha256sum --check --strict
+          mkdir -p "$shellcheck"
+          tar --extract --xz --file "$archive" --directory "$shellcheck" --strip-components 1 "shellcheck-v$SHELLCHECK_VERSION/shellcheck"
+          echo "$shellcheck" >> "$GITHUB_PATH"
+
+      # The suites run the first ShellCheck on PATH, so it must be the pin.
+      - name: Verify ShellCheck
+        shell: pwsh
+        run: |
+          $shellcheck = [string]((shellcheck --version) -match '^version: ' -replace '^version: ')
+          if ($shellcheck -ne $env:SHELLCHECK_VERSION) { throw "ShellCheck is '$shellcheck', not the pin $env:SHELLCHECK_VERSION" }
+
+      - name: Install the mutation tools
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r requirements/requirements-mutation.txt
+
+      - name: Download the mutants
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mutation-mutants
+          path: mutation
+
+      # Its record is written whole before its first suite and after each, so a step stopped partway leaves the
+      # suites it measured, and the deal reads the rest as unmeasured. Its own limit ends the step, not the job, so
+      # the upload after it still runs.
+      - name: Measure the reach
+        timeout-minutes: 68
+        run: python -B tools/mutation_gate.py reach mutation --shard ${{ matrix.shard }}
+
+      # As the leg's upload of its outcomes: whatever the step did, and none when it never started.
+      - name: Upload the reach
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-reach-linux-${{ matrix.shard }}
+          path: mutation/reach-linux-${{ matrix.shard }}.json
+          if-no-files-found: error
+
+  reach-windows:
+    name: Mutation gate reach on Windows
+    needs: select
+    if: needs.select.outputs.windows_reach != '[]'
+    # The same shards as the Linux reach's, dealt from the suites that reach the Windows leg's modules.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.select.outputs.windows_reach) }}
+    runs-on: windows-latest
+    # The same room around the hour as the Linux reach.
+    timeout-minutes: 80
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No later step needs git's credential, so the checkout stores none for them to read.
+          persist-credentials: false
+          # As on the Linux leg: the suites read the history and the tags Validation's checkout holds.
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements/requirements-mutation.txt
+
+      # The image ships no ShellCheck. The validation legs' cache holds the pinned release under this key, so a shard
+      # restores it and reaches Chocolatey only on a miss, where an outage of its source would fail the shard before
+      # any mutant ran; tests/validation/workflows.py holds this cache and install equal to validate.yml's.
+      - name: Restore ShellCheck
+        id: shellcheck
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\shellcheck
+          key: shellcheck-${{ runner.os }}-${{ env.SHELLCHECK_VERSION }}
+
+      - name: Install ShellCheck
+        shell: pwsh
+        env:
+          SHELLCHECK_CACHED: ${{ steps.shellcheck.outputs.cache-hit }}
+        run: |
+          # ShellCheck is one executable, kept in its own folder ahead of everything else on PATH.
+          $shellcheck = Join-Path $env:RUNNER_TEMP 'shellcheck'
+          if ($env:SHELLCHECK_CACHED -ne 'true') {
+            choco install shellcheck --version $env:SHELLCHECK_VERSION --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $installed = Get-ChildItem (Join-Path $env:ChocolateyInstall 'lib\shellcheck') -Recurse -Filter shellcheck.exe
+            New-Item -ItemType Directory -Path $shellcheck -Force | Out-Null
+            Copy-Item -LiteralPath ($installed | Select-Object -First 1).FullName -Destination $shellcheck -ErrorAction Stop
+          }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $shellcheck
+
+      # The suites run the first ShellCheck on PATH, so it must be the pin.
+      - name: Verify ShellCheck
+        shell: pwsh
+        run: |
+          $shellcheck = [string]((shellcheck --version) -match '^version: ' -replace '^version: ')
+          if ($shellcheck -ne $env:SHELLCHECK_VERSION) { throw "ShellCheck is '$shellcheck', not the pin $env:SHELLCHECK_VERSION" }
+
+      # The lock installs mutmut too, which this leg never runs: it runs the mutants the Linux job made.
+      - name: Install the mutation tools
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r requirements/requirements-mutation.txt
+
+      - name: Download the mutants
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mutation-mutants
+          path: mutation
+
+      # Its record is written whole before its first suite and after each, so a step stopped partway leaves the
+      # suites it measured, and the deal reads the rest as unmeasured. Its own limit ends the step, not the job, so
+      # the upload after it still runs.
+      - name: Measure the reach
+        timeout-minutes: 68
+        run: python -B tools/mutation_gate.py reach mutation --shard ${{ matrix.shard }}
+
+      # As the leg's upload of its outcomes: whatever the step did, and none when it never started.
+      - name: Upload the reach
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-reach-windows-${{ matrix.shard }}
+          path: mutation/reach-windows-${{ matrix.shard }}.json
+          if-no-files-found: error
+
+  deal:
+    name: Mutation gate deal
+    needs: [select, reach-linux, reach-windows]
+    # It runs whatever the reach shards did, since a shard that stopped leaves the suites it did not measure for the legs
+    # to name, but only once the select job made a selection, which a draft's skipped one did not.
+    if: ${{ !cancelled() && needs.select.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      linux: ${{ steps.deal.outputs.linux }}
+      windows: ${{ steps.deal.outputs.windows }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No later step needs git's credential, so the checkout stores none for them to read.
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Download the mutants
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mutation-mutants
+          path: mutation
+
+      # Every reach shard's record, of both legs; a shard that left none reads as having measured nothing.
+      - name: Download the reach
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutation-reach-*
+          path: mutation
+          merge-multiple: true
+
+      # The deal reads only the files and the standard library, so it installs nothing. It deals each leg's mutants by
+      # what each would cost if it survived, as the reach shows, into as many shards as its 40-minute cap needs.
+      - name: Deal the mutants
+        id: deal
+        run: python -B tools/mutation_gate.py deal mutation
+
+      - name: Upload the deal
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-deal
+          path: mutation/deal.json
+          if-no-files-found: error
+
+  linux:
+    name: Mutation gate on Linux
+    needs: deal
+    # It runs whatever a reach shard did, so the deal job's own result decides, where GitHub's default condition
+    # would skip it after any earlier job that failed.
+    if: ${{ !cancelled() && needs.deal.result == 'success' && needs.deal.outputs.linux != '[]' }}
+    # One job for each shard the deal job dealt, each run to its end whatever another does, so the join names each.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.deal.outputs.linux) }}
     runs-on: ubuntu-latest
     # tools/mutation_gate.py stops starting mutants at its own 40-minute cap and cuts every suite still running at its
     # stop, 8 minutes later (DEFAULT_MINUTES and STOP_GRACE_MINUTES); the run step's own limit leaves it room past
@@ -149,6 +382,20 @@ jobs:
           name: mutation-mutants
           path: mutation
 
+      - name: Download the deal
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mutation-deal
+          path: mutation
+
+      # The leg's reach, as its reach shards measured it; the shard measures none of its own.
+      - name: Download the reach
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutation-reach-linux-*
+          path: mutation
+          merge-multiple: true
+
       # Its record is written whole after each mutant, so a step stopped partway leaves the outcomes it reached. Its own
       # limit ends the step, not the job, so the upload after it still runs, as a job's limit would not let it.
       - name: Run the mutants
@@ -169,13 +416,15 @@ jobs:
 
   windows:
     name: Mutation gate on Windows
-    needs: select
-    if: needs.select.outputs.windows != '[]'
+    needs: deal
+    # It runs whatever a reach shard did, so the deal job's own result decides, where GitHub's default condition
+    # would skip it after any earlier job that failed.
+    if: ${{ !cancelled() && needs.deal.result == 'success' && needs.deal.outputs.windows != '[]' }}
     # The same shards as the Linux leg's, dealt from the Windows leg's mutants.
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.select.outputs.windows) }}
+        shard: ${{ fromJSON(needs.deal.outputs.windows) }}
     runs-on: windows-latest
     # The same room around the gate's cap and stop as the Linux leg.
     timeout-minutes: 60
@@ -239,6 +488,20 @@ jobs:
           name: mutation-mutants
           path: mutation
 
+      - name: Download the deal
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mutation-deal
+          path: mutation
+
+      # The leg's reach, as its reach shards measured it; the shard measures none of its own.
+      - name: Download the reach
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutation-reach-windows-*
+          path: mutation
+          merge-multiple: true
+
       # As on the Linux leg: the record is written after each mutant and uploaded whatever the step did, within the
       # step's own limit.
       - name: Run the mutants
@@ -255,9 +518,10 @@ jobs:
 
   mutation:
     name: Mutation gate
-    needs: [select, linux, windows]
-    # It runs whatever the legs did, so a leg that failed or was skipped is named in its outcome rather than hidden.
-    if: ${{ !cancelled() }}
+    needs: [select, deal, linux, windows]
+    # It runs whatever the legs did, so a leg that failed or was skipped is named in its outcome rather than hidden, but
+    # never for a draft, whose select job and legs skipped.
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

@@ -203,7 +203,13 @@ run that counted, and a rerun of the whole canary chosen because it passed is no
 validation") holds
 the rules validation enforces.
 
-The `Mutation gate` job of the `Mutation` workflow runs on every pull request and is not a required check. It mutates
+The `Mutation gate` job of the `Mutation` workflow is not a required check, and it runs once a pull request is ready,
+never on a push to it: when the pull request opens or reopens other than as a draft, and when a draft is marked ready,
+as [Pull requests](#pull-requests) says. A draft's opening starts none of its jobs. To run it again on a later head,
+mark the pull request a draft and ready again; re-running a run's jobs replays its event, and so tests the commit
+that run tested. Its summary ends by naming the pull request's head it tested, merged into the base as the commit
+the run checked out, and GitHub shows the run's checks on that head alone, so after a later push the summary is the
+record of the head it names, not of the new one. It mutates
 the lines the pull request adds or changes in each Python module under `deployer/`, `tools/`, a skill's `scripts/`, or a
 repository skill's `scripts/`, and in each validation policy directly under `tests/validation/`, whose fixture suite
 `tests/validation/test_<module>.py` reaches it, and in each validation program directly under `tests/`, such as
@@ -228,11 +234,15 @@ summary gives each module's changed lines and kill ratio, names each changed mod
 names each surviving mutant by its line, the mutation, and the suites it passed, with how many of a suite's tests
 ran when not all did, and names each mutant no suite reached by its line and the mutation, as the run log does beside
 each mutant killed and each that survived; a pull request that changes no such module gets one line saying so. Each
-leg's mutants are dealt into shards, each a job of its own: one for each `SHARD_MUTANTS` of them, at most `MAX_SHARDS`,
-each module's mutants kept in as few shards as an even deal allows and spread across them in turn, so a small change
-runs in one job and a large one gets its verdict in a shard's share of the time, with no shard holding a module's slow
-stretch alone. The join reads each shard's outcomes as it would a whole leg's, and a
-shard whose record names another leg or shard, or holds another share stops it. A leg step rewrites its record after
+leg's reach is measured once, before any mutant runs: the select job deals the suites that reach the leg's modules into
+reach jobs by their recorded time, each measuring its suites unmutated for at most `REACH_MINUTES`, and a suite recorded
+past that is never measured, which the select job's log names. The deal job then deals each leg's mutants into shards,
+each a job of its own, by what each mutant costs when it survives every suite planned for it, as the reach shows, into
+as many shards as the cap needs, at most `MAX_SHARDS`, so a small change runs in one job and a large one gets its
+verdict in a shard's share of the time, and each shard gives its mutants its whole cap on the reach its leg measured.
+A suite a reach job left unmeasured, as a job stopped before its end leaves the rest of its suites, or saw fail, is the
+leg's as if the leg had measured it. The join reads each shard's outcomes as it would a whole leg's, and a shard whose
+record names another leg or shard, or holds another share, or a shard's record with no deal stops it. A leg step rewrites its record after
 each mutant, marked as not ended until its last write, and its upload runs whatever the step did, so a step that failed,
 was cancelled, or ran past its own time limit keeps the outcomes it reached; a shard that left no record, as a
 runner's shutdown or the job's own time limit leaves one, since neither runs a later step, is read as stopped before
@@ -251,8 +261,9 @@ written after `coverage combine`, or a reach folder left behind, started a proce
 within its test. A suite left unmeasured or failed
 beside only mutants killed on either leg opens no
 verdict, since nothing it could do changes a kill, so the run finishes and the summary says so beside the suite's name. An unfinished gate is not
-a verdict, whatever its table shows. Once a leg has measured its reach, before its mutants run, it estimates what they
-need, each at its first suite's unmutated time, and when that is more than its cap left, its log warns, naming the
+a verdict, whatever its table shows. Once a leg's reach is measured, before its mutants run, the deal job estimates
+what they need, each at its first suite's unmutated time, and when that is more than every shard's cap holds, its log
+warns, naming the
 modules to move into pull requests of their own and each whose change alone needs more; an unfinished run's summary
 repeats the advice. A fix the gate cannot finish is split, as that advice names, or its module-level tables moved into
 the functions that use them, until its gate finishes: it is not judged by hand. Where a split cannot help, as for a
@@ -280,13 +291,15 @@ A finished run that made mutants leaves its verdict in the workflow's cache, and
 carries it instead of running any mutant when it makes the same mutants of the same module texts, reached by the same
 suites, and no file that changed since the tree that verdict tested reaches one of those suites, the gate's own module
 or one it imports, its lock, its workflow, or `pyproject.toml`; the summary's first line then names the run the
-verdict came from, followed by that run's summary. So a merge of the base, or a change to documents or to suites that
-cannot reach the mutants, keeps the verdict, while a kill commit, which changes a suite that reaches them, runs the gate
-again, as it must to show the kill. The summary of a finished run, or of the run a carried verdict names, is the
-record: read it, and for a
+verdict came from, followed by that run's summary. So a run started again after a merge of the base, or a change to
+documents or to suites that cannot reach the mutants, carries the verdict, while one after a kill commit, which changes
+a suite that reaches them, runs the mutants again, as it must to show the kill. The summary of a finished run, or of
+the run a carried verdict names, is the record for the head it names: read it, and for a
 surviving mutant on a line the pull request changed that alters behavior a caller relies on, such as a refusal or a line
-a document or test treats as a contract, add the test that kills it, or name it in the pull request with why it is
-equivalent. A mutant that only changes text no reader depends on needs neither, and no kill ratio is copied anywhere.
+a document or test treats as a contract, add the test that kills it, or name it with why it is equivalent, in the pull
+request's "Mutation survivors" comment once the gate has run, which may be after the merge, since the gate is not a
+required check and runs while the last `Validation` run does. A mutant that only changes text no reader depends on
+needs neither, and no kill ratio is copied anywhere.
 mutmut refuses Windows, so the mutants are made on Linux and run on a Linux leg for every module and on a Windows leg,
 which never runs mutmut, for each module whose behavior differs on Windows: `deployer/platform_support.py` and
 the ejryan89-skill-core seam modules `CLAUDE.md` names, each module that imports one, each that holds a
@@ -392,7 +405,7 @@ against a change to a script.
 A fix stays narrow. It adds no allowance: whatever lets more through, a read allowance, a narrower refusal, or a
 reader learning a new form, is a change of its own, with its own adversarial check. It states whether it fails open or
 closed, with a test for each, and fails closed by default at a trust boundary or a write. A reader of another
-program's language, such as the Bash grammar, the PowerShell reader, the hub guard, or a command reader, keeps the
+program's language, such as the Bash grammar, the PowerShell reader, or a command reader, keeps the
 forms it reads and refuses the rest; it learns a new form only when a skill this repository ships writes that form, and
 any other crafted form is a stated limit in its contract. [Decisions](design.md#decisions) gives the reasons.
 
@@ -401,8 +414,8 @@ refuses or fails closed. A gap that gives a wrong result on the real inputs the 
 count, a lost or replaced line, a result accepted that should be refused, or a figure inflated or short, is a defect:
 the pull request that finds it fixes it or files it as a bug, never writes it down as a limit, and no test asserts the
 wrong value. A check's or a guard's miss of a crafted form no repository code writes stays an allowed stated limit, as
-the paragraph above says: a Bash, PowerShell, or Python form a validation policy or a command reader leaves unread, a
-command the hub guard does not see, or a closing-reference spelling `closing_references` names as one it does not see.
+the paragraph above says: a Bash, PowerShell, or Python form a validation policy or a command reader leaves unread, or a
+closing-reference spelling `closing_references` names as one it does not see.
 
 A gap the change itself introduces or exposes, such as a line a script newly prints that its `SKILL.md` does not name,
 a document its rename leaves stale, or a test its new branch lacks, is fixed in the same pull request, even when that
@@ -535,6 +548,15 @@ has. Then push it under its own name with `git push -u origin HEAD`. While the p
 to make that merge; it moves the remote branch, so pull before the next push. If a push is rejected, fetch and inspect
 the remote branch before anything else: the maintainer may have updated it.
 
+Open the pull request as a draft, with `gh pr create --draft`, as the `implement-change` repository skill's `open` does,
+so `Validation` runs on each push and the `Mutation` workflow does not. When its review clears, the maintainer, or the
+session governing the work, marks it ready with `gh pr ready <number>` and arms it in the same step, so the gate runs
+once, while the last `Validation` run does. A push after that which changes a module the gate mutates gets the gate
+again: mark the pull request a draft and ready again, with `gh pr ready <number> --undo` and then `gh pr ready
+<number>`. A push that only merges the base or changes documents does not need it. Each surviving mutant the summary
+names is ruled on once the gate has run, which may be after the merge, in the pull request's "Mutation survivors"
+comment, as [Validation](#validation) says.
+
 ## Documentation
 
 Each fact has one owner; update the owner in the same change.
@@ -546,7 +568,7 @@ Each fact has one owner; update the owner in the same change.
 | `docs/skills.md` | Each skill's reference. Generated blocks come from `python tools/skill_reference.py --write`. |
 | `README.md` | The "Included skills" table and the front-door summary. |
 | `docs/adding-a-skill.md` | The skill contract. |
-| `docs/parallel-sessions.md` | Worktrees and the hub guard. |
+| `docs/parallel-sessions.md` | Worktrees and the hub-state check. |
 | `docs/releasing.md` | Versioning, contracts, and the release procedure. |
 | `docs/code-review-operations.md` | Code-review configuration and records. |
 | `docs/dotnet.md` | What the `dotnet` bundle's skills share: its selection, the projects they see, and their requirements. |
