@@ -2611,7 +2611,9 @@ class ClaimTests(GuardFixture):
         self.assertFalse((self.claims / f"{OTHER_AGENT}.json").exists(), "a set-aside prompt claims nothing")
         self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=prompt))
         self.assertIsNone(self.decide("Write", agent=OTHER_AGENT, file_path=result))
-        self.assertIsNone(self.decide("Bash", agent=OTHER_AGENT, command=self_check))
+        # The retry's prompt gives its self-check with its attempt, the only one its reviewer may run.
+        self.assertIsNone(self.decide("Bash", agent=OTHER_AGENT, command=f"{self_check} --attempt 1"))
+        self.assert_denied(self.decide("Bash", agent=OTHER_AGENT, command=self_check), "must name your own attempt")
         self.assert_denied(
             self.decide("Write", agent=OTHER_AGENT, file_path=self.result()), "write only your own result file"
         )

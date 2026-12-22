@@ -2167,7 +2167,7 @@ def _write_role(
     prior: list[dict[str, Any]],
     comments: list[dict[str, Any]],
     links: dict[str, tuple[int, str] | None],
-    self_check: Callable[[str], str] | None,
+    self_check: Callable[[str, int], str] | None,
     local_checkout: Path | None,
     source_commands: Callable[[str], SourceCommands] | None = None,
     guidance: Sequence[Guidance] = (),
@@ -2204,7 +2204,7 @@ def _write_role(
         work / f"{identity}.other-files.txt", "".join(f"{path}\n" for path in diff if path not in role["files"])
     )
     attempts = [{"prompt_file": role["prompt_file"], "result_file": role["result_file"]}, *role.get("retries", [])]
-    for attempt in attempts:
+    for number, attempt in enumerate(attempts):
         atomic_write_text(
             Path(attempt["prompt_file"]),
             render_prompt(
@@ -2214,7 +2214,7 @@ def _write_role(
                 trusted_root=reviewer_root,
                 prior=prior,
                 comments=comments,
-                self_check=self_check(identity) if self_check else None,
+                self_check=self_check(identity, number) if self_check else None,
                 local_checkout=local_checkout,
                 other_files=[path for path in diff if path not in role["files"]],
                 links={path: link for path, link in links.items() if path in role["files"]},
@@ -2308,7 +2308,7 @@ def build_plan(
     work: Path,
     *,
     generic_instructions: Path | None = None,
-    self_check: Callable[[str], str] | None = None,
+    self_check: Callable[[str, int], str] | None = None,
     snapshot: dict[str, Any] | None = None,
     local_checkout: Path | None = None,
     review_files: set[str] | None = None,

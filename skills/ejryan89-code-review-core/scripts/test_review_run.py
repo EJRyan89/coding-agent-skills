@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import review_pipeline
 import review_run
+from executable_locator import PYTHON
 from test_review_archive import unlistable, unstatable
 from test_review_runtime_validation import directory_link
 
@@ -726,8 +727,8 @@ def test_a_retry_s_self_check_names_its_attempt_and_a_first_attempt_s_names_none
         first = review_run.self_check_command(run, "python-review")
         retry = review_run.self_check_command(run, "python-review", 1)
         assert first == review_run.self_check_command(run, "python-review", 0)
-    assert first == f'{review_run.PYTHON} -B "{script}" validate-result --run "{run}" --role "python-review"'
-    assert retry == f'{review_run.PYTHON} -B "{script}" validate-result --run "{run}" --role "python-review" --attempt 1'
+    assert first == f'{PYTHON} -B "{script}" validate-result --run "{run}" --role "python-review"'
+    assert retry == f"{first} --attempt 1"
 
 
 def test_a_run_on_a_network_share_is_refused_by_its_two_leading_backslashes() -> None:

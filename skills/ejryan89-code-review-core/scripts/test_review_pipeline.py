@@ -1516,7 +1516,9 @@ class SelfCheckTests(PipelineFixture):
         self.assertEqual(f"RETRY {SELECTOR} generic-review {role['prompt_file']} {reason}\n", out)
 
         self.write_role_result(role, findings=[self.finding()])
-        code, out, _ = self.run_main("validate-result", "--run", str(ready["run"]), "--role", "generic-review")
+        code, out, _ = self.run_main(
+            "validate-result", "--run", str(ready["run"]), "--role", "generic-review", "--attempt", "1"
+        )
         self.assertEqual((0, "VALID\n"), (code, out))
         self.assertEqual(f"ALL_VALID {SELECTOR}\n", self.run_main("check", "--run", str(ready["run"]))[1])
 

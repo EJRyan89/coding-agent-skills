@@ -240,9 +240,10 @@ DOUBLE_BACKSLASH = "\\\\"
 # known script or run.
 QUOTED_VALUE = rf"(?:[^{SHELL_BREAKS}\\]|\\(?!\\))*[^{SHELL_BREAKS}\\]"
 # Each command names Python as review-prs's rendered grant does, by the platform's command.
+# A retry's names its attempt last, in ASCII digits, which the guard holds as text to the attempt its claim holds.
 SELF_CHECK = re.compile(
     rf'^{re.escape(PYTHON)} -B "(?P<script>{QUOTED_VALUE})" validate-result --run "(?P<run>{QUOTED_VALUE})" '
-    rf'--role "(?P<role>[a-z0-9][a-z0-9-]*)"\Z'
+    rf'--role "(?P<role>[a-z0-9][a-z0-9-]*)"(?: --attempt (?P<attempt>[0-9]+))?\Z'
 )
 # The two commands review_source.py gives a reviewer: a lazy snapshot's both, or any other snapshot's search. The
 # script and the run must be the known ones; the path or pattern, the one value the reviewer chooses, is in single
@@ -1280,6 +1281,7 @@ def _check_bash(tool_input: dict[str, Any], cwd: Path, claim: Claim) -> None:
     match = SELF_CHECK.match(text)
     if match is not None and _same(_path(match.group("script"), cwd), PIPELINE):
         _check_own_run(match, cwd, claim, "self-check")
+        _check_own_attempt(match.group("attempt"), claim)
         return
     match = SOURCE_COMMAND.match(text)
     if (
@@ -1403,6 +1405,14 @@ def _check_own_run(match: re.Match[str], cwd: Path, claim: Claim, name: str) -> 
         raise Denied(f"the {name} must name the review run folder")
     if not _same(run, claim[0]) or match.group("role") != claim[1]["id"]:
         raise Denied(f"the {name} must name your own role and review run")
+
+
+def _check_own_attempt(given: str | None, claim: Claim) -> None:
+    """The self-check names the attempt the reviewer claimed as its prompt names it: none for attempt 0, and for a
+    retry its attempt as `str` spells it, compared as text, so no other spelling or attempt is run."""
+    attempt = claim[1]["attempt"]
+    if given != (str(attempt) if attempt else None):
+        raise Denied("the self-check must name your own attempt, as your prompt gives it")
 
 
 def _check(tool: str, tool_input: dict[str, Any], cwd: Path, agent: str, *, stops: bool = False) -> None:

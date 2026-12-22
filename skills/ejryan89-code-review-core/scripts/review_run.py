@@ -73,6 +73,9 @@ MAX_RETRIES = 1
 # A reviewer runs this on its own result before replying; check stays authoritative. Python is named as
 # review-prs's rendered grant names it, by the platform's command.
 SELF_CHECK_COMMAND = PYTHON + ' -B "{script}" validate-result --run "{run}" --role "{role}"'
+# What a retry's self-check adds, naming the attempt its prompt was written for; a first attempt's names none, which
+# means attempt 0, so the reviewer `check` sets aside is told to stop rather than about its retry's result.
+SELF_CHECK_ATTEMPT = " --attempt {attempt}"
 
 
 # The presence reads and removals here that read a path they cannot stat, list, or remove as nothing there,
@@ -113,16 +116,17 @@ def command_script(name: str) -> str:
     return started.removesuffix(pipeline.name) + name
 
 
-def self_check_command(run: Path, role: str) -> str:
-    """The self-check a role's prompt names. A run or script path its double quotes cannot keep, as the reviewer
-    guard's `unquotable_command_path` judges it, raises PipelineError naming it and the remedy, so prepare refuses the
-    run before any reviewer starts."""
+def self_check_command(run: Path, role: str, attempt: int = 0) -> str:
+    """The self-check the prompt of a role's `attempt` names: a retry's names its attempt, a first attempt's none. A
+    run or script path its double quotes cannot keep, as the reviewer guard's `unquotable_command_path` judges it,
+    raises PipelineError naming it and the remedy, so prepare refuses the run before any reviewer starts."""
     script = command_script("review_pipeline.py")
     for which, path in (("run", run), ("script", script)):
         refusal = unquotable_command_path(which, path)
         if refusal is not None:
             raise PipelineError(refusal)
-    return SELF_CHECK_COMMAND.format(script=script, run=run, role=role)
+    command = SELF_CHECK_COMMAND.format(script=script, run=run, role=role)
+    return command + SELF_CHECK_ATTEMPT.format(attempt=attempt) if attempt else command
 
 
 class RoleAttempt(TypedDict):
