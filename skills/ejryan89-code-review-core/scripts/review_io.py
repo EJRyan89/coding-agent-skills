@@ -311,6 +311,36 @@ class LockIdentity:
 RELEASED = LockIdentity()
 
 
+def _make_folder(folder: Path, made: list[Path]) -> None:
+    """Make `folder` and each missing folder above it, appending to `made`, highest first, each folder this call made.
+
+    A folder that is there already, or that cannot be made, is not recorded and is left to the caller's own make, whose
+    refusal names it, so `made` holds only folders no other process or earlier run made."""
+    try:
+        folder.mkdir()
+    except FileNotFoundError:
+        if folder.parent == folder:
+            return
+        _make_folder(folder.parent, made)
+        try:
+            folder.mkdir()
+        except OSError:
+            return
+    except OSError:
+        return
+    made.append(folder)
+
+
+def _remove_made(made: list[Path]) -> None:
+    """Remove the folders `_make_folder` made, deepest first, by `rmdir` alone, so a folder another process put
+    something in meanwhile stays, and stop at the first that will not go, since every folder above it holds it."""
+    for folder in reversed(made):
+        try:
+            folder.rmdir()
+        except OSError:
+            return
+
+
 class ResourceLock(AbstractContextManager["ResourceLock"]):
     """Short-lived lock: an operating-system file lock beside a lock directory, with token-checked release.
 
@@ -361,7 +391,17 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
 
     @override
     def __enter__(self) -> ResourceLock:
-        deadline = time.monotonic() + self.timeout_seconds
+        """Take the lock; when anything raises before it is taken, remove each folder above the lock directory that
+        this call made, deepest first, and raise that error unchanged."""
+        made: list[Path] = []
+        _make_folder(self.directory.parent, made)
+        try:
+            return self._take(time.monotonic() + self.timeout_seconds)
+        except BaseException:
+            _remove_made(made)
+            raise
+
+    def _take(self, deadline: float) -> ResourceLock:
         try:
             self.directory.parent.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
