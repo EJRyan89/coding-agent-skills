@@ -2092,11 +2092,47 @@ class BashTests(GuardFixture):
                 with self.subTest(command=command, quote=quote):
                     self.assert_denied(
                         self.decide("Bash", command=filled(command, f"Service{quote}; Write-Output marker; #")),
-                        "writing each single quote in it as",
+                        "holds a typographic single quote, which no source command can carry",
                     )
             for quote in ("\u201c", "\u201d", "\u201e"):
                 with self.subTest(command=command, quote=quote):
                     self.assertIsNone(self.decide("Bash", command=filled(command, f"Service{quote}; x; #")))
+
+    def test_a_value_no_source_command_can_carry_is_denied_naming_its_character_and_the_way_around_it(self) -> None:
+        # Advice about writing an ASCII single quote cannot get such a value through, so the denial names the
+        # character, and the way to reach the file or the text without it.
+        self.claim()
+        fetch, search = source_commands(self.run_directory, "csharp-review")
+        remedies = {
+            "path": "read it from the snapshot, which holds from the start every file whose path holds one",
+            "pattern": "write . in place of each, since source-search reads an extended regular expression, one line "
+            "at a time",
+        }
+        names = {
+            "\r": "a line break",
+            "\n": "a line break",
+            "\0": "a NUL",
+            "\u2018": "a typographic single quote",
+            "\u2019": "a typographic single quote",
+            "\u201a": "a typographic single quote",
+            "\u201b": "a typographic single quote",
+        }
+        cases = [*((f"Today{character}s notes.md", name) for character, name in names.items())]
+        cases.append(("one\ntwo\u2019s\0", "a NUL and a line break and a typographic single quote"))
+        for command, option in ((fetch, "path"), (search, "pattern")):
+            for value, named in cases:
+                with self.subTest(option=option, value=value):
+                    self.assertEqual(
+                        f"Code-review reviewer boundary: the {option} holds {named}, which no source command can "
+                        f"carry; {remedies[option]}.",
+                        self.decide("Bash", command=filled(command, value)),
+                    )
+        self.assertEqual(
+            "Code-review reviewer boundary: give the path on one line between the command's single quotes, as the "
+            """prompt gives it, as the command's last word, writing each single quote in it as '"'"'.""",
+            self.decide("Bash", command=fetch.replace("'<path>'", "'app/it's.cs'")),
+            "any other value the guard cannot read keeps the advice on its spelling",
+        )
 
     def test_a_smart_single_quote_in_the_run_or_script_path_keeps_every_source_command_prepare_gives(self) -> None:
         # Inside the double quotes of the run and the script, both shells read a smart single quote as text, and
