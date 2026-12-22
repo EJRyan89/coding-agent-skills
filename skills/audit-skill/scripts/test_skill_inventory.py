@@ -1645,7 +1645,7 @@ class ScanTests(TemporaryTestCase):
         _, lines, _ = run("scan", str(skill))
         self.assertEqual([8, 9, 10, 11, 12], cued_lines(lines, "agent"))
         self.assertEqual([8], cued_lines(lines, "subagent-reply"))
-        described = write(self.root / "described.md", "".join(text for text in skill.read_text().splitlines(True)[:7]))
+        described = write(self.root / "described.md", "".join(text for text in skill.read_text(encoding="utf-8").splitlines(True)[:7]))
         described_lines = skill_inventory.scan([described])
         self.assertEqual([], cued_lines(described_lines, "agent") + cued_lines(described_lines, "subagent-reply"))
 
