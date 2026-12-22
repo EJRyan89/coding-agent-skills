@@ -189,7 +189,7 @@ class CoreLifecycleTests(DeployerTestCase):
         self.assert_settled(result, "alpha", "plain")
 
     def test_an_owned_copy_holding_a_ds_store_finder_wrote_is_updated_and_its_previous_copy_kept(self) -> None:
-        # #4260: the comparison leaves Finder's .DS_Store out, so the copy is unmodified and updated, never skipped;
+        # The comparison leaves Finder's .DS_Store out, so the copy is unmodified and updated, never skipped;
         # the file holds the user's view settings, so the previous copy is kept rather than deleted.
         self.make_source_json()
         self.make_skill("alpha", "alpha v1")

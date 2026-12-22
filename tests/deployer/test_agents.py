@@ -76,7 +76,7 @@ class AgentDeploymentTests(DeployerTestCase):
         self.assertIn("alpha", self.report_groups(again.output, "DEPLOYED")["UNCHANGED"])
 
     def test_a_ds_store_finder_wrote_in_the_source_or_a_deployed_folder_is_neither_read_nor_deployed(self) -> None:
-        # #4260: Finder writes a .DS_Store into each folder it opens, on any volume, and .gitignore hides it, so a
+        # Finder writes a .DS_Store into each folder it opens, on any volume, and .gitignore hides it, so a
         # checkout git calls clean holds one. Planted with the bytes Finder writes, on every platform.
         for folder in ("agents", "deploy-meta", "skills", "skills/alpha"):
             (self.source / folder / ".DS_Store").write_bytes(FINDER_BYTES)
