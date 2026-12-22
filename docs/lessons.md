@@ -1250,13 +1250,15 @@ or removed fails validation until its pattern follows it.
 - **Guard:** `tests/deployer/test_rendering_locking.py::LockTests::test_no_deployment_takes_the_lock_while_another_reclaims_a_stale_one`,
   `tests/deployer/test_rendering_locking.py::LockTests::test_a_deployer_from_before_the_file_lock_taking_the_record_after_the_judgment_keeps_it`,
   `skills/ejryan89-code-review-core/scripts/test_review_state.py::ResourceFileLockTests::test_no_session_takes_the_lock_while_another_reclaims_a_stale_one`,
-  `skills/ejryan89-skill-core/scripts/test_file_lock.py::FileLockTests`
+  `skills/ejryan89-skill-core/scripts/test_file_lock.py::FileLockTests`,
+  `skills/ejryan89-code-review-core/scripts/test_review_state.py::LockFoldersLeftTests::test_a_lock_not_taken_where_a_release_deletes_nothing_keeps_the_folders_it_made`
 - **Search for:** `.mkdir()` or `make_directory` whose `FileExistsError` means another holds a lock; `os.O_EXCL`
   or `open(..., "x")` used as a lock; a `stale` or `reclaim` path that moves, renames, or deletes a lock another
   process may hold; a lock file deleted on Linux or macOS while a waiter may hold it open, with no check that the
-  path still names the file locked; a record a holder from before the file lock may take, removed after it was
+  path still names the file locked; a lock file, or the folder a lock file goes in, deleted on Windows, where a
+  name another handle holds open stays delete-pending and refuses every open meanwhile; a record a holder from before the file lock may take, removed after it was
   judged stale without first moving it aside and comparing it with what was judged.
-- **Examples:** #2658, #2674
+- **Examples:** #2658, #2674, #4359
 
 ### A decision about merged, retired, or owned is made by identity
 
