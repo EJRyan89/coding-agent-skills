@@ -63,6 +63,8 @@ NOT_READERS: dict[str, str] = {
     "file's reader, which readers_deployer.py holds",
     "deployer.state_files.holds_lone_surrogate": "re-reads text deployer.manifest.load has already refused, to name "
     "an earlier release's file",
+    "review_json.parse_json": "the code-review pipeline's one JSON parse of a file's text, called by each reader that "
+    "read the file, review_io.read_json among them, which readers_core_review.py holds",
     "review_io.atomic_write_json": "reads back the text json_writer.dumps has just written, for the validator",
     "json_writer.dumps": "reads back the text json.dumps has just written, to refuse a value that cannot round-trip",
     (
