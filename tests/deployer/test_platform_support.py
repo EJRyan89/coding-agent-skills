@@ -909,7 +909,20 @@ class InstallHintTests(unittest.TestCase):
         self.assertEqual(
             "winget install --id koalaman.shellcheck", platform_support.WINDOWS_INSTALL_HINTS["ShellCheck"]
         )
-        # The development dependencies install from the lock as CI installs it: hashes checked, wheels only.
+        # The development dependencies install from the lock as CI installs it: hashes checked, wheels only. Homebrew's,
+        # Debian's, and Ubuntu's Pythons refuse that install (PEP 668), so elsewhere it goes into a virtual environment,
+        # as the section of .github/CONTRIBUTING.md the hint names does, after the venv module Debian and Ubuntu ship
+        # apart on Linux.
+
+        def venv_install(section: str, venv_module: str = "") -> str:
+            return (
+                "install it into a virtual environment outside the checkout and run validation with its interpreter, "
+                f'as "{section}" in .github/CONTRIBUTING.md says: {venv_module}python3 -m venv '
+                "~/.venvs/coding-agent-skills && "
+                "~/.venvs/coding-agent-skills/bin/python -m pip install --require-hashes --only-binary :all: -r "
+                "requirements/requirements-dev.txt"
+            )
+
         for package in ("ruff", "mypy", "pytest"):
             with self.subTest(package=package):
                 self.assertEqual(
@@ -921,12 +934,10 @@ class InstallHintTests(unittest.TestCase):
                 "Bash": "sudo apt install bash",
                 "ShellCheck": "sudo apt install shellcheck",
                 "PowerShell": "sudo snap install powershell --classic",
-                "ruff": "python3 -m pip install --require-hashes --only-binary :all: -r "
-                "requirements/requirements-dev.txt",
-                "mypy": "python3 -m pip install --require-hashes --only-binary :all: -r "
-                "requirements/requirements-dev.txt",
-                "pytest": "python3 -m pip install --require-hashes --only-binary :all: -r "
-                "requirements/requirements-dev.txt",
+                **dict.fromkeys(
+                    ("ruff", "mypy", "pytest"),
+                    venv_install("Validating on Linux", "sudo apt-get install --yes python3-venv && "),
+                ),
                 "PSScriptAnalyzer": "pwsh -Command 'Install-Module PSScriptAnalyzer -Scope CurrentUser -Force'",
             },
             platform_support.LINUX_INSTALL_HINTS,
@@ -939,12 +950,7 @@ class InstallHintTests(unittest.TestCase):
                 # Homebrew has no PowerShell cask, so the hint is Microsoft's own package.
                 "PowerShell": "the .pkg for your Mac, osx-arm64 for Apple silicon or osx-x64 for Intel, from "
                 "https://github.com/PowerShell/PowerShell/releases",
-                "ruff": "python3 -m pip install --require-hashes --only-binary :all: -r "
-                "requirements/requirements-dev.txt",
-                "mypy": "python3 -m pip install --require-hashes --only-binary :all: -r "
-                "requirements/requirements-dev.txt",
-                "pytest": "python3 -m pip install --require-hashes --only-binary :all: -r "
-                "requirements/requirements-dev.txt",
+                **dict.fromkeys(("ruff", "mypy", "pytest"), venv_install("Development environment")),
                 "PSScriptAnalyzer": "pwsh -Command 'Install-Module PSScriptAnalyzer -Scope CurrentUser -Force'",
             },
             platform_support.MACOS_INSTALL_HINTS,
