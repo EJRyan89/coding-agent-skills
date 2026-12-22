@@ -59,6 +59,11 @@
       "date": "2026-11-28",
       "tag": "v0.15.0",
       "area": "infrastructure"
+    },
+    {
+      "date": "2026-12-21",
+      "tag": "v0.16.0",
+      "area": "deployer"
     }
   ]
 }
