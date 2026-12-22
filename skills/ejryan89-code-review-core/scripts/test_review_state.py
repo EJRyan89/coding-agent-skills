@@ -768,6 +768,20 @@ class ResourceFileLockTests(unittest.TestCase):
         self.assertFalse(lock.file_lock_path.exists())
         self.assertFalse(file_lock.held_elsewhere(lock.file_lock_path))
 
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+    def test_a_fifo_in_the_owner_file_s_place_is_kept_unopened_and_waited_out(self) -> None:
+        # A waiter opened the owner file to read it, and an open of a FIFO with no writer blocked every waiter.
+        self.path.mkdir()
+        owner = self.path / "owner.json"
+        os.mkfifo(owner)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        with (
+            writers_opened(owner) as opened,
+            self.assertRaisesRegex(PersistenceError, f"^Timed out waiting for lock {re.escape(str(self.path))}; "),
+        ):
+            ResourceLock(self.path, place=PLACE, timeout_seconds=0.1, probe=self.probe).__enter__()
+        self.assertEqual([], opened)
+        self.assertTrue(stat.S_ISFIFO(owner.lstat().st_mode))
+
     def test_a_file_system_with_no_file_lock_is_refused_and_leaves_no_file(self) -> None:
         refused = OSError(errno.ENOTSUP, "No locks available")
         with (
