@@ -185,6 +185,7 @@ import folder_walk
 import json_reader
 import json_writer
 import private_folder
+import registry_policy
 from atomic_file import TRACKED_FILE_MODE, UnfinishedCopyError, create_bytes, present_when_replaced, replace_text
 from console import run_main
 from device_names import is_reserved_device_name
@@ -208,8 +209,17 @@ INDEX_NAME = "MEMORY.md"
 # The deployer's ownership manifest beside the skills it deploys, and where a source checkout keeps a skill.
 MANIFEST_NAME = ".deploy-manifest.json"
 SETTINGS_NOTE = (
-    "A --settings file passed when Claude Code starts can also set autoMemoryDirectory; this audit cannot see it."
+    "A managed source this audit cannot read, server-managed settings or a macOS configuration profile, wins over "
+    "every settings file when the machine has one, and a --settings file passed when Claude Code starts can also set "
+    "autoMemoryDirectory; this audit cannot see either."
 )
+# The keys that steer how Claude Code combines its managed sources, which make no source count on their own; every
+# other key is a policy key (https://code.claude.com/docs/en/managed-settings, "How Claude Code combines managed
+# sources").
+CONTROL_KEYS = frozenset({"managedSourcesBehavior", "wslInheritsWindowsSettings"})
+# Claude Code reads its managed policy from the registry on Windows, ranking HKLM above the files and HKCU below them.
+MANAGED_FROM_REGISTRY = sys.platform == "win32"
+DROP_INS = "managed-settings.d"
 MANAGED_UNKNOWN_NOTE = (
     "The Program Files folder is not named by an absolute path, so managed settings were not read; one there can set "
     "autoMemoryDirectory."
@@ -444,6 +454,11 @@ TREE_READ_ALLOWED = {
     "directory_state": (
         "whether anything is at the memory directory resolve chose, before it is taken as a store",
         ("chosen_directory", "locate"),
+    ),
+    "managed_files": (
+        "lists the managed-settings.d folder beside the managed settings file for the drop-in files Claude Code merges "
+        "with it, read where they are, as named_settings_bytes says",
+        ("files_policy",),
     ),
     "named_settings_bytes": (
         "reads the managed or the user's Claude Code settings file, which chooses the memory directory, where it is, "
@@ -1545,6 +1560,108 @@ class UnreadableSettings(Exception):
     """A settings file that exists but holds no readable JSON."""
 
 
+@dataclass(frozen=True)
+class ManagedPolicy:
+    """What Claude Code's managed sources decide: the source and value of autoMemoryDirectory, when one sets it, and
+    whether one it reads turns permissions.blockReadsOutsideWorkingDirectories on."""
+
+    directory: tuple[str, object] | None
+    blocks: bool
+
+
+def delivers_policy(settings: dict[str, Any]) -> bool:
+    """Whether a managed source counts: it sets a policy key, any key but CONTROL_KEYS, to a value other than null."""
+    return any(key not in CONTROL_KEYS and value is not None for key, value in settings.items())
+
+
+def merged_settings(earlier: object, later: object) -> object:
+    """Two managed settings files' values merged as Claude Code merges them: objects key by key, lists combined with
+    duplicates removed, and any other later value replacing the earlier (https://code.claude.com/docs/en/
+    managed-settings, "Split a file-based policy across teams")."""
+    if isinstance(earlier, dict) and isinstance(later, dict):
+        return {**earlier, **{key: merged_settings(earlier.get(key), value) for key, value in later.items()}}
+    if isinstance(earlier, list) and isinstance(later, list):
+        combined: list[object] = []
+        for item in [*earlier, *later]:
+            if item not in combined:
+                combined.append(item)
+        return combined
+    return later
+
+
+def managed_files(path: Path) -> list[Path]:
+    """The managed settings files Claude Code merges, in its order: `path`, managed-settings.json, then each *.json
+    file in managed-settings.d beside it in alphabetical order, hidden files and others left out, each read where it
+    is."""
+    folder = path.parent / DROP_INS
+    names = sorted(entry.name for entry in folder.iterdir()) if is_directory(folder, other_is_absent=True) else []
+    drop_ins = [folder / name for name in names if not name.startswith(".") and name.endswith(".json")]
+    return [file for file in [path, *drop_ins] if is_present(file)]
+
+
+def files_policy(path: Path | None) -> tuple[str, dict[str, Any]]:
+    """The managed settings files, named as one source, and their settings merged; none where `path` is None."""
+    if path is None:
+        return "", {}
+    files = managed_files(path)
+    settings: dict[str, Any] = {}
+    for file in files:
+        read = merged_settings(settings, read_settings(file))
+        settings = read if isinstance(read, dict) else {}
+    return ", ".join(str(file) for file in files), settings
+
+
+def registry_settings(hive: str) -> tuple[str, dict[str, Any]]:
+    """A registry hive's managed policy, named as a source, and its settings, empty when it holds none. Raises
+    UnreadableSettings for a value that holds no JSON object's text, and OSError naming one that cannot be read."""
+    origin = f"{hive}\\{registry_policy.POLICY_KEY} {registry_policy.POLICY_VALUE}"
+    try:
+        text = registry_policy.policy_text(hive)
+    except registry_policy.NotAPolicyString as exc:
+        raise UnreadableSettings(f"Cannot read {exc}") from exc
+    except OSError as exc:
+        raise OSError(exc.errno, f"cannot read the managed policy {origin}: {reason(exc)}") from exc
+    if text is None:
+        return origin, {}
+    try:
+        settings = json_reader.loads(text)
+    except ValueError as exc:
+        raise UnreadableSettings(f"Cannot read {origin}: {exc}") from exc
+    return origin, settings if isinstance(settings, dict) else {}
+
+
+def managed_policy(files: Path | None) -> ManagedPolicy:
+    """What the managed sources the audit can read decide, as Claude Code combines them: by default the first that
+    counts (`delivers_policy`), the HKLM registry, then the files, then the HKCU registry, alone; with
+    managedSourcesBehavior "merge" from the first admin source that sets it or a policy key, autoMemoryDirectory from
+    the first admin source that sets it and the block from any, the HKCU registry taking no part
+    (https://code.claude.com/docs/en/managed-settings, "How Claude Code combines managed sources" and "Compose every
+    managed source"). Server-managed settings and a macOS configuration profile it cannot read, as SETTINGS_NOTE says.
+    The block is read from the sources Claude Code reads its permissions from, which no page names a cross-source key.
+    Raises UnreadableSettings, or OSError, for a source that cannot be read."""
+    admin = [*([registry_settings("HKLM")] if MANAGED_FROM_REGISTRY else []), files_policy(files)]
+    counted = [(origin, settings) for origin, settings in admin if delivers_policy(settings)]
+    steering = next((s for _, s in admin if "managedSourcesBehavior" in s or delivers_policy(s)), {})
+    if steering.get("managedSourcesBehavior") != "merge":
+        if not counted and MANAGED_FROM_REGISTRY:
+            hkcu = registry_settings("HKCU")
+            counted = [hkcu] if delivers_policy(hkcu[1]) else []
+        counted = counted[:1]
+    directory = next(
+        ((origin, s["autoMemoryDirectory"]) for origin, s in counted if s.get("autoMemoryDirectory") is not None), None
+    )
+    return ManagedPolicy(directory, any(blocks_reads(origin, s) for origin, s in counted))
+
+
+def blocks_reads(where: str, settings: dict[str, Any]) -> bool:
+    """Whether settings turn permissions.blockReadsOutsideWorkingDirectories on. A `permissions` that is not an object
+    raises UnreadableSettings naming `where`: whether reads are blocked cannot be known from it."""
+    permissions = settings.get("permissions", {})
+    if not isinstance(permissions, dict):
+        raise UnreadableSettings(f"Cannot read {where}: its permissions is not an object")
+    return permissions.get(BLOCK_READS) is True
+
+
 def unresolved(notes: list[str]) -> dict[str, Any]:
     return {"memory_dir": None, "source": None, "exists": False, "notes": notes}
 
@@ -1644,18 +1761,18 @@ def owned_by_user(path: Path) -> bool:
         return True
 
 
-def blocking_scope(scopes: tuple[tuple[str, Path], ...]) -> str | None:
-    """The first scope whose settings turn permissions.blockReadsOutsideWorkingDirectories on, or None.
+def blocking_scope(scopes: tuple[tuple[str, Path], ...], managed: ManagedPolicy | None = None) -> str | None:
+    """The first scope, the managed sources' first, whose settings turn permissions.blockReadsOutsideWorkingDirectories
+    on, or None.
 
     Claude Code honors `true` from any scope, even over a managed `false` (https://code.claude.com/docs/en/settings,
     "Exceptions to managed settings precedence"). A `permissions` that is not an object raises UnreadableSettings:
     whether reads are blocked cannot be known from it.
     """
+    if managed is not None and managed.blocks:
+        return "managed"
     for scope, path in scopes:
-        permissions = read_settings(path, scope_reader(scope, path)).get("permissions", {})
-        if not isinstance(permissions, dict):
-            raise UnreadableSettings(f"Cannot read {path}: its permissions is not an object")
-        if permissions.get(BLOCK_READS) is True:
+        if blocks_reads(str(path), read_settings(path, scope_reader(scope, path))):
             return scope
     return None
 
@@ -1663,8 +1780,8 @@ def blocking_scope(scopes: tuple[tuple[str, Path], ...]) -> str | None:
 def locate(
     repo: Path, home: Path, environment: dict[str, str], managed: Path | None, config_dir: Path
 ) -> dict[str, Any]:
-    """The auto-memory directory Claude Code uses for repo, following its documented order, with no managed scope
-    when `managed` is None."""
+    """The auto-memory directory Claude Code uses for repo, following its documented order, with no managed settings
+    files read when `managed`, the path of managed-settings.json, is None."""
     notes = [SETTINGS_NOTE]
     if managed is None:
         notes.append(MANAGED_UNKNOWN_NOTE)
@@ -1679,17 +1796,20 @@ def locate(
     # before the worktree's own, whose value it overrides.
     shared_local = None if root is None else main_checkout_settings(root, repo, home)
     scopes = (
-        *([] if managed is None else [("managed", managed)]),
         *([] if shared_local is None else [("local", shared_local)]),
         ("local", repo / LOCAL_SETTINGS),
         ("project", repo / ".claude" / "settings.json"),
         ("user", config_dir / "settings.json"),
     )
     try:
+        policy = managed_policy(managed)
+        if policy.directory is not None:
+            origin, value = policy.directory
+            return chosen_directory(repo, home, (scopes, policy), ("managed", origin, value), notes)
         for scope, path in scopes:
             value = read_settings(path, scope_reader(scope, path)).get("autoMemoryDirectory")
             if value is not None:
-                return chosen_directory(repo, home, scopes, (scope, path, value), notes)
+                return chosen_directory(repo, home, (scopes, policy), (scope, path, value), notes)
     except UnreadableSettings as exc:
         return unresolved([*notes, str(exc)])
     projects = config_dir / "projects"
@@ -1766,7 +1886,11 @@ def project_folder(folder: Path) -> Path:
 
 
 def chosen_directory(
-    repo: Path, home: Path, scopes: tuple[tuple[str, Path], ...], chosen: tuple[str, Path, object], notes: list[str]
+    repo: Path,
+    home: Path,
+    read: tuple[tuple[tuple[str, Path], ...], ManagedPolicy],
+    chosen: tuple[str, Path | str, object],
+    notes: list[str],
 ) -> dict[str, Any]:
     """The directory autoMemoryDirectory names in the first scope that sets it, unless Claude Code would not use it.
 
@@ -1781,8 +1905,8 @@ def chosen_directory(
     directory = home / value[2:] if value.startswith("~/") else Path(value)
     # A local or project file is the repository's whose `.claude` folder holds it: in a worktree, the local file at the
     # main checkout's root is the main checkout's.
-    supplied = repository_supplied(path.parent.parent if scope in REPOSITORY_SCOPES else repo, scope)
-    blocked_by = blocking_scope(scopes) if supplied else None
+    supplied = repository_supplied(Path(path).parent.parent if scope in REPOSITORY_SCOPES else repo, scope)
+    blocked_by = blocking_scope(*read) if supplied else None
     if blocked_by:
         return unresolved(
             [

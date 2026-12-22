@@ -29,6 +29,7 @@ import folder_walk
 import memory_audit
 import path_keys
 import private_folder
+import registry_policy
 import skill_roots
 import tree_reader
 from executable_locator import RelativeEnvironmentPath
@@ -177,6 +178,16 @@ def ls_files_failing(real: Callable[..., str]) -> Callable[..., str]:
         return real(self, arguments, *rest, **options)
 
     return output
+
+
+@contextmanager
+def registry_patches(policy_text: Callable[[str], str | None]) -> Iterator[None]:
+    """Claude Code's registry policies read through `policy_text`, as on Windows, on every platform."""
+    with (
+        mock.patch.object(memory_audit, "MANAGED_FROM_REGISTRY", True),
+        mock.patch.object(registry_policy, "policy_text", side_effect=policy_text),
+    ):
+        yield
 
 
 @contextmanager
@@ -3247,7 +3258,7 @@ class ResolveTests(unittest.TestCase):
     def test_the_owner_of_an_entry_is_the_user_unless_another_account_owns_it(self) -> None:
         self.assertTrue(memory_audit.owned_by_user(self.repo))
         self.assertTrue(memory_audit.owned_by_user(self.repo / "missing"))
-        with mock.patch.object(memory_audit.private_folder, "user_id", return_value=-1):
+        with mock.patch.object(private_folder, "user_id", return_value=-1):
             self.assertFalse(memory_audit.owned_by_user(self.repo))
 
     LONG_NAME = "-Users-" + "x" * 223
@@ -3378,6 +3389,125 @@ class ResolveTests(unittest.TestCase):
             with self.subTest(scope=scope):
                 self.assertEqual(str(self.home / f"memory-{scope}"), result["memory_dir"])
                 self.assertIn(f"{scope} settings", result["source"])
+
+    RegistryValue = dict[str, Any] | str | Exception | None
+
+    def registry(self, hklm: RegistryValue = None, hkcu: RegistryValue = None) -> Any:
+        """Claude Code's registry policies, each hive's Settings value, as Windows holds them, read on every platform:
+        a dict is written as its JSON, a string as it is, an exception is raised, and None is no value."""
+
+        def policy_text(hive: str) -> str | None:
+            value = {"HKLM": hklm, "HKCU": hkcu}[hive]
+            if isinstance(value, Exception):
+                raise value
+            return json.dumps(value) if isinstance(value, dict) else value
+
+        return registry_patches(policy_text)
+
+    def test_managed_settings_files_merge_in_name_order_past_hidden_and_other_files(self) -> None:
+        # Before, only managed-settings.json was read. Claude Code merges it first, then every *.json file in
+        # managed-settings.d in alphabetical order, ignoring hidden files and files that don't end in .json, a later
+        # file's single value replacing an earlier one's (https://code.claude.com/docs/en/managed-settings, "Split a
+        # file-based policy across teams").
+        drop_ins = self.managed.parent / "managed-settings.d"
+        write(self.managed, json.dumps({"autoMemoryDirectory": "~/memory-0"}))
+        write(drop_ins / "10-a.json", json.dumps({"autoMemoryDirectory": "~/memory-10"}))
+        write(drop_ins / "20-b.json", json.dumps({"autoMemoryDirectory": "~/memory-20", "permissions": {}}))
+        write(drop_ins / ".99-hidden.json", json.dumps({"autoMemoryDirectory": "~/memory-hidden"}))
+        write(drop_ins / "99-notes.txt", json.dumps({"autoMemoryDirectory": "~/memory-text"}))
+        result = self.resolve()
+        self.assertEqual(str(self.home / "memory-20"), result["memory_dir"])
+        self.assertEqual(
+            f"autoMemoryDirectory in managed settings ({self.managed}, {drop_ins / '10-a.json'}, "
+            f"{drop_ins / '20-b.json'})",
+            result["source"],
+        )
+
+    def test_managed_settings_of_control_keys_alone_or_null_values_do_not_count(self) -> None:
+        write(self.home / ".claude" / "settings.json", json.dumps({"autoMemoryDirectory": "~/memory-user"}))
+        write(self.managed, json.dumps({"managedSourcesBehavior": "first-wins", "wslInheritsWindowsSettings": True}))
+        write(self.managed.parent / "managed-settings.d" / "10-a.json", json.dumps({"autoMemoryDirectory": None}))
+        with self.registry(hkcu={"autoMemoryDirectory": "~/memory-hkcu"}):
+            self.assertEqual(str(self.home / "memory-hkcu"), self.resolve()["memory_dir"])
+        self.assertEqual(str(self.home / "memory-user"), self.resolve()["memory_dir"])
+
+    def test_the_first_managed_source_that_delivers_a_policy_is_the_only_one_read(self) -> None:
+        # Claude Code uses the highest-ranked source that delivers at least one policy key and ignores the rest: the
+        # HKLM registry, then the files, then the HKCU registry (https://code.claude.com/docs/en/managed-settings,
+        # "How Claude Code combines managed sources").
+        write(self.home / ".claude" / "settings.json", json.dumps({"autoMemoryDirectory": "~/memory-user"}))
+        write(self.managed, json.dumps({"autoMemoryDirectory": "~/memory-files"}))
+        hkcu = {"autoMemoryDirectory": "~/memory-hkcu"}
+        with self.registry(hklm={"autoMemoryDirectory": "~/memory-hklm"}, hkcu=hkcu):
+            result = self.resolve()
+        self.assertEqual(str(self.home / "memory-hklm"), result["memory_dir"])
+        self.assertEqual(
+            "autoMemoryDirectory in managed settings (HKLM\\SOFTWARE\\Policies\\ClaudeCode Settings)",
+            result["source"],
+        )
+        with self.registry(hklm={"model": "chosen"}, hkcu=hkcu):
+            self.assertEqual(str(self.home / "memory-user"), self.resolve()["memory_dir"])
+        with self.registry(hkcu=hkcu):
+            self.assertEqual(str(self.home / "memory-files"), self.resolve()["memory_dir"])
+
+    def test_merged_managed_sources_take_the_first_admin_source_that_sets_the_directory(self) -> None:
+        # With managedSourcesBehavior "merge", a single value comes from the highest-ranked source that sets it, and
+        # the HKCU registry takes no part (https://code.claude.com/docs/en/managed-settings, "Compose every managed
+        # source").
+        write(self.managed, json.dumps({"autoMemoryDirectory": "~/memory-files"}))
+        hkcu = {"autoMemoryDirectory": "~/memory-hkcu"}
+        with self.registry(hklm={"managedSourcesBehavior": "merge", "model": "chosen"}, hkcu=hkcu):
+            self.assertEqual(str(self.home / "memory-files"), self.resolve()["memory_dir"])
+        self.managed.unlink()
+        write(self.home / ".claude" / "settings.json", json.dumps({"autoMemoryDirectory": "~/memory-user"}))
+        with self.registry(hklm={"managedSourcesBehavior": "merge", "model": "chosen"}, hkcu=hkcu):
+            self.assertEqual(str(self.home / "memory-user"), self.resolve()["memory_dir"])
+
+    def test_a_block_in_a_managed_source_counts_from_the_source_claude_code_reads(self) -> None:
+        (self.home / "chosen").mkdir(parents=True)
+        project = self.repo / ".claude" / "settings.json"
+        write(project, json.dumps({"autoMemoryDirectory": "~/chosen"}))
+        self.block_reads(self.managed)
+        with self.registry(hklm={"model": "chosen"}):
+            self.assertEqual(str(self.home / "chosen"), self.resolve()["memory_dir"])
+        with self.registry(hklm={"managedSourcesBehavior": "merge", "model": "chosen"}):
+            self.assertEqual(self.blocked_note("managed", "project", project), self.resolve()["notes"][-1])
+        with self.registry(hklm={"permissions": {"blockReadsOutsideWorkingDirectories": True}}):
+            self.assertEqual(self.blocked_note("managed", "project", project), self.resolve()["notes"][-1])
+
+    def test_a_registry_policy_that_is_no_json_object_leaves_the_directory_unresolved(self) -> None:
+        for value, why in (
+            ("{", "Cannot read HKLM\\SOFTWARE\\Policies\\ClaudeCode Settings: "),
+            (
+                registry_policy.NotAPolicyString(
+                    "HKLM\\SOFTWARE\\Policies\\ClaudeCode value Settings is not a string (registry type 4)"
+                ),
+                "Cannot read HKLM\\SOFTWARE\\Policies\\ClaudeCode ",
+            ),
+        ):
+            with self.subTest(value=value), self.registry(hklm=value):
+                result = self.resolve()
+            self.assertIsNone(result["memory_dir"])
+            self.assertTrue(result["notes"][-1].startswith(why), result["notes"][-1])
+
+    def test_a_registry_policy_that_cannot_be_read_fails_naming_it(self) -> None:
+        denied = PermissionError(13, "Access is denied")
+        with self.registry(hklm=denied), self.assertRaises(PermissionError) as context:
+            self.resolve()
+        self.assertEqual(
+            "cannot read the managed policy HKLM\\SOFTWARE\\Policies\\ClaudeCode Settings: Access is denied",
+            context.exception.strerror,
+        )
+
+    def test_every_answer_says_a_managed_source_the_audit_cannot_read_wins_over_the_settings_files(self) -> None:
+        note = (
+            "A managed source this audit cannot read, server-managed settings or a macOS configuration profile, wins "
+            "over every settings file when the machine has one, and a --settings file passed when Claude Code starts "
+            "can also set autoMemoryDirectory; this audit cannot see either."
+        )
+        self.assertIn(note, self.resolve()["notes"])
+        write(self.managed, json.dumps({"autoMemoryDirectory": "~/memory-files"}))
+        self.assertIn(note, self.resolve()["notes"])
 
     def test_a_missing_settings_named_directory_lists_candidates(self) -> None:
         other = self.home / ".claude" / "projects" / "C--elsewhere" / "memory"
@@ -3541,8 +3671,9 @@ class ResolveTests(unittest.TestCase):
             self.assertEqual((1, config_refusal(value), ""), (code, stdout, stderr))
 
     SETTINGS_NOTE = (
-        "NOTE A --settings file passed when Claude Code starts can also set autoMemoryDirectory; "
-        "this audit cannot see it."
+        "NOTE A managed source this audit cannot read, server-managed settings or a macOS configuration profile, wins "
+        "over every settings file when the machine has one, and a --settings file passed when Claude Code starts can "
+        "also set autoMemoryDirectory; this audit cannot see either."
     )
     DERIVED_NOTE = "NOTE The directory name is derived by convention; confirm it before changing anything."
 
