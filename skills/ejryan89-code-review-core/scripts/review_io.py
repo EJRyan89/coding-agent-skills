@@ -348,7 +348,9 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
     the holder ends, then makes the directory and its owner file. Only the holder of the file lock reads, reclaims, or
     makes the directory, so two waiters never reclaim at once; the directory keeps out a holder from before the file
     lock, which takes only the directory. A file system that refuses the file lock is refused, never served by the
-    directory alone.
+    directory alone. A stated limit: a refusal that is not `unsupported`, such as ENOLCK or EIO, keeps the `.held`
+    file and the folder it sits in, even one this lock made, since that file may be another taker's file lock;
+    removing it could let a later waiter lock a new one beside that taker, and two reclaimers could then race.
 
     The owner file records the holder's PID and start time. A directory is reclaimed, with a warning on stderr, when
     its holder is provably gone (not running, or its PID now names a process with a different start time), or when it
@@ -429,7 +431,8 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
             time.sleep(0.05)
 
     def _take_file_lock(self) -> int | None:
-        """The descriptor holding the file lock, or None while another process holds it."""
+        """The descriptor holding the file lock, or None while another process holds it. A refusal that is not
+        `unsupported`, such as ENOLCK or EIO, keeps the `.held` file, and so the folder it sits in (see the class)."""
         try:
             return file_lock.take(self.file_lock_path)
         except file_lock.FileLockError as exc:
