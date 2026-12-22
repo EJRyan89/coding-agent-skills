@@ -529,8 +529,9 @@ class SelectionOptions(unittest.TestCase):
 
 
 class PullRequestOnlySelection(unittest.TestCase):
-    """--pr-title or --pr-body alone runs the checks that judge the pull request and no suite; with -k, --changed,
-    --full, or --shard the run selects as it would without them, as CI's legs, which always pass --shard, do."""
+    """--pr-title or --pr-body alone runs the checks that judge the pull request and no suite, as the title-and-body
+    workflow's job does; with -k, --changed, --full, or --shard the run selects as it would without them, and
+    --no-pr-checks, which CI's legs pass on a pull request, leaves those checks out of any selection."""
 
     PULL_REQUEST_CHECKS = frozenset(
         {
@@ -589,6 +590,25 @@ class PullRequestOnlySelection(unittest.TestCase):
                 self.assertEqual(self.PULL_REQUEST_CHECKS, checks)
                 self.assertEqual([[]], started)
                 self.assertIn(self.LIMITED, printed)
+
+    def test_no_pr_checks_leaves_the_pull_request_checks_out_of_any_other_selection(self) -> None:
+        # CI's legs on a pull request pass it, since the title-and-body workflow judges the pull request on each edit;
+        # without a body the checks would read the branch's commits in its place and fail a body-only upgrade note.
+        checks, started, _ = self.run_main(["-k", "*", "--no-pr-checks"])
+        self.assertTrue(checks)
+        self.assertEqual(set(), checks & self.PULL_REQUEST_CHECKS)
+        self.assertEqual(1, len(started[0]))
+        checks, _, _ = self.run_main(["-k", "*"])
+        self.assertLess(self.PULL_REQUEST_CHECKS, checks)
+
+    def test_no_pr_checks_with_a_title_or_a_body_is_a_usage_error(self) -> None:
+        for files in self.pull_request_files():
+            with self.subTest(files=files[::2]):
+                error = io.StringIO()
+                with self.assertRaises(SystemExit) as raised:
+                    parse_arguments(["--no-pr-checks", *files], error)
+                self.assertEqual(2, raised.exception.code)
+                self.assertIn(f"argument --no-pr-checks: not allowed with argument {files[0]}", error.getvalue())
 
     def test_a_pattern_keeps_its_own_selection(self) -> None:
         for files in self.pull_request_files():
