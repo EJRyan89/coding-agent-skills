@@ -38,6 +38,7 @@ from review_config import (
 from review_io import PersistenceError
 from review_state import default_state_path
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
+from test_file_lock import writers_opened
 from test_review_config_validation import ABSOLUTE_PATH, CONTAINER_CASES, UNPRINTABLE_PATH, _config, native
 from test_review_io import UNPARSEABLE_JSON
 from test_review_record_validation import ROOT_ADAPTER
@@ -166,6 +167,16 @@ class ConfigCommandTests(unittest.TestCase):
         self.assertEqual((1, ""), (code, err))
         self.assertTrue(out.startswith(f"FAILED Cannot read valid JSON from {path}: "), out)
         self.assertEqual(1, len(out.splitlines()), out)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+    def test_a_fifo_in_the_config_s_place_is_a_failed_line_not_a_hang(self) -> None:
+        path = self.root / "config.json"
+        os.mkfifo(path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        with writers_opened(path) as opened:
+            code, out, err = self.run_main("validate", str(path))
+        self.assertEqual((1, "", []), (code, err, opened))
+        self.assertTrue(out.startswith(f"FAILED Cannot read valid JSON from {path}: "), out)
+        self.assertIn("not a file", out)
 
     def test_container_fields_fail_validate_and_write_without_changing_files(self) -> None:
         script = str(SCRIPT_DIRECTORY / "review_config.py")

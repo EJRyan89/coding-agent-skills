@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import ctypes_bindings
+import file_presence
 import review_io
 import skill_roots
 from atomic_file import ReadOnlyTargetError, UnfinishedCopyError
@@ -38,6 +39,7 @@ from review_io import (
     working_path,
 )
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
+from test_file_lock import writers_opened
 
 # JSON a reviewer, adapter, or earlier step might leave in a file the pipeline reads, each refused by json itself for
 # its own reason. The other suites import it for their readers.
@@ -106,6 +108,30 @@ class ReadJsonTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.path.write_text(text, encoding="utf-8")
                 self.assertEqual(value, read_json(self.path))
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+    def test_a_fifo_is_unreadable_before_anything_opens_it(self) -> None:
+        # read_text() on a FIFO with no writer blocked forever (#3226); its kind is judged before anything opens it.
+        os.mkfifo(self.path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        for replaced in (False, True):
+            with self.subTest(replaced=replaced), writers_opened(self.path) as opened:
+                with self.assertRaisesRegex(
+                    review_io.FileUnreadable, rf"\ACannot read valid JSON from {re.escape(str(self.path))}: "
+                ) as caught:
+                    read_json(self.path, replaced=replaced)
+                self.assertIsInstance(caught.exception.__cause__, file_presence.NotAFile)
+                self.assertEqual([], opened)
+
+    def test_a_folder_is_unreadable_as_not_a_file_at_once_never_waited_out(self) -> None:
+        # Windows refused the folder's open with a PermissionError, which read_json waited out as a replace.
+        self.path.mkdir()
+        waits: list[float] = []
+        with mock.patch.object(time, "sleep", waits.append):
+            for replaced in (False, True):
+                with self.subTest(replaced=replaced), self.assertRaises(review_io.FileUnreadable) as caught:
+                    read_json(self.path, replaced=replaced)
+                self.assertIsInstance(caught.exception.__cause__, file_presence.NotAFile)
+        self.assertEqual([], waits)
 
 
 class ReadJsonRefusedForAMomentTests(unittest.TestCase):

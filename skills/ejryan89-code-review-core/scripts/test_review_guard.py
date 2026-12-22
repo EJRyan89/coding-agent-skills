@@ -866,6 +866,17 @@ class LeftOutPathTests(GuardFixture):
                 self.assertIsNone(self.decide("Grep", pattern="x", path=str(self.source)))
                 self.assertIsNone(self.decide("Read", file_path=str(self.run_directory / "work" / "x.diff")))
 
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+    def test_a_fifo_in_the_manifest_s_place_denies_a_read_below_the_snapshot_before_anything_opens_it(self) -> None:
+        # read_bytes() on a FIFO with no writer held the hook until its timeout; its kind is judged before the read.
+        manifest = self.source / "source-snapshot.json"
+        manifest.unlink()
+        os.mkfifo(manifest)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        with writers_opened(manifest) as opened:
+            reason = self.decide("Read", file_path=self.at("app/Service.cs"))
+        self.assert_denied(reason, f"the manifest of the review's snapshot {self.source} could not be read")
+        self.assertEqual([], opened)
+
     def test_the_hook_as_the_agent_runs_it_reads_the_manifest_and_denies_a_left_out_read(self) -> None:
         # The agent's hook runs the guard through runpy in isolated mode, which puts none of its folders on sys.path,
         # so the guard finds snapshot_manifest only through its own entry there.

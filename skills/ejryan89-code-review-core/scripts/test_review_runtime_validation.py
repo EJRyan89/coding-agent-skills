@@ -6,6 +6,7 @@ manifest declaring the reserved path writes nothing."""
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
@@ -16,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, override
@@ -1589,6 +1590,57 @@ class SnapshotLinkTests(unittest.TestCase):
             self.assert_refused(
                 f"Source snapshot contains a reparse-point directory: {self.root / 'src'}", contents=(True,)
             )
+
+
+class WalkReadsEachEntryAloneTests(unittest.TestCase):
+    """The walk classifies each entry from its own listing metadata, so a link or junction out of the root is refused
+    without anything reaching what it leads to (#3278). A link is a directory junction on Windows and a symbolic link
+    elsewhere, so the test holds on every platform."""
+
+    def test_a_link_out_of_the_root_is_refused_without_following_it(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="walk-own-")
+        self.addCleanup(temporary.cleanup)
+        root, outside = Path(temporary.name).resolve() / "source", Path(temporary.name).resolve() / "outside"
+        root.mkdir()
+        outside.mkdir()
+        directory_link(root / "escape", outside)
+        followed: list[tuple[str, str]] = []
+        real_scandir = os.scandir
+
+        class Entry:
+            """A listing entry that records each question answered by following a link."""
+
+            def __init__(self, entry: os.DirEntry[str]) -> None:
+                self.entry, self.name, self.path = entry, entry.name, entry.path
+
+            def is_dir(self, *, follow_symlinks: bool = True) -> bool:
+                followed.extend([("is_dir", self.name)] if follow_symlinks else [])
+                return self.entry.is_dir(follow_symlinks=follow_symlinks)
+
+            def is_file(self, *, follow_symlinks: bool = True) -> bool:
+                followed.extend([("is_file", self.name)] if follow_symlinks else [])
+                return self.entry.is_file(follow_symlinks=follow_symlinks)
+
+            def stat(self, *, follow_symlinks: bool = True) -> os.stat_result:
+                followed.extend([("stat", self.name)] if follow_symlinks else [])
+                return self.entry.stat(follow_symlinks=follow_symlinks)
+
+            def is_symlink(self) -> bool:
+                return self.entry.is_symlink()
+
+            def is_junction(self) -> bool:
+                return self.entry.is_junction()
+
+        @contextlib.contextmanager
+        def listing(folder: Any) -> Iterator[list[Entry]]:
+            with real_scandir(folder) as entries:
+                yield [Entry(entry) for entry in entries]
+
+        with mock.patch.object(review_runtime.os, "scandir", listing):
+            tree = review_runtime._walk_snapshot(root)
+        self.assertEqual([], followed)
+        self.assertEqual(({"escape"}, {}), (tree.reparse, tree.files))
+        self.assertEqual([f"Source snapshot contains a reparse point: {root / 'escape'}"], tree.faults)
 
 
 class SafeSnapshotPathTests(unittest.TestCase):
