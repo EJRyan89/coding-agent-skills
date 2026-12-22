@@ -39,6 +39,7 @@ from review_records import ReviewRecord
 from review_runtime import RequestCoverage, RuntimeContractError, RuntimeContractFieldError
 from review_state import StateError
 from skill_roots import sibling_scripts
+from test_file_lock import writers_opened
 from test_private_folder import judged_folder_calls, recording_temporary_folders
 from test_review_archive import unlistable, unstatable
 from test_review_config_validation import native
@@ -624,6 +625,16 @@ class ReviewedHeadTests(unittest.TestCase):
                 self.assertEqual(reason, str(caught.exception))
         path.unlink()
         self.assertIsNone(review_operation.legacy_index(self.root, "owner/repo", 5), "an index not there is absent")
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+    def test_a_fifo_in_the_legacy_report_s_place_is_unreadable_before_anything_opens_it(self) -> None:
+        # read_text() on a FIFO with no writer blocked the dashboard's count; its kind is judged before the open.
+        report = self.directory / "legacy-review.md"
+        self.directory.mkdir(parents=True, exist_ok=True)
+        os.mkfifo(report)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        with writers_opened(report) as opened:
+            self.assertIsNone(review_operation.legacy_counts(report))
+        self.assertEqual([], opened)
 
     def test_a_legacy_count_past_the_digit_limit_or_in_other_digits_makes_the_report_unreadable(self) -> None:
         report = self.directory / "counted.md"
