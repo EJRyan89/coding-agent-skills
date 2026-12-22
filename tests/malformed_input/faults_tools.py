@@ -145,6 +145,7 @@ DRIVERS: list[Driver] = [
             "GITHUB_EVENT_PATH": "{work}/event.json",
         },
         outputs=("{work}/pull-request",),
+        not_run={STAT_RAISES: OPENED_ONLY},
     ),
     # The probe's git calls read its own checkout's top and commit; a git that fails there stops the run.
     Driver(

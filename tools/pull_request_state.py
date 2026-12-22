@@ -50,24 +50,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import json_reader
+import whole_number
 from console import run_main
+from git_client import OBJECT_NAME
 from github_client import GitHubClient, GitHubError
+from github_remote import OWNER_AND_NAME
 from typed_fields import FieldError, FieldReader
 
 from tools.branch_protection import REQUIRED_CHECK
+from tools.record_job_seconds import WORKFLOW_FILE
 
 # The Validation workflow's `run-name` for a text run; a code run keeps GitHub's own name, the pull request's title.
 TEXT_RUN_NAME = "Validation of an edited title or body"
-WORKFLOW = "validate.yml"
 # How long a text run waits for a code run's Validation job that has started, and how often it reads it: that job
 # waits on the pull request checks, which take a minute or two.
 WAIT_SECONDS = 600
 POLL_SECONDS = 15
 TITLE_FILE = "title.txt"
 BODY_FILE = "body.md"
-REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-COMMIT = re.compile(r"[0-9a-f]{40}")
-RUN_ID = re.compile(r"[1-9][0-9]*")
+REPOSITORY = re.compile(OWNER_AND_NAME)
 READ = FieldReader()
 
 
@@ -127,8 +128,9 @@ def event(environment: Mapping[str, str]) -> Event:
     path = environment.get("GITHUB_EVENT_PATH", "")
     if not REPOSITORY.fullmatch(repository):
         raise ValueError(f"GITHUB_REPOSITORY is {repository!r}, not owner/name")
-    if not RUN_ID.fullmatch(run):
-        raise ValueError(f"GITHUB_RUN_ID is {run!r}, not a run's id")
+    refused = ValueError(f"GITHUB_RUN_ID is {run!r}, not a run's id")
+    if whole_number.read(run, refused) < 1:
+        raise refused
     if not path:
         raise ValueError("GITHUB_EVENT_PATH is not set, so there is no event to read")
     try:
@@ -141,9 +143,9 @@ def event(environment: Mapping[str, str]) -> Event:
         raise ValueError(f"the event at {path} cannot be read: {error.strerror or error}") from error
     except (ValueError, FieldError) as error:
         raise ValueError(f"the event at {path} is not a pull request's: {error}") from error
-    if not COMMIT.fullmatch(sha):
+    if not OBJECT_NAME.fullmatch(sha):
         raise ValueError(f"the event's head is {sha!r}, not a commit")
-    return Event(repository, int(run), number, sha, is_text_event(payload))
+    return Event(repository, whole_number.read(run, refused), number, sha, is_text_event(payload))
 
 
 def _read[T](client: GitHubClient, endpoint: str, read: Callable[[dict[str, Any]], T]) -> T:
@@ -203,7 +205,7 @@ def code_runs(client: GitHubClient, found: Event) -> list[Run]:
     """The workflow's `pull_request` runs for the head that are not text runs, nor this run, newest first: by when
     each was created, and by its id within one second."""
     endpoint = (
-        f"repos/{found.repository}/actions/workflows/{WORKFLOW}/runs?event=pull_request&head_sha={found.head}"
+        f"repos/{found.repository}/actions/workflows/{WORKFLOW_FILE}/runs?event=pull_request&head_sha={found.head}"
         "&per_page=100"
     )
     runs = _read(client, endpoint, lambda answer: READ.array(answer.get("workflow_runs"), "workflow_runs", _run))

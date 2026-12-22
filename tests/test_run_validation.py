@@ -351,7 +351,8 @@ class SelectionOptions(unittest.TestCase):
 
     def test_no_continuous_integration_leg_is_dealt_nothing_so_none_meets_the_refusal(self) -> None:
         # CI never passes -k, so each leg loads every policy check and is dealt its share of them. Each leg of every
-        # job in validate.yml whose step runs this runner, read from its matrix, gets at least one check.
+        # job in validate.yml whose step runs this runner with --shard, read from its matrix, gets at least one check;
+        # the pull request job's run of only the pull request checks is dealt nothing, since it deals no leg.
         tree = workflows.read_workflow((REPOSITORY_ROOT / ".github" / "workflows" / "validate.yml").read_text("utf-8"))
         assert isinstance(tree, dict)
         jobs = tree["jobs"]
@@ -361,7 +362,10 @@ class SelectionOptions(unittest.TestCase):
             assert isinstance(job, dict)
             steps = job.get("steps")
             runs = isinstance(steps, list) and any(
-                isinstance(step, dict) and "tests/run_validation.py" in str(step.get("run", "")) for step in steps
+                isinstance(step, dict)
+                and "tests/run_validation.py" in str(step.get("run", ""))
+                and "--shard" in str(step.get("run", ""))
+                for step in steps
             )
             if not runs:
                 continue

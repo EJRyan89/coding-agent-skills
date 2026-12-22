@@ -170,6 +170,12 @@ def test_a_code_run_writes_the_pull_requests_current_title_and_body_and_reads_no
         assert (found.title, found.body) == ("fix: the title now", "The body\r\nnow, with no newline")
 
 
+def test_a_head_named_by_a_sha256_object_name_is_a_commit() -> None:
+    # A repository in SHA-256 object format names its commits with 64 hexadecimal digits.
+    found = state(event=payload("synchronize", None, head="a" * 64), pull={"title": "fix: x", "body": "b"})
+    assert (found.code, found.out) == (0, "WROTE <folder>\n")
+
+
 def test_a_pull_request_with_no_body_has_an_empty_body_file() -> None:
     found = state(event=payload("reopened", None), pull={"title": "fix: x", "body": None})
     assert (found.code, found.title, found.body) == (0, "fix: x", "")
@@ -309,6 +315,12 @@ def test_an_api_failure_or_a_malformed_answer_is_an_error_never_a_pass() -> None
             "GITHUB_REPOSITORY is 'owner'",
         ),
         ({"GITHUB_REPOSITORY": REPOSITORY, "GITHUB_RUN_ID": "0", "GITHUB_EVENT_PATH": "x"}, "GITHUB_RUN_ID is '0'"),
+        # Past Python's digit limit int() raises naming no input; the id is refused as one, by name.
+        (
+            {"GITHUB_REPOSITORY": REPOSITORY, "GITHUB_RUN_ID": "1" * 5000, "GITHUB_EVENT_PATH": "x"},
+            "GITHUB_RUN_ID is '111",
+        ),
+        ({"GITHUB_REPOSITORY": REPOSITORY, "GITHUB_RUN_ID": "\u0663", "GITHUB_EVENT_PATH": "x"}, "GITHUB_RUN_ID is"),
         ({"GITHUB_REPOSITORY": REPOSITORY, "GITHUB_RUN_ID": "1"}, "GITHUB_EVENT_PATH is not set"),
         (
             {"GITHUB_REPOSITORY": REPOSITORY, "GITHUB_RUN_ID": "1", "GITHUB_EVENT_PATH": "/no/such/event.json"},
