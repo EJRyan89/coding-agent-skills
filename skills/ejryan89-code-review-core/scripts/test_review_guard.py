@@ -1536,7 +1536,7 @@ class DiffReadCountTests(GuardFixture):
         # as for any other diff.
         self.write_quoted_diff()
         self.claim()
-        event = {**read_event(self.diff, 1, 10, 41), "agent_type": guard.reviewer_agent_type(guard.PLUGIN)}
+        event = {**read_event(self.diff, 1, 10, 41), "agent_type": guard.reviewer_agent_type(guard.plugin_name())}
         with mock.patch.object(sys, "stdin", console_stdin(event)):
             self.assertEqual(0, guard.post_hook())
         self.assertEqual([{"diff": [1, 10, 41]}], self.logged())
@@ -1546,7 +1546,7 @@ class DiffReadCountTests(GuardFixture):
         # credited, not even the lines its stray byte leaves alone, and check runs the role again.
         self.write_quoted_diff()
         self.claim()
-        event = {**read_event(self.diff, 1, 10, 41), "agent_type": guard.reviewer_agent_type(guard.PLUGIN)}
+        event = {**read_event(self.diff, 1, 10, 41), "agent_type": guard.reviewer_agent_type(guard.plugin_name())}
         stray = json.dumps(event, ensure_ascii=False).encode("utf-8").replace("\u201d".encode(), b"\x9d", 1)
         with mock.patch.object(sys, "stdin", console_stdin(stray)):
             self.assertEqual(0, guard.post_hook())
@@ -3795,8 +3795,80 @@ class FieldKindTests(GuardFixture):
         self.assert_no_claim()
 
 
+# A fresh interpreter's import of the named modules, with skill_roots.plugin_name made to raise as it does for a plugin
+# manifest that cannot be read when the second argument is `broken`; it prints which watched modules the import loaded.
+IMPORT_PROBE = """
+import sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import skill_roots
+
+def unreadable():
+    raise ValueError("plugin.json names no plugin")
+
+if sys.argv[3] == "broken":
+    skill_roots.plugin_name = unreadable
+for name in sys.argv[4:]:
+    __import__(name)
+watched = {"subprocess", "review_io", "review_process", "process_identity", "bounded_process", "job_tree"}
+print(sorted(watched & set(sys.modules)))
+"""
+
+
+def import_probe(manifest: str, *modules: str) -> subprocess.CompletedProcess[str]:
+    """Import `modules` in a fresh interpreter, as IMPORT_PROBE does."""
+    skill_core = SCRIPT_DIRECTORY.parents[1] / "ejryan89-skill-core" / "scripts"
+    return subprocess.run(
+        [sys.executable, "-I", "-B", "-c", IMPORT_PROBE, str(SCRIPT_DIRECTORY), str(skill_core), manifest, *modules],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+
+
+class GuardImportTests(unittest.TestCase):
+    """What importing the reviewer guard costs every hook call, and what it never does at import."""
+
+    def test_importing_the_guard_loads_no_code_that_starts_a_process(self) -> None:
+        # The guard runs on every Read, Grep, Glob, and Bash call of a reviewer, and needs none of it.
+        done = import_probe("readable", "review_guard")
+        self.assertEqual((0, "[]", ""), (done.returncode, done.stdout.strip(), done.stderr))
+
+    def test_a_plugin_manifest_that_cannot_be_read_fails_no_import(self) -> None:
+        # The lookup is made by the call that needs it, inside the entry point's run_main, never at import.
+        done = import_probe("broken", "review_guard", "review_dispatch", "review_pipeline")
+        self.assertEqual((0, ""), (done.returncode, done.stderr))
+
+
 class PluginScopeTests(GuardFixture):
     """As a plugin's hook, the guard sees every session's calls and holds only the plugin's reviewer."""
+
+    def test_a_plugin_that_cannot_be_told_denies_a_reviewer_s_call_with_its_reason(self) -> None:
+        event = {"tool_name": "Read", "tool_input": {"file_path": self.prompt()}, "agent_id": AGENT}
+        unreadable = ValueError("/plugin/.claude-plugin/plugin.json names no plugin")
+        stdout = io.StringIO()
+        with mock.patch.object(guard, "plugin_name", side_effect=unreadable), contextlib.redirect_stdout(stdout):
+            self.assertEqual(0, guard.main(json.dumps(event)))
+        decision = json.loads(stdout.getvalue())["hookSpecificOutput"]
+        self.assertEqual(
+            (
+                "deny",
+                "Code-review reviewer boundary: the guard cannot tell which plugin it runs from: "
+                "/plugin/.claude-plugin/plugin.json names no plugin.",
+            ),
+            (decision["permissionDecision"], decision["permissionDecisionReason"]),
+        )
+        self.assertIsNone(guard.decide({"tool_name": "Task", "tool_input": {}}), "a tool the guard leaves alone")
+        self.assert_no_claim()
+
+    def test_a_plugin_that_cannot_be_told_counts_and_marks_nothing(self) -> None:
+        unreadable = ValueError("/plugin/.claude-plugin/plugin.json names no plugin")
+        event = {"tool_name": "Read", "tool_input": {"file_path": self.prompt()}, "agent_id": AGENT}
+        with mock.patch.object(guard, "plugin_name", side_effect=unreadable):
+            self.assertEqual(0, guard.post(json.dumps(event)))
+            self.assertEqual(0, guard.stop(json.dumps({"agent_id": AGENT})))
+        self.assert_no_claim()
 
     def plugin_decide(self, tool: str, agent: str | None, agent_type: str | None, **tool_input: object) -> str | None:
         event: dict[str, Any] = {"tool_name": tool, "tool_input": tool_input, "cwd": str(self.outside_cwd)}
@@ -3807,7 +3879,7 @@ class PluginScopeTests(GuardFixture):
         return guard.decide(event, "a-suite")
 
     def test_the_checkout_runs_the_deployed_agents_hook_and_names_the_bare_agent(self) -> None:
-        self.assertIsNone(guard.PLUGIN)
+        self.assertIsNone(guard.plugin_name())
         self.assertEqual("code-review-reviewer", guard.reviewer_agent_type(None))
         self.assertEqual("a-suite:code-review-reviewer", guard.reviewer_agent_type("a-suite"))
 
@@ -3909,7 +3981,7 @@ class HookTests(GuardFixture):
         # An event holding U+201D, which the Windows console's code page cannot decode, is judged as any other:
         # the reviewer writes its own result file, and a read outside its run is denied for where it leads.
         self.claim()
-        agent_type = guard.reviewer_agent_type(guard.PLUGIN)
+        agent_type = guard.reviewer_agent_type(guard.plugin_name())
         result = {"file_path": self.result(), "content": '{"summary": "a \u201cquoted\u201d finding"}'}
         outside = {"file_path": str(self.checkout / "app" / "\u201cx\u201d.cs")}
         for tool, tool_input, denied in (("Write", result, None), ("Read", outside, "may only look inside")):
@@ -4430,7 +4502,7 @@ class AttemptMarkTests(GuardFixture):
         event = {
             "hook_event_name": "SubagentStop",
             "agent_id": AGENT,
-            "agent_type": guard.reviewer_agent_type(guard.PLUGIN),
+            "agent_type": guard.reviewer_agent_type(guard.plugin_name()),
             "last_assistant_message": "Wrote the result: one \u201cquoted\u201d finding.",
         }
         stdout = io.StringIO()
