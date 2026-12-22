@@ -33,8 +33,9 @@ import link_probe
 import markdown_literal
 import pytest
 from folder_walk import SKIPPED_FOLDERS
-from markdown_sections import markdown_section
+from markdown_sections import document_headings, markdown_section
 from test_path_containment import resolving_as_python_312
+from text_lines import LINE_BREAK
 
 OWNERSHIP = audit.OWNERSHIP_MARKER
 
@@ -5558,7 +5559,12 @@ class AuditPolicyReferenceTests(unittest.TestCase):
 
     def test_the_check_headings_name_every_check_the_engine_reports(self) -> None:
         reference = Path(audit.__file__).resolve().parent.parent / "references/audit-policy.md"
-        headings = re.findall(r"^### \d+\. .*\((.*)\)$", reference.read_text(encoding="utf-8"), re.MULTILINE)
+        numbered = (
+            re.fullmatch(r"\d+\. .*\((.*)\)", heading["text"])
+            for _, heading in document_headings(LINE_BREAK.split(reference.read_text(encoding="utf-8")))
+            if heading["marks"] == "###"
+        )
+        headings = [match.group(1) for match in numbered if match]
         documented = {name for heading in headings for name in re.findall(r"`([a-z-]+)`", heading)}
         self.assertEqual(self.CHECKS, documented)
         tree = ast.parse(Path(audit.__file__).read_text(encoding="utf-8"))
@@ -10239,7 +10245,12 @@ class ProvenanceTests(unittest.TestCase):
 
     def test_every_check_the_policy_describes_is_a_check(self) -> None:
         policy = (self.PROVENANCE.parent / "audit-policy.md").read_text(encoding="utf-8")
-        headings = re.findall(r"^### \d+\. .*\((.*)\)$", policy, re.MULTILINE)
+        numbered = (
+            re.fullmatch(r"\d+\. .*\((.*)\)", heading["text"])
+            for _, heading in document_headings(LINE_BREAK.split(policy))
+            if heading["marks"] == "###"
+        )
+        headings = [match.group(1) for match in numbered if match]
         described = {name for heading in headings for name in re.findall(r"`([a-z-]+)`", heading)}
         self.assertEqual(sorted(audit.CHECKS), sorted(described))
 
