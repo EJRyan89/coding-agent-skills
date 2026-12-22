@@ -640,6 +640,13 @@ class ToolsTests(TemporaryTestCase):
                 lines = self.tools(f"---\n{frontmatter}\n---\nBody.\n")
                 self.assertEqual(expected, [line for line in lines if line.startswith(("MODEL", "ALLOWED", "NO_"))])
 
+    def test_an_indented_code_block_names_no_tool_by_its_spans(self) -> None:
+        # CommonMark reads a line indented four columns after a blank line as code, as it reads a fence's.
+        lines = self.tools(
+            "---\nallowed-tools: Read\n---\nFor example:\n\n    Use `Grep -l` for the list.\n\nThen read it.\n"
+        )
+        self.assertEqual([], [line for line in lines if line.startswith(("USED", "MISSING_ALLOWED"))])
+
     def test_a_line_separator_inside_a_value_is_no_line_break(self) -> None:
         # YAML 1.2 breaks a line only at CR and LF, so text after U+0085, U+2028, or U+2029 is the quoted value's, not
         # a model key no runtime reads.
@@ -1911,6 +1918,21 @@ class StatusLineTests(TemporaryTestCase):
             'import sys\n\ndef main() -> int:\n    print(f"READY {sys.argv}")\n    print("DONE")\n    return 0\n',
         )
         self.assertEqual([f"UNPRINTED {(folder / 'SKILL.md').as_posix()} 4 GONE"], self.status(folder))
+
+    def test_a_status_word_or_exit_code_in_an_indented_code_block_is_no_statement(self) -> None:
+        folder = self.skill(
+            "It prints `READY`.\n\nFor example:\n\n    It prints `GONE <path>` and exits 3.\n\nThen stop.\n",
+            'print("READY")\n',
+        )
+        self.assertEqual([], self.status(folder))
+        (folder / "SKILL.md").write_text(
+            "---\nname: alpha\n---\nIt prints `READY`.\n\nIt prints `GONE <path>` and exits 3.\n", encoding="utf-8"
+        )
+        self.assertEqual(
+            [f"UNPRINTED {(folder / 'SKILL.md').as_posix()} 6 GONE", f"EXIT_MISMATCH {(folder / 'SKILL.md').as_posix()} 6 3"],
+            self.status(folder),
+            "the same line read as prose is a statement",
+        )
 
     def test_a_script_whose_output_cannot_be_measured_fails_the_scan_rather_than_printing_nothing(self) -> None:
         for name, content, reason in (
@@ -3418,6 +3440,11 @@ class AgentTests(SourceTreeTestCase):
         self.assertEqual(
             [f"AGENT_UNDEFINED {skill.as_posix()} 4 missing", f"AGENT_UNDECLARED {skill.as_posix()} 6 orphan"], lines
         )
+
+    def test_an_indented_code_block_names_no_type(self) -> None:
+        skill = self.skill("For example:\n\n    Start an `orphan` subagent, and one of type `missing`.\n\nThen stop.\n")
+        self.agent("orphan")
+        self.assertEqual([], self.lines("scan", skill.parent, ("AGENT", "UNGUARDED")))
 
     def test_the_built_in_types_are_the_sub_agents_pages(self) -> None:
         self.assertEqual(frozenset(BUILT_IN_AGENTS), skill_inventory.BUILTIN_AGENTS)
@@ -6305,6 +6332,30 @@ def test_an_indented_or_quoted_fence_is_read_as_commonmark_gives_its_content(tmp
     lines = skill_inventory.scan([skill])
     assert cued_lines(lines, "shell-file-command") == [4, 7, 11]
     assert not [line for line in lines if line.startswith("BASH_UNREADABLE ")]
+
+
+def test_an_indented_code_block_s_spans_cue_no_delegation_or_shell_command(tmp_path: Path) -> None:
+    skill = write(
+        tmp_path / "SKILL.md",
+        "For example:\n"
+        "\n"
+        "    Start one `Agent` and run `cat notes.txt`.\n"  # 3: code, as CommonMark reads it
+        "\n"
+        "- A list item:\n"
+        "\n"
+        "    Start one `Agent` and run `cat notes.txt`.\n",  # 7: the item's paragraph, not code
+    )
+    lines = skill_inventory.scan([skill])
+    assert cued_lines(lines, "agent") == [7]
+    assert cued_lines(lines, "shell-file-command") == [7]
+
+
+def test_the_token_estimate_counts_an_indented_code_block_as_code() -> None:
+    # 7 characters of prose and 14 of code: ceil((3 * 7 + 4 * 14) / 12) = 7; read as prose, ceil(3 * 21 / 12) = 6.
+    assert skill_inventory.estimate_tokens("intro\n\n    code line\n", "doc") == 7
+    # Frontmatter is never Markdown's code, however far a value is indented.
+    # 20 characters of prose: ceil(3 * 20 / 12) = 5; read as Markdown, the indented line after the blank would be code.
+    assert skill_inventory.estimate_tokens("---\na: |\n\n    b\n---\n", "main") == 5
 
 
 def test_a_fence_that_ends_inside_a_here_document_is_named_unread(tmp_path: Path) -> None:

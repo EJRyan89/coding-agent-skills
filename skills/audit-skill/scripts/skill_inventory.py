@@ -375,6 +375,7 @@ from markdown_sections import (
     POWERSHELL_FENCES,
     SHELL_FENCES,
     Fence,
+    code_block_lines,
     code_spans,
     continues,
     document_headings,
@@ -636,41 +637,26 @@ INSTRUCTION = rf"(?:^[ \t]*(?:{LIST_MARKER})?[ \t]*|[.:;]\s+|,\s+(?=print\b)|\b(
 # on, a subagent's prompt, type, or relayed setting, or a stated line, is read by markdown_sections' code_spans; a
 # literal model or effort is read as its word, whether a span quotes it or not.
 LANGUAGE_READER_ALLOWED = {
-    "line_references": (
-        "reads the spans of one line, as commands, a line parse_fences reads outside every fence; a line an "
-        "indented code block holds is read as prose, a stated limit"
-    ),
+    "line_references": "reads the spans of one line, as commands, a line parse_fences reads outside every code block",
     "without_subagent_prompts": (
-        "blanks a subagent's prompt by its span's columns on one line parse_fences reads outside every fence; "
-        "a line an indented code block holds is read as prose, a stated limit"
+        "blanks a subagent's prompt by its span's columns on one line parse_fences reads outside every code block"
     ),
     "negated_ranges": (
-        "masks one line's spans by their columns, so a dot in one ends no clause, on a line parse_fences "
-        "reads outside every fence; a line an indented code block holds is read as prose, a stated limit"
+        "masks one line's spans by their columns, so a dot in one ends no clause, on a line parse_fences reads "
+        "outside every code block"
     ),
-    "generated_code": (
-        "reads each span of one line the scan reads outside every fence as code; a line an indented code "
-        "block holds is read as prose, a stated limit"
-    ),
-    "scan": (
-        "reads a shell command in a span of each line parse_fences reads outside every fence; a line an "
-        "indented code block holds is read as prose, a stated limit"
-    ),
+    "generated_code": "reads each span of one line the scan reads outside every code block as code",
+    "scan": "reads a shell command in a span of each line parse_fences reads outside every code block",
     "stated_lines": (
-        "reads a status word in a span by its column, on each line parse_fences reads outside every fence; a "
-        "line an indented code block holds is read as prose, a stated limit"
+        "reads a status word in a span by its column, on each line parse_fences reads outside every code block"
     ),
-    "line_agents": (
-        "reads the agent names in the spans of one line prose_lines reads outside every fence; a line an "
-        "indented code block holds is read as prose, a stated limit"
-    ),
+    "line_agents": "reads the agent names in the spans of one line prose_lines reads outside every code block",
     "typed_agents": (
-        "reads a span by its column beside a type word, on one line prose_lines reads outside every fence; a "
-        "line an indented code block holds is read as prose, a stated limit"
+        "reads a span by its column beside a type word, on one line prose_lines reads outside every code block"
     ),
     "stated_settings": (
         "pairs each span with the sentence it starts in by its column, on each line prose_lines reads outside "
-        "every fence; a line an indented code block holds is read as prose, a stated limit"
+        "every code block"
     ),
     "PROSE_CUES": "the hand-drafted cue's candidate, which the agent judges in context, never a code span acted on",
     "DECOMPOSED_VALUE": "a decomposed-value cue's candidate, judged by the agent in context, never a span acted on",
@@ -1577,8 +1563,10 @@ class Block:
 
 
 def parse_fences(lines: list[str]) -> tuple[list[str | None], list[Block]]:
-    """Return each line's fence language (None outside fences) and every fenced block, as ejryan89-skill-core's fence
-    reader finds them, each body line without the blockquote markers that hold it."""
+    """Return each line's code block language (None outside every code block) and every fenced block, as
+    ejryan89-skill-core's fence reader finds them, each body line without the blockquote markers that hold it. A line
+    of an indented code block below the frontmatter, as its code_block_lines reads one, has the empty language of a
+    fence with no info string, since CommonMark reads it as code too; it is no fenced block."""
     languages: list[str | None] = [None] * len(lines)
     blocks: list[Block] = []
     for fence in find_fences(lines):
@@ -1586,6 +1574,10 @@ def parse_fences(lines: list[str]) -> tuple[list[str | None], list[Block]]:
         for index in fence.lines():
             languages[index] = language
         blocks.append(Block(fence.opener + 1, language, [fence.text(lines[index]) for index in fence.body()]))
+    start = body_start(lines)
+    for index in code_block_lines(lines[start:]):
+        if languages[start + index] is None:
+            languages[start + index] = ""
     return languages, blocks
 
 
@@ -1784,7 +1776,7 @@ def command_words(text: str) -> list[str]:
 
 
 def span_commands(body: list[str], start: int) -> list[tuple[int, str]]:
-    """Each code span outside a fence in which a program runs a script, as a fence command does, with its file line
+    """Each code span outside every code block in which a program runs a script, as a fence command does, with its file line
     number. A span that starts with the script's path, such as `deploy.py verify`, names the file or one of its
     commands rather than running it."""
     return [
@@ -1905,7 +1897,7 @@ def idle_findings(entries: list[tuple[str, str | None]], commands: list[str]) ->
 
 
 def shown_commands(body: list[str], start: int) -> list[str]:
-    """Every command the body shows: each shell or PowerShell fence command, and each code span outside a fence."""
+    """Every command the body shows: each shell or PowerShell fence command, and each code span outside every code block."""
     commands = [command for _, command in fence_commands(body, start)]
     return commands + [span.strip() for _, span in prose_code_spans(body)]
 
@@ -2223,7 +2215,7 @@ def category(relative: Path, directory: Path) -> str:
 
 
 def estimate_tokens(text: str | None, kind: str) -> int:
-    """ceil(prose / 4 + code / 3) in characters, where only Markdown has prose (outside fences)."""
+    """ceil(prose / 4 + code / 3) in characters, where only Markdown has prose (outside every code block)."""
     if text is None:
         return 0
     if kind in ("main", "doc"):
@@ -5766,7 +5758,7 @@ def skill_markdown(folder: Path) -> list[tuple[Path, list[str]]]:
 
 
 def prose_lines(lines: list[str]) -> list[int]:
-    """The indexes of a Markdown file's body lines outside fences."""
+    """The indexes of a Markdown file's body lines outside every code block, fenced or indented."""
     languages, _ = parse_fences(lines)
     return [index for index in range(body_start(lines), len(lines)) if languages[index] is None]
 
