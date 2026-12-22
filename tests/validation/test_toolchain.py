@@ -736,12 +736,9 @@ class PytestPrerequisiteFixtures(unittest.TestCase):
             mock.patch.object(platform_support, "find_executable", return_value=None),
         ):
             self.assertIsNone(toolchain.find_pytest())
-        python = "python" if platform_support.WINDOWS else "python3"
+        # The hint's text is pinned in tests/deployer/test_platform_support.py, so this takes it from the table.
         self.assertEqual(
-            [
-                f"  - pytest: {python} -m pip install --require-hashes --only-binary :all: -r "
-                "requirements/requirements-dev.txt"
-            ],
+            [f"  - pytest: {platform_support.INSTALL_HINTS['pytest']}"],
             toolchain.missing_prerequisites((("pytest", "pytest", lambda: None),)),
         )
 

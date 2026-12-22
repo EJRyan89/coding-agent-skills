@@ -74,14 +74,26 @@ WINDOWS_INSTALL_HINTS = {
     # Validation-only too. -Force upgrades an older install and answers the untrusted-PSGallery prompt.
     "PSScriptAnalyzer": "pwsh -Command 'Install-Module PSScriptAnalyzer -Scope CurrentUser -Force'",
 }
+
+
+# Homebrew's, Debian's, and Ubuntu's Pythons refuse a pip install as an externally managed environment (PEP 668), so on
+# macOS and Linux the validation-only dependencies go into a virtual environment outside the checkout, whose interpreter
+# then runs validation, as the section of .github/CONTRIBUTING.md each platform's hint names installs them.
+def _venv_development_install(section: str) -> str:
+    return (
+        "install it into a virtual environment outside the checkout and run validation with its interpreter, as "
+        f'"{section}" in .github/CONTRIBUTING.md says: python3 -m venv ~/.venvs/coding-agent-skills && '
+        "~/.venvs/coding-agent-skills/bin/python -m pip install --require-hashes --only-binary :all: "
+        "-r requirements/requirements-dev.txt"
+    )
+
+
 # Debian and Ubuntu's commands; PowerShell is not in their own archives, so its hint is the snap Microsoft publishes.
 LINUX_INSTALL_HINTS = {
     "Bash": "sudo apt install bash",
     "ShellCheck": "sudo apt install shellcheck",
     "PowerShell": "sudo snap install powershell --classic",
-    "ruff": "python3 -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt",
-    "mypy": "python3 -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt",
-    "pytest": "python3 -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt",
+    **dict.fromkeys(("ruff", "mypy", "pytest"), _venv_development_install("Validating on Linux")),
     "PSScriptAnalyzer": "pwsh -Command 'Install-Module PSScriptAnalyzer -Scope CurrentUser -Force'",
 }
 # Homebrew's commands. macOS's own /bin/bash is a Bash 3.2 that Apple no longer updates, so the hint installs a current
@@ -92,9 +104,7 @@ MACOS_INSTALL_HINTS = {
     "ShellCheck": "brew install shellcheck",
     "PowerShell": "the .pkg for your Mac, osx-arm64 for Apple silicon or osx-x64 for Intel, from "
     "https://github.com/PowerShell/PowerShell/releases",
-    "ruff": "python3 -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt",
-    "mypy": "python3 -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt",
-    "pytest": "python3 -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt",
+    **dict.fromkeys(("ruff", "mypy", "pytest"), _venv_development_install("Development environment")),
     "PSScriptAnalyzer": "pwsh -Command 'Install-Module PSScriptAnalyzer -Scope CurrentUser -Force'",
 }
 INSTALL_HINTS = WINDOWS_INSTALL_HINTS if WINDOWS else MACOS_INSTALL_HINTS if MACOS else LINUX_INSTALL_HINTS

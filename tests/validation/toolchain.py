@@ -748,11 +748,33 @@ class ToolchainPolicies(unittest.TestCase):
         self.assertLessEqual({".github/CONTRIBUTING.md", DEPENDENCY_DOC}, documented)
         # The command validation prints for a missing or outdated development dependency, each one with a floor,
         # installs the lock the same way, on each platform.
-        for hints in (platform_support.WINDOWS_INSTALL_HINTS, platform_support.LINUX_INSTALL_HINTS):
+        for hints in (
+            platform_support.WINDOWS_INSTALL_HINTS,
+            platform_support.LINUX_INSTALL_HINTS,
+            platform_support.MACOS_INSTALL_HINTS,
+        ):
             for package in (package for package in DEVELOPMENT_PACKAGES if package in VALIDATION_FLOORS):
                 with self.subTest(hint=hints[package]):
                     self.assertEqual(1, len(pip_installs(hints[package])))
                     self.assertEqual([], hash_install_problems(hints[package], (DEVELOPMENT_LOCK,)))
+
+    def test_each_unix_development_install_hint_runs_contributings_virtual_environment_commands(self) -> None:
+        # Homebrew's, Debian's, and Ubuntu's Pythons refuse a pip install as an externally managed environment (PEP
+        # 668), so on macOS and Linux the hint validation prints for a missing or outdated development dependency runs
+        # the commands .github/CONTRIBUTING.md gives, which install into a virtual environment outside the checkout,
+        # taken from its fences rather than restated here.
+        lines = text_lines((REPOSITORY_ROOT / ".github" / "CONTRIBUTING.md").read_text(encoding="utf-8"))
+        fenced = {lines[index].strip() for fence in find_fences(lines) for index in fence.body()}
+        commands = {line for line in fenced if "~/.venvs/coding-agent-skills" in line}
+        self.assertEqual(2, len(commands), commands)
+        for name, hints in (
+            ("Linux", platform_support.LINUX_INSTALL_HINTS),
+            ("macOS", platform_support.MACOS_INSTALL_HINTS),
+        ):
+            for package in (package for package in DEVELOPMENT_PACKAGES if package in VALIDATION_FLOORS):
+                with self.subTest(platform=name, package=package):
+                    for command in commands:
+                        self.assertIn(command, hints[package])
 
     def test_no_document_or_install_hint_names_a_package_homebrew_removed(self) -> None:
         documents = [path for path in repository_files(REPOSITORY_ROOT) if path.suffix == ".md"]
