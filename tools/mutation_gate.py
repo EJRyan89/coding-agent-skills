@@ -4,7 +4,8 @@ Usage:
   python -B tools/mutation_gate.py [--base REF] [--minutes N]
       [select FOLDER | leg FOLDER [--shard N] | join FOLDER | unrun FOLDER]
 
-The `Mutation` workflow runs it on every pull request, where requirements/requirements-mutation.txt installs mutmut and
+The `Mutation` workflow runs it once a pull request is ready, when it opens or reopens other than as a draft and when a
+draft is marked ready, never on a push to it, where requirements/requirements-mutation.txt installs mutmut and
 coverage.py; it is not a required check, and it calls no model and reads no secret. Without a step it runs a whole run
 in one process, as one leg on this platform. The workflow splits the run across jobs, each step handing on files in
 FOLDER: `select`, on Linux, since mutmut refuses Windows, makes the mutants and writes them to mutants.json, with step
@@ -205,9 +206,13 @@ outcome, module, line, and mutation. The report, each module's changed lines, co
 module with no mutant, each surviving mutant by its line, the mutation, and the suites it ran against, each with the
 count of its tests that ran when not all of them did, and each mutant not reached by its line and the mutation, goes to
 stdout and to the step summary GITHUB_STEP_SUMMARY names. A pull request that changes no such module writes one line
-saying so. A run, or its join, unfinished on any leg ends after its summary and an error annotation repeating its
-first line, which names each leg step that stopped before its end. A step cannot run when the join finds no selection,
-a run file twice, a leg's whole record beside its shards', a shard the selection does not deal, or a record
+saying so. The join's and `unrun`'s summary ends with a line naming the commit the run tested: the select step records
+the pull request's head the checked-out commit merges, its second parent, as pull_request_head reads it, so the line
+names that head, merged into the base as the commit the run checked out, which a later push leaves behind; a commit
+that merges none, as on a branch, is named alone. The line is kept out of the verdict a later run carries, since that
+run names its own. A run, or its join, unfinished on any leg ends after its summary and an error annotation repeating
+its first line, which names each leg step that stopped before its end. A step cannot run when the join finds no
+selection, a run file twice, a leg's whole record beside its shards', a shard the selection does not deal, or a record
 that is not as its step writes it, such as a leg's or a shard's naming another leg or shard, another deal, or leaving
 out a module it had mutants for, or a local run's naming another leg, a leg that ran no mutant, a place outside a
 module's mutants, a module the leg does not run, or a place whose leg outcome was a verdict, or a selection's mutant
@@ -663,8 +668,9 @@ class Carried:
 class Selected:
     """What a run mutates: the base it diffs against, the mutmut release that made the mutants, each module, the
     commit the select step's checkout held, whose suites the legs run, which a local run must run at too, the suites
-    that reach a module with a mutant, as reaching_suites selects them, and the earlier verdict the run carries, if it
-    carries one."""
+    that reach a module with a mutant, as reaching_suites selects them, the earlier verdict the run carries, if it
+    carries one, and the pull request's head that commit merges, as pull_request_head reads it, empty when it merges
+    none."""
 
     base: str
     mutmut: str
@@ -672,6 +678,7 @@ class Selected:
     head: str = ""
     suites: tuple[str, ...] = ()
     carried: Carried | None = None
+    pull_head: str = ""
 
 
 @dataclass(frozen=True)
@@ -2597,6 +2604,7 @@ def selection_record(selected: Selected) -> dict[str, Any]:
         "base": selected.base,
         "mutmut": selected.mutmut,
         "head": selected.head,
+        "pull_head": selected.pull_head,
         "suites": list(selected.suites),
         "carried": None if selected.carried is None else carried_record(selected.carried),
         "modules": [
@@ -2700,11 +2708,17 @@ def read_selection(path: Path) -> Selected:
 
 def read_selected(value: object, where: str) -> Selected:
     """A selection as selection_record writes it, read at `where`."""
-    record = READ.json_object(value, where, required=("base", "mutmut", "head", "suites", "carried", "modules"))
+    record = READ.json_object(
+        value, where, required=("base", "mutmut", "head", "suites", "carried", "modules"), optional=("pull_head",)
+    )
     modules = tuple(READ.array(record["modules"], f"{where}.modules", read_selected_module))
     # The select step records the commit it ran at; a selection made without one reads back as empty, which a local
     # run refuses. Git names a commit by SHA-1, or by SHA-256 in a repository that uses it.
     head = "" if record["head"] == "" else READ.hex_digest(record["head"], f"{where}.head", 40, 64)
+    # The pull request's head that commit merges, empty when it merges none; a selection written before the select
+    # step recorded it names none.
+    pulled = record.get("pull_head", "")
+    pull_head = "" if pulled == "" else READ.hex_digest(pulled, f"{where}.pull_head", 40, 64)
     seen: set[str] = set()
     for index, chosen in enumerate(modules):
         # A leg's outcomes are keyed by module, so a module listed twice would give both entries one list.
@@ -2718,6 +2732,7 @@ def read_selected(value: object, where: str) -> Selected:
         head,
         tuple(READ.array(record["suites"], f"{where}.suites", READ.string)),
         READ.optional(read_carried, record["carried"], f"{where}.carried"),
+        pull_head,
     )
 
 
@@ -3065,6 +3080,26 @@ def read_local(value: object, where: str, leg: LegRun) -> LocalRun:
     return local
 
 
+def pull_request_head(root: Path, git: GitClient) -> str:
+    """The pull request's head HEAD merges: its second parent when it has exactly two, as the merge of a pull request's
+    head into its base that a pull request's run checks out does, and empty otherwise, as for a commit on a branch."""
+    commits = output_line(git.output(["rev-list", "--parents", "--max-count=1", "HEAD"], directory=root)).split()
+    return commits[2] if len(commits) == 3 else ""
+
+
+def tested_line(selected: Selected) -> str:
+    """The paragraph that names the commit a run tested, after its summary: the pull request's head and the merge the
+    run checked out, so a reader can tell a later push from it, or the commit alone; none without a recorded commit."""
+    if not selected.head:
+        return ""
+    if not selected.pull_head:
+        return f"\n**Tested:** `{selected.head}`.\n"
+    return (
+        f"\n**Tested:** the pull request's head `{selected.pull_head}`, merged into `{selected.base}` as "
+        f"`{selected.head}`; a later push to the pull request is not judged here.\n"
+    )
+
+
 def reaching_suites(root: Path, modules: Sequence[str]) -> list[str]:
     """The Python suites that reach the modules, as `job_selection.reached_suites` selects them for --changed, each by
     its path from the root, but for the suites that read the whole tree without executing it, which no mutant can
@@ -3079,10 +3114,13 @@ def reaching_suites(root: Path, modules: Sequence[str]) -> list[str]:
 
 @dataclass(frozen=True)
 class Result:
-    """A run's summary, and whether every mutant ran and every suite's reach was measured."""
+    """A run's summary, whether every mutant ran and every suite's reach was measured, and the line naming the commit
+    it tested, which follows the summary but is kept out of the verdict a later run carries, since that run tests its
+    own commit."""
 
     text: str
     finished: bool = True
+    tested: str = ""
 
 
 @dataclass
@@ -3236,7 +3274,7 @@ class Gate:
         if problem:
             raise RuntimeError(problem)
         head = output_line(self.git.output(["rev-parse", "HEAD"], directory=self.root))
-        return replace(self.choose(self.root, modules), head=head)
+        return replace(self.choose(self.root, modules), head=head, pull_head=pull_request_head(self.root, self.git))
 
     def leg(self, selected: Selected, shard: int = 0, record: Callable[[LegRun], None] | None = None) -> LegRun:
         """The leg step: this platform's leg of the mutants the select step made, or the share of them that shard
@@ -3567,12 +3605,13 @@ def join(folder: Path) -> Result:
     them, and whether the run finished, or, for a run that carries an earlier verdict, that verdict's summary under a
     line naming the run it came from."""
     selected, legs = read_run(folder)
+    tested = tested_line(selected)
     if selected.carried:
-        return Result(carried_line(selected.carried) + "\n" + selected.carried.summary)
+        return Result(carried_line(selected.carried) + "\n" + selected.carried.summary, tested=tested)
     if not selected.modules:
-        return Result(no_module_line(selected.base))
+        return Result(no_module_line(selected.base), tested=tested)
     report = joined(selected, legs)
-    return Result(summary(report), unfinished_line(report) is None)
+    return Result(summary(report), unfinished_line(report) is None, tested)
 
 
 def carried_line(carried: Carried) -> str:
@@ -3703,8 +3742,8 @@ def main(argv: Sequence[str] | None = None, environment: Mapping[str, str] = os.
         if completed.local:
             json_writer.write(local, local_record(completed.name, completed.local))
     result = join(arguments.folder) if arguments.step in ("join", "unrun") else gate.report()
-    print(result.text, end="", flush=True)
-    append_step_summary(environment, result.text)
+    print(result.text + result.tested, end="", flush=True)
+    append_step_summary(environment, result.text + result.tested)
     if arguments.step == "join":
         save_verdict(gate, arguments.folder, result, environment)
     if result.finished:
