@@ -969,11 +969,12 @@ class ConverseTests(DeployerTestCase):
 
     def test_errors_past_the_bound_are_cut_and_the_refusal_says_so(self) -> None:
         # Only the first LISTING_OUTPUT_LIMIT bytes of what a runtime writes to stderr are read back, so a runtime that
-        # writes without end there costs no more memory than the bound, and its refusal says the rest was cut.
+        # writes without end there costs no more memory than the bound, and its refusal says the rest was cut. The bound
+        # counts bytes, so the program writes bytes: text-mode stderr would end each line in two on Windows.
         arguments = self.program("""
             import sys
-            sys.stderr.write("noise\\n" * 1000)
-            sys.stderr.write("Error: the last\\n")
+            sys.stderr.buffer.write(b"noise\\n" * 1000)
+            sys.stderr.buffer.write(b"Error: the last\\n")
             sys.exit(3)
         """)
         with (
