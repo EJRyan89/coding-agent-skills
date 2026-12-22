@@ -8059,6 +8059,24 @@ def test_each_legs_run_step_ends_after_the_gates_stop_and_before_its_job_so_the_
         assert stop < int(str(run["timeout-minutes"])) < int(str(job["timeout-minutes"]))
 
 
+def test_each_reach_step_ends_after_its_hour_and_before_its_job_so_the_reach_is_uploaded() -> None:
+    workflow = read_workflow((REPOSITORY / ".github" / "workflows" / "mutation.yml").read_text(encoding="utf-8"))
+    assert isinstance(workflow, dict)
+    jobs = workflow["jobs"]
+    assert isinstance(jobs, dict)
+    # A reach shard measures its suites for at most an hour, each suite bounded by what is left of it.
+    assert mutation_gate.REACH_MINUTES == 60
+    for leg in ("linux", "windows"):
+        job = jobs[f"reach-{leg}"]
+        assert isinstance(job, dict)
+        steps = job["steps"]
+        assert isinstance(steps, list)
+        run = next(step for step in steps if isinstance(step, dict) and step.get("name") == "Measure the reach")
+        upload = next(step for step in steps if isinstance(step, dict) and step.get("name") == "Upload the reach")
+        assert (run.get("timeout-minutes"), job["timeout-minutes"], upload.get("if")) == ("68", "80", "always()")
+        assert mutation_gate.REACH_MINUTES < int(str(run["timeout-minutes"])) < int(str(job["timeout-minutes"]))
+
+
 def test_a_reach_folder_that_cannot_be_listed_cannot_rule_out_late_data() -> None:
     error = PermissionError(errno.EACCES, "Permission denied (injected)")
     with tempfile.TemporaryDirectory() as temporary, mock.patch.object(Path, "iterdir", side_effect=error):

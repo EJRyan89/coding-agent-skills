@@ -747,7 +747,8 @@ class ToolchainPolicies(unittest.TestCase):
         # Every workflow is read, and one that installs no lock may run no pip install.
         expected = {
             "validate.yml": (("requirements/requirements-dev.txt",), 3),
-            "mutation.yml": (("requirements/requirements-mutation.txt",), 3),
+            # The select job, each leg's reach job, and each leg's job of mutants.
+            "mutation.yml": (("requirements/requirements-mutation.txt",), 5),
             "python-diagnostics.yml": (("requirements/requirements-dev.txt",), 1),
         }
         workflows = file_presence.matching(REPOSITORY_ROOT / ".github" / "workflows", "*.y*ml")
