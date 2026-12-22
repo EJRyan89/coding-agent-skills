@@ -2107,9 +2107,10 @@ def uninstall_check_problems(workflow: str) -> list[str]:
 
 # What mutation.yml's jobs run, once a pull request is ready. mutmut refuses Windows, so the select job, on Linux,
 # installs the lock, which holds the development dependencies and the mutation tools, with hash checking and wheels
-# only, restores the newest verdict a finished run of the pull request cached under its ref, makes the mutants, carrying that verdict when the gate finds
-# nothing against it, and hands them on as an artifact, with step outputs listing the shards each leg's mutants are
-# dealt into. Each leg runs one job for each of its shards, none stopping another, and checks out what its platform's
+# only, restores the newest verdict a finished run of the pull request cached under its ref, makes the mutants,
+# carrying that verdict when the gate finds nothing against it, and hands them on as an artifact, with step outputs
+# listing the shards each leg's mutants are dealt into. Each leg runs one job for each of its shards, none stopping
+# another, and checks out what its platform's
 # validation job does, since a suite run unmutated there reads main's history and tags, installs the same lock, and
 # ShellCheck at validate.yml's pin, which the deployer's suites run: the Linux leg from the release's archive checked
 # against its pinned digest, the Windows leg as the Windows validation legs do, from their cache, through Chocolatey

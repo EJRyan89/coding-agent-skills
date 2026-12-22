@@ -2247,7 +2247,9 @@ def test_the_mutation_jobs_make_the_mutants_on_linux_run_both_legs_and_join_them
     ("drifted", "problem"),
     [
         pytest.param(
-            MUTATION.replace(", ready_for_review]", ", ready_for_review, edited]"), "pull request events", id="on an edit"
+            MUTATION.replace(", ready_for_review]", ", ready_for_review, edited]"),
+            "pull request events",
+            id="on an edit",
         ),
         # The gate runs once a pull request is ready, never on each push to it.
         pytest.param(
@@ -2278,7 +2280,9 @@ def test_the_mutation_jobs_make_the_mutants_on_linux_run_both_legs_and_join_them
             id="a draft's join",
         ),
         pytest.param(
-            MUTATION.replace("    if: ${{ !github.event.pull_request.draft }}\n", "    if: github.event.pull_request.draft\n"),
+            MUTATION.replace(
+                "    if: ${{ !github.event.pull_request.draft }}\n", "    if: github.event.pull_request.draft\n"
+            ),
             "select job's if",
             id="only a draft",
         ),

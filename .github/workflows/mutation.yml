@@ -10,8 +10,8 @@ name: Mutation
 # ready. The select job and the join skip a draft, and the legs, which need the select job, skip with it; a draft's
 # opening therefore starts no job. To run it again on a later head, mark the pull request a draft and ready again
 # (`gh pr ready <number> --undo`, then `gh pr ready <number>`); re-running a run's jobs replays its event, and so tests
-# the commit that run tested. The summary's first line names the pull request's head it tested, and GitHub shows the
-# run's checks on that head alone, so a later push leaves the new head without them rather than with a stale verdict.
+# the commit that run tested. The summary ends by naming the pull request's head it tested, and GitHub shows the run's
+# checks on that head alone, so a later push leaves the new head without them rather than with a stale verdict.
 #
 # Each leg step rewrites its record after each mutant and uploads it whatever the step did, its own time limit ending it
 # before the job's would, and the join reads a shard whose step stopped before its end, or left no record, as having

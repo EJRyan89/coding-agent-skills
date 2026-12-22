@@ -64,7 +64,7 @@ None
 - [ ] For a change to a skill's prompt, description, model guidance, or reviewer instructions, the `evaluate-skill` run is cited below with its table, and `docs/skill-evaluations.md` holds its result
 - [ ] For a skill change, `audit-skill` audited each changed skill from the source tree with no MUST FIX left; any SUGGESTION left is named below with why
 - [ ] For a contract change, an entry under `## Upgrade note` above names each changed contract item
-- [ ] Each surviving mutant the `Mutation gate` job's summary names on a changed line, where the mutation alters behavior a caller relies on, is killed by a new test or named below with why it is equivalent
+- [ ] Each surviving mutant the `Mutation gate` job's summary names on a changed line, where the mutation alters behavior a caller relies on, is killed by a new test or named with why it is equivalent, in the pull request's "Mutation survivors" comment once the gate has run: it runs when the pull request is marked ready, and its summary is the record of the head it names
 - [ ] Documentation updated in this change
 - [ ] Diff reviewed for personal paths, organization names, credentials, and generated artifacts
 
