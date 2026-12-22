@@ -2513,6 +2513,21 @@ class PendingAttemptTests(PipelineFixture):
                 self.assertEqual("running", review_dispatch.reviewer_progress(run, state, handed + limit - 1)[role][0])
                 self.assertEqual("overdue", review_dispatch.reviewer_progress(run, state, handed + limit)[role][0])
 
+    def test_check_gives_a_walk_s_attempt_the_walk_limit_from_the_run_it_loads(self) -> None:
+        # check reads the run from run.json, so the walk must survive the load, or a walk is spent after one hour.
+        self.configure()
+        ready = self.prepare_now(walk=True)
+        self.write_role_result(ready["roles"][0], findings=[self.finding(line=1)])  # line 1 is unchanged context
+        code, out = self.check(ready)
+        self.assertTrue(out.startswith(f"RETRY {SELECTOR} walk-review "), out)
+        self.clock.now += review_dispatch.REVIEWER_LIMIT_SECONDS
+        code, out = self.check(ready)
+        self.assertNotIn("result file is missing", out)
+        self.clock.now += review_dispatch.WALK_LIMIT_SECONDS - review_dispatch.REVIEWER_LIMIT_SECONDS
+        code, out = self.check(ready)
+        self.assertEqual(1, code)
+        self.assertIn(f"FAILED {SELECTOR} walk-review walk-review: result file is missing", out)
+
     def test_a_retry_never_started_past_the_reviewer_limit_is_spent(self) -> None:
         ready = self.prepare_now()
         self.set_aside(ready)
@@ -8917,6 +8932,14 @@ class FixtureCanaryTests(PipelineFixture):
         code, lines = self.fixture_main("finalize", "--run", str(run))
         self.assertEqual(0, code, lines)
         return lines
+
+    def test_walk_reaches_a_fixture_canary(self) -> None:
+        # A fixture has no repository entry, so only --walk walks it; the large-fixture evaluation relies on this.
+        fixture = self.fixture("walked", FIXTURE_HEAD, check_runs=NO_CHECK_RUNS)
+        state = self.prepare_fixture_run("--fixture", str(fixture), "--walk")
+        self.assertEqual((["walk-review"], True), ([role["id"] for role in state["roles"]], state.get("walk")))
+        split = self.prepare_fixture_run("--fixture", str(fixture))
+        self.assertEqual((["generic-review"], None), ([role["id"] for role in split["roles"]], split.get("walk")))
 
     def test_a_fixture_with_a_planted_defect_runs_through_every_step_with_no_gh_call(self) -> None:
         body = "Totals the items.\n\n## Upgrade note\n\nNone\n"

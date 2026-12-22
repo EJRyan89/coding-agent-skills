@@ -472,6 +472,8 @@ def _read_optional(state: dict[str, Any], read: RunState, identities: set[str]) 
         read["prepared"] = _object_of(state["prepared"], "run.prepared", _sha256_digest)
     if "accepted" in state:
         read["accepted"] = _by_role(state["accepted"], "run.accepted", identities, _sha256_digest)
+    if "walk" in state:
+        read["walk"] = READ.boolean(state["walk"], "run.walk")
     if "language_guidance" in state:
         read["language_guidance"] = _object_of(
             state["language_guidance"], "run.language_guidance", lambda value, path: READ.string(value, path)

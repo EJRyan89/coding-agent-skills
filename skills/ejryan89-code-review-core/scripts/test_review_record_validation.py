@@ -707,7 +707,7 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
     ("unknown top-level key", _set(("extra",), 1), F, _unknown("record", "extra")),
     *(
         (f"schema_version {value}", _set(("schema_version",), value), R, "Unsupported or malformed review record")
-        for value in (0, 6)
+        for value in (0, 7)
     ),
     ("schema_version missing", _delete(("schema_version",)), F, "record.schema_version must be an integer, found null"),
     (
@@ -1405,7 +1405,7 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         F,
         "record.schema_version must be an integer, found boolean true",
     ),
-    ("schema_version", _set(("schema_version",), 6), R, "Unsupported or malformed review record"),
+    ("schema_version", _set(("schema_version",), 7), R, "Unsupported or malformed review record"),
     (
         "comments needed",
         _chain(_set(("github_comments",), None), _set(("comment_dispositions",), [])),

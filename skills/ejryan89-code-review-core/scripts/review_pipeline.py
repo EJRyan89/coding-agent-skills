@@ -978,6 +978,8 @@ def prepare_fixture(
             },
             prior_record=record,
             adopt_source=True,
+            # A fixture has no repository entry, so it walks only when --walk asks.
+            walk_threshold=0 if walk else None,
             document_stage=change.document_stage,
         )
         return _prepare_run(
