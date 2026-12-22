@@ -49,8 +49,9 @@ scan would read as part of that line's term; save it without one`. Save the list
 
 ## What a profile holds
 
-Every number in a profile is a count rounded down to a power of two, so a count narrows a repository to a range and
-never to one value. Every string is a word the probe defines or a closed vocabulary of the code-review core.
+Every number in a profile is a count rounded down to a power of two, so a count of 2 or more narrows a repository to a
+range, from that power of two up to the next, and never to one value. A count of 1 is exact, since its range holds 1
+alone, and so is a count of 0, written as 0 or, in a mapping of counts, by leaving its key out. Every string is a word the probe defines or a closed vocabulary of the code-review core.
 
 - `probe`: the profile's layout version, `schema`, and `commit`, the commit of the checkout the probe ran from, so a
   reader knows which probe produced it, or `unknown` when that folder is not the top of a checkout of its own, as a
@@ -96,7 +97,7 @@ never to one value. Every string is a word the probe defines or a closed vocabul
 No file contents, no file or folder name the repository chose, no path, no repository, organization, or branch name,
 no person, login, or commit message, no review's title, summary, finding, evidence, or comment, no model name, and no
 finding category, reviewer, or unreviewed suffix the repository configured, which are counted and never named. No
-hook matcher, command, or setting, no skill or agent name, and no exact size or count.
+hook matcher, command, or setting, no skill or agent name, and no exact size or count above 1.
 
 `tests/tools/test_context_probe.py` holds this: its fixture plants a distinctive marker in every place the probe reads,
 from file and folder names, rule source contents, hook matchers and commands, the remote, the branch, the author, and
