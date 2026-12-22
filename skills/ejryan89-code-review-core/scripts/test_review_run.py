@@ -719,6 +719,17 @@ def test_a_self_check_whose_run_or_script_its_double_quotes_cannot_keep_is_refus
     assert f'--run "{kept}"' in review_run.self_check_command(kept, "python-review")
 
 
+def test_a_retry_s_self_check_names_its_attempt_and_a_first_attempt_s_names_none(tmp_path: Path) -> None:
+    run = tmp_path / "code-review-run-1"
+    script = tmp_path / "scripts" / "review_pipeline.py"
+    with mock.patch.object(review_run, "command_script", return_value=str(script)):
+        first = review_run.self_check_command(run, "python-review")
+        retry = review_run.self_check_command(run, "python-review", 1)
+        assert first == review_run.self_check_command(run, "python-review", 0)
+    assert first == f'{review_run.PYTHON} -B "{script}" validate-result --run "{run}" --role "python-review"'
+    assert retry == f'{review_run.PYTHON} -B "{script}" validate-result --run "{run}" --role "python-review" --attempt 1'
+
+
 def test_a_run_on_a_network_share_is_refused_by_its_two_leading_backslashes() -> None:
     # Inside double quotes Bash reads two backslashes as one, so a run named by its network share's path, as Windows
     # writes it, is refused before any reviewer starts; a command a reviewer writes naming one is the guard's to deny.

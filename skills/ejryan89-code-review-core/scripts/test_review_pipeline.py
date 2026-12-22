@@ -1986,13 +1986,97 @@ class RetryFileTests(PipelineFixture):
         retried = Path(retry["prompt_file"]).read_text(encoding="utf-8")
         self.assertIn(first["result_file"], prompt)
         self.assertNotIn(first["result_file"], retried)
-        # The same prompt in every other word.
-        self.assertEqual(prompt.replace(first["result_file"], retry["result_file"]), retried)
-        validate = ("validate-result", "--run", str(ready["run"]), "--role", "generic-review")
+        # The same prompt in every other word but its self-check, which names the retry's attempt.
+        self_check = review_run.self_check_command(ready["run"], "generic-review")
+        self.assertIn(f"\n{self_check}\n", prompt)
+        self.assertEqual(
+            prompt.replace(first["result_file"], retry["result_file"]).replace(
+                f"\n{self_check}\n", f"\n{self_check} --attempt 1\n"
+            ),
+            retried,
+        )
+        validate = ("validate-result", "--run", str(ready["run"]), "--role", "generic-review", "--attempt", "1")
         self.write_role_result(first, findings=[self.finding()])  # the earlier reviewer's late, valid write
         self.assertEqual(1, self.run_main(*validate)[0], "the retry's self-check reads the retry's result")
         self.write_role_result(retry, findings=[self.finding()])
         self.assertEqual((0, "VALID\n"), self.run_main(*validate)[:2])
+
+    def test_a_reviewer_set_aside_runs_its_own_self_check_and_is_told_to_stop_naming_no_path(self) -> None:
+        for runtime in ("claude-code", "codex"):
+            with self.subTest(runtime=runtime):
+
+                def resolve(configured: str, host: str | None, name: str = runtime) -> str:
+                    return name
+
+                self.services.resolve_runtime = resolve
+                ready = self.prepare(force=True)
+                first = self.current(ready)
+                validate = ("validate-result", "--run", str(ready["run"]), "--role", "generic-review")
+                # Before any retry, the first attempt's self-check judges its own result, and no prompt names a retry.
+                self.assertEqual(1, self.run_main(*validate)[0])
+                code, out, err = self.run_main(*validate, "--attempt", "1")
+                self.assertEqual(
+                    (1, "FAILED generic-review has no attempt 1 yet; its current attempt is 0\n", ""), (code, out, err)
+                )
+                retry = self.set_aside(ready)
+                self.assertNotEqual(first["result_file"], retry["result_file"])
+                stop = (
+                    1,
+                    "INVALID check set this role aside and handed it to a fresh reviewer; stop, and write nothing "
+                    "more\n",
+                    "",
+                )
+                self.assertEqual(stop, self.run_main(*validate), "the first prompt's self-check, which means attempt 0")
+                self.write_role_result(first, findings=[self.finding()], claimed=False)  # a late, valid write
+                self.assertEqual(stop, self.run_main(*validate))
+                self.write_role_result(retry, findings=[self.finding()])
+                self.assertEqual(stop, self.run_main(*validate), "however the retry's result stands")
+                self.assertEqual((0, "VALID\n", ""), self.run_main(*validate, "--attempt", "1"))
+                for refused in ("0", "2", "01", "-1", "\u0661"):
+                    with self.subTest(attempt=refused), self.assertRaises(SystemExit) as raised:
+                        self.run_main(*validate, "--attempt", refused)
+                    self.assertEqual(2, raised.exception.code)
+
+    def test_an_entrypoint_reviewer_set_aside_on_codex_is_told_to_stop_by_its_own_self_check(self) -> None:
+        # Codex runs no guard, so the self-check's answer is what tells the reviewer set aside to stop.
+        def resolve(configured: str, host: str | None, name: str = "codex") -> str:
+            return name
+
+        self.services.resolve_runtime = resolve
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        first = self.current(ready)
+        Path(first["result_file"]).write_text("{", encoding="utf-8")
+        code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual(1, code, out)
+        retry = self.current(ready)
+        self.assertNotEqual(first["result_file"], retry["result_file"])
+        validate = ("validate-result", "--run", str(ready["run"]), "--role", "fixture-review")
+        self.assertEqual(
+            (
+                1,
+                "INVALID check set this role aside and handed it to a fresh reviewer; stop, and write nothing more\n",
+                "",
+            ),
+            self.run_main(*validate),
+        )
+        code, out, _ = self.run_main(*validate, "--attempt", "1")
+        self.assertEqual((1, "INVALID fixture-review: result file is missing\n"), (code, out))
+
+    def test_an_inline_role_s_retry_keeps_its_prompt_so_its_self_check_judges_the_current_attempt(self) -> None:
+        # An inline role, worked one at a time by its own session, keeps its first prompt for a retry: that prompt's
+        # self-check, which names no attempt, judges the role's current attempt, as no reviewer was set aside.
+        ready = self.prepare(force=True, inline=True)
+        first = self.current(ready)
+        self.write_role_result(first, findings=[self.finding(line=1)], claimed=False)  # line 1 is unchanged context
+        code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual(1, code, out)
+        state = json.loads((Path(ready["run"]) / review_run.RUN_FILE).read_text(encoding="utf-8"))
+        self.assertEqual(1, state["attempts"]["generic-review"], out)
+        self.assertEqual(first["prompt_file"], self.current(ready)["prompt_file"])
+        validate = ("validate-result", "--run", str(ready["run"]), "--role", "generic-review")
+        self.write_role_result(first, findings=[self.finding()], claimed=False)
+        self.assertEqual((0, "VALID\n", ""), self.run_main(*validate))
 
     def test_a_late_write_by_the_reviewer_check_set_aside_is_never_judged_as_its_retrys(self) -> None:
         for runtime in ("claude-code", "codex"):
@@ -2070,8 +2154,8 @@ class RetryFileTests(PipelineFixture):
         run = Path(ready["run"])
         validate = ("validate-result", "--run", str(run), "--role", "fixture-review")
 
-        def invalid(reason: str) -> None:
-            code, out, err = self.run_main(*validate)
+        def invalid(reason: str, *attempt: str) -> None:
+            code, out, err = self.run_main(*validate, *attempt)
             self.assertEqual("", err)
             self.assertEqual(1, code)
             self.assertTrue(out.startswith(f"INVALID fixture-review: {reason}"), out)
@@ -2091,19 +2175,24 @@ class RetryFileTests(PipelineFixture):
         retry = self.current(ready)
         self.assertEqual(f"RETRY {SELECTOR} fixture-review {retry['prompt_file']} ", out[: out.index(".md ") + 4])
         self.assertNotIn(retry["result_file"], out)
-        # The reviewer set aside runs its self-check: it is told its result is missing, naming no path, so fixing it
-        # writes the file its own prompt names, which no step reads.
-        invalid("result file is missing")
+        # The reviewer set aside runs its own self-check, which names no attempt: it is told to stop, naming no path.
+        stop = "INVALID check set this role aside and handed it to a fresh reviewer; stop, and write nothing more\n"
+        self.assertEqual((1, stop, ""), self.run_main(*validate))
         self.entrypoint_result(ready, self.head)  # its own prompt's RESULT_FILE, the first attempt's
-        invalid("result file is missing")
+        self.assertEqual((1, stop, ""), self.run_main(*validate))
+        # The retry's self-check names its attempt, and is told of its own result, naming no path.
+        retried = ("--attempt", "1")
+        self.assertIn(f" --attempt 1\n", Path(retry["prompt_file"]).read_text(encoding="utf-8"))
+        invalid("result file is missing", *retried)
         Path(retry["result_file"]).mkdir()
-        invalid("result file is not a file")
+        invalid("result file is not a file", *retried)
         Path(retry["result_file"]).rmdir()
         Path(retry["result_file"]).write_text("[", encoding="utf-8")
-        invalid("result file is not valid JSON")
+        invalid("result file is not valid JSON", *retried)
         Path(retry["result_file"]).write_text(Path(first["result_file"]).read_text(encoding="utf-8"), encoding="utf-8")
         claim(retry)
-        self.assertEqual((0, "VALID\n"), self.run_main(*validate)[:2])
+        self.assertEqual((0, "VALID\n"), self.run_main(*validate, *retried)[:2])
+        self.assertEqual((1, stop, ""), self.run_main(*validate), "the first prompt's still stops")
 
     def test_an_entrypoint_result_past_the_size_bound_is_refused_naming_no_path(self) -> None:
         self.configure(self.repository_reviewer("review/entrypoint.json"))
