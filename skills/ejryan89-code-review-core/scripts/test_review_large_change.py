@@ -277,9 +277,22 @@ class FilesApiTests(LargeChangeFixture):
             "     return sum(items)\n",
             (self.run_dir / "diff.patch").read_text(encoding="utf-8"),
         )
-        # A binary of a type the review does not read is named as unreviewed, as from the diff endpoint.
+        # A binary of a type the review does not read is named as unreviewed, as from the diff endpoint, and its facts
+        # read its change from the diff the files endpoint's entries make.
         self.assertEqual(
-            {"unavailable_sources": [], "unreviewed_files": {"assets/logo.png": ".png"}},
+            {
+                "unavailable_sources": [],
+                "unreviewed_files": {"assets/logo.png": ".png"},
+                "binary_facts": {
+                    "assets/logo.png": {
+                        "change": "added",
+                        "references": [],
+                        "references_unnamed": 0,
+                        "references_complete": True,
+                        "deleted_earlier": {"state": "no", "detail": ""},
+                    }
+                },
+            },
             self.json_file("request.json")["coverage"],
         )
         self.assertEqual(
@@ -399,7 +412,19 @@ class FilesApiTests(LargeChangeFixture):
         )
         self.assertNotIn('new_design.docx" could not be extracted', "\n".join(result["notes"]))
         self.assertEqual(
-            {"unavailable_sources": [], "unreviewed_files": {"assets/logo2.png": ".png"}},
+            {
+                "unavailable_sources": [],
+                "unreviewed_files": {"assets/logo2.png": ".png"},
+                "binary_facts": {
+                    "assets/logo2.png": {
+                        "change": "renamed",
+                        "renamed_from": "assets/logo.png",
+                        "references": [],
+                        "references_unnamed": 0,
+                        "references_complete": True,
+                    }
+                },
+            },
             self.json_file("request.json")["coverage"],
         )
 
