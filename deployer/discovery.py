@@ -25,7 +25,7 @@ from typing import IO
 
 import json_reader
 import json_writer
-from bounded_process import KILL_WAIT_SECONDS, ProcessTree, read_back, without_repository_variables
+from bounded_process import KILL_WAIT_SECONDS, ProcessTree, without_repository_variables
 from text_lines import program_lines
 
 from . import platform_support
@@ -53,19 +53,6 @@ KINDS_ALLOWED = {
 RUNTIMES = ("codex", "copilot")
 LABELS = {"codex": "Codex CLI", "copilot": "Copilot CLI"}
 DEFAULT_TIMEOUT = 120
-# The most a listing keeps of what a runtime writes, in characters of its output and bytes of its errors: far more than
-# any skill listing, Codex's catalog included, so a runtime that writes without end is refused long before its deadline
-# rather than held in memory until it.
-LISTING_OUTPUT_LIMIT = 16 * 1024 * 1024
-
-
-class Overflowed:
-    """What the reader queues in place of a line once the runtime's output has passed LISTING_OUTPUT_LIMIT."""
-
-
-OVERFLOWED = Overflowed()
-# What the reader queues for the listing to take: a line, OVERFLOWED, or None at the end of the output.
-QueuedLine = str | Overflowed | None
 # How long a program may take to exit once its stdin closes, before it is killed.
 CLOSE_GRACE = 5
 CODEX_LIST_ID = 1
@@ -139,14 +126,14 @@ def converse(
     answered: Callable[[str], bool] | None,
     timeout: float,
 ) -> list[str]:
-    lines: queue.Queue[QueuedLine] = queue.Queue()
+    lines: queue.Queue[str | None] = queue.Queue()
     with tempfile.TemporaryFile() as errors, contextlib.ExitStack() as held:
         tree = platform_support.process_tree()
         process, stdin, stdout = _start(arguments, cwd, environment, errors, tree)
         # Leaving the tree ends whatever the program started, such as the runtime a launcher script runs, which a kill
         # of the program alone would leave running.
         _hold(held, tree, process, stdin, stdout)
-        reader = threading.Thread(target=_read_lines, args=(stdout, lines, LISTING_OUTPUT_LIMIT), daemon=True)
+        reader = threading.Thread(target=_read_lines, args=(stdout, lines), daemon=True)
         reader.start()
         received: list[str] = []
         deadline = time.monotonic() + timeout
@@ -216,17 +203,10 @@ def _close_pipes(stdin: IO[str], stdout: IO[str]) -> None:
             pipe.close()
 
 
-def _read_lines(stdout: IO[str], lines: queue.Queue[QueuedLine], limit: int) -> None:
-    """Queue each line the program prints, then None at the end of its output, or OVERFLOWED, and stop reading, once
-    the output has passed `limit` characters. A line is read at most one character past what is left, so one that never
-    ends is bounded too."""
-    kept = 0
+def _read_lines(stdout: IO[str], lines: queue.Queue[str | None]) -> None:
+    """Queue each line the program prints, then None at the end of its output."""
     with stdout:
-        while line := stdout.readline(limit - kept + 1):
-            kept += len(line)
-            if kept > limit:
-                lines.put(OVERFLOWED)
-                return
+        for line in stdout:
             lines.put(line)
     lines.put(None)
 
@@ -244,15 +224,14 @@ def _send(stdin: IO[str], requests: list[str], answered: Callable[[str], bool] |
 
 
 def _receive(
-    lines: queue.Queue[QueuedLine],
+    lines: queue.Queue[str | None],
     process: subprocess.Popen[str],
     received: list[str],
     answered: Callable[[str], bool] | None,
     deadline: float,
     timeout: float,
 ) -> bool:
-    """Add each line to received until answered accepts one, which returns True, or the output ends. Output past
-    LISTING_OUTPUT_LIMIT kills the program and refuses the listing.
+    """Add each line to received until answered accepts one, which returns True, or the output ends.
 
     The deadline is read before each line is taken and again once it arrives, never only when no line is waiting:
     Queue.get returns a queued line however little time is left, so a program whose output never pauses would
@@ -271,20 +250,13 @@ def _receive(
             raise ListingError(f"no answer within {timeout:g} seconds") from None
         if line is None:
             return False
-        if isinstance(line, Overflowed):
-            process.kill()
-            raise ListingError(
-                f"its output passed {LISTING_OUTPUT_LIMIT} characters, far more than any skill listing, "
-                "so it was stopped"
-            )
         received.append(line.rstrip("\n"))
         if answered is not None and answered(line):
             return True
 
 
 def _close(process: subprocess.Popen[str], stdin: IO[str], reader: threading.Thread, errors: IO[bytes]) -> str:
-    """Close stdin, wait for the program (killing it after the grace), and return what it wrote to stderr: its first
-    LISTING_OUTPUT_LIMIT bytes, followed by bounded_process's CUT_NOTE when it wrote more."""
+    """Close stdin, wait for the program (killing it after the grace), and return what it wrote to stderr."""
     with contextlib.suppress(OSError):
         stdin.close()
     try:
@@ -292,7 +264,8 @@ def _close(process: subprocess.Popen[str], stdin: IO[str], reader: threading.Thr
     except subprocess.TimeoutExpired:
         _kill(process)
     reader.join(timeout=CLOSE_GRACE)
-    return read_back(errors, LISTING_OUTPUT_LIMIT).decode("utf-8", "replace").strip()
+    errors.seek(0)
+    return errors.read().decode("utf-8", "replace").strip()
 
 
 def _kill(process: subprocess.Popen[str]) -> None:

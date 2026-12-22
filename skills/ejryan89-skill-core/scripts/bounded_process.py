@@ -224,13 +224,13 @@ def run_bounded(
                 with suppress(subprocess.TimeoutExpired):
                     process.wait(timeout=KILL_WAIT_SECONDS)
                 ended = exc
-        kept_output, kept_errors = read_back(output, output_limit), read_back(errors, output_limit)
+        kept_output, kept_errors = _read_back(output, output_limit), _read_back(errors, output_limit)
         if isinstance(ended, subprocess.TimeoutExpired):
             raise subprocess.TimeoutExpired(list(command), timeout, kept_output, kept_errors) from ended
         return Finished(ended, kept_output, kept_errors)
 
 
-def read_back(stream: IO[bytes], limit: int | None) -> bytes:
+def _read_back(stream: IO[bytes], limit: int | None) -> bytes:
     """A stream's file from its start, or its first `limit` bytes and CUT_NOTE when it holds more."""
     stream.seek(0)
     if limit is None:
