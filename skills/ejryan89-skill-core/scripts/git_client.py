@@ -294,8 +294,8 @@ class CarrierOptions:
     valued: frozenset[str] = frozenset()
 
 
-# git grep's option grammar, as `git grep -h` lists it, held once for every reader of a grep's words: the hub guard's
-# grep row and the tree_readers validation policy, and CARRIER_OPTIONS below. The long options that take the next word
+# git grep's option grammar, as `git grep -h` lists it, held once for every reader of a grep's words: the
+# tree_readers validation policy and CARRIER_OPTIONS below. The long options that take the next word
 # or a value after `=`; the letters that take the rest of their word when it holds more, as -A3 does, or else the next
 # word, of which -e and -f give the pattern, a pattern and a file of them; the letter that takes only the rest of its
 # word, as an optional pager; and ( and ), which group patterns as options spelled with no dash. GREP_VALUED spells

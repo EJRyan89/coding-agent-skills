@@ -13,6 +13,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from collections.abc import Callable, Iterator
@@ -914,3 +915,227 @@ class ResourceFileLockTests(unittest.TestCase):
         ):
             ResourceLock(self.path, place=PLACE, probe=self.probe).__enter__()
         self.assertEqual([], list(self.folder.iterdir()))
+
+
+class LockFoldersLeftTests(unittest.TestCase):
+    """A lock that is not taken leaves no folder it made for it: each folder its call made is removed, deepest first,
+    when anything raises out of the take, and a folder that was there, or that another process filled meanwhile,
+    stays."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name)
+        self.path = self.folder / "store" / ".locks" / "resource.lock"
+
+    def listing(self) -> list[str]:
+        return sorted(item.relative_to(self.folder).as_posix() for item in self.folder.rglob("*"))
+
+    def failures(self) -> dict[str, tuple[Any, type[BaseException], float]]:
+        """Each way the take fails after the folders are made: the patch, what it raises, and the lock's timeout."""
+        return {
+            "no file lock": (
+                mock.patch.object(file_lock, "_lock", side_effect=OSError(errno.ENOTSUP, "No locks available")),
+                PersistenceError,
+                10.0,
+            ),
+            "lock file unopenable": (
+                mock.patch.object(file_lock, "take", side_effect=PermissionError(errno.EACCES, "Access is denied")),
+                PersistenceError,
+                10.0,
+            ),
+            "timed out": (mock.patch.object(file_lock, "take", return_value=None), PersistenceError, 0.01),
+            "interrupted": (
+                mock.patch.object(file_lock, "take", side_effect=KeyboardInterrupt),
+                KeyboardInterrupt,
+                10.0,
+            ),
+        }
+
+    def test_a_lock_not_taken_removes_every_folder_it_made(self) -> None:
+        for name, (patch, raised, timeout) in self.failures().items():
+            with self.subTest(name), patch, self.assertRaises(raised):
+                ResourceLock(self.path, place=PLACE, timeout_seconds=timeout).__enter__()
+            self.assertEqual([], self.listing())
+
+    def test_a_lock_not_taken_keeps_the_folders_that_were_there(self) -> None:
+        for name, (patch, raised, timeout) in self.failures().items():
+            with self.subTest(name):
+                self.path.parent.parent.mkdir(exist_ok=True)
+                with patch, self.assertRaises(raised):
+                    ResourceLock(self.path, place=PLACE, timeout_seconds=timeout).__enter__()
+                self.assertEqual(["store"], self.listing())
+
+    def test_a_folder_another_lock_filled_meanwhile_stays(self) -> None:
+        other = self.path.parent / "other.lock.held"
+
+        def refused_beside_another(_descriptor: int) -> None:
+            other.write_bytes(b"")
+            raise OSError(errno.ENOTSUP, "No locks available")
+
+        with (
+            mock.patch.object(file_lock, "_lock", side_effect=refused_beside_another),
+            self.assertRaises(PersistenceError),
+        ):
+            ResourceLock(self.path, place=PLACE).__enter__()
+        self.assertEqual(["store", "store/.locks", "store/.locks/other.lock.held"], self.listing())
+
+    def test_a_folder_that_cannot_be_removed_leaves_the_refusal_as_it_was(self) -> None:
+        with (
+            mock.patch.object(file_lock, "_lock", side_effect=OSError(errno.ENOTSUP, "No locks available")),
+            mock.patch.object(Path, "rmdir", side_effect=PermissionError(errno.EACCES, "Access is denied")),
+            self.assertRaises(PersistenceError) as raised,
+        ):
+            ResourceLock(self.path, place=PLACE).__enter__()
+        self.assertTrue(str(raised.exception).startswith(f"Cannot lock {self.path.parent / 'resource.lock.held'}: "))
+        self.assertEqual(["store", "store/.locks"], self.listing())
+
+    def test_a_refusal_that_may_come_beside_a_holder_keeps_the_lock_file_and_its_folders(self) -> None:
+        # ENOLCK and EIO may come while a holder runs, whose lock file this one must not delete: a removal could unlink
+        # another taker's file lock, after which two reclaimers could race. The lock file, and the folders it sits in,
+        # stay.
+        for number in (errno.ENOLCK, errno.EIO):
+            with (
+                self.subTest(errno=errno.errorcode[number]),
+                mock.patch.object(file_lock, "_lock", side_effect=OSError(number, "transient")),
+                self.assertRaisesRegex(PersistenceError, "^Cannot lock "),
+            ):
+                ResourceLock(self.path, place=PLACE).__enter__()
+            self.assertEqual(["store", "store/.locks", "store/.locks/resource.lock.held"], self.listing())
+            shutil.rmtree(self.folder / "store")
+
+    def test_a_lock_folder_whose_make_is_refused_after_its_parents_were_made_leaves_none_of_them(self) -> None:
+        real_mkdir = Path.mkdir
+        tries: list[Path] = []
+
+        def mkdir(path: Path, *arguments: object, **options: object) -> None:
+            if path == self.path.parent:
+                tries.append(path)
+                if len(tries) > 1:  # the first try meets no parent; every later one, after the parents are made
+                    raise PermissionError(errno.EACCES, "Access is denied", str(path))
+            real_mkdir(path, *arguments, **options)  # type: ignore[arg-type]  # the arguments Path.mkdir was given
+
+        with (
+            mock.patch.object(Path, "mkdir", mkdir),
+            self.assertRaisesRegex(
+                PersistenceError, f"^Cannot prepare lock parent {re.escape(str(self.path.parent))}: "
+            ),
+        ):
+            ResourceLock(self.path, place=PLACE).__enter__()
+        self.assertEqual([], self.listing())
+
+    def test_a_make_that_finds_no_folder_up_to_the_root_records_none(self) -> None:
+        # A drive that is not there: every make, the root's own included, finds no parent.
+        made: list[Path] = []
+        missing = FileNotFoundError(errno.ENOENT, "No such file or directory")
+        with mock.patch.object(Path, "mkdir", side_effect=missing) as mkdir:
+            review_io._make_folder(self.path.parent, made)
+        self.assertEqual([], made)
+        # Each folder below the root is tried, its parent made, and tried again; the root, its own parent, once.
+        self.assertEqual(2 * len(self.path.parent.parents) + 1, mkdir.call_count)
+
+    def test_a_waiter_whose_lock_folder_another_taker_removed_makes_it_again_and_takes_the_lock(self) -> None:
+        # A made .locks and found the lock held; B began waiting; the holder left as A reached its deadline, so A's
+        # cleanup removed the now empty .locks before B looked again. B makes it again and takes the lock, where it
+        # failed to open the lock file in a folder that was gone.
+        holder = ResourceLock(self.path, place=PLACE)
+        waiter = ResourceLock(self.path, place=PLACE)
+        saw_held, look_again = threading.Event(), threading.Event()
+        waiter_take = waiter._take_file_lock
+        looks: list[int | None] = []
+
+        def waiter_looks() -> int | None:
+            if looks:
+                look_again.wait(10)
+            handle = waiter_take()
+            looks.append(handle)
+            saw_held.set()
+            return handle
+
+        outcome: list[PersistenceError | None] = []
+
+        def wait() -> None:
+            try:
+                with waiter:
+                    outcome.append(None)
+            except PersistenceError as exc:  # the waiter's refusal is the test's result; any other error leaves none
+                outcome.append(exc)
+
+        thread = threading.Thread(target=wait)
+
+        class FolderMaker(ResourceLock):
+            @override
+            def _take_file_lock(self) -> int | None:
+                holder.__enter__()
+                thread.start()
+                saw_held.wait(10)
+                handle = super()._take_file_lock()
+                holder.__exit__(None, None, None)
+                return handle
+
+        with mock.patch.object(waiter, "_take_file_lock", waiter_looks), self.assertRaises(PersistenceError):
+            FolderMaker(self.path, place=PLACE, timeout_seconds=0).__enter__()
+        self.assertEqual([None], looks, "the waiter found the lock held")
+        self.assertFalse(self.path.parent.exists(), "the folder maker's cleanup removed .locks")
+        look_again.set()
+        thread.join(10)
+        self.assertEqual([None], outcome)
+
+    def test_a_lock_folder_removed_between_its_make_and_the_first_open_is_made_again(self) -> None:
+        take = file_lock.take
+        removed: list[Path] = []
+
+        def removed_first(path: Path, *arguments: Any) -> int | None:
+            if not removed:
+                removed.append(path.parent)
+                path.parent.rmdir()  # another taker's cleanup, between this take's make and its open
+            return take(path, *arguments)
+
+        with mock.patch.object(file_lock, "take", removed_first):
+            lock = ResourceLock(self.path, place=PLACE).__enter__()
+        lock.__exit__(None, None, None)
+        self.assertEqual([self.path.parent], removed)
+
+    def test_a_lock_folder_that_cannot_be_made_again_is_refused_and_leaves_none_it_made(self) -> None:
+        # The lock file's folder is gone at the open, and making it again is refused: the take ends as a refused
+        # parent, naming the folder, and the folders this call made are removed.
+        real_mkdir = Path.mkdir
+        makes: list[Path] = []
+
+        def mkdir(path: Path, *arguments: object, **options: object) -> None:
+            if path == self.path.parent and options.get("exist_ok"):
+                makes.append(path)
+                if len(makes) > 1:  # `_take`'s own make passes; the make after the open found no folder is refused
+                    raise PermissionError(errno.EACCES, "Access is denied", str(path))
+            real_mkdir(path, *arguments, **options)  # type: ignore[arg-type]  # the arguments Path.mkdir was given
+
+        gone = FileNotFoundError(errno.ENOENT, "No such file or directory")
+        with (
+            mock.patch.object(file_lock, "take", side_effect=gone),
+            mock.patch.object(Path, "mkdir", mkdir),
+            self.assertRaisesRegex(
+                PersistenceError, f"^Cannot prepare lock parent {re.escape(str(self.path.parent))}: "
+            ),
+        ):
+            ResourceLock(self.path, place=PLACE).__enter__()
+        self.assertEqual([self.path.parent, self.path.parent], makes)
+        self.assertEqual([], self.listing())
+
+    def test_a_lock_folder_removed_before_every_open_ends_as_the_timeout(self) -> None:
+        # Making the folder again is one more look within the take's one deadline, so a cleanup that races every look
+        # ends as the timeout, never a spin.
+        take = file_lock.take
+        looks: list[Path] = []
+
+        def removed_each_time(path: Path, *arguments: Any) -> int | None:
+            looks.append(path)
+            path.parent.rmdir()
+            return take(path, *arguments)
+
+        with (
+            mock.patch.object(file_lock, "take", removed_each_time),
+            self.assertRaisesRegex(PersistenceError, "^Timed out waiting for lock "),
+        ):
+            ResourceLock(self.path, place=PLACE, timeout_seconds=0).__enter__()
+        self.assertEqual([self.path.parent / "resource.lock.held"], looks)

@@ -22,14 +22,12 @@ import json_writer
 from git_client import GitClient, GitError, GitResult
 from git_worktrees import Change
 from hub_state import (
-    GUARD_SETTING,
     RECORD_NAME,
     Difference,
     RecordError,
     changes,
     differences,
     escaped_name,
-    lapse,
     read_record,
 )
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
@@ -251,10 +249,10 @@ class ReadingTests(unittest.TestCase):
 
 
 class RecordReplacedForAMomentTests(unittest.TestCase):
-    """The record, which a shepherd tick replaces through atomic_file while repo-cleanup reads it, checked and read
+    """The record, which a shepherd tick replaces through atomic_file while a dry-run tick reads it, checked and read
     while Windows hides its name for a moment. Holds on every platform, by injected absences."""
 
-    RECORD: ClassVar[dict[str, object]] = {"version": 1, "guarded": True, "opted_in": True, "settings": {}}
+    RECORD: ClassVar[dict[str, object]] = {"version": 2, "settings": {}, "files": {}}
 
     @override
     def setUp(self) -> None:
@@ -301,34 +299,35 @@ class ConfigurationCase(HubTestCase):
 class ConfigurationTests(ConfigurationCase):
     """The record of the hub's configuration that the shepherd's tick keeps, and what it reports against it."""
 
-    def test_the_setting_is_the_one_the_guard_and_its_documents_name(self) -> None:
-        # A pinned contract value: the opt-in "The guard" in docs/parallel-sessions.md tells a clone to set.
-        self.assertEqual("coding-agent-skills.hubGuard", GUARD_SETTING)
-
     def test_a_first_tick_reports_nothing_and_records_the_configuration(self) -> None:
         self.configure("alias.sneak", "!true")
         self.assertEqual([], self.tick())
         self.assertTrue(self.record.is_file())
         self.assertEqual([], self.tick())
 
-    def test_the_guard_turned_off_since_the_previous_tick_is_named_once(self) -> None:
-        self.configure(GUARD_SETTING, "true")
-        self.assertEqual([], self.tick())
-        self.configure(GUARD_SETTING, "false")
-        self.assertEqual(
-            [Difference("unguarded", f"its {GUARD_SETTING} was true at the previous tick and is no longer")],
-            self.tick(),
-            "the guard's own setting is named by its own line, never as a changed setting too",
-        )
-        self.assertEqual([], self.tick())
+    def test_the_record_holds_its_version_each_setting_s_digest_and_each_file_s_and_nothing_else(self) -> None:
+        # A pinned contract value: version 2, the record written once the hub guard's opt-in was no longer read.
+        self.configure("alias.sneak", "!true")
+        self.tick()
+        recorded = json.loads(self.record.read_text(encoding="utf-8"))
+        self.assertEqual({"version", "settings", "files"}, set(recorded))
+        self.assertEqual(2, recorded["version"])
+        self.assertIn("alias.sneak", recorded["settings"])
 
-    def test_the_guard_unset_or_set_to_what_git_cannot_read_as_a_boolean_is_off(self) -> None:
-        for change in (("--unset", GUARD_SETTING), (GUARD_SETTING, "maybe")):
-            with self.subTest(change=change):
-                self.configure(GUARD_SETTING, "true")
-                self.tick()
-                self.configure(*change)
-                self.assertEqual(["unguarded"], [difference.kind for difference in self.tick()])
+    def test_a_record_of_version_one_reads_as_none_and_the_tick_replaces_it(self) -> None:
+        # Version 1 left the hub guard's opt-in out of its digests, so its settings cannot be compared with these: the
+        # first tick after it reports nothing, as a first tick does, and the next compares with what it recorded.
+        self.configure("example.optin", "true")
+        earlier = {"version": 1, "guarded": True, "opted_in": True, "settings": {}, "files": {}}
+        json_writer.write(self.record, earlier)
+        self.assertIsNone(read_record(self.record))
+        self.assertEqual([], self.tick())
+        self.assertEqual(2, json.loads(self.record.read_text(encoding="utf-8"))["version"])
+        self.configure("--unset", "example.optin")
+        self.assertEqual(
+            [Difference("configured", "its git configuration changed since the previous tick: example.optin removed")],
+            self.tick(),
+        )
 
     def test_a_setting_added_changed_or_removed_is_named_by_its_name_alone(self) -> None:
         self.configure("core.hooksPath", "hooks")
@@ -451,10 +450,9 @@ class ConfigurationTests(ConfigurationCase):
     def test_a_repository_git_cannot_find_raises_naming_the_folder(self) -> None:
         outside = self.root / "not a repository"
         outside.mkdir()
-        for check in (lambda: changes(GitClient(), outside, "main", keep=True), lambda: lapse(GitClient(), outside)):
-            with self.subTest(check=check), self.assertRaises(GitError) as raised:
-                check()
-            self.assertEqual(f"{outside.as_posix()} is not in a git repository", str(raised.exception))
+        with self.assertRaises(GitError) as raised:
+            changes(GitClient(), outside, "main", keep=True)
+        self.assertEqual(f"{outside.as_posix()} is not in a git repository", str(raised.exception))
 
     def test_without_keep_the_record_is_compared_and_left(self) -> None:
         self.tick()
@@ -470,7 +468,7 @@ class ConfigurationTests(ConfigurationCase):
         self.assertFalse(self.record.exists())
 
     def test_a_record_that_cannot_be_read_is_named_and_replaced(self) -> None:
-        for content in ("not json", '{"version": 2, "guarded": true, "opted_in": true, "settings": {}}', "[]"):
+        for content in ("not json", '{"version": 3, "settings": {}, "files": {}}', "[]"):
             with self.subTest(content=content):
                 self.record.write_text(content, encoding="utf-8")
                 found = self.tick()
@@ -506,18 +504,14 @@ class ConfigurationTests(ConfigurationCase):
     def test_a_record_is_read_only_as_the_tick_writes_it(self) -> None:
         digest = "0" * 64
         cases = {
-            "an unknown field": {"version": 1, "guarded": True, "opted_in": True, "settings": {}, "extra": 1},
-            "a digest of another length": {"version": 1, "guarded": True, "opted_in": True, "settings": {"a": "0"}},
-            "a guard that is no boolean": {"version": 1, "guarded": "yes", "opted_in": True, "settings": {}},
-            "no opting in": {"version": 1, "guarded": True, "settings": {"a": digest}},
-            "files that are no object": {"version": 1, "guarded": True, "opted_in": True, "settings": {}, "files": []},
-            "a file's digest of another length": {
-                "version": 1,
-                "guarded": True,
-                "opted_in": True,
-                "settings": {},
-                "files": {"hooks/pre-commit": "0"},
-            },
+            "an unknown field": {"version": 2, "settings": {}, "files": {}, "extra": 1},
+            "the guard's field of version 1": {"version": 2, "guarded": True, "settings": {}, "files": {}},
+            "a digest of another length": {"version": 2, "settings": {"a": "0"}, "files": {}},
+            "no settings": {"version": 2, "files": {"hooks/pre-commit": digest}},
+            "no files": {"version": 2, "settings": {"a": digest}},
+            "files that are no object": {"version": 2, "settings": {}, "files": []},
+            "a file's digest of another length": {"version": 2, "settings": {}, "files": {"hooks/pre-commit": "0"}},
+            "a version that is a boolean": {"version": True, "guarded": True, "opted_in": True, "settings": {}},
         }
         for name, value in cases.items():
             with self.subTest(name=name):
@@ -590,16 +584,11 @@ class FileTests(ConfigurationCase):
             self.hook(name, name)
         self.assertEqual(self.files_changed("hooks/a added, hooks/b added, hooks/c added, and 1 more"), self.tick())
 
-    def test_a_first_tick_or_one_after_a_record_that_holds_no_files_names_none_and_records_them(self) -> None:
+    def test_a_first_tick_names_no_file_and_records_them(self) -> None:
         self.hook("pre-commit", "#!/bin/sh\n")
         self.assertEqual([], self.tick())
         recorded = json.loads(self.record.read_text(encoding="utf-8"))
         self.assertIn("hooks/pre-commit", recorded["files"])
-        del recorded["files"]
-        self.record.write_text(json.dumps(recorded), encoding="utf-8")
-        self.hook("pre-commit", "#!/bin/sh\nexit 1\n")
-        self.assertEqual([], self.tick(), "a record written before files were read has none to compare with")
-        self.assertIn("files", json.loads(self.record.read_text(encoding="utf-8")))
         self.hook("pre-commit", "#!/bin/sh\nexit 2\n")
         self.assertEqual(self.files_changed("hooks/pre-commit changed"), self.tick())
 
@@ -685,44 +674,3 @@ class FileTests(ConfigurationCase):
                 path.write_bytes(b"#!/bin/sh\n")
             self.assertEqual(self.files_changed("hooks/caf\\\\xe9 added, hooks/caf\\xe9 added"), self.tick())
             self.assertEqual([], self.tick(), "the record was written, so the change is named once")
-
-
-class LapseTests(ConfigurationCase):
-    """The guard off in a clone whose record says it opted in, which repo-cleanup's report names."""
-
-    def lapsed(self) -> Difference | None:
-        return lapse(GitClient(), self.hub)
-
-    def test_a_clone_no_tick_recorded_is_never_named(self) -> None:
-        self.assertIsNone(self.lapsed())
-        self.tick()
-        self.assertIsNone(self.lapsed(), "a tick that never saw the guard on records no opting in")
-
-    def test_the_guard_off_after_a_tick_saw_it_on_is_named_until_it_is_on_again(self) -> None:
-        self.configure(GUARD_SETTING, "true")
-        self.tick()
-        self.assertIsNone(self.lapsed())
-        self.configure(GUARD_SETTING, "false")
-        expected = Difference(
-            "lapsed", f"its {GUARD_SETTING} is not true, though a tick recorded that this clone opted in"
-        )
-        self.assertEqual(expected, self.lapsed())
-        self.tick()
-        self.assertEqual(expected, self.lapsed(), "a later tick that sees the guard off keeps the opting in")
-        self.configure(GUARD_SETTING, "true")
-        self.assertIsNone(self.lapsed())
-        self.configure("--unset", GUARD_SETTING)
-        self.record.unlink()
-        self.assertIsNone(self.lapsed(), "deleting the record forgets the opting in")
-
-    def test_a_record_that_cannot_be_read_is_named(self) -> None:
-        self.record.write_text("not json", encoding="utf-8")
-        self.assertEqual("record", getattr(self.lapsed(), "kind", None))
-
-    def test_a_record_that_cannot_be_read_keeps_a_clone_that_opted_in_named(self) -> None:
-        self.configure(GUARD_SETTING, "true")
-        self.tick()
-        self.record.write_text("not json", encoding="utf-8")
-        self.configure(GUARD_SETTING, "false")
-        self.assertEqual(["record"], [difference.kind for difference in self.tick()])
-        self.assertEqual("lapsed", getattr(self.lapsed(), "kind", None), "an unknown opting in is read as one")

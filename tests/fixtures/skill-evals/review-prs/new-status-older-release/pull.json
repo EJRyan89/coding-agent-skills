@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "repository": "example/lending",
+  "number": 7,
+  "title": "Put a loan on hold while its item is away for repair",
+  "base_ref": "main",
+  "head_ref": "loan-holds",
+  "threads": [],
+  "manifest_path": "review/specialists.json"
+}

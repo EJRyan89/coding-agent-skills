@@ -2191,23 +2191,80 @@ MUTATION_SAVE = (
 )
 
 
-def mutation_leg(leg: str, runner: str, shellcheck: str) -> str:
+MUTATION_DOWNLOAD_MUTANTS = (
+    "      - uses: actions/download-artifact@abc\n        with:\n          name: mutation-mutants\n"
+    "          path: mutation\n"
+)
+
+
+def mutation_suites_setup(shellcheck: str) -> str:
+    """The steps a job that runs suites takes before its own: the checkout and Python of a validation leg, ShellCheck
+    at the pin, the lock, and the mutants."""
     return (
-        f"  {leg.casefold()}:\n    name: Mutation gate on {leg}\n    needs: select\n"
-        f"    if: needs.select.outputs.{leg.casefold()} != '[]'\n"
-        "    strategy:\n      fail-fast: false\n      matrix:\n"
-        f"        shard: ${{{{ fromJSON(needs.select.outputs.{leg.casefold()}) }}}}\n"
-        f"    runs-on: {runner}\n    timeout-minutes: 60\n"
         "    steps:\n      - uses: actions/checkout@abc\n        with:\n          persist-credentials: false\n"
         "          fetch-depth: 0\n"
         f"{MUTATION_SETUP}{shellcheck}{MUTATION_SHELLCHECK_VERIFY}"
         f"      - name: Install\n        run: |\n{MUTATION_INSTALL_STEP}"
-        "      - uses: actions/download-artifact@abc\n        with:\n          name: mutation-mutants\n"
+        f"{MUTATION_DOWNLOAD_MUTANTS}"
+    )
+
+
+def mutation_reach(leg: str, runner: str, shellcheck: str) -> str:
+    name = leg.casefold()
+    return (
+        f"  reach-{name}:\n    name: Mutation gate reach on {leg}\n    needs: select\n"
+        f"    if: needs.select.outputs.{name}_reach != '[]'\n"
+        "    strategy:\n      fail-fast: false\n      matrix:\n"
+        f"        shard: ${{{{ fromJSON(needs.select.outputs.{name}_reach) }}}}\n"
+        f"    runs-on: {runner}\n    timeout-minutes: 80\n"
+        f"{mutation_suites_setup(shellcheck)}"
+        "      - name: Reach\n"
+        "        run: python -B tools/mutation_gate.py reach mutation --shard ${{ matrix.shard }}\n"
+        "      - if: always()\n        uses: actions/upload-artifact@abc\n        with:\n"
+        f"          name: mutation-reach-{name}-${{{{ matrix.shard }}}}\n"
+        f"          path: mutation/reach-{name}-${{{{ matrix.shard }}}}.json\n"
+        "          if-no-files-found: error\n"
+    )
+
+
+MUTATION_DEAL_IF = "${{ !cancelled() && needs.select.result == 'success' }}"
+MUTATION_DEAL = (
+    "  deal:\n    name: Mutation gate deal\n    needs: [select, reach-linux, reach-windows]\n"
+    f"    if: {MUTATION_DEAL_IF}\n"
+    "    runs-on: ubuntu-latest\n    timeout-minutes: 15\n"
+    "    outputs:\n      linux: ${{ steps.deal.outputs.linux }}\n      windows: ${{ steps.deal.outputs.windows }}\n"
+    "    steps:\n      - uses: actions/checkout@abc\n        with:\n          persist-credentials: false\n"
+    "      - uses: actions/setup-python@abc\n        with:\n          python-version: '3.12'\n"
+    f"{MUTATION_DOWNLOAD_MUTANTS}"
+    "      - uses: actions/download-artifact@abc\n        with:\n          pattern: mutation-reach-*\n"
+    "          path: mutation\n          merge-multiple: true\n"
+    "      - name: Deal\n        id: deal\n        run: python -B tools/mutation_gate.py deal mutation\n"
+    "      - uses: actions/upload-artifact@abc\n        with:\n          name: mutation-deal\n"
+    "          path: mutation/deal.json\n          if-no-files-found: error\n"
+)
+
+
+def mutation_leg_if(leg: str) -> str:
+    return f"${{{{ !cancelled() && needs.deal.result == 'success' && needs.deal.outputs.{leg} != '[]' }}}}"
+
+
+def mutation_leg(leg: str, runner: str, shellcheck: str) -> str:
+    name = leg.casefold()
+    return (
+        f"  {name}:\n    name: Mutation gate on {leg}\n    needs: deal\n"
+        f"    if: {mutation_leg_if(name)}\n"
+        "    strategy:\n      fail-fast: false\n      matrix:\n"
+        f"        shard: ${{{{ fromJSON(needs.deal.outputs.{name}) }}}}\n"
+        f"    runs-on: {runner}\n    timeout-minutes: 60\n"
+        f"{mutation_suites_setup(shellcheck)}"
+        "      - uses: actions/download-artifact@abc\n        with:\n          name: mutation-deal\n"
         "          path: mutation\n"
+        f"      - uses: actions/download-artifact@abc\n        with:\n          pattern: mutation-reach-{name}-*\n"
+        "          path: mutation\n          merge-multiple: true\n"
         "      - name: Leg\n        run: python -B tools/mutation_gate.py leg mutation --shard ${{ matrix.shard }}\n"
         "      - if: always()\n        uses: actions/upload-artifact@abc\n        with:\n"
-        f"          name: mutation-{leg.casefold()}-${{{{ matrix.shard }}}}\n"
-        f"          path: mutation/outcomes-{leg.casefold()}-${{{{ matrix.shard }}}}.json\n"
+        f"          name: mutation-{name}-${{{{ matrix.shard }}}}\n"
+        f"          path: mutation/outcomes-{name}-${{{{ matrix.shard }}}}.json\n"
         "          if-no-files-found: error\n"
     )
 
@@ -2216,8 +2273,8 @@ MUTATION = (
     "on:\n  pull_request:\n    types: [opened, reopened, ready_for_review]\n"
     "jobs:\n  select:\n    name: Mutation gate mutants\n    if: ${{ !github.event.pull_request.draft }}\n"
     "    runs-on: ubuntu-latest\n    timeout-minutes: 15\n"
-    "    outputs:\n      linux: ${{ steps.select.outputs.linux }}\n"
-    "      windows: ${{ steps.select.outputs.windows }}\n    steps:\n"
+    "    outputs:\n      linux_reach: ${{ steps.select.outputs.linux_reach }}\n"
+    "      windows_reach: ${{ steps.select.outputs.windows_reach }}\n    steps:\n"
     "      - uses: actions/checkout@abc\n        with:\n          persist-credentials: false\n"
     "          fetch-depth: 0\n"
     f"{MUTATION_SETUP}      - name: Install\n        run: |\n{MUTATION_INSTALL_STEP}"
@@ -2225,9 +2282,12 @@ MUTATION = (
     "      - name: Select\n        id: select\n        run: python -B tools/mutation_gate.py select mutation\n"
     "      - uses: actions/upload-artifact@abc\n        with:\n          name: mutation-mutants\n"
     "          path: mutation/mutants.json\n          if-no-files-found: error\n"
+    + mutation_reach("Linux", "ubuntu-latest", MUTATION_LINUX_SHELLCHECK)
+    + mutation_reach("Windows", "windows-latest", MUTATION_WINDOWS_SHELLCHECK)
+    + MUTATION_DEAL
     + mutation_leg("Linux", "ubuntu-latest", MUTATION_LINUX_SHELLCHECK)
     + mutation_leg("Windows", "windows-latest", MUTATION_WINDOWS_SHELLCHECK)
-    + "  mutation:\n    name: Mutation gate\n    needs: [select, linux, windows]\n"
+    + "  mutation:\n    name: Mutation gate\n    needs: [select, deal, linux, windows]\n"
     "    if: ${{ !cancelled() && !github.event.pull_request.draft }}\n"
     "    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    steps:\n      - uses: actions/checkout@abc\n"
     "        with:\n          persist-credentials: false\n"
@@ -2394,9 +2454,14 @@ def test_the_mutation_jobs_make_the_mutants_on_linux_run_both_legs_and_join_them
             id="a verify step in the default shell",
         ),
         pytest.param(
-            MUTATION.replace("    needs: [select, linux, windows]\n", "    needs: [select, linux]\n"),
+            MUTATION.replace("    needs: [select, deal, linux, windows]\n", "    needs: [select, deal, linux]\n"),
             "mutation job's needs",
             id="a join that waits for no Windows leg",
+        ),
+        pytest.param(
+            MUTATION.replace("    needs: [select, deal, linux, windows]\n", "    needs: [select, linux, windows]\n"),
+            "mutation job's needs",
+            id="a join that waits for no deal",
         ),
         pytest.param(
             MUTATION.replace("    if: ${{ !cancelled() && !github.event.pull_request.draft }}\n", ""),
@@ -2416,7 +2481,7 @@ def test_the_mutation_jobs_make_the_mutants_on_linux_run_both_legs_and_join_them
             id="a leg on the other leg's output",
         ),
         pytest.param(
-            MUTATION.replace("fromJSON(needs.select.outputs.windows)", "fromJSON(needs.select.outputs.linux)"),
+            MUTATION.replace("fromJSON(needs.deal.outputs.windows)", "fromJSON(needs.deal.outputs.linux)"),
             "windows job's strategy",
             id="a leg dealt the other leg's shards",
         ),
@@ -2493,10 +2558,145 @@ def test_the_mutation_jobs_make_the_mutants_on_linux_run_both_legs_and_join_them
             MUTATION.replace("          merge-multiple: true\n", ""), "mutation job's artifacts", id="artifacts apart"
         ),
         pytest.param(
-            MUTATION.replace("      windows: ${{ steps.select.outputs.windows }}\n", ""), "outputs", id="no output"
+            MUTATION.replace("      windows_reach: ${{ steps.select.outputs.windows_reach }}\n", ""),
+            "select job's outputs",
+            id="no output",
         ),
         pytest.param(MUTATION.replace("  mutation:\n", "  gate:\n"), "the workflow's jobs", id="renamed job"),
-        pytest.param(MUTATION + "  extra:\n    runs-on: ubuntu-latest\n", "the workflow's jobs", id="a fifth job"),
+        pytest.param(MUTATION + "  extra:\n    runs-on: ubuntu-latest\n", "the workflow's jobs", id="an extra job"),
+        # The reach runs once for each leg in jobs of its own, the deal after it, and the legs on both.
+        pytest.param(
+            MUTATION.replace(MUTATION_DEAL, ""), "the workflow's jobs", id="legs that measure their own reach again"
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "  linux:\n    name: Mutation gate on Linux\n    needs: deal\n",
+                "  linux:\n    name: Mutation gate on Linux\n    needs: select\n",
+            ),
+            "linux job's needs",
+            id="a leg needing the select job instead of the deal",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "  windows:\n    name: Mutation gate on Windows\n    needs: deal\n",
+                "  windows:\n    name: Mutation gate on Windows\n",
+            ),
+            "windows job's needs",
+            id="a leg needing nothing",
+        ),
+        pytest.param(
+            MUTATION.replace("    if: needs.select.outputs.linux_reach != '[]'\n", ""),
+            "reach-linux job's if",
+            id="a reach job with no shard dealt",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "    if: needs.select.outputs.windows_reach != '[]'\n",
+                "    if: needs.select.outputs.linux_reach != '[]'\n",
+            ),
+            "reach-windows job's if",
+            id="a reach job on the other leg's shards",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "  reach-linux:\n    name: Mutation gate reach on Linux\n    needs: select\n",
+                "  reach-linux:\n    name: Mutation gate reach on Linux\n    needs: deal\n",
+            ),
+            "reach-linux job's needs",
+            id="a reach job waiting on the deal it feeds",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "      - uses: actions/download-artifact@abc\n        with:\n"
+                "          pattern: mutation-reach-linux-*\n          path: mutation\n          merge-multiple: true\n",
+                "",
+            ),
+            "linux job's artifacts",
+            id="a leg without its reach",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "fromJSON(needs.select.outputs.windows_reach)", "fromJSON(needs.select.outputs.linux_reach)"
+            ),
+            "reach-windows job's strategy",
+            id="a reach dealt the other leg's suites",
+        ),
+        pytest.param(
+            MUTATION.replace("reach mutation --shard ${{ matrix.shard }}", "reach mutation --shard 1", 1),
+            "reach-linux job's scripts",
+            id="every reach shard measuring the first's suites",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "      - if: always()\n        uses: actions/upload-artifact@abc\n        with:\n"
+                "          name: mutation-reach-linux-",
+                "      - uses: actions/upload-artifact@abc\n        with:\n          name: mutation-reach-linux-",
+            ),
+            "reach-linux job's artifacts",
+            id="a reach shard's suites lost when its step stopped",
+        ),
+        pytest.param(
+            MUTATION.replace("    timeout-minutes: 80\n", "    timeout-minutes: 60\n", 1),
+            "reach-linux job's timeout-minutes",
+            id="a reach job its hour outruns",
+        ),
+        pytest.param(
+            MUTATION.replace(f"    if: {MUTATION_DEAL_IF}\n", ""),
+            "deal job's if",
+            id="a deal a stopped reach shard skips",
+        ),
+        pytest.param(
+            MUTATION.replace(MUTATION_DEAL_IF, "${{ !cancelled() }}"),
+            "deal job's if",
+            id="a deal of no selection",
+        ),
+        pytest.param(
+            MUTATION.replace("    needs: [select, reach-linux, reach-windows]\n", "    needs: [select, reach-linux]\n"),
+            "deal job's needs",
+            id="a deal before the Windows reach",
+        ),
+        pytest.param(
+            MUTATION.replace("          pattern: mutation-reach-*\n", "          pattern: mutation-reach-linux-*\n"),
+            "deal job's artifacts",
+            id="a deal of the Windows leg on no reach",
+        ),
+        pytest.param(
+            MUTATION.replace("      windows: ${{ steps.deal.outputs.windows }}\n", ""),
+            "deal job's outputs",
+            id="a deal that names no Windows shard",
+        ),
+        pytest.param(
+            MUTATION.replace("        id: deal\n", ""), "deal job's ids", id="a deal whose shards no job reads"
+        ),
+        pytest.param(
+            MUTATION.replace("deal mutation\n", "deal mutation || true\n"),
+            "deal job's scripts",
+            id="a deal whose failure is swallowed",
+        ),
+        pytest.param(
+            MUTATION.replace(mutation_leg_if("linux"), "needs.deal.outputs.linux != '[]'"),
+            "linux job's if",
+            id="a leg a failed reach shard skips",
+        ),
+        pytest.param(
+            MUTATION.replace(mutation_leg_if("linux"), "${{ !cancelled() && needs.deal.outputs.linux != '[]' }}"),
+            "linux job's if",
+            id="a leg after a deal that failed",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "          name: mutation-deal\n          path: mutation\n",
+                "          name: mutation-mutants\n          path: mutation\n",
+                1,
+            ),
+            "linux job's artifacts",
+            id="a leg without the deal",
+        ),
+        pytest.param(
+            MUTATION.replace("          pattern: mutation-reach-windows-*\n", "          pattern: mutation-reach-*\n"),
+            "windows job's artifacts",
+            id="a leg reading the other leg's reach",
+        ),
     ],
 )
 def test_a_mutation_job_off_its_shape_fails(drifted: str, problem: str) -> None:

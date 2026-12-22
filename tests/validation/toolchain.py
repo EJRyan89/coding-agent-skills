@@ -238,7 +238,7 @@ def missing_prerequisites(
 # floor's minor version, and ShellCheck at its floor on every leg: Chocolatey's on the Windows legs, and on the Linux
 # and macOS legs the pinned release's own archive, checked against its pinned digest. PowerShell 7 and Bash arrive
 # unpinned with each runner image, and the macOS legs install Homebrew's Bash. The shell scripts need no Bash 4, but the
-# suites hold ejryan89-skill-core's bash_syntax.py and the hub guard to the Bash validation finds, and the reader reads
+# suites hold ejryan89-skill-core's bash_syntax.py to the Bash validation finds, and the reader reads
 # Bash as 5.2 and later do, where macOS's own /bin/bash is 3.2. ruff's, mypy's, and pytest's floors are their pins in
 # requirements/requirements-dev.txt, because a newer release can change the formatting style, report new errors, or
 # collect and report tests differently in an unchanged tree.
@@ -747,7 +747,8 @@ class ToolchainPolicies(unittest.TestCase):
         # Every workflow is read, and one that installs no lock may run no pip install.
         expected = {
             "validate.yml": (("requirements/requirements-dev.txt",), 3),
-            "mutation.yml": (("requirements/requirements-mutation.txt",), 3),
+            # The select job, each leg's reach job, and each leg's job of mutants.
+            "mutation.yml": (("requirements/requirements-mutation.txt",), 5),
             "python-diagnostics.yml": (("requirements/requirements-dev.txt",), 1),
         }
         workflows = file_presence.matching(REPOSITORY_ROOT / ".github" / "workflows", "*.y*ml")
