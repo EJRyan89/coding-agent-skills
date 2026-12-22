@@ -25,10 +25,27 @@ from agent_configuration import held_code_path, is_agent_instruction_path, names
         (True, "nested/.github/skills/x/SKILL.md"),
         (True, ".github/Instructions/x.md"),
         (True, ".github/x/style.instructions.md"),
+        # Copilot CLI's project folder, its repository settings, and its repository-level hook files.
+        (True, ".copilot/skills/x/SKILL.md"),
+        (True, ".copilot/mcp-config.json"),
+        (True, "nested/.Copilot/agents/x.md"),
+        (True, ".github/copilot/settings.json"),
+        (True, ".github/Copilot/settings.local.json"),
+        (True, ".github/hooks/guard.json"),
+        (True, "nested/.github/Hooks/Guard.JSON"),
+        # Claude Code's project MCP servers, in any folder.
+        (True, ".mcp.json"),
+        (True, "sub/.MCP.json"),
         (False, "src/app.py"),
         (False, ".github/workflows/ci.yml"),
         (False, "dot-claude/x.py"),
         (False, "claude/x.py"),
+        # A hook script, a hook file below the hooks folder's top, and an MCP file by another name stay source.
+        (False, ".github/hooks/run.sh"),
+        (False, ".github/hooks/scripts/guard.json"),
+        (False, "hooks/guard.json"),
+        (False, "docs/mcp.json"),
+        (False, "copilot/settings.json"),
     ],
 )
 def test_a_path_is_agent_configuration_by_its_case_folded_folders_and_name(expected: bool, relative: str) -> None:
