@@ -3,7 +3,7 @@
 
 ## Delegation
 
-Review every `agent` cue. For each subagent invocation:
+Review every `agent` cue, a line that tells the agent to start a subagent or use the tool that starts one; a line that only describes subagents is none. For each subagent invocation:
 
 - Identify the subagent type, if named. Estimate the prompt size from the surrounding quoted block or described context injection.
 - Two independent subagent calls described sequentially → **MUST FIX**; recommend parallel fan-out in a single assistant turn. A parallel fan-out in one turn is good; never flag it.

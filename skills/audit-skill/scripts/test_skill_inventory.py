@@ -1624,6 +1624,31 @@ class ScanTests(TemporaryTestCase):
             [line for line in lines if line.startswith("RUNTIME_PROMPT ")],
         )
 
+    def test_a_line_that_describes_subagents_cues_no_delegation(self) -> None:
+        # A reference that says what an agent is, or what the audit reports for another skill, starts none; a line that
+        # tells the agent to start one, by an imperative or the participle that continues one, does.
+        skill = write(
+            self.root / "SKILL.md",
+            "- An agent in `.claude/agents` is a Claude Code subagent, read with the sub-agents page's fields.\n"  # 1
+            "| Claude Code | `.claude/agents/**/*.md` | Each subagent's `name` and `description` |\n"  # 2
+            "- A subagent reads a prompt that the named script writes, and a turn that later starts subagents.\n"  # 3
+            "- When the change adds or removes an `Agent` grant, update the metadata.\n"  # 4
+            "- A skill that is usually run with `/name` and followed by work that starts subagents.\n"  # 5
+            "- Add `--inline` when this session cannot start subagents, and never start a subagent twice.\n"  # 6
+            "- State one start of the program for each subagent call; a name starting with `-` is skipped.\n"  # 7
+            "Start one fresh subagent of type `reviewer` for each role.\n"  # 8
+            "4. Check the runs, starting a fresh native subagent for each `RETRY`.\n"  # 9
+            "If the Workflow tool refuses the script, start every role as a native subagent.\n"  # 10
+            "Spawn a subagent to read it.\n"  # 11
+            "Use the `Agent` tool for the search.\n",  # 12
+        )
+        _, lines, _ = run("scan", str(skill))
+        self.assertEqual([8, 9, 10, 11, 12], cued_lines(lines, "agent"))
+        self.assertEqual([8], cued_lines(lines, "subagent-reply"))
+        described = write(self.root / "described.md", "".join(text for text in skill.read_text().splitlines(True)[:7]))
+        described_lines = skill_inventory.scan([described])
+        self.assertEqual([], cued_lines(described_lines, "agent") + cued_lines(described_lines, "subagent-reply"))
+
     def source_skill(self, name: str = "alpha") -> Path:
         """A skill in a source tree whose subagent reads a prompt its script writes at runtime."""
         write(self.root / "deploy-meta" / f"{name}.json", "{}")
@@ -1803,16 +1828,16 @@ class ScanTests(TemporaryTestCase):
         self.assertEqual((1, ""), (code, error))
         self.assertEqual([f"FAILED cannot read {legacy.as_posix()}: not UTF-8 text"], lines)
 
-    def test_a_prose_line_naming_a_subagent_is_an_agent_cue(self) -> None:
+    def test_a_prose_line_that_starts_a_subagent_is_an_agent_cue(self) -> None:
         skill = write(
             self.root / "SKILL.md",
             "Start one subagent per file, and reply with DONE.\n"  # 1
-            "Read the subagents' notes.\n"  # 2
+            "Read the subagents' notes.\n"  # 2: names subagents, starts none
             "```text\nsubagent in a fence\n```\n",
         )
         _, lines, _ = run("scan", str(skill))
         self.assertEqual(
-            [(1, "agent"), (2, "agent")],
+            [(1, "agent")],
             [(int(line.split()[2]), line.split()[3]) for line in lines if line.split()[3] == "agent"],
         )
 
@@ -1940,11 +1965,12 @@ class StatusLineTests(TemporaryTestCase):
             'print("READY")\n',
         )
         self.assertEqual([], self.status(folder))
-        (folder / "SKILL.md").write_text(
+        main = folder / "SKILL.md"
+        main.write_text(
             "---\nname: alpha\n---\nIt prints `READY`.\n\nIt prints `GONE <path>` and exits 3.\n", encoding="utf-8"
         )
         self.assertEqual(
-            [f"UNPRINTED {(folder / 'SKILL.md').as_posix()} 6 GONE", f"EXIT_MISMATCH {(folder / 'SKILL.md').as_posix()} 6 3"],
+            [f"UNPRINTED {main.as_posix()} 6 GONE", f"EXIT_MISMATCH {main.as_posix()} 6 3"],
             self.status(folder),
             "the same line read as prose is a statement",
         )
@@ -3530,6 +3556,21 @@ class AgentTests(SourceTreeTestCase):
         )
         self.agent("guarded", "---\nname: guarded\ndescription: No hooks.\n---\nBody.\n")
         self.assertEqual([], self.lines("scan", skill.parent, ("UNGUARDED",)), "a type with no hook guards nothing")
+
+    def test_a_line_that_describes_the_general_purpose_type_is_not_unguarded(self) -> None:
+        # The rubric's own lines before the change that added a guarded agent to audit-skill's closure: each says what
+        # the check reports for another skill, and none starts a subagent.
+        skill = self.skill(
+            "`scan` reads the definition of each subagent type the skill names; general-purpose has none.\n"  # 4
+            "- `AGENT_UNDEFINED`: every run takes the fallback, such as a general-purpose subagent.\n"  # 5
+            "- `UNGUARDED_SUBAGENT`: the line starts a general-purpose subagent where a guarded type exists.\n"  # 6
+            "Start one general-purpose subagent with this prompt.\n",  # 7
+            {"agent_deps": ["guarded"]},
+        )
+        self.agent("guarded")
+        self.assertEqual(
+            [f"UNGUARDED_SUBAGENT {skill.as_posix()} 7 guarded"], self.lines("scan", skill.parent, ("UNGUARDED",))
+        )
 
 
 class SubagentSettingTests(SourceTreeTestCase):

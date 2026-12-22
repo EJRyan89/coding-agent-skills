@@ -926,6 +926,18 @@ DATA_ATTRIBUTES = frozenset({"__name__", "__qualname__", "__module__", "__doc__"
 # Lines that bound what a subagent sends back; without one, every reply lands in the orchestrator's context.
 REPLY_BOUND = re.compile(r"(?i)\breply (?:with|only)\b|\brespond only\b|\breturn only\b|\bfinal (?:message|reply)\b")
 DELEGATION = re.compile(r"(?i)\bsubagents?\b")
+# A verb that starts a subagent in the forms an instruction takes: the imperative, as "start one subagent" or "Spawn a
+# subagent", and the participle that continues one, as "starting a fresh subagent for each". A third person's "starts",
+# a past "started", and a noun such as "a subagent call" describe a subagent rather than start one. So does the verb's
+# word after a determiner, read as a noun, as "one start of the program" or "not a use", and after a form of "be", a
+# modal other than "must" or "should", "to", or a negation, as "is usually run", "cannot start", or "never start".
+START_INSTRUCTION = re.compile(
+    r"(?i)(?<![\w-])(?:(?:start|spawn|launch|dispatch|delegate)(?:ing)?|run|running|use|using)(?![\w-])"
+)
+NOT_AN_INSTRUCTION_BEFORE = re.compile(
+    r"(?i)(?<![\w-])(?:a|an|the|one|each|every|its|their|this|that|any|no|is|are|was|were|be|been|being|can|cannot"
+    r"|could|may|might|will|would|to|not|never|n't)(?:\s+(?:usually|often|also|only|later|then|first))?\s+$"
+)
 # A subagent told to read a prompt file, or to read and follow the file any placeholder names, such as a brief a script
 # prints: the real prompt is written at runtime and the audit cannot see it.
 RUNTIME_PROMPT = re.compile(r"(?i)\bread <[^>]*\bprompt\b[^>]*>|\bread <[^>]+>,?\s+and follow it\b")
@@ -949,8 +961,8 @@ SAMPLE_SOURCE_PATH = re.compile(r"<source>[\\/]([^\s\"'`<>]+)")
 # subagents of the sub-agents page (https://code.claude.com/docs/en/sub-agents), Explore, Plan, and the general-purpose
 # agent, which has every tool, and the helper agents its "Other" table lists, claude, statusline-setup,
 # claude-code-guide, and web-fetch. A definition of one of those names overrides the built-in type, so a type is
-# built in only where no definition provides it. A type a delegation line names: "of type `x`", "`x` type", "`x` subagent", or
-# subagent_type x.
+# built in only where no definition provides it. A type a delegation line names: "of type `x`", "`x` type",
+# "`x` subagent", or subagent_type x.
 AGENTS_FOLDER = "agents"
 BUILTIN_AGENTS = frozenset(
     {"general-purpose", "Explore", "Plan", "claude", "statusline-setup", "claude-code-guide", "web-fetch"}
@@ -1778,9 +1790,9 @@ def command_words(text: str) -> list[str]:
 
 
 def span_commands(body: list[str], start: int) -> list[tuple[int, str]]:
-    """Each code span outside every code block in which a program runs a script, as a fence command does, with its file line
-    number. A span that starts with the script's path, such as `deploy.py verify`, names the file or one of its
-    commands rather than running it."""
+    """Each code span outside every code block in which a program runs a script, as a fence command does, with its
+    file line number. A span that starts with the script's path, such as `deploy.py verify`, names the file or one of
+    its commands rather than running it."""
     return [
         (start + index + 1, span.strip())
         for index, span in prose_code_spans(body)
@@ -1899,7 +1911,8 @@ def idle_findings(entries: list[tuple[str, str | None]], commands: list[str]) ->
 
 
 def shown_commands(body: list[str], start: int) -> list[str]:
-    """Every command the body shows: each shell or PowerShell fence command, and each code span outside every code block."""
+    """Every command the body shows: each shell or PowerShell fence command, and each code span outside every code
+    block."""
     commands = [command for _, command in fence_commands(body, start)]
     return commands + [span.strip() for _, span in prose_code_spans(body)]
 
@@ -3124,7 +3137,7 @@ def scan(given: list[Path], *, compare_status: bool = True) -> list[str]:
             )
             if shell:
                 cues.append(SHELL_FILE_CUE)
-            if language is None and (DELEGATION.search(line) or line_references(line, None, ["Agent", "Task"], [])):
+            if language is None and starts_subagent(line):
                 cues.append(AGENT_CUE)
             if "wide-glob" in cues and "head_limit" in line:
                 cues.remove("wide-glob")
@@ -3300,11 +3313,7 @@ def delegation_lines(
     output: list[str] = []
     prompts: list[int] = []
     prose = [index for index in range(start, len(lines)) if languages[index] is None]
-    delegations = [
-        index
-        for index in prose
-        if DELEGATION.search(lines[index]) or line_references(lines[index], None, ["Agent", "Task"], [])
-    ]
+    delegations = [index for index in prose if starts_subagent(lines[index])]
     if delegations and not any(REPLY_BOUND.search(lines[index]) for index in prose):
         text = lines[delegations[0]].strip()
         excerpt = text if len(text) <= 160 else text[:157] + "..."
@@ -5752,6 +5761,18 @@ def delegates(line: str) -> bool:
     return bool(DELEGATION.search(line) or line_references(line, None, ["Agent", "Task"], []))
 
 
+def starts_subagent(line: str) -> bool:
+    """Whether a prose line tells the agent to start a subagent: a sentence of it names one, or the tool that starts
+    one, after a verb in an instruction's form, as START_INSTRUCTION reads one. A line that only describes subagents,
+    such as what an agent definition is or what a check reports for another skill, starts none."""
+    return any(
+        delegates(sentence[verb.end() :])
+        for sentence in sentences(line)
+        for verb in START_INSTRUCTION.finditer(sentence)
+        if not NOT_AN_INSTRUCTION_BEFORE.search(sentence[: verb.start()])
+    )
+
+
 def skill_markdown(folder: Path) -> list[tuple[Path, list[str]]]:
     """A skill folder's SKILL.md and every doc file inventory lists, each with its lines, read through a reader bound
     to the folder; one that is not UTF-8 text fails, as the module docstring says tools and scan fail on one."""
@@ -5964,7 +5985,7 @@ def agent_lines(folder: Path) -> list[str]:
         for index in prose_lines(lines):
             text = lines[index]
             typed = [name for name in line_agents(text, defined) if name not in BUILTIN_AGENTS or name in defined]
-            if guarded and GENERAL_PURPOSE.search(text) and delegates(text) and not typed:
+            if guarded and GENERAL_PURPOSE.search(text) and starts_subagent(text) and not typed:
                 output.append(f"UNGUARDED_SUBAGENT {posix(path)} {index + 1} {guarded[0]}")
     return output
 
@@ -6435,7 +6456,8 @@ def findings(report_path: Path, directory: Path, git: GitClient | None = None) -
     try:
         target.unlink(missing_ok=True)
     except OSError as error:
-        raise InputError(f"cannot remove the earlier findings file {posix(target)}: {error.strerror or error}") from error
+        reason = error.strerror or error
+        raise InputError(f"cannot remove the earlier findings file {posix(target)}: {reason}") from error
     try:
         found = audit_findings.read_report(require_text(report_path))
     except audit_findings.ReportError as error:
