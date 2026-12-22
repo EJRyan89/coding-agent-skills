@@ -3428,6 +3428,35 @@ class AgentTests(SourceTreeTestCase):
         skill = self.skill("".join(f"Start a `{name}` subagent to look.\n" for name in BUILT_IN_AGENTS))
         self.assertEqual([], self.lines("scan", skill.parent, ("AGENT_UNDEFINED", "AGENT_UNDECLARED")))
 
+    def test_a_definition_of_a_built_in_types_name_is_read_as_the_type_it_overrides(self) -> None:
+        # A user or project subagent overrides the built-in one of its name, so the skill starts its own definition,
+        # with that definition's grants, model, and hooks, and needs it installed.
+        skill = self.skill("Start an `Explore` subagent to look.\n")
+        definition = self.agent("Explore", "---\nname: Explore\ntools: Bash\nmodel: opus\n---\nBody.\n")
+        self.assertEqual(
+            [
+                f"AGENT_UNDECLARED {skill.as_posix()} 4 Explore",
+                f"AGENT Explore {definition.as_posix()}",
+                "AGENT_TOOLS Explore Bash",
+                "AGENT_MODEL Explore opus",
+                "AGENT_CLAUDE_MD Explore loaded",
+            ],
+            self.lines("scan", skill.parent, ("AGENT",)),
+        )
+        write(self.root / "deploy-meta" / "alpha.json", '{"agent_deps": ["Explore"]}')
+        self.assertNotIn(f"AGENT_UNDECLARED {skill.as_posix()} 4 Explore", self.lines("scan", skill.parent, ("AGENT",)))
+
+    def test_a_general_purpose_definition_of_the_skills_own_is_the_type_a_line_starts(self) -> None:
+        # A line that starts a general-purpose subagent starts the skill's own general-purpose definition when it
+        # ships one, so the line names that type and is not unguarded, while the built-in alone leaves it unguarded.
+        skill = self.skill("Start a `general-purpose` subagent with this prompt.\n", {"agent_deps": ["guarded"]})
+        self.agent("guarded")
+        self.assertEqual(
+            [f"UNGUARDED_SUBAGENT {skill.as_posix()} 4 guarded"], self.lines("scan", skill.parent, ("UNGUARDED",))
+        )
+        self.agent("general-purpose", GUARDED_AGENT.replace("name: guarded", "name: general-purpose"))
+        self.assertEqual([], self.lines("scan", skill.parent, ("UNGUARDED",)))
+
     def test_outside_a_source_tree_a_named_type_needs_only_its_definition(self) -> None:
         home = self.root / "home"
         skill = write(home / ".claude" / "skills" / "alpha" / "SKILL.md", "Start a subagent of type `guarded`.\n")

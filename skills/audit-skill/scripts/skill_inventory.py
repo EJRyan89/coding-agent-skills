@@ -960,7 +960,8 @@ SAMPLE_SOURCE_PATH = re.compile(r"<source>[\\/]([^\s\"'`<>]+)")
 # Where agent definitions sit beside a skills folder, and the subagent types a session has without one: the built-in
 # subagents of the sub-agents page (https://code.claude.com/docs/en/sub-agents), Explore, Plan, and the general-purpose
 # agent, which has every tool, and the helper agents its "Other" table lists, claude, statusline-setup,
-# claude-code-guide, and web-fetch. A type a delegation line names: "of type `x`", "`x` type", "`x` subagent", or
+# claude-code-guide, and web-fetch. A definition of one of those names overrides the built-in type, so a type is
+# built in only where no definition provides it. A type a delegation line names: "of type `x`", "`x` type", "`x` subagent", or
 # subagent_type x.
 AGENTS_FOLDER = "agents"
 BUILTIN_AGENTS = frozenset(
@@ -5923,12 +5924,14 @@ def plugin_hooks(folder: Path) -> list[tuple[Hook, str]]:
 
 
 def started_agents(folder: Path, markdown: list[tuple[Path, list[str]]]) -> list[tuple[str, Path, int, object]]:
-    """Each subagent type the skill names other than a built-in one, with where it is first named and its definition:
-    an AgentDefinition, the reason it cannot be read, or None when no definition exists."""
+    """Each subagent type the skill names other than a built-in one it defines no agent of, with where it is first
+    named and its definition: an AgentDefinition, the reason it cannot be read, or None when no definition exists. A
+    definition of a built-in type's name overrides that type, as Claude Code's sub-agents page says, so the skill
+    starts the definition."""
     definitions = defined_agents(folder)
     found: list[tuple[str, Path, int, object]] = []
     for name, (path, line) in named_agents(folder, markdown).items():
-        if name in BUILTIN_AGENTS:
+        if name in BUILTIN_AGENTS and name not in definitions:
             continue
         definition = definitions.get(name)
         found.append((name, path, line, read_agent(definition, name) if definition is not None else None))
@@ -5966,7 +5969,7 @@ def agent_lines(folder: Path) -> list[str]:
     for path, lines in markdown:
         for index in prose_lines(lines):
             text = lines[index]
-            typed = [name for name in line_agents(text, defined) if name not in BUILTIN_AGENTS]
+            typed = [name for name in line_agents(text, defined) if name not in BUILTIN_AGENTS or name in defined]
             if guarded and GENERAL_PURPOSE.search(text) and delegates(text) and not typed:
                 output.append(f"UNGUARDED_SUBAGENT {posix(path)} {index + 1} {guarded[0]}")
     return output
