@@ -1,0 +1,289 @@
+"""Regression tests for the one listing of a checkout's changes against a commit that never writes the checkout's
+index."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from collections.abc import Sequence
+from pathlib import Path
+from typing import override
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from git_client import GitClient, GitError, GitResult
+from working_tree_changes import NO_REFRESH, Change, changed_since
+
+
+class RepositoryTestCase(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="working tree changes "))).resolve()
+        self.repository = self.root / "a repository"
+        self.git(self.root, "init", "-q", "-b", "main", str(self.repository))
+        self.write("text.txt", b"text\n")
+        self.write("binary.bin", b"x\0y")
+        self.write("other.txt", b"other\n")
+        self.git(self.repository, "add", ".")
+        self.commit("base")
+
+    def git(self, directory: Path, *arguments: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(directory), *arguments], capture_output=True, text=True, encoding="utf-8", check=True
+        ).stdout.strip()
+
+    def commit(self, message: str) -> str:
+        self.git(self.repository, "commit", "-q", "-m", message)
+        return self.git(self.repository, "rev-parse", "HEAD")
+
+    def write(self, name: str, content: bytes) -> Path:
+        path = self.repository / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        return path
+
+    def touch(self, *names: str) -> None:
+        """Move each file's modification time, its content unchanged, so its index entry no longer matches its
+        stat data."""
+        for name in names:
+            path = self.repository / name
+            moved = path.lstat().st_mtime + 7
+            os.utime(path, (moved, moved), follow_symlinks=False)
+
+    def index(self) -> bytes:
+        return (self.repository / ".git" / "index").read_bytes()
+
+    def listed(self, commit: str = "HEAD", *pathspecs: str) -> list[Change]:
+        """The changes since `commit`, checking that reading them left the index's bytes as they were."""
+        before = self.index()
+        found = changed_since(GitClient(), self.repository, commit, *pathspecs)
+        self.assertEqual(before, self.index(), "the listing wrote the index")
+        return found
+
+    def refreshing(self, commit: str = "HEAD") -> list[str]:
+        """What git's own refreshing read lists, the reference the listing matches: it writes the index."""
+        listed = self.git(self.repository, "diff", "--name-only", "--no-renames", commit, "--")
+        untracked = self.git(self.repository, "ls-files", "--others", "--exclude-standard")
+        return sorted({*listed.splitlines(), *untracked.splitlines()} - {""})
+
+
+class UnchangedFileTests(RepositoryTestCase):
+    def test_a_touched_unchanged_text_or_binary_file_is_not_listed_and_the_index_is_not_written(self) -> None:
+        self.touch("text.txt", "binary.bin")
+        # The stat-dirty shape the plain no-refresh read lists, which the listing settles by content.
+        raw = self.git(self.repository, *NO_REFRESH, "diff", "--name-only", "HEAD", "--")
+        self.assertEqual(["binary.bin", "text.txt"], sorted(raw.splitlines()))
+        self.assertEqual([], self.listed())
+
+    def test_a_plain_working_tree_diff_writes_the_index_the_listing_leaves(self) -> None:
+        self.touch("text.txt")
+        before = self.index()
+        self.git(self.repository, "--no-optional-locks", "diff", "--name-only", "HEAD", "--")
+        self.assertNotEqual(before, self.index(), "the refreshing read rewrites the index")
+
+    def test_a_file_whose_line_endings_the_clean_filter_removes_is_not_listed(self) -> None:
+        self.write(".gitattributes", b"*.txt text eol=lf\n")
+        self.git(self.repository, "add", ".gitattributes")
+        self.commit("attributes")
+        self.write("text.txt", b"text\r\n")
+        self.assertEqual([], self.refreshing())
+        self.assertEqual([], self.listed())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege Windows withholds by default")
+    def test_a_touched_unchanged_link_is_not_listed_and_its_target_is_not_what_is_hashed(self) -> None:
+        (self.repository / "link").symlink_to("text.txt")
+        self.git(self.repository, "add", "link")
+        self.commit("link")
+        self.touch("link")
+        self.assertEqual([], self.listed())
+        (self.repository / "link").unlink()
+        (self.repository / "link").symlink_to("other.txt")
+        self.assertEqual([Change("M", "link")], self.listed())
+
+
+class ChangedFileTests(RepositoryTestCase):
+    def test_each_kind_of_change_is_listed_as_git_s_refreshing_read_lists_it(self) -> None:
+        self.write("text.txt", b"text\nmore\n")
+        (self.repository / "other.txt").unlink()
+        self.write("staged.txt", b"staged\n")
+        self.git(self.repository, "add", "staged.txt")
+        self.write("untracked.txt", b"untracked\n")
+        self.write("ignored.log", b"log\n")
+        self.write(".git/info/exclude", b"*.log\n")
+        found = self.listed()
+        self.assertEqual(
+            [
+                Change("D", "other.txt"),
+                Change("A", "staged.txt"),
+                Change("M", "text.txt"),
+                Change("?", "untracked.txt"),
+            ],
+            found,
+        )
+        self.assertEqual(self.refreshing(), [change.path for change in found])
+
+    @unittest.skipIf(
+        sys.platform == "win32", "Windows checkouts set core.fileMode false, so git reads no executable bit"
+    )
+    def test_a_mode_change_alone_is_listed(self) -> None:
+        (self.repository / "text.txt").chmod(0o755)
+        self.assertEqual([Change("M", "text.txt")], self.listed())
+
+    def test_a_change_made_since_a_commit_and_changed_back_is_not_listed_against_that_commit(self) -> None:
+        base = self.git(self.repository, "rev-parse", "HEAD")
+        self.write("text.txt", b"committed\n")
+        self.write("other.txt", b"kept\n")
+        self.git(self.repository, "add", ".")
+        self.commit("branch")
+        self.write("text.txt", b"text\n")
+        self.touch("other.txt")
+        self.assertEqual(["other.txt"], self.refreshing(base))
+        self.assertEqual([Change("M", "other.txt")], self.listed(base))
+
+    def test_pathspecs_limit_the_listing(self) -> None:
+        self.write("text.txt", b"changed\n")
+        self.write("other.txt", b"changed\n")
+        self.write("new.cs", b"class A {}\n")
+        self.write("new.txt", b"new\n")
+        self.assertEqual([Change("?", "new.cs")], self.listed("HEAD", "*.cs"))
+        self.assertEqual(
+            [Change("?", "new.txt"), Change("M", "other.txt"), Change("M", "text.txt")], self.listed("HEAD", "*.txt")
+        )
+
+    @unittest.skipIf(sys.platform == "win32", "Windows refuses a file name that holds a line break")
+    def test_a_name_holding_a_line_break_or_starting_with_a_dash_is_read_and_hashed_whole(self) -> None:
+        self.write("line\nbreak.txt", b"one\n")
+        self.write("-dash.txt", b"two\n")
+        self.git(self.repository, "add", ".")
+        self.commit("odd names")
+        self.touch("line\nbreak.txt", "-dash.txt")
+        self.assertEqual([], self.listed())
+        self.write("line\nbreak.txt", b"changed\n")
+        self.write("-dash.txt", b"changed\n")
+        self.touch("line\nbreak.txt", "-dash.txt")
+        self.assertEqual([Change("M", "-dash.txt"), Change("M", "line\nbreak.txt")], self.listed())
+
+    def test_a_tracked_file_replaced_by_a_folder_is_listed_without_being_hashed(self) -> None:
+        (self.repository / "text.txt").unlink()
+        (self.repository / "text.txt").mkdir()
+        self.write("text.txt/inner.txt", b"inner\n")
+        found = self.listed()
+        self.assertIn("text.txt", [change.path for change in found])
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO")
+    def test_a_tracked_file_replaced_by_a_fifo_is_listed_without_being_opened(self) -> None:
+        (self.repository / "text.txt").unlink()
+        os.mkfifo(self.repository / "text.txt")
+        self.assertIn("text.txt", [change.path for change in self.listed()])
+
+
+class SubmoduleTests(RepositoryTestCase):
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        inner = self.root / "inner"
+        self.git(self.root, "init", "-q", "-b", "main", str(inner))
+        (inner / "inner.txt").write_text("inner\n", encoding="utf-8")
+        self.git(inner, "add", "inner.txt")
+        self.git(inner, "commit", "-q", "-m", "inner")
+        self.git(self.repository, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(inner), "sub")
+        self.commit("submodule")
+        self.sub = self.repository / "sub"
+
+    def test_an_unchanged_or_touched_submodule_is_not_listed(self) -> None:
+        self.assertEqual([], self.listed())
+        self.touch("sub", "sub/inner.txt")
+        self.assertEqual([], self.listed())
+
+    def test_a_submodule_with_an_edit_inside_is_listed_as_git_lists_it(self) -> None:
+        (self.sub / "inner.txt").write_text("edited\n", encoding="utf-8")
+        self.assertEqual(["sub"], self.refreshing())
+        self.assertEqual([Change("M", "sub")], self.listed())
+
+    def test_a_submodule_at_another_commit_is_listed_and_never_hashed(self) -> None:
+        (self.sub / "more.txt").write_text("more\n", encoding="utf-8")
+        self.git(self.sub, "add", "more.txt")
+        self.git(self.sub, "commit", "-q", "-m", "moved")
+        # The stat-dirty shape: equal modes, status M, the working tree's object unnamed.
+        raw = self.git(self.repository, *NO_REFRESH, "diff", "--raw", "--no-abbrev", "HEAD", "--")
+        self.assertRegex(raw, r"^:160000 160000 [0-9a-f]+ 0+ M\tsub$")
+        self.assertEqual([Change("M", "sub")], self.listed())
+
+
+def answering(answers: dict[str, GitResult]) -> tuple[GitClient, list[list[str]]]:
+    """A client whose runner records each command and answers it by its subcommand."""
+    calls: list[list[str]] = []
+
+    def run(command: Sequence[str], timeout: float, *, input_bytes: bytes | None = None) -> GitResult:
+        calls.append(list(command))
+        name = next(word for word in command[1:] if word in answers)
+        return answers[name]
+
+    return GitClient(run, input_runner=run), calls
+
+
+class FailureTests(unittest.TestCase):
+    ZERO = "0" * 40
+
+    def test_the_listing_names_its_no_refresh_setting_before_diff(self) -> None:
+        client, calls = answering({"diff": GitResult(0, "", ""), "ls-files": GitResult(0, "", "")})
+        self.assertEqual([], changed_since(client, "/checkout", "base", "*.py"))
+        self.assertEqual(
+            [
+                [
+                    "git",
+                    "-C",
+                    "/checkout",
+                    *NO_REFRESH,
+                    "diff",
+                    "--raw",
+                    "-z",
+                    "--no-abbrev",
+                    "--no-renames",
+                    "base",
+                    "--",
+                    "*.py",
+                ],
+                ["git", "-C", "/checkout", "ls-files", "-z", "--others", "--exclude-standard", "--", "*.py"],
+            ],
+            calls,
+        )
+
+    def test_a_record_that_does_not_read_as_git_s_raw_form_raises_rather_than_being_guessed_at(self) -> None:
+        for record in (":100644 100644 abc M\0a\0", "M\0a\0", ":100644 100644 abc def M\0", ":1 2 abc def M\0a\0"):
+            with self.subTest(record):
+                client, _ = answering({"diff": GitResult(0, record, ""), "ls-files": GitResult(0, "", "")})
+                with self.assertRaises(GitError) as raised:
+                    changed_since(client, "/checkout", "base")
+                self.assertIn("diff record", str(raised.exception))
+
+    def test_a_submodule_entry_in_the_unhashed_shape_is_kept_and_nothing_is_hashed(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            # A regular file where the submodule's folder was, so only the mode can keep it from being hashed.
+            (Path(folder) / "sub").write_text("not a checkout\n", encoding="utf-8")
+            record = f":160000 160000 {'1' * 40} {self.ZERO} M\0sub\0"
+            client, calls = answering({"diff": GitResult(0, record, ""), "ls-files": GitResult(0, "", "")})
+            self.assertEqual([Change("M", "sub")], changed_since(client, folder, "base"))
+            self.assertEqual(
+                ["diff", "ls-files"], [next(w for w in call if w in {"diff", "ls-files"}) for call in calls]
+            )
+
+    def test_a_hash_git_cannot_take_fails_the_listing(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "a.txt").write_text("a\n", encoding="utf-8")
+            record = f":100644 100644 {'1' * 40} {self.ZERO} M\0a.txt\0"
+            client, _ = answering(
+                {
+                    "diff": GitResult(0, record, ""),
+                    "ls-files": GitResult(0, "", ""),
+                    "rev-parse": GitResult(0, f"{folder}\n", ""),
+                    "hash-object": GitResult(128, "", "fatal: could not open 'a.txt' for reading: Permission denied"),
+                }
+            )
+            with self.assertRaises(GitError) as raised:
+                changed_since(client, folder, "base")
+            self.assertEqual(128, raised.exception.returncode)
