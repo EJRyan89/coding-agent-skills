@@ -70,6 +70,8 @@ def gate_folder(fixture: Fixture) -> None:
         "suites": [],
         "carried": None,
         "modules": [],
+        "reach": {},
+        "unmeasurable": {},
     }
     (folder / "mutants.json").write_text(json.dumps(record), encoding="utf-8")
 
@@ -214,6 +216,26 @@ DRIVERS: list[Driver] = [
         inputs=("{work}/gate/mutants.json",),
         not_run={STAT_RAISES: OPENED_ONLY},
         from_checkout=True,
+    ),
+    # A reach shard reads the select step's record first, and refuses a shard the selection deals no suites to before
+    # it asks git for HEAD, which tests/tools/test_mutation_gate.py holds.
+    Driver(
+        "tools/mutation_gate.py",
+        "reach",
+        ("reach", "{work}/gate", "--shard", "1"),
+        prepare=gate_folder,
+        inputs=("{work}/gate/mutants.json",),
+        not_run={STAT_RAISES: OPENED_ONLY},
+        from_checkout=True,
+    ),
+    # The deal reads the select step's record, and the reach records of each leg it runs, of which this one runs none.
+    Driver(
+        "tools/mutation_gate.py",
+        "deal",
+        ("deal", "{work}/gate"),
+        prepare=gate_folder,
+        inputs=("{work}/gate/mutants.json",),
+        not_run={STAT_RAISES: OPENED_ONLY},
     ),
     # The select step reads the changed lines through git before it makes any mutant.
     Driver(
@@ -411,15 +433,6 @@ DRIVERS: list[Driver] = [
     ),
 ]
 NOT_RUN: dict[str, str] = {
-    "tools/hub_guard.py": (
-        "its one input is the PreToolUse event it reads on stdin, which the harness closes: an empty event names no "
-        "path or command, so it reads no file and runs no git; tests/tools/test_hub_guard.py drives its git and file "
-        "reads with events"
-    ),
-    "tools/worktrees.py guard": (
-        "runs tools/hub_guard.py as its own program on this process's stdin, which the harness closes; hub_guard.py "
-        "is named here for the same reason"
-    ),
     "tools/deployable_report.py pin": (
         "reads no file and runs no git or gh through the clients: it starts the program --program names for its "
         "--version through platform_support.run_tool, which the harness stops for any program but git and the "

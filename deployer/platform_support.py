@@ -349,11 +349,6 @@ def home_directory(environment: Mapping[str, str] | None = None) -> Path:
     return home
 
 
-# The variables git for Windows takes its home from when HOME is unset, where it reads its global configuration, which
-# tools/hub_guard.py counts among the names git reads to choose a file, on every platform.
-GIT_WINDOWS_HOME_VARIABLES = frozenset({"USERPROFILE", "HOMEDRIVE", "HOMEPATH"})
-
-
 # The variables a program needs to start and find the system's own files, which a run that must hold no credential
 # keeps from its environment; every other variable, a token or a provider's setting among them, is left out.
 STARTING_VARIABLES = (

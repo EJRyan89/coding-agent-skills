@@ -1,6 +1,6 @@
-"""Bash command text read by Bash's own grammar: the repository's one Bash grammar, which the hub guard in
-tools/hub_guard.py reads a command through, git_subcommands and audit-skill a skill's script, and validation's
-policies every script, fence, and template they read Bash in.
+"""Bash command text read by Bash's own grammar: the repository's one Bash grammar, which git_subcommands and
+audit-skill read a skill's script through, and validation's policies every script, fence, and template they read Bash
+in.
 
 `parse` splits a command into words and operators by Bash's quoting rules (single and double quotes, `$'...'`,
 backslash escapes and line continuations, comments, and here-documents, whose bodies are data and never commands)
@@ -37,7 +37,7 @@ command holding the body ends or starts; the reader gives the line its text stan
 `simple_commands` lists every simple command Bash may run for a text, each substitution's included, read as the
 subshell Bash runs it in, and `command_words` gives one's words from its program's name, for a reader that judges
 what a script runs; `every_command` lists every command, compound ones and function definitions too, and
-`command_bodies` gives the lists a compound command runs, the walk the hub guard reads a command by too;
+`command_bodies` gives the lists a compound command runs;
 `uncommented_text` gives everything Bash reads in a text but its comments. A function's
 definition keeps the line Bash defines it on, its `function` word's or its name's, as `declare -F` reports it under
 extdebug, and the line of the last word or operator its body reads, so a reader can tell which lines it holds.
@@ -47,8 +47,8 @@ and decides each option once: OPTIONS_READ, under which Bash reads the same comm
 OPTIONS_REFUSED, under which Bash reads the text after the command that turns it on otherwise, such as extglob,
 expand_aliases, or POSIX mode; and NOT_READ, each with why. `parse` reads a command that turns one of OPTIONS_REFUSED
 on as the grammar does any other, and `simple_commands` and `every_command` raise NotRead at it (`option_refusal`), so a
-reader that judges what a text runs fails closed there; the hub guard, which reads by `parse`, calls `option_refusal` on
-each command it reads and refuses such a command as a part it does not read.
+reader that judges what a text runs fails closed there; a reader by `parse` calls `option_refusal` on each command it
+reads to do the same.
 
 Every expansion and quoting form Bash's manual names is decided once too: EXPANSIONS_READ, which the reader ends where
 Bash ends them, reading every command substitution in them Bash may run; EXPANSIONS_REFUSED, Bash 5.3's `${ command; }`
@@ -70,14 +70,14 @@ backslash is refused, since Bash 3.2, and Bash 5.3 in a here-document's body, re
 ANSI-C string.
 
 Nothing here runs or judges anything. Text Bash itself would refuse, or that this grammar does not cover, raises
-BashSyntaxError, and each reader fails closed on it as its own contract says: what the guard does with such a command
-is "The guard's contract" in docs/parallel-sessions.md, and git_subcommands raises it for its caller to fail. A caller
+BashSyntaxError, and each reader fails closed on it as its own contract says: git_subcommands raises it for its caller
+to fail. A caller
 that names its own refusal reads Bash inside `refusing`, which raises that refusal from the grammar's error, so the
 grammar's error never escapes it.
 
-tests/tools/test_bash_syntax.py holds the reader to Bash's own syntax check, `bash -n`, on every fixture, as the hub
-guard's suite does on every Bash command it reads and the deployer's rendering suite on every rendered fragment it
-checks for quoting. Where they differ is a limit stated here and pinned there:
+tests/tools/test_bash_syntax.py holds the reader to Bash's own syntax check, `bash -n`, on every fixture, as the
+deployer's rendering suite does on every rendered fragment it checks for quoting. Where they differ is a limit stated
+here and pinned there:
 - Inside `[[ ]]` the expression's own grammar is not read, so text Bash refuses there, such as `[[ -n ]]`, is read;
   Bash runs none of a command it refuses.
 - A coprocess, `coproc [NAME] command`, is read as Bash 4 and later read it, its command as a subshell's, where Bash
@@ -142,8 +142,8 @@ checks for quoting. Where they differ is a limit stated here and pinned there:
 - An option the text does not turn on itself is not seen by option_refusal, which reads one script's own text: one the
   environment's SHELLOPTS, BASHOPTS, POSIXLY_CORRECT, or BASH_COMPAT turns on, one a shell is started with, as
   `bash -O extglob` or `--posix`, or on a script's first line, one a startup file sets, and an interactive shell's,
-  which expands aliases and history by default. A caller that starts or reads a shell judges its start-up itself, as
-  the hub guard's startup_option_refusal does for the options, the environment the command sets, and `-i`.
+  which expands aliases and history by default. A caller that starts or reads a shell judges its start-up itself: the
+  options, the environment the command sets, and `-i`.
 - A set or shopt behind a name the text does not settle, as `"$x" -o posix`, or behind a glob or a brace expansion in
   the command's name or in command's options, as `{set,-k}` or `command -[p] set -k`, or in a text eval or another
   shell runs, which each reader reads as its own text, is read where that text is; and POSIXLY_CORRECT or BASH_COMPAT

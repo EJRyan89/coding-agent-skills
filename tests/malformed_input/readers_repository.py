@@ -7,11 +7,8 @@ line, or a problem line is called through an adapter that raises that answer as 
 
 from __future__ import annotations
 
-import contextlib
-import io
 import json
 import sys
-import tempfile
 from pathlib import Path
 from typing import cast
 from unittest import mock
@@ -37,7 +34,6 @@ from tools import (
     claude_stream,
     context_probe,
     deployable_report,
-    hub_guard,
     mutation_gate,
     plugin_build,
     plugin_canary,
@@ -103,7 +99,7 @@ MUTATION_MUTANT = {
     "at_import": False,
     "readers": [5],
 }
-MUTATION_SELECTION = {
+MUTATION_SELECTION: dict[str, object] = {
     "base": "origin/main",
     "mutmut": "3.8.0",
     "head": "cd" * 20,
@@ -119,6 +115,34 @@ MUTATION_SELECTION = {
             "mutants": [MUTATION_MUTANT],
         }
     ],
+    # Each leg's reach in one shard of the selection's one suite.
+    "reach": {mutation_gate.LINUX_LEG: [["tests/c.py"]], mutation_gate.WINDOWS_LEG: [["tests/c.py"]]},
+    "unmeasurable": {mutation_gate.LINUX_LEG: [], mutation_gate.WINDOWS_LEG: []},
+}
+# The Windows leg's one reach shard, which measured the selection's suite, and the deal of each leg's one mutant.
+MUTATION_REACH = {
+    "leg": mutation_gate.WINDOWS_LEG,
+    "shard": 1,
+    "shards": 1,
+    "head": "cd" * 20,
+    "ended": True,
+    "reach": {
+        "tests/c.py": {
+            "seconds": 2.5,
+            "collected": 3,
+            "lines": {"tools/paths.py": [4, 5]},
+            "tests": {"tools/paths.py": {"4": ["tests/c.py::test_one"]}},
+        }
+    },
+    "failed_suites": {},
+    "unmeasured_suites": [],
+}
+MUTATION_DEAL = {
+    "head": "cd" * 20,
+    "legs": {
+        leg: {"shards": 1, "places": {"tools/paths.py": [1]}}
+        for leg in (mutation_gate.LINUX_LEG, mutation_gate.WINDOWS_LEG)
+    },
 }
 MUTATION_LEG = {
     "leg": mutation_gate.WINDOWS_LEG,
@@ -161,6 +185,16 @@ def _mutation_leg(path: Path) -> object:
 
 def _mutation_selection(path: Path) -> None:
     path.with_name(mutation_gate.MUTANTS_FILE).write_text(json.dumps(MUTATION_SELECTION), encoding="utf-8")
+
+
+def _mutation_reach(path: Path) -> object:
+    selected = mutation_gate.read_selection(path.with_name(mutation_gate.MUTANTS_FILE))
+    return mutation_gate.read_reach(path, selected, mutation_gate.WINDOWS_LEG, 1)
+
+
+def _mutation_deal(path: Path) -> object:
+    selected = mutation_gate.read_selection(path.with_name(mutation_gate.MUTANTS_FILE))
+    return mutation_gate.read_deal(path, selected)
 
 
 def _mutation_local(path: Path) -> object:
@@ -385,22 +419,6 @@ class _ProtectionGh:
 def _protection(path: Path) -> object:
     document = branch_protection._read(cast(GitHubClient, _ProtectionGh(path)), branch_protection.PROTECTION_ENDPOINT)
     return branch_protection.protection_problems(document, document, document, document, document)
-
-
-# A PreToolUse event of an edit to a file outside every checkout, which the guard reads and lets through.
-HUB_EVENT = json.dumps(
-    {"tool_name": "Write", "tool_input": {"file_path": "example.txt"}, "cwd": tempfile.gettempdir()}
-).encode()
-
-
-def _hub_guard(path: Path) -> object:
-    """The guard on the event as its hook gives it on stdin: an event it skips, or a refusal it prints, is Refused."""
-    printed, noted = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(noted):
-        code = hub_guard.guard(text_of(path))
-    if printed.getvalue() or "hub guard skipped" in noted.getvalue():
-        raise Refused(f"{printed.getvalue()}{noted.getvalue()}")
-    return code
 
 
 # Each Claude Code stream reader reads tools.claude_stream.events, which refuses a JSON line that is no object or that
@@ -689,6 +707,24 @@ READERS = [
         prepare=_mutation_selection,
     ),
     Reader(
+        "tools.mutation_gate.read_reach",
+        "json",
+        json.dumps(MUTATION_REACH).encode(),
+        _mutation_reach,
+        (mutation_gate.RecordError,),
+        filename=mutation_gate.reach_name(mutation_gate.WINDOWS_LEG, 1),
+        prepare=_mutation_selection,
+    ),
+    Reader(
+        "tools.mutation_gate.read_deal",
+        "json",
+        json.dumps(MUTATION_DEAL).encode(),
+        _mutation_deal,
+        (mutation_gate.RecordError,),
+        filename=mutation_gate.DEAL_FILE,
+        prepare=_mutation_selection,
+    ),
+    Reader(
         "tools.mutation_gate.read_local",
         "json",
         json.dumps(MUTATION_LOCAL).encode(),
@@ -843,13 +879,6 @@ READERS = [
         refuses_links=True,
         open_fields="the probe counts each hook event and the handlers its groups list, and a value of another kind "
         "counts as no event or no handler: only bucketed counts of names Claude Code documents reach the profile",
-    ),
-    Reader(
-        "tools.hub_guard.guard",
-        "json",
-        HUB_EVENT,
-        _hub_guard,
-        (Refused,),
     ),
     Reader(
         "tools.runtime_canary.claude_stream",
