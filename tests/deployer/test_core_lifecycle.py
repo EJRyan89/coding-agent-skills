@@ -6,7 +6,7 @@ from unittest import mock
 
 from harness import DeployerTestCase, Result, forward, tree_state
 
-from deployer import fsops, journal
+from deployer import fsops, hashing, journal
 from deployer.names import transient_name
 
 # The reason an unmodified owned copy's plan line gives when it holds what the hash leaves out, written out so the
@@ -208,6 +208,71 @@ class CoreLifecycleTests(DeployerTestCase):
             f"kept at .backups/{kept[0].parent.name}/alpha instead of being deleted.",
             " ".join(result.stderr.split()),
         )
+
+    def deploy_before_ds_store_was_left_out(self, *names: str) -> None:
+        """Deploy names from a source whose folders hold Finder's .DS_Store, as a deployer that read it as the skill's
+        own did: it shipped the file and recorded a hash counting it."""
+        self.make_source_json()
+        for name in names:
+            self.make_skill(name, f"{name} v1")
+            (self.source / "skills" / name / ".DS_Store").write_bytes(FINDER_BYTES)
+        self.make_config()
+        with mock.patch("ds_store.is_ds_store", return_value=False):
+            self.deploy_ok("--all")
+        for name in names:
+            self.assertEqual(FINDER_BYTES, (self.skills_dir / name / ".DS_Store").read_bytes())
+
+    def test_a_copy_deployed_with_finders_ds_store_before_it_was_left_out_is_updated_and_removed_unforced(
+        self,
+    ) -> None:
+        # The transition: the hash recorded then counted the .DS_Store the deployment shipped, and the comparison now
+        # leaves it out, so an untouched copy is matched against the hash counting it rather than skipped as modified.
+        self.deploy_before_ds_store_was_left_out("alpha", "beta")
+        self.make_skill("alpha", "alpha v2")
+        self.remove_skill("beta")
+        result = self.deploy_ok("--all")
+        groups = self.report_groups(result.output, "DEPLOYED")
+        self.assertEqual([f"alpha ({HELD})"], groups["UPDATED"])
+        self.assertEqual([f"beta (deselected or absent from source, {HELD})"], groups["REMOVED"])
+        self.assertNotIn("SKIPPED", groups)
+        self.assertIn("v2", self.skill_text("alpha"))
+        self.assertFalse((self.skills_dir / "beta").exists())
+        kept = sorted(path.name for path in (self.skills_dir / ".backups").glob("*/*"))
+        self.assertEqual(["alpha", "beta"], kept, result.output)
+        # The manifest now records the hash leaving it out, so the next run matches the copy without the transition.
+        with mock.patch.object(hashing, "hash_counting_ds_store", side_effect=AssertionError("computed")):
+            again = self.deploy_ok("--all")
+        self.assertEqual(["alpha"], self.report_groups(again.output, "DEPLOYED")["UNCHANGED"])
+
+    def test_a_copy_deployed_with_finders_ds_store_and_then_edited_is_still_modified(self) -> None:
+        self.deploy_before_ds_store_was_left_out("alpha")
+        (self.skills_dir / "alpha" / "SKILL.md").write_text("edited by the user\n", encoding="utf-8")
+        self.make_skill("alpha", "alpha v2")
+        result = self.deploy_ok("--all")
+        self.assertEqual(
+            ["alpha (modified since last deploy)"], self.report_groups(result.output, "DEPLOYED")["SKIPPED"]
+        )
+        self.assertEqual("edited by the user\n", self.skill_text("alpha"))
+
+    def test_a_copy_holding_no_finders_ds_store_never_computes_the_hash_counting_one(self) -> None:
+        # Each copy that differs from its recorded hash without one, a user's edit or another .DS_Store, is judged as
+        # before, and the hash counting a .DS_Store is never computed for it.
+        self.make_source_json()
+        for name in ("alpha", "beta", "plain"):
+            self.make_skill(name, f"{name} v1")
+        self.make_config()
+        self.deploy_ok("--all")
+        (self.skills_dir / "alpha" / "SKILL.md").write_text("edited by the user\n", encoding="utf-8")
+        (self.skills_dir / "beta" / ".DS_Store").write_bytes(b"my own notes\n")
+        for name in ("alpha", "beta", "plain"):
+            self.make_skill(name, f"{name} v2")
+        with mock.patch.object(hashing, "hash_counting_ds_store", side_effect=AssertionError("computed")):
+            result = self.deploy_ok("--all")
+        groups = self.report_groups(result.output, "DEPLOYED")
+        self.assertEqual(
+            ["alpha (modified since last deploy)", "beta (modified since last deploy)"], sorted(groups["SKIPPED"])
+        )
+        self.assertEqual(["plain"], groups["UPDATED"])
 
     def test_an_unmodified_owned_copy_holding_what_its_comparison_leaves_out_is_backed_up_on_removal(self) -> None:
         self.make_source_json()

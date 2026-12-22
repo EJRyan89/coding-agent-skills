@@ -7,7 +7,7 @@ import os
 import re
 import stat
 from collections.abc import Iterator
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import apple_double
 import ds_store
@@ -188,8 +188,29 @@ def left_out(path: Path) -> tuple[str, ...]:
     return ()
 
 
-def _read(root: Path, *, of_source: bool = False) -> tuple[dict[str, bytes], list[str]]:
-    """read_tree's walk: the files it hashes, and the names of what it leaves out, as left_out gives them."""
+def holds_ds_store(path: Path) -> bool:
+    """Whether the folder at `path` holds, anywhere beneath it, a `.DS_Store` Finder wrote, which read_tree leaves
+    out. False for a file."""
+    return any(PurePosixPath(name).name == ds_store.NAME for name in left_out(path))
+
+
+def hash_counting_ds_store(path: Path) -> str:
+    """The hash of the folder at `path` as read_tree gave it before it left Finder's `.DS_Store` out: its files, each
+    `.DS_Store` Finder wrote among them, but what read_tree leaves out besides.
+
+    It serves the transition `docs/design.md` records for Finder's `.DS_Store`: a deployment from a source whose skill
+    folder held one shipped it and recorded a hash counting it, so only this hash can tell that copy unchanged. The
+    plan computes it only for a copy that holds one, and accepts it only as an exact match of the recorded hash.
+    """
+    return tree_hash(_read(path, counting_ds_store=True)[0])
+
+
+def _read(
+    root: Path, *, of_source: bool = False, counting_ds_store: bool = False
+) -> tuple[dict[str, bytes], list[str]]:
+    """read_tree's walk: the files it hashes, and the names of what it leaves out, as left_out gives them. With
+    `counting_ds_store`, each `.DS_Store` Finder wrote is hashed as a file of the tree, as hash_counting_ds_store
+    gives it."""
     link = find_link(root)
     if link is not None:
         raise _refusal(
@@ -207,7 +228,8 @@ def _read(root: Path, *, of_source: bool = False) -> tuple[dict[str, bytes], lis
         for name in names:
             path = base / name
             refuse_special(path, of_source=of_source)
-            if name.endswith(".pyc") or apple_double.is_sidecar(path, listing) or ds_store.is_ds_store(path):
+            finders = not counting_ds_store and ds_store.is_ds_store(path)
+            if name.endswith(".pyc") or apple_double.is_sidecar(path, listing) or finders:
                 skipped.append(_shown_name(root, path))
                 continue
             files[_hashable_name(root, path, of_source=of_source)] = path.read_bytes()
