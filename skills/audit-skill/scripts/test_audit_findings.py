@@ -6,6 +6,7 @@ import os
 import stat
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -22,6 +23,7 @@ from skill_roots import sibling_scripts
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
 import audit_findings
+import json_writer
 import private_folder
 import review_config
 import skill_inventory
@@ -377,6 +379,22 @@ def test_a_skill_at_the_top_of_its_repository_names_its_files_from_there(tmp_pat
     assert run("findings", str(report), str(skill))[0] == 0
     result = json.loads((tmp_path / "out" / "report.findings.json").read_text(encoding="utf-8"))
     assert result["findings"][0]["path"] == "references/guide.md"
+
+
+def test_a_findings_file_the_writer_cannot_write_is_named_as_that_never_as_a_read(tmp_path: Path) -> None:
+    # A disk full or a refused open of the file or its temporary copy is a write that failed, named with its reason.
+    skill = committed_skill(tmp_path / "repo")
+    report = written_report(tmp_path / "out", TEMPLATE)
+    refused = PermissionError(13, "refused for the test", str(tmp_path / "out" / "report.findings.json"))
+    with mock.patch.object(json_writer, "write", side_effect=refused):
+        code, lines = run("findings", str(report), str(skill))
+    assert (code, lines[-1]) == (1, f"FAILED cannot write the findings file: {refused.strerror}")
+
+
+def test_a_report_folder_the_temporary_directory_cannot_hold_is_named_as_that_never_as_a_read() -> None:
+    full = OSError(28, "no space for the test")
+    with mock.patch.object(tempfile, "mkdtemp", side_effect=full):
+        assert run("report") == (1, [f"FAILED cannot make the report's folder: {full.strerror}"])
 
 
 def test_a_rerun_replaces_the_findings_file(tmp_path: Path) -> None:
