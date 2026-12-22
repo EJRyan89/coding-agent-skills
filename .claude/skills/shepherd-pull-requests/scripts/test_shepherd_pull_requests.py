@@ -866,22 +866,22 @@ class HubTest(FixtureTestCase):
     def differing(self, lines: Sequence[str]) -> list[str]:
         return [line for line in lines if line.startswith("HUB_DIFFERS")]
 
-    def test_the_hub_guard_turned_off_since_the_previous_tick_is_named_once(self) -> None:
-        git("config", "coding-agent-skills.hubGuard", "true", directory=self.hub)
+    def test_the_first_tick_after_a_record_of_version_one_names_nothing_and_the_next_compares(self) -> None:
+        # Version 1 held a removed hub guard's opt-in, so its settings are not compared: the tick replaces it.
+        earlier = '{"version": 1, "guarded": true, "opted_in": true, "settings": {}}'
+        (self.hub / ".git" / "hub-state.json").write_text(earlier, encoding="utf-8")
         status, lines = self.tick(StubGh())
-        self.assertEqual((0, []), (status, self.differing(lines)), "a first tick has no previous one to compare with")
-        git("config", "coding-agent-skills.hubGuard", "false", directory=self.hub)
+        self.assertEqual((0, []), (status, self.differing(lines)))
+        git("config", "alias.sneak", "!true", directory=self.hub)
         status, lines = self.tick(StubGh())
         self.assertEqual(1, status)
         self.assertEqual(
             [
-                f'HUB_DIFFERS "{self.hub.as_posix()}" its coding-agent-skills.hubGuard was true at the previous tick '
-                "and is no longer"
+                f'HUB_DIFFERS "{self.hub.as_posix()}" its git configuration changed since the previous tick: '
+                "alias.sneak added"
             ],
             self.differing(lines),
         )
-        status, lines = self.tick(StubGh())
-        self.assertEqual((0, []), (status, self.differing(lines)))
 
     def test_a_change_to_the_hub_s_configuration_since_the_previous_tick_is_named_once(self) -> None:
         self.tick(StubGh())

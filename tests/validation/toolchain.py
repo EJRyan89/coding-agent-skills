@@ -238,7 +238,7 @@ def missing_prerequisites(
 # floor's minor version, and ShellCheck at its floor on every leg: Chocolatey's on the Windows legs, and on the Linux
 # and macOS legs the pinned release's own archive, checked against its pinned digest. PowerShell 7 and Bash arrive
 # unpinned with each runner image, and the macOS legs install Homebrew's Bash. The shell scripts need no Bash 4, but the
-# suites hold ejryan89-skill-core's bash_syntax.py and the hub guard to the Bash validation finds, and the reader reads
+# suites hold ejryan89-skill-core's bash_syntax.py to the Bash validation finds, and the reader reads
 # Bash as 5.2 and later do, where macOS's own /bin/bash is 3.2. ruff's, mypy's, and pytest's floors are their pins in
 # requirements/requirements-dev.txt, because a newer release can change the formatting style, report new errors, or
 # collect and report tests differently in an unchanged tree.

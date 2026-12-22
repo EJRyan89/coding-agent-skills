@@ -147,9 +147,9 @@ NOT_HELD: dict[str, str] = {
     "it",
     "review_synthesis.spend_claim": "moves the synthesis run folder's run.json to the next attempt, replacing it "
     "whole, once recording found the current one claimed",
-    "hub_state.write_record": "the record repo-cleanup's report keeps of a clone's hub guard in the clone's git "
-    "directory, written whole through json_writer.write; a failure is a problem line beside the report, never a "
-    "refusal",
+    "hub_state.write_record": "the record the shepherd's tick keeps of a clone's shared git configuration, hooks, and "
+    "info files in the clone's git directory, written whole through json_writer.write; a failure is a problem line "
+    "beside the report, never a refusal",
     "json_writer.write": "ejryan89-skill-core's JSON write over atomic_file, held through the places calling it",
     "refusing_rename.rename_or_refuse": (
         "ejryan89-skill-core's rename that refuses an existing destination, held through the places calling it: "

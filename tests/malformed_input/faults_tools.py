@@ -411,15 +411,6 @@ DRIVERS: list[Driver] = [
     ),
 ]
 NOT_RUN: dict[str, str] = {
-    "tools/hub_guard.py": (
-        "its one input is the PreToolUse event it reads on stdin, which the harness closes: an empty event names no "
-        "path or command, so it reads no file and runs no git; tests/tools/test_hub_guard.py drives its git and file "
-        "reads with events"
-    ),
-    "tools/worktrees.py guard": (
-        "runs tools/hub_guard.py as its own program on this process's stdin, which the harness closes; hub_guard.py "
-        "is named here for the same reason"
-    ),
     "tools/deployable_report.py pin": (
         "reads no file and runs no git or gh through the clients: it starts the program --program names for its "
         "--version through platform_support.run_tool, which the harness stops for any program but git and the "

@@ -540,11 +540,11 @@ class SharedFactPolicy(unittest.TestCase):
         )
 
     def test_a_diverged_copy_of_git_value_options_fails_and_an_imported_one_passes(self) -> None:
-        guard = "tools/hub_guard.py"
+        guard = "tools/worktrees.py"
         diverged = 'GIT_OPTIONS_WITH_VALUE = {"-c", "-C", "--git-dir", "--work-tree", "--namespace"}\n'
         self.assertEqual(
             [self.restated(guard, 2, "GLOBAL_VALUE_OPTIONS", self.GIT_CLIENT)],
-            self.problems({guard: '"""Guard."""\n' + diverged}),
+            self.problems({guard: '"""Worktrees."""\n' + diverged}),
         )
         imported = "from git_client import GLOBAL_VALUE_OPTIONS as GIT_OPTIONS_WITH_VALUE\n"
         # A command that passes two of the options is a call, not a copy of the vocabulary.
@@ -964,7 +964,7 @@ class SharedFactPolicy(unittest.TestCase):
                 self.assertEqual(
                     [self.restated(canary, line, "path_key", self.PATH_KEYS)], self.problems({canary: folding})
                 )
-        # A name folded by the platform's rule, as the hub guard's and worktrees' `.git` checks were, which missed a
+        # A name folded by the platform's rule, as the worktrees tool's `.git` check was, which missed a
         # `.GIT` that macOS's default APFS takes as `.git`, is a key built by hand and a name compared with `.git` by
         # hand.
         for folding in (

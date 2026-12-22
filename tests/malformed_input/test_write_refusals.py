@@ -70,13 +70,12 @@ from dashboard_pipeline import main as dashboard_main
 from harness import Deployment, deployment
 from json_writer import JsonWriteRefused
 
-from deployer import journal, manifest, platform_support
+from deployer import journal, manifest
 from deployer.errors import DeployError
 from tools import (
     checkout_trust,
     context_probe,
     deployable_report,
-    hub_guard,
     new_skill,
     plugin_build,
     plugin_canary,
@@ -176,16 +175,6 @@ def _journal(folder: Path) -> None:
 
 def _manifest(folder: Path) -> None:
     manifest.Manifest(folder / "manifest.json", {"manifest_version": manifest.MANIFEST_VERSION, "sources": {}}).save()
-
-
-def _hub_guard(folder: Path) -> object:
-    reading = hub_guard.Reading({}, text="Get-Item x")
-    with (
-        mock.patch.object(platform_support, "find_pwsh", return_value="pwsh"),
-        mock.patch.object(hub_guard, "run_bounded") as bounded,
-    ):
-        events = hub_guard.powershell_events("Get-Item x", reading)
-    return events, reading.notes, bounded.called
 
 
 def _new_skill(*extra: str) -> Callable[[Path], object]:
@@ -407,12 +396,6 @@ REFUSALS: tuple[Row, ...] = (
             raised(DeployError, lambda: deployable_report._write_results(folder / "results.json", [])), folder
         ),
         f"DeployError: ERROR: Cannot write the results file: <tmp>/results.json: {REASON}",
-    ),
-    Row(
-        "tools.hub_guard.powershell_events",
-        DUMPS,
-        _hub_guard,
-        (None, [f"could not hand pwsh the command ({REASON})"], False),
     ),
     Row("tools.context_probe.main", DUMPS, _context_probe, (1, "FAILED JsonWriteRefused\n", "")),
     Row("tools.new_skill.main", "tools.new_skill.scaffold", _new_skill(), (2, "", f"FAILED {REASON}\n")),
