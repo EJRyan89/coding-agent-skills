@@ -120,6 +120,16 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   scenario's changed files and title with every `when` condition taken as open, and giving the generic reviewer no
   file once a specialist matches one when the manifest sets `uncovered` to `ignore`; a scenario naming a file that
   reviewer never reviews fails to load, since nothing the reviewer raises would ever be judged there.
+- **A defect with several fair anchors:** a `finding` may give `at`, two places or more on distinct paths, in place
+  of `path` and `lines`, when a defect passes through several files and a reviewer may fairly anchor it at any of
+  them, such as the statement that writes a new value and each reader that cannot read it. One finding at any place
+  meets it, held to the same severity, category, source, and cited code, and each place is held on its own to the
+  load's checks on scoped and added lines below.
+- **A reviewer that must not run:** a `not_run` expectation names a reviewer the review must not name among the
+  reviewers that ran, for a scenario whose point is that a route gated by a `when` condition stayed closed. A
+  reviewer that reaches no changed file never runs, and one with no condition that reaches one, the generic reviewer
+  included, runs on every run, so a `not_run` of either fails to load: only a condition a run evaluates decides it.
+  The record contract has at least one reviewer run, so a scenario that expects no finding still names its verdict.
 - **An expectation on added lines:** a reviewer anchors a finding only on an added line of a file it reviews, so a
   fixture scenario's `finding`, `repeats`, or `no_finding_above`, scoped or not, fails to load when its path, or one
   of its `paths`, holds no added line of the scenario's change, such as a file the change deletes, only removes lines

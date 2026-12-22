@@ -2020,7 +2020,6 @@ class RepositoryGuidanceTests(unittest.TestCase):
         expected = [
             "agents/code-review-reviewer.md",
             ".claude/settings.json",
-            "tools/hub_guard.py",
             "tools/skill_evals.py",
             "docs/skill-evaluations.md",
             "docs/runtime-prompts/",

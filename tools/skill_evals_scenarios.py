@@ -290,9 +290,54 @@ def _citing(cited: Mapping[str, Any] | None) -> str:
     return f"{cited.get('path')}:{line}" + (f"-{end}" if end is not None and end != line else "")
 
 
+# A place a `finding` expectation judges: a path and the lines of it a finding may sit on.
+Place = tuple[str, tuple[int, ...]]
+
+# The fields a `finding` expectation may give beside its place or places and its severity.
+FINDING_OPTIONS = frozenset({"category", "source", "cited"})
+
+
+def _places(spec: Mapping[str, object]) -> tuple[Place, ...]:
+    """A `finding`'s places: its `path` and `lines`, or each place its `at` lists, two or more on distinct paths, any
+    one of which a finding may sit at. Raise ScenarioError for a spec that gives both, neither, or a malformed one."""
+    if "at" not in spec:
+        if "path" not in spec and "lines" not in spec:
+            raise ScenarioError("finding expectation lacks path and lines, or at")
+        _fields(spec, {"kind", "path", "lines", "severity"}, FINDING_OPTIONS)
+        return ((_path(spec["path"]), _lines(spec["lines"])),)
+    if "path" in spec or "lines" in spec:
+        raise ScenarioError("finding expectation takes either path and lines or at, not both")
+    _fields(spec, {"kind", "at", "severity"}, FINDING_OPTIONS)
+    at = spec["at"]
+    if (
+        not isinstance(at, list)
+        or len(at) < 2
+        or any(not isinstance(place, Mapping) or set(place) != {"path", "lines"} for place in at)
+    ):
+        raise ScenarioError(
+            "at must list two places or more, each an object with path and lines; use path and lines for one"
+        )
+    places = tuple((_path(place["path"]), _lines(place["lines"])) for place in at)
+    paths = [path for path, _lines_of in places]
+    for path in paths:
+        if paths.count(path) > 1:
+            raise ScenarioError(f"at names {path} twice: give each path's lines in one place")
+    return places
+
+
+def finding_places(item: Mapping[str, Any]) -> tuple[Place, ...]:
+    """The places of a `finding` the loader has read (`_places`), each with its lines sorted."""
+    listed = item.get("at", [item])
+    return tuple((place["path"], tuple(sorted(place["lines"]))) for place in listed)
+
+
+def _wheres(places: Sequence[Place]) -> str:
+    """Places as `<path>:<lines>`, joined with ` or `."""
+    return " or ".join(_where(path, lines) for path, lines in places)
+
+
 def finding_expectation(spec: Mapping[str, object]) -> Expectation:
-    _fields(spec, {"kind", "path", "lines", "severity"}, frozenset({"category", "source", "cited"}))
-    path, lines = _path(spec["path"]), _lines(spec["lines"])
+    places = _places(spec)
     cited = _cited(spec["cited"]) if "cited" in spec else None
     severity = _choice(spec["severity"], SEVERITIES, "severity")
     category: str | None = None
@@ -310,14 +355,23 @@ def finding_expectation(spec: Mapping[str, object]) -> Expectation:
         return cited is None or _cites(finding.get("cited"), cited)
 
     def check(record: Record) -> str | None:
-        there = [finding for finding in findings(record) if finding["path"] == path]
+        found = findings(record)
         if any(
-            finding["line"] in lines and _rank(finding["severity"]) >= _rank(severity) and matches(finding)
-            for finding in there
+            finding["path"] == path
+            and finding["line"] in lines
+            and _rank(finding["severity"]) >= _rank(severity)
+            and matches(finding)
+            for path, lines in places
+            for finding in found
         ):
             return None
-        seen = ", ".join(describe(finding) for finding in there) or "none"
-        return f"no finding at least {wanted} on those lines; findings on {path}: {seen}"
+        seen = [
+            f"findings on {path}: "
+            + (", ".join(describe(finding) for finding in found if finding["path"] == path) or "none")
+            for path, _lines_of in places
+        ]
+        where = "on those lines" if len(places) == 1 else "at any of those places"
+        return f"no finding at least {wanted} {where}; {'; '.join(seen)}"
 
     def describe(finding: Mapping[str, Any]) -> str:
         kind = f" {finding.get('category')}" if category is not None else ""
@@ -328,7 +382,7 @@ def finding_expectation(spec: Mapping[str, object]) -> Expectation:
     wanted = severity if category is None else f"{severity} {category}"
     wanted = wanted if source is None else f"{wanted} by {source}"
     wanted = wanted if cited is None else f"{wanted} citing {_where(*cited)}"
-    return Expectation(f"finding {_where(path, lines)} {wanted}", check)
+    return Expectation(f"finding {_wheres(places)} {wanted}", check)
 
 
 def _cites(given: object, cited: tuple[str, tuple[int, ...]]) -> bool:
@@ -388,6 +442,19 @@ def _unseen(record: Record, source: str) -> str | None:
             f"{', '.join(unavailable)}"
         )
     return None
+
+
+def not_run_expectation(spec: Mapping[str, object]) -> Expectation:
+    """No reviewer the review names as run is `source`: its route stayed closed. Only the review's reviewers say what
+    ran; a finding's source is the reviewer's own word, so it is not read."""
+    _fields(spec, {"kind", "source"})
+    source = _source(spec)
+
+    def check(record: Record) -> str | None:
+        ran = [str(reviewer.get("id")) for reviewer in review(record).get("reviewers", [])]
+        return f"{source} ran; the review ran {', '.join(ran)}" if source in ran else None
+
+    return Expectation(f"not_run {source}", check)
 
 
 def only_at_expectation(spec: Mapping[str, object]) -> Expectation:
@@ -627,6 +694,7 @@ KINDS: dict[str, Callable[[Mapping[str, Any]], Expectation]] = {
     "no_finding_above": no_finding_above_expectation,
     "only_at": only_at_expectation,
     "verdict": verdict_expectation,
+    "not_run": not_run_expectation,
     "ledger": ledger_expectation,
     "disposition": disposition_expectation,
     "repeats": repeats_expectation,
@@ -960,7 +1028,7 @@ def scoped_paths(expectations: Sequence[Mapping[str, Any]]) -> list[tuple[str, t
         if "source" not in item:
             continue
         if item["kind"] == "finding":
-            scoped.append((item["source"].strip(), (item["path"],)))
+            scoped.append((item["source"].strip(), tuple(path for path, _lines_of in finding_places(item))))
         elif item["kind"] == "no_finding_above" and "paths" in item:
             scoped.append((item["source"].strip(), tuple(item["paths"])))
     return scoped
@@ -968,11 +1036,13 @@ def scoped_paths(expectations: Sequence[Mapping[str, Any]]) -> list[tuple[str, t
 
 def judged_paths(expectations: Sequence[Mapping[str, Any]]) -> list[tuple[str, str, tuple[int, ...] | None]]:
     """Each path an expectation judges findings on, scoped or not, as its kind, the path, and the lines it names
-    there, or None for any line of it: a `finding`'s or a `repeats`' path and lines, and each path a `no_finding_above`
-    names, with its lines, which it names only for one path."""
+    there, or None for any line of it: each place of a `finding`, a `repeats`' path and lines, and each path a
+    `no_finding_above` names, with its lines, which it names only for one path."""
     judged: list[tuple[str, str, tuple[int, ...] | None]] = []
     for item in expectations:
-        if item["kind"] in ("finding", "repeats"):
+        if item["kind"] == "finding":
+            judged.extend((item["kind"], path, lines) for path, lines in finding_places(item))
+        elif item["kind"] == "repeats":
             judged.append((item["kind"], item["path"], tuple(sorted(item["lines"]))))
         elif item["kind"] == "no_finding_above" and "paths" in item:
             lines = tuple(sorted(item["lines"])) if "lines" in item else None
@@ -1076,7 +1146,7 @@ def _quotable(scenario: Scenario, spec: Mapping[str, Any], checkout: Path) -> No
     manifest = scenario_manifest(spec, scenario.directory, checkout) or {}
     cites = {str(item["id"]) for item in manifest.get("specialists", []) if item.get("cites")}
     for item in citing:
-        where = _where(item["path"], tuple(sorted(item["lines"])))
+        where = _wheres(finding_places(item))
         source = item.get("source", "").strip() or None
         if source is not None and source not in cites:
             raise ScenarioError(
@@ -1120,20 +1190,23 @@ def _judged(scenario: Scenario, spec: Mapping[str, Any], checkout: Path) -> None
     """Refuse a fixture scenario whose change adds no line (`_adds`), unless it judges a re-review's dispositions
     (DISPOSITION_KINDS), and an expectation no review could ever judge:
     one that names its source and a path that reviewer can never review (`_reached`), one that names its source and
-    no paths when that reviewer reaches no file with an added line (`_anchored`), and one whose path, or whose lines of
-    it, hold no added line of a fixture scenario's change (`_added`). The change is read once, for all of them."""
+    no paths when that reviewer reaches no file with an added line (`_anchored`), one whose path, or whose lines of
+    it, hold no added line of a fixture scenario's change (`_added`), and a `not_run` whose reviewer runs on every run
+    or on none (`_unrun`). The change is read once, for all of them."""
     scoped = scoped_paths(spec["expectations"])
     unscoped = unscoped_sources(spec["expectations"])
+    unrun = [item["source"].strip() for item in spec["expectations"] if item["kind"] == "not_run"]
     judged = judged_paths(spec["expectations"])
     # A document scenario's added lines come from review-document's extraction of its document, not a diff of trees.
     change = None if scenario.document is not None else fixture_diff(scenario)
     if change is not None and not any(item["kind"] in DISPOSITION_KINDS for item in spec["expectations"]):
         _adds(change.diff)
-    if scoped or unscoped:
+    if scoped or unscoped or unrun:
         reach = scenario_reach(scenario, spec, checkout, change)
         _reached(scoped, reach)
         if change is not None:
             _anchored(unscoped, reach, change.diff)
+        _unrun(unrun, reach, scenario_manifest(spec, scenario.directory, checkout))
     if change is not None:
         _added(judged, change.diff)
 
@@ -1213,6 +1286,26 @@ def _added(judged: Sequence[tuple[str, str, tuple[int, ...] | None]], diff: Mapp
                 f"{kind} {_where(path, lines)} judges no added line: the scenario's change adds "
                 f"{'line' if len(added) == 1 else 'lines'} {_spans(added)} to {path}, and a reviewer anchors a finding "
                 "only on an added line"
+            )
+
+
+def _unrun(sources: Sequence[str], reach: Mapping[str, list[str]], manifest: Mapping[str, Any] | None) -> None:
+    """Refuse a `not_run` the run never decides: of a reviewer whose route reaches no changed file, which never runs,
+    so the expectation passes unjudged, or of one with no `when` condition that reaches one, which runs on every run,
+    so the expectation never passes. Only a condition a run evaluates can keep a reviewer that reaches the change from
+    running. The generic reviewer has no condition."""
+    gated = {str(item["id"]) for item in (manifest or {}).get("specialists", []) if item.get("when") is not None}
+    for source in sources:
+        files = reach.get(source, [])
+        if not files:
+            raise ScenarioError(
+                f"not_run {source} judges nothing: its route reaches none of the scenario's changed files, so it "
+                "never runs, whatever a run decides"
+            )
+        if source not in gated:
+            raise ScenarioError(
+                f"not_run {source} can never pass: {source} has no when condition, and its route reaches "
+                f"{', '.join(files)}, so it runs on every run"
             )
 
 

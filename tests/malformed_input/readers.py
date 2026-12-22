@@ -27,7 +27,7 @@ PENDING: dict[str, int] = {}
 
 # Each function that calls a shared reader, as reader_scan.py finds it, that no table holds because it is no reader,
 # with why. Validation's policies read the repository's own committed files, which validation holds to their shape.
-COMMITTED_SETTINGS = "reads the committed .claude/settings.json, whose shape this policy and its siblings hold"
+COMMITTED_SETTINGS = "reads the committed .claude/settings.json, whose shape this policy holds"
 DEPLOY_METADATA = "reads the committed deploy-meta/*.json, whose shape the metadata policies hold"
 SOURCE_JSON = "reads the committed source.json and deploy-meta/*.json, whose shape the metadata policies hold"
 SNAPSHOT = "reads the committed text of a release tag or the working tree, comparing what it cannot read as text"
@@ -63,16 +63,11 @@ NOT_READERS: dict[str, str] = {
     "file's reader, which readers_deployer.py holds",
     "deployer.state_files.holds_lone_surrogate": "re-reads text deployer.manifest.load has already refused, to name "
     "an earlier release's file",
+    "review_json.parse_json": "the code-review pipeline's one JSON parse of a file's text, called by each reader that "
+    "read the file, review_io.read_json among them, which readers_core_review.py holds",
     "review_io.atomic_write_json": "reads back the text json_writer.dumps has just written, for the validator",
     "json_writer.dumps": "reads back the text json.dumps has just written, to refuse a value that cannot round-trip",
-    (
-        "repository_hygiene.RepositoryHygienePolicies."
-        "test_tracked_claude_settings_hold_schema_hooks_and_no_attribution_only"
-    ): COMMITTED_SETTINGS,
-    (
-        "repository_hygiene.RepositoryHygienePolicies.test_hub_guard_hook_sees_every_tool_that_edits_files_or_runs_git"
-    ): COMMITTED_SETTINGS,
-    "repository_hygiene.RepositoryHygienePolicies.test_hub_guard_hook_blocks_a_command_when_it_fails": (
+    "repository_hygiene.RepositoryHygienePolicies.test_tracked_claude_settings_hold_schema_and_no_attribution_only": (
         COMMITTED_SETTINGS
     ),
     "shell_targets.interpreter_problems": "reads the grants of the committed skills/*/SKILL.md",

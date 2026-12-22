@@ -296,8 +296,13 @@ STOP_WORDS = frozenset(
     ]
 )
 DESTINATION_GLOBS = (
+    # GitHub surfaces a README, and reads the contributing guide, from .github/ too, and from docs/, which docs/**/*.md
+    # covers. Its other community files, such as SECURITY.md, CODE_OF_CONDUCT.md, and SUPPORT.md, state how to report,
+    # behave, or get help, not how to work in the repository, so no memory's rule belongs there.
     "README.md",
+    ".github/README.md",
     "CONTRIBUTING.md",
+    ".github/CONTRIBUTING.md",
     ".claude/rules/**/*.md",
     ".github/copilot-instructions.md",
     ".github/instructions/**/*.md",

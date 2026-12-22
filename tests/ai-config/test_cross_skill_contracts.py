@@ -511,7 +511,7 @@ class CrossSkillContractTests(unittest.TestCase):
             encoding="utf-8"
         )
         # The deployed agent's name, which a plugin namespaces as <plugin>:code-review-reviewer.
-        self.assertIn("REVIEWER_AGENT = reviewer_agent_type(PLUGIN)", dispatch)
+        self.assertIn("reviewer_agent = reviewer_agent_type(plugin_name())", dispatch)
         self.assertIn('REVIEWER = "code-review-reviewer"', guard.read_text(encoding="utf-8"))
         skill = (REPOSITORY_ROOT / "skills/review-prs/SKILL.md").read_text(encoding="utf-8-sig")
         self.assertIn("start one fresh native subagent of type `code-review-reviewer`", skill)
