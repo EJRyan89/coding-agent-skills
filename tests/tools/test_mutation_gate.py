@@ -5539,6 +5539,54 @@ def dealt_selection() -> Selected:
     )
 
 
+def test_each_leg_deals_the_reach_of_its_own_modules_by_its_own_recorded_seconds() -> None:
+    plain, platform = "tools/plain.py", "tools/paths.py"
+    texts = {plain: "X = 1\n", platform: "import sys\n\nNAME = sys.platform\n"}
+    assert [mutation_gate.runs_on_windows(module, text) for module, text in texts.items()] == [False, True]
+    # The Linux leg runs both modules, reached by three suites, and the Windows leg only the platform module, which
+    # one of them reaches; its suite's Windows time passes the hour, while its Linux time does not.
+    reaching = {(plain, platform): ["tests/a.py", "tests/b.py", "tests/w.py"], (platform,): ["tests/w.py"]}
+    seconds = {LINUX_LEG: {"tests/a.py": 100.0, "tests/w.py": 600.0}, WINDOWS_LEG: {"tests/w.py": 3601.0}}
+    with tempfile.TemporaryDirectory() as temporary:
+        tree = Path(temporary)
+        for module, text in texts.items():
+            (tree / module).parent.mkdir(parents=True, exist_ok=True)
+            (tree / module).write_text(text, encoding="utf-8")
+        gate = Gate(tree, "main", 40, 4, mock.create_autospec(GitClient, instance=True), stub_generator)
+        gate = replace(gate, recorded=lambda: seconds)
+        made = {module: (1, [mutant(1, module)], ()) for module in texts}
+        with (
+            mock.patch.object(Gate, "select", return_value=made),
+            mock.patch.object(
+                mutation_gate, "reaching_suites", side_effect=lambda root, modules: reaching[tuple(modules)]
+            ) as reached,
+        ):
+            selected = gate.choose(tree, list(texts))
+    assert [call.args[1] for call in reached.call_args_list] == [[plain, platform], [platform]]
+    assert selected.suites == ("tests/a.py", "tests/b.py", "tests/w.py")
+    assert selected.reach == {LINUX_LEG: (("tests/a.py", "tests/b.py", "tests/w.py"),), WINDOWS_LEG: ()}
+    assert selected.unmeasurable == {LINUX_LEG: (), WINDOWS_LEG: ("tests/w.py",)}
+
+
+def test_the_select_step_names_each_suite_a_leg_never_measures() -> None:
+    selected = replace(
+        deal_selection([1]),
+        suites=("tests/big.py", "tests/small.py", "tests/slow.py"),
+        unmeasurable={LINUX_LEG: ("tests/slow.py",)},
+    )
+    with tempfile.TemporaryDirectory() as temporary:
+        outputs = Path(temporary) / "outputs.txt"
+        with (
+            mock.patch.object(Gate, "selection", return_value=selected),
+            mock.patch("sys.stdout", io.StringIO()) as log,
+        ):
+            mutation_gate.main(["select", str(Path(temporary) / "handed on")], {"GITHUB_OUTPUT": str(outputs)})
+        assert outputs.read_text(encoding="utf-8") == "linux_reach=[1, 2]\nwindows_reach=[]\n"
+    assert log.getvalue().endswith(
+        "The Linux leg's reach runs in 2 shards\nThe Linux leg never measures tests/slow.py, recorded past 60 minutes\n"
+    )
+
+
 def test_a_selections_reach_deal_reads_back_and_one_written_before_it_is_refused_with_the_rerun() -> None:
     written = selection_record(dealt_selection())
     assert written["reach"] == {LINUX_LEG: [["tests/a.py"], ["tests/b.py"]], WINDOWS_LEG: [["tests/b.py"]]}
@@ -6845,6 +6893,10 @@ def test_the_deal_record_reads_back_and_one_the_deal_step_does_not_write_is_refu
             set_field(json.loads(json.dumps(written)), ("legs", LINUX_LEG, "shards"), 9),
             "deal.json.legs.Linux.shards must be an integer from 1 to 8, found integer 9",
         ),
+        (
+            set_field(json.loads(json.dumps(written)), ("legs", LINUX_LEG, "places", "tools/other.py"), [1]),
+            "deal.json deals tools/other.py, whose mutants the Linux leg does not run",
+        ),
     ]
     for record, message in refusals:
         with pytest.raises(RecordError) as refused:
@@ -6940,6 +6992,43 @@ class ReachStepFixtures(unittest.TestCase):
             ],
             written,
         )
+
+    def test_a_reach_shard_hands_on_each_suite_that_failed_or_its_hour_left_unmeasured(self) -> None:
+        calc, failing, slow = "tests/tools/test_calc.py", "tests/tools/test_failing.py", "tests/tools/test_slow.py"
+
+        def reach(tree: Path, suite: str, modules: object, timeout: float) -> Reach | str | ReachTimedOut:
+            if suite == failing:
+                return "failed unmutated with exit code 1"
+            if suite == slow:
+                return ReachTimedOut()
+            return stub_reach(tree, suite, modules, timeout)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository"
+            FIXTURE.copy(root)
+            folder = Path(temporary) / "handed on"
+            with mock.patch("sys.stdout", io.StringIO()):
+                selected = self.selected(root, folder)
+            selected = replace(selected, suites=(calc, failing, slow), reach={LINUX_LEG: ((calc, failing, slow),)})
+            gate = Gate(root, "main", 5, 2, GitClient(), stub_generator, reach, measure=measured, clock=lambda: 100.0)
+            written: list[Any] = []
+            with (
+                mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
+                mock.patch("sys.stdout", io.StringIO()),
+            ):
+                run = gate.reach_step(selected, 1, written.append)
+            path = folder / "reach-linux-1.json"
+            path.write_text(json.dumps(mutation_gate.reach_record(run)), encoding="utf-8")
+            read = mutation_gate.read_reach(path, selected, LINUX_LEG, 1)
+        reached = stub_reach(root, calc, (), 0.0)
+        failed = {failing: "failed unmutated with exit code 1"}
+        self.assertEqual(mutation_gate.ReachRun(LINUX_LEG, 1, 1, selected.head, {calc: reached}, failed, [slow]), run)
+        self.assertEqual(run, read)
+        # The suites end on two workers in either order, so the records after the first are compared by what the last
+        # one holds: every suite's outcome, the step still marked as not ended.
+        self.assertEqual(4, len(written))
+        self.assertEqual(mutation_gate.ReachRun(LINUX_LEG, 1, 1, selected.head, {}, {}, [], ended=False), written[0])
+        self.assertEqual(replace(run, ended=False), written[-1])
 
     def test_a_reach_shard_the_selection_never_dealt_another_head_or_a_refused_canary_stops_the_step(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
