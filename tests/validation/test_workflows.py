@@ -155,6 +155,16 @@ class WorkflowsFixtures(unittest.TestCase):
                     "github . token",
                     "format('{0}', github)",
                     "github.*",
+                    # The one event path allowed is that exact path: nothing above, below, or beside it.
+                    "github.event",
+                    "github.event.pull_request",
+                    "github.event.pull_request.draft.x",
+                    "github.event.pull_request.draft['x']",
+                    "github.event.pull_request['draft']",
+                    "github.event.pull_request.drafts",
+                    "github.event.draft",
+                    "github.event.label.name",
+                    "github.event_name.pull_request.draft",
                 )
             ),
             (clean + "          data: ${{ toJSON(github) }}\n", "github context"),
@@ -263,6 +273,9 @@ class WorkflowsFixtures(unittest.TestCase):
         "needs.suite.result",
         "format('{0} it''s github', matrix.shard)",
         "inputs.github",
+        "!github.event.pull_request.draft",
+        "!cancelled() && !GitHub.Event.Pull_Request.Draft",
+        "github.event.pull_request.draft == false",
     ],
 )
 def test_the_allowed_github_fields_and_other_contexts_pass(expression: str) -> None:
@@ -2200,8 +2213,9 @@ def mutation_leg(leg: str, runner: str, shellcheck: str) -> str:
 
 
 MUTATION = (
-    "on:\n  pull_request:\n    types: [opened, synchronize, reopened]\n"
-    "jobs:\n  select:\n    name: Mutation gate mutants\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n"
+    "on:\n  pull_request:\n    types: [opened, reopened, ready_for_review]\n"
+    "jobs:\n  select:\n    name: Mutation gate mutants\n    if: ${{ !github.event.pull_request.draft }}\n"
+    "    runs-on: ubuntu-latest\n    timeout-minutes: 15\n"
     "    outputs:\n      linux: ${{ steps.select.outputs.linux }}\n"
     "      windows: ${{ steps.select.outputs.windows }}\n    steps:\n"
     "      - uses: actions/checkout@abc\n        with:\n          persist-credentials: false\n"
@@ -2213,7 +2227,8 @@ MUTATION = (
     "          path: mutation/mutants.json\n          if-no-files-found: error\n"
     + mutation_leg("Linux", "ubuntu-latest", MUTATION_LINUX_SHELLCHECK)
     + mutation_leg("Windows", "windows-latest", MUTATION_WINDOWS_SHELLCHECK)
-    + "  mutation:\n    name: Mutation gate\n    needs: [select, linux, windows]\n    if: ${{ !cancelled() }}\n"
+    + "  mutation:\n    name: Mutation gate\n    needs: [select, linux, windows]\n"
+    "    if: ${{ !cancelled() && !github.event.pull_request.draft }}\n"
     "    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    steps:\n      - uses: actions/checkout@abc\n"
     "        with:\n          persist-credentials: false\n"
     "      - uses: actions/setup-python@abc\n        with:\n          python-version: '3.12'\n"
@@ -2231,7 +2246,46 @@ def test_the_mutation_jobs_make_the_mutants_on_linux_run_both_legs_and_join_them
 @pytest.mark.parametrize(
     ("drifted", "problem"),
     [
-        pytest.param(MUTATION.replace(", reopened]", ", reopened, edited]"), "pull request events", id="on an edit"),
+        pytest.param(
+            MUTATION.replace(", ready_for_review]", ", ready_for_review, edited]"),
+            "pull request events",
+            id="on an edit",
+        ),
+        # The gate runs once a pull request is ready, never on each push to it.
+        pytest.param(
+            MUTATION.replace("[opened, reopened, ready_for_review]", "[opened, synchronize, reopened]"),
+            "pull request events",
+            id="on every push, as it once ran",
+        ),
+        pytest.param(
+            MUTATION.replace(", ready_for_review]", ", ready_for_review, synchronize]"),
+            "pull request events",
+            id="on a push too",
+        ),
+        pytest.param(
+            MUTATION.replace("[opened, reopened, ready_for_review]", "[opened, reopened]"),
+            "pull request events",
+            id="never when a draft is marked ready",
+        ),
+        # A draft's opening or reopening starts nothing: the select job and the join both skip a draft, and the legs
+        # need the select job, so they skip with it.
+        pytest.param(
+            MUTATION.replace("    if: ${{ !github.event.pull_request.draft }}\n", ""),
+            "select job's if",
+            id="a draft's select job",
+        ),
+        pytest.param(
+            MUTATION.replace("!cancelled() && !github.event.pull_request.draft", "!cancelled()"),
+            "mutation job's if",
+            id="a draft's join",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "    if: ${{ !github.event.pull_request.draft }}\n", "    if: github.event.pull_request.draft\n"
+            ),
+            "select job's if",
+            id="only a draft",
+        ),
         pytest.param(
             MUTATION.replace("    name: Mutation gate\n", "    name: Validation\n"),
             "mutation job's name",
@@ -2345,7 +2399,9 @@ def test_the_mutation_jobs_make_the_mutants_on_linux_run_both_legs_and_join_them
             id="a join that waits for no Windows leg",
         ),
         pytest.param(
-            MUTATION.replace("    if: ${{ !cancelled() }}\n", ""), "mutation job's if", id="a join skipped by a leg"
+            MUTATION.replace("    if: ${{ !cancelled() && !github.event.pull_request.draft }}\n", ""),
+            "mutation job's if",
+            id="a join skipped by a leg",
         ),
         pytest.param(
             MUTATION.replace(

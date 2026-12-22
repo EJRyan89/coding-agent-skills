@@ -203,7 +203,13 @@ run that counted, and a rerun of the whole canary chosen because it passed is no
 validation") holds
 the rules validation enforces.
 
-The `Mutation gate` job of the `Mutation` workflow runs on every pull request and is not a required check. It mutates
+The `Mutation gate` job of the `Mutation` workflow is not a required check, and it runs once a pull request is ready,
+never on a push to it: when the pull request opens or reopens other than as a draft, and when a draft is marked ready,
+as [Pull requests](#pull-requests) says. A draft's opening starts none of its jobs. To run it again on a later head,
+mark the pull request a draft and ready again; re-running a run's jobs replays its event, and so tests the commit
+that run tested. Its summary ends by naming the pull request's head it tested, merged into the base as the commit
+the run checked out, and GitHub shows the run's checks on that head alone, so after a later push the summary is the
+record of the head it names, not of the new one. It mutates
 the lines the pull request adds or changes in each Python module under `deployer/`, `tools/`, a skill's `scripts/`, or a
 repository skill's `scripts/`, and in each validation policy directly under `tests/validation/`, whose fixture suite
 `tests/validation/test_<module>.py` reaches it, and in each validation program directly under `tests/`, such as
@@ -280,13 +286,15 @@ A finished run that made mutants leaves its verdict in the workflow's cache, and
 carries it instead of running any mutant when it makes the same mutants of the same module texts, reached by the same
 suites, and no file that changed since the tree that verdict tested reaches one of those suites, the gate's own module
 or one it imports, its lock, its workflow, or `pyproject.toml`; the summary's first line then names the run the
-verdict came from, followed by that run's summary. So a merge of the base, or a change to documents or to suites that
-cannot reach the mutants, keeps the verdict, while a kill commit, which changes a suite that reaches them, runs the gate
-again, as it must to show the kill. The summary of a finished run, or of the run a carried verdict names, is the
-record: read it, and for a
+verdict came from, followed by that run's summary. So a run started again after a merge of the base, or a change to
+documents or to suites that cannot reach the mutants, carries the verdict, while one after a kill commit, which changes
+a suite that reaches them, runs the mutants again, as it must to show the kill. The summary of a finished run, or of
+the run a carried verdict names, is the record for the head it names: read it, and for a
 surviving mutant on a line the pull request changed that alters behavior a caller relies on, such as a refusal or a line
-a document or test treats as a contract, add the test that kills it, or name it in the pull request with why it is
-equivalent. A mutant that only changes text no reader depends on needs neither, and no kill ratio is copied anywhere.
+a document or test treats as a contract, add the test that kills it, or name it with why it is equivalent, in the pull
+request's "Mutation survivors" comment once the gate has run, which may be after the merge, since the gate is not a
+required check and runs while the last `Validation` run does. A mutant that only changes text no reader depends on
+needs neither, and no kill ratio is copied anywhere.
 mutmut refuses Windows, so the mutants are made on Linux and run on a Linux leg for every module and on a Windows leg,
 which never runs mutmut, for each module whose behavior differs on Windows: `deployer/platform_support.py` and
 the ejryan89-skill-core seam modules `CLAUDE.md` names, each module that imports one, each that holds a
@@ -534,6 +542,15 @@ has. Then push it under its own name with `git push -u origin HEAD`. While the p
 `origin/main` into it before pushing more commits, and never rebase or force-push it. `gh pr update-branch` is one way
 to make that merge; it moves the remote branch, so pull before the next push. If a push is rejected, fetch and inspect
 the remote branch before anything else: the maintainer may have updated it.
+
+Open the pull request as a draft, with `gh pr create --draft`, as the `implement-change` repository skill's `open` does,
+so `Validation` runs on each push and the `Mutation` workflow does not. When its review clears, the maintainer, or the
+session governing the work, marks it ready with `gh pr ready <number>` and arms it in the same step, so the gate runs
+once, while the last `Validation` run does. A push after that which changes a module the gate mutates gets the gate
+again: mark the pull request a draft and ready again, with `gh pr ready <number> --undo` and then `gh pr ready
+<number>`. A push that only merges the base or changes documents does not need it. Each surviving mutant the summary
+names is ruled on once the gate has run, which may be after the merge, in the pull request's "Mutation survivors"
+comment, as [Validation](#validation) says.
 
 ## Documentation
 
