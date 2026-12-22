@@ -3166,7 +3166,9 @@ class CopilotAddedRootTests(CopilotHostFixture):
             )
         self.assertTrue((run / "reviewer" / ".claude" / "skills" / "review" / "SKILL.md").is_file())
         self.assertTrue((run / "reviewer" / ".claude" / "agents" / "helper.md").is_file())
-        self.assertEqual([], [path.name for path in run.iterdir() if path.name in {".github", ".agents", ".claude"}])
+        self.assertEqual(
+            [], [path.name for path in run.iterdir() if path.name in {".github", ".agents", ".claude", ".copilot"}]
+        )
         [_, workspace] = self.folders
         top = subprocess.run(
             ["git", "rev-parse", "--show-toplevel"], cwd=workspace, capture_output=True, encoding="utf-8", check=True
@@ -3176,7 +3178,7 @@ class CopilotAddedRootTests(CopilotHostFixture):
     def test_a_configuration_folder_planted_at_the_run_directorys_top_stops_the_review(self) -> None:
         service = files({"app/service.py": b"def total(items):\n    return 0\n"})
         self.pull_request({**BASE, **self.skill, **service}, {**BASE, **self.skill})
-        for planted in (".github", ".agents", ".claude"):
+        for planted in (".github", ".agents", ".claude", ".copilot"):
             with self.subTest(planted):
                 ready = rp.prepare(SELECTOR, host="copilot-cli", config_path=self.config_path, services=self.services)
                 run = Path(ready["run"])
