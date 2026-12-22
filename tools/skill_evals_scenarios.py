@@ -191,6 +191,8 @@ class Scenario:
     repository: str | None = None
     # Whether the scenario is known to pass inconsistently on unchanged code, so it runs VARYING_RUNS times at least.
     varies: bool = False
+    # Whether a fixture scenario is reviewed by one walk reviewer, prepared with --walk, in place of the split ones.
+    walk: bool = False
 
 
 def quote(value: str) -> str:
@@ -1602,9 +1604,24 @@ def _by_name(spec: Mapping[str, object]) -> bool:
     return True
 
 
+def _walk(spec: Mapping[str, object]) -> bool:
+    """Whether a fixture scenario is walked: `walk` is true or left out, and a document scenario never walks, since
+    review-document reviews a document alone, with no reviewers to split."""
+    if "walk" not in spec:
+        return False
+    if spec["walk"] is not True:
+        raise ScenarioError(
+            f"walk must be true; leave it out for a split review, not {json_writer.dumps(spec['walk'])}"
+        )
+    if "document" in spec:
+        raise ScenarioError("a document scenario does not walk: walk applies to a fixture's reviewers")
+    return True
+
+
 def review_scenario(skill: str, directory: Path, spec: Mapping[str, object], mode: str, checkout: Path) -> Scenario:
     """A scenario of a review: a fixture, a document, or a repository reviewer's fixture, and its expectations."""
-    allowed = SCENARIO_FIELDS | ({"prior"} if mode == "re-review" else set())
+    walk = _walk(spec)
+    allowed = SCENARIO_FIELDS | ({"prior"} if mode == "re-review" else set()) | ({"walk"} if walk else set())
     if "document" in spec:
         allowed |= {"document"} | ({"base"} if "base" in spec else set()) | ({"stage"} if "stage" in spec else set())
         allowed |= {"by_name"} if "by_name" in spec else set()
@@ -1659,6 +1676,7 @@ def review_scenario(skill: str, directory: Path, spec: Mapping[str, object], mod
         by_name=by_name,
         held=held,
         pins=route_pins(spec, directory, checkout),
+        walk=walk,
     )
     _quotable(scenario, spec, checkout)
     _judged(scenario, spec, checkout)
@@ -1667,10 +1685,13 @@ def review_scenario(skill: str, directory: Path, spec: Mapping[str, object], mod
 
 def prepare_arguments(scenario: Scenario, fixture: Path | None = None) -> list[str]:
     """The arguments that prepare a run of a fixture scenario, which `review_pipeline.py prepare` and review-prs both
-    take: a fixture canary of the scenario, or of the copy of it given, and for a re-review its prior record."""
+    take: a fixture canary of the scenario, or of the copy of it given, for a re-review its prior record, and for a
+    walk scenario `--walk`."""
     arguments = ["--canary", "--fixture", str(scenario.directory if fixture is None else fixture)]
     if scenario.prior is not None:
         arguments += ["--re-review", "--prior", str(scenario.prior)]
+    if scenario.walk:
+        arguments.append("--walk")
     return arguments
 
 

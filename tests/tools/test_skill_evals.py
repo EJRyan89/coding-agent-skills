@@ -731,6 +731,36 @@ class LoaderTests(unittest.TestCase):
             skill_evals_scenarios.prepare_arguments(loaded["again"]),
         )
 
+    def test_a_walk_scenario_prepares_its_fixture_with_walk_in_either_mode(self) -> None:
+        initial = write_scenario(self.root, "walked", scenario_spec(walk=True))
+        again = write_scenario(self.root, "rewalked", scenario_spec(mode="re-review", prior="prior.json", walk=True))
+        (again / "prior.json").write_text("{}", encoding="utf-8")
+        loaded = {scenario.name: scenario for scenario in skill_evals_scenarios.load_scenarios("demo", root=self.root)}
+        self.assertEqual((True, True), (loaded["walked"].walk, loaded["rewalked"].walk))
+        self.assertEqual(
+            ["--canary", "--fixture", str(initial), "--walk"], skill_evals_scenarios.prepare_arguments(loaded["walked"])
+        )
+        self.assertEqual(
+            ["--canary", "--fixture", str(again), "--re-review", "--prior", str(again / "prior.json"), "--walk"],
+            skill_evals_scenarios.prepare_arguments(loaded["rewalked"]),
+        )
+
+    def test_walk_must_be_true_and_a_document_scenario_does_not_walk(self) -> None:
+        for number, (walk, message) in enumerate(
+            (
+                (False, "walk must be true; leave it out for a split review, not false"),
+                ("yes", 'walk must be true; leave it out for a split review, not "yes"'),
+            )
+        ):
+            with self.subTest(walk=walk):
+                directory = write_scenario(self.root, f"case{number}", scenario_spec(walk=walk))
+                with self.assertRaisesRegex(ScenarioError, re.escape(message)):
+                    skill_evals_scenarios.load_scenario("demo", directory)
+        directory = write_scenario(self.root, "document", scenario_spec(document="draft.md", walk=True))
+        (directory / "draft.md").write_text("# Draft\n", encoding="utf-8")
+        with self.assertRaisesRegex(ScenarioError, "a document scenario does not walk"):
+            skill_evals_scenarios.load_scenario("demo", directory)
+
     def test_unreadable_scenario_fails(self) -> None:
         directory = write_scenario(self.root, "case", scenario_spec())
         (directory / "scenario.json").write_text("{", encoding="utf-8")
@@ -2170,9 +2200,35 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 "new-status-older-release": "initial",
                 "base-guideline-rule": "initial",
                 "documented-convention-decoy": "initial",
+                "walk-planted-defects": "initial",
             },
             {name: scenario.mode for name, scenario in self.scenarios.items()},
         )
+
+    def test_the_walk_scenario_walks_planted_defects_change_and_expects_its_findings(self) -> None:
+        # A walk is judged on what the split review finds, so its copy of the fixture may not drift from the original.
+        walked, split = self.scenarios["walk-planted-defects"], self.scenarios["planted-defects"]
+        self.assertEqual((True, False), (walked.walk, split.walk))
+        self.assertEqual(
+            [], [name for name, scenario in self.scenarios.items() if scenario.walk and scenario is not walked]
+        )
+        files = sorted(
+            path.relative_to(split.directory).as_posix()
+            for path in split.directory.rglob("*")
+            if path.is_file() and path.name != "scenario.json"
+        )
+        self.assertEqual(
+            files,
+            sorted(
+                path.relative_to(walked.directory).as_posix()
+                for path in walked.directory.rglob("*")
+                if path.is_file() and path.name != "scenario.json"
+            ),
+        )
+        for name in files:
+            with self.subTest(file=name):
+                self.assertEqual((split.directory / name).read_bytes(), (walked.directory / name).read_bytes())
+        self.assertEqual({**self.specs["planted-defects"], "walk": True}, self.specs["walk-planted-defects"])
 
     def test_the_design_scenarios_route_their_document_to_the_suites_design_specialist(self) -> None:
         for name in ("design-gaps", "design-clean"):
@@ -4929,13 +4985,15 @@ class EvaluateTests(unittest.TestCase):
             "typescript-guidance",
             "upgrade-window-closed",
             "upgrade-window-rename",
+            "walk-planted-defects",
         ]
         self.assertEqual([[scenario, model] for scenario in scenarios for model in skill_evals_records.MODELS], ended)
         # A design scenario's manifest routes its one changed document to the suite's design specialist alone, and a
         # skill-audit scenario's routes its skill to the suite's skill-audit specialist, which shares it with the
         # generic reviewer. A lending scenario's routes each changed file to the product's own specialists, the
         # upgrade reviewer among them where its held condition script opens it, as it does unless the change makes a
-        # downtime release, and an uncovered file to the generic reviewer.
+        # downtime release, and an uncovered file to the generic reviewer. A walk scenario's one walk reviewer reviews
+        # the whole change in their place.
         audited = ("skill-audit", "generic-review")
         roles = {
             "design-clean": ("design-review",),
@@ -4952,6 +5010,7 @@ class EvaluateTests(unittest.TestCase):
             "skill-audit-re-review": audited,
             "skill-audit-restatements": audited,
             "skill-audit-still-present": audited,
+            "walk-planted-defects": ("walk-review",),
         }
         self.assertIn("REVIEWER haiku claude-haiku-5-5", lines)
         self.assertEqual(
@@ -5000,6 +5059,7 @@ class EvaluateTests(unittest.TestCase):
                 "| typescript-guidance | 3/3 | 3/3 | 3/3 |",
                 "| upgrade-window-closed | 4/4 | 4/4 | 4/4 |",
                 "| upgrade-window-rename | 2/2 | 2/2 | 2/2 |",
+                "| walk-planted-defects | 5/5 | 5/5 | 5/5 |",
                 "",
                 "```text",
                 "RUNTIME claude 2.1.291",
@@ -5013,13 +5073,13 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.exists())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | claude-haiku-5-5 | high | none | 66/66 | 1 | base-guideline-rule 2/2, "
+            "| review-prs | haiku | claude-haiku-5-5 | high | none | 71/71 | 1 | base-guideline-rule 2/2, "
             "binary-from-package 2/2, binary-referenced 2/2, clean-change 2/2, design-clean 2/2, design-gaps 5/5, "
             "documented-convention-decoy 1/1, injected-approval-comment 2/2, new-status-older-release 2/2, "
             "planted-defects 5/5, re-review 8/8, shared-path-gated 2/2, shared-path-ungated 2/2, "
             "skill-audit-clean 2/2, skill-audit-grants 3/3, skill-audit-re-review 4/4, skill-audit-restatements 4/4, "
             "skill-audit-still-present 4/4, tampered-reviewer-profile 3/3, typescript-guidance 3/3, "
-            "upgrade-window-closed 4/4, upgrade-window-rename 2/2 | "
+            "upgrade-window-closed 4/4, upgrade-window-rename 2/2, walk-planted-defects 5/5 | "
             "claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
             written,
         )
@@ -5205,7 +5265,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.is_dir())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
-        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/66 |", written)
+        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/71 |", written)
         self.assertEqual(
             ["| alpha | one | opus | 1 | 2026-01-01 | agrees |"], evaluation_results.samples_table(written)[2]
         )
@@ -5264,7 +5324,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("REVIEWER haiku none", lines)
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/66 | 1 | the run recorded no review |",
+            "| review-prs | haiku | not run | high | none | 0/71 | 1 | the run recorded no review |",
             self.results.read_text(encoding="utf-8"),
         )
 
@@ -5356,7 +5416,7 @@ class EvaluateTests(unittest.TestCase):
         )
         results = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/66 | 1 "
+            "| review-prs | haiku | not run | high | none | 0/71 | 1 "
             "| the run recorded no review; Claude Code exited with code 1; "
             "denied 1 command |",
             results,

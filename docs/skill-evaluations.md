@@ -106,6 +106,11 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   scenarios run once, or as often as `--runs` asks. Mark a scenario only once repeated runs on unchanged code disagree, after reading the
   failing runs' records for the cause: a scenario that measures two things, such as a defect and the category a
   reviewer files it under where the brief allows several, is tightened to measure one rather than marked.
+- **A walk scenario** has its fixture reviewed by one walk reviewer, in phases, in place of the split reviewers, as
+  `prepare --walk` asks. Its `scenario.json` marks it with `"walk": true`, which a document scenario may not hold,
+  and its run starts the skill with `--walk` after the fixture's arguments. `review-prs`'s `walk-planted-defects`
+  walks `planted-defects`' change and expects the same findings, so the walk is judged on what the split review
+  finds.
 - **An expectation scoped to one reviewer:** a `finding` or `no_finding_above` expectation that names a `source`
   counts only findings that reviewer raised, alone or with others, so a scenario built to judge one specialist is not
   decided by what other reviewers notice in its fixture. `review-repository`'s `closed-spellings` control expects no
