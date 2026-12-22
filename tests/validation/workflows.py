@@ -1062,8 +1062,9 @@ PULL_REQUEST_TEXT = ("--pr-title", "--pr-body", "pull_request.title", "pull_requ
 
 def validate_text_problems(workflow: str) -> list[str]:
     """Report how validate.yml departs from leaving the pull request's title and body to TEXT_WORKFLOW: it runs on no
-    `edited` event, each leg's VALIDATION_STEP runs LEG_VALIDATION_LINES whole, and no step of any job reads or passes
-    the title or the body."""
+    `edited` event, each leg's VALIDATION_STEP runs LEG_VALIDATION_LINES whole, and nothing reads or passes the title
+    or the body, in a step's commands, its env, or its with, or in a job's or the workflow's env; a comment in a step's
+    script is not read."""
     tree = read_workflow(workflow)
     problems: list[str] = []
     types = _mapping(tree, "on", "pull_request").get("types")
@@ -1074,19 +1075,31 @@ def validate_text_problems(workflow: str) -> list[str]:
         steps = [step for step in _steps(_mapping(jobs, name)) if step.get("name") == VALIDATION_STEP]
         if [_script_lines(step) for step in steps] != [list(LEG_VALIDATION_LINES)]:
             problems.append(f"the {name} job's step {VALIDATION_STEP!r} does not run LEG_VALIDATION_LINES whole")
+    # A list, not a mapping: two steps of a job may share a name, or have none.
+    readers = [("the workflow's env", _values(tree, "env"))]
+    for name in jobs:
+        job = _mapping(jobs, name)
+        readers.append((f"the {name} job's env", _values(job, "env")))
+        for step in _steps(job):
+            texts = [*_script_lines(step), *_values(step, "env"), *_values(step, "with")]
+            readers.append((f"the {name} job's step {step.get('name')!r}", texts))
     problems += [
-        f"the {name} job's step {step.get('name')!r} reads the pull request's text, {text!r}"
-        for name in jobs
-        for step in _steps(_mapping(jobs, name))
+        f"{reader} reads the pull request's text, {text!r}"
+        for reader, texts in readers
         for text in PULL_REQUEST_TEXT
-        if text in str(step.get("run", ""))
+        if any(text in found for found in texts)
     ]
     return problems
 
 
+def _values(node: Node, key: str) -> list[str]:
+    """The values of a mapping a workflow, job, or step holds under `key`, such as its env or with, as text."""
+    return [str(value) for value in _mapping(node, key).values()]
+
+
 # The workflow that judges a pull request's title and body, the required check TEXT_CHECK beside Validation. It runs on
-# every event that changes either, and on every push, since the checks also read the branch; each run reads the text as
-# of its own event from the payload, so the newest run is the newest text's verdict. A newer event cancels the older
+# every event that changes either, and on every push, since the checks also read the branch; each run reads the text
+# its own event carries in the payload, so the newest run is the newest text's verdict. A newer event cancels the older
 # run, whose text it replaces.
 TEXT_TRIGGERS = ["opened", "synchronize", "reopened", "edited"]
 TEXT_CONCURRENCY = {"group": "${{ github.workflow }}-${{ github.ref }}", "cancel-in-progress": "true"}

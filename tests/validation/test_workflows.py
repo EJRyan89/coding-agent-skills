@@ -41,6 +41,7 @@ from workflows import (
     TOKEN_CLAIM_SPANS,
     TOKEN_STEP_PERMISSIONS,
     TOKEN_STEPS,
+    VALIDATE_PULL_REQUEST_TRIGGERS,
     WORKFLOW_GUARDS,
     WorkflowSyntaxError,
     action_pins,
@@ -1930,6 +1931,48 @@ class ValidateTextFixtures(unittest.TestCase):
             validate_text_problems(moved),
         )
 
+    def test_text_passed_through_a_steps_env_or_with_or_a_jobs_env_fails(self) -> None:
+        validate = "  validate:\n    runs-on: x\n    steps:\n"
+        through_env = "      - name: Pass\n        env:\n          ARGS: --pr-body\n"
+        through_with = "      - name: Pass\n        uses: x@y\n        with:\n          args: --pr-title\n"
+        job_env = "  validate:\n    runs-on: x\n    env:\n      TEXT: pull_request.title\n    steps:\n"
+        for drifted, problem in (
+            (
+                VALIDATE_TEXT.replace(validate, validate + through_env),
+                "the validate job's step 'Pass' reads the pull request's text, '--pr-body'",
+            ),
+            (
+                VALIDATE_TEXT.replace(validate, validate + through_with),
+                "the validate job's step 'Pass' reads the pull request's text, '--pr-title'",
+            ),
+            (
+                VALIDATE_TEXT.replace(validate, job_env),
+                "the validate job's env reads the pull request's text, 'pull_request.title'",
+            ),
+            (
+                VALIDATE_TEXT.replace("jobs:\n", "env:\n  TEXT: pull_request.body\n\njobs:\n", 1),
+                "the workflow's env reads the pull request's text, 'pull_request.body'",
+            ),
+        ):
+            with self.subTest(problem=problem):
+                self.assertIn(problem, validate_text_problems(drifted))
+
+    def test_a_comment_that_names_the_text_options_is_not_a_read(self) -> None:
+        comment = "          # The legs never pass --pr-title or --pr-body.\n"
+        commented = VALIDATE_TEXT.replace(
+            '      - run: test "$WINDOWS" = success\n',
+            f'      - run: |\n{comment}          test "$WINDOWS" = success\n',
+        )
+        self.assertEqual([], validate_text_problems(commented))
+
+    def test_an_empty_workflow_is_refused_never_passed(self) -> None:
+        problems = validate_text_problems("")
+        self.assertIn(f"validation runs on pull request events None, not {VALIDATE_PULL_REQUEST_TRIGGERS}", problems)
+        for job in ("suite", "linux", "macos"):
+            with self.subTest(job=job):
+                whole = f"the {job} job's step 'Run repository validation' does not run LEG_VALIDATION_LINES whole"
+                self.assertIn(whole, problems)
+
 
 # The title-and-body workflow as text_workflow_problems holds it, every action pin a placeholder.
 TEXT_WORKFLOW_FIXTURE = (
@@ -1955,6 +1998,12 @@ TEXT_WORKFLOW_FIXTURE = (
 
 
 class TextWorkflowFixtures(unittest.TestCase):
+    def test_an_empty_workflow_is_refused_never_passed(self) -> None:
+        problems = text_workflow_problems("")
+        self.assertIn("the workflow's name is not 'Pull request title and body'", problems)
+        self.assertTrue(any(problem.startswith("the check runs on pull request events None") for problem in problems))
+        self.assertTrue(any(problem.startswith("the workflow's jobs are []") for problem in problems), problems)
+
     def test_the_check_is_named_as_branch_protection_requires_it(self) -> None:
         # Pinned against the literal, not the constant: the job's name is the context branch protection requires.
         self.assertIn("    name: Pull request title and body\n", TEXT_WORKFLOW_FIXTURE)
