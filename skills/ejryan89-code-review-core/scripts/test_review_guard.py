@@ -16,7 +16,7 @@ import tempfile
 import time
 import unittest
 from collections.abc import Callable, Iterator
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, ClassVar, override
 from unittest import mock
 
@@ -91,6 +91,15 @@ def gone_runs_unread() -> Any:
         return read_file(path, **options)
 
     return read
+
+
+def piece_run_folders(root: Path) -> list[tuple[int, str, Path]]:
+    """Each piece of the builder corpus, numbered, with the run folder its case makes under `root`, under a folder named
+    by its number, since two pieces may name one folder on Windows, as `\\` and `\\\\` do."""
+    return [
+        (number, piece, root / f"piece-{number}" / f"x{piece}y" / "code-review-run-e")
+        for number, piece in enumerate(dict.fromkeys(CORPUS_PIECES))
+    ]
 
 
 def make_run(folder: Path, roles: list[str], *, entrypoint: bool = False) -> Path:
@@ -2159,11 +2168,16 @@ class BashTests(GuardFixture):
                     written = filled(command, values["path" if "<path>" in command else "pattern"])
                     self.assertIsNone(self.decide("Bash", agent=f"agent-{ord(quote)}", command=written))
 
+    def test_each_piece_s_run_folder_is_a_folder_of_its_own_on_windows_too(self) -> None:
+        # Windows reads `\` and `\\` in a path as one separator and compares names without case, so two pieces whose
+        # folders it reads as one would share a run, and the second's claim would meet the first's held attempt.
+        folders = [str(PureWindowsPath(folder)).casefold() for _, piece, folder in piece_run_folders(self.root)]
+        self.assertEqual(len(folders), len(set(folders)), [f for f in folders if folders.count(f) > 1])
+
     def test_a_run_folder_holding_each_piece_prepare_accepts_keeps_both_source_commands(self) -> None:
         # One case of each piece of the builder corpus through the hook's own judgment, with a real run folder: a run
         # path prepare accepts gives commands the guard allows. Windows names no file with `*` or `?`.
-        for number, piece in enumerate(dict.fromkeys(CORPUS_PIECES)):
-            folder = self.root / f"x{piece}y" / "code-review-run-e"
+        for number, piece, folder in piece_run_folders(self.root):
             if "\0" in piece or guard.unquotable_command_path("run", folder) is not None:
                 continue
             if sys.platform == "win32" and piece in "*?":
