@@ -60,6 +60,10 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   throwaway folder and places the reviewer's files there from the checkout, in both trees: its `SKILL.md`,
   `references/`, `scripts/` but its regression suites, and every file its manifest declares. The fixtures hold no copy
   that could drift from the skill under test, the copy is removed when the run ends, and the rows are the reviewer's.
+- **A held file.** Any fixture may hold a file of its trees under its name with `.fixture` appended, such as Python a
+  reviewer reviews or a condition script the fixture's manifest names, which validation would otherwise lint and
+  type-check as this repository's own. A run reviews a throwaway copy of such a fixture with each held file restored
+  to its name, and removes the copy when it ends; a fixture that holds none is reviewed in place.
 - **A trigger scenario** judges a skill's description rather than its work. Its `scenario.json` names a shipped
   skill the model may start, with `"mode": "trigger"`, a list of `requests` a user might type that should start it,
   drawn from its description's "Use it when" sentence, and two lists of near misses that should not: `near_misses`,
