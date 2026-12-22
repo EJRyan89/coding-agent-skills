@@ -1091,10 +1091,12 @@ class ReleaseProcedureTests(unittest.TestCase):
     def test_the_release_procedure_writes_the_section_before_tagging(self) -> None:
         root = Path(__file__).resolve().parents[2]
         text = (root / "docs" / "releasing.md").read_text(encoding="utf-8")
-        before_tagging = text.split("## Before tagging", 1)[1].split("\n## ", 1)[0]
+        before_tagging = markdown_sections.markdown_section(text, "## Before tagging")
+        assert before_tagging is not None
         self.assertIn("python tools/release_notes.py vX.Y.Z --write", before_tagging)
         # The tag waits for the check that the committed section holds every entry main carries.
-        tagging = text.split("\n## Tagging", 1)[1].split("\n## ", 1)[0]
+        tagging = markdown_sections.markdown_section(text, "## Tagging")
+        assert tagging is not None
         self.assertIn("python tools/release_notes.py vX.Y.Z --check --notes '<file>'", tagging)
         # The notes carry the line --counts prints, and the check the tag waits on holds it.
         self.assertIn("python tools/release_notes.py vX.Y.Z --counts", tagging)

@@ -33,6 +33,7 @@ import link_probe
 import markdown_literal
 import pytest
 from folder_walk import SKIPPED_FOLDERS
+from markdown_sections import markdown_section
 from test_path_containment import resolving_as_python_312
 
 OWNERSHIP = audit.OWNERSHIP_MARKER
@@ -2959,7 +2960,8 @@ class CopilotConfigurationTests(unittest.TestCase):
         text = (Path(audit.__file__).resolve().parent.parent / "references/report-schema.md").read_text(
             encoding="utf-8"
         )
-        envelope = text[text.index("## Report Envelope") : text.index("## Finding Structure")]
+        envelope = markdown_section(text, "## Report Envelope")
+        assert envelope is not None
         self.assertEqual(documented, set(re.findall(r"^- `([a-z-]+)`", envelope, re.MULTILINE)))
         self.assertEqual(documented, set(audit.SCOPE_STATUSES))
         bullet = next(line for line in envelope.split("\n- ") if line.startswith("`manifest-declared-only`"))
@@ -5509,7 +5511,8 @@ class ReportSchemaReferenceTests(unittest.TestCase):
 
     def test_the_finding_table_names_exactly_the_fields_a_finding_has(self) -> None:
         text = self.REFERENCE.read_text(encoding="utf-8")
-        section = text[text.index("## Finding Structure") : text.index("## Severities")]
+        section = markdown_section(text, "## Finding Structure")
+        assert section is not None
         documented = [line.split("|")[1].strip().strip("`") for line in section.splitlines() if line.startswith("| `")]
         self.assertEqual(["severity", "check", "path", "line", "message"], documented)
         self.assertEqual(documented, [field.name for field in dataclasses.fields(audit.Finding)])
@@ -10162,7 +10165,8 @@ class GeneratorPathTests(unittest.TestCase):
 
     def test_the_skill_takes_the_generator_from_the_engines_inventory_finding(self) -> None:
         skill = (self.SKILL_DIRECTORY / "SKILL.md").read_text(encoding="utf-8")
-        step = skill[skill.index("## 3. Optional operational validation") :]
+        step = markdown_section(skill, "## 3. Optional operational validation")
+        assert step is not None
         self.assertIn('`{{PYTHON}} -B "<path>" --check`', step)
         self.assertIn("message begins `Generator script found:` in the engine's `--json` report", step)
         for candidate in audit.GENERATOR_CANDIDATES:

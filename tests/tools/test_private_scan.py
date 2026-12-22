@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from git_client import GitClient, GitError, GitResult, subcommand
-from markdown_sections import find_fences
+from markdown_sections import find_fences, markdown_section
 
 from deployer import platform_support
 from tools import context_probe, private_scan
@@ -743,7 +743,8 @@ def test_the_entry_point_scans_its_own_checkout(tmp_path: Path) -> None:
 
 def test_the_release_procedure_runs_the_scan_as_one_command_line() -> None:
     text = RELEASING.read_text(encoding="utf-8")
-    before_tagging = text.split("\n## Before tagging\n", 1)[1].split("\n## ", 1)[0]
+    before_tagging = markdown_section(text, "## Before tagging")
+    assert before_tagging is not None
     step = before_tagging[before_tagging.index("**Private-name scan.**") :].split("\n4. ", 1)[0]
     lines = step.splitlines()
     fence = find_fences(lines)[0]
@@ -757,7 +758,8 @@ def test_the_release_procedure_runs_the_scan_as_one_command_line() -> None:
 
 def test_the_tag_is_cut_at_the_commit_the_scan_read_again() -> None:
     text = RELEASING.read_text(encoding="utf-8")
-    tagging = text.split("\n## Tagging\n", 1)[1].split("\n## ", 1)[0]
+    tagging = markdown_section(text, "## Tagging")
+    assert tagging is not None
     lines = tagging.splitlines()
     commands = [
         line.strip()

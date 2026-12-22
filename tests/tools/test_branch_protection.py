@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from github_client import CommandResult, GitHubClient, GitHubError, GitHubErrorKind
+from markdown_sections import markdown_section
 
 from tools import branch_protection
 
@@ -311,7 +312,8 @@ class DocumentationTests(unittest.TestCase):
     def test_contributing_states_the_invariants_and_the_check(self) -> None:
         text = (REPOSITORY_ROOT / ".github/CONTRIBUTING.md").read_text(encoding="utf-8")
         self.assertIn("## How `main` is protected", text)
-        section = text.split("## How `main` is protected", 1)[1].split("\n## ", 1)[0]
+        section = markdown_section(text, "## How `main` is protected")
+        assert section is not None
         for phrase in (
             "`Validation`",
             "up to date",
@@ -333,19 +335,22 @@ class DocumentationTests(unittest.TestCase):
 
     def test_contributing_states_the_issue_settings_and_the_check(self) -> None:
         text = (REPOSITORY_ROOT / ".github/CONTRIBUTING.md").read_text(encoding="utf-8")
-        section = text.split("\n## Questions\n", 1)[1].split("\n## ", 1)[0]
+        section = markdown_section(text, "## Questions")
+        assert section is not None
         for phrase in ("Discussions stay off", "blank issues stay off", "python tools/branch_protection.py"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, section)
 
     def test_the_release_procedure_confirms_protection_before_tagging(self) -> None:
         text = (REPOSITORY_ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
-        before_tagging = text.split("## Before tagging", 1)[1].split("\n## ", 1)[0]
+        before_tagging = markdown_section(text, "## Before tagging")
+        assert before_tagging is not None
         self.assertIn("python tools/branch_protection.py", before_tagging)
 
     def test_the_release_procedure_checks_the_security_settings_with_the_tool(self) -> None:
         text = (REPOSITORY_ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
-        before_tagging = text.split("## Before tagging", 1)[1].split("\n## ", 1)[0]
+        before_tagging = markdown_section(text, "## Before tagging")
+        assert before_tagging is not None
         step = required_step(r"(?m)^5\. \*\*Security settings\.\*\* .*$", before_tagging)
         for phrase in (
             "python tools/branch_protection.py",

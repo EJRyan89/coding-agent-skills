@@ -1617,7 +1617,8 @@ class VersionTests(unittest.TestCase):
         }
         self.assertEqual(floors, catalogued)
         text = (REPOSITORY_ROOT / "docs" / "dependency-updates.md").read_text(encoding="utf-8")
-        section = text.split("\n## Runtime tool floors\n", 1)[1].split("\n## ", 1)[0]
+        section = markdown_section(text, "## Runtime tool floors")
+        assert section is not None
         self.assertEqual(floors, dict(re.findall(r"(?m)^\| `([a-z-]+)` \| ([0-9.]+) \|", section)))
         self.assertIs(MINIMUMS, tools.SKILL_TOOLS["pdftotext"].provider_minimum)
         self.assertEqual({"Xpdf": (4, 6), "Poppler": (26, 10, 0)}, MINIMUMS)

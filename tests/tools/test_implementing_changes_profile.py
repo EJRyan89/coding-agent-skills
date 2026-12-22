@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import frontmatter
-from markdown_sections import document_headings, top_level_sections
+from markdown_sections import document_headings, markdown_section, top_level_sections
 from text_lines import LINE_BREAK
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -87,7 +87,8 @@ class ImplementingChangesProfileTest(unittest.TestCase):
         self.assertLess(steps.index("Bug class"), steps.index("Implement"))
 
     def test_step_8_drafts_brings_current_checks_pushes_then_opens(self) -> None:
-        section = SKILL.read_text(encoding="utf-8").split("## 8. Pull request", 1)[1]
+        section = markdown_section(SKILL.read_text(encoding="utf-8"), "## 8. Pull request")
+        assert section is not None
         steps = [
             "1. Draft the body",
             "pull_request.py draft --closes",
@@ -106,7 +107,8 @@ class ImplementingChangesProfileTest(unittest.TestCase):
         self.assertIn("upgrade note", section)
 
     def test_skill_hands_over_the_title_and_the_upgrade_note_with_the_plan(self) -> None:
-        plan = SKILL.read_text(encoding="utf-8").split("## 5. Plan", 1)[1].split("## 6.", 1)[0]
+        plan = markdown_section(SKILL.read_text(encoding="utf-8"), "## 5. Plan")
+        assert plan is not None
         self.assertIn("- the pull request's title, and whether the change owes an upgrade note", plan)
 
     def test_profile_states_both_starts_and_the_base_rules(self) -> None:
@@ -150,7 +152,8 @@ class ImplementingChangesProfileTest(unittest.TestCase):
 
     def test_skill_checks_each_fact_of_a_revert_by_its_command_and_asks_for_the_design(self) -> None:
         text = SKILL.read_text(encoding="utf-8")
-        bug_class = text.split("## 3. Bug class", 1)[1].split("## 4.", 1)[0]
+        bug_class = markdown_section(text, "## 3. Bug class")
+        assert bug_class is not None
         for command in (
             "git merge-base --is-ancestor '<commit>' '<base>'",
             "git tag --contains '<commit>'",
@@ -160,7 +163,8 @@ class ImplementingChangesProfileTest(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertIn(f"`{command}`", bug_class)
-        gate = text.split("## 4. Size gate and lessons", 1)[1].split("## 5.", 1)[0]
+        gate = markdown_section(text, "## 4. Size gate and lessons")
+        assert gate is not None
         self.assertIn("A change that adds a mechanism, as *Size gate* defines one", gate)
         self.assertIn("write no code until the review is back", gate)
 
@@ -218,7 +222,8 @@ class ImplementingChangesProfileTest(unittest.TestCase):
                 self.assertRegex(text, "applies none of (a|the) template's labels")
 
     def test_step_8_pastes_no_title_into_a_command(self) -> None:
-        section = SKILL.read_text(encoding="utf-8").split("## 8. Pull request", 1)[1]
+        section = markdown_section(SKILL.read_text(encoding="utf-8"), "## 8. Pull request")
+        assert section is not None
         commands = re.findall(r"^ *```bash\n *(.+)\n *```$", section, flags=re.MULTILINE)
         self.assertEqual(3, len(commands), commands)
         for command in commands:
