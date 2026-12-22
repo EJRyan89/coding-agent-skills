@@ -1009,6 +1009,7 @@ MYPY_ERROR_CODES = [
     "overload-cannot-match",
     "overload-overlap",
     "override",
+    "performance-limit",
     "possibly-undefined",
     "prop-decorator",
     "redundant-cast",
