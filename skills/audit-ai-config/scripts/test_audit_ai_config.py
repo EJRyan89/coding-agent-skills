@@ -1122,7 +1122,7 @@ class CommandLineTests(unittest.TestCase):
         data = json.loads("\n".join(lines))
         self.assertEqual(1, code)
         self.assertEqual(("unconfigured", 1), (data["authority"], data["exitCode"]))
-        self.assertEqual({"repository", "authority", "scopeStatus", "exitCode", "findings"}, set(data))
+        self.assertEqual({"repository", "authority", "scopeStatus", "exitCode", "findings", "review"}, set(data))
 
     def test_a_json_report_is_printed_as_format_json_writes_it_with_nothing_after(self) -> None:
         (self.root / ".git").mkdir()
@@ -3159,11 +3159,11 @@ class OutputFormatTests(unittest.TestCase):
 
     def test_json_output_is_two_space_indented_in_its_fields_order_with_text_past_ascii_kept(self) -> None:
         # references/report-schema.md documents the report, which a person reads, so its bytes are fixed.
-        result = dataclasses.replace(audit.audit(self.root), repository="C:/caf\u00e9", findings=[])
+        result = dataclasses.replace(audit.audit(self.root), repository="C:/caf\u00e9", findings=[], review=[])
         self.assertEqual(
             '{\n  "repository": "C:/caf\u00e9",\n  "authority": "conforming",\n  "scopeStatus": '
             + json.dumps(result.scope_status)
-            + ',\n  "exitCode": 0,\n  "findings": []\n}\n',
+            + ',\n  "exitCode": 0,\n  "findings": [],\n  "review": []\n}\n',
             audit.format_json(result),
         )
 
@@ -3238,7 +3238,7 @@ class OutputFormatTests(unittest.TestCase):
     def test_json_output_has_no_summary(self) -> None:
         data = json.loads(audit.format_json(audit.audit(self.root)))
         self.assertEqual(
-            {"repository", "authority", "scopeStatus", "exitCode", "findings"},
+            {"repository", "authority", "scopeStatus", "exitCode", "findings", "review"},
             set(data),
         )
         self.assertNotIn("SUMMARY", audit.format_json(audit.audit(self.root)))
@@ -5481,6 +5481,14 @@ class ReportSchemaReferenceTests(unittest.TestCase):
                     "Frontmatter must use key: value entries, block scalars, block lists, or nested mappings",
                 ),
             ],
+            review=[
+                audit.ReviewFile(".github/copilot-instructions.md"),
+                audit.ReviewFile(
+                    "CLAUDE.md",
+                    "it lies behind CLAUDE.md, a link that leads out of the repository, which the audit does not "
+                    "follow",
+                ),
+            ],
         )
 
     def test_the_markdown_example_is_the_report_the_engine_prints(self) -> None:
@@ -5498,7 +5506,10 @@ class ReportSchemaReferenceTests(unittest.TestCase):
             key = re.split(r"[\t ]", line)[0]
             if key not in printed:
                 printed.append(key)
-        self.assertEqual(["REPOSITORY", "AUTHORITY", "SCOPE", "RESULT", "SUMMARY", "FINDING", "SOURCE"], documented)
+        self.assertEqual(
+            ["REPOSITORY", "AUTHORITY", "SCOPE", "RESULT", "SUMMARY", "FINDING", "REVIEW", "UNREVIEWED", "SOURCE"],
+            documented,
+        )
         self.assertEqual(documented, printed)
 
     def test_the_json_example_is_the_report_the_engine_prints(self) -> None:
@@ -5680,6 +5691,121 @@ class ReportFormatTests(unittest.TestCase):
     def test_json_findings_carry_no_detail(self) -> None:
         data = json.loads(audit.format_json(audit.AuditResult(findings=[audit.Finding("INFO", "scope")])))
         self.assertEqual({"severity", "check", "path", "line", "message"}, set(data["findings"][0]))
+
+
+UNPRINTABLE_REASON = (
+    "its path holds a character a line shows only as a space or an escape, or ends in whitespace a line drops, so the "
+    "path printed names another file"
+)
+
+
+class ReviewLinesTests(unittest.TestCase):
+    """The files step 2 reads: the relay's REVIEW lines and --json's review array name each source a surface's
+    effective-sources layering finding counts that the engine would read itself, and an UNREVIEWED line each one it
+    would not, with the reason."""
+
+    @override
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name) / "repo"
+        (self.root / ".git").mkdir(parents=True)
+        self.outside = Path(self.temp.name) / "outside"
+        self.outside.mkdir()
+
+    def review_lines(self) -> tuple[list[str], list[str]]:
+        """The relay's lines, and its REVIEW and UNREVIEWED lines."""
+        lines = audit.format_relay(audit.audit(self.root)).splitlines()
+        return lines, [line for line in lines if line.startswith(("REVIEW\t", "UNREVIEWED\t"))]
+
+    def test_each_effective_source_gets_a_review_line_after_the_findings_and_the_json_carries_the_same(self) -> None:
+        _write_fixture(
+            self.root,
+            {
+                "CLAUDE.md": AGENTS_TEXT,
+                "AGENTS.md": AGENTS_TEXT,
+                "GEMINI.md": AGENTS_TEXT,
+                ".github/copilot-instructions.md": AGENTS_TEXT,
+                ".github/instructions/a.instructions.md": AGENTS_TEXT,
+                ".github/instructions/sub/b.instructions.md": AGENTS_TEXT,
+                ".github/instructions/notes.md": AGENTS_TEXT,
+                ".claude/rules/style.md": AGENTS_TEXT,
+            },
+        )
+        lines, review = self.review_lines()
+        expected = [
+            ".claude/rules/style.md",
+            ".github/copilot-instructions.md",
+            ".github/instructions/a.instructions.md",
+            ".github/instructions/sub/b.instructions.md",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "GEMINI.md",
+        ]
+        self.assertEqual([f"REVIEW\t{name}" for name in expected], review)
+        last_finding = max(index for index, line in enumerate(lines) if line.startswith("FINDING"))
+        self.assertEqual(lines[last_finding + 1 :], review)
+        data = json.loads(audit.format_json(audit.audit(self.root)))
+        self.assertEqual([{"path": name, "unreviewed": None} for name in expected], data["review"])
+
+    def test_no_source_is_listed_where_no_surface_in_scope_has_an_effective_source_list(self) -> None:
+        # A root AGENTS.md alone shows Codex, whose layering findings name its one root file, not an effective set.
+        _write_fixture(self.root, {"AGENTS.md": AGENTS_TEXT})
+        _, review = self.review_lines()
+        self.assertEqual([], review)
+        self.assertEqual([], json.loads(audit.format_json(audit.audit(self.root)))["review"])
+
+    def test_a_source_behind_a_link_out_is_unreviewed_and_still_an_effective_source(self) -> None:
+        (self.outside / "CLAUDE.md").write_text(AGENTS_TEXT, encoding="utf-8")
+        _link_directory(self.outside, self.root / ".claude")
+        _write_fixture(self.root, {".github/copilot-instructions.md": AGENTS_TEXT})
+        lines, review = self.review_lines()
+        reason = "it lies behind .claude, a link that leads out of the repository, which the audit does not follow"
+        self.assertEqual(
+            ["UNREVIEWED\t.claude/CLAUDE.md\t" + reason, "REVIEW\t.github/copilot-instructions.md"], review
+        )
+        self.assertIn(
+            "FINDING\tINFO\tlayering\t\t\tCopilot CLI/app: effective sources: .claude/CLAUDE.md, "
+            ".github/copilot-instructions.md",
+            lines,
+        )
+        self.assertEqual(
+            {"path": ".claude/CLAUDE.md", "unreviewed": reason},
+            json.loads(audit.format_json(audit.audit(self.root)))["review"][0],
+        )
+
+    def test_a_path_instruction_behind_a_link_out_or_in_a_nested_checkout_is_never_listed(self) -> None:
+        (self.outside / "b.instructions.md").write_text(AGENTS_TEXT, encoding="utf-8")
+        _link_directory(self.outside, self.root / ".github/instructions/shared")
+        _write_fixture(
+            self.root,
+            {
+                ".github/copilot-instructions.md": AGENTS_TEXT,
+                ".github/instructions/a.instructions.md": AGENTS_TEXT,
+                ".github/instructions/vendor/c.instructions.md": AGENTS_TEXT,
+            },
+        )
+        (self.root / ".github/instructions/vendor/.git").mkdir()
+        _, review = self.review_lines()
+        self.assertEqual(
+            ["REVIEW\t.github/copilot-instructions.md", "REVIEW\t.github/instructions/a.instructions.md"], review
+        )
+
+    def test_a_source_whose_path_a_line_cannot_print_as_it_is_is_unreviewed(self) -> None:
+        name = ".github/instructions/zero\u200dwidth.instructions.md"
+        _write_fixture(self.root, {".github/copilot-instructions.md": AGENTS_TEXT, name: AGENTS_TEXT})
+        _, review = self.review_lines()
+        self.assertEqual(
+            [
+                "REVIEW\t.github/copilot-instructions.md",
+                f"UNREVIEWED\t{flat_text.flat_text(name)}\t{UNPRINTABLE_REASON}",
+            ],
+            review,
+        )
+        self.assertEqual(
+            {"path": name, "unreviewed": UNPRINTABLE_REASON},
+            json.loads(audit.format_json(audit.audit(self.root)))["review"][1],
+        )
 
 
 class RootNameTests(unittest.TestCase):

@@ -221,12 +221,22 @@ SCOPE_STATUSES = (
 )
 
 
+@dataclass(frozen=True)
+class ReviewFile:
+    """A source a surface's effective-sources layering finding counts, which the skill's step 2 reads for
+    contradictions: `unreviewed` is None for one the engine would read itself, else why step 2 must not open it."""
+
+    path: str
+    unreviewed: str | None = None
+
+
 @dataclass
 class AuditResult:
     repository: str = ""
     authority: str = "unknown"
     scope_status: str = "not-applicable"
     findings: list[Finding] = field(default_factory=list)
+    review: list[ReviewFile] = field(default_factory=list)
 
     @property
     def result(self) -> str:
@@ -3090,13 +3100,11 @@ def _nested_codex_instructions(root: Path, sources: InstructionSources) -> list[
     return findings
 
 
-def _layering_copilot_cli(sources: InstructionSources, no_source: str) -> list[Finding]:
-    """The instruction files Copilot CLI and the Copilot app load: its command reference reads the rules under
-    .claude/rules the way it reads .github/instructions. A root AGENTS.md that only redirects to a CLAUDE.md the
-    repository does not hold is no source of its own; when it is the only one, the redirect is all they load, a
-    finding of severity `no_source`, as for Codex."""
+def _copilot_cli_sources(sources: InstructionSources) -> list[str]:
+    """The instruction files and folders Copilot CLI and the Copilot app load, in the order their finding names them:
+    a root AGENTS.md that only redirects to a CLAUDE.md the repository does not hold is none."""
     broken_redirect = sources.agents_md and sources.agents_redirects and not sources.project_claude_md
-    effective = [
+    return [
         name
         for name, present in (
             ("CLAUDE.md", sources.claude_md),
@@ -3109,6 +3117,15 @@ def _layering_copilot_cli(sources: InstructionSources, no_source: str) -> list[F
         )
         if present
     ]
+
+
+def _layering_copilot_cli(sources: InstructionSources, no_source: str) -> list[Finding]:
+    """The instruction files Copilot CLI and the Copilot app load: its command reference reads the rules under
+    .claude/rules the way it reads .github/instructions. A root AGENTS.md that only redirects to a CLAUDE.md the
+    repository does not hold is no source of its own; when it is the only one, the redirect is all they load, a
+    finding of severity `no_source`, as for Codex."""
+    broken_redirect = sources.agents_md and sources.agents_redirects and not sources.project_claude_md
+    effective = _copilot_cli_sources(sources)
     if broken_redirect and not effective:
         first = _redirect_finding("Copilot CLI/app", sources, no_source)[0]
     elif effective:
@@ -3205,11 +3222,10 @@ def _layering_cloud_agent(root: Path, sources: InstructionSources, no_source: st
     return findings
 
 
-def _layering_code_review(root: Path, sources: InstructionSources) -> list[Finding]:
-    """Code review reads a root AGENTS.md, CLAUDE.md, GEMINI.md, REVIEW.md, copilot-instructions, and path-specific
-    instructions from the pull request's head branch, so a redirect-only AGENTS.md adds nothing of its own but the
-    CLAUDE.md it names is read directly."""
-    review_sources = [
+def _code_review_sources(root: Path, sources: InstructionSources) -> list[str]:
+    """The instruction files and folder Copilot code review reads, in the order its finding names them: a root
+    AGENTS.md that only redirects adds nothing of its own."""
+    return [
         name
         for name, present in (
             ("AGENTS.md", sources.agents_md and not sources.agents_redirects),
@@ -3221,6 +3237,51 @@ def _layering_code_review(root: Path, sources: InstructionSources) -> list[Findi
         )
         if present
     ]
+
+
+def review_files(root: Path, scope: dict[str, Any]) -> list[ReviewFile]:
+    """The files the skill's step 2 reads for contradictions: each source the effective-sources layering finding of a
+    surface in `scope` counts, Copilot CLI and app's and code review's, a folder by the files its own walk finds,
+    which leaves out a link that leads out, a nested checkout, and a loop. A fixed file the finding counts behind a link
+    that leads out, which the runtime loads, or one a line cannot print as it is, is listed with why step 2 must not
+    open it, so the skill reads only what the engine would read itself."""
+    surfaces = set(scope.get("surfaces", []))
+    sources = _instruction_sources(root)
+    names: set[str] = set()
+    if {"copilot_cli", "copilot_app"} & surfaces:
+        names.update(_copilot_cli_sources(sources))
+    if "code_review" in surfaces:
+        names.update(_code_review_sources(root, sources))
+    paths: set[Path] = set()
+    for name in names:
+        if name == ".github/instructions":
+            paths.update(walk_files(root, root / name, _is_path_instructions).paths)
+        elif name == CLAUDE_RULES:
+            paths.update(walk_files(root, root / name, _is_markdown).paths)
+        else:
+            paths.add(root / name)
+    return [_review_file(root, path) for path in sorted(paths, key=lambda path: path.relative_to(root).as_posix())]
+
+
+def _review_file(root: Path, path: Path) -> ReviewFile:
+    """`path` as step 2 may read it, or with why it must not."""
+    relative = path.relative_to(root).as_posix()
+    try:
+        _refuse_outside_link(root, path)
+    except OSError as error:
+        # OutsideLinkError names the link; any other error is a step whose kind could not be examined.
+        reason = str(error) if isinstance(error, OutsideLinkError) else f"it cannot be examined: {error}"
+        return ReviewFile(relative, reason)
+    if not prints_as_is(relative, flat_text):
+        return ReviewFile(relative, UNPRINTABLE_REASON)
+    return ReviewFile(relative)
+
+
+def _layering_code_review(root: Path, sources: InstructionSources) -> list[Finding]:
+    """Code review reads a root AGENTS.md, CLAUDE.md, GEMINI.md, REVIEW.md, copilot-instructions, and path-specific
+    instructions from the pull request's head branch, so a redirect-only AGENTS.md adds nothing of its own but the
+    CLAUDE.md it names is read directly."""
+    review_sources = _code_review_sources(root, sources)
     if review_sources:
         first = Finding(
             severity="INFO",
@@ -5110,6 +5171,7 @@ def _authority_and_checks(root: Path, result: AuditResult) -> None:
         result.findings.extend(scope_findings)
         layering_scope = derive_file_scope(root, scheme=False)
         result.findings.extend(_support_checks(root, {}, layering_scope, scheme=False))
+        result.review = review_files(root, layering_scope)
         result.findings.extend(check_limitations(root, {}, scheme=False))
 
 
@@ -5134,6 +5196,7 @@ def _scheme_checks(root: Path, result: AuditResult, manifest: dict[str, Any]) ->
     # collision check below keeps to a declared scope: it guards a generator's writes, and without one nothing writes.
     layering_scope = derive_file_scope(root) if result.scope_status == "file-derived" else manifest or {}
     result.findings.extend(_support_checks(root, manifest or {}, layering_scope, scheme=True))
+    result.review = review_files(root, layering_scope)
 
     # Step 7: Behavioral constraints, the rules of the scheme's own repository
     result.findings.extend(check_behavioral_constraints(root))
@@ -5247,10 +5310,11 @@ def relayed(finding: Finding) -> bool:
 
 # What a relayed FINDING's message adds when its path would not print as it is, so the agent, which reads the file a
 # finding names by its printed path, never opens another file in its place.
-UNPRINTABLE_PATH = (
-    " — its path holds a character a line shows only as a space or an escape, or ends in whitespace a line drops, so"
-    " the path printed names another file"
+UNPRINTABLE_REASON = (
+    "its path holds a character a line shows only as a space or an escape, or ends in whitespace a line drops, so the "
+    "path printed names another file"
 )
+UNPRINTABLE_PATH = " — " + UNPRINTABLE_REASON
 
 
 def relayed_message(finding: Finding) -> str:
@@ -5262,7 +5326,8 @@ def relayed_message(finding: Finding) -> str:
 
 def format_relay(result: AuditResult, sources: dict[str, tuple[Source, ...]] | None = None) -> str:
     """The report the skill relays as printed: the authority and scope, the RESULT and SUMMARY lines, a FINDING line
-    for each finding `relayed` keeps, and with `sources` a SOURCE line for each source of a check the findings name.
+    for each finding `relayed` keeps, a REVIEW line for each file step 2 reads and an UNREVIEWED line, with why, for
+    each it must not, and with `sources` a SOURCE line for each source of a check the findings name.
     Every field the repository controls is plain text on its line, through flat_text, never a character entity; a
     finding whose path that changes says so (`relayed_message`)."""
     lines = [
@@ -5277,6 +5342,12 @@ def format_relay(result: AuditResult, sources: dict[str, tuple[Source, ...]] | N
         fact_line("FINDING", f.severity, f.check, f.path or "", "" if f.line is None else f.line, relayed_message(f))
         for f in sorted_findings
         if relayed(f)
+    ]
+    lines += [
+        fact_line("REVIEW", review.path)
+        if review.unreviewed is None
+        else fact_line("UNREVIEWED", review.path, review.unreviewed)
+        for review in result.review
     ]
     if sources is not None:
         lines += [
@@ -5294,6 +5365,7 @@ def format_json(result: AuditResult, sources: dict[str, tuple[Source, ...]] | No
         "scopeStatus": _validated_scope_status(result.scope_status),
         "exitCode": result.exit_code,
         "findings": [asdict(f) for f in result.sorted_findings()],
+        "review": [asdict(review) for review in result.review],
     }
     if sources is not None:
         output["provenance"] = {
