@@ -15,7 +15,7 @@ Finding format, severities, and output modes for the audit engine.
 
 ## Report Envelope
 
-The Markdown, relay, and JSON reports include repository `authority` plus `scopeStatus`.
+The Markdown, relay, and JSON reports include repository `authority` plus `scopeStatus`. The JSON report also names the repository's folder, `repository`, and its absolute path as the engine resolved it, `root`, which step 3 of the skill runs a generator from.
 `scopeStatus` is one of these values:
 
 - `independently-derived` when literal generator target declarations were read and statically compared to the
@@ -135,6 +135,7 @@ nothing, such as a bidirectional override, a zero-width space, or a variation se
 ```json
 {
   "repository": "{repo_name}",
+  "root": "{repo_root}",
   "authority": "conforming",
   "scopeStatus": "independently-derived",
   "exitCode": 1,

@@ -13,7 +13,7 @@ What the audit engine checks and why. Each check maps to a function in `scripts/
 
 ## Read-Only Safety Model
 
-The engine never writes, modifies, or deletes files. It does not run generators, tests, hooks, MCP servers, package installers, authentication commands, or autofix modes, and it makes no network requests. All parsing is static. An MCP server can mutate external state even when the audit writes no files, so the handshake in `scripts/mcp_handshake.py` and the generator's `--check` are a separate opt-in step that needs explicit user authorization.
+The engine never writes, modifies, or deletes files. It does not run generators, tests, hooks, MCP servers, package installers, authentication commands, or autofix modes, and it makes no network requests. All parsing is static. Without `--root`, the engine looks for the repository from the folder it was started in, upward: in that folder and each folder above it, it reads only its `.git` entry's own metadata, never a file, until it finds one, and it reads nothing else outside the repository. An MCP server can mutate external state even when the audit writes no files, so the handshake in `scripts/mcp_handshake.py` and the generator's `--check` are a separate opt-in step that needs explicit user authorization.
 
 ## Order of Checks
 
