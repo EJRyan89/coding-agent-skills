@@ -34,6 +34,7 @@ import review_specialists
 import skill_inventory
 import snapshot_manifest
 from console import run_main
+from markdown_sections import markdown_section
 from test_review_confinement import process_spy, read_spy
 
 # The condition protocol's variables and the file bound, as ejryan89-code-review-core names them, each pinned to its
@@ -1193,7 +1194,8 @@ class JudgmentTests(unittest.TestCase):
 
     def test_the_skill_reads_the_rules_at_step_4(self) -> None:
         text = (self.REFERENCES.parent / "SKILL.md").read_text(encoding="utf-8")
-        step = text.partition("## Step 4")[2].partition("## Step 5")[0]
+        step = markdown_section(text, "## Step 4 — Token footprint")
+        assert step is not None
         self.assertIn(
             "Read `${CLAUDE_SKILL_DIR}/references/judgment.md`; it holds the rules Steps 4 to 7 apply to the lines"
             " below.",

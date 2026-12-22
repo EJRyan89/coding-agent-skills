@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import sys
 
 import json_writer
@@ -182,12 +183,11 @@ def _skill_lines(src: source.Source, owned: manifest.Ownership, checkout: bool) 
 
 
 def _setting_lines() -> list[ReportLine]:
-    """The machine settings a runtime needs before it can run a skill's scripts, where this platform has them: what
-    the skills' Python command runs, what pwsh runs where there is one, and, when Codex CLI is installed and meets its
-    floor, the sandbox it would use."""
-    lines: list[ReportLine] = []
+    """What a runtime needs before it can run a skill's scripts: on every platform, the skills' Python command and its
+    version, and where this platform has them, what pwsh runs where there is one and, when Codex CLI is installed and
+    meets its floor, the sandbox it would use."""
+    lines = [_python_command_line()]
     if platform_support.HAS_APP_EXECUTION_ALIASES:
-        lines.append(_python_command_line())
         pwsh = platform_support.find_executable("pwsh")
         if pwsh is not None:
             lines.append(_pwsh_command_line(pwsh))
@@ -199,18 +199,35 @@ def _setting_lines() -> list[ReportLine]:
 
 
 def _python_command_line() -> ReportLine:
-    label = f"{platform_support.PYTHON} command"
-    program = platform_support.find_executable(platform_support.PYTHON)
+    """The Python command every skill's scripts run, held to the deployer's floor, since the deployer may run under
+    another, newer Python. Where Windows' app execution aliases exist, an alias is named before anything starts it."""
+    tool = tools.SKILL_PYTHON
+    command = platform_support.PYTHON
+    program = tool.locate()
     if program is None:
-        return ReportLine(label, "MISSING", f"every skill's scripts run {platform_support.PYTHON}; put Python on PATH")
-    if platform_support.is_app_execution_alias(program):
+        return ReportLine(tool.label, "MISSING", f"every skill's scripts run {command}; put Python on PATH")
+    runs = f"runs {platform_support.normalize(program)}"
+    aliases = platform_support.HAS_APP_EXECUTION_ALIASES
+    if aliases and platform_support.is_app_execution_alias(program):
         return ReportLine(
-            label,
+            tool.label,
             "UNUSABLE",
             f"runs the app execution alias {platform_support.normalize(program)}, which Codex CLI cannot start; "
             f"{platform_support.APP_EXECUTION_ALIAS_REMEDY}; see {PYTHON_ALIAS_SECTION}",
         )
-    return ReportLine(label, "FOUND", f"runs {platform_support.normalize(program)}, not an app execution alias")
+    # The program just found and judged no alias is the one probed, so no second lookup can find another.
+    probe = tools.probe(dataclasses.replace(tool, locate=lambda: program))
+    if probe.refusal is not None or probe.version is None:
+        return ReportLine(tool.label, "UNUSABLE", f"{runs}; {probe.refusal}")
+    version = f"Python {tools.format_version(probe.version)}"
+    if probe.outdated:
+        minimum = tools.format_version(tools.MINIMUM_PYTHON)
+        return ReportLine(
+            tool.label,
+            "OUTDATED",
+            f"{runs}, {version}; every skill's scripts run {command}, which needs {minimum} or newer",
+        )
+    return ReportLine(tool.label, "FOUND", f"{runs}, {version}" + (", not an app execution alias" if aliases else ""))
 
 
 def _pwsh_command_line(program: str) -> ReportLine:

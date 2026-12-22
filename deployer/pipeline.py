@@ -63,7 +63,7 @@ def parse_arguments(namespace: argparse.Namespace, source_id: str) -> Options:
     """
     options = Options(**{key: value for key, value in vars(namespace).items() if key != "command"})
     if options.migrate_from is not None:
-        if not source.SOURCE_ID_PATTERN.fullmatch(options.migrate_from):
+        if not source.is_valid_source_id(options.migrate_from):
             raise usage_error(f"Invalid migration source ID: {options.migrate_from}")
         if options.migrate_from == source_id:
             raise usage_error("--migrate-from must name a different source")
@@ -121,12 +121,19 @@ def _commit_manifest(context: Context, entries: list[PlanEntry], run_id: str, co
                 assert_never(entry.action)
     data.data["last_run_id"] = run_id
     pinned = (data.source_ref(context.source_id), data.source_commit(context.source_id))
+    # An uninstall, by --uninstall or the answer none, deploys nothing at --at's commit, so it records no pin and
+    # removes the one it replaces, as _refuse_unpinning lets it.
+    ref = (
+        None
+        if context.selection.deselect_all
+        else source_ref.recorded_ref(context.paths.source_dir, context.pin, *pinned, unpin=context.options.unpin)
+    )
     # An entry written before selected_skills was dropped loses it here: nothing reads it.
     data.sources[context.source_id] = source_entry(
         platform_support.normalize(context.paths.source_dir),
         time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         commit=commit,
-        ref=source_ref.recorded_ref(context.paths.source_dir, context.pin, *pinned, unpin=context.options.unpin),
+        ref=ref,
         requested_bundles=context.selection.bundles,
         requested_bundle_members={name: sorted(context.source.bundles[name]) for name in context.selection.bundles},
         requested_skills=context.selection.skills,

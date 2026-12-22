@@ -1865,15 +1865,15 @@ def check_scope_and_roles(root: Path, manifest: dict[str, Any]) -> tuple[str, li
         )
         status = "independently-derived"
     else:
-        for field, expected in derived.items():
-            actual = manifest.get(field)
+        for scope_field, expected in derived.items():
+            actual = manifest.get(scope_field)
             if actual != expected:
                 findings.append(
                     Finding(
                         "ERROR",
                         "scope",
                         ".github/ai-config-manifest.json",
-                        message=f"Manifest {field} differs from independently derived generator scope",
+                        message=f"Manifest {scope_field} differs from independently derived generator scope",
                     )
                 )
         status = "independently-derived"

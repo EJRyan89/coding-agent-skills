@@ -43,7 +43,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
-from markdown_sections import code_spans, markdown_section
+from markdown_sections import code_spans, document_headings, markdown_section
 from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
@@ -196,16 +196,18 @@ def parse_row(cells: list[str]) -> Row:
 
 def parse_tables(text: str) -> list[Table]:
     """Each `####` heading of the Formats section, the backticked paths it names, and the table under it."""
-    section = re.search(r"^## Formats\n(.*?)(?=^## |\Z)", text, flags=re.MULTILINE | re.DOTALL)
+    section = markdown_section(text, "## Formats")
     if section is None:
         raise ValueError("the contract has no '## Formats' section")
+    lines = section.split("\n")
+    headings = {index: heading["text"] for index, heading in document_headings(lines) if heading["marks"] == "####"}
     tables: list[Table] = []
-    for line in section.group(1).splitlines():
-        if line.startswith("#### "):
+    for index, line in enumerate(lines):
+        if index in headings:
             paths = tuple(re.findall(r"`([^`]+)`", line))
             if not paths:
                 raise ValueError(f"a table heading names its paths in backticks: {line!r}")
-            tables.append(Table(line[5:].strip(), paths))
+            tables.append(Table(headings[index].strip(), paths))
         elif line.startswith("|") and tables:
             cells = _cells(line)
             if cells == HEADER or all(re.fullmatch(r":?-+:?", cell) for cell in cells):
@@ -2427,6 +2429,21 @@ def toy_rows(**changed: list[str] | None) -> dict[str, Row]:
         **changed,
     }
     return {name: parse_row(row) for name, row in cells.items() if row is not None}
+
+
+class ParseTablesTests(unittest.TestCase):
+    def test_a_heading_shaped_line_a_code_block_holds_is_neither_a_table_nor_the_section_s_end(self) -> None:
+        row = "| `kept` | string | yes | Kept. |"
+        text = (
+            "## Formats\n\n#### `a.json`\n\n| Field | Type | Required | Meaning |\n|---|---|---|---|\n"
+            f"{row}\n\n```markdown\n## Not the end\n#### `fenced.json`\n```\n\n"
+            "- #### `listed.json`\n\n#### `b.json`\n\n| Field | Type | Required | Meaning |\n|---|---|---|---|\n"
+            f"{row}\n\n## Later\n\n#### `later.json`\n"
+        )
+        self.assertEqual(
+            [("`a.json`", ("a.json",)), ("`b.json`", ("b.json",))],
+            [(table.heading, table.paths) for table in parse_tables(text)],
+        )
 
 
 class CheckTableTests(unittest.TestCase):

@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 import atomic_file
 from github_client import CommandResult, GitHubClient
 from json_writer import JsonWriteRefused
+from markdown_sections import markdown_section
 
 from tools import record_job_seconds
 
@@ -685,7 +686,8 @@ class MainTests(unittest.TestCase):
 
     def test_the_release_procedure_refreshes_the_table_before_tagging(self) -> None:
         text = (record_job_seconds.REPOSITORY_ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
-        before_tagging = text.split("## Before tagging", 1)[1].split("\n## ", 1)[0]
+        before_tagging = markdown_section(text, "## Before tagging")
+        assert before_tagging is not None
         self.assertIn("python -B tools/record_job_seconds.py", before_tagging)
 
 

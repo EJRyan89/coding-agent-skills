@@ -1002,17 +1002,31 @@ def _check_roles(run: Path, state: RunState, now: float) -> dict[str, Any]:
     }
 
 
-def validate_result(run: Path, role: str) -> str | None:
+# What the self-check of an attempt `check` has moved past answers, on a run whose retries have prompts of their own:
+# the reviewer that runs it was set aside, so it is told to stop, and no path, since its retry's result is not its own.
+SET_ASIDE_SELF_CHECK = "check set this role aside and handed it to a fresh reviewer; stop, and write nothing more"
+
+
+def validate_result(run: Path, role: str, attempt: int = 0) -> str | None:
     """Why check would reject this role's result for what it holds, or else the lines of its diff the role still owes,
     or None. Check sets a result that left lines aside while the role has attempts left, and accepts it on the last
     one, recording what it left unread; the self-check names the lines owed on every attempt, so a reviewer may still
     read them, and wait-reviewers reports the role running while it does, as it reports a role whose result is
     invalid. It only reads: no rename, no retry counted. It leaves the guard's claim to check: a reviewer is never told
-    how to show one."""
+    how to show one.
+
+    `attempt` is the one the self-check's prompt was written for, 0 for a first attempt's. An attempt the run has moved
+    past is answered `SET_ASIDE_SELF_CHECK` where each retry has a prompt of its own, as subagents review it; an inline
+    role, whose retry keeps its first prompt, is judged at its current attempt. One the run has not reached raises."""
     run = resolved_path(run)
     state = load_run(run)
     if role not in {entry["id"] for entry in state["roles"]}:
         raise PipelineError(f"{role} is not a reviewer role of {run}")
+    current = state["attempts"][role]
+    if attempt > current:
+        raise PipelineError(f"{role} has no attempt {attempt} yet; its current attempt is {current}")
+    if attempt < current and run_dispatch(state) == "subagents":
+        return SET_ASIDE_SELF_CHECK
     error = role_errors(run, state, step="validate-result").get(role)
     if error is not None:
         return error

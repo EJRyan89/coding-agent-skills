@@ -2327,6 +2327,62 @@ class BashTests(GuardFixture):
             with self.subTest(command=bad):
                 self.assert_denied(self.decide("Bash", command=bad))
 
+    def test_a_first_attempt_s_claim_runs_only_the_self_check_that_names_no_attempt(self) -> None:
+        # A first attempt's prompt gives the self-check with no attempt, which means attempt 0; no prompt writes
+        # `--attempt 0`, so only the command as the prompt gives it is allowed.
+        command = review_run.self_check_command(self.run_directory, "csharp-review")
+        self.claim()
+        self.assertIsNone(self.decide("Bash", command=command))
+        for bad in (f"{command} --attempt 1", f"{command} --attempt 0", f"{command} --attempt 2"):
+            with self.subTest(command=bad):
+                self.assert_denied(self.decide("Bash", command=bad), "the self-check must name your own attempt")
+
+    def test_a_retry_s_claim_runs_only_the_self_check_that_names_its_own_attempt(self) -> None:
+        # The retry's prompt gives the self-check with its attempt, spelled as the prompt spells it, after --role. Every
+        # other spelling, attempt, or place of the option is denied, so the guard admits no command a reviewer could not
+        # already run.
+        prompt, _ = self.set_aside()
+        self.assertIsNone(self.decide("Read", file_path=prompt))
+        bare = review_run.self_check_command(self.run_directory, "csharp-review")
+        own = f"{bare} --attempt 1"
+        self.assertIsNone(self.decide("Bash", command=own))
+        before_run = bare.replace(" --run ", " --attempt 1 --run ")
+        between = bare.replace(" --role ", " --attempt 1 --role ")
+        for bad, reason in (
+            (bare, "the self-check must name your own attempt"),
+            (f"{bare} --attempt 0", "the self-check must name your own attempt"),
+            (f"{bare} --attempt 2", "the self-check must name your own attempt"),
+            (f"{bare} --attempt 01", "the self-check must name your own attempt"),
+            (f"{bare} --attempt {'1' * 5000}", "the self-check must name your own attempt"),
+            (f"{bare} --attempt=1", "Code-review reviewer boundary"),
+            (f"{bare} --attempt -1", "Code-review reviewer boundary"),
+            (f"{bare} --attempt +1", "Code-review reviewer boundary"),
+            (f"{bare} --attempt \u0661", "Code-review reviewer boundary"),  # ARABIC-INDIC DIGIT ONE
+            (f"{bare} --attempt \uff11", "Code-review reviewer boundary"),  # FULLWIDTH DIGIT ONE
+            (f"{bare} --attempt\t1", "Code-review reviewer boundary"),
+            (f"{bare}  --attempt 1", "Code-review reviewer boundary"),
+            (f"{own} --attempt 1", "Code-review reviewer boundary"),
+            (before_run, "Code-review reviewer boundary"),
+            (between, "Code-review reviewer boundary"),
+            (f"{own}x", "Code-review reviewer boundary"),
+            (f"{own} # a comment", "Code-review reviewer boundary"),
+            (f"{own}; whoami", "Code-review reviewer boundary"),
+            (f"{own} && git log", "Code-review reviewer boundary"),
+            (f"{own}\nwhoami", "Code-review reviewer boundary"),
+            (own.replace('"csharp-review"', '"sql-review"'), "Code-review reviewer boundary"),
+        ):
+            with self.subTest(command=bad):
+                self.assert_denied(self.decide("Bash", command=bad), reason)
+
+    def test_a_reviewer_set_aside_is_denied_its_self_check_with_or_without_an_attempt(self) -> None:
+        # On Claude Code the guard stops a reviewer set aside at its next call, whichever attempt its command names.
+        self.claim()
+        _, _ = self.set_aside()
+        bare = review_run.self_check_command(self.run_directory, "csharp-review")
+        for command in (bare, f"{bare} --attempt 1"):
+            with self.subTest(command=command):
+                self.assert_denied(self.decide("Bash", command=command), guard.SET_ASIDE)
+
     def test_a_synthesis_run_of_another_schema_version_denies_naming_the_synthesis_remedy(self) -> None:
         # A review-insights synthesis run has no review to prepare: one an earlier release staged, which names no
         # schema version, or one of another version, is refused naming its own remedy, running report again.
@@ -2720,7 +2776,9 @@ class ClaimTests(GuardFixture):
         self.assertFalse((self.claims / f"{OTHER_AGENT}.json").exists(), "a set-aside prompt claims nothing")
         self.assertIsNone(self.decide("Read", agent=OTHER_AGENT, file_path=prompt))
         self.assertIsNone(self.decide("Write", agent=OTHER_AGENT, file_path=result))
-        self.assertIsNone(self.decide("Bash", agent=OTHER_AGENT, command=self_check))
+        # The retry's prompt gives its self-check with its attempt, the only one its reviewer may run.
+        self.assertIsNone(self.decide("Bash", agent=OTHER_AGENT, command=f"{self_check} --attempt 1"))
+        self.assert_denied(self.decide("Bash", agent=OTHER_AGENT, command=self_check), "must name your own attempt")
         self.assert_denied(
             self.decide("Write", agent=OTHER_AGENT, file_path=self.result()), "write only your own result file"
         )

@@ -459,9 +459,9 @@ class RuntimeContractTests(unittest.TestCase):
             self.assertFalse((destination / "CLAUDE.md").exists())
             self.assertFalse((destination / ".claude").exists())
             self.assertEqual("agent-instruction", metadata["excluded_paths"]["CLAUDE.md"])
-            for override in ("AGENTS.override.md", "src/AGENTS.override.md", "src/CLAUDE.local.md"):
-                self.assertFalse((destination / override).exists())
-                self.assertEqual("agent-instruction", metadata["excluded_paths"][override])
+            for instruction_file in ("AGENTS.override.md", "src/AGENTS.override.md", "src/CLAUDE.local.md"):
+                self.assertFalse((destination / instruction_file).exists())
+                self.assertEqual("agent-instruction", metadata["excluded_paths"][instruction_file])
             self.assertIn(".claude/skills/fixture-review/SKILL.md", metadata["excluded_paths"])
             verify_source_snapshot(destination, expected_repository="example/one", expected_commit=head)
             (destination / "src" / "Example.cs").write_text("tampered\n", encoding="utf-8")

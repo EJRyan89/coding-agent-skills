@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 import pull_request_body
 from forms_considered import FILLERS, forms_section, placeholder_forms
-from markdown_sections import HTML_COMMENT
+from markdown_sections import HTML_COMMENT, markdown_section
 from pull_request_body import closing_line_problems, forms_problems, is_fix
 from validation_support import REPOSITORY_ROOT, PullRequest
 
@@ -45,8 +45,9 @@ def body(
 
 def template_section() -> str:
     """The template's own section, comment and placeholder included, as an author who left it would submit it."""
-    start = TEMPLATE.index("## Forms considered\n") + len("## Forms considered\n")
-    return TEMPLATE[start : TEMPLATE.index("\n## ", start)]
+    section = markdown_section(TEMPLATE, "## Forms considered")
+    assert section is not None
+    return section
 
 
 # Each form of a fix body whose section is missing: no heading, or a heading this check does not take for it.

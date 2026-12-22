@@ -2708,8 +2708,14 @@ class RepositoryReviewerTests(PrepareFixture):
         self.assertEqual(request(ci=False), self.json_file("request.json"))
         self.assertNotIn(("list_check_runs", REPOSITORY), self.github.calls)
         self.assertEqual(entrypoint_prompt(), self.text_file("reviewer.prompt.md"))
-        # The retry's prompt is the same but for the result file it names, one no earlier prompt names.
-        retry = entrypoint_prompt().replace("<root>/run/result.json", "<root>/run/reviewer.retry-1.result.json")
+        # The retry's prompt is the same but for the result file it names, one no earlier prompt names, and its
+        # self-check, which names its attempt.
+        retry = (
+            entrypoint_prompt()
+            .replace("<root>/run/result.json", "<root>/run/reviewer.retry-1.result.json")
+            .replace('--role "fixture-review"\n', '--role "fixture-review" --attempt 1\n')
+        )
+        self.assertEqual(1, retry.count(" --attempt 1\n"))
         self.assertNotEqual(entrypoint_prompt(), retry)
         self.assertEqual(retry, self.text_file("reviewer.retry-1.prompt.md"))
         self.assertEqual(

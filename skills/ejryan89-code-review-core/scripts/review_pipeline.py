@@ -655,7 +655,7 @@ def _write_roles(
         attempts = [retry_files(run, "reviewer", attempt) for attempt in range(1, retries + 1)]
         request = read_json(request_path, reviewer_written=True)
         files = [(prompt_path, result_path), *((Path(a["prompt_file"]), Path(a["result_file"])) for a in attempts)]
-        for prompt, result in files:
+        for attempt, (prompt, result) in enumerate(files):
             atomic_write_text(
                 prompt,
                 render_entrypoint_prompt(
@@ -665,7 +665,7 @@ def _write_roles(
                     reviewer_root=reviewer_root,
                     entrypoint=entrypoint,
                     result_file=result,
-                    self_check=self_check_command(run, adapter["name"]) if hosting.commands else "",
+                    self_check=self_check_command(run, adapter["name"], attempt) if hosting.commands else "",
                     links=links,
                     local_checkout=checkout,
                     source_commands=_source_commands(run, adapter["name"], script, lazy) if hosting.commands else None,
@@ -688,7 +688,7 @@ def _write_roles(
         request_path,
         reviewer_root,
         run / "work",
-        self_check=(lambda identity: self_check_command(run, identity)) if hosting.commands else None,
+        self_check=(lambda identity, attempt: self_check_command(run, identity, attempt)) if hosting.commands else None,
         snapshot=manifest,
         local_checkout=checkout,
         review_files=change.review_files,
@@ -1520,6 +1520,12 @@ def _build_parser() -> argparse.ArgumentParser:
     validate_result_parser = commands.add_parser("validate-result")
     validate_result_parser.add_argument("--run", required=True, type=Path)
     validate_result_parser.add_argument("--role", required=True)
+    validate_result_parser.add_argument(
+        "--attempt",
+        type=whole_number.argument(1, MAX_RETRIES),
+        default=0,
+        help="the retry its prompt was written for; a first attempt's prompt names none",
+    )
     for name in ("check", "finalize", "unfinalized"):
         _add_runs(commands.add_parser(name))
     commands.add_parser("advance").add_argument("--batch", required=True, type=Path)
@@ -1891,7 +1897,7 @@ def _run_next_role(args: argparse.Namespace, services: Services | None) -> int:
 
 
 def _run_validate_result(args: argparse.Namespace, services: Services | None) -> int:
-    invalid = validate_result(args.run, args.role)
+    invalid = validate_result(args.run, args.role, args.attempt)
     print(single_line(f"INVALID {invalid}" if invalid else "VALID"))
     return 1 if invalid else 0
 
