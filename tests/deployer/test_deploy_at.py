@@ -816,7 +816,7 @@ class DeployAtTests(DeployerTestCase):
         self.assertNotIn("pinned with --at", self.check().output)
 
     def test_an_uninstall_given_at_records_no_pin_and_the_next_deployment_needs_no_unpin(self) -> None:
-        # #4229: a run that leaves the source nothing deploys nothing at --at's commit, so it pins nothing, whether it
+        # A run that leaves the source nothing deploys nothing at --at's commit, so it pins nothing, whether it
         # uninstalls with --uninstall or by answering none, over no pin or over one the user made.
         cases = {
             "--uninstall, no earlier pin": ((), ("--uninstall", "--at", "v1.0.0"), ""),
