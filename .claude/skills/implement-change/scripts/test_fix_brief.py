@@ -24,6 +24,7 @@ from git_client import GitClient, GitResult
 from github_client import CommandResult, GitHubClient
 from implementation_profile import CONTRACT_FILES_HEADING
 from markdown_sections import markdown_section
+from path_keys import folds_case
 
 REPOSITORY = Path(__file__).resolve().parents[4]
 # A catalogue of one pattern, whose heading stands at line 5 and whose one form a fixture file holds.
@@ -677,7 +678,22 @@ def test_the_rules_name_the_exact_command_of_each_check_they_ask_for() -> None:
     ):
         assert command in flat, command
     assert "Edit only by paths inside your own worktree, never in the main checkout" in flat
-    assert "Never run the full validation locally" in flat
+    assert "Run the full validation locally only when the change's reach warrants it" in flat
+    assert "Never run the full validation locally" not in flat
+
+
+def test_the_rules_say_what_the_documents_they_point_at_say() -> None:
+    """Pinned against independent literals: the test-first rule of "Validation" in `docs/implementing-changes.md`, the
+    contract items `docs/upgrade-notes.md` names, a fix's two body parts, and the title's optional scope."""
+    flat = re.sub(r"\s+", " ", fix_brief.RULES.read_text(encoding="utf-8"))
+    assert "A documentation-only change is exempt" in flat
+    assert "says why under `## Validation`" in flat
+    assert "reverted" not in flat
+    assert "of a shipped skill is a contract change" in flat
+    assert "says `Contract: none`" in flat
+    assert "a `## Forms considered` section and a `Siblings:` line" in flat
+    assert "an optional scope" in flat
+    assert "with a scope" not in flat
 
 
 def test_each_script_and_document_the_rules_name_is_in_this_repository() -> None:
@@ -793,6 +809,27 @@ def test_a_given_path_names_the_tracked_file_however_it_is_spelled_as_the_lister
         )
         assert "`tools/reader.py` uses os.walk" not in result.section("Lessons patterns")
         assert "`tools/reader.py:5 holds os.walk(`" in result.section("Lessons patterns")
+
+
+def test_a_given_path_in_another_case_than_git_s_is_refused_where_the_file_system_folds_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # changed: a --path naming a tracked file in another case was a second file, not there yet, with the tracked file
+    # as its twin, where a file system that folds case opens it as the tracked file.
+    contract = {"docs/implementing-changes.md": "## Contract files\n\n- `tools/reader.py`;\n"}
+    root = repository(tmp_path, contract)
+    result = run(root, tmp_path, monkeypatch, capsys, issue("Read the config."), "7", "--path", "TOOLS/reader.py")
+    if folds_case(root / "tools"):
+        assert (result.code, result.lines) == (
+            1,
+            [
+                "FAILED\tTOOLS/reader.py is refused: it names the tracked file tools/reader.py in another case;"
+                " give that"
+            ],
+        )
+        assert result.calls == []
+    else:
+        assert result.section("Files") == "- `TOOLS/reader.py`: given with `--path`, not there yet"
 
 
 @pytest.mark.parametrize("span", ["`tools\\reader.py`", "`.\\tools\\reader.py:4`", "`.//tools/./reader.py`"])

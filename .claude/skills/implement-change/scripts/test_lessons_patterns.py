@@ -18,6 +18,7 @@ import lessons_patterns
 from git_client import GitClient, GitError
 from lessons_patterns import Form, Unsearchable
 from path_containment import written_refusal
+from path_keys import folds_case
 
 # A catalogue whose line numbers the expected lines name: its patterns' headings stand at lines 5, 14, 22, 30, and 37.
 CATALOGUE = """# Lessons
@@ -527,6 +528,35 @@ def test_a_path_outside_the_repository_is_refused_unread(tmp_path: Path, capsys:
         1,
         [f"FAILED\t../outside.py is refused: {written_refusal('../outside.py')}"],
     )
+
+
+def test_a_path_in_another_case_than_git_s_is_refused_where_the_file_system_folds_case(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # changed: the lister read `TOOLS/walk.py` through a file system that folds case, so it listed the tracked
+    # file's forms under a name git does not track.
+    root = repository(tmp_path, {"tools/walk.py": "os.walk(top)\n"})
+    if folds_case(root / "tools"):
+        assert run(root, "TOOLS/walk.py", capsys=capsys) == (
+            1,
+            ["FAILED\tTOOLS/walk.py is refused: it names the tracked file tools/walk.py in another case; give that"],
+        )
+    else:
+        assert run(root, "TOOLS/walk.py", capsys=capsys) == (0, ["NEW\tTOOLS/walk.py"])
+    assert run(root, "tools/walk.py", capsys=capsys) == (0, [f"{WALKS}\ttools/walk.py:1 holds os.walk("])
+
+
+def test_a_bare_identifier_form_is_held_only_as_a_whole_word() -> None:
+    # changed: a plain-word form was searched as text, so `gh` met "through" and `env` met "environment".
+    assert not Form.of("gh").holds("x.py", "# Read through the environment.\n")
+    assert not Form.of("env").holds("x.py", "# Read through the environment.\n")
+    assert Form.of("gh").first_line("x.py", "# through\nrun(['gh', 'pr'])\n") == 2
+    assert Form.of("env").holds("x.py", "env = dict(os.environ)\n")
+    assert Form.of("_private").holds("x.py", "x._private\n")
+    assert not Form.of("_private").holds("x.py", "x.not_private\n")
+    # A form holding punctuation is still searched as text, so it meets a longer name that ends with it.
+    assert Form.of("DeployError(").holds("x.py", "raise RenderDeployError(x)\n")
+    assert Form.of(".get(").holds("x.py", "value = data.get(key)\n")
 
 
 def test_a_folder_is_refused_as_not_a_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
