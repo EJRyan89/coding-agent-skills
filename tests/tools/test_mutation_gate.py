@@ -5267,7 +5267,10 @@ class UnrunFixtures(unittest.TestCase):
             read_leg(self.folder / "outcomes-linux.json", selected, LINUX_LEG),
         )
         written = summary_file.read_text(encoding="utf-8")
-        self.assertEqual(mutation_gate.join(self.folder).text, written)
+        joined = mutation_gate.join(self.folder)
+        # The summary ends by naming the commit the run tested, as the join's does.
+        self.assertTrue(joined.tested)
+        self.assertEqual(joined.text + joined.tested, written)
         self.assertIn("::error title=Mutation gate unfinished::", printed.getvalue())
         # The local run is named beside the leg with its own count, time, and the suites that failed in it.
         self.assertIn(
@@ -5469,6 +5472,30 @@ def test_a_selections_head_of_either_hash_length_reads_back() -> None:
             record = Path(temporary) / "record.json"
             record.write_text(json.dumps(selection_record(selected)), encoding="utf-8")
             assert read_selection(record) == selected
+
+
+def test_a_selections_pull_request_head_reads_back_and_one_written_before_it_reads_as_none() -> None:
+    selected = replace(READ_SELECTED, head="cd" * 20, pull_head="ef" * 20)
+    written = selection_record(selected)
+    assert written["pull_head"] == "ef" * 20
+    earlier = {name: value for name, value in written.items() if name != "pull_head"}
+    with tempfile.TemporaryDirectory() as temporary:
+        record = Path(temporary) / "record.json"
+        record.write_text(json.dumps(written), encoding="utf-8")
+        assert read_selection(record) == selected
+        record.write_text(json.dumps(earlier), encoding="utf-8")
+        assert read_selection(record) == replace(selected, pull_head="")
+
+
+@pytest.mark.parametrize("value", ["EF" * 20, "ef", 7])
+def test_a_selections_pull_request_head_that_is_not_a_hash_is_refused(value: object) -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        record = Path(temporary) / "record.json"
+        written = {**selection_record(replace(READ_SELECTED, head="cd" * 20)), "pull_head": value}
+        record.write_text(json.dumps(written), encoding="utf-8")
+        with pytest.raises(RecordFieldError) as refused:
+            read_selection(record)
+    assert str(refused.value).startswith("record.json.pull_head must be a lowercase hexadecimal digest")
 
 
 @pytest.mark.parametrize(
@@ -6694,6 +6721,38 @@ class SaveVerdictFixtures(unittest.TestCase):
         self.assertEqual((self.folder, True, SAVE_ENVIRONMENT), (folder, result.finished, environment))
         self.assertIsInstance(gate, Gate)
         self.assertEqual(mutation_gate.REPOSITORY_ROOT, gate.root)
+
+    def test_the_join_names_the_commit_it_tested_and_leaves_that_line_out_of_the_verdict(self) -> None:
+        head = git(self.root, "rev-parse", "HEAD").strip()
+        self.leg(KILLED)
+        result = mutation_gate.join(self.folder)
+        self.assertEqual("", read_selection(self.folder / "mutants.json").pull_head)
+        self.assertEqual(f"\n**Tested:** `{head}`.\n", result.tested)
+        self.assertNotIn(head, result.text)
+        self.assertEqual(result.text, mutation_gate.read_verdict(self.save()).summary)
+
+    def test_a_pull_requests_run_names_its_head_merged_into_the_base(self) -> None:
+        # A pull request's run checks out the merge of its head into its base, whose second parent is that head.
+        pulled = git(self.root, "rev-parse", "HEAD").strip()
+        git(self.root, "switch", "--quiet", "--detach", "main")
+        git(self.root, "merge", "--quiet", "--no-ff", "--no-edit", pulled)
+        merged = git(self.root, "rev-parse", "HEAD").strip()
+        with mock.patch("sys.stdout", io.StringIO()):
+            mutation_gate.select_step(self.gate, self.folder, {})
+        selected = read_selection(self.folder / "mutants.json")
+        self.assertEqual((merged, pulled), (selected.head, selected.pull_head))
+        self.leg(KILLED)
+        tested = (
+            f"\n**Tested:** the pull request's head `{pulled}`, merged into `main` as `{merged}`; a later push to "
+            "the pull request is not judged here.\n"
+        )
+        self.assertEqual(tested, mutation_gate.join(self.folder).tested)
+        summary = self.folder / "summary.md"
+        environment = {**SAVE_ENVIRONMENT, "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(self.outputs)}
+        with mock.patch.object(mutation_gate, "save_verdict"), mock.patch("sys.stdout", io.StringIO()) as printed:
+            self.assertEqual(0, mutation_gate.main(["--base", "main", "join", str(self.folder)], environment))
+        self.assertTrue(printed.getvalue().endswith(tested))
+        self.assertTrue(summary.read_text(encoding="utf-8").endswith(tested))
 
     def test_a_finished_run_with_no_mutant_to_run_leaves_no_verdict(self) -> None:
         path = self.folder / "mutants.json"
