@@ -1190,15 +1190,21 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertNotIn("bare `--canary`", body)
         # A fixture canary passes the skill's own arguments through, the fixture directory after --fixture.
         self.assertIn('review_pipeline.py" prepare --host "<runtime>" --canary --fixture "<directory>"', body)
-        self.assertIn('adding `--re-review --prior "<record>"` when given', body)
+        self.assertIn('adding `--re-review --prior "<record>"` and `--walk` when given', body)
+        # A walk asked of the skill reaches prepare, for a pull request and a fixture alike.
+        self.assertIn("add `--force` and `--walk` when given", body)
         parser = review_pipeline._build_parser()
         given = parser.parse_args(["prepare", "--canary", "example/app#1", "--canary", "example/app#2"])
         self.assertEqual(["example/app#1", "example/app#2"], given.canaries)
         fixture = parser.parse_args(["prepare", "--canary", "--fixture", "fixture"])
         self.assertEqual(([""], [Path("fixture")]), (fixture.canaries, fixture.fixtures))
+        walked = parser.parse_args(["prepare", "--canary", "--fixture", "fixture", "--walk"])
+        self.assertEqual(([Path("fixture")], True), (walked.fixtures, walked.walk))
         script = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_pipeline.py"
         options = declared_options(script, "prepare_parser")
-        self.assertLessEqual({"--fixture", "--prior", "--re-review", "--canary", "--batch", "--runs"}, set(options))
+        self.assertLessEqual(
+            {"--fixture", "--prior", "--re-review", "--canary", "--batch", "--runs", "--walk"}, set(options)
+        )
         self.assertEqual(("'?'", "''"), (options["--re-review"].get("nargs"), options["--re-review"].get("const")))
         self.assertEqual(("'?'", "''"), (options["--canary"].get("nargs"), options["--canary"].get("const")))
 
