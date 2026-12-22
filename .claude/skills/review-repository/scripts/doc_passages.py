@@ -6,8 +6,10 @@ request changes, so the reviewer compares each one with the change.
 A review runs it as a specialists manifest's condition. Its environment names the pull request's unified diff in
 CODE_REVIEW_DIFF_FILE and the file to write in CODE_REVIEW_CONDITION_OUTPUT. From the diff it takes the names to look
 for: each changed script's file name (`skill_evals.py`) and, for Python, its module name (`skill_evals`), a renamed
-script's old ones as well as its new, and each top-level function or class a hunk adds, removes, or changes inside
-(`def`/`class` lines and the hunk header's function context). It searches the documents under the snapshot (the
+script's old ones as well as its new, and each top-level function or class a hunk adds, removes, or changes inside:
+a `def`/`class` line a hunk adds or removes, and for each added or removed line the top-level definition it sits in,
+the last `def`/`class` line above it in the hunk, a context line included, or, above every such line, the hunk
+header's function context. It searches the documents under the snapshot (the
 top-level Markdown and `.github/`'s, `docs/`, the agent definitions, and every skill's SKILL.md and references, a
 repository skill's included, but no release's notes or evaluation results) for those names, but only where a document
 writes code: inside a code span or a code block, fenced or indented. A file name counts as a path's last segment there;
@@ -32,7 +34,10 @@ most MAX_PASSAGES of them taken in turn from each name, the names fewest passage
 line for the rest.
 
 It reads the diff through conditions.read_files, so a changed file whose path could name a file outside the snapshot
-gives no name, and gets a `REFUSED <path>: ...` line on stdout instead.
+gives no name, and gets a `REFUSED <path>: a path that could name a file outside the snapshot, so no name in it was
+looked for; judge it from the diff` line instead, listed first, at most conditions.UNREAD_BYTES of them with an
+`OMITTED <n> more files not read` line for the rest, which opens the route as a passage does, so a route never closes
+over a file whose names no one looked for.
 
 A file the change copies from another, which GitHub's files API lists as copied and a review writes as git's copy block,
 holds in its hunks only its changes against its source, or no hunk when GitHub gives no patch, where the checkout's
@@ -58,6 +63,9 @@ after the EXCLUDED and COPY lines and before the passages, at most MAX_STATEMENT
 `OMITTED <n> more statements` line for the rest. A STATEMENT opens the route as a passage does, and the run prints
 `STATEMENTS <found> given=<n>` when there is one.
 
+A hunk header whose line number or count is not a whole number whole_number reads ends it with `FAILED ValueError:
+the hunk header ... gives no line number`, or `... no line count`.
+
 A snapshot it cannot read its evidence from, one that is not a directory or, when the diff gives a name, holds none of
 the documents it searches, or whose manifest cannot be read, ends it with `FAILED MissingEvidence: <what is missing>`,
 so an absent snapshot never reads as a change no document names.
@@ -65,9 +73,9 @@ so an absent snapshot never reads as a change no document names.
 Prints `PASSAGES <found> given=<n> excluded=<n>`.
 
 Exit status:
-  0  it wrote passages, statements, excluded documents, or COPY lines, which opens the route
-  1  every document it searches was read and none names what changed or states what it removed, and every Python
-     copy was read whole, which closes the route
+  0  it wrote passages, statements, excluded documents, COPY lines, or REFUSED lines, which opens the route
+  1  every changed file was read, every document it searches was read and none names what changed or states what
+     it removed, and every Python copy was read whole, which closes the route
   2  a usage error or a last line FAILED <reason>, which fails the review
 """
 
@@ -100,12 +108,14 @@ from conditions import (
     require_snapshot,
     run_condition,
     snapshot_exclusions,
+    unread_lines,
     unset_variables_line,
 )
 from console import run_main
 from markdown_sections import CODE, HEADING, TABLE_ROW, blocks, code_spans
 from removed_statements import Statement, added_lines, stated_at, statements
 from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts
+from whole_number import read
 
 # Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
 # markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
@@ -210,15 +220,28 @@ class Passage:
     at: int  # where in the unit's text the name matched
 
 
-INT_PARSE_ALLOWED = {
-    "read_diff": "git writes a hunk header's numbers, and a diff prefixes each line of a file's text",
-}
+def _hunk(path: str, line: str, match: re.Match[str]) -> Hunk:
+    """The hunk a header line opens, its numbers read through whole_number, so a number past its digit limit fails
+    naming the header rather than with the interpreter's own error."""
+    header = line[:80]
+    first = read(match.group(1), ValueError(f"the hunk header {header!r} gives no line number"))
+    count = (
+        1
+        if match.group(2) is None
+        else read(match.group(2), ValueError(f"the hunk header {header!r} gives no line count"))
+    )
+    return Hunk(path, line.split(" @@", 1)[0] + " @@", first, first + max(count, 1) - 1)
 
 
 def read_diff(files: list[FileDiff]) -> tuple[list[tuple[str, str]], list[Hunk], list[tuple[str, str, Hunk]]]:
     """The paths whose names to look for in diff order, each with the changed file's path, a renamed file's old path
     after its new one; the changed files' hunks; and each top-level definition a hunk adds, removes, or changes
-    inside, as its keyword, its name, and that hunk."""
+    inside, as its keyword, its name, and that hunk.
+
+    A definition a hunk changes inside is the one each added or removed line sits in: the last `def`/`class` line
+    above it in the hunk, whatever its marker, since git names in the header the last top-level line before the
+    hunk's first line, which is the function above when the changed one's `def` is a leading context line; or the
+    header's when no such line is above it."""
     paths: list[tuple[str, str]] = []
     hunks: list[Hunk] = []
     definitions: list[tuple[str, str, Hunk]] = []
@@ -227,19 +250,18 @@ def read_diff(files: list[FileDiff]) -> tuple[list[tuple[str, str]], list[Hunk],
             if named is not None and (named, file.path) not in paths:
                 paths.append((named, file.path))
         current: Hunk | None = None
+        enclosing: re.Match[str] | None = None
         for line in file.lines:
             if match := HUNK.match(line):
-                first = int(match.group(1))
-                count = int(match.group(2)) if match.group(2) is not None else 1
-                current = Hunk(file.path, line.split(" @@", 1)[0] + " @@", first, first + max(count, 1) - 1)
+                current = _hunk(file.path, line, match)
                 hunks.append(current)
-                context = DEFINITION.match(match.group(3))
-                if context:
-                    definitions.append((context.group(1), context.group(2), current))
-            elif current is not None and line[:1] in {"+", "-"}:
+                enclosing = DEFINITION.match(match.group(3))
+            elif current is not None and line[:1] in {"+", "-", " "}:
                 definition = DEFINITION.match(line[1:])
                 if definition:
-                    definitions.append((definition.group(1), definition.group(2), current))
+                    enclosing = definition
+                if line[:1] != " " and enclosing is not None:
+                    definitions.append((enclosing.group(1), enclosing.group(2), current))
     return paths, hunks, definitions
 
 
@@ -478,12 +500,16 @@ def render(
     excluded: list[tuple[str, str]],
     hits: list[StatedLine] | None = None,
     copies: list[str] | None = None,
+    refused: list[str] | None = None,
 ) -> str:
-    """The file the route's reviewer reads: each document the snapshot leaves out, first so no bound cuts one, then
-    each copy the snapshot leaves out, unbounded for the same reason, then each stated line given and how many past
-    its bound were not, then each passage given and how many past its bound were not."""
+    """The file the route's reviewer reads: each changed file `refused` names, within their own bound, then each
+    document the snapshot leaves out, first so no bound cuts one, then each copy the snapshot leaves out, unbounded
+    for the same reason, then each stated line given and how many past its bound were not, then each passage given
+    and how many past its bound were not."""
     hits = hits or []
     blocks = []
+    if refused:
+        blocks.append(unread_lines([refusal_line(path, "no name in it was looked for") for path in refused]))
     if excluded:
         blocks.append(
             "".join(
@@ -526,8 +552,6 @@ def _run() -> int:
     require_snapshot(arguments.source_root)
     diff = Path(os.environ[DIFF_VARIABLE]).read_bytes().decode("utf-8", errors="replace")
     files, refused = read_files(diff, arguments.source_root)
-    for path in refused:
-        print(refusal_line(path))
     recorded = snapshot_exclusions(arguments.source_root)
     head_text = head_texts(recorded)
     names = names_to_find(files, head_text)
@@ -546,9 +570,9 @@ def _run() -> int:
         print(f"STATEMENTS {len(hits)} given={min(len(hits), MAX_STATEMENTS)}")
     if copies:
         print(f"COPIES {len(copies)}")
-    if not found and not excluded and not hits and not copies:
+    if not found and not excluded and not hits and not copies and not refused:
         return 1
-    Path(os.environ[OUTPUT_VARIABLE]).write_bytes(render(found, excluded, hits, copies).encode("utf-8"))
+    Path(os.environ[OUTPUT_VARIABLE]).write_bytes(render(found, excluded, hits, copies, refused).encode("utf-8"))
     return 0
 
 

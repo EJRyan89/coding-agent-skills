@@ -361,11 +361,42 @@ class TokenMentionsTests(unittest.TestCase):
         self.assertEqual((2, ""), (status, written))
         self.assertTrue(stdout.startswith("FAILED ValueError: the hunk header '@@ -1,0 +999"), stdout)
 
-    def test_a_path_that_could_leave_the_snapshot_is_refused_and_not_read(self) -> None:
-        status, stdout, written = self.run_condition(changed("../outside.md", 1, ["+GH_TOKEN here"]))
-        self.assertEqual(1, status)
-        self.assertIn('REFUSED "../outside.md": a path that could name a file outside the snapshot\n', stdout)
-        self.assertEqual("", written)
+    def test_a_path_the_snapshot_refuses_opens_the_route_naming_the_file_whose_lines_were_not_read(self) -> None:
+        # The author writes the file names, and git allows each of these on POSIX, so a refused name never closes
+        # the route over a line nothing read; the line goes to the file the reviewer reads, not to stdout.
+        for path in ("../outside.md", "docs/why?.md", "docs/a:b.md", "docs/x\\y.md"):
+            with self.subTest(path=path):
+                quoted = '"b/' + path.replace("\\", "\\\\") + '"' if "\\" in path else f"b/{path}"
+                diff = changed("docs/notes.md", 1, ["+The job never receives the token."]).replace(
+                    "+++ b/docs/notes.md", f"+++ {quoted}"
+                )
+                self.assertEqual(
+                    (
+                        0,
+                        "MENTIONS 0 given=0\n",
+                        f"REFUSED {json.dumps(path)}: a path that could name a file outside the snapshot, so no line "
+                        "it adds was read; judge it from the diff\n",
+                    ),
+                    self.run_condition(diff),
+                )
+
+    def test_a_refused_path_s_nearest_admitted_form_is_read_for_mentions(self) -> None:
+        status, stdout, written = self.run_condition(changed("docs/why.md", 1, ["+The job never receives the token."]))
+        self.assertEqual((0, "MENTIONS 1 given=1\n"), (status, stdout))
+        self.assertTrue(written.startswith('MENTION "docs/why.md":1 token near job (added lines 1-1)\n'), written)
+
+    def test_refused_paths_count_toward_the_file_bound_beside_the_mentions(self) -> None:
+        refused = "".join(changed(f"../{'x' * 200}{n}.md", 1, ["+text"]) for n in range(40))
+        # Each é is written escaped, six bytes, so each mention fills about two kilobytes and the bound cuts them.
+        mentions = "".join(changed(f"docs/m{n}.md", 1, ["+GH_TOKEN " + "\u00e9" * 250]) for n in range(60))
+        status, stdout, written = self.run_condition(refused + mentions)
+        given = int(stdout.removeprefix("MENTIONS 60 given="))
+        self.assertEqual(0, status)
+        self.assertLess(given, 60)
+        self.assertEqual(given, written.count("\nMENTION "))
+        self.assertTrue(written.startswith('REFUSED "../'), written[:80])
+        self.assertLessEqual(len(written.encode("utf-8")), token_mentions.MAX_FILE_BYTES + 64)
+        self.assertRegex(written, r"\nOMITTED \d+\n\Z")
 
     def test_unset_variables_fail_the_review_rather_than_close_the_route(self) -> None:
         status, stdout, written = self.run_condition("", environment={})
