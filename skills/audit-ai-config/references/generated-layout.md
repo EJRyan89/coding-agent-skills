@@ -67,7 +67,7 @@ Check 7 of `audit-policy.md` resolves which instructions each surface reads; thi
 
 Code review reads its instructions from the pull request's head branch, and an `AGENTS.md` that only redirects to `CLAUDE.md` reaches it through the `CLAUDE.md` it names.
 
-Copilot CLI checks repository skills in `.github/skills`, then `.agents/skills`, then `.claude/skills`, and personal `~/.copilot/skills` before `~/.agents/skills`, so a higher-priority skill can shadow a generated shim.
+Copilot CLI checks repository skills in `.github/skills`, then `.agents/skills`, then `.claude/skills`, then the `.github/skills` a parent directory holds, which a monorepo's folders inherit, and personal `~/.copilot/skills` before `~/.agents/skills` ([Skill locations](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#skill-locations)), so a higher-priority skill, one in a parent directory's `.github/skills` among them, can shadow a generated shim.
 
 ## Files the layout leaves to each runtime
 
@@ -80,7 +80,7 @@ The generator writes none of the runtimes' own project configuration, so the aud
 | Claude Code | `.claude/rules/**/*.md` | Each rule's `paths` scope and length |
 | Claude Code | `.claude/agents/**/*.md` | Each subagent's `name` and `description`, and its tools, model, and hooks |
 | Codex | `.agents/skills/*/agents/openai.yaml` | Whether a user-only skill sets `policy.allow_implicit_invocation: false` |
-| Codex | `.codex/config.toml` | Its `approval_policy`, and `default_permissions` beside `sandbox_mode` or `[sandbox_workspace_write]` |
+| Codex | `.codex/config.toml` | Its `approval_policy`, `default_permissions` beside `sandbox_mode` or `[sandbox_workspace_write]`, and the keys Codex reads only from user-level config |
 | Codex | `.codex/hooks.json`, the `[hooks]` tables of `.codex/config.toml` | Each hook's event, shape, and timeout |
 | Codex | `.codex/agents/*.toml` | Each custom agent's required fields and the session settings it cannot set |
 | Codex | `.codex/rules/*.rules` | Each `prefix_rule`'s pattern and decision |
