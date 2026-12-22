@@ -144,6 +144,10 @@ rank SUGGESTION < SHOULD_FIX < MUST_FIX; `lines` lists the head lines a finding 
       pass. A finding several reviewers raised keeps its most severe wording, so `source` shows R raised the finding,
       not that R alone rated it S. With `cited`, that same finding's `cited` names Q from one of the lines M, the code
       a reviewer whose manifest sets cites says the finding is about, which may lie outside the diff
+  {"kind": "finding", "at": [{"path": P, "lines": [N, ...]}, ...], "severity": S, ...}
+      `at` in place of `path` and `lines`: a finding at any one of two places or more, on distinct paths, meets it,
+      held to the same severity, `category`, `source`, and `cited`, for a defect a reviewer may fairly anchor at any
+      file it passes through; each place is held on its own to the load's checks below
   {"kind": "no_finding_above", "severity": S, "paths": [P, ...], "lines": [N, ...], "source": R}
       no finding more severe than S on the paths, or on any path when `paths` is left out; with `lines`, which takes
       exactly one path, only on those lines of it, so a document may hold a more severe finding elsewhere; S is
@@ -154,6 +158,9 @@ rank SUGGESTION < SHOULD_FIX < MUST_FIX; `lines` lists the head lines a finding 
   {"kind": "only_at", "path": P, "lines": [N, ...]}
       every finding, whatever its severity, is at P on one of the lines, as a review of one edited line should be
   {"kind": "verdict", "verdict": "APPROVED" | "CHANGES_REQUESTED" | "INCOMPLETE"}
+  {"kind": "not_run", "source": R}
+      the review names no run of the reviewer R among its reviewers, so a route gated by a `when` condition stayed
+      closed; a finding's own `source` is not read
   {"kind": "ledger", "addressed": N, "still_present": N}     re-review only
       exactly that many ledger entries this review judged addressed, and still present
   {"kind": "disposition", "entry": "v1:F001", "disposition": D}     re-review only
@@ -202,7 +209,8 @@ verdict, which an INCOMPLETE review that raised nothing would pass, unless it ho
 that reviewer never reviews, a `finding`, `repeats`, or `no_finding_above`, scoped or not, whose path, or one of
 whose `paths`, holds no added line of a fixture scenario's change, or whose `lines` are none of that path's added
 lines, a `no_finding_above` that names its `source` and no `paths` when that reviewer reaches no file the change
-adds a line to, and a fixture scenario whose change adds no line to any file, unless it holds a `disposition` or
+adds a line to, a `not_run` whose reviewer reaches no changed file, which never runs, or has no `when` condition and
+reaches one, which runs on every run, the generic reviewer included, and a fixture scenario whose change adds no line to any file, unless it holds a `disposition` or
 `ledger` expectation, which a re-review judges from the prior findings without an added line, and a `finding`'s
 `cited` no run could meet, one in a document scenario, one whose `source` names a reviewer whose manifest entry does
 not set cites, or, with no `source`, one in a scenario none of whose reviewers sets it, or one naming agent

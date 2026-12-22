@@ -344,19 +344,25 @@ CHANGED = "change.go"
 
 
 def judged_lengths(expectations: object) -> dict[str, int]:
-    """The last line each `finding` or `no_finding_above` expectation names on each plain relative path it names, 1
-    where it names no lines. Read here, apart from the loader, so a fixture is written whatever the loader reads."""
+    """The last line each `finding` or `no_finding_above` expectation names on each plain relative path it names, at
+    each of its places for a `finding` at several, 1 where it names no lines. Read here, apart from the loader, so a
+    fixture is written whatever the loader reads."""
     lengths: dict[str, int] = {}
     for item in expectations if isinstance(expectations, list) else []:
         if not isinstance(item, dict) or item.get("kind") not in ("finding", "no_finding_above"):
             continue
-        paths = [item.get("path")] if "path" in item else item.get("paths", [])
-        lines = item.get("lines", [1])
-        last = max((line for line in lines if isinstance(line, int)), default=1) if isinstance(lines, list) else 1
-        for path in paths if isinstance(paths, list) else []:
-            plain = isinstance(path, str) and path and "\\" not in path and ":" not in path
-            if plain and not PurePosixPath(path).is_absolute() and ".." not in PurePosixPath(path).parts:
-                lengths[path] = max(lengths.get(path, 0), last)
+        at = item.get("at")
+        places = at if isinstance(at, list) else [item]
+        for place in places:
+            if not isinstance(place, dict):
+                continue
+            paths = [place.get("path")] if "path" in place else place.get("paths", [])
+            lines = place.get("lines", [1])
+            last = max((line for line in lines if isinstance(line, int)), default=1) if isinstance(lines, list) else 1
+            for path in paths if isinstance(paths, list) else []:
+                plain = isinstance(path, str) and path and "\\" not in path and ":" not in path
+                if plain and not PurePosixPath(path).is_absolute() and ".." not in PurePosixPath(path).parts:
+                    lengths[path] = max(lengths.get(path, 0), last)
     return lengths
 
 
@@ -1529,6 +1535,272 @@ class RepeatsTests(unittest.TestCase):
         for reason, value in cases.items():
             with self.subTest(reason=reason), self.assertRaisesRegex(RecordError, reason):
                 check(self.spec, value)
+
+
+class NotRunTests(unittest.TestCase):
+    spec: ClassVar[dict[str, Any]] = {"kind": "not_run", "source": "upgrade-review"}
+
+    def test_passes_when_the_review_names_no_run_of_the_reviewer(self) -> None:
+        self.assertIsNone(check(self.spec, record(reviewers=["sql-review"]), "initial"))
+        self.assertIsNone(check(self.spec, record(reviewers=["sql-review", "upgrade-review-two"]), "initial"))
+
+    def test_fails_when_the_reviewer_ran_and_names_the_reviewers_that_ran(self) -> None:
+        self.assertEqual(
+            "upgrade-review ran; the review ran sql-review, upgrade-review",
+            check(self.spec, record(reviewers=["sql-review", "upgrade-review"]), "initial"),
+        )
+
+    def test_a_finding_of_the_reviewer_s_is_no_run_the_review_names(self) -> None:
+        # Only the review's reviewers say what ran; a finding's source is the reviewer's own word.
+        found = [finding("db/a.sql", 1, "MUST_FIX", source="upgrade-review")]
+        self.assertIsNone(check(self.spec, record(found, reviewers=["sql-review"]), "initial"))
+
+    def test_label_and_fields(self) -> None:
+        self.assertEqual("not_run upgrade-review", skill_evals_scenarios.expectation(self.spec, "initial").label)
+        self.assertEqual("not_run expectation lacks source", refusal({"kind": "not_run"}, "initial"))
+        self.assertEqual(
+            "not_run expectation does not take severity", refusal({**self.spec, "severity": "MUST_FIX"}, "initial")
+        )
+        self.assertEqual(
+            "source must be a reviewer's id; leave it out for any reviewer", refusal({**self.spec, "source": " "}, "x")
+        )
+
+    def test_a_re_review_may_expect_it(self) -> None:
+        self.assertIsNone(check(self.spec, record(version=2, reviewers=["sql-review"])))
+
+
+class FindingPlacesTests(unittest.TestCase):
+    spec: ClassVar[dict[str, Any]] = {
+        "kind": "finding",
+        "at": [{"path": "db/write.sql", "lines": [12, 13]}, {"path": "src/Read.cs", "lines": [8]}],
+        "severity": "MUST_FIX",
+    }
+
+    def test_passes_with_a_finding_at_any_place_with_that_severity_or_more(self) -> None:
+        for found in (finding("db/write.sql", 13, "MUST_FIX"), finding("src/Read.cs", 8, "MUST_FIX")):
+            with self.subTest(found=found):
+                self.assertIsNone(check(self.spec, record([found]), "initial"))
+
+    def test_fails_off_every_place_or_below_the_severity(self) -> None:
+        for found in (
+            finding("db/write.sql", 8, "MUST_FIX"),
+            finding("src/Read.cs", 12, "MUST_FIX"),
+            finding("src/Read.cs", 8, "SHOULD_FIX"),
+            finding("src/Other.cs", 8, "MUST_FIX"),
+        ):
+            with self.subTest(found=found):
+                self.assertIsNotNone(check(self.spec, record([found]), "initial"))
+
+    def test_failure_names_what_was_found_at_each_place_s_path(self) -> None:
+        found = [finding("src/Read.cs", 8, "SHOULD_FIX"), finding("src/Other.cs", 1, "MUST_FIX", "F002")]
+        self.assertEqual(
+            "no finding at least MUST_FIX at any of those places; findings on db/write.sql: none; findings on "
+            "src/Read.cs: SHOULD_FIX at line 8",
+            check(self.spec, record(found), "initial"),
+        )
+
+    def test_label_lists_the_places(self) -> None:
+        self.assertEqual(
+            "finding db/write.sql:12,13 or src/Read.cs:8 MUST_FIX",
+            skill_evals_scenarios.expectation(self.spec, "initial").label,
+        )
+        sourced = {**self.spec, "source": "sql-review", "category": "Risk"}
+        self.assertEqual(
+            "finding db/write.sql:12,13 or src/Read.cs:8 MUST_FIX Risk by sql-review",
+            skill_evals_scenarios.expectation(sourced, "initial").label,
+        )
+
+    def test_source_category_and_cited_hold_at_every_place(self) -> None:
+        sourced = {**self.spec, "source": "sql-review", "category": "Risk"}
+        right = finding("src/Read.cs", 8, "MUST_FIX", source="sql-review", category="risk")
+        self.assertIsNone(check(sourced, record([right]), "initial"))
+        for found in (
+            {**right, "source": "service-review"},
+            {**right, "category": "style"},
+        ):
+            with self.subTest(found=found):
+                self.assertIsNotNone(check(sourced, record([found]), "initial"))
+        citing = {**self.spec, "cited": {"path": "docs/rules.md", "lines": [3]}}
+        cites = finding("db/write.sql", 12, "MUST_FIX", cited={"path": "docs/rules.md", "line": 3})
+        self.assertIsNone(check(citing, record([cites]), "initial"))
+        self.assertIsNotNone(check(citing, record([{**cites, "cited": None}]), "initial"))
+
+    def test_places_are_refused_unless_two_or_more_distinct_paths_each_with_lines(self) -> None:
+        place = {"path": "db/write.sql", "lines": [12]}
+        listed = "at must list two places or more, each an object with path and lines; use path and lines for one"
+        for at, reason in (
+            ([], listed),
+            ([place], listed),
+            ("db/write.sql", listed),
+            ([place, "src/Read.cs"], listed),
+            ([place, {"path": "src/Read.cs"}], listed),
+            ([place, {"path": "src/Read.cs", "lines": [8], "severity": "MUST_FIX"}], listed),
+            ([place, {"path": "/src/Read.cs", "lines": [8]}], 'path must be a plain relative path, not "/src/Read.cs"'),
+            ([place, {"path": "src/Read.cs", "lines": []}], 'lines must be distinct positive line numbers, not "[]"'),
+            (
+                [place, {"path": "db/write.sql", "lines": [13]}],
+                "at names db/write.sql twice: give each path's lines in one place",
+            ),
+        ):
+            with self.subTest(at=at):
+                self.assertEqual(reason, refusal({**self.spec, "at": at}, "initial"))
+
+    def test_at_replaces_path_and_lines(self) -> None:
+        both = "finding expectation takes either path and lines or at, not both"
+        neither = "finding expectation lacks path and lines, or at"
+        for spec, reason in (
+            ({**self.spec, "path": "db/write.sql"}, both),
+            ({**self.spec, "lines": [12]}, both),
+            ({"kind": "finding", "severity": "MUST_FIX"}, neither),
+            ({"kind": "finding", "path": "db/write.sql", "severity": "MUST_FIX"}, "finding expectation lacks lines"),
+        ):
+            with self.subTest(spec=spec):
+                self.assertEqual(reason, refusal(spec, "initial"))
+
+
+# A specialists manifest with one reviewer that always runs on the files under docs/, and one, gated-review, that runs
+# on the files under db/ only when its condition opens.
+GATED_MANIFEST: dict[str, Any] = {
+    **docs_manifest(),
+    "specialists": [
+        *docs_manifest()["specialists"],
+        {
+            "id": "gated-review",
+            "category": "Risk",
+            "profile": "agents/gated.md",
+            "include": ["^db/"],
+            "exclude": [],
+            "resources": [],
+            "when": "gate",
+        },
+    ],
+    "conditions": {"gate": {"script": "review/gate.py"}},
+}
+
+
+class KindLoadTests(unittest.TestCase):
+    """What the load holds a `not_run` expectation and a `finding` at several places to, against the fixture's change
+    and the routes of its manifest."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def routed(self, *expectations: dict[str, Any], changed: Sequence[str] = ("db/a.sql", "docs/a.md")) -> Path:
+        """A fixture scenario reviewed by GATED_MANIFEST whose head adds two lines to each changed file."""
+        spec = scenario_spec(*expectations, {"kind": "verdict", "verdict": "APPROVED"})
+        directory = write_scenario(self.root, "case", spec, added=False)
+        for tree in ("base", "head"):
+            (directory / tree / "review.json").write_text(json.dumps(GATED_MANIFEST), encoding="utf-8")
+        (directory / "pull.json").write_text(
+            json.dumps({**FIXTURE_PULL, "manifest_path": "review.json"}), encoding="utf-8"
+        )
+        for path in changed:
+            target = directory / "head" / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("one\ntwo\n", encoding="utf-8")
+        return directory
+
+    def loaded(self) -> list[Scenario]:
+        return skill_evals_scenarios.load_scenarios("demo", root=self.root)
+
+    def refused(self) -> str:
+        with self.assertRaises(ScenarioError) as raised:
+            self.loaded()
+        return str(raised.exception)
+
+    def test_not_run_loads_for_a_gated_reviewer_that_reaches_a_changed_file(self) -> None:
+        self.routed({"kind": "not_run", "source": "gated-review"})
+        self.assertEqual(
+            ["not_run gated-review", "verdict APPROVED"], [item.label for item in self.loaded()[0].expectations]
+        )
+
+    def test_not_run_of_a_reviewer_with_no_condition_is_refused_whatever_it_reaches(self) -> None:
+        # With no condition, routing alone decides whether it runs, so the run never decides it.
+        for source, changed, reached in (
+            ("docs-review", ("db/a.sql", "docs/a.md"), "docs/a.md"),
+            ("generic-review", ("db/a.sql", "tools/a.sh"), "tools/a.sh"),
+        ):
+            with self.subTest(source=source):
+                shutil.rmtree(self.root / "demo", ignore_errors=True)
+                self.routed({"kind": "not_run", "source": source}, changed=changed)
+                self.assertEqual(
+                    f"case: not_run {source} can never pass: {source} has no when condition, and its route reaches "
+                    f"{reached}, so it runs on every run",
+                    self.refused(),
+                )
+        shutil.rmtree(self.root / "demo", ignore_errors=True)
+        self.routed({"kind": "not_run", "source": "docs-review"}, changed=("db/a.sql",))
+        self.assertEqual(
+            "case: not_run docs-review judges nothing: its route reaches none of the scenario's changed files, so it "
+            "never runs, whatever a run decides",
+            self.refused(),
+        )
+
+    def test_not_run_of_a_gated_reviewer_that_reaches_no_changed_file_is_refused(self) -> None:
+        self.routed({"kind": "not_run", "source": "gated-review"}, changed=("docs/a.md",))
+        self.assertEqual(
+            "case: not_run gated-review judges nothing: its route reaches none of the scenario's changed files, so "
+            "it never runs, whatever a run decides",
+            self.refused(),
+        )
+
+    def test_not_run_of_no_reviewer_of_the_scenario_is_refused(self) -> None:
+        self.routed({"kind": "not_run", "source": "other-review"})
+        self.assertEqual(
+            'case: source "other-review" is not a reviewer of the scenario: generic-review, docs-review, gated-review',
+            self.refused(),
+        )
+
+    def test_not_run_alone_does_not_name_a_verdict(self) -> None:
+        # The record contract makes some reviewer run, so a scenario expecting no finding still names its verdict.
+        directory = self.routed({"kind": "not_run", "source": "gated-review"})
+        spec = scenario_spec({"kind": "not_run", "source": "gated-review"})
+        (directory / "scenario.json").write_text(json.dumps(spec), encoding="utf-8")
+        self.assertIn("a scenario that expects no finding names its verdict", self.refused())
+
+    def test_each_place_of_a_finding_must_hold_an_added_line(self) -> None:
+        place = {"path": "db/a.sql", "lines": [2]}
+        for other, reason in (
+            ({"path": "docs/a.md", "lines": [1]}, None),
+            (
+                {"path": "docs/a.md", "lines": [3]},
+                "case: finding docs/a.md:3 judges no added line: the scenario's change adds lines 1-2 to docs/a.md, "
+                "and a reviewer anchors a finding only on an added line",
+            ),
+            (
+                {"path": "docs/b.md", "lines": [1]},
+                "case: finding docs/b.md judges no added line: the scenario's change adds no line to docs/b.md, and "
+                "a reviewer anchors a finding only on an added line",
+            ),
+        ):
+            with self.subTest(other=other):
+                shutil.rmtree(self.root / "demo", ignore_errors=True)
+                self.routed({"kind": "finding", "at": [place, other], "severity": "MUST_FIX"})
+                if reason is None:
+                    self.assertEqual(1, len(self.loaded()))
+                else:
+                    self.assertEqual(reason, self.refused())
+
+    def test_each_place_of_a_scoped_finding_must_be_one_its_reviewer_reaches(self) -> None:
+        places = [{"path": "db/a.sql", "lines": [2]}, {"path": "docs/a.md", "lines": [1]}]
+        self.routed({"kind": "finding", "at": places, "severity": "MUST_FIX", "source": "gated-review"})
+        self.assertEqual(
+            "case: gated-review never reviews docs/a.md: of the scenario's changed files, its route reaches db/a.sql",
+            self.refused(),
+        )
+
+    def test_a_finding_at_places_that_cites_needs_a_reviewer_that_cites(self) -> None:
+        places = [{"path": "db/a.sql", "lines": [2]}, {"path": "docs/a.md", "lines": [1]}]
+        cited = {"path": "docs/a.md", "lines": [1]}
+        self.routed({"kind": "finding", "at": places, "severity": "MUST_FIX", "cited": cited})
+        self.assertEqual(
+            "case: finding db/a.sql:2 or docs/a.md:1 cites, but no reviewer of the scenario sets cites in its "
+            "manifest, and only such a reviewer gives cited",
+            self.refused(),
+        )
 
 
 class JudgeTests(unittest.TestCase):
