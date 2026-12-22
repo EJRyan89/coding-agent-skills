@@ -1609,6 +1609,21 @@ class ScanTests(TemporaryTestCase):
             "a bounded reply is not flagged, and no earlier command names the writer",
         )
 
+    def test_a_subagent_told_to_read_and_follow_any_placeholder_s_file_reads_a_runtime_prompt(self) -> None:
+        # A script may write the file a subagent follows under any name, such as a BRIEF it prints; reading one only to
+        # judge it hands the subagent no prompt.
+        skill = write(
+            self.root / "SKILL.md",
+            "Start one read-only subagent per `BRIEF` line. Give each this prompt: `Read <file> and follow it.`\n"
+            "Start one subagent with this prompt: `Read <brief>, and follow it exactly.`\n"
+            "Read <notes> and summarize it for the user.\n",
+        )
+        _, lines, _ = run("scan", str(skill))
+        self.assertEqual(
+            [f"RUNTIME_PROMPT {skill.as_posix()} 1 unknown", f"RUNTIME_PROMPT {skill.as_posix()} 2 unknown"],
+            [line for line in lines if line.startswith("RUNTIME_PROMPT ")],
+        )
+
     def source_skill(self, name: str = "alpha") -> Path:
         """A skill in a source tree whose subagent reads a prompt its script writes at runtime."""
         write(self.root / "deploy-meta" / f"{name}.json", "{}")

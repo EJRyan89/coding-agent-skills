@@ -195,8 +195,9 @@ for a decision of this source. A check is a line the audit judges, CHECK_LINES, 
 NOT_A_CHECK <name>, and the command then exits 1. A provenance file without an entry for every check, or with one for
 no check, is a failure.
 
-Runtime prompts: RUNTIME_PROMPT <file> <line> <writer> is a subagent told to read a prompt file that the named script
-(or unknown) writes at runtime, which the skill's own files never show. A skill source tree keeps a rendered sample of
+Runtime prompts: RUNTIME_PROMPT <file> <line> <writer> is a subagent told to read a prompt file, or to read and follow
+the file any placeholder names, that the named script (or unknown) writes at runtime, which the skill's own files never
+show. A skill source tree keeps a rendered sample of
 each such prompt as docs/runtime-prompts/<skill>/<name>.txt, naming the throwaway folder it was rendered in as <temp>
 and the source tree as <source>. For each sample of the skill, scan prints RUNTIME_PROMPT_SAMPLE <sample> <tokens>,
 one RUNTIME_PROMPT_READ <sample> <path> <tokens> per file of the source tree the prompt names other than a script,
@@ -925,8 +926,9 @@ DATA_ATTRIBUTES = frozenset({"__name__", "__qualname__", "__module__", "__doc__"
 # Lines that bound what a subagent sends back; without one, every reply lands in the orchestrator's context.
 REPLY_BOUND = re.compile(r"(?i)\breply (?:with|only)\b|\brespond only\b|\breturn only\b|\bfinal (?:message|reply)\b")
 DELEGATION = re.compile(r"(?i)\bsubagents?\b")
-# A subagent told to read a prompt file: the real prompt is written at runtime and the audit cannot see it.
-RUNTIME_PROMPT = re.compile(r"(?i)\bread <[^>]*\bprompt\b[^>]*>")
+# A subagent told to read a prompt file, or to read and follow the file any placeholder names, such as a brief a script
+# prints: the real prompt is written at runtime and the audit cannot see it.
+RUNTIME_PROMPT = re.compile(r"(?i)\bread <[^>]*\bprompt\b[^>]*>|\bread <[^>]+>,?\s+and follow it\b")
 SCRIPT_PATH = re.compile(r"[\w./{}$-]*scripts/[\w.-]+\.(?:py|sh|bash|ps1|js|mjs)")
 # Where a runtime prompt's output contract starts, a block the prompt marks as untrusted data, and an emphatic word
 # in capitals; a word of a status value such as MUST_FIX or NOT_FOUND is not emphasis.
