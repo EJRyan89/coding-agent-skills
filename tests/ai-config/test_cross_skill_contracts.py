@@ -37,6 +37,7 @@ import review_runtime
 import review_source
 import review_specialists
 import runtime_support
+import test_review_source
 from module_assignments import assigned_names, sole_assignment
 from module_closure import closure, copy_with_imports, imports_of
 from review_config import COMPUTED_DASHBOARD_STATES
@@ -625,7 +626,7 @@ class CrossSkillContractTests(unittest.TestCase):
                 ),
                 *[
                     (
-                        review_source.filled(command, chosen),
+                        test_review_source.filled(command, chosen),
                         review_guard.SOURCE_COMMAND,
                         (option, chosen),
                         [name, "--run", str(run), "--role", role, f"--{option}={chosen}"],
@@ -681,7 +682,7 @@ class CrossSkillContractTests(unittest.TestCase):
         }
         for quote, breaks_out in breaks.items():
             value = f"Service{quote}; Write-Output marker; #"
-            command = review_source.filled(fetch, value)
+            command = test_review_source.filled(fetch, value)
             with self.subTest(quote=quote):
                 result = subprocess.run(
                     [executable, "-NoProfile", "-Command", parser],

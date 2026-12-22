@@ -39,13 +39,14 @@ import review_run
 import review_runtime
 import snapshot_manifest
 from executable_locator import PYTHON
-from review_source import filled, source_commands
+from review_source import source_commands
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_file_lock import make_socket, writers_opened
 from test_path_keys import case_sensitive_folder, hard_link_pair
 from test_review_archive import unstatable
 from test_review_io import UNPARSEABLE_JSON
 from test_review_runtime_validation import directory_link
+from test_review_source import filled
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 REAL_LINK = os.link
