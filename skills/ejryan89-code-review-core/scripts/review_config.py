@@ -121,7 +121,14 @@ TRUSTED_REF_NAMESPACES = ("refs/heads/", "refs/tags/", "refs/remotes/")
 # What git reads in a name as revision syntax, reaching a commit other than the ref's own (`~1`, `^`, `:path`, `@{0}`),
 # or never allows in a ref name at all (`..`, a wildcard, a backslash, whitespace, a control character).
 REVISION_SYNTAX = re.compile(r"[~^:?*\[\\\s\x00-\x1f\x7f]|@\{|\.\.")
-REPOSITORY_KEYS = {"reviewer", "checkout_path", "snapshot_exclude", "unreviewed_suffixes", "batch_size"}
+REPOSITORY_KEYS = {
+    "reviewer",
+    "checkout_path",
+    "snapshot_exclude",
+    "unreviewed_suffixes",
+    "binary_reference_globs",
+    "batch_size",
+}
 # A repository's snapshot_exclude: glob patterns over snapshot-relative paths, matched as review_runtime's
 # configured_exclusion matches them.
 MAX_SNAPSHOT_EXCLUDE_PATTERNS = 100
@@ -132,6 +139,11 @@ MAX_SNAPSHOT_EXCLUDE_PATTERN_LENGTH = 200
 MAX_UNREVIEWED_SUFFIXES = 100
 MAX_UNREVIEWED_SUFFIX_LENGTH = 32
 UNREVIEWED_SUFFIX = re.compile(r"(?:\.[a-z0-9][a-z0-9_+-]*)+")
+# A repository's binary_reference_globs: glob patterns over a file's name, matched ignoring case, naming the build and
+# installer files an unreviewed binary's references are looked for in, beside the ones review_binaries'
+# BINARY_REFERENCE_GLOBS ships.
+MAX_BINARY_REFERENCE_GLOBS = 50
+MAX_BINARY_REFERENCE_GLOB_LENGTH = 100
 REVIEWER_KEYS = {
     "id",
     "protocol_version",
@@ -454,6 +466,7 @@ def _validate_repository(identity: str, entry_value: Any) -> dict[str, Any]:
     unreviewed = validate_unreviewed_suffixes(
         entry.get("unreviewed_suffixes", []), f"config.{field}.unreviewed_suffixes"
     )
+    globs = validate_file_name_globs(entry.get("binary_reference_globs", []), f"config.{field}.binary_reference_globs")
     # The most pull requests one batch run reviews; null or absent, a run takes every eligible one.
     batch_size = READ.optional(READ.integer, entry.get("batch_size"), f"config.{field}.batch_size", minimum=1)
     return {
@@ -461,8 +474,32 @@ def _validate_repository(identity: str, entry_value: Any) -> dict[str, Any]:
         "checkout_path": checkout,
         "snapshot_exclude": exclude,
         "unreviewed_suffixes": unreviewed,
+        "binary_reference_globs": globs,
         "batch_size": batch_size,
     }
+
+
+def validate_file_name_globs(value: Any, field: str) -> list[str]:
+    """Distinct glob patterns over a file's name, ignoring case: no slash, backslash, control character, or line
+    separator, since a file's name holds none, at most MAX_BINARY_REFERENCE_GLOBS of them."""
+    patterns = READ.array(
+        value,
+        field,
+        lambda pattern, path: READ.string(pattern, path, maximum=MAX_BINARY_REFERENCE_GLOB_LENGTH),
+        maximum=MAX_BINARY_REFERENCE_GLOBS,
+    )
+    seen: set[str] = set()
+    for index, pattern in enumerate(patterns):
+        if "/" in pattern or "\\" in pattern or LINE_UNSAFE.search(pattern):
+            raise READ.fail(
+                f"{field}[{index}]",
+                "a file-name glob pattern without a slash, a backslash, a control character, or a line separator",
+                describe(pattern),
+            )
+        if pattern.casefold() in seen:
+            raise READ.fail(field, "distinct glob patterns, ignoring case", f"{json_writer.dumps(pattern)} twice")
+        seen.add(pattern.casefold())
+    return patterns
 
 
 def is_unreviewed_suffix(value: str) -> bool:

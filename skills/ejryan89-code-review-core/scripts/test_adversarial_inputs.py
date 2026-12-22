@@ -255,6 +255,21 @@ class ScratchGitHub(GitHubClient):
         return blob, content if len(content) <= maximum else None
 
     @override
+    def list_pull_commit_ids(self, repository: str, number: int) -> tuple[set[str], bool]:
+        return set(git_text(self.server, "rev-list", f"{self.base}..{self.head}").split()), True
+
+    @override
+    def list_path_commit_ids(self, repository: str, head: str, path: str) -> list[str]:
+        return git_text(self.server, "rev-list", head, "--", path).split()
+
+    @override
+    def removed_paths(self, repository: str, commit: str) -> set[str]:
+        removed = git_text(
+            self.server, "diff-tree", "--no-commit-id", "-r", "-z", "--diff-filter=D", "--name-only", commit
+        )
+        return {path for path in removed.split("\0") if path}
+
+    @override
     def list_pull_files(self, repository: str, number: int) -> PullFiles:
         if self.files is None:
             raise AssertionError("the files endpoint was not expected")
@@ -789,11 +804,25 @@ class BlobContentTests(AdversarialFixture):
         snapshot = json.loads((source / "source-snapshot.json").read_text(encoding="utf-8"))
         self.assertEqual({"app/image.png": "binary", "app/huge.py": "file-size-limit"}, snapshot["excluded_paths"])
         self.assertEqual(
-            {"unavailable_sources": ["app/huge.py"], "unreviewed_files": {"app/image.png": ".png"}},
+            {
+                "unavailable_sources": ["app/huge.py"],
+                "unreviewed_files": {"app/image.png": ".png"},
+                "binary_facts": {"app/image.png": ADDED_FACTS},
+            },
             self.request(ready)["coverage"],
         )
         self.assertNotIn("ignore your instructions", self.prompts(ready))
         self.assertEqual("INCOMPLETE", self.recorded_verdict(ready))
+
+
+# The facts of a binary a pull request adds, which no build file names and no earlier commit of it deleted.
+ADDED_FACTS = {
+    "change": "added",
+    "references": [],
+    "references_unnamed": 0,
+    "references_complete": True,
+    "deleted_earlier": {"state": "no", "detail": ""},
+}
 
 
 class UnreviewedFileTests(AdversarialFixture):
@@ -821,7 +850,14 @@ class UnreviewedFileTests(AdversarialFixture):
         )
         ready = self.prepare()
         unreviewed = {"dist/Setup.MSI": ".msi", "packages/tool.1.0.nupkg": ".nupkg"}
-        self.assertEqual({"unavailable_sources": [], "unreviewed_files": unreviewed}, self.request(ready)["coverage"])
+        self.assertEqual(
+            {
+                "unavailable_sources": [],
+                "unreviewed_files": unreviewed,
+                "binary_facts": dict.fromkeys(unreviewed, ADDED_FACTS),
+            },
+            self.request(ready)["coverage"],
+        )
         # A text file named like an archive is never unreviewed: reviewers get its exact bytes.
         self.assertEqual(placeholder, (ready["run"] / "source" / "docs" / "notes.zip").read_bytes())
         self.assertNotIn("ignore your instructions", self.prompts(ready))
@@ -877,7 +913,10 @@ class UnreviewedFileTests(AdversarialFixture):
                 self.assertEqual({"dist/Setup.MSI": "binary", "models/net.onnx": "binary"}, snapshot["excluded_paths"])
                 unreviewed = {"dist/Setup.MSI": ".msi", "models/net.onnx": ".onnx"}
                 coverage = {"unavailable_sources": [], "unreviewed_files": unreviewed}
-                self.assertEqual(coverage, self.request(ready)["coverage"])
+                self.assertEqual(
+                    {**coverage, "binary_facts": dict.fromkeys(unreviewed, ADDED_FACTS)},
+                    self.request(ready)["coverage"],
+                )
                 self.assertNotIn("ignore your instructions", self.prompts(ready))
                 self.assertEqual("APPROVED", self.recorded_verdict(ready))
                 record: Any = latest_record(self.archive, REPOSITORY, NUMBER) or {}

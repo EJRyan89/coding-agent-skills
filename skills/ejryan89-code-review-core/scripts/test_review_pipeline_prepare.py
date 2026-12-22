@@ -307,6 +307,11 @@ class RecordingGitHub(GitHubClient):
         self.diff = DIFF
         self.undecodable = 0
         self.threads: list[dict[str, Any]] = list(THREADS)
+        # The pull request's commits, the commits that touched each path, and the paths each commit deleted, which
+        # the GitHub route reads to say whether the branch deleted an added binary earlier.
+        self.pull_commits: tuple[set[str], bool] = (set(), True)
+        self.path_commits: dict[str, list[str]] = {}
+        self.removed: dict[str, set[str]] = {}
 
     @staticmethod
     def _refuse(arguments: Sequence[str]) -> CommandResult:
@@ -334,6 +339,21 @@ class RecordingGitHub(GitHubClient):
     def list_check_runs(self, repository: str, head: str) -> tuple[list[dict[str, Any]], int]:
         self.calls.append(("list_check_runs", repository))  # at the head the test pushed
         return [], 0
+
+    @override
+    def list_pull_commit_ids(self, repository: str, number: int) -> tuple[set[str], bool]:
+        self.calls.append(("list_pull_commit_ids", repository, number))
+        return set(self.pull_commits[0]), self.pull_commits[1]
+
+    @override
+    def list_path_commit_ids(self, repository: str, head: str, path: str) -> list[str]:
+        self.calls.append(("list_path_commit_ids", repository, path))
+        return list(self.path_commits.get(path, []))
+
+    @override
+    def removed_paths(self, repository: str, commit: str) -> set[str]:
+        self.calls.append(("removed_paths", repository, commit))
+        return set(self.removed.get(commit, set()))
 
 
 class RecordingGit:
@@ -442,6 +462,7 @@ class PrepareFixture(unittest.TestCase):
         checkout: bool = True,
         snapshot_exclude: list[str] | None = None,
         unreviewed_suffixes: list[str] | None = None,
+        binary_reference_globs: list[str] | None = None,
         **settings: Any,
     ) -> None:
         self.config_path = self.root / "config.json"
@@ -456,6 +477,9 @@ class PrepareFixture(unittest.TestCase):
                         "checkout_path": str(self.checkout) if checkout else None,
                         **({} if snapshot_exclude is None else {"snapshot_exclude": snapshot_exclude}),
                         **({} if unreviewed_suffixes is None else {"unreviewed_suffixes": unreviewed_suffixes}),
+                        **(
+                            {} if binary_reference_globs is None else {"binary_reference_globs": binary_reference_globs}
+                        ),
                     }
                 },
                 "archive_root": str(self.archive),
@@ -3114,3 +3138,158 @@ class NoteOrderTests(PrepareFixture):
             ],
             result["notes"],
         )
+
+
+BINARY_DIFF = (
+    "diff --git a/native/Foo.dll b/native/Foo.dll\nnew file mode 100644\nindex 0000000..5555555\n"
+    "Binary files /dev/null and b/native/Foo.dll differ\n"
+)
+PROJECT_TEXT = '<None Include="..\\native\\Foo.dll" />\n'
+PROJECT_DIFF = (
+    "diff --git a/build/App.csproj b/build/App.csproj\nnew file mode 100644\nindex 0000000..6666666\n"
+    "--- /dev/null\n+++ b/build/App.csproj\n@@ -0,0 +1 @@\n+" + PROJECT_TEXT
+)
+
+
+class BinaryFactTests(PrepareFixture):
+    """An unreviewed binary's facts reach the request and the prompt of the role whose scope holds it."""
+
+    def commit(self, message: str) -> str:
+        git(self.checkout, "add", "-A")
+        git(self.checkout, "commit", "-m", message)
+        return git(self.checkout, "rev-parse", "HEAD")
+
+    def add_binary_again(self) -> str:
+        """Commit native/Foo.dll, delete it, and add it again beside a project file naming it, as the pull request's
+        head; the commit that deleted it."""
+        native = self.checkout / "native"
+        native.mkdir()
+        (native / "Foo.dll").write_bytes(b"MZ\0\1")
+        self.commit("add the library")
+        (native / "Foo.dll").unlink()
+        removed = self.commit("remove the library, added by accident")
+        (native / "Foo.dll").write_bytes(b"MZ\0\1")
+        (self.checkout / "build").mkdir()
+        (self.checkout / "build" / "App.csproj").write_text(PROJECT_TEXT, encoding="utf-8")
+        head = self.commit("add it again")
+        self.github.pulls = [pull(head, self.base)]
+        self.github.diff = DIFF + PROJECT_DIFF + BINARY_DIFF
+        return removed
+
+    def test_the_checkout_route_names_a_binary_s_references_and_its_earlier_deletion_on_the_branch(self) -> None:
+        removed = self.add_binary_again()
+        self.prepare()
+        coverage = self.json_file("request.json")["coverage"]
+        self.assertEqual({"native/Foo.dll": ".dll"}, coverage["unreviewed_files"])
+        self.assertEqual(
+            {
+                "native/Foo.dll": {
+                    "change": "added",
+                    "references": ["build/App.csproj"],
+                    "references_unnamed": 0,
+                    "references_complete": True,
+                    "deleted_earlier": {"state": "yes", "detail": removed},
+                }
+            },
+            coverage["binary_facts"],
+        )
+        prompt = self.text_file("work/generic-review.prompt.md")
+        self.assertIn(
+            "Binary files in your scope that the review cannot read (their bytes are not in SOURCE_ROOT):\n"
+            '- "native/Foo.dll" added; named by "build/App.csproj"; deleted earlier on this branch in commit '
+            f'"{removed}"\n',
+            prompt,
+        )
+        self.assertNotIn("list_pull_commit_ids", [call[0] for call in self.github.calls])
+
+    def test_a_finding_on_an_unreviewed_binary_in_the_role_s_scope_is_anchored_at_its_line_one_only(self) -> None:
+        self.add_binary_again()
+        self.github.threads = []  # so the role owes no comment disposition
+        self.prepare()
+        plan = json.loads((self.run_dir / "work" / "plan.json").read_text(encoding="utf-8"))
+        request = json.loads((self.run_dir / "request.json").read_text(encoding="utf-8"))
+        role = plan["roles"][0]
+        self.assertEqual(["native/Foo.dll"], role["binaries"])
+
+        def answer(path: str, line: int) -> None:
+            finding = {"path": path, "line": line, "severity": "MUST_FIX", "title": "Re-added", "body": "Restored."}
+            Path(role["result_file"]).write_text(
+                json.dumps(
+                    {"model": "fixture-model", "summary": "ok", "findings": [finding], "prior_dispositions": []}
+                ),
+                encoding="utf-8",
+            )
+
+        answer("native/Foo.dll", 1)
+        self.assertEqual({}, review_specialists.check(plan))
+        assembled = review_specialists.assemble(plan, request)
+        self.assertEqual(
+            [("native/Foo.dll", 1, "native/Foo.dll is a binary file the review cannot read, which this change adds")],
+            [(item["path"], item["line"], item["evidence"]) for item in assembled["findings"]],
+        )
+        answer("native/Foo.dll", 2)
+        self.assertIn("native/Foo.dll:2 is not an added line", review_specialists.check(plan)[role["id"]])
+        answer("README.md", 1)
+        self.assertIn("README.md:1 is not an added line", review_specialists.check(plan)[role["id"]])
+
+    def test_a_repository_s_own_globs_name_its_build_files_among_a_binary_s_references(self) -> None:
+        (self.checkout / "native").mkdir()
+        (self.checkout / "native" / "Foo.dll").write_bytes(b"MZ\0\1")
+        (self.checkout / "deploy").mkdir()
+        (self.checkout / "deploy" / "release.manifest").write_text("native/Foo.dll\n", encoding="utf-8")
+        self.github.pulls = [pull(self.commit("ship the library"), self.base)]
+        self.github.diff = (
+            DIFF
+            + BINARY_DIFF
+            + "diff --git a/deploy/release.manifest b/deploy/release.manifest\nnew file mode 100644\n"
+            "index 0000000..7777777\n--- /dev/null\n+++ b/deploy/release.manifest\n@@ -0,0 +1 @@\n+native/Foo.dll\n"
+        )
+        for globs, named in ((None, []), (["*.MANIFEST"], ["deploy/release.manifest"])):
+            with self.subTest(globs=globs):
+                shutil.rmtree(self.run_dir, ignore_errors=True)
+                self.configure(binary_reference_globs=globs)
+                self.prepare()
+                facts = self.json_file("request.json")["coverage"]["binary_facts"]["native/Foo.dll"]
+                self.assertEqual(named, facts["references"])
+
+    def test_a_change_with_no_unreviewed_binary_has_no_facts(self) -> None:
+        self.prepare()
+        self.assertNotIn("binary_facts", self.json_file("request.json")["coverage"])
+        self.assertNotIn("Binary files in your scope", self.text_file("work/generic-review.prompt.md"))
+
+
+class GitHubBinaryFactTests(PrepareFixture):
+    """Without a checkout, the pull request's own commits on GitHub say whether the branch deleted a binary earlier."""
+
+    def test_the_github_route_reads_the_pull_request_s_commits_for_an_earlier_deletion(self) -> None:
+        self.configure(checkout=False)
+        self.tarball.members = [
+            ("app/service.py", HEAD_FILES["app/service.py"].encode("utf-8"), "file"),
+            ("native/Foo.dll", b"MZ\0\1", "file"),
+            ("README.md", b"Read me\n", "file"),
+        ]
+        self.github.diff = SERVICE_DIFF + BINARY_DIFF
+        own = ["c" * 40, "d" * 40]
+        self.github.pull_commits = (set(own), True)
+        self.github.path_commits = {"native/Foo.dll": [own[1], own[0], "e" * 40]}
+        self.github.removed = {own[0]: {"native/Foo.dll"}}
+        self.prepare()
+        facts = self.json_file("request.json")["coverage"]["binary_facts"]
+        self.assertEqual(
+            {
+                "native/Foo.dll": {
+                    "change": "added",
+                    "references": [],
+                    "references_unnamed": 0,
+                    "references_complete": True,
+                    "deleted_earlier": {"state": "yes", "detail": own[0]},
+                }
+            },
+            facts,
+        )
+        self.assertIn(
+            f'- "native/Foo.dll" added; named by no build or installer file; deleted earlier on this branch in commit '
+            f'"{own[0]}"\n',
+            self.text_file("work/generic-review.prompt.md"),
+        )
+        self.assertNotIn(("removed_paths", REPOSITORY, "e" * 40), self.github.calls)

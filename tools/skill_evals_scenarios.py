@@ -39,6 +39,7 @@ from agent_configuration import held_code_path, is_agent_instruction_path
 from bash_syntax import BashSyntaxError
 from git_client import NO_HOOKS, GitClient, subprocess_runner
 from path_containment import resolved_path, within
+from review_binaries import BINARY_ANCHOR_LINE
 from review_canary import FixtureError, fixture_change
 from review_config import ConfigurationError, validate_repository_identity
 from review_document import specialists_manifest
@@ -49,8 +50,10 @@ from review_records import FLAG_ID, LEDGER_ID, source_parts
 from review_runtime import (
     DOCUMENT_STAGES,
     GENERIC_SPECIALIST,
+    UNREVIEWED_SUFFIXES,
     RuntimeContractError,
     declared_reviewer_files,
+    unreviewed_suffix,
     validate_adapter_manifest,
 )
 from review_specialists import (
@@ -1136,15 +1139,28 @@ def _judged(scenario: Scenario, spec: Mapping[str, Any], checkout: Path) -> None
 
 
 def _may_add(path: str, diff: Mapping[str, Mapping[str, Any]]) -> bool:
-    """Whether the change may add a line to `path`: it adds one there, or the path is a document file, one
+    """Whether the change may add a line to `path`: it adds one there, the path is a document file, one
     `document_format` names a format for, whose added lines are those of its extracted text, which the loader does not
-    extract, and which the change does not delete, since a deleted document adds nothing."""
+    extract, and which the change does not delete, since a deleted document adds nothing, or it is a binary of a type
+    the review does not read (`_unread_binary`), which a finding may name at BINARY_ANCHOR_LINE."""
     entry = diff.get(path, {})
-    if entry.get("added"):
+    if entry.get("added") or _unread_binary(path, diff):
         return True
     return document_format(path) is not None and (
         "block" not in entry or diff_block_sides(entry["block"])[1] is not None
     )
+
+
+def _unread_binary(path: str, diff: Mapping[str, Mapping[str, Any]]) -> bool:
+    """Whether the change adds or changes `path` as a binary of a type the review does not read: git writes its block's
+    `Binary files ... differ` line, as it does for a file a NUL byte in its first 8,000 bytes marks binary, the
+    snapshot's own test, and its name ends in one of the suite's UNREVIEWED_SUFFIXES, since a fixture configures none.
+    `review_specialists`' result check lets a finding name such a file at BINARY_ANCHOR_LINE, its role's `binaries`
+    holding it, though it adds no line."""
+    block = diff.get(path, {}).get("block")
+    if block is None or diff_block_sides(block)[1] is None or unreviewed_suffix(path, UNREVIEWED_SUFFIXES) is None:
+        return False
+    return any(line.startswith("Binary files ") and line.endswith(" differ") for line in block.split("\n"))
 
 
 def _adds(diff: Mapping[str, Mapping[str, Any]]) -> None:
@@ -1179,11 +1195,14 @@ def _added(judged: Sequence[tuple[str, str, tuple[int, ...] | None]], diff: Mapp
     format for, is passed over unless the change deletes it (`_may_add`): `prepare` replaces its diff with the diff of
     its extracted text, which the loader does not extract. `review_specialists`' result check holds that rule inline in
     `_check_finding`, a private function that names no predicate to import, so this reads the same record it reads, the
-    `added` lines `parse_unified_diff` keeps for each file."""
+    `added` lines `parse_unified_diff` keeps for each file, and its one exception: a binary of a type the review does
+    not read (`_unread_binary`), which adds no line, holds BINARY_ANCHOR_LINE alone."""
     for kind, path, lines in judged:
         if document_format(path) is not None and _may_add(path, diff):
             continue
         added = sorted(diff.get(path, {}).get("added", {}))
+        if not added and _unread_binary(path, diff):
+            added = [BINARY_ANCHOR_LINE]
         if not added:
             raise ScenarioError(
                 f"{kind} {path} judges no added line: the scenario's change adds no line to {path}, and a reviewer "

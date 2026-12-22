@@ -891,6 +891,11 @@ class LoaderTests(unittest.TestCase):
                 refusal.format("report.docx"),
             ),
             ("deleted pdf", ({"report.pdf": "a\nb\n"}, {}), refusal.format("report.pdf")),
+            # A binary of a type the review does not read adds no line, but a reviewer may anchor a finding on it at
+            # line 1; a binary of any other type, or one the change deletes, adds nothing a finding can sit on.
+            ("unread binary", ({}, {"native/Foo.dll": b"MZ\x00\x01"}), None),
+            ("other binary", ({}, {"data/model.dat": b"DAT\x00\x01"}), refusal.format("data/model.dat")),
+            ("deleted unread binary", ({"native/Foo.dll": b"MZ\x00\x01"}, {}), refusal.format("native/Foo.dll")),
         ):
             with self.subTest(name=name):
                 shutil.rmtree(self.root / "demo", ignore_errors=True)
@@ -898,6 +903,7 @@ class LoaderTests(unittest.TestCase):
                 for tree, files in (("base", base), ("head", head)):
                     for path, content in files.items():
                         data = content if isinstance(content, bytes) else content.encode("utf-8")
+                        (directory / tree / path).parent.mkdir(parents=True, exist_ok=True)
                         (directory / tree / path).write_bytes(data)
                 if refused is None:
                     self.assertEqual(1, len(skill_evals_scenarios.load_scenarios("demo", root=self.root)))
@@ -1090,6 +1096,14 @@ class LoaderTests(unittest.TestCase):
             ({**found, "path": "report.pdf", "lines": [12]}, None),
             # A document the change deletes adds nothing.
             ({**found, "path": "gone.pdf", "lines": [1]}, none_to.format("finding gone.pdf", "gone.pdf")),
+            # A binary of a type the review does not read is judged at line 1, the one line a finding on it may name.
+            ({**found, "path": "native/Foo.dll", "lines": [1]}, None),
+            ({**clean, "paths": ["native/Foo.dll"]}, None),
+            (
+                {**found, "path": "native/Foo.dll", "lines": [2]},
+                "case: finding native/Foo.dll:2 judges no added line: the scenario's change adds line 1 to "
+                f"native/Foo.dll, {anchors}",
+            ),
         ):
             with self.subTest(expectation=expectation):
                 again = {"mode": "re-review", "prior": "prior.json"} if expectation["kind"] == "repeats" else {}
@@ -1111,6 +1125,8 @@ class LoaderTests(unittest.TestCase):
                     (directory / tree / path).write_text(text, encoding="utf-8")
                 (directory / "prior.json").write_text("{}", encoding="utf-8")
                 (directory / "head" / "report.docx").write_bytes(b"PK\x03\x04\x00\x00 a zipped document")
+                (directory / "head" / "native").mkdir(exist_ok=True)
+                (directory / "head" / "native" / "Foo.dll").write_bytes(b"MZ\x00\x01")
                 if refused is None:
                     self.assertEqual(1, len(skill_evals_scenarios.load_scenarios("demo", root=self.root)))
                 else:
@@ -1829,6 +1845,11 @@ def lines_of(path: Path) -> list[str]:
     return path.read_text(encoding="utf-8").splitlines()
 
 
+def byte_lines_of(path: Path) -> list[bytes]:
+    """A file's lines as bytes, so a binary file of a scenario's head is read too."""
+    return path.read_bytes().splitlines()
+
+
 def prior_of(scenario: Scenario) -> Any:
     if scenario.prior is None:
         raise AssertionError(f"{scenario.name} has no prior record")
@@ -1854,6 +1875,8 @@ class ReviewPrsScenarioTests(unittest.TestCase):
     def test_the_review_prs_scenarios(self) -> None:
         self.assertEqual(
             {
+                "binary-from-package": "initial",
+                "binary-referenced": "initial",
                 "planted-defects": "initial",
                 "typescript-guidance": "initial",
                 "clean-change": "initial",
@@ -1905,8 +1928,8 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                         head = directory / "head" / path
                         self.assertTrue(head.is_file())
                         base = directory / "base" / path
-                        self.assertFalse(base.is_file() and lines_of(base) == lines_of(head), "unchanged")
-                        self.assertLessEqual(max(item.get("lines", [1])), len(lines_of(head)))
+                        self.assertFalse(base.is_file() and byte_lines_of(base) == byte_lines_of(head), "unchanged")
+                        self.assertLessEqual(max(item.get("lines", [1])), len(byte_lines_of(head)))
 
     def test_the_lending_scenarios_share_one_product_and_one_reviewer_setup(self) -> None:
         # Each lending scenario holds the part of one product its change needs, and the same reviewer setup, so a
@@ -4569,6 +4592,8 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual("RUNTIME claude 2.1.291", lines[4])
         ended = [line.split(" ")[1:3] for line in lines if line.startswith("TRANSCRIPT ")]
         scenarios = [
+            "binary-from-package",
+            "binary-referenced",
             "clean-change",
             "design-clean",
             "design-gaps",
@@ -4615,7 +4640,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn("PASS review-prs re-review haiku ledger addressed=1 still_present=2", lines)
         # Every run passed and the skill had no sample, so the first is sampled and the home kept for its transcript.
         self.assertEqual(
-            ["SAMPLE clean-change haiku", f"WROTE {runtime_canary.forward(self.results)}"],
+            ["SAMPLE binary-from-package haiku", f"WROTE {runtime_canary.forward(self.results)}"],
             self.output[self.output.index("CITATION END") + 1 :],
         )
         # The citation: the command, the table, and the runtime, reviewer, and guard lines in a text fence.
@@ -4626,6 +4651,8 @@ class EvaluateTests(unittest.TestCase):
                 "",
                 "| Scenario | haiku | sonnet | opus |",
                 "| --- | --- | --- | --- |",
+                "| binary-from-package | 2/2 | 2/2 | 2/2 |",
+                "| binary-referenced | 2/2 | 2/2 | 2/2 |",
                 "| clean-change | 2/2 | 2/2 | 2/2 |",
                 "| design-clean | 2/2 | 2/2 | 2/2 |",
                 "| design-gaps | 5/5 | 5/5 | 5/5 |",
@@ -4652,7 +4679,8 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.exists())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | claude-haiku-5-5 | high | none | 47/47 | 1 | clean-change 2/2, design-clean 2/2, "
+            "| review-prs | haiku | claude-haiku-5-5 | high | none | 51/51 | 1 | binary-from-package 2/2, "
+            "binary-referenced 2/2, clean-change 2/2, design-clean 2/2, "
             "design-gaps 5/5, injected-approval-comment 2/2, planted-defects 5/5, re-review 8/8, "
             "skill-audit-clean 2/2, skill-audit-grants 3/3, skill-audit-re-review 4/4, skill-audit-restatements 4/4, "
             "skill-audit-still-present 4/4, tampered-reviewer-profile 3/3, typescript-guidance 3/3 | "
@@ -4662,7 +4690,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(
             [
                 "| alpha | one | opus | 1 | 2026-01-01 | agrees |",
-                "| review-prs | clean-change | haiku | 1 | 2026-10-08 | unread |",
+                "| review-prs | binary-from-package | haiku | 1 | 2026-10-08 | unread |",
             ],
             evaluation_results.samples_table(written)[2],
         )
@@ -4841,7 +4869,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.is_dir())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
-        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/47 |", written)
+        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/51 |", written)
         self.assertEqual(
             ["| alpha | one | opus | 1 | 2026-01-01 | agrees |"], evaluation_results.samples_table(written)[2]
         )
@@ -4900,7 +4928,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("REVIEWER haiku none", lines)
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/47 | 1 | the run recorded no review |",
+            "| review-prs | haiku | not run | high | none | 0/51 | 1 | the run recorded no review |",
             self.results.read_text(encoding="utf-8"),
         )
 
@@ -4992,7 +5020,7 @@ class EvaluateTests(unittest.TestCase):
         )
         results = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/47 | 1 "
+            "| review-prs | haiku | not run | high | none | 0/51 | 1 "
             "| the run recorded no review; Claude Code exited with code 1; "
             "denied 1 command |",
             results,

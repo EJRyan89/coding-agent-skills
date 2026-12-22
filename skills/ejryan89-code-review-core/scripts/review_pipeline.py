@@ -47,7 +47,7 @@ import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -76,6 +76,15 @@ from review_batches import (
     new_run_list,
     unchanged_contributions,
     worked_by_subagents,
+)
+from review_binaries import (
+    BINARY_FACTS,
+    BinaryFacts,
+    Deletion,
+    SearchError,
+    checkout_deletions,
+    gather,
+    github_deletions,
 )
 from review_canary import fixture_change, read_fixture_pull, validate_prior_record
 from review_config import default_config_path, load_config
@@ -186,11 +195,14 @@ from review_runtime import (
     RUNTIME_CAPABILITIES,
     SNAPSHOT_FETCHABLE,
     PrepareGitRunner,
+    RuntimeContractError,
     build_adapter_request,
     choose_dispatch,
     given_body,
     given_ci_results,
     given_closing_issues,
+    review_coverage,
+    search_source,
     stamp_source_snapshot,
     write_adapter_request,
 )
@@ -376,12 +388,14 @@ def _write_request(
     unreviewed_suffixes: tuple[str, ...] = (),
     closing_issues: tuple[list[dict[str, Any]], int] | None = None,
     ci: tuple[dict[str, Any], CiResults] | None = None,
+    binaries: Mapping[str, BinaryFacts | None] | None = None,
 ) -> None:
     """The adapter request, whose unavailable sources include every changed path whose change no reviewer could be
     given whole, which is then no unreviewed file, and beside it the file of the pull request's description, which is
     never prompt text, and, when `closing_issues` gives them with how many GitHub links, the file of the closing
     issues, which is never prompt text either, and, when `ci` gives the file and account `given_ci_results` writes
-    of the head's check runs, the file of them."""
+    of the head's check runs, the file of them. `binaries` holds the facts `_binary_facts` gathered for each
+    unreviewed file, which the coverage holds under BINARY_FACTS when there is any."""
     body = pull.get("body", "")
     body_path = request_path.parent / PULL_REQUEST_BODY_FILE
     atomic_write_text(body_path, given_body(body))
@@ -420,7 +434,53 @@ def _write_request(
     coverage["unreviewed_files"] = {
         path: suffix for path, suffix in coverage["unreviewed_files"].items() if path not in gaps
     }
+    if given := {path: (binaries or {}).get(path) for path in coverage["unreviewed_files"]}:
+        coverage[BINARY_FACTS] = given
     write_adapter_request(request_path, request)
+
+
+def _binary_facts(
+    review: _Review,
+    parsed: Mapping[str, Mapping[str, Any]],
+    *,
+    diff_path: Path,
+    manifest: dict[str, Any],
+    source: Path,
+    gaps: Collection[str],
+    repository_path: Path | None,
+    lazy: bool,
+    services: Services,
+) -> dict[str, BinaryFacts | None]:
+    """The facts of each changed binary the review does not read: its references searched in the head snapshot, as
+    `source-search` searches it, and whether a commit of the pull request deleted an added one earlier, asked of the
+    checkout's history when there is one and of GitHub otherwise."""
+    unreviewed = review_coverage(diff_path, manifest, review.unreviewed_suffixes)["unreviewed_files"]
+    unreviewed = {path: suffix for path, suffix in unreviewed.items() if path not in gaps}
+    if not unreviewed:
+        return {}
+    head = review.pull["headRefOid"]
+
+    def search(pattern: str) -> tuple[list[tuple[str, str, str]], bool]:
+        try:
+            return search_source(
+                repository_path if lazy else None, source, pattern, repository=review.repository, commit=head
+            )
+        except RuntimeContractError as exc:
+            raise SearchError(str(exc)) from exc
+
+    def deletions(paths: list[str]) -> dict[str, Deletion]:
+        if repository_path is not None:
+            return checkout_deletions(repository_path, review.pull["baseRefOid"], head, paths, runner=services.git)
+        github = services.github
+        return github_deletions(
+            paths,
+            pull_commits=lambda: github.list_pull_commit_ids(review.repository, review.number),
+            path_commits=lambda path: github.list_path_commit_ids(review.repository, head, path),
+            removed_in=lambda commit: github.removed_paths(review.repository, commit),
+        )
+
+    blocks = {path: parsed[path]["block"] for path in unreviewed if path in parsed}
+    return gather(unreviewed, blocks, search=search, deletions=deletions, globs=review.binary_reference_globs)
 
 
 def _make_run(run: Path, given: Path | None, *, runtime: str, inline: bool, generic: bool) -> None:
@@ -701,6 +761,9 @@ class _Review:
     snapshot_exclude: tuple[str, ...] = ()
     # The repository's own suffixes of binary file types the review does not read; a fixture has none.
     unreviewed_suffixes: tuple[str, ...] = ()
+    # The repository's own file-name globs of the build and installer files a binary's references are looked for in;
+    # a fixture has none.
+    binary_reference_globs: tuple[str, ...] = ()
     # The stage of a fixture's design document, which the design-review specialist's prompt names; None for a pull
     # request read from GitHub.
     document_stage: str | None = None
@@ -788,6 +851,7 @@ def prepare(
         canary=canary,
         snapshot_exclude=tuple(entry["snapshot_exclude"]),
         unreviewed_suffixes=tuple(entry["unreviewed_suffixes"]),
+        binary_reference_globs=tuple(entry["binary_reference_globs"]),
     )
     return _prepare_run(
         review,
@@ -1028,6 +1092,17 @@ def _prepare_run(
             gaps=gaps,
             unreviewed_suffixes=review.unreviewed_suffixes,
             ci=None if read is None else given_ci_results(read),
+            binaries=_binary_facts(
+                review,
+                parsed,
+                diff_path=diff_path,
+                manifest=manifest,
+                source=source,
+                gaps=gaps,
+                repository_path=repository_path,
+                lazy=lazy,
+                services=services,
+            ),
         )
         write_request()
         fixture = _run_fixture(review, run)
