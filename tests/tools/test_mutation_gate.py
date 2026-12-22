@@ -4055,7 +4055,6 @@ class SplitRunFixtures(unittest.TestCase):
             self.assertEqual(
                 "No earlier finished verdict of this pull request was found, so the mutants run\n"
                 "tools/calc.py: 2 mutants, run on Linux, Windows\n"
-                "The Linux leg runs in 1 shard\nThe Windows leg runs in 1 shard\n"
                 "The Linux leg's reach runs in 1 shard\nThe Windows leg's reach runs in 1 shard\n",
                 printed.getvalue(),
             )
@@ -4070,7 +4069,7 @@ class SplitRunFixtures(unittest.TestCase):
             self.legs(root, folder, windows)
             result = mutation_gate.join(folder)
             step_outputs = outputs.read_text(encoding="utf-8")
-        self.assertEqual("linux=[1]\nwindows=[1]\nlinux_reach=[1]\nwindows_reach=[1]\n", step_outputs)
+        self.assertEqual("linux_reach=[1]\nwindows_reach=[1]\n", step_outputs)
         self.assertTrue(result.finished)
         self.assertIn(
             "| `tools/calc.py` | Linux, Windows | 10 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 100% (2 of 2) |", result.text
@@ -4103,7 +4102,7 @@ class SplitRunFixtures(unittest.TestCase):
             (folder / "outcomes-linux.json").write_text(json.dumps(leg_record(found)), encoding="utf-8")
             text = mutation_gate.join(folder).text
             step_outputs = outputs.read_text(encoding="utf-8")
-        self.assertEqual("linux=[1]\nwindows=[]\nlinux_reach=[1]\nwindows_reach=[]\n", step_outputs)
+        self.assertEqual("linux_reach=[1]\nwindows_reach=[]\n", step_outputs)
         self.assertEqual(LegRun(WINDOWS_LEG, 5, 0.0, 0, {}, {}, []), nothing)
         self.assertIn("| `tools/calc.py` | Linux | 6 | 2 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 50% (1 of 2) |", text)
 
@@ -4250,15 +4249,12 @@ class SplitRunFixtures(unittest.TestCase):
             folder = Path(temporary) / "folder"
             with mock.patch.object(Gate, "selection", return_value=selected), mock.patch("sys.stdout", log):
                 self.assertEqual(0, mutation_gate.main(["select", str(folder)], {}))
-            # Each module's line names only the legs that run it, each leg's its shards, and each reaches the log as it
-            # is written.
+            # Each module's line names only the legs that run it, and each reaches the log as it is written.
             lines = [
                 "No earlier finished verdict of this pull request was found, so the mutants run\n",
                 "tools/paths.py: 1 mutants, run on Linux, Windows\n",
                 "tools/calc.py: 1 mutants, run on Linux\n",
                 "tools/none.py: 0 mutants, run on no leg\n",
-                "The Linux leg runs in 1 shard\n",
-                "The Windows leg runs in 1 shard\n",
                 # A selection made here deals no reach.
                 "The Linux leg's reach runs in 0 shards\n",
                 "The Windows leg's reach runs in 0 shards\n",
@@ -4271,7 +4267,8 @@ class SplitRunFixtures(unittest.TestCase):
                 mock.patch("sys.stdout", io.StringIO()),
             ):
                 self.assertEqual(0, mutation_gate.main(["leg", str(folder)], {}))
-            leg.assert_called_once_with(selected, 0, mock.ANY)
+            # The whole leg, as a local run writes it, measures its own reach.
+            leg.assert_called_once_with(selected, 0, mock.ANY, None)
             self.assertEqual(unfinished, read_leg(folder / "outcomes-windows.json", selected, WINDOWS_LEG))
             linux_outcomes = {
                 PATH_MODULE: [Outcome(TEXTUAL, SURVIVED, ("t",))],
@@ -6104,72 +6101,142 @@ def many(count: int, module: str = "tools/calc.py", windows: bool = False) -> Se
     return SelectedModule(module, count, tuple(mutant(line, module) for line in range(1, count + 1)), (), windows)
 
 
-@pytest.mark.parametrize(
-    ("count", "shards"),
-    [(0, 0), (1, 1), (40, 1), (41, 2), (80, 2), (81, 3), (240, 6), (241, 7), (320, 8), (321, 8), (1000, 8)],
-)
-def test_a_legs_mutants_are_dealt_one_shard_for_each_forty_and_eight_at_most(count: int, shards: int) -> None:
-    # Pinned contract values: one shard for each 40 mutants, at most 8, which the workflow's matrix runs.
-    selected = Selected("origin/main", "3.8.0", (many(count),))
-    assert mutation_gate.leg_shards(LINUX_LEG, selected) == shards
-    assert mutation_gate.leg_shards(WINDOWS_LEG, selected) == 0
-
-
-def test_the_shards_deal_each_mutant_of_the_leg_once_in_shares_of_near_equal_length() -> None:
+def test_a_legs_shards_follow_the_deal_and_a_selection_read_without_one_holds_each_leg_in_one_shard() -> None:
     selected = Selected(
         "origin/main",
         "3.8.0",
-        (many(50, "tools/a.py"), many(37, "tools/b.py", windows=True), many(0, "tools/c.py")),
+        (many(5, "tools/a.py"), many(3, "tools/b.py", windows=True), many(0, "tools/c.py")),
     )
-    dealt = [mutation_gate.shard_places(LINUX_LEG, selected, shard) for shard in (1, 2, 3)]
-    # 87 mutants cut into runs of 29: the first holds a's first 29, the second a's last 21 and b's first 8.
-    assert [{module: len(places) for module, places in found.items()} for found in dealt] == [
-        {"tools/a.py": 29},
-        {"tools/a.py": 21, "tools/b.py": 8},
-        {"tools/b.py": 29},
+    assert mutation_gate.leg_shards(LINUX_LEG, selected) == 1
+    assert mutation_gate.shard_places(LINUX_LEG, selected, 1) == {
+        "tools/a.py": [0, 1, 2, 3, 4],
+        "tools/b.py": [0, 1, 2],
+    }
+    assert mutation_gate.leg_shards(WINDOWS_LEG, Selected("origin/main", "3.8.0", (many(5, "tools/a.py"),))) == 0
+    dealt = replace(
+        selected,
+        dealt={
+            LINUX_LEG: (2, {"tools/a.py": [1, 2, 1, 2, 1], "tools/b.py": [2, 2, 1]}),
+            WINDOWS_LEG: (1, {"tools/b.py": [1, 1, 1]}),
+        },
+    )
+    assert mutation_gate.leg_shards(LINUX_LEG, dealt) == 2
+    assert mutation_gate.shard_places(LINUX_LEG, dealt, 1) == {"tools/a.py": [0, 2, 4], "tools/b.py": [2]}
+    assert mutation_gate.shard_places(LINUX_LEG, dealt, 2) == {"tools/a.py": [1, 3], "tools/b.py": [0, 1]}
+    second = mutation_gate.shard_modules(LINUX_LEG, dealt, 2)
+    assert [(chosen.module, [found.line for found in chosen.mutants]) for chosen in second] == [
+        ("tools/a.py", [2, 4]),
+        ("tools/b.py", [1, 2]),
     ]
-    for module, count in (("tools/a.py", 50), ("tools/b.py", 37)):
-        assert sorted(place for found in dealt for place in found.get(module, [])) == list(range(count))
-    # The Windows leg deals only the modules it runs.
-    assert mutation_gate.leg_shards(WINDOWS_LEG, selected) == 1
-    assert mutation_gate.shard_places(WINDOWS_LEG, selected, 1) == {"tools/b.py": list(range(37))}
-    second = mutation_gate.shard_modules(LINUX_LEG, selected, 2)
-    assert [(chosen.module, len(chosen.mutants)) for chosen in second] == [("tools/a.py", 21), ("tools/b.py", 8)]
-    assert all(found.line == place + 1 for found, place in zip(second[0].mutants, dealt[1]["tools/a.py"], strict=True))
+    assert mutation_gate.shard_places(WINDOWS_LEG, dealt, 1) == {"tools/b.py": [0, 1, 2]}
+    # The deal is the deal step's, read beside the selection, never the selection's own record.
+    assert "dealt" not in selection_record(dealt)
 
 
-def test_a_modules_mutants_are_spread_across_its_shards_rather_than_cut_into_runs() -> None:
-    # A module's slow lines sit together, so a run of them would fill one shard's cap while shards of the same reach
-    # and the same count idle. Taken in turn, each shard holds every stretch of the module alike.
-    selected = Selected("origin/main", "3.8.0", (many(80),))
-    assert mutation_gate.shard_places(LINUX_LEG, selected, 1) == {"tools/calc.py": list(range(0, 80, 2))}
-    assert mutation_gate.shard_places(LINUX_LEG, selected, 2) == {"tools/calc.py": list(range(1, 80, 2))}
-    # Unequal shares are taken in proportion: 41 mutants in 2 shards give 20 and 21, the larger share first.
-    odd = Selected("origin/main", "3.8.0", (many(41),))
-    assert mutation_gate.dealt_shards(LINUX_LEG, odd) == {"tools/calc.py": [2, 1] * 20 + [2]}
-    # Three shards of 40 each take every third mutant, so each holds a third of every stretch of 30.
-    wide = Selected("origin/main", "3.8.0", (many(120),))
-    for shard in (1, 2, 3):
-        places = mutation_gate.shard_places(LINUX_LEG, wide, shard)["tools/calc.py"]
-        assert places == list(range(shard - 1, 120, 3))
-        assert all(sum(start <= place < start + 30 for place in places) == 10 for start in range(0, 120, 30))
+class RecordedReachFixtures(unittest.TestCase):
+    """A shard of the Linux leg over a fixture repository, run as the workflow runs it: the select step, the reach
+    step, and the deal step, then the leg on the reach they recorded, with the real suite runner."""
+
+    def recorded(self, root: Path, folder: Path) -> Selected:
+        """The select, reach, and deal steps' records in `folder`, and the selection with its deal."""
+        with mock.patch("sys.stdout", io.StringIO()), mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG):
+            mutation_gate.select_step(Gate(root, "main", 5, 2, GitClient(), stub_generator, refuse_reach), folder, {})
+            selected = read_selection(folder / "mutants.json")
+            reaching = Gate(root, "main", 5, 2, GitClient(), stub_generator, stub_reach, measure=measured)
+            run = reaching.reach_step(selected, 1)
+            (folder / "reach-linux-1.json").write_text(json.dumps(mutation_gate.reach_record(run)), encoding="utf-8")
+            mutation_gate.deal_step(reaching, folder, {})
+        return replace(selected, dealt=mutation_gate.read_deal(folder / "deal.json", selected))
+
+    def refusing_gate(self, root: Path) -> Gate:
+        """A gate whose reach and measurement canary fail a test that runs them, at a clock that never moves."""
+
+        def canary(reach: object) -> str:
+            raise AssertionError("a leg on recorded reach runs no measurement canary")
+
+        return Gate(root, "main", 5, 2, GitClient(), stub_generator, refuse_reach, measure=canary, clock=lambda: 100.0)
+
+    def test_a_shard_on_recorded_reach_measures_nothing_and_gives_its_mutants_the_whole_cap(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository"
+            FIXTURE.copy(root)
+            folder = Path(temporary) / "handed on"
+            selected = self.recorded(root, folder)
+            reach = mutation_gate.joined_reach(folder, selected, LINUX_LEG)
+            with (
+                mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
+                mock.patch("sys.stdout", io.StringIO()),
+            ):
+                found = self.refusing_gate(root).leg(selected, 1, reach=reach)
+        self.assertEqual((1, 1), (found.shard, found.shards))
+        self.assertEqual(([], {}), (found.unmeasured_suites, found.failed_suites))
+        self.assertNotIn(NOT_RUN, [outcome.status for outcome in found.outcomes["tools/calc.py"]])
+        self.assertNotIn(NOT_REACHED, [outcome.status for outcome in found.outcomes["tools/calc.py"]])
+        # The cap is 5 minutes of 2 workers, all of it the mutants'.
+        self.assertEqual(5 * 60 * 2, found.available)
+
+    def test_a_suite_its_reach_shard_left_unmeasured_leaves_the_legs_survivors_open(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository"
+            FIXTURE.copy(root)
+            folder = Path(temporary) / "handed on"
+            selected = self.recorded(root, folder)
+            calc = "tests/tools/test_calc.py"
+            stopped = mutation_gate.ReachRun(LINUX_LEG, 1, 1, selected.head, {}, {}, [], ended=False)
+            (folder / "reach-linux-1.json").write_text(
+                json.dumps(mutation_gate.reach_record(stopped)), encoding="utf-8"
+            )
+            reach = mutation_gate.joined_reach(folder, selected, LINUX_LEG)
+            with (
+                mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
+                mock.patch("sys.stdout", io.StringIO()),
+            ):
+                found = self.refusing_gate(root).leg(selected, 1, reach=reach)
+        self.assertEqual([calc], found.unmeasured_suites)
+        self.assertEqual({NOT_REACHED}, {outcome.status for outcome in found.outcomes["tools/calc.py"]})
+
+    def test_the_leg_step_runs_its_shard_on_the_deal_and_the_reach_records_beside_the_selection(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository"
+            FIXTURE.copy(root)
+            folder = Path(temporary) / "handed on"
+            selected = self.recorded(root, folder)
+            ran = LegRun(LINUX_LEG, 5, 1.0, 2, {}, {}, [], shard=1)
+            with (
+                mock.patch.object(Gate, "leg", return_value=ran) as leg,
+                mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
+                mock.patch("sys.stdout", io.StringIO()),
+            ):
+                self.assertEqual(0, mutation_gate.main(["leg", str(folder), "--shard", "1"], {}))
+            leg.assert_called_once_with(selected, 1, mock.ANY, mutation_gate.joined_reach(folder, selected, LINUX_LEG))
+            self.assertEqual(selected.dealt, leg.call_args.args[0].dealt)
+            # Without the deal, the shard has no mutants of its own to run.
+            (folder / "deal.json").unlink()
+            with (
+                mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
+                mock.patch("sys.stdout", io.StringIO()),
+                self.assertRaisesRegex(RecordError, r"^deal\.json cannot be read"),
+            ):
+                mutation_gate.main(["leg", str(folder), "--shard", "1"], {})
 
 
-def test_the_spread_keeps_each_shards_modules_so_no_reach_pass_grows() -> None:
-    # Two modules nearly every suite reaches, with 5 mutants, beside 286 of a module fewer suites reach.
-    # Its shards' reach passes measure the suites that reach their modules, so the widely reached modules stay in the
-    # one shard the cut puts them in, and only the large module's mutants spread across the other seven.
-    selected = Selected(
-        "origin/main",
-        "3.8.0",
-        (many(4, "tools/guard.py", True), many(1, "tools/io.py", True), many(286, "tools/checks.py", True)),
-    )
-    held = [set(mutation_gate.shard_places(WINDOWS_LEG, selected, shard)) for shard in range(1, 9)]
-    assert held == [{"tools/guard.py", "tools/io.py", "tools/checks.py"}] + [{"tools/checks.py"}] * 7
-    assert mutation_gate.shard_places(WINDOWS_LEG, selected, 1)["tools/guard.py"] == [0, 1, 2, 3]
+def test_the_join_refuses_a_legs_shards_without_the_deal_that_dealt_them() -> None:
+    # A leg with neither a deal nor a record reads as one shard stopped before its first, as a stopped deal job
+    # leaves every leg unrun; SplitRunFixtures shows its line.
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = Path(temporary)
+        write_sharded(folder, shard_run(1, lambda found: KILLED), shard_run(2, lambda found: KILLED))
+        assert mutation_gate.join(folder).finished
+        (folder / "deal.json").unlink()
+        with pytest.raises(RecordError) as refused:
+            mutation_gate.join(folder)
+    assert str(refused.value) == "the deal job wrote no deal.json, so the Linux leg's shards have no deal: read its log"
 
 
-SHARDED = Selected("origin/main", "3.8.0", (many(45),), "cd" * 20)
+# 45 mutants of one module, which the deal step dealt into two shards, each holding every other place.
+SHARDED = Selected(
+    "origin/main", "3.8.0", (many(45),), "cd" * 20, dealt={LINUX_LEG: (2, {"tools/calc.py": [2, 1] * 22 + [2]})}
+)
 
 
 def shard_run(shard: int, statuses: Callable[[Mutant], str], **fields: Any) -> LegRun:
@@ -6184,9 +6251,12 @@ def shard_run(shard: int, statuses: Callable[[Mutant], str], **fields: Any) -> L
 
 
 def write_sharded(folder: Path, *runs: LegRun, names: Sequence[str] = ()) -> None:
-    """The selection SHARDED and each shard's run, each in the file of its shard or of `names` at its place."""
+    """The selection SHARDED, its deal, and each shard's run, each in the file of its shard or of `names` at its
+    place."""
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "mutants.json").write_text(json.dumps(selection_record(SHARDED)), encoding="utf-8")
+    deal = mutation_gate.deal_record(SHARDED, SHARDED.dealt)
+    (folder / "deal.json").write_text(json.dumps(deal), encoding="utf-8")
     for index, run in enumerate(runs):
         name = names[index] if index < len(names) else f"outcomes-linux-{run.shard}.json"
         (folder / name).write_text(json.dumps(leg_record(run)), encoding="utf-8")
@@ -6441,10 +6511,24 @@ class LegStopFixtures(unittest.TestCase):
             (tree / "tools").mkdir(parents=True)
             # The bytes the selection's digest names, never with the platform's line endings.
             (tree / "tools" / "calc.py").write_bytes(CALC.encode())
-            (folder / "mutants.json").write_text(json.dumps(selection_record(self.SELECTED)), encoding="utf-8")
+            selected = self.SELECTED
+            if shard:
+                # A shard runs its share of the deal on the reach its leg's reach step recorded.
+                suite = "tests/test_calc.py"
+                selected = replace(
+                    selected, suites=(suite,), reach={LINUX_LEG: ((suite,),)}, unmeasurable={LINUX_LEG: ()}
+                )
+                deal = mutation_gate.deal_record(selected, {LINUX_LEG: (1, {"tools/calc.py": [1] * 5})})
+                (folder / "deal.json").write_text(json.dumps(deal), encoding="utf-8")
+                recorded = mutation_gate.ReachRun(
+                    LINUX_LEG, 1, 1, selected.head, {suite: stub_reach(tree, suite, None, 0.0)}, {}, []
+                )
+                record = mutation_gate.reach_record(recorded)
+                (folder / "reach-linux-1.json").write_text(json.dumps(record), encoding="utf-8")
+            (folder / "mutants.json").write_text(json.dumps(selection_record(selected)), encoding="utf-8")
             self.stopped_leg(folder, tree, reach, run, shard)
             name = f"outcomes-linux-{shard}.json" if shard else "outcomes-linux.json"
-            return read_leg(folder / name, self.SELECTED, LINUX_LEG, shard), mutation_gate.join(folder)
+            return read_leg(folder / name, selected, LINUX_LEG, shard), mutation_gate.join(folder)
 
     def test_a_leg_stopped_after_two_mutants_leaves_their_outcomes_and_the_rest_not_run(self) -> None:
         verdicts = iter((KILLED, SURVIVED))
@@ -6498,14 +6582,15 @@ class LegStopFixtures(unittest.TestCase):
         )
 
     def test_a_leg_stopped_in_its_reach_pass_leaves_every_mutant_not_run(self) -> None:
+        # Only the whole leg, as a local run writes it, measures its own reach; a shard reads its leg's recorded one.
         def reach(tree: Path, suite: str, modules: object, timeout: float) -> Reach:
             raise Stopped
 
         def run(tree: Path, suite: str, timeout: float, tests: Sequence[str]) -> str:
             raise AssertionError("no mutant runs once the reach pass stopped")
 
-        leg, result = self.run_stopped(reach, run)
-        self.assertEqual((1,), leg.stopped)
+        leg, result = self.run_stopped(reach, run, shard=0)
+        self.assertEqual((0,), leg.stopped)
         self.assertEqual([NOT_RUN] * 5, [found.status for found in leg.outcomes["tools/calc.py"]])
         self.assertFalse(result.finished)
         self.assertIn("5 of the 5 mutants of `tools/calc.py` did not run on Linux", result.text)
@@ -6536,7 +6621,13 @@ def test_a_shard_record_of_the_whole_leg_another_deal_or_another_shards_mutants_
 
 
 def test_a_shard_holding_a_module_only_another_shard_runs_names_the_shard() -> None:
-    selected = Selected("origin/main", "3.8.0", (many(41, "tools/a.py"), many(1, "tools/b.py")), "cd" * 20)
+    selected = Selected(
+        "origin/main",
+        "3.8.0",
+        (many(41, "tools/a.py"), many(1, "tools/b.py")),
+        "cd" * 20,
+        dealt={LINUX_LEG: (2, {"tools/a.py": [1] * 41, "tools/b.py": [2]})},
+    )
     (first,) = mutation_gate.shard_modules(LINUX_LEG, selected, 1)
     outcomes = {
         "tools/a.py": [Outcome(found, KILLED, ("t",)) for found in first.mutants],
@@ -6560,8 +6651,9 @@ def test_artifacts_downloaded_into_folders_of_their_own_are_read_and_a_name_foun
         for shard in (1, 2):
             write_sharded(folder / f"mutation-linux-{shard}", shard_run(shard, lambda found: KILLED))
             (folder / f"mutation-linux-{shard}" / "mutants.json").unlink()
+            (folder / f"mutation-linux-{shard}" / "deal.json").unlink()
         assert mutation_gate.join(folder).finished
-        write_sharded(folder)
+        (folder / "mutants.json").write_text(json.dumps(selection_record(SHARDED)), encoding="utf-8")
         with pytest.raises(RuntimeError) as stopped:
             mutation_gate.join(folder)
     assert str(stopped.value).startswith(f"{folder} holds mutants.json twice, at ")
@@ -6890,7 +6982,12 @@ class ShardStepFixtures(unittest.TestCase):
         handed: list[list[SelectedModule]] = []
 
         def run_leg(
-            name: str, trees: object, modules: list[SelectedModule], started: float, progress: object = None
+            name: str,
+            trees: object,
+            modules: list[SelectedModule],
+            started: float,
+            progress: object = None,
+            recorded: object = None,
         ) -> LegRun:
             handed.append(modules)
             return LegRun(name, 40, 1.0, 4, {}, {}, [])
@@ -6923,24 +7020,26 @@ class ShardStepFixtures(unittest.TestCase):
                 mock.patch("sys.stdout", io.StringIO()) as printed,
             ):
                 self.assertEqual(0, mutation_gate.main(["select", str(folder)], {"GITHUB_OUTPUT": str(outputs)}))
-            self.assertEqual(
-                "linux=[1, 2]\nwindows=[]\nlinux_reach=[]\nwindows_reach=[]\n", outputs.read_text(encoding="utf-8")
-            )
-            self.assertIn("The Linux leg runs in 2 shards\n", printed.getvalue())
+            # The deal step, not the select step, names each leg's shards.
+            self.assertEqual("linux_reach=[]\nwindows_reach=[]\n", outputs.read_text(encoding="utf-8"))
+            self.assertNotIn("The Linux leg runs in", printed.getvalue())
+            deal = mutation_gate.deal_record(SHARDED, SHARDED.dealt)
+            (folder / "deal.json").write_text(json.dumps(deal), encoding="utf-8")
             with (
                 mock.patch.object(Gate, "leg", return_value=shard) as leg,
                 mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
                 mock.patch("sys.stdout", io.StringIO()),
             ):
                 self.assertEqual(0, mutation_gate.main(["leg", str(folder), "--shard", "2"], {}))
-            leg.assert_called_once_with(SHARDED, 2, mock.ANY)
+            leg.assert_called_once_with(SHARDED, 2, mock.ANY, mock.ANY)
+            self.assertEqual(SHARDED.dealt, leg.call_args.args[0].dealt)
             with (
                 mock.patch.object(Gate, "leg", return_value=shard_run(1, lambda found: KILLED)) as first,
                 mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
                 mock.patch("sys.stdout", io.StringIO()),
             ):
                 self.assertEqual(0, mutation_gate.main(["leg", str(folder), "--shard", "1"], {}))
-            first.assert_called_once_with(SHARDED, 1, mock.ANY)
+            first.assert_called_once_with(SHARDED, 1, mock.ANY, mock.ANY)
             self.assertEqual(shard, read_leg(folder / "outcomes-linux-2.json", SHARDED, LINUX_LEG, 2))
             self.assertFalse((folder / "outcomes-linux.json").exists())
             with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
@@ -6992,7 +7091,7 @@ class CarryFixtures(unittest.TestCase):
     def assert_runs(self, reason: str) -> None:
         selected, printed, outputs = self.select()
         self.assertIsNone(selected.carried)
-        self.assertEqual("linux=[1]\nwindows=[]\nlinux_reach=[1]\nwindows_reach=[]\n", outputs)
+        self.assertEqual("linux_reach=[1]\nwindows_reach=[]\n", outputs)
         self.assertIn(f"The mutants run, rather than carry {VERDICT_RUN}'s verdict, since {reason}\n", printed)
 
     def test_a_run_of_the_tree_the_verdict_tested_carries_it_and_the_join_names_its_run(self) -> None:
@@ -7002,7 +7101,7 @@ class CarryFixtures(unittest.TestCase):
         result = mutation_gate.join(self.folder)
         self.assertEqual(mutation_gate.Carried(VERDICT_RUN, tested, VERDICT_SUMMARY), selected.carried)
         self.assertEqual(("tests/tools/test_calc.py",), selected.suites)
-        self.assertEqual("linux=[]\nwindows=[]\nlinux_reach=[]\nwindows_reach=[]\n", outputs)
+        self.assertEqual("linux_reach=[]\nwindows_reach=[]\n", outputs)
         self.assertIn(f"Carried forward the verdict of {VERDICT_RUN}, which judged these mutants\n", printed)
         self.assertTrue(result.finished)
         self.assertEqual(
@@ -7148,7 +7247,7 @@ class CarryFixtures(unittest.TestCase):
         self.commit({"docs.md": "only documentation\n"})
         selected, printed, outputs = self.select()
         self.assertEqual(("", None), (printed, selected.carried))
-        self.assertEqual("linux=[]\nwindows=[]\nlinux_reach=[]\nwindows_reach=[]\n", outputs)
+        self.assertEqual("linux_reach=[]\nwindows_reach=[]\n", outputs)
 
 
 SAVE_ENVIRONMENT = {
@@ -7291,7 +7390,16 @@ def test_a_sharded_legs_line_gives_its_longest_shards_minutes() -> None:
 
 
 # A Linux-only module and one both legs run, so the Windows leg deals only the second's mutants: 2 shards, not 3.
-MIXED = Selected("origin/main", "3.8.0", (many(41, "tools/a.py"), many(41, "tools/b.py", windows=True)), "cd" * 20)
+MIXED = Selected(
+    "origin/main",
+    "3.8.0",
+    (many(41, "tools/a.py"), many(41, "tools/b.py", windows=True)),
+    "cd" * 20,
+    dealt={
+        LINUX_LEG: (3, {"tools/a.py": [1, 2, 3] * 13 + [1, 2], "tools/b.py": [3, 1, 2] * 13 + [3, 1]}),
+        WINDOWS_LEG: (2, {"tools/b.py": [2, 1] * 20 + [2]}),
+    },
+)
 
 
 def mixed_shard(leg: str, shard: int) -> LegRun:
@@ -7316,6 +7424,7 @@ def test_the_windows_leg_deals_and_joins_only_the_modules_it_runs() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary)
         (folder / "mutants.json").write_text(json.dumps(selection_record(MIXED)), encoding="utf-8")
+        (folder / "deal.json").write_text(json.dumps(mutation_gate.deal_record(MIXED, MIXED.dealt)), encoding="utf-8")
         for leg, count in ((LINUX_LEG, 3), (WINDOWS_LEG, 2)):
             for shard in range(1, count + 1):
                 (folder / mutation_gate.shard_name(leg, shard)).write_text(
@@ -7328,14 +7437,19 @@ def test_the_windows_leg_deals_and_joins_only_the_modules_it_runs() -> None:
     assert (linux.shards, windows.shards) == (3, 2)
 
 
-def test_the_windows_legs_step_runs_its_own_shards_and_the_select_step_names_them() -> None:
+def test_the_windows_legs_step_runs_its_own_shards_of_the_deal_and_the_select_step_names_only_its_reach() -> None:
     git_client = mock.create_autospec(GitClient, instance=True)
     git_client.output.return_value = MIXED.head + "\n"
     gate = Gate(Path(), "main", 40, 4, git_client)
     handed: list[list[SelectedModule]] = []
 
     def run_leg(
-        name: str, trees: object, modules: list[SelectedModule], started: float, progress: object = None
+        name: str,
+        trees: object,
+        modules: list[SelectedModule],
+        started: float,
+        progress: object = None,
+        recorded: object = None,
     ) -> LegRun:
         handed.append(modules)
         return LegRun(name, 40, 1.0, 4, {}, {}, [])
@@ -7357,9 +7471,7 @@ def test_the_windows_legs_step_runs_its_own_shards_and_the_select_step_names_the
         outputs = Path(temporary) / "outputs.txt"
         with mock.patch.object(Gate, "selection", return_value=MIXED), mock.patch("sys.stdout", io.StringIO()):
             mutation_gate.main(["select", str(Path(temporary) / "handed on")], {"GITHUB_OUTPUT": str(outputs)})
-        assert (
-            outputs.read_text(encoding="utf-8") == "linux=[1, 2, 3]\nwindows=[1, 2]\nlinux_reach=[]\nwindows_reach=[]\n"
-        )
+        assert outputs.read_text(encoding="utf-8") == "linux_reach=[]\nwindows_reach=[]\n"
 
 
 def test_a_whole_legs_record_of_a_selection_dealt_into_shards_reads_as_one_shard() -> None:

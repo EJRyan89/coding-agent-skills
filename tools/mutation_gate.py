@@ -256,7 +256,6 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from fractions import Fraction
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, TypeVar, override
 
@@ -559,9 +558,8 @@ CUT_BY = {
     LOCAL_STOPPED: "A local run that stopped before its end",
     CAPPED: "The cap",
 }
-# A leg's mutants are dealt into shards, each a job of its own with its own cap: one shard for each SHARD_MUTANTS of
-# them, at most MAX_SHARDS, so a small change runs as one job and a large one in a shard's share of the time.
-SHARD_MUTANTS = 40
+# A leg's mutants are dealt into shards, each a job of its own with its own cap, at most MAX_SHARDS, so a small
+# change runs as one job and a large one in a shard's share of the time.
 MAX_SHARDS = 8
 # The deal step deals each leg's mutants by what each costs when it survives every suite planned for it, into one
 # shard for each MUTANT_FILL of what a leg's cap of LEG_WORKERS workers holds, at most MAX_SHARDS and at most one a
@@ -707,6 +705,9 @@ class Selected:
     pull_head: str = ""
     reach: dict[str, tuple[tuple[str, ...], ...]] = field(default_factory=dict)
     unmeasurable: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # Each needed leg's deal of its mutants into shards, as the deal step's record holds it, which a step reads beside
+    # the selection: the selection's own record never holds it, so it takes no part in comparing two selections.
+    dealt: dict[str, tuple[int, dict[str, list[int]]]] = field(default_factory=dict, compare=False)
 
 
 @dataclass(frozen=True)
@@ -2543,39 +2544,21 @@ def needed_legs(selected: Selected) -> list[str]:
 
 
 def leg_shards(leg: str, selected: Selected) -> int:
-    """How many shards a leg's mutants are dealt into: one for each SHARD_MUTANTS of them, at most MAX_SHARDS, and none
-    when the leg has none."""
-    count = sum(len(chosen.mutants) for chosen in leg_modules(leg, selected))
-    return min(MAX_SHARDS, -(-count // SHARD_MUTANTS))
+    """How many shards a leg's mutants are dealt into: as many as the deal step's deal counts, one when the selection
+    was read without a deal, and none when the leg has no mutant."""
+    if not leg_modules(leg, selected):
+        return 0
+    return selected.dealt[leg][0] if leg in selected.dealt else 1
 
 
 def dealt_shards(leg: str, selected: Selected) -> dict[str, list[int]]:
-    """The shard, from 1, that runs each of a module's mutants, in the order of its places.
-
-    How many of each module's mutants a shard runs comes from cutting the leg's mutants, module after module in the
-    selection's order, into leg_shards runs whose lengths differ by one at most, so a module and the suites that reach
-    it stay in as few shards as they can, and each shard's reach pass measures as few suites as it can. Which of them
-    it runs is spread, not cut: a module's places go to the shards that hold it in turn, each in proportion to its
-    count, since the slow lines of a module, those only slow suites reach and the survivors that run every reaching
-    suite, sit together, and a run of them would fill one shard's cap while the others stay idle."""
+    """The shard, from 1, that runs each of a module's mutants, in the order of its places: the deal step's, as
+    dealt_mutants deals them by cost, or, for a selection read without a deal, the one shard that holds them all."""
     modules = leg_modules(leg, selected)
-    count = leg_shards(leg, selected)
-    order = [chosen.module for chosen in modules for _ in chosen.mutants]
-    held: dict[str, Counter[int]] = {chosen.module: Counter() for chosen in modules}
-    for shard in range(1, count + 1):
-        held_by_shard = Counter(order[(shard - 1) * len(order) // count : shard * len(order) // count])
-        for module, share in held_by_shard.items():
-            held[module][shard] = share
-    # The j-th of a shard's n places sits at (2j + 1) / 2n of the module, so each shard's places spread across it.
-    return {
-        module: [
-            shard
-            for _, shard in sorted(
-                (Fraction(2 * index + 1, 2 * share), shard) for shard, share in shares.items() for index in range(share)
-            )
-        ]
-        for module, shares in held.items()
-    }
+    if leg in selected.dealt:
+        places = selected.dealt[leg][1]
+        return {chosen.module: list(places[chosen.module]) for chosen in modules}
+    return {chosen.module: [1] * len(chosen.mutants) for chosen in modules}
 
 
 def shard_places(leg: str, selected: Selected, shard: int) -> dict[str, list[int]]:
@@ -3587,6 +3570,7 @@ class Gate:
         modules: Sequence[SelectedModule],
         started: float,
         progress: Callable[[LegRun], None] | None = None,
+        recorded: ReachRun | None = None,
     ) -> LegRun:
         """Measure the reach of the suites that reach a module with a mutant, then test the mutants from one queue
         until the cap, handing `progress` the run so far once the measurement canary passes, before the reach pass,
@@ -3630,13 +3614,16 @@ class Gate:
                     )
                 )
 
-        if mutated:
+        if recorded is not None:
+            # The reach steps measured the leg's reach, so the mutants take the whole cap.
+            reach, failed, unmeasured = recorded.reach, recorded.failed_suites, recorded.unmeasured_suites
+        elif mutated:
             problem = self.measure(self.reach)
             if problem:
                 raise RuntimeError(problem)
         # The first record waits for the measurement canary, so a run it refuses, which ran nothing, leaves none.
         hand_on()
-        if mutated:
+        if mutated and recorded is None:
             suites = reaching_suites(self.root, mutated)
             reach, failed, unmeasured = measure_reach(
                 workers, suites, mutated, reach_deadline(started, deadline), self.reach
@@ -3669,12 +3656,21 @@ class Gate:
         head = output_line(self.git.output(["rev-parse", "HEAD"], directory=self.root))
         return replace(self.choose(self.root, modules), head=head, pull_head=pull_request_head(self.root, self.git))
 
-    def leg(self, selected: Selected, shard: int = 0, record: Callable[[LegRun], None] | None = None) -> LegRun:
+    def leg(
+        self,
+        selected: Selected,
+        shard: int = 0,
+        record: Callable[[LegRun], None] | None = None,
+        reach: ReachRun | None = None,
+    ) -> LegRun:
         """The leg step: this platform's leg of the mutants the select step made, or the share of them that shard
-        `shard`, from 1, runs when it names one, run in worktrees of HEAD, which must be the commit the select step's
-        checkout held, as every job of the workflow checks out the same one. Once the measurement canary passes,
-        `record` is handed the run so far, marked as stopped before its end, before the reach pass, after it, and after
-        each mutant, so a step stopped before its end leaves what it reached for its caller to have written."""
+        `shard`, from 1, runs when it names one, as the selection's deal deals them, run in worktrees of HEAD, which
+        must be the commit the select step's checkout held, as every job of the workflow checks out the same one. On
+        `reach`, the leg's reach as its reach steps recorded it, the mutants take the whole cap and nothing is
+        measured; without it, the leg measures its own reach first. Once the measurement canary passes, or at once on
+        `reach`, `record` is handed the run so far, marked as stopped before its end, before the reach pass, after it,
+        and after each mutant, so a step stopped before its end leaves what it reached for its caller to have
+        written."""
         name = platform_support.PLATFORM_NAME
         count = leg_shards(name, selected)
         if shard > count:
@@ -3697,6 +3693,7 @@ class Gate:
                 None
                 if record is None
                 else lambda run: record(replace(run, shard=shard, shards=shards, stopped=(shard,))),
+                reach,
             )
         return replace(ran, shard=shard, shards=shards)
 
@@ -3949,9 +3946,9 @@ def resumed_run(earlier: LocalRun, ran: LocalRun) -> LocalRun:
 
 
 def is_run_file(name: str) -> bool:
-    """Whether a file name is one a step of a run writes: the selection, a leg's or a shard's outcomes, or a local
-    run's."""
-    return name == MUTANTS_FILE or (name.endswith(".json") and name.startswith(("outcomes-", "local-")))
+    """Whether a file name is one a step of a run writes that the join reads: the selection, the deal, a leg's or a
+    shard's outcomes, or a local run's."""
+    return name in (MUTANTS_FILE, DEAL_FILE) or (name.endswith(".json") and name.startswith(("outcomes-", "local-")))
 
 
 def run_files(folder: Path) -> dict[str, Path]:
@@ -3991,9 +3988,10 @@ def run_files(folder: Path) -> dict[str, Path]:
 def read_leg_files(files: Mapping[str, Path], selected: Selected, name: str) -> LegRun:
     """A needed leg's run: its whole record when the leg ran in one job, else each of its shards' records joined, every
     shard the selection deals named and no other, a shard whose step left no record read as stopped before its first,
-    its mutants not run, as a runner's shutdown leaves one, since it runs no later step; a whole record beside a
-    shard's, or a shard's record the selection does not deal stops it, since a mutant would then have two verdicts, or
-    none of its own."""
+    its mutants not run, as a runner's shutdown leaves one, since it runs no later step, and a leg with no deal and no
+    record read as one such shard, as a deal job that stopped leaves every leg unrun; a whole record beside a shard's,
+    a shard's record the selection does not deal, or a shard's record without the deal stops it, since a mutant would
+    then have two verdicts, or none of its own."""
     prefix = shard_name(name, 0).removesuffix("0.json")
     shards = sorted(found for found in files if found.startswith(prefix))
     whole = files.get(outcomes_name(name))
@@ -4001,6 +3999,8 @@ def read_leg_files(files: Mapping[str, Path], selected: Selected, name: str) -> 
         raise RecordError(f"{whole.name} holds the whole {name} leg's run beside its shards' {', '.join(shards)}")
     if whole:
         return read_leg(whole, selected, name)
+    if name not in selected.dealt and shards:
+        raise RecordError(f"the deal job wrote no {DEAL_FILE}, so the {name} leg's shards have no deal: read its log")
     dealt = [shard_name(name, shard) for shard in range(1, leg_shards(name, selected) + 1)]
     stray = sorted(set(shards) - set(dealt))
     if stray:
@@ -4022,6 +4022,8 @@ def read_run(folder: Path) -> tuple[Selected, list[LegRun]]:
     if MUTANTS_FILE not in files:
         raise RuntimeError(f"the select job wrote no {MUTANTS_FILE}, so no leg ran: read that job's log")
     selected = read_selection(files[MUTANTS_FILE])
+    if DEAL_FILE in files:
+        selected = replace(selected, dealt=read_deal(files[DEAL_FILE], selected))
     legs = []
     needed = needed_legs(selected)
     for name in needed:
@@ -4110,21 +4112,13 @@ def select_step(gate: Gate, folder: Path, environment: Mapping[str, str]) -> Non
     folder.mkdir(parents=True, exist_ok=True)
     json_writer.write(folder / MUTANTS_FILE, selection_record(selected))
     legs = needed_legs(selected)
-    shards = {leg: list(range(1, leg_shards(leg, selected) + 1)) if leg in legs else [] for leg in LEGS}
     reach = {leg: list(range(1, len(selected.reach.get(leg, ())) + 1)) if leg in legs else [] for leg in LEGS}
     append_step_outputs(
-        environment,
-        {
-            **{leg.casefold(): f"[{', '.join(map(str, shards[leg]))}]" for leg in LEGS},
-            **{f"{leg.casefold()}_reach": f"[{', '.join(map(str, reach[leg]))}]" for leg in LEGS},
-        },
+        environment, {f"{leg.casefold()}_reach": f"[{', '.join(map(str, reach[leg]))}]" for leg in LEGS}
     )
     for chosen in selected.modules:
         ran = [leg for leg in legs if chosen in leg_modules(leg, selected)]
         print(f"{chosen.module}: {len(chosen.mutants)} mutants, run on {', '.join(ran) or 'no leg'}", flush=True)
-    for leg in legs:
-        count = len(shards[leg])
-        print(f"The {leg} leg runs in {count} {'shard' if count == 1 else 'shards'}", flush=True)
     for leg in legs:
         count = len(reach[leg])
         print(f"The {leg} leg's reach runs in {count} {'shard' if count == 1 else 'shards'}", flush=True)
@@ -4223,11 +4217,13 @@ def main(argv: Sequence[str] | None = None, environment: Mapping[str, str] = os.
         # Every write replaces the file whole, so a step stopped between two leaves the last for its upload.
         name = platform_support.PLATFORM_NAME
         written = arguments.folder / (shard_name(name, arguments.shard) if arguments.shard else outcomes_name(name))
-        leg = gate.leg(
-            read_selection(arguments.folder / MUTANTS_FILE),
-            arguments.shard,
-            lambda run: json_writer.write(written, leg_record(run)),
-        )
+        selected = read_selection(arguments.folder / MUTANTS_FILE)
+        reach = None
+        if arguments.shard:
+            # A shard runs its share of the deal on the reach its leg's reach steps recorded.
+            selected = replace(selected, dealt=read_deal(arguments.folder / DEAL_FILE, selected))
+            reach = joined_reach(arguments.folder, selected, name)
+        leg = gate.leg(selected, arguments.shard, lambda run: json_writer.write(written, leg_record(run)), reach)
         json_writer.write(written, leg_record(leg))
         return 0
     if arguments.step == "deal":
