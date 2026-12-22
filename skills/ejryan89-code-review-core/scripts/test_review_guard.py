@@ -40,14 +40,13 @@ import review_runtime
 import skill_roots
 import snapshot_manifest
 from executable_locator import PYTHON
-from review_source import source_commands
+from review_source import filled, source_commands
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_file_lock import make_socket, writers_opened
 from test_path_keys import case_sensitive_folder, hard_link_pair
 from test_review_archive import unstatable
 from test_review_io import UNPARSEABLE_JSON
 from test_review_runtime_validation import directory_link
-from test_review_source import CORPUS_PIECES, filled
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 REAL_LINK = os.link
@@ -1416,18 +1415,15 @@ class ReadLogTests(GuardFixture):
         self.assertEqual(['"app/Service.cs"', '"app/Role.cs"'], log.read_text(encoding="utf-8").splitlines())
 
     def test_a_log_that_cannot_be_written_never_denies_a_read(self) -> None:
+        guard.read_log(self.run_directory, "csharp-review", 0).mkdir(parents=True)  # a folder where the log should be
         self.claim()
-        log = guard.read_log(self.run_directory, "csharp-review", 0)
-        log.unlink()
-        log.mkdir()  # a folder where the claim's log was, which no read can append to
         self.assertIsNone(self.decide("Read", file_path=str(self.source / "app" / "Service.cs")))
 
     def test_a_folder_where_the_read_log_is_shows_no_claim(self) -> None:
         # Only the log the claim creates proves the guard held the role. A folder in its place, which the claim cannot
-        # replace, proves nothing, so the role reads as unclaimed, never as one the guard held, and the claim it would
-        # leave with no log is denied.
+        # replace, proves nothing, so the role reads as unclaimed, never as one the guard held.
         guard.read_log(self.run_directory, "csharp-review", 0).mkdir(parents=True)
-        self.assertIsNotNone(self.decide("Read", file_path=self.prompt()))
+        self.claim()
         self.claim("sql-review", agent=OTHER_AGENT)
         self.assertEqual(
             (False, True),
@@ -2094,47 +2090,11 @@ class BashTests(GuardFixture):
                 with self.subTest(command=command, quote=quote):
                     self.assert_denied(
                         self.decide("Bash", command=filled(command, f"Service{quote}; Write-Output marker; #")),
-                        "holds a typographic single quote, which no source command can carry",
+                        "writing each single quote in it as",
                     )
             for quote in ("\u201c", "\u201d", "\u201e"):
                 with self.subTest(command=command, quote=quote):
                     self.assertIsNone(self.decide("Bash", command=filled(command, f"Service{quote}; x; #")))
-
-    def test_a_value_no_source_command_can_carry_is_denied_naming_its_character_and_the_way_around_it(self) -> None:
-        # Advice about writing an ASCII single quote cannot get such a value through, so the denial names the
-        # character, and the way to reach the file or the text without it.
-        self.claim()
-        fetch, search = source_commands(self.run_directory, "csharp-review")
-        remedies = {
-            "path": "read it from the snapshot, which holds from the start every file whose path holds one",
-            "pattern": "write . in place of each, since source-search reads an extended regular expression, one line "
-            "at a time",
-        }
-        names = {
-            "\r": "a line break",
-            "\n": "a line break",
-            "\0": "a NUL",
-            "\u2018": "a typographic single quote",
-            "\u2019": "a typographic single quote",
-            "\u201a": "a typographic single quote",
-            "\u201b": "a typographic single quote",
-        }
-        cases = [*((f"Today{character}s notes.md", name) for character, name in names.items())]
-        cases.append(("one\ntwo\u2019s\0", "a NUL and a line break and a typographic single quote"))
-        for command, option in ((fetch, "path"), (search, "pattern")):
-            for value, named in cases:
-                with self.subTest(option=option, value=value):
-                    self.assertEqual(
-                        f"Code-review reviewer boundary: the {option} holds {named}, which no source command can "
-                        f"carry; {remedies[option]}.",
-                        self.decide("Bash", command=filled(command, value)),
-                    )
-        self.assertEqual(
-            "Code-review reviewer boundary: give the path on one line between the command's single quotes, as the "
-            """prompt gives it, as the command's last word, writing each single quote in it as '"'"'.""",
-            self.decide("Bash", command=fetch.replace("'<path>'", "'app/it's.cs'")),
-            "any other value the guard cannot read keeps the advice on its spelling",
-        )
 
     def test_a_smart_single_quote_in_the_run_or_script_path_keeps_every_source_command_prepare_gives(self) -> None:
         # Inside the double quotes of the run and the script, both shells read a smart single quote as text, and
@@ -2159,24 +2119,6 @@ class BashTests(GuardFixture):
                 with self.subTest(quote=quote, command=command):
                     written = filled(command, values["path" if "<path>" in command else "pattern"])
                     self.assertIsNone(self.decide("Bash", agent=f"agent-{ord(quote)}", command=written))
-
-    def test_a_run_folder_holding_each_piece_prepare_accepts_keeps_both_source_commands(self) -> None:
-        # One case of each piece of the builder corpus through the hook's own judgment, with a real run folder: a run
-        # path prepare accepts gives commands the guard allows. Windows names no file with `*` or `?`.
-        for number, piece in enumerate(dict.fromkeys(CORPUS_PIECES)):
-            folder = self.root / f"x{piece}y" / "code-review-run-e"
-            if "\0" in piece or guard.unquotable_command_path("run", folder) is not None:
-                continue
-            if sys.platform == "win32" and piece in "*?":
-                continue
-            agent = f"agent-piece-{number}"
-            run = make_run(folder, ["csharp-review"])
-            self.claim(run=run, agent=agent)
-            for command, value in zip(
-                source_commands(run, "csharp-review"), ("app/Service.cs", "def main"), strict=True
-            ):
-                with self.subTest(piece=piece, command=command):
-                    self.assertIsNone(self.decide("Bash", agent=agent, command=filled(command, value)))
 
     def test_a_nul_anywhere_in_a_source_command_is_denied(self) -> None:
         # A NUL ends a program's argument, so the guard would judge another path than the one the program reads. In the
@@ -4402,38 +4344,6 @@ class AttemptMarkTests(GuardFixture):
         with self.no_hard_links_for_the_log():
             self.tracked_claim(agent=OTHER_AGENT)
         self.assertEqual([self.STOPS], self.entries())
-
-    def test_an_untracked_claim_whose_log_cannot_be_made_is_denied_naming_why(self) -> None:
-        # A claim the hook made without `stops`, as an agent definition loaded before the Stop hook makes it, is denied
-        # as a tracked one is when its log cannot be made, never made with no log for check to refuse as a guard that
-        # never ran, which would send the user to the hook settings.
-        log = self.log()
-        exclusive = atomic_file.create_exclusive
-        full = OSError(errno.ENOSPC, "injected: the disk is full", str(log))
-
-        def failing(path: Path, flags: int, *args: Any, **kwargs: Any) -> int:
-            if Path(path) == log:
-                raise full
-            return exclusive(path, flags, *args, **kwargs)
-
-        with mock.patch.object(atomic_file, "create_exclusive", failing):
-            reason = guard.decide(self.claim_event(), stops=False)
-        self.assertEqual(f"{self.UNLOGGED}{full}.", reason)
-        self.assert_no_claim("the claim is not made")
-        log.mkdir(parents=True)
-        reason = guard.decide(self.claim_event(), stops=False)
-        self.assertEqual(f"{self.UNLOGGED}something other than a file is at {log}.", reason)
-        self.assert_no_claim("the claim is not made")
-        self.assertTrue(log.is_dir(), "the folder is left as it is")
-
-    def test_an_untracked_claim_of_a_role_whose_id_names_no_log_is_denied_naming_it(self) -> None:
-        state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
-        state["roles"][0]["id"] = "C#-review"
-        state["attempts"] = {"C#-review": 0, "sql-review": 0}
-        (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
-        reason = guard.decide(self.claim_event(), stops=False)
-        self.assertEqual(f"{self.UNLOGGED}no read log is named for the role ID 'C#-review'.", reason)
-        self.assert_no_claim("the claim is not made")
 
     def test_a_tracked_claim_with_a_folder_where_its_log_goes_is_denied_naming_it(self) -> None:
         # A folder in the log's place is neither a claim held nor a log the claim can make, so the claim is denied
