@@ -36,6 +36,7 @@ from workflows import (
     PULL_REQUEST_CODE_STATEMENT,
     RETIRED_TOKEN_CLAIMS,
     SAME_REPOSITORY_STATEMENT,
+    TEXT_WORKFLOW,
     TOKEN_CLAIM_OMISSIONS,
     TOKEN_CLAIM_SPANS,
     TOKEN_STEP_PERMISSIONS,
@@ -67,6 +68,7 @@ from workflows import (
     read_workflow,
     required_check_problems,
     shared_pin_problems,
+    text_workflow_problems,
     token_claim_problems,
     token_claim_read_problems,
     token_claim_texts,
@@ -74,6 +76,7 @@ from workflows import (
     tool_cache_problems,
     uninstall_check_problems,
     unknown_workflow_problems,
+    validate_text_problems,
     validation_path_problems,
     verify_log_problems,
     workflow_guard_problems,
@@ -483,11 +486,9 @@ LINUX = (
     "      - name: Run\n        shell: pwsh\n        env:\n          SHARD: ${{ matrix.shard }}\n        run: |\n"
     "          $arguments = @('-B', 'tests/run_validation.py', '-v', '--shard', $env:SHARD)\n"
     "          if ($env:GITHUB_EVENT_NAME -ne 'pull_request') { $arguments += '--full' }\n"
-    "          [System.IO.File]::WriteAllText($bodyFile, [string]$payload.pull_request.body)\n"
-    "          $arguments += @('--pr-body', $bodyFile)\n"
-    "          [System.IO.File]::WriteAllText($titleFile, [string]$payload.pull_request.title)\n"
-    "          $arguments += @('--pr-title', $titleFile)\n"
+    "          else { $arguments += '--no-pr-checks' }\n"
     "          python @arguments\n"
+    "          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n"
     "  validate:\n    needs: suite\n"
 )
 
@@ -663,10 +664,22 @@ class LinuxJobFixtures(unittest.TestCase):
             "not pwsh",
             id="run in bash",
         ),
-        pytest.param(LINUX.replace(", '--shard', $env:SHARD)", ")"), "--shard", id="the whole run on each leg"),
-        pytest.param(LINUX.replace("{ $arguments += '--full' }", "{ }"), "--full", id="never --full"),
         pytest.param(
-            LINUX.replace("          $arguments += @('--pr-title', $titleFile)\n", ""), "--pr-title", id="no title"
+            LINUX.replace(", '--shard', $env:SHARD)", ")"), "LEG_VALIDATION_LINES", id="the whole run on each leg"
+        ),
+        pytest.param(LINUX.replace("{ $arguments += '--full' }", "{ }"), "LEG_VALIDATION_LINES", id="never --full"),
+        pytest.param(
+            LINUX.replace("          else { $arguments += '--no-pr-checks' }\n", ""),
+            "LEG_VALIDATION_LINES",
+            id="the pull request checks on a pull request",
+        ),
+        pytest.param(
+            LINUX.replace(
+                "          else { $arguments += '--no-pr-checks' }\n",
+                "          else { $arguments += @('--pr-title', $titleFile) }\n",
+            ),
+            "LEG_VALIDATION_LINES",
+            id="the title read on a leg",
         ),
         pytest.param(
             LINUX.replace("      - name: Run\n", "      - run: python tests/run_validation.py\n      - name: Run\n"),
@@ -898,7 +911,7 @@ REQUIRED_CHECK = (
     "          LINUX: ${{ needs.linux.result }}\n          MACOS: ${{ needs.macos.result }}\n        run: |\n"
     '          test "$WINDOWS" = success\n          test "$LINUX" = success\n          test "$MACOS" = success\n'
 )
-# The platforms whose legs the one required check needs: Windows, Linux, and macOS.
+# The platforms whose legs the Validation check needs: Windows, Linux, and macOS.
 REQUIRED_PLATFORM_JOBS = ("suite", "linux", "macos")
 
 
@@ -1857,6 +1870,131 @@ class DiagnosticsJobFixtures(unittest.TestCase):
         ):
             with self.subTest(problem=problem, drifted=drifted):
                 self.assertTrue(any(problem in found for found in diagnostics_job_problems(drifted)), drifted)
+
+
+# A validate.yml whose legs leave the pull request's title and body to their own workflow, as validate_text_problems
+# holds it: no `edited` event, each leg's validation step whole, and no step reading the text.
+LEG_STEP = (
+    "      - name: Run repository validation\n        shell: pwsh\n        run: |\n"
+    "          # A comment is no line of the script.\n"
+    "          $arguments = @('-B', 'tests/run_validation.py', '-v', '--shard', $env:SHARD)\n"
+    "          if ($env:GITHUB_EVENT_NAME -ne 'pull_request') { $arguments += '--full' }\n"
+    "          else { $arguments += '--no-pr-checks' }\n"
+    "          python @arguments\n"
+    "          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n"
+)
+VALIDATE_TEXT = (
+    "on:\n  pull_request:\n    types: [opened, synchronize, reopened]\n  push:\n    branches: [main]\n\njobs:\n"
+    + "".join(f"  {job}:\n    runs-on: x\n    steps:\n{LEG_STEP}" for job in ("suite", "linux", "macos"))
+    + '  validate:\n    runs-on: x\n    steps:\n      - run: test "$WINDOWS" = success\n'
+)
+
+
+class ValidateTextFixtures(unittest.TestCase):
+    def test_validation_that_reads_or_reruns_on_the_text_fails(self) -> None:
+        self.assertEqual([], validate_text_problems(VALIDATE_TEXT))
+        whole = "does not run LEG_VALIDATION_LINES whole"
+        for drifted, problem in (
+            (
+                VALIDATE_TEXT.replace("reopened]", "reopened, edited]"),
+                "validation runs on pull request events ['opened', 'synchronize', 'reopened', 'edited']",
+            ),
+            (VALIDATE_TEXT.replace("          else { $arguments += '--no-pr-checks' }\n", "", 1), "the suite job's"),
+            (
+                VALIDATE_TEXT.replace(
+                    "          else { $arguments += '--no-pr-checks' }\n",
+                    "          else { $arguments += @('--pr-title', $titleFile) }\n",
+                ),
+                "reads the pull request's text, '--pr-title'",
+            ),
+            (
+                VALIDATE_TEXT.replace(
+                    "          python @arguments\n",
+                    "          python @arguments\n          python -B tests/run_validation.py --full\n",
+                ),
+                whole,
+            ),
+            (
+                VALIDATE_TEXT.replace(
+                    "      - run: test",
+                    '      - run: jq -r .pull_request.body "$GITHUB_EVENT_PATH"\n      - run: test',
+                ),
+                "the validate job's step None reads the pull request's text, 'pull_request.body'",
+            ),
+        ):
+            with self.subTest(problem=problem, drifted=drifted):
+                self.assertTrue(any(problem in found for found in validate_text_problems(drifted)), drifted)
+        moved = VALIDATE_TEXT.replace("Run repository validation", "Validate", 1)
+        self.assertEqual(
+            ["the suite job's step 'Run repository validation' does not run LEG_VALIDATION_LINES whole"],
+            validate_text_problems(moved),
+        )
+
+
+# The title-and-body workflow as text_workflow_problems holds it, every action pin a placeholder.
+TEXT_WORKFLOW_FIXTURE = (
+    "name: Pull request title and body\n\non:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\n\n"
+    "permissions:\n  contents: read\n\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n"
+    "  cancel-in-progress: true\n\njobs:\n  title-and-body:\n    name: Pull request title and body\n"
+    "    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    permissions:\n      contents: read\n    steps:\n"
+    "      - name: Check out source\n        uses: actions/checkout@x\n        with:\n"
+    "          persist-credentials: false\n          fetch-depth: 0\n"
+    "      - name: Set up Python\n        uses: actions/setup-python@x\n        with:\n"
+    "          python-version: '3.12'\n"
+    "      - name: Check the title and the body\n        run: |\n"
+    '          if jq -e \'.action == "edited" and .changes.base != null\' "$GITHUB_EVENT_PATH" > /dev/null; then\n'
+    '            echo "::error::The base changed, which reruns no Validation: push, or close and reopen the pull '
+    'request."\n'
+    "            exit 1\n"
+    "          fi\n"
+    '          jq -j \'.pull_request.title // ""\' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pull-request-title.txt"\n'
+    '          jq -j \'.pull_request.body // ""\' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pull-request-body.md"\n'
+    '          python -B tests/run_validation.py -v --pr-title "$RUNNER_TEMP/pull-request-title.txt" --pr-body '
+    '"$RUNNER_TEMP/pull-request-body.md"\n'
+)
+
+
+class TextWorkflowFixtures(unittest.TestCase):
+    def test_the_check_is_named_as_branch_protection_requires_it(self) -> None:
+        # Pinned against the literal, not the constant: the job's name is the context branch protection requires.
+        self.assertIn("    name: Pull request title and body\n", TEXT_WORKFLOW_FIXTURE)
+        self.assertEqual("pull-request-text.yml", TEXT_WORKFLOW)
+
+    def test_each_departure_from_judging_each_events_text_fails(self) -> None:
+        self.assertEqual([], text_workflow_problems(TEXT_WORKFLOW_FIXTURE))
+        script = "the title-and-body job's scripts is"
+        for drifted, problem in (
+            (TEXT_WORKFLOW_FIXTURE.replace("name: Pull request title and body\n\n", "name: Text\n\n"), "name is not"),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("    name: Pull request title and body\n", "    name: Title\n"),
+                "the title-and-body job's name is 'Title'",
+            ),
+            (TEXT_WORKFLOW_FIXTURE.replace(", edited]", "]"), "runs on pull request events"),
+            (TEXT_WORKFLOW_FIXTURE.replace("cancel-in-progress: true", "cancel-in-progress: false"), "concurrency"),
+            (TEXT_WORKFLOW_FIXTURE.replace("  title-and-body:\n", "  text:\n"), "the workflow's jobs are ['text']"),
+            (TEXT_WORKFLOW_FIXTURE.replace("          fetch-depth: 0\n", ""), "the title-and-body job's checkout"),
+            (TEXT_WORKFLOW_FIXTURE.replace("'3.12'", "'3.x'"), "the title-and-body job's python"),
+            (TEXT_WORKFLOW_FIXTURE.replace("ubuntu-latest", "windows-latest"), "runs-on is 'windows-latest'"),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("      contents: read\n    steps", "      contents: write\n    steps"),
+                "the title-and-body job's permissions",
+            ),
+            (TEXT_WORKFLOW_FIXTURE.replace("            exit 1\n", "            exit 0\n"), script),
+            (TEXT_WORKFLOW_FIXTURE.replace(' --pr-body "$RUNNER_TEMP/pull-request-body.md"', ""), script),
+            (TEXT_WORKFLOW_FIXTURE.replace(" -v --pr-title", " -v --shard 1/1 --pr-title"), script),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("        run: |\n", "        continue-on-error: true\n        run: |\n"),
+                "goes on after an error",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "        run: |\n", "        if: github.event.action != 'edited'\n        run: |\n"
+                ),
+                "skips a step",
+            ),
+        ):
+            with self.subTest(problem=problem, drifted=drifted):
+                self.assertTrue(any(problem in found for found in text_workflow_problems(drifted)), drifted)
 
 
 LINUX_VERIFY_LOGS = (
@@ -3462,6 +3600,7 @@ def test_a_token_claim_read_that_found_nothing_fails_and_one_that_read_each_plac
         ".github/CONTRIBUTING.md",
         ".github/workflows/deployable.yml",
         ".github/workflows/mutation.yml",
+        ".github/workflows/pull-request-text.yml",
         ".github/workflows/python-diagnostics.yml",
         ".github/workflows/runtime-changelogs.yml",
         ".github/workflows/runtime-command-lines.yml",

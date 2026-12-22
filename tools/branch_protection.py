@@ -43,6 +43,10 @@ ISSUE_CONFIG_ENDPOINT = f"repos/{{owner}}/{{repo}}/contents/{ISSUE_CONFIG}?ref=m
 # A line of config.yml setting blank_issues_enabled, matched whole against each line where YAML ends one.
 BLANK_ISSUES = re.compile(r"blank_issues_enabled:[ \t]*(\S+)(?:[ \t]+#.*)?[ \t]*")
 REQUIRED_CHECK = "Validation"
+# The second required check: the job of .github/workflows/pull-request-text.yml that judges a pull request's title and
+# body on each event that changes them, which Validation no longer reruns.
+TEXT_CHECK = "Pull request title and body"
+REQUIRED_CHECKS = (REQUIRED_CHECK, TEXT_CHECK)
 
 
 def _get(document: Mapping[str, object], *path: str) -> object:
@@ -104,9 +108,9 @@ def protection_problems(
     fails."""
     contexts = _get(protection, "required_status_checks", "contexts")
     expectations: list[tuple[bool, str]] = [
-        (
-            isinstance(contexts, list) and REQUIRED_CHECK in contexts,
-            f"the `{REQUIRED_CHECK}` check is not required",
+        *(
+            (isinstance(contexts, list) and check in contexts, f"the `{check}` check is not required")
+            for check in REQUIRED_CHECKS
         ),
         (
             _get(protection, "required_status_checks", "strict") is True,

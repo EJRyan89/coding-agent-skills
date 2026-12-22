@@ -32,9 +32,10 @@ from tools import branch_protection
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
 # The shape and values `gh api` returned for main on 2026-10-07, trimmed to the fields the check reads, with the
-# required context renamed from `validate` to `Validation` when the gating job was named.
+# required context renamed from `validate` to `Validation` when the gating job was named, and the title and body's
+# context added beside it when they moved to a workflow of their own.
 PROTECTION = {
-    "required_status_checks": {"strict": True, "contexts": ["Validation"]},
+    "required_status_checks": {"strict": True, "contexts": ["Validation", "Pull request title and body"]},
     "required_pull_request_reviews": {"required_approving_review_count": 0},
     "enforce_admins": {"enabled": True},
     "required_linear_history": {"enabled": True},
@@ -153,7 +154,8 @@ def run_main(answers: dict[str, tuple[int, str]], issue_error: GitHubError | Non
 # name the one problem it causes carries.
 DRIFTS: list[tuple[tuple[str, ...], object, str, str]] = [
     (("required_status_checks", "strict"), False, "protection", "strict"),
-    (("required_status_checks", "contexts"), [], "protection", "Validation"),
+    (("required_status_checks", "contexts"), ["Pull request title and body"], "protection", "Validation"),
+    (("required_status_checks", "contexts"), ["Validation"], "protection", "Pull request title and body"),
     (("required_linear_history", "enabled"), False, "protection", "linear history"),
     (("enforce_admins", "enabled"), False, "protection", "administrators"),
     (("required_conversation_resolution", "enabled"), False, "protection", "conversation resolution"),
@@ -242,16 +244,32 @@ class ProtectionProblemsTests(unittest.TestCase):
         )
 
     def test_validation_need_not_be_the_only_required_check(self) -> None:
-        self.assertEqual([], drifted(("required_status_checks", "contexts"), ["Validation", "other"]))
+        contexts = ["Validation", "Pull request title and body", "other"]
+        self.assertEqual([], drifted(("required_status_checks", "contexts"), contexts))
 
     def test_the_job_id_is_not_the_required_context(self) -> None:
         self.assertEqual(
-            ["the `Validation` check is not required"], drifted(("required_status_checks", "contexts"), ["validate"])
+            ["the `Validation` check is not required"],
+            drifted(("required_status_checks", "contexts"), ["validate", "Pull request title and body"]),
+        )
+        self.assertEqual(
+            ["the `Pull request title and body` check is not required"],
+            drifted(("required_status_checks", "contexts"), ["Validation", "title-and-body"]),
+        )
+
+    def test_the_title_and_body_check_is_required_beside_validation(self) -> None:
+        self.assertEqual(("Validation", "Pull request title and body"), branch_protection.REQUIRED_CHECKS)
+        self.assertEqual("Pull request title and body", branch_protection.TEXT_CHECK)
+        self.assertEqual(
+            ["the `Validation` check is not required", "the `Pull request title and body` check is not required"],
+            drifted(("required_status_checks", "contexts"), []),
         )
 
     def test_the_gating_job_reports_the_required_context(self) -> None:
         workflow = (REPOSITORY_ROOT / ".github" / "workflows" / "validate.yml").read_text(encoding="utf-8")
         self.assertRegex(workflow, r"(?m)^  validate:\n    name: Validation\n")
+        text = (REPOSITORY_ROOT / ".github" / "workflows" / "pull-request-text.yml").read_text(encoding="utf-8")
+        self.assertRegex(text, r"(?m)^  title-and-body:\n    name: Pull request title and body\n")
 
 
 class MainTests(unittest.TestCase):
@@ -314,6 +332,7 @@ class DocumentationTests(unittest.TestCase):
         section = text.split("## How `main` is protected", 1)[1].split("\n## ", 1)[0]
         for phrase in (
             "`Validation`",
+            "`Pull request title and body`",
             "up to date",
             "linear history",
             "squash",
