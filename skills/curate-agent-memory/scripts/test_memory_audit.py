@@ -29,6 +29,7 @@ import folder_walk
 import memory_audit
 import path_keys
 import private_folder
+import registry_policy
 import skill_roots
 import tree_reader
 from executable_locator import RelativeEnvironmentPath
@@ -166,6 +167,27 @@ def looks_past(links: Sequence[Path], outside: Path) -> Iterator[list[str]]:
 
 def memory(name: str, body: str, kind: str = "feedback") -> str:
     return f"---\nname: {name}\ndescription: {name} description\nmetadata:\n  type: {kind}\n---\n\n{body}\n"
+
+
+def ls_files_failing(real: Callable[..., str]) -> Callable[..., str]:
+    """GitClient.output that raises GitError for `git ls-files` and runs every other command as it is."""
+
+    def output(self: GitClient, arguments: list[str], *rest: Any, **options: Any) -> str:
+        if arguments[:1] == ["ls-files"]:
+            raise GitError("no git")
+        return real(self, arguments, *rest, **options)
+
+    return output
+
+
+@contextmanager
+def registry_patches(policy_text: Callable[[str], str | None]) -> Iterator[None]:
+    """Claude Code's registry policies read through `policy_text`, as on Windows, on every platform."""
+    with (
+        mock.patch.object(memory_audit, "MANAGED_FROM_REGISTRY", True),
+        mock.patch.object(registry_policy, "policy_text", side_effect=policy_text),
+    ):
+        yield
 
 
 @contextmanager
@@ -3171,6 +3193,152 @@ class ResolveTests(unittest.TestCase):
         write(directory / "MEMORY.md", "")
         return directory
 
+    def worktree_with_local_settings(self, main: Path | None = None) -> tuple[Path, Path, Path]:
+        """A linked worktree of `main`, the test's repository by default, and the settings.local.json at the main
+        checkout's root and in the worktree, neither written."""
+        main = main or self.repo
+        worktree = self.root / "wt"
+        git("-C", str(main), "worktree", "add", "-q", "-b", "feature", str(worktree))
+        return worktree, main / ".claude" / "settings.local.json", worktree / ".claude" / "settings.local.json"
+
+    def test_the_local_file_at_the_main_checkouts_root_is_judged_by_the_main_checkouts_own_tracking(self) -> None:
+        # The main checkout tracks its settings.local.json, so Claude Code counts it as supplied by the repository and
+        # ignores its choice while reads outside the working directories are blocked. The worktree branched before
+        # the file was committed, so the worktree tracks none: judged there, the choice would be the user's own.
+        worktree, at_root, _ = self.worktree_with_local_settings()
+        write(at_root, json.dumps({"autoMemoryDirectory": "~/memory-root"}))
+        write(
+            self.home / ".claude" / "settings.json",
+            json.dumps({"permissions": {memory_audit.BLOCK_READS: True}}),
+        )
+        with mock.patch.object(memory_audit, "WORKTREE_SHARES_LOCAL_SETTINGS", True):
+            self.assertEqual(str(self.home / "memory-root"), self.resolve(repo=worktree)["memory_dir"])
+            git("-C", str(self.repo), "add", "-f", ".claude/settings.local.json")
+            git("-C", str(self.repo), "commit", "-q", "-m", "track the local settings")
+            tracked = ["git", "-C", str(worktree), "ls-files", ".claude/settings.local.json"]
+            self.assertEqual("", subprocess.run(tracked, check=True, capture_output=True, encoding="utf-8").stdout)
+            result = self.resolve(repo=worktree)
+        self.assertIsNone(result["memory_dir"])
+        self.assertIn(f"permissions.{memory_audit.BLOCK_READS} is on in user settings", result["notes"][-1])
+
+    def test_a_worktree_reads_the_local_settings_at_the_main_checkouts_root_first(self) -> None:
+        # Before, only the worktree's own file was read. Claude Code uses the file at the main checkout's root in a
+        # worktree, and still reads one an earlier version left in the starting directory, the root's value winning
+        # (https://code.claude.com/docs/en/settings, "Where Claude Code keeps the local file in a git repository").
+        worktree, at_root, own = self.worktree_with_local_settings()
+        write(at_root, json.dumps({"autoMemoryDirectory": "~/memory-root"}))
+        with mock.patch.object(memory_audit, "WORKTREE_SHARES_LOCAL_SETTINGS", True):
+            result = self.resolve(repo=worktree)
+            self.assertEqual(str(self.home / "memory-root"), result["memory_dir"])
+            self.assertIn(str(self.repo.resolve() / ".claude" / "settings.local.json"), result["source"])
+            write(own, json.dumps({"autoMemoryDirectory": "~/memory-worktree"}))
+            self.assertEqual(str(self.home / "memory-root"), self.resolve(repo=worktree)["memory_dir"])
+            at_root.unlink()
+            self.assertEqual(str(self.home / "memory-worktree"), self.resolve(repo=worktree)["memory_dir"])
+
+    def test_a_block_on_outside_reads_in_the_main_checkouts_local_settings_counts_in_a_worktree(self) -> None:
+        worktree, at_root, own = self.worktree_with_local_settings()
+        write(at_root, json.dumps({"permissions": {"blockReadsOutsideWorkingDirectories": True}}))
+        # A project's settings.json is always the repository's, so a block in any scope keeps its choice unused.
+        write(own.with_name("settings.json"), json.dumps({"autoMemoryDirectory": "~/memory-worktree"}))
+        with mock.patch.object(memory_audit, "WORKTREE_SHARES_LOCAL_SETTINGS", True):
+            result = self.resolve(repo=worktree)
+        self.assertIsNone(result["memory_dir"])
+        self.assertIn("permissions.blockReadsOutsideWorkingDirectories is on in local settings", result["notes"][-1])
+
+    def test_where_the_local_file_stays_put_a_worktree_reads_only_its_own(self) -> None:
+        # On Windows, and where the root, its .git, or its .claude is not the user's, Claude Code keeps the file in
+        # the starting directory, as when the repository's root is the home folder.
+        worktree, at_root, own = self.worktree_with_local_settings()
+        write(at_root, json.dumps({"autoMemoryDirectory": "~/memory-root"}))
+        write(own, json.dumps({"autoMemoryDirectory": "~/memory-worktree"}))
+        expected = str(self.home / "memory-worktree")
+        with self.subTest("Windows"), mock.patch.object(memory_audit, "WORKTREE_SHARES_LOCAL_SETTINGS", False):
+            self.assertEqual(expected, self.resolve(repo=worktree)["memory_dir"])
+        root = self.repo.resolve()
+        for entry in (root, root / ".git", root / ".claude"):
+            with (
+                self.subTest(entry=entry.name),
+                mock.patch.object(memory_audit, "WORKTREE_SHARES_LOCAL_SETTINGS", True),
+                mock.patch.object(memory_audit, "owned_by_user", side_effect=lambda path, entry=entry: path != entry),
+            ):
+                self.assertEqual(expected, self.resolve(repo=worktree)["memory_dir"])
+
+    def test_where_the_main_checkout_is_the_home_folder_a_worktree_reads_only_its_own_local_settings(self) -> None:
+        git("-C", str(self.repo), "worktree", "add", "-q", "-b", "feature", str(self.root / "wt"))
+        write(self.repo / ".claude" / "settings.local.json", json.dumps({"autoMemoryDirectory": "~/memory-root"}))
+        write(
+            self.root / "wt" / ".claude" / "settings.local.json",
+            json.dumps({"autoMemoryDirectory": str(self.root / "elsewhere")}),
+        )
+        with mock.patch.object(memory_audit, "WORKTREE_SHARES_LOCAL_SETTINGS", True):
+            result = memory_audit.resolve(self.root / "wt", self.repo, {}, self.managed)
+        self.assertEqual(str(self.root / "elsewhere"), result["memory_dir"])
+
+    def test_the_owner_of_an_entry_is_the_user_unless_another_account_owns_it(self) -> None:
+        self.assertTrue(memory_audit.owned_by_user(self.repo))
+        self.assertTrue(memory_audit.owned_by_user(self.repo / "missing"))
+        with mock.patch.object(private_folder, "user_id", return_value=-1):
+            self.assertFalse(memory_audit.owned_by_user(self.repo))
+
+    LONG_NAME = "-Users-" + "x" * 223
+
+    def long_resolve(self) -> dict[str, Any]:
+        """resolve for a repository whose derived folder name is LONG_NAME, 230 characters."""
+        with mock.patch.object(memory_audit, "encode_project", return_value=self.LONG_NAME):
+            return self.resolve()
+
+    def test_a_derived_name_over_200_characters_is_the_one_folder_its_first_200_start(self) -> None:
+        # Before, the 230-character name was used as it is, which Claude Code never names a folder: it cuts the name
+        # to 200 characters and ends it with a hash of the path (https://code.claude.com/docs/en/sessions, "Where
+        # transcripts are stored"), which no page documents, so the folder is found by its first 200.
+        projects = self.home / ".claude" / "projects"
+        folder = projects / (self.LONG_NAME[:200] + "-1a2b3c")
+        (folder / "memory").mkdir(parents=True)
+        (projects / self.LONG_NAME[:200]).mkdir()
+        (projects / ("-Users-other" + "y" * 200)).mkdir()
+        result = self.long_resolve()
+        self.assertEqual((str(folder / "memory"), True), (result["memory_dir"], result["exists"]))
+        self.assertIn("matched by its first 200 characters", result["source"])
+        self.assertIn(
+            "The derived project folder name is longer than 200 characters, which Claude Code cuts to 200 and ends "
+            "with a hash it does not document; the one folder whose name starts with its first 200 was taken.",
+            result["notes"],
+        )
+
+    def test_a_derived_name_over_200_characters_with_no_folder_or_several_is_left_unresolved(self) -> None:
+        projects = self.home / ".claude" / "projects"
+        for count in (0, 2):
+            for index in range(count):
+                (projects / f"{self.LONG_NAME[:200]}-{index}" / "memory").mkdir(parents=True)
+            with self.subTest(count=count):
+                result = self.long_resolve()
+                self.assertIsNone(result["memory_dir"])
+                self.assertIn(
+                    "The derived project folder name is longer than 200 characters, which Claude Code cuts to 200 and "
+                    f"ends with a hash it does not document, and {count} folders under {str(projects)!r} start with "
+                    "its first 200, so which is this project's cannot be told.",
+                    result["notes"],
+                )
+                self.assertEqual(
+                    sorted(str(projects / f"{self.LONG_NAME[:200]}-{index}" / "memory") for index in range(count)),
+                    result["candidates"],
+                )
+
+    def test_a_derived_name_over_200_characters_under_a_projects_folder_that_cannot_be_listed_is_unresolved(
+        self,
+    ) -> None:
+        projects = self.home / ".claude" / "projects"
+        projects.mkdir(parents=True)
+        with stat_failing_at(projects):
+            result = self.long_resolve()
+        self.assertIsNone(result["memory_dir"])
+        self.assertIn(
+            f"The derived project folder name is longer than 200 characters, and {str(projects)!r}, where Claude Code "
+            "keeps the folder it cuts to 200 and ends with a hash, cannot be read: Permission denied",
+            result["notes"],
+        )
+
     def test_default_is_derived_from_the_main_worktree_and_shared_by_worktrees(self) -> None:
         self.derived().mkdir(parents=True)
         worktree = self.root / "wt"
@@ -3241,6 +3409,160 @@ class ResolveTests(unittest.TestCase):
             with self.subTest(scope=scope):
                 self.assertEqual(str(self.home / f"memory-{scope}"), result["memory_dir"])
                 self.assertIn(f"{scope} settings", result["source"])
+
+    RegistryValue = dict[str, Any] | str | Exception | None
+
+    def registry(self, hklm: RegistryValue = None, hkcu: RegistryValue = None) -> Any:
+        """Claude Code's registry policies, each hive's Settings value, as Windows holds them, read on every platform:
+        a dict is written as its JSON, a string as it is, an exception is raised, and None is no value."""
+
+        def policy_text(hive: str) -> str | None:
+            value = {"HKLM": hklm, "HKCU": hkcu}[hive]
+            if isinstance(value, Exception):
+                raise value
+            return json.dumps(value) if isinstance(value, dict) else value
+
+        return registry_patches(policy_text)
+
+    def test_managed_settings_files_merge_in_name_order_past_hidden_and_other_files(self) -> None:
+        # Before, only managed-settings.json was read. Claude Code merges it first, then every *.json file in
+        # managed-settings.d in alphabetical order, ignoring hidden files and files that don't end in .json, a later
+        # file's single value replacing an earlier one's (https://code.claude.com/docs/en/managed-settings, "Split a
+        # file-based policy across teams").
+        drop_ins = self.managed.parent / "managed-settings.d"
+        write(self.managed, json.dumps({"autoMemoryDirectory": "~/memory-0"}))
+        write(drop_ins / "10-a.json", json.dumps({"autoMemoryDirectory": "~/memory-10"}))
+        write(drop_ins / "20-b.json", json.dumps({"autoMemoryDirectory": "~/memory-20", "permissions": {}}))
+        write(drop_ins / ".99-hidden.json", json.dumps({"autoMemoryDirectory": "~/memory-hidden"}))
+        write(drop_ins / "99-notes.txt", json.dumps({"autoMemoryDirectory": "~/memory-text"}))
+        result = self.resolve()
+        self.assertEqual(str(self.home / "memory-20"), result["memory_dir"])
+        self.assertEqual(
+            f"autoMemoryDirectory in managed settings ({self.managed}, {drop_ins / '10-a.json'}, "
+            f"{drop_ins / '20-b.json'})",
+            result["source"],
+        )
+
+    def test_managed_settings_files_merge_objects_key_by_key_and_combine_lists(self) -> None:
+        # Nested blocks merge key by key, each key inside following the same rules, and two lists combine with
+        # duplicates removed (https://code.claude.com/docs/en/managed-settings, "Split a file-based policy across
+        # teams").
+        self.assertEqual(
+            {"permissions": {"allow": ["a", "b", "c"], "blockReadsOutsideWorkingDirectories": True, "deny": ["d"]}},
+            memory_audit.merged_settings(
+                {"permissions": {"allow": ["a", "b"], "blockReadsOutsideWorkingDirectories": True}},
+                {"permissions": {"allow": ["b", "c"], "deny": ["d"]}},
+            ),
+        )
+        self.assertEqual([{"x": 1}, {"x": 2}], memory_audit.merged_settings([{"x": 1}], [{"x": 1}, {"x": 2}]))
+        (self.home / "chosen").mkdir(parents=True)
+        project = self.repo / ".claude" / "settings.json"
+        write(project, json.dumps({"autoMemoryDirectory": "~/chosen"}))
+        drop_ins = self.managed.parent / "managed-settings.d"
+        write(drop_ins / "10-a.json", json.dumps({"permissions": {"blockReadsOutsideWorkingDirectories": True}}))
+        write(drop_ins / "20-b.json", json.dumps({"permissions": {"allow": ["Read"]}}))
+        self.assertEqual(self.blocked_note("managed", "project", project), self.resolve()["notes"][-1])
+
+    def test_managed_settings_of_control_keys_alone_or_null_values_do_not_count(self) -> None:
+        write(self.home / ".claude" / "settings.json", json.dumps({"autoMemoryDirectory": "~/memory-user"}))
+        write(self.managed, json.dumps({"managedSourcesBehavior": "first-wins", "wslInheritsWindowsSettings": True}))
+        write(self.managed.parent / "managed-settings.d" / "10-a.json", json.dumps({"autoMemoryDirectory": None}))
+        with self.registry(hkcu={"autoMemoryDirectory": "~/memory-hkcu"}):
+            self.assertEqual(str(self.home / "memory-hkcu"), self.resolve()["memory_dir"])
+        self.assertEqual(str(self.home / "memory-user"), self.resolve()["memory_dir"])
+
+    def test_the_first_managed_source_that_delivers_a_policy_is_the_only_one_read(self) -> None:
+        # Claude Code uses the highest-ranked source that delivers at least one policy key and ignores the rest: the
+        # HKLM registry, then the files, then the HKCU registry (https://code.claude.com/docs/en/managed-settings,
+        # "How Claude Code combines managed sources").
+        write(self.home / ".claude" / "settings.json", json.dumps({"autoMemoryDirectory": "~/memory-user"}))
+        write(self.managed, json.dumps({"autoMemoryDirectory": "~/memory-files"}))
+        hkcu = {"autoMemoryDirectory": "~/memory-hkcu"}
+        with self.registry(hklm={"autoMemoryDirectory": "~/memory-hklm"}, hkcu=hkcu):
+            result = self.resolve()
+        self.assertEqual(str(self.home / "memory-hklm"), result["memory_dir"])
+        self.assertEqual(
+            "autoMemoryDirectory in managed settings (HKLM\\SOFTWARE\\Policies\\ClaudeCode Settings)",
+            result["source"],
+        )
+        with self.registry(hklm={"model": "chosen"}, hkcu=hkcu):
+            self.assertEqual(str(self.home / "memory-user"), self.resolve()["memory_dir"])
+        with self.registry(hkcu=hkcu):
+            self.assertEqual(str(self.home / "memory-files"), self.resolve()["memory_dir"])
+
+    def test_merged_managed_sources_take_the_first_admin_source_that_sets_the_directory(self) -> None:
+        # With managedSourcesBehavior "merge", a single value comes from the highest-ranked source that sets it, and
+        # the HKCU registry takes no part (https://code.claude.com/docs/en/managed-settings, "Compose every managed
+        # source").
+        write(self.managed, json.dumps({"autoMemoryDirectory": "~/memory-files"}))
+        hkcu = {"autoMemoryDirectory": "~/memory-hkcu"}
+        with self.registry(hklm={"managedSourcesBehavior": "merge", "model": "chosen"}, hkcu=hkcu):
+            self.assertEqual(str(self.home / "memory-files"), self.resolve()["memory_dir"])
+        self.managed.unlink()
+        write(self.home / ".claude" / "settings.json", json.dumps({"autoMemoryDirectory": "~/memory-user"}))
+        with self.registry(hklm={"managedSourcesBehavior": "merge", "model": "chosen"}, hkcu=hkcu):
+            self.assertEqual(str(self.home / "memory-user"), self.resolve()["memory_dir"])
+
+    def test_a_block_in_a_managed_source_counts_from_the_source_claude_code_reads(self) -> None:
+        (self.home / "chosen").mkdir(parents=True)
+        project = self.repo / ".claude" / "settings.json"
+        write(project, json.dumps({"autoMemoryDirectory": "~/chosen"}))
+        self.block_reads(self.managed)
+        with self.registry(hklm={"model": "chosen"}):
+            self.assertEqual(str(self.home / "chosen"), self.resolve()["memory_dir"])
+        with self.registry(hklm={"managedSourcesBehavior": "merge", "model": "chosen"}):
+            self.assertEqual(self.blocked_note("managed", "project", project), self.resolve()["notes"][-1])
+        with self.registry(hklm={"permissions": {"blockReadsOutsideWorkingDirectories": True}}):
+            self.assertEqual(self.blocked_note("managed", "project", project), self.resolve()["notes"][-1])
+
+    def test_a_registry_policy_that_is_no_json_object_leaves_the_directory_unresolved(self) -> None:
+        for value, why in (
+            ("{", "Cannot read HKLM\\SOFTWARE\\Policies\\ClaudeCode Settings: "),
+            (
+                registry_policy.NotAPolicyString(
+                    "HKLM\\SOFTWARE\\Policies\\ClaudeCode value Settings is not a string (registry type 4)"
+                ),
+                "Cannot read HKLM\\SOFTWARE\\Policies\\ClaudeCode ",
+            ),
+        ):
+            with self.subTest(value=value), self.registry(hklm=value):
+                result = self.resolve()
+            self.assertIsNone(result["memory_dir"])
+            self.assertTrue(result["notes"][-1].startswith(why), result["notes"][-1])
+
+    def test_a_registry_policy_that_cannot_be_read_fails_naming_it(self) -> None:
+        denied = PermissionError(13, "Access is denied")
+        with self.registry(hklm=denied), self.assertRaises(PermissionError) as context:
+            self.resolve()
+        self.assertEqual(
+            "cannot read the managed policy HKLM\\SOFTWARE\\Policies\\ClaudeCode Settings: Access is denied",
+            context.exception.strerror,
+        )
+
+    def test_an_answer_on_wsl_says_the_windows_managed_settings_it_cannot_read_may_apply(self) -> None:
+        # On WSL, Claude Code inherits the Windows managed settings when wslInheritsWindowsSettings is on
+        # (https://code.claude.com/docs/en/managed-settings, "How Claude Code combines managed sources"); the audit
+        # does not read the Windows side, so every answer there says they may win.
+        note = (
+            "On WSL, Claude Code inherits the Windows managed settings when wslInheritsWindowsSettings is on; this "
+            "audit cannot read them, and they win over every settings file when they apply."
+        )
+        with mock.patch.object(memory_audit, "UNDER_WSL", True):
+            self.assertIn(note, self.resolve()["notes"])
+            write(self.managed, json.dumps({"autoMemoryDirectory": "~/memory-files"}))
+            self.assertIn(note, self.resolve()["notes"])
+        with mock.patch.object(memory_audit, "UNDER_WSL", False):
+            self.assertNotIn(note, self.resolve()["notes"])
+
+    def test_every_answer_says_a_managed_source_the_audit_cannot_read_wins_over_the_settings_files(self) -> None:
+        note = (
+            "A managed source this audit cannot read, server-managed settings or a macOS configuration profile, wins "
+            "over every settings file when the machine has one, and a --settings file passed when Claude Code starts "
+            "can also set autoMemoryDirectory; this audit cannot see either."
+        )
+        self.assertIn(note, self.resolve()["notes"])
+        write(self.managed, json.dumps({"autoMemoryDirectory": "~/memory-files"}))
+        self.assertIn(note, self.resolve()["notes"])
 
     def test_a_missing_settings_named_directory_lists_candidates(self) -> None:
         other = self.home / ".claude" / "projects" / "C--elsewhere" / "memory"
@@ -3361,6 +3683,36 @@ class ResolveTests(unittest.TestCase):
         result = self.resolve({"CLAUDE_CONFIG_DIR": str(config), "CLAUDE_CODE_PROJECT_DIR_NAME": "shared"})
         self.assertEqual(str(config / "projects" / "shared" / "memory"), result["memory_dir"])
         self.assertEqual("CLAUDE_CODE_PROJECT_DIR_NAME", result["source"])
+        result = self.resolve({"CLAUDE_CONFIG_DIR": str(config), "CLAUDE_CODE_PROJECT_DIR_NAME": "work_1-a" + "b" * 56})
+        self.assertEqual(str(config / "projects" / ("work_1-a" + "b" * 56) / "memory"), result["memory_dir"])
+
+    def test_a_project_directory_name_without_a_config_dir_is_ignored_and_the_name_derived(self) -> None:
+        # Before, the name was honored without CLAUDE_CONFIG_DIR, which Claude Code ignores it without
+        # (https://code.claude.com/docs/en/sessions, "Name the project directory yourself").
+        result = self.resolve({"CLAUDE_CODE_PROJECT_DIR_NAME": "shared"})
+        self.assertEqual(str(self.derived()), result["memory_dir"])
+        self.assertIn("main worktree", result["source"])
+        self.assertIn(
+            "CLAUDE_CODE_PROJECT_DIR_NAME is set, but Claude Code ignores it while CLAUDE_CONFIG_DIR is unset, so the "
+            "name was derived.",
+            result["notes"],
+        )
+
+    def test_a_project_directory_name_claude_code_does_not_accept_is_ignored_and_the_name_derived(self) -> None:
+        # Before, `..` named the configuration directory itself, outside projects/, and `a/b` a folder below another
+        # project's. Claude Code takes 1 to 64 letters, digits, hyphens, or underscores that name no Windows device.
+        config = self.root / "config"
+        derived = config / "projects" / memory_audit.encode_project(str(self.repo.resolve())) / "memory"
+        for name in ("..", "a/b", "", "a" * 65, "CON", "com1", "dots.name", "sp ace"):
+            with self.subTest(name=name):
+                result = self.resolve({"CLAUDE_CONFIG_DIR": str(config), "CLAUDE_CODE_PROJECT_DIR_NAME": name})
+                self.assertEqual(str(derived), result["memory_dir"])
+                self.assertIn("main worktree", result["source"])
+                self.assertIn(
+                    "CLAUDE_CODE_PROJECT_DIR_NAME is not 1 to 64 letters, digits, hyphens, or underscores naming no "
+                    f"Windows device, so Claude Code ignores it and the name was derived: {name!r}",
+                    result["notes"],
+                )
 
     def test_a_config_dir_that_is_not_an_absolute_path_fails_resolve_on_one_line(self) -> None:
         # Before, resolve named a memory directory under the folder it names relative to its working directory.
@@ -3374,8 +3726,9 @@ class ResolveTests(unittest.TestCase):
             self.assertEqual((1, config_refusal(value), ""), (code, stdout, stderr))
 
     SETTINGS_NOTE = (
-        "NOTE A --settings file passed when Claude Code starts can also set autoMemoryDirectory; "
-        "this audit cannot see it."
+        "NOTE A managed source this audit cannot read, server-managed settings or a macOS configuration profile, wins "
+        "over every settings file when the machine has one, and a --settings file passed when Claude Code starts can "
+        "also set autoMemoryDirectory; this audit cannot see either."
     )
     DERIVED_NOTE = "NOTE The directory name is derived by convention; confirm it before changing anything."
 
@@ -3433,23 +3786,21 @@ class ResolveTests(unittest.TestCase):
                     self.resolve_lines(),
                 )
 
-    def test_a_directory_holding_a_line_break_resolves_to_none(self) -> None:
-        for character in LINE_BREAKS:
-            name = f"shared{character}EXISTS yes"
-            with self.subTest(character=repr(character)):
-                result = self.resolve({"CLAUDE_CODE_PROJECT_DIR_NAME": name})
+    def test_a_project_directory_name_holding_a_line_break_is_ignored_on_one_line(self) -> None:
+        # Before, such a name was honored, and the directory it named was refused as one a line cannot print. Claude
+        # Code ignores it as no name it accepts, so the note naming it holds to one line.
+        config = self.root / "config"
+        derived = config / "projects" / memory_audit.encode_project(str(self.repo.resolve())) / "memory"
+        for name in [f"shared{character}EXISTS yes" for character in LINE_BREAKS] + ["pro" + chr(0x200C) + "ject"]:
+            with self.subTest(name=ascii(name)):
+                result = self.resolve({"CLAUDE_CONFIG_DIR": str(config), "CLAUDE_CODE_PROJECT_DIR_NAME": name})
                 lines = one_fact_per_line(
                     self, "\n".join(memory_audit.resolve_lines(self.repo, result)) + "\n", RESOLVE_LABELS
                 )
-                directory = self.home / ".claude" / "projects" / name / "memory"
-                self.assertEqual(
-                    [
-                        f"REPO {self.repo}",
-                        "NO_MEMORY_DIR",
-                        self.SETTINGS_NOTE,
-                        "NOTE The memory directory from CLAUDE_CODE_PROJECT_DIR_NAME holds a line break: "
-                        f"{flat_text(repr(str(directory)))}",
-                    ],
+                self.assertIn(f"MEMORY_DIR {derived}", lines)
+                self.assertIn(
+                    "NOTE CLAUDE_CODE_PROJECT_DIR_NAME is not 1 to 64 letters, digits, hyphens, or underscores naming "
+                    f"no Windows device, so Claude Code ignores it and the name was derived: {flat_text(repr(name))}",
                     lines,
                 )
 
@@ -3470,23 +3821,6 @@ class ResolveTests(unittest.TestCase):
                 for path in left_out
             ],
             [line for line in lines if line.startswith("NOTE Left out")],
-        )
-
-    def test_a_directory_a_line_cannot_print_as_it_is_resolves_to_none(self) -> None:
-        # A later command takes the printed path, which would name another folder.
-        name = "pro" + chr(0x200C) + "ject"
-        result = self.resolve({"CLAUDE_CODE_PROJECT_DIR_NAME": name})
-        lines = one_fact_per_line(self, "\n".join(memory_audit.resolve_lines(self.repo, result)) + "\n", RESOLVE_LABELS)
-        directory = self.home / ".claude" / "projects" / name / "memory"
-        self.assertEqual(
-            [
-                f"REPO {self.repo}",
-                "NO_MEMORY_DIR",
-                self.SETTINGS_NOTE,
-                f"NOTE The memory directory from CLAUDE_CODE_PROJECT_DIR_NAME {UNPRINTABLE}: "
-                f"{flat_text(repr(str(directory)))}",
-            ],
-            lines,
         )
 
     def test_a_candidate_a_line_cannot_print_as_it_is_is_left_out_with_a_note(self) -> None:
@@ -3619,7 +3953,11 @@ class ResolveTests(unittest.TestCase):
         for supplied, patch in (
             ("tracked", None),
             ("a link", mock.patch.object(TreeReader, "is_link", return_value=True)),
-            ("unknown to git", mock.patch.object(GitClient, "run", side_effect=GitError("no git"))),
+            # git answers the main worktree, so only the listing of tracked files fails.
+            (
+                "unknown to git",
+                mock.patch.object(GitClient, "output", autospec=True, side_effect=ls_files_failing(GitClient.output)),
+            ),
             # A folder whose own metadata cannot be read cannot tell either.
             (
                 "unreadable",
@@ -3857,6 +4195,47 @@ class ResolveTests(unittest.TestCase):
             "names no main worktree; run resolve with --repo naming the main worktree, or pass --memory-dir.",
             result["notes"][-1],
         )
+
+    def test_a_managed_choice_resolves_where_git_cannot_name_the_main_checkout(self) -> None:
+        # Managed settings outrank every local file, so a folder they choose needs no main checkout found; only a
+        # choice below them waits on it, since the main checkout's local file could override that choice.
+        separate = self.new_repository(self.root / "separate", f"--separate-git-dir={self.root / 'separate git'}")
+        linked = self.root / "separate worktree"
+        git("-C", str(separate), "worktree", "add", "-q", "-b", "feature", str(linked))
+        write(self.managed, json.dumps({"autoMemoryDirectory": "~/memory-managed"}))
+        self.assertEqual(str(self.home / "memory-managed"), self.resolve(repo=linked)["memory_dir"])
+        failing = mock.patch.object(memory_audit, "main_worktree", side_effect=GitError("git did not finish"))
+        with failing:
+            self.assertEqual(str(self.home / "memory-managed"), self.resolve()["memory_dir"])
+
+    def test_a_choice_below_the_local_files_waits_on_the_main_checkout_only_where_its_local_file_applies(self) -> None:
+        # A user setting and CLAUDE_CODE_PROJECT_DIR_NAME both rank below the local file at the main checkout's root,
+        # which could choose another folder, so where Claude Code reads that file a worktree git cannot name the main
+        # checkout of stays unresolved. On Windows it keeps the local file in the starting directory alone, so neither
+        # choice depends on the main checkout, and git is asked for it only to derive the folder's name.
+        separate = self.new_repository(self.root / "separate", f"--separate-git-dir={self.root / 'separate git'}")
+        linked = self.root / "separate worktree"
+        git("-C", str(separate), "worktree", "add", "-q", "-b", "feature", str(linked))
+        config = self.home / ".claude"
+        user = config / "settings.json"
+        named = {"CLAUDE_CONFIG_DIR": str(config), "CLAUDE_CODE_PROJECT_DIR_NAME": "shared"}
+        unknown = "names no main worktree; run resolve with --repo naming the main worktree, or pass --memory-dir."
+        for shares, expected in ((False, True), (True, False)):
+            with self.subTest(shares=shares), mock.patch.object(memory_audit, "WORKTREE_SHARES_LOCAL_SETTINGS", shares):
+                write(user, json.dumps({"autoMemoryDirectory": "~/memory-user"}))
+                result = self.resolve(repo=linked)
+                self.assertEqual(str(self.home / "memory-user") if expected else None, result["memory_dir"])
+                user.unlink()
+                result = self.resolve(named, repo=linked)
+                self.assertEqual(
+                    str(config / "projects" / "shared" / "memory") if expected else None, result["memory_dir"]
+                )
+                if not expected:
+                    self.assertTrue(result["notes"][-1].endswith(unknown), result["notes"])
+                # With nothing chosen, the folder's name is derived from the main checkout, which git cannot name.
+                result = self.resolve(repo=linked)
+                self.assertIsNone(result["memory_dir"])
+                self.assertTrue(result["notes"][-1].endswith(unknown), result["notes"])
 
     def test_an_empty_core_worktree_is_reported_not_followed(self) -> None:
         separate = self.new_repository(self.root / "separate", f"--separate-git-dir={self.root / 'separate git'}")

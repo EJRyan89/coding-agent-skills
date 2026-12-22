@@ -185,8 +185,10 @@ import folder_walk
 import json_reader
 import json_writer
 import private_folder
+import registry_policy
 from atomic_file import TRACKED_FILE_MODE, UnfinishedCopyError, create_bytes, present_when_replaced, replace_text
 from console import run_main
+from device_names import is_reserved_device_name
 from dotnet_solution import FileRefused, lexical_absolute
 from executable_locator import RelativeEnvironmentPath, absolute_home, environment_path, required_environment_path
 from file_presence import is_directory, is_present, refusal_reason
@@ -207,13 +209,53 @@ INDEX_NAME = "MEMORY.md"
 # The deployer's ownership manifest beside the skills it deploys, and where a source checkout keeps a skill.
 MANIFEST_NAME = ".deploy-manifest.json"
 SETTINGS_NOTE = (
-    "A --settings file passed when Claude Code starts can also set autoMemoryDirectory; this audit cannot see it."
+    "A managed source this audit cannot read, server-managed settings or a macOS configuration profile, wins over "
+    "every settings file when the machine has one, and a --settings file passed when Claude Code starts can also set "
+    "autoMemoryDirectory; this audit cannot see either."
 )
+# The keys that steer how Claude Code combines its managed sources, which make no source count on their own; every
+# other key is a policy key (https://code.claude.com/docs/en/managed-settings, "How Claude Code combines managed
+# sources").
+CONTROL_KEYS = frozenset({"managedSourcesBehavior", "wslInheritsWindowsSettings"})
+# Claude Code reads its managed policy from the registry on Windows, ranking HKLM above the files and HKCU below them.
+MANAGED_FROM_REGISTRY = sys.platform == "win32"
+# On WSL, Claude Code inherits the Windows managed settings when wslInheritsWindowsSettings is on (the same page), and
+# this audit reads nothing on the Windows side, so every answer there names them as a source that may win.
+UNDER_WSL = registry_policy.under_wsl()
+WSL_NOTE = (
+    "On WSL, Claude Code inherits the Windows managed settings when wslInheritsWindowsSettings is on; this audit "
+    "cannot read them, and they win over every settings file when they apply."
+)
+DROP_INS = "managed-settings.d"
 MANAGED_UNKNOWN_NOTE = (
     "The Program Files folder is not named by an absolute path, so managed settings were not read; one there can set "
     "autoMemoryDirectory."
 )
 BLOCK_READS = "blockReadsOutsideWorkingDirectories"
+# In a worktree, Claude Code keeps settings.local.json at the main checkout's root, except on Windows, among the
+# exceptions `main_checkout_settings` judges (https://code.claude.com/docs/en/settings, "Where Claude Code keeps the
+# local file in a git repository").
+WORKTREE_SHARES_LOCAL_SETTINGS = sys.platform != "win32"
+LOCAL_SETTINGS = Path(".claude") / "settings.local.json"
+PROJECT_DIR_VARIABLE = "CLAUDE_CODE_PROJECT_DIR_NAME"
+# The project folder names Claude Code takes from CLAUDE_CODE_PROJECT_DIR_NAME, a Windows device name aside
+# (https://code.claude.com/docs/en/sessions, "Name the project directory yourself").
+PROJECT_DIR_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+PROJECT_DIR_UNCONFIGURED = (
+    f"{PROJECT_DIR_VARIABLE} is set, but Claude Code ignores it while CLAUDE_CONFIG_DIR is unset, so the name was "
+    "derived."
+)
+# Claude Code cuts a derived project folder name longer than this and ends it with a hash of the path, which no page
+# documents (https://code.claude.com/docs/en/sessions, "Where transcripts are stored").
+PROJECT_NAME_LIMIT = 200
+LONG_NAME = (
+    f"The derived project folder name is longer than {PROJECT_NAME_LIMIT} characters, which Claude Code cuts to "
+    f"{PROJECT_NAME_LIMIT} and ends with a hash it does not document"
+)
+PROJECT_DIR_REFUSED = (
+    f"{PROJECT_DIR_VARIABLE} is not 1 to 64 letters, digits, hyphens, or underscores naming no Windows device, so "
+    "Claude Code ignores it and the name was derived: "
+)
 # Claude Code loads the first 200 lines or 25KB of MEMORY.md, whichever comes first.
 INDEX_LINE_LIMIT = 200
 INDEX_BYTE_LIMIT = 25_000
@@ -390,10 +432,26 @@ TREE_READ_ALLOWED = {
         "pattern is measured once: a tree file only once its reader judged that no link on its way leads out",
         ("destination_sources",),
     ),
+    "owned_by_user": (
+        "whether this user owns the main checkout's root, its .git, and its .claude, which decide whether Claude Code "
+        "reads the local settings there for a worktree, before the file is read through the root's reader",
+        ("main_checkout_settings",),
+    ),
+    "main_checkout_settings": (
+        "compares the main checkout's root with the worktree and the home folder, each resolved, which decides "
+        "whether Claude Code reads the local settings there for a worktree",
+        ("locate",),
+    ),
     "main_worktree": (
         "compares and resolves the Git directories git names for the repository, to find the main worktree the memory "
         "directory's name derives from",
-        ("locate",),
+        ("derived_directory", "locate"),
+    ),
+    "long_project_folder": (
+        "lists the configuration directory's projects folder for the one folder whose name starts with the first 200 "
+        "characters of a longer derived name, which Claude Code cuts and ends with a hash it does not document: Claude "
+        "Code's own state, outside every tree the audit examines",
+        ("derived_directory",),
     ),
     "candidate_directories": (
         "lists the configuration directory's projects folder for the memory directories Claude Code keeps there: "
@@ -404,6 +462,11 @@ TREE_READ_ALLOWED = {
         "whether anything is at the memory directory resolve chose, before it is taken as a store",
         ("chosen_directory", "locate"),
     ),
+    "managed_files": (
+        "lists the managed-settings.d folder beside the managed settings file for the drop-in files Claude Code merges "
+        "with it, read where they are, as named_settings_bytes says",
+        ("files_policy",),
+    ),
     "named_settings_bytes": (
         "reads the managed or the user's Claude Code settings file, which chooses the memory directory, where it is, "
         "its links followed: refusing a link guards against a repository the user did not write, and these are the "
@@ -412,7 +475,7 @@ TREE_READ_ALLOWED = {
     ),
     "project_folder": (
         "resolves a folder in no Git repository, as Claude Code names its project",
-        ("locate", "resolve_command"),
+        ("derived_directory", "resolve_command"),
     ),
     "output_refusal": (
         "judges the --output path the user names for the skill's own report before it is written",
@@ -1504,6 +1567,108 @@ class UnreadableSettings(Exception):
     """A settings file that exists but holds no readable JSON."""
 
 
+@dataclass(frozen=True)
+class ManagedPolicy:
+    """What Claude Code's managed sources decide: the source and value of autoMemoryDirectory, when one sets it, and
+    whether one it reads turns permissions.blockReadsOutsideWorkingDirectories on."""
+
+    directory: tuple[str, object] | None
+    blocks: bool
+
+
+def delivers_policy(settings: dict[str, Any]) -> bool:
+    """Whether a managed source counts: it sets a policy key, any key but CONTROL_KEYS, to a value other than null."""
+    return any(key not in CONTROL_KEYS and value is not None for key, value in settings.items())
+
+
+def merged_settings(earlier: object, later: object) -> object:
+    """Two managed settings files' values merged as Claude Code merges them: objects key by key, lists combined with
+    duplicates removed, and any other later value replacing the earlier (https://code.claude.com/docs/en/
+    managed-settings, "Split a file-based policy across teams")."""
+    if isinstance(earlier, dict) and isinstance(later, dict):
+        return {**earlier, **{key: merged_settings(earlier.get(key), value) for key, value in later.items()}}
+    if isinstance(earlier, list) and isinstance(later, list):
+        combined: list[object] = []
+        for item in [*earlier, *later]:
+            if item not in combined:
+                combined.append(item)
+        return combined
+    return later
+
+
+def managed_files(path: Path) -> list[Path]:
+    """The managed settings files Claude Code merges, in its order: `path`, managed-settings.json, then each *.json
+    file in managed-settings.d beside it in alphabetical order, hidden files and others left out, each read where it
+    is."""
+    folder = path.parent / DROP_INS
+    names = sorted(entry.name for entry in folder.iterdir()) if is_directory(folder, other_is_absent=True) else []
+    drop_ins = [folder / name for name in names if not name.startswith(".") and name.endswith(".json")]
+    return [file for file in [path, *drop_ins] if is_present(file)]
+
+
+def files_policy(path: Path | None) -> tuple[str, dict[str, Any]]:
+    """The managed settings files, named as one source, and their settings merged; none where `path` is None."""
+    if path is None:
+        return "", {}
+    files = managed_files(path)
+    settings: dict[str, Any] = {}
+    for file in files:
+        read = merged_settings(settings, read_settings(file))
+        settings = read if isinstance(read, dict) else {}
+    return ", ".join(str(file) for file in files), settings
+
+
+def registry_settings(hive: str) -> tuple[str, dict[str, Any]]:
+    """A registry hive's managed policy, named as a source, and its settings, empty when it holds none. Raises
+    UnreadableSettings for a value that holds no JSON object's text, and OSError naming one that cannot be read."""
+    origin = f"{hive}\\{registry_policy.POLICY_KEY} {registry_policy.POLICY_VALUE}"
+    try:
+        text = registry_policy.policy_text(hive)
+    except registry_policy.NotAPolicyString as exc:
+        raise UnreadableSettings(f"Cannot read {exc}") from exc
+    except OSError as exc:
+        raise OSError(exc.errno, f"cannot read the managed policy {origin}: {reason(exc)}") from exc
+    if text is None:
+        return origin, {}
+    try:
+        settings = json_reader.loads(text)
+    except ValueError as exc:
+        raise UnreadableSettings(f"Cannot read {origin}: {exc}") from exc
+    return origin, settings if isinstance(settings, dict) else {}
+
+
+def managed_policy(files: Path | None) -> ManagedPolicy:
+    """What the managed sources the audit can read decide, as Claude Code combines them: by default the first that
+    counts (`delivers_policy`), the HKLM registry, then the files, then the HKCU registry, alone; with
+    managedSourcesBehavior "merge" from the first admin source that sets it or a policy key, autoMemoryDirectory from
+    the first admin source that sets it and the block from any, the HKCU registry taking no part
+    (https://code.claude.com/docs/en/managed-settings, "How Claude Code combines managed sources" and "Compose every
+    managed source"). Server-managed settings and a macOS configuration profile it cannot read, as SETTINGS_NOTE says.
+    The block is read from the sources Claude Code reads its permissions from, which no page names a cross-source key.
+    Raises UnreadableSettings, or OSError, for a source that cannot be read."""
+    admin = [*([registry_settings("HKLM")] if MANAGED_FROM_REGISTRY else []), files_policy(files)]
+    counted = [(origin, settings) for origin, settings in admin if delivers_policy(settings)]
+    steering = next((s for _, s in admin if "managedSourcesBehavior" in s or delivers_policy(s)), {})
+    if steering.get("managedSourcesBehavior") != "merge":
+        if not counted and MANAGED_FROM_REGISTRY:
+            hkcu = registry_settings("HKCU")
+            counted = [hkcu] if delivers_policy(hkcu[1]) else []
+        counted = counted[:1]
+    directory = next(
+        ((origin, s["autoMemoryDirectory"]) for origin, s in counted if s.get("autoMemoryDirectory") is not None), None
+    )
+    return ManagedPolicy(directory, any(blocks_reads(origin, s) for origin, s in counted))
+
+
+def blocks_reads(where: str, settings: dict[str, Any]) -> bool:
+    """Whether settings turn permissions.blockReadsOutsideWorkingDirectories on. A `permissions` that is not an object
+    raises UnreadableSettings naming `where`: whether reads are blocked cannot be known from it."""
+    permissions = settings.get("permissions", {})
+    if not isinstance(permissions, dict):
+        raise UnreadableSettings(f"Cannot read {where}: its permissions is not an object")
+    return permissions.get(BLOCK_READS) is True
+
+
 def unresolved(notes: list[str]) -> dict[str, Any]:
     return {"memory_dir": None, "source": None, "exists": False, "notes": notes}
 
@@ -1576,18 +1741,45 @@ def repository_supplied(repo: Path, scope: str) -> bool:
     return bool(listed)
 
 
-def blocking_scope(scopes: tuple[tuple[str, Path], ...]) -> str | None:
-    """The first scope whose settings turn permissions.blockReadsOutsideWorkingDirectories on, or None.
+def main_checkout_settings(root: Path, repo: Path, home: Path) -> Path | None:
+    """The settings.local.json Claude Code uses at the main checkout's root `root` when it starts in the worktree
+    `repo`, or None where it keeps the file in the starting directory alone: on Windows, when `repo` is the main
+    checkout itself, when the root is the home folder, or when the root, its `.git`, or its `.claude` is not the
+    user's (https://code.claude.com/docs/en/settings, "Where Claude Code keeps the local file in a git repository").
+    Raises OSError when an owner cannot be read."""
+    if not WORKTREE_SHARES_LOCAL_SETTINGS or path_key(root, resolve=True) in (
+        path_key(repo, resolve=True),
+        path_key(home, resolve=True),
+    ):
+        return None
+    if not all(owned_by_user(entry) for entry in (root, root / ".git", root / ".claude")):
+        return None
+    return root / LOCAL_SETTINGS
+
+
+def owned_by_user(path: Path) -> bool:
+    """Whether this user owns the entry at `path` itself, a link's own owner for a link, and True where nothing is
+    there, which no other account then owns, or where the platform has no user ids. Raises OSError when the entry
+    cannot be examined."""
+    user = private_folder.user_id()
+    try:
+        return user is None or os.lstat(path).st_uid == user
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+
+
+def blocking_scope(scopes: tuple[tuple[str, Path], ...], managed: ManagedPolicy | None = None) -> str | None:
+    """The first scope, the managed sources' first, whose settings turn permissions.blockReadsOutsideWorkingDirectories
+    on, or None.
 
     Claude Code honors `true` from any scope, even over a managed `false` (https://code.claude.com/docs/en/settings,
     "Exceptions to managed settings precedence"). A `permissions` that is not an object raises UnreadableSettings:
     whether reads are blocked cannot be known from it.
     """
+    if managed is not None and managed.blocks:
+        return "managed"
     for scope, path in scopes:
-        permissions = read_settings(path, scope_reader(scope, path)).get("permissions", {})
-        if not isinstance(permissions, dict):
-            raise UnreadableSettings(f"Cannot read {path}: its permissions is not an object")
-        if permissions.get(BLOCK_READS) is True:
+        if blocks_reads(str(path), read_settings(path, scope_reader(scope, path))):
             return scope
     return None
 
@@ -1595,18 +1787,38 @@ def blocking_scope(scopes: tuple[tuple[str, Path], ...]) -> str | None:
 def locate(
     repo: Path, home: Path, environment: dict[str, str], managed: Path | None, config_dir: Path
 ) -> dict[str, Any]:
-    """The auto-memory directory Claude Code uses for repo, following its documented order, with no managed scope
-    when `managed` is None."""
-    notes = [SETTINGS_NOTE]
+    """The auto-memory directory Claude Code uses for repo, following its documented order, with no managed settings
+    files read when `managed`, the path of managed-settings.json, is None."""
+    notes = [SETTINGS_NOTE, *([WSL_NOTE] if UNDER_WSL else [])]
     if managed is None:
         notes.append(MANAGED_UNKNOWN_NOTE)
+    try:
+        policy = managed_policy(managed)
+    except UnreadableSettings as exc:
+        return unresolved([*notes, str(exc)])
+    # Managed settings outrank every local file, so a folder they choose needs no main checkout found. Git is asked for
+    # the main checkout before the settings files only where Claude Code reads the local file at its root, which
+    # outranks the user's settings and CLAUDE_CODE_PROJECT_DIR_NAME and so could override either; elsewhere it is asked
+    # only to derive the folder's name, when nothing chose one. A linked worktree git cannot name the main checkout of
+    # stays unresolved where that answer is needed, never only where it is not.
+    if policy.directory is not None:
+        origin, value = policy.directory
+        return chosen_directory(repo, home, ((), policy), ("managed", origin, value), notes)
+    root: Path | None = None
+    if WORKTREE_SHARES_LOCAL_SETTINGS:
+        try:
+            root = main_worktree(repo)
+        except UnknownMainWorktree as exc:
+            return unresolved([*notes, str(exc)])
     # Claude Code reads autoMemoryDirectory from every settings scope, in their precedence order, and honors a
     # project's settings.json or settings.local.json under workspace trust, but not while reads outside the working
     # directories are blocked (https://code.claude.com/docs/en/memory, "Storage location"); the --settings scope
-    # between managed and local is in the note above.
+    # between managed and local is in the note above. In a worktree, the local file at the main checkout's root comes
+    # before the worktree's own, whose value it overrides.
+    shared_local = None if root is None else main_checkout_settings(root, repo, home)
     scopes = (
-        *([] if managed is None else [("managed", managed)]),
-        ("local", repo / ".claude" / "settings.local.json"),
+        *([] if shared_local is None else [("local", shared_local)]),
+        ("local", repo / LOCAL_SETTINGS),
         ("project", repo / ".claude" / "settings.json"),
         ("user", config_dir / "settings.json"),
     )
@@ -1614,28 +1826,89 @@ def locate(
         for scope, path in scopes:
             value = read_settings(path, scope_reader(scope, path)).get("autoMemoryDirectory")
             if value is not None:
-                return chosen_directory(repo, home, scopes, (scope, path, value), notes)
+                return chosen_directory(repo, home, (scopes, policy), (scope, path, value), notes)
     except UnreadableSettings as exc:
         return unresolved([*notes, str(exc)])
     projects = config_dir / "projects"
-    name = environment.get("CLAUDE_CODE_PROJECT_DIR_NAME")
-    if name:
+    name, ignored = project_directory_name(environment)
+    if ignored is not None:
+        notes.append(ignored)
+    if name is not None:
         directory = projects / name / "memory"
-        source = "CLAUDE_CODE_PROJECT_DIR_NAME"
+        source = PROJECT_DIR_VARIABLE
     else:
+        derived, source = derived_directory(repo, projects, root, notes)
+        if derived is None:
+            return unresolved([*notes, source])
+        directory = derived
+    return {"memory_dir": str(directory), "source": source, **directory_state(directory), "notes": notes}
+
+
+def derived_directory(repo: Path, projects: Path, root: Path | None, notes: list[str]) -> tuple[Path | None, str]:
+    """The memory folder under `projects` Claude Code derives for `repo` when nothing names one, with its source, or
+    None with why it cannot be told. `root` is the main checkout `locate` asked git for where the local file at its
+    root applies; elsewhere git is asked for it here. Adds the notes the derivation needs to `notes`."""
+    if not WORKTREE_SHARES_LOCAL_SETTINGS:
         try:
             root = main_worktree(repo)
         except UnknownMainWorktree as exc:
-            return unresolved([*notes, str(exc)])
-        if root is None:
-            # Claude Code uses the project's own folder for a project in no Git repository.
-            root = project_folder(repo)
-            source = f"derived from the folder ({root}), which is in no Git repository"
-        else:
-            source = f"derived from the repository's main worktree ({root})"
-        directory = projects / encode_project(str(root)) / "memory"
-        notes.append("The directory name is derived by convention; confirm it before changing anything.")
-    return {"memory_dir": str(directory), "source": source, **directory_state(directory), "notes": notes}
+            return None, str(exc)
+    if root is None:
+        # Claude Code uses the project's own folder for a project in no Git repository.
+        root = project_folder(repo)
+        source = f"derived from the folder ({root}), which is in no Git repository"
+    else:
+        source = f"derived from the repository's main worktree ({root})"
+    name = encode_project(str(root))
+    if len(name) > PROJECT_NAME_LIMIT:
+        folder, why = long_project_folder(projects, name)
+        if folder is None:
+            return None, why
+        name = folder
+        source += f", matched by its first {PROJECT_NAME_LIMIT} characters"
+        notes.append(why)
+    notes.append("The directory name is derived by convention; confirm it before changing anything.")
+    return projects / name / "memory", source
+
+
+def long_project_folder(projects: Path, name: str) -> tuple[str | None, str]:
+    """The project folder under `projects` for a derived `name` longer than PROJECT_NAME_LIMIT, with a note saying how
+    it was found, or None with why it cannot be told. Claude Code cuts such a name and ends it with a hash it does not
+    document, so the folder is the one entry whose name starts with the cut name and is longer; none, or several,
+    leaves it unknown rather than guessed."""
+    prefix = name[:PROJECT_NAME_LIMIT]
+    try:
+        entries = list(projects.iterdir()) if is_directory(projects, other_is_absent=True) else []
+    except OSError as exc:
+        return None, (
+            f"The derived project folder name is longer than {PROJECT_NAME_LIMIT} characters, and {str(projects)!r}, "
+            f"where Claude Code keeps the folder it cuts to {PROJECT_NAME_LIMIT} and ends with a hash, cannot be read: "
+            f"{reason(exc)}"
+        )
+    matches = sorted(entry.name for entry in entries if entry.name.startswith(prefix) and len(entry.name) > len(prefix))
+    if len(matches) == 1:
+        return matches[0], (
+            f"{LONG_NAME}; the one folder whose name starts with its first {PROJECT_NAME_LIMIT} was taken."
+        )
+    return None, (
+        f"{LONG_NAME}, and {len(matches)} folders under {str(projects)!r} start with its first {PROJECT_NAME_LIMIT}, "
+        "so which is this project's cannot be told."
+    )
+
+
+def project_directory_name(environment: dict[str, str]) -> tuple[str | None, str | None]:
+    """The project folder name CLAUDE_CODE_PROJECT_DIR_NAME gives, or None with why Claude Code ignores it, which is
+    None too when it is unset. Claude Code takes it only while CLAUDE_CONFIG_DIR is set, and only a name
+    PROJECT_DIR_NAME matches that is no Windows device name; any other value it ignores, deriving the name
+    (https://code.claude.com/docs/en/sessions, "Name the project directory yourself")."""
+    name = environment.get(PROJECT_DIR_VARIABLE)
+    if name is None:
+        return None, None
+    if not environment.get("CLAUDE_CONFIG_DIR"):
+        return None, PROJECT_DIR_UNCONFIGURED
+    if PROJECT_DIR_NAME.fullmatch(name) is None or is_reserved_device_name(name):
+        return None, f"{PROJECT_DIR_REFUSED}{name!r}"
+    return name, None
 
 
 def project_folder(folder: Path) -> Path:
@@ -1645,7 +1918,11 @@ def project_folder(folder: Path) -> Path:
 
 
 def chosen_directory(
-    repo: Path, home: Path, scopes: tuple[tuple[str, Path], ...], chosen: tuple[str, Path, object], notes: list[str]
+    repo: Path,
+    home: Path,
+    read: tuple[tuple[tuple[str, Path], ...], ManagedPolicy],
+    chosen: tuple[str, Path | str, object],
+    notes: list[str],
 ) -> dict[str, Any]:
     """The directory autoMemoryDirectory names in the first scope that sets it, unless Claude Code would not use it.
 
@@ -1658,8 +1935,10 @@ def chosen_directory(
     if refusal is not None:
         return unresolved([*notes, f"autoMemoryDirectory in {path} {refusal}: {value!r}"])
     directory = home / value[2:] if value.startswith("~/") else Path(value)
-    supplied = repository_supplied(repo, scope)
-    blocked_by = blocking_scope(scopes) if supplied else None
+    # A local or project file is the repository's whose `.claude` folder holds it: in a worktree, the local file at the
+    # main checkout's root is the main checkout's.
+    supplied = repository_supplied(Path(path).parent.parent if scope in REPOSITORY_SCOPES else repo, scope)
+    blocked_by = blocking_scope(*read) if supplied else None
     if blocked_by:
         return unresolved(
             [

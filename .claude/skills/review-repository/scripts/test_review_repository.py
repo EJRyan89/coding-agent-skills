@@ -1101,7 +1101,7 @@ class ManifestTests(unittest.TestCase):
 
 
 def drift_route() -> dict[str, Any]:
-    return next(item for item in MANIFEST["specialists"] if item["id"] == "documentation-drift")
+    return specialist("documentation-drift")
 
 
 def run_condition(script: Path, source: Path, diff: str, scratch: Path) -> tuple[int, str, str]:
@@ -1439,7 +1439,7 @@ class DocumentationDriftScenarioTests(unittest.TestCase):
 
 
 def sibling_route() -> dict[str, Any]:
-    return next(item for item in MANIFEST["specialists"] if item["id"] == "sibling-search")
+    return specialist("sibling-search")
 
 
 class SiblingSearchTests(unittest.TestCase):
@@ -1544,7 +1544,8 @@ class SiblingSearchTests(unittest.TestCase):
 
 
 def specialist(identity: str) -> dict[str, Any]:
-    return next(item for item in MANIFEST["specialists"] if item["id"] == identity)
+    route: dict[str, Any] = next(item for item in MANIFEST["specialists"] if item["id"] == identity)
+    return route
 
 
 class SiblingSpellingsTests(unittest.TestCase):
@@ -1734,7 +1735,7 @@ class SiblingSpellingsTests(unittest.TestCase):
 
 
 def untested_route() -> dict[str, Any]:
-    return next(item for item in MANIFEST["specialists"] if item["id"] == "untested-changes")
+    return specialist("untested-changes")
 
 
 class UntestedChangesTests(unittest.TestCase):

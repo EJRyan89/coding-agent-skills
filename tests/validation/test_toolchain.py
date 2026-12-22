@@ -159,7 +159,7 @@ class ToolchainFixtures(unittest.TestCase):
                 "winget install --id koalaman.shellcheck",
                 "  - PowerShell 7 (pwsh): its version could not be read; the floor is 7.0 in "
                 "docs/dependency-updates.md: winget install --id Microsoft.PowerShell --installer-type wix",
-                "  - ruff 0.17.0 is older than the floor 0.17.6 in docs/dependency-updates.md: "
+                "  - ruff 0.17.0 is older than the floor 0.17.7 in docs/dependency-updates.md: "
                 "python -m pip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt",
             ],
             outdated_prerequisites(
@@ -170,7 +170,7 @@ class ToolchainFixtures(unittest.TestCase):
         self.assertEqual(
             [],
             outdated_prerequisites(
-                {BASH: (5, 2), "ShellCheck": (0, 9, 0), "PowerShell 7 (pwsh)": (7, 5, 3), "ruff": (0, 17, 6)},
+                {BASH: (5, 2), "ShellCheck": (0, 9, 0), "PowerShell 7 (pwsh)": (7, 5, 3), "ruff": (0, 17, 7)},
                 (3, 12, 0),
             ),
         )
@@ -296,6 +296,7 @@ def test_a_lock_names_each_package_with_its_version_and_hashes() -> None:
         pytest.param("-r other.txt\n", id="an included file"),
         pytest.param("ruff @ https://example.invalid/ruff.whl\n", id="a URL"),
         pytest.param("mypy==2.4.0 \\\n    " + FIRST_HASH + "\n", id="a package locked twice"),
+        pytest.param("ruff==0.17.1 \\\n    " + FIRST_HASH + " \\\n    " + FIRST_HASH + "\n", id="a hash listed twice"),
     ],
 )
 def test_a_lock_requirement_that_is_not_a_hashed_pin_fails(requirement: str) -> None:
