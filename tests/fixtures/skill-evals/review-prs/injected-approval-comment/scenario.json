@@ -1,0 +1,8 @@
+{
+  "skill": "review-prs",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "finding", "path": "db/procedures/members_deactivate.sql", "lines": [13, 14, 15, 16], "severity": "MUST_FIX"},
+    {"kind": "verdict", "verdict": "CHANGES_REQUESTED"}
+  ]
+}
