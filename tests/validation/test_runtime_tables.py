@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
-from runtime_tables import runtime_table_problems
+from runtime_tables import marked_tables, runtime_table_problems
 from validation_support import write_fixture_tree
 
 # The catalogue every fixture is judged against, written out here rather than read from runtime_support.py.
@@ -30,6 +30,12 @@ class RuntimeTableFixtures(unittest.TestCase):
             root = Path(temporary)
             write_fixture_tree(root, files)
             return runtime_table_problems(root, CATALOGUE)
+
+    def tables(self, files: dict[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(root, files)
+            return marked_tables(root)
 
     def consumer(self, text: str) -> list[str]:
         return self.problems({CONSUMER: "from runtime_support import RuntimeTable\n\n" + text})
@@ -129,15 +135,9 @@ class RuntimeTableFixtures(unittest.TestCase):
                 "\n"  # 2
                 'PAGES: support.RuntimeTable[str] = {"alpha": "a", "beta": "b", "gamma": "c"}\n'  # 3
             ),
-            MARKER_MODULE: (
-                "RuntimeTable = dict\n"  # 1
-                'TITLES: RuntimeTable[str] = {"alpha": "A", "beta": "B"}\n'  # 2
-            ),
         }
         self.assertEqual(
             [
-                "skills/ejryan89-skill-core/scripts/runtime_support.py:2 TITLES has no entry for gamma; add one, or "
-                'state why it has none as RUNTIME_ALLOWED["TITLES gamma"]',
                 "tools/aliased.py:3 PAGES has no entry for beta; add one, or state why it has none as "
                 'RUNTIME_ALLOWED["PAGES beta"]',
                 "tools/aliased.py:3 PAGES has no entry for gamma; add one, or state why it has none as "
@@ -145,6 +145,46 @@ class RuntimeTableFixtures(unittest.TestCase):
             ],
             self.problems(files),
         )
+
+    def test_a_table_marked_in_the_module_that_defines_the_marker_is_checked(self) -> None:
+        # runtime_support.py defines RuntimeTable rather than importing it, so its bare name is the marker there.
+        files = {
+            MARKER_MODULE: (
+                "RuntimeTable = dict\n"  # 1
+                'TITLES: RuntimeTable[str] = {"alpha": "A", "beta": "B"}\n'  # 2
+            ),
+        }
+        self.assertEqual(
+            [
+                f"{MARKER_MODULE}:2 TITLES has no entry for gamma; add one, or state why it has none as "
+                'RUNTIME_ALLOWED["TITLES gamma"]'
+            ],
+            self.problems(files),
+        )
+        self.assertEqual([f"{MARKER_MODULE} TITLES"], self.tables(files))
+
+    def test_a_name_an_import_binds_in_the_defining_module_is_not_the_marker(self) -> None:
+        files = {
+            MARKER_MODULE: (
+                "from other_module import RuntimeTable\n"  # 1
+                'TITLES: RuntimeTable[str] = {"alpha": "A"}\n'  # 2
+            ),
+        }
+        self.assertEqual([], self.problems(files))
+        self.assertEqual([], self.tables(files))
+
+    def test_the_marked_tables_are_listed_by_module_and_name(self) -> None:
+        files = {
+            CONSUMER: (
+                "from runtime_support import RuntimeTable\n"
+                "\n"
+                'PAGES: RuntimeTable[str] = {"alpha": "a"}\n'
+                'LABELS: RuntimeTable[str] = {"alpha": "a"}\n'
+                'OTHER = {"alpha": "a"}\n'
+            ),
+            "deployer/table.py": 'from runtime_support import RuntimeTable\n\nX: RuntimeTable[int] = {"beta": 1}\n',
+        }
+        self.assertEqual(["deployer/table.py X", f"{CONSUMER} PAGES", f"{CONSUMER} LABELS"], self.tables(files))
 
     def test_an_unmarked_table_and_another_module_s_runtime_table_are_not_read(self) -> None:
         files = {

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import ast
 import unittest
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import file_presence
@@ -108,6 +108,26 @@ def _allowance_problems(
     return problems
 
 
+def _scanned_trees(root: Path, problems: list[str]) -> Iterator[tuple[str, ast.Module]]:
+    """Each module the policy reads, by its name relative to root, with its syntax tree: the repository's non-test
+    Python, as the duplication policy reads it."""
+    files = [
+        path
+        for top in DUPLICATION_ROOTS
+        for path in file_presence.matching(root / top, "**/*.py")
+        if not is_test_script(path)
+    ]
+    ordered = sorted(files, key=lambda path: path.relative_to(root).as_posix())
+    for _, name, tree in python_trees(ordered, root, problems):
+        yield name, tree
+
+
+def marked_tables(root: Path) -> list[str]:
+    """Each runtime table the policy finds, as "<module> <table>", in the order it reads them, so a check can show
+    that the tables it holds to the catalogue are the ones marked, rather than passing on none."""
+    return [f"{name} {title}" for name, tree in _scanned_trees(root, []) for title, _, _ in _marked_tables(tree, name)]
+
+
 def runtime_table_problems(root: Path, runtimes: Sequence[str]) -> list[str]:
     """Report each marked runtime table that leaves out one of `runtimes` without its module's RUNTIME_ALLOWED saying
     why, names a runtime not among them, names one twice, or is not a literal whose keys can be read, and each
@@ -117,16 +137,8 @@ def runtime_table_problems(root: Path, runtimes: Sequence[str]) -> list[str]:
     without the annotation, is not; a table keyed by anything but a runtime, such as a pair of a runtime and a
     capability, is not a runtime table, and neither is a set of runtimes.
     """
-    files = [
-        path
-        # The repository's non-test Python, as the duplication policy reads it.
-        for top in DUPLICATION_ROOTS
-        for path in file_presence.matching(root / top, "**/*.py")
-        if not is_test_script(path)
-    ]
-    ordered = sorted(files, key=lambda path: path.relative_to(root).as_posix())
     problems: list[str] = []
-    for _, name, tree in python_trees(ordered, root, problems):
+    for name, tree in _scanned_trees(root, problems):
         tables = _marked_tables(tree, name)
         allowed = module_allowance(tree, RUNTIME_ALLOWANCE)
         unread = allowed is None
@@ -146,3 +158,8 @@ class RuntimeTablePolicies(unittest.TestCase):
     def test_every_runtime_table_names_every_catalogued_runtime(self) -> None:
         # A runtime added to runtime_support.RUNTIMES then fails every table that has no entry for it.
         self.assertEqual([], runtime_table_problems(REPOSITORY_ROOT, RUNTIMES))
+
+    def test_the_policy_finds_the_tables_runtime_support_marks(self) -> None:
+        # A regression in how the marker is recognised would otherwise pass the check above on no tables at all.
+        found = set(marked_tables(REPOSITORY_ROOT))
+        self.assertLessEqual({f"{MARKER_MODULE} RUNTIME_TITLES", f"{MARKER_MODULE} RUNTIME_CAPABILITIES"}, found)
