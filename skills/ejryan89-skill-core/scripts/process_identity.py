@@ -32,7 +32,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from bounded_process import run_bounded
-from ctypes_bindings import STILL_ACTIVE, FileTime, Kernel32, errno_after, last_error
+from ctypes_bindings import STILL_ACTIVE, FileTime, Kernel32, char_buffer, errno_after, last_error
 from ctypes_bindings import kernel32 as _kernel32
 from ctypes_bindings import libc as _libc
 from typed_fields import FieldReader
@@ -275,7 +275,7 @@ def os_product_version() -> str | None:
         return None
     if not 0 < size.value <= SYSCTL_TEXT_LIMIT:
         return None
-    answer = ctypes.create_string_buffer(size.value)
+    answer = char_buffer(size.value)
     if libc.sysctlbyname(b"kern.osproductversion", answer, ctypes.byref(size), None, 0) != 0:
         return None
     return answer.value.decode("ascii", "replace") or None
