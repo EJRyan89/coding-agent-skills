@@ -260,6 +260,17 @@ class DeployUsageErrorTests(DeployerTestCase):
         self.assert_usage_error(("--migrate-from", "Not Valid"), "ERROR: Invalid migration source ID: Not Valid")
         self.assert_usage_error(("--migrate-from", "test/skills"), "ERROR: --migrate-from must name a different source")
 
+    def test_a_migration_source_id_longer_than_a_source_id_may_be_is_a_usage_error(self) -> None:
+        # No manifest or source.json can hold an ID past 128 characters, so --migrate-from refuses one as it
+        # refuses a malformed one, and an ID of exactly 128 characters goes on to the manifest. Built from literals,
+        # not from the length constant under test.
+        longest = "a/" + "b" * 126
+        self.assertEqual(128, len(longest))
+        self.assert_usage_error(("--migrate-from", longest + "c"), f"ERROR: Invalid migration source ID: {longest}c")
+        result = self.run_cli("--migrate-from", longest)
+        self.assertEqual(1, result.code, result.output)
+        self.assertIn("ERROR: Cannot migrate without an existing manifest.", result.output)
+
     def test_a_force_item_the_run_does_not_install_is_a_usage_error(self) -> None:
         for arguments in (("--all", "--dry-run"), ("--all",), ("--dry-run",), ()):
             with self.subTest(arguments=arguments):

@@ -107,6 +107,7 @@ import pull_request_title
 import python_checks
 import refusal_steps
 import repository_hygiene
+import runtime_tables
 import shell_targets
 import silent_reverts
 import skill_grants
@@ -175,6 +176,7 @@ POLICY_MODULES = (
     python_checks,
     refusal_steps,
     repository_hygiene,
+    runtime_tables,
     shell_targets,
     silent_reverts,
     skill_grants,

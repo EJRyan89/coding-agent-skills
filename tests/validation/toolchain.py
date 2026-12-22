@@ -249,8 +249,8 @@ VALIDATION_FLOORS: dict[str, tuple[int, ...]] = {
     "ShellCheck": (0, 9, 0),
     "PSScriptAnalyzer": (1, 25, 0),
     "PowerShell 7 (pwsh)": (7, 0),
-    "ruff": (0, 17, 6),
-    "mypy": (2, 4, 1),
+    "ruff": (0, 17, 7),
+    "mypy": (2, 5, 0),
     "pytest": (9, 2, 0),
 }
 
@@ -321,8 +321,9 @@ def requirements_problems(text: str, packages: tuple[str, ...], includes: tuple[
 def locked_requirements(text: str) -> tuple[dict[str, Locked], list[str]]:
     """Each package a lock pins, by name, and every requirement in it that is not `name==version` with sha256 hashes
     and nothing else: an unhashed or unpinned package, a marker, an option, an included file, or an install from a URL
-    fails, and so does a package pinned twice. A requirement continues across lines that end in a backslash; a comment
-    line, such as pip-tools' `# via` lines between two requirements, is skipped."""
+    fails, and so does a package pinned twice or a hash listed twice for one package. A requirement continues across
+    lines that end in a backslash; a comment line, such as pip-tools' `# via` lines between two requirements, is
+    skipped."""
     requirements: list[str] = []
     parts: list[str] = []
     for line in text.splitlines():
@@ -346,6 +347,8 @@ def locked_requirements(text: str) -> tuple[dict[str, Locked], list[str]]:
         name = package_name(match.group("name"))
         if name in locked:
             problems.append(f"{name} is locked more than once")
+        if len(options) != len(set(options)):
+            problems.append(f"{name} lists a hash more than once")
         locked[name] = Locked(match.group("version"), frozenset(options))
     return locked, problems
 
@@ -695,8 +698,8 @@ class ToolchainPolicies(unittest.TestCase):
                 "ShellCheck": (0, 9, 0),
                 "PSScriptAnalyzer": (1, 25, 0),
                 "PowerShell 7 (pwsh)": (7, 0),
-                "ruff": (0, 17, 6),
-                "mypy": (2, 4, 1),
+                "ruff": (0, 17, 7),
+                "mypy": (2, 5, 0),
                 "pytest": (9, 2, 0),
             },
             VALIDATION_FLOORS,
@@ -708,8 +711,8 @@ class ToolchainPolicies(unittest.TestCase):
             "| ShellCheck | 0.9.0 |",
             "| PSScriptAnalyzer | 1.25.0 |",
             "| PowerShell 7 (`pwsh`) | 7.0 |",
-            "| ruff | 0.17.6 |",
-            "| mypy | 2.4.1 |",
+            "| ruff | 0.17.7 |",
+            "| mypy | 2.5.0 |",
             "| pytest | 9.2.0 |",
         ):
             with self.subTest(row=row):
@@ -902,7 +905,7 @@ class ToolchainPolicies(unittest.TestCase):
         self.assertIn("python -m mypy --version", workflow)
         requirements = (REPOSITORY_ROOT / DEVELOPMENT_INPUT).read_text(encoding="utf-8")
         self.assertEqual(
-            ["ruff==0.17.6", "mypy==2.4.1", "pytest==9.2.0", "hypothesis==6.170.39"],
+            ["ruff==0.17.7", "mypy==2.5.0", "pytest==9.2.0", "hypothesis==6.177.1"],
             [line for line in requirements.splitlines() if "==" in line],
         )
         # Every other line is a comment or blank, and the packages are the ones the dependency document lists.
