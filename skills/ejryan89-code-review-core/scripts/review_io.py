@@ -243,8 +243,12 @@ def read_diff(path: Path) -> str:
     """A run's diff.patch, the one way every step reads it.
 
     prepare writes it as valid UTF-8, its undecodable bytes already U+FFFD; a byte that is not UTF-8 all the same,
-    as in a run prepared before that, becomes U+FFFD here too rather than failing one step and not another.
+    as in a run prepared before that, becomes U+FFFD here too rather than failing one step and not another. Anything
+    but a regular file in its place, such as a FIFO, whose open would wait for a writer, or a folder, is
+    `file_presence.NotAFile`, raised before anything opens it: an OSError, which reaches each step as a folder's open
+    error did.
     """
+    file_presence.is_present(path)  # NotAFile for a FIFO, socket, device, or folder, before anything opens it
     return path.read_bytes().decode("utf-8", errors="replace")
 
 
