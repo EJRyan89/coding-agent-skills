@@ -3247,17 +3247,76 @@ def _code_review_sources(root: Path, sources: InstructionSources) -> list[str]:
     ]
 
 
+def _claude_md_files(sources: InstructionSources) -> list[str]:
+    """The project's CLAUDE.md, at the root, in .claude, or both, which a redirecting AGENTS.md sends an agent to."""
+    return [
+        name
+        for name, present in (("CLAUDE.md", sources.claude_md), (".claude/CLAUDE.md", sources.dot_claude_md))
+        if present
+    ]
+
+
+def _codex_sources(root: Path, sources: InstructionSources) -> list[str]:
+    """The root file Codex loads, as its layering finding chooses it, and the CLAUDE.md it redirects to when it is an
+    AGENTS.md that only redirects; none when Codex chooses no file or skips the one it chooses as empty."""
+    choice = _codex_choice(root, root, _codex_fallback_filenames(root))
+    if choice is None or not choice[1]:
+        return []
+    name = choice[0]
+    return [name, *(_claude_md_files(sources) if name == "AGENTS.md" and sources.agents_redirects else [])]
+
+
+def _cloud_agent_sources(sources: InstructionSources) -> list[str]:
+    """The root file the cloud agent selects, as its layering finding does: AGENTS.md, with the CLAUDE.md a redirecting
+    one sends it to, else CLAUDE.md, else GEMINI.md."""
+    if sources.agents_md:
+        return ["AGENTS.md", *(_claude_md_files(sources) if sources.agents_redirects else [])]
+    return next(
+        ([name] for name, present in (("CLAUDE.md", sources.claude_md), ("GEMINI.md", sources.gemini_md)) if present),
+        [],
+    )
+
+
+def _jetbrains_sources(sources: InstructionSources) -> list[str]:
+    """The repository files JetBrains reads, Copilot's own; never CLAUDE.md or AGENTS.md."""
+    return [
+        name
+        for name, present in (
+            (".github/copilot-instructions.md", sources.copilot_instructions),
+            (".github/instructions", sources.path_instructions),
+        )
+        if present
+    ]
+
+
+def _vscode_sources(sources: InstructionSources) -> list[str]:
+    """The repository files VS Code reads, each behind a setting: CLAUDE.md, AGENTS.md, and Copilot's own files, as
+    generated-layout.md's surface table gives them."""
+    return [
+        name for name, present in (("CLAUDE.md", sources.claude_md), ("AGENTS.md", sources.agents_md)) if present
+    ] + _jetbrains_sources(sources)
+
+
 def review_files(root: Path, scope: dict[str, Any]) -> list[ReviewFile]:
-    """The files the skill's step 2 reads for contradictions: each source the effective-sources layering finding of a
-    surface in `scope` counts, Copilot CLI and app's and code review's, a folder by the files its own walk finds,
-    which leaves out a link that leads out, a nested checkout, and a loop. A fixed file the finding counts behind a link
-    that leads out, which the runtime loads, or one a line cannot print as it is, is listed with why step 2 must not
-    open it, so the skill reads only what the engine would read itself."""
+    """The files the skill's step 2 reads for contradictions: each source a runtime or surface in `scope` loads, as
+    its layering check resolves it (Codex's and the cloud agent's root selection, the sources JetBrains reads, and the
+    effective sources of Copilot CLI and app, code review, and VS Code, behind its settings), a folder by the files
+    its own walk finds, which leaves out a link that leads out, a nested checkout, and a loop. A fixed file behind a
+    link that leads out, which the runtime loads, or one a line cannot print as it is, is listed with why step 2 must
+    not open it, so the skill reads only what the engine would read itself."""
     surfaces = set(scope.get("surfaces", []))
     sources = _instruction_sources(root)
     names: set[str] = set()
+    if "codex" in set(scope.get("runtimes", [])):
+        names.update(_codex_sources(root, sources))
     if {"copilot_cli", "copilot_app"} & surfaces:
         names.update(_copilot_cli_sources(sources))
+    if "vscode" in surfaces:
+        names.update(_vscode_sources(sources))
+    if "jetbrains" in surfaces:
+        names.update(_jetbrains_sources(sources))
+    if "cloud_agent" in surfaces:
+        names.update(_cloud_agent_sources(sources))
     if "code_review" in surfaces:
         names.update(_code_review_sources(root, sources))
     paths: set[Path] = set()

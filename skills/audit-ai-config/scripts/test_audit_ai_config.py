@@ -5771,12 +5771,61 @@ class ReviewLinesTests(unittest.TestCase):
         data = json.loads(audit.format_json(audit.audit(self.root)))
         self.assertEqual([{"path": name, "unreviewed": None} for name in expected], data["review"])
 
-    def test_no_source_is_listed_where_no_surface_in_scope_has_an_effective_source_list(self) -> None:
-        # A root AGENTS.md alone shows Codex, whose layering findings name its one root file, not an effective set.
-        _write_fixture(self.root, {"AGENTS.md": AGENTS_TEXT})
+    def review_paths(self, files: dict[str, str | bytes]) -> list[str]:
+        """The REVIEW lines' paths for a fresh repository holding `files`, checked against the --json review array."""
+        shutil.rmtree(self.root)
+        (self.root / ".git").mkdir(parents=True)
+        _write_fixture(self.root, files)
         _, review = self.review_lines()
-        self.assertEqual([], review)
-        self.assertEqual([], json.loads(audit.format_json(audit.audit(self.root)))["review"])
+        paths = [line.removeprefix("REVIEW\t") for line in review]
+        listed = json.loads(audit.format_json(audit.audit(self.root)))["review"]
+        self.assertEqual([{"path": path, "unreviewed": None} for path in paths], listed)
+        return paths
+
+    def test_codex_lists_the_root_file_it_chooses_and_the_claude_md_a_redirect_names(self) -> None:
+        # Before, only Copilot CLI/app's and code review's sources were listed, so a repository Codex alone reads had
+        # no REVIEW line, though its layering finding names the root file Codex loads, which step 2 read before.
+        cases: list[tuple[dict[str, str | bytes], list[str]]] = [
+            ({"AGENTS.md": AGENTS_TEXT}, ["AGENTS.md"]),
+            ({"AGENTS.override.md": AGENTS_TEXT, "AGENTS.md": AGENTS_TEXT}, ["AGENTS.override.md"]),
+            ({"AGENTS.md": " \n"}, []),
+            ({"AGENTS.md": REDIRECTING_AGENTS, "CLAUDE.md": AGENTS_TEXT}, ["AGENTS.md", "CLAUDE.md"]),
+            ({"AGENTS.md": REDIRECTING_AGENTS, ".claude/CLAUDE.md": AGENTS_TEXT}, [".claude/CLAUDE.md", "AGENTS.md"]),
+        ]
+        for files, expected in cases:
+            with self.subTest(files=sorted(files)):
+                self.assertEqual(expected, self.review_paths(files))
+
+    def test_each_other_surface_a_manifest_declares_lists_the_sources_its_layering_check_reads(self) -> None:
+        files: dict[str, str | bytes] = {
+            "CLAUDE.md": AGENTS_TEXT,
+            "AGENTS.md": AGENTS_TEXT,
+            "GEMINI.md": AGENTS_TEXT,
+            ".github/copilot-instructions.md": AGENTS_TEXT,
+            ".github/instructions/a.instructions.md": AGENTS_TEXT,
+        }
+        files[".claude/rules/style.md"] = AGENTS_TEXT
+        # generated-layout.md's surface table: VS Code reads CLAUDE.md, AGENTS.md, Copilot's file, and path-specific
+        # instructions, each behind a setting, and neither GEMINI.md nor Claude Code's rules.
+        every = [
+            ".github/copilot-instructions.md",
+            ".github/instructions/a.instructions.md",
+            "AGENTS.md",
+            "CLAUDE.md",
+        ]
+        for surface, expected in (
+            # The cloud agent selects the nearest AGENTS.md, else CLAUDE.md, else GEMINI.md.
+            ("cloud_agent", ["AGENTS.md"]),
+            # JetBrains reads Copilot's own files, never CLAUDE.md or AGENTS.md.
+            ("jetbrains", [".github/copilot-instructions.md", ".github/instructions/a.instructions.md"]),
+            ("vscode", every),
+        ):
+            with self.subTest(surface=surface):
+                self.assertEqual(expected, self.review_paths({**files, MANIFEST_PATH: _manifest(surfaces=[surface])}))
+        selected = {"CLAUDE.md": AGENTS_TEXT, "GEMINI.md": AGENTS_TEXT}
+        self.assertEqual(
+            ["CLAUDE.md"], self.review_paths({**selected, MANIFEST_PATH: _manifest(surfaces=["cloud_agent"])})
+        )
 
     def test_a_source_behind_a_link_out_is_unreviewed_and_still_an_effective_source(self) -> None:
         (self.outside / "CLAUDE.md").write_text(AGENTS_TEXT, encoding="utf-8")
@@ -5812,6 +5861,30 @@ class ReviewLinesTests(unittest.TestCase):
         _, review = self.review_lines()
         self.assertEqual(
             ["REVIEW\t.github/copilot-instructions.md", "REVIEW\t.github/instructions/a.instructions.md"], review
+        )
+
+    def test_a_source_that_cannot_be_examined_is_unreviewed_with_the_error(self) -> None:
+        # A step on the path whose kind cannot be examined is neither a link that leads out nor a file step 2 may open.
+        _write_fixture(self.root, {"CLAUDE.md": AGENTS_TEXT, ".github/copilot-instructions.md": AGENTS_TEXT})
+        error = PermissionError(errno.EACCES, "injected: the step cannot be examined")
+        refuse = audit._refuse_outside_link
+
+        def failing(root: Path, path: Path) -> None:
+            if path.name == "CLAUDE.md":
+                raise error
+            refuse(root, path)
+
+        with mock.patch.object(audit, "_refuse_outside_link", side_effect=failing):
+            _, review = self.review_lines()
+            listed = json.loads(audit.format_json(audit.audit(self.root)))["review"]
+        reason = f"it cannot be examined: {error}"
+        self.assertEqual(["REVIEW\t.github/copilot-instructions.md", f"UNREVIEWED\tCLAUDE.md\t{reason}"], review)
+        self.assertEqual(
+            [
+                {"path": ".github/copilot-instructions.md", "unreviewed": None},
+                {"path": "CLAUDE.md", "unreviewed": reason},
+            ],
+            listed,
         )
 
     def test_a_source_whose_path_a_line_cannot_print_as_it_is_is_unreviewed(self) -> None:
