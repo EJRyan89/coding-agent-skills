@@ -1531,7 +1531,7 @@ class SelfCheckTests(PipelineFixture):
         code, out, _ = self.run_main("validate-result", "--run", str(ready["run"]), "--role", "generic-review")
         self.assertEqual(1, code)
         reason = out.removeprefix("INVALID ").rstrip("\n")
-        self.assertIn("app/service.py", reason)
+        self.assertIn("finding 0 at line 1 of the path it names is not an added line", reason)
         self.assertTrue(Path(role["result_file"]).exists(), "validate-result must not set the result aside")
         self.assertEqual([], list(Path(role["result_file"]).parent.glob("*.rejected-*")))
         self.assertEqual(before, run_file.read_bytes(), "validate-result must not count a retry")

@@ -3246,9 +3246,9 @@ class BinaryFactTests(PrepareFixture):
             [(item["path"], item["line"], item["evidence"]) for item in assembled["findings"]],
         )
         answer("native/Foo.dll", 2)
-        self.assertIn("native/Foo.dll:2 is not an added line", review_specialists.check(plan)[role["id"]])
+        self.assertIn("at line 2 of the path it names is not an added line", review_specialists.check(plan)[role["id"]])
         answer("README.md", 1)
-        self.assertIn("README.md:1 is not an added line", review_specialists.check(plan)[role["id"]])
+        self.assertIn("at line 1 of the path it names is not an added line", review_specialists.check(plan)[role["id"]])
 
     def test_a_repository_s_own_globs_name_its_build_files_among_a_binary_s_references(self) -> None:
         (self.checkout / "native").mkdir()
