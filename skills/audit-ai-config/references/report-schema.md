@@ -65,8 +65,7 @@ the exit code, which `ERRORS` and `INCONCLUSIVE` share:
 | (usage text on stderr) | `2` | A usage error: arguments the engine rejects |
 
 A run that leaves something unjudged must not return `0`. `ERROR` findings take precedence over `INCONCLUSIVE`, since
-the checks that found them ran. JSON output has no `RESULT` line: `exitCode` `1` with an `ERROR` finding means `ERRORS`,
-and without one `INCONCLUSIVE`.
+the checks that found them ran.
 
 ## Ordering
 
