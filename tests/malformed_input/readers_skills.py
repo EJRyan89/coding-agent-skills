@@ -49,6 +49,7 @@ import mcp_handshake
 import memory_audit
 import msbuild_conditions
 import msbuild_reader
+import registry_policy
 import repo_cleanup
 import review_document
 import review_guard
@@ -125,6 +126,22 @@ def _memory_settings(path: Path) -> object:
     """The settings as the audit reads them, through blocking_scope, the use that reads their permissions by kind."""
     settings = memory_audit.read_settings(path)
     memory_audit.blocking_scope((("project", path),))
+    return settings
+
+
+def _registry_policy(path: Path) -> object:
+    """The HKLM registry policy as the audit reads it, the file's text standing for the string Windows holds, through
+    blocking_scope, the use that reads its permissions by kind."""
+    with (
+        mock.patch.object(memory_audit, "MANAGED_FROM_REGISTRY", True),
+        mock.patch.object(
+            registry_policy,
+            "policy_text",
+            side_effect=lambda hive: path.read_bytes().decode("utf-8", errors="replace"),
+        ),
+    ):
+        origin, settings = memory_audit.registry_settings("HKLM")
+        memory_audit.blocks_reads(origin, settings)
     return settings
 
 
@@ -585,6 +602,22 @@ READERS = [
             "top_level_list": "a settings file holding another value than an object reads as empty",
             "top_level_string": "a settings file holding another value than an object reads as empty",
             "top_level_null": "a settings file holding another value than an object reads as empty",
+            "wrong_type:permissions.blockReadsOutsideWorkingDirectories": "only a literal true blocks reads, so a "
+            "value of another kind blocks none",
+        },
+    ),
+    Reader(
+        "memory_audit.registry_settings",
+        "json",
+        b'{"permissions": {"blockReadsOutsideWorkingDirectories": false}}',
+        _registry_policy,
+        # A value it cannot read is the read's OSError naming the policy, a FAILED line.
+        (memory_audit.UnreadableSettings, OSError),
+        filename="settings.json",
+        accepts={
+            "top_level_list": "a policy holding another value than an object reads as empty",
+            "top_level_string": "a policy holding another value than an object reads as empty",
+            "top_level_null": "a policy holding another value than an object reads as empty",
             "wrong_type:permissions.blockReadsOutsideWorkingDirectories": "only a literal true blocks reads, so a "
             "value of another kind blocks none",
         },

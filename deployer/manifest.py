@@ -17,7 +17,7 @@ from .errors import DEBUG_HINT, STATE_FILE, DeployError, os_error, see_recovery
 from .hashing import HASH_PATTERN
 from .kinds import ADAPTER_KIND, AGENT_KIND, DEPENDENCY_KINDS, KINDS, SHARED, SKILL, ItemKind, KindKey
 from .names import safe_name_problem
-from .source import SOURCE_ID_MAX_LENGTH, SOURCE_ID_PATTERN
+from .source import is_valid_source_id
 from .source_commit import COMMIT_PATTERN
 from .source_ref import REF_PATTERN
 
@@ -348,11 +348,7 @@ def _validate(data: dict[object, object], sources: dict[object, object], version
             f"ERROR: Manifest last_run_id is malformed: {platform_support.normalize(path)}", *MANIFEST_REMEDY
         )
     for source_id, entry in sources.items():
-        if (
-            not isinstance(source_id, str)
-            or len(source_id) > SOURCE_ID_MAX_LENGTH
-            or not SOURCE_ID_PATTERN.fullmatch(source_id)
-        ):
+        if not is_valid_source_id(source_id):
             raise DeployError(f"ERROR: Manifest source ID is malformed: {source_id!r}", *MANIFEST_REMEDY)
         if not isinstance(entry, dict):
             raise DeployError(f"ERROR: Manifest source '{source_id}' is malformed", *MANIFEST_REMEDY)
