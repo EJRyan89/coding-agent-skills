@@ -11,9 +11,10 @@ directory, so it needs nothing here.
 
 It does not end Claude Code's search for instructions: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, and
 `.claude/rules/` are read from every folder above the working directory up to the file system's root, past any git
-root. A Claude Code session started in such a folder therefore runs with CLAUDE_INSTRUCTIONS_AND_MEMORY_OFF_VARIABLES
-in its environment, which switches off every instruction file and auto memory, the user's own included, wherever it
-lies, and keeps the session from writing auto memory into the user's own configuration.
+root. A caller that starts a Claude Code session to run skills in such a folder, as the runtime canary, the plugin
+canary, and the skill evaluations do, gives it CLAUDE_INSTRUCTIONS_AND_MEMORY_OFF_VARIABLES in its environment, which
+switches off every instruction file and auto memory, the user's own included, wherever it lies, and keeps the session
+from writing auto memory into the user's own configuration.
 
 Nothing commits in such a folder, so a hook the user's own git templates copy into it never runs.
 """

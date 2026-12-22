@@ -75,7 +75,7 @@ def output_lines(output: str) -> list[str]:
 
 def program_lines(output: str) -> list[str]:
     """The lines of a program's output, split at LF alone as `output_lines` splits them, each without the CR before
-    its LF that Windows writes."""
+    its LF that Windows writes, and the last without a CR that ends the output with no LF after it."""
     return [line.removesuffix("\r") for line in output_lines(output)]
 
 

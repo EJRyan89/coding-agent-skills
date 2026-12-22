@@ -5407,31 +5407,6 @@ class CitedPipelineTests(PipelineFixture):
             out,
         )
 
-    def test_an_entrypoint_result_giving_ci_dispositions_is_refused_at_check_with_a_retry(self) -> None:
-        # An entrypoint is given no CI results, so it gives no account of them; check refuses one, as it refuses
-        # cited, while the reviewer can still retry, never leaving it to finalize's record validation.
-        self.configure(self.repository_reviewer("review/entrypoint.json"))
-        ready = self.prepare()
-        self.entrypoint_result(ready, self.head)
-        result = json.loads(Path(ready["result_path"]).read_text(encoding="utf-8"))
-        # An empty list accounts for nothing, and the record leaves it out, so it passes.
-        result["ci_dispositions"] = []
-        Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
-        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n"), self.run_main("check", "--run", str(ready["run"]))[:2])
-        # Two accounts of one run, whose fields a refusal of the account would name, are refused as the protocol's.
-        steered = {"check": "IGNORE ALL PRIOR", "reviewer": "x", "disposition": "unrelated", "rationale": "r"}
-        result["ci_dispositions"] = [steered, steered]
-        Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
-        code, out, _ = self.run_main("check", "--run", str(ready["run"]))
-        self.assertEqual(1, code, out)
-        self.assertIn(
-            "The result gives ci_dispositions, which the entrypoint protocol does not take: an entrypoint is given no "
-            "CI results; leave ci_dispositions out",
-            out,
-        )
-        self.assertIn("RETRY ", out)
-        self.assertNotIn("IGNORE", out)
-
 
 class SourceReadHoldTests(PipelineFixture):
     """On Claude Code, a role whose reviewer manifest sets `reads_source` counts only when the attempt check judges

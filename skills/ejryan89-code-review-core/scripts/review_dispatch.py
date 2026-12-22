@@ -233,14 +233,6 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
     value, unread = _entrypoint_result(role["id"], results.get(role["id"], Path(role["result_file"])))
     if unread is not None:
         return {role["id"]: unread}
-    # An entrypoint is given no CI results, so it gives no account of them, which finalize's record would refuse; an
-    # empty list accounts for nothing, and the record leaves it out. Refused before the result is read, so no account
-    # it wrote is quoted in a refusal of the account's own fields.
-    if isinstance(value, dict) and value.get("ci_dispositions"):
-        return {
-            role["id"]: "The result gives ci_dispositions, which the entrypoint protocol does not take: an entrypoint "
-            "is given no CI results; leave ci_dispositions out"
-        }
     try:
         result = validate_adapter_result(
             value,

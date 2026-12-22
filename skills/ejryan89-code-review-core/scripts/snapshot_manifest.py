@@ -63,7 +63,8 @@ class RuntimeContractFieldError(FieldError, RuntimeContractError):
 
 READ = FieldReader(RuntimeContractFieldError)
 # A run file a reviewer outside the guard can rewrite, such as this manifest or the materialization record, chooses
-# its keys, so a refusal of a field it adds counts the fields and quotes none.
+# its keys and its text, so a refusal of a field it adds counts the fields and quotes none, and a refused string is
+# named by its length.
 REWRITABLE = FieldReader(RuntimeContractFieldError, name_unknown=False, quote_strings=False)
 
 

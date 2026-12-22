@@ -193,8 +193,8 @@ class SpecialistFieldError(FieldError, SpecialistError):
 
 
 READ = FieldReader(SpecialistFieldError)
-# A specialist's result: the reviewer chooses its keys, steered by the pull request under review, so a refusal of a
-# field it adds counts the fields and quotes none.
+# A specialist's result: the reviewer chooses its keys and its text, steered by the pull request under review, so a
+# refusal of a field it adds counts the fields and quotes none, and a refused string is named by its length.
 RESULT = FieldReader(SpecialistFieldError, name_unknown=False, quote_strings=False)
 
 
