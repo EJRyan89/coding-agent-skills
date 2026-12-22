@@ -86,8 +86,8 @@ class AgentDeploymentTests(DeployerTestCase):
         self.assertNotIn(".DS_Store", [path.name for path in (self.skills_dir / "alpha").iterdir()])
         self.assertIn("alpha", self.report_groups(result.output, "DEPLOYED")["INSTALLED"])
         # One Finder writes into a deployed skill's or adapter's folder, or beside the agents, leaves each unmodified.
-        for folder in (self.skills_dir / "alpha", self.agents_dir / "alpha", self.claude_agents_dir):
-            (folder / ".DS_Store").write_bytes(FINDER_BYTES)
+        for deployed in (self.skills_dir / "alpha", self.agents_dir / "alpha", self.claude_agents_dir):
+            (deployed / ".DS_Store").write_bytes(FINDER_BYTES)
         # An unchanged adapter's line folds into its skill's, and one read as modified would be skipped with its own.
         groups = self.report_groups(self.deploy_ok("--all").output, "DEPLOYED")
         self.assertEqual(["alpha", "reviewer.md (agent)"], sorted(groups["UNCHANGED"]))
