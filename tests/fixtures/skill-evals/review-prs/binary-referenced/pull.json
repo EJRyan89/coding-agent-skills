@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "repository": "example/imaging",
+  "number": 1,
+  "title": "Ship the native interop library with x64 builds",
+  "base_ref": "main",
+  "head_ref": "native-x64",
+  "threads": []
+}

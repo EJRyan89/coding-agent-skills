@@ -330,6 +330,8 @@ class Services:
     timer: Callable[[], float] = time.monotonic
     copilot_runner: CopilotRunner = copilot_subprocess_runner
     copilot_executable: str | None = None
+    # The environment the session runs in, which says whether Pi started it (review_config.refuse_pi).
+    environ: Mapping[str, str] = field(default_factory=lambda: os.environ)
 
 
 def _inside(path: Path, root: Path) -> bool:

@@ -330,8 +330,14 @@ OUTPUT_SOURCES = {"_read_log.log": "the read log the reviewer guard's hook write
 def _log_lines(log: Path, *, replaced: bool = False) -> list[str]:
     """A read log's lines, a byte that is not UTF-8 kept as a lone surrogate; a log it cannot read raises OSError. A
     log the guard is `replaced` filling, its reservation beside its marker, is read through `while_refused`, since
-    Windows refuses an open that meets the replace, or hides the name for a moment."""
-    data = while_refused(log.read_bytes, read_refusals(replaced=True)) if replaced else log.read_bytes()
+    Windows refuses an open that meets the replace, or hides the name for a moment. Something other than a file in its
+    place raises `file_presence.NotAFile` before anything opens it, as a FIFO's open would wait for a writer."""
+
+    def read() -> bytes:
+        file_presence.is_present(log)
+        return log.read_bytes()
+
+    data = while_refused(read, read_refusals(replaced=True)) if replaced else read()
     return program_lines(data.decode("utf-8", "surrogateescape"))
 
 
@@ -393,7 +399,9 @@ def _read_log(log: Path, source: Path) -> tuple[dict[str, int], int]:
 def _diff_line_counts(diff: Path) -> tuple[int, int]:
     """A diff's lines a reviewer must read, split at LF as every DIFF_FILE reader splits them, and its line count as
     Claude Code's Read numbers it, one more than its LFs: every DIFF_FILE prepare writes ends in one, so its last line
-    as Read numbers it is the empty one after that LF, which holds nothing to read."""
+    as Read numbers it is the empty one after that LF, which holds nothing to read. Something other than a file in its
+    place raises `file_presence.NotAFile` before anything opens it."""
+    file_presence.is_present(diff)
     data = diff.read_bytes()
     breaks = data.count(b"\n")
     return (breaks if not data or data.endswith(b"\n") else breaks + 1), breaks + 1

@@ -8,6 +8,7 @@ import contextlib
 import errno
 import io
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -40,6 +41,7 @@ from review_records import RecordError
 from review_runtime import RuntimeContractError
 from review_specialists import SpecialistError
 from review_state import StateError
+from test_review_config import PI_HOST_REFUSAL, pi_session_refusal
 from test_review_run import prepared_state
 from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
@@ -2151,6 +2153,91 @@ class ServicesTests(RunListCase):
                 self.assertEqual(0, self.run_main(*arguments, services=None)[0])
                 args, kwargs = stub.calls[-1]
                 self.assertIsNone(kwargs["services"] if "services" in kwargs else args[-1])
+
+
+# Arguments each command accepts; the Pi tests hold that the refusal comes before any of them is acted on.
+EVERY_COMMAND = {
+    "enumerate": ["enumerate"],
+    "prepare": ["prepare", "--pull", "example/app#3"],
+    "dispatch": ["dispatch", "--run", "run a"],
+    "next-role": ["next-role", "--run", "run a"],
+    "wait": ["wait", "--run", "run a", "--timeout", "5"],
+    "host": ["host", "--run", "run a", "--token", "token"],
+    "workflow": ["workflow", "--run", "run a"],
+    "wait-reviewers": ["wait-reviewers", "--run", "run a", "--timeout", "5"],
+    "validate-result": ["validate-result", "--run", "run a", "--role", "generic"],
+    "check": ["check", "--run", "run a"],
+    "finalize": ["finalize", "--run", "run a"],
+    "unfinalized": ["unfinalized", "--run", "run a"],
+    "advance": ["advance", "--batch", "batch.json"],
+    "inspect-reviewer": ["inspect-reviewer", "--repository", "example/app"],
+    "validate-reviewer": ["validate-reviewer", "--repository", "example/app"],
+}
+
+
+class PiSessionTests(MainCase):
+    """In a Pi session every command is refused before it does anything, and `--host pi` is refused anywhere, as
+    support still in progress; the stubs setUp installs fail a test whose command reaches them."""
+
+    def test_every_command_is_covered(self) -> None:
+        self.assertEqual(set(rp.COMMANDS), set(EVERY_COMMAND))
+
+    def test_every_command_is_refused_in_a_pi_session_before_it_does_anything(self) -> None:
+        for environ, markers in (
+            ({"AI_AGENT": "pi"}, "AI_AGENT"),
+            ({"PI_CODING_AGENT": "true"}, "PI_CODING_AGENT"),
+            ({"AI_AGENT": "pi", "PI_CODING_AGENT": "true"}, "AI_AGENT and PI_CODING_AGENT"),
+        ):
+            services = SERVICES_TYPE(environ=environ)
+            for command, arguments in EVERY_COMMAND.items():
+                with self.subTest(command=command, environ=environ):
+                    self.assertEqual(
+                        (1, f"FAILED {pi_session_refusal(markers)}\n", ""),
+                        self.run_main(*arguments, services=services),
+                    )
+
+    def test_a_pi_session_naming_another_runtime_as_its_host_is_refused(self) -> None:
+        services = SERVICES_TYPE(environ={"PI_CODING_AGENT": "true"})
+        for host in ("claude-code", "codex", "copilot-cli"):
+            for arguments in (
+                ["prepare", "--pull", "example/app#3", "--host", host],
+                ["prepare", "--pull", "example/app#3", "--host", host, "--inline"],
+                ["validate-reviewer", "--repository", "example/app", "--host", host],
+            ):
+                with self.subTest(arguments=arguments):
+                    self.assertEqual(
+                        (1, f"FAILED {pi_session_refusal('PI_CODING_AGENT')}\n", ""),
+                        self.run_main(*arguments, services=services),
+                    )
+
+    def test_the_pi_host_is_refused_as_support_in_progress_in_or_out_of_a_pi_session(self) -> None:
+        for environ in ({}, {"AI_AGENT": "pi"}):
+            services = SERVICES_TYPE(environ=environ)
+            for arguments in (
+                ["prepare", "--pull", "example/app#3", "--host", "pi"],
+                ["validate-reviewer", "--repository", "example/app", "--host", "pi"],
+            ):
+                with self.subTest(arguments=arguments, environ=environ):
+                    self.assertEqual(
+                        (1, f"FAILED {PI_HOST_REFUSAL}\n", ""), self.run_main(*arguments, services=services)
+                    )
+
+    def test_without_services_the_process_environment_is_read(self) -> None:
+        with mock.patch.dict(os.environ, {"AI_AGENT": "pi"}):
+            self.assertEqual(
+                (1, f"FAILED {pi_session_refusal('AI_AGENT')}\n", ""),
+                self.run_main("check", "--run", "run a", services=None),
+            )
+
+    def test_a_session_outside_pi_runs_its_command(self) -> None:
+        stub = self.stub("validate_reviewer", ["VALID example/app"])
+        services = SERVICES_TYPE(environ={"AI_AGENT": "codex", "PI_CODING_AGENT": ""})
+        result = self.run_main("validate-reviewer", "--repository", "example/app", "--host", "codex", services=services)
+        self.assertEqual((0, "VALID example/app\n", ""), result)
+        self.assertEqual("codex", stub.calls[0][1]["host"])
+
+    def test_the_services_read_the_process_environment_by_default(self) -> None:
+        self.assertIs(os.environ, SERVICES_TYPE().environ)
 
 
 class UsageTests(MainCase):

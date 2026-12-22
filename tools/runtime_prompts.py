@@ -20,7 +20,8 @@ files. This tool renders the prompts of the roles it samples from the repository
 does, with no model and no network, in a throwaway folder under the system temporary directory, and keeps each as
 docs/runtime-prompts/<skill>/<role>.txt, where `skill_inventory.py scan` measures it. RENDERERS names the skills and
 each renderer the roles it samples: every role a review-prs or review-document fixture run writes a prompt for, with
-review-prs' skill-audit specialist, from the scenario whose new skill its condition measures, and its prompt for the
+review-prs' skill-audit specialist, from the scenario whose new skill its condition measures, its generic reviewer's
+prompt for a change that adds a binary the review cannot read, as generic-review-binary, and its prompt for the
 bounded Copilot CLI host, review-insights' synthesis, and of review-repository the
 sibling-spellings and reader-change specialists, the prompts that skill adds to, as `review_repository` says. The
 throwaway folder reads as <temp> and this checkout as <source>, so a sample names no machine's paths and renders the
@@ -77,6 +78,8 @@ REVIEWER_SCENARIOS = REPOSITORY_ROOT / "tests" / "fixtures" / "skill-evals" / "r
 PULL_FIXTURE = SCENARIOS / "clean-change"
 # The pull request whose new skill the suite's skill-audit specialist audits, from the measurements it is given.
 SKILL_FIXTURE = SCENARIOS / "skill-audit-grants"
+# The pull request that adds a binary the review cannot read, whose facts its generic reviewer's prompt names.
+BINARY_FIXTURE = SCENARIOS / "binary-from-package"
 # The design document review-document samples, reviewed whole by the design-review specialist.
 DESIGN_DOCUMENT = SCENARIOS / "design-clean" / "head" / "docs" / "design" / "export-download-links.md"
 WRITE_HINT = "run python tools/runtime_prompts.py --write"
@@ -119,6 +122,7 @@ def review_prs(directory: Path) -> dict[str, str]:
     return {
         **_prepared_prompts(PULL_FIXTURE, directory),
         "skill-audit": _prepared_prompts(SKILL_FIXTURE, directory)["skill-audit"],
+        "generic-review-binary": _prepared_prompts(BINARY_FIXTURE, directory)["generic-review"],
         "copilot-entrypoint": copilot_entrypoint(directory / "copilot"),
     }
 

@@ -18,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
 from bounded_process import without_repository_variables
 from job_tree import CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW
 from process_identity import ProcessStatus
@@ -55,8 +56,11 @@ def start_detached(arguments: Sequence[str], cwd: Path, log_path: Path) -> int:
     leaves the caller's job object when the job allows that, since a runtime may end a command's whole job. Elsewhere
     it leads a session of its own, so neither the terminal's signals nor the end of the caller's process group reach
     it. Either way its environment is this process's without git's repository-selecting variables, so neither it nor
-    a program it starts reads the repository a shell's `GIT_DIR` names.
+    a program it starts reads the repository a shell's `GIT_DIR` names. Anything but a regular file in the log's place,
+    such as a FIFO, whose open to append would wait for a reader, is `file_presence.NotAFile`, an OSError, raised
+    before anything opens it or starts.
     """
+    file_presence.is_present(log_path)  # NotAFile for a FIFO, socket, device, or folder, before anything opens it
     if sys.platform != "win32":
         return _start_session(arguments, cwd, log_path)
     with log_path.open("ab") as log:

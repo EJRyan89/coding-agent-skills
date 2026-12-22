@@ -13,6 +13,7 @@ from typing import Any, NamedTuple, NotRequired, TypedDict, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
 import json_writer
 import whole_number
 from flat_text import flat_text
@@ -3035,8 +3036,12 @@ def artifact_hashes(record: ReviewRecord) -> Artifacts:
 
 
 def validate_record_pair(json_path: Path, markdown_path: Path) -> ReviewRecord:
+    """A record pair's validated record, once its Markdown holds the hashes its JSON records. Anything but a regular
+    file in either one's place, such as a FIFO, whose open would wait for a writer, is `file_presence.NotAFile`, an
+    OSError, judged before anything opens it, as read_json judges the JSON side."""
     record = validate_record(read_json(json_path))
     artifacts = artifact_hashes(record)
+    file_presence.is_present(markdown_path)  # NotAFile for a FIFO, socket, device, or folder, before anything opens it
     try:
         markdown = markdown_path.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
