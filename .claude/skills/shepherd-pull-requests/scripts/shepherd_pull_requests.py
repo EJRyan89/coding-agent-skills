@@ -17,11 +17,12 @@ Run it from the hub on main. One tick:
   removed; the tick then replaces the record, and a first tick, with none, names none of them, as the first after a
   record of an earlier version does;
 - lists the open pull requests that are not drafts, with their merge state, auto-merge, head, and the state of each
-  required check on that head, Validation and Pull request title and body, and the files each admitted one changes: when gh's listing, which holds
-  a pull request's first 100 files, holds fewer than the pull request changes, it reads every page of GitHub's files
-  endpoint and then the pull request's head, and a count that still disagrees or a head that moved since the listing
-  ends the tick, so a HOLD is never judged on part of a pull request or on another head's files; a pull request it
-  does not admit is judged on nothing it changes, so its files are never read past the listing;
+  required check on that head, Validation and Pull request title and body, and the files each admitted one changes:
+  when gh's listing, which holds a pull request's first 100 files, holds fewer than the pull request changes, it
+  reads every page of GitHub's files endpoint and then the pull request's head, and a count that still disagrees or a
+  head that moved since the listing ends the tick, so a HOLD is never judged on part of a pull request or on another
+  head's files; a pull request it does not admit is judged on nothing it changes, so its files are never read past
+  the listing;
 - holds each admitted pull request whose body has a line `Shepherd-hold: <reason>`: it neither arms it nor lets it
   merge, turning off an auto-merge already armed, and names it with the reason, while it still names, judges, and
   reruns for it as for any other; deleting the line releases it;
@@ -175,6 +176,12 @@ BASE = "main"
 REQUIRED_CHECK = "Validation"
 # The second required check, the one job of the workflow of the same name that judges a pull request's title and body.
 TEXT_CHECK = "Pull request title and body"
+DUPLICATION_ALLOWED = {
+    "TEXT_CHECK": (
+        "tools/branch_protection.py requires the same context of branch protection, and this script puts only "
+        "ejryan89-skill-core's scripts on its path, as a repository skill does"
+    ),
+}
 RERUNS_PER_HEAD = 1
 # The paths whose change holds every other pull request's update while it is open: the validation policies, which
 # hold the job selection, and the runner that selects what a pull request runs.

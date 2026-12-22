@@ -47,6 +47,12 @@ REQUIRED_CHECK = "Validation"
 # body on each event that changes them, which Validation no longer reruns.
 TEXT_CHECK = "Pull request title and body"
 REQUIRED_CHECKS = (REQUIRED_CHECK, TEXT_CHECK)
+DUPLICATION_ALLOWED = {
+    "TEXT_CHECK": (
+        ".claude/skills/shepherd-pull-requests/scripts/shepherd_pull_requests.py reads the same check on each pull "
+        "request's head, and that repository skill imports nothing from tools/"
+    ),
+}
 
 
 def _get(document: Mapping[str, object], *path: str) -> object:
