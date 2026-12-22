@@ -1053,13 +1053,13 @@ class LockFoldersLeftTests(unittest.TestCase):
             saw_held.set()
             return handle
 
-        outcome: list[BaseException | None] = []
+        outcome: list[PersistenceError | None] = []
 
         def wait() -> None:
             try:
                 with waiter:
                     outcome.append(None)
-            except BaseException as exc:  # noqa: BLE001 - the waiter's failure is the test's result, asserted below
+            except PersistenceError as exc:  # the waiter's refusal is the test's result; any other error leaves none
                 outcome.append(exc)
 
         thread = threading.Thread(target=wait)
