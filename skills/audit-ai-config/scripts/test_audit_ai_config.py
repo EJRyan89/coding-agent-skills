@@ -33,7 +33,9 @@ import link_probe
 import markdown_literal
 import pytest
 from folder_walk import SKIPPED_FOLDERS
+from markdown_sections import document_headings, markdown_section
 from test_path_containment import resolving_as_python_312
+from text_lines import LINE_BREAK
 
 OWNERSHIP = audit.OWNERSHIP_MARKER
 
@@ -2959,7 +2961,8 @@ class CopilotConfigurationTests(unittest.TestCase):
         text = (Path(audit.__file__).resolve().parent.parent / "references/report-schema.md").read_text(
             encoding="utf-8"
         )
-        envelope = text[text.index("## Report Envelope") : text.index("## Finding Structure")]
+        envelope = markdown_section(text, "## Report Envelope")
+        assert envelope is not None
         self.assertEqual(documented, set(re.findall(r"^- `([a-z-]+)`", envelope, re.MULTILINE)))
         self.assertEqual(documented, set(audit.SCOPE_STATUSES))
         bullet = next(line for line in envelope.split("\n- ") if line.startswith("`manifest-declared-only`"))
@@ -5509,7 +5512,8 @@ class ReportSchemaReferenceTests(unittest.TestCase):
 
     def test_the_finding_table_names_exactly_the_fields_a_finding_has(self) -> None:
         text = self.REFERENCE.read_text(encoding="utf-8")
-        section = text[text.index("## Finding Structure") : text.index("## Severities")]
+        section = markdown_section(text, "## Finding Structure")
+        assert section is not None
         documented = [line.split("|")[1].strip().strip("`") for line in section.splitlines() if line.startswith("| `")]
         self.assertEqual(["severity", "check", "path", "line", "message"], documented)
         self.assertEqual(documented, [field.name for field in dataclasses.fields(audit.Finding)])
@@ -5555,7 +5559,12 @@ class AuditPolicyReferenceTests(unittest.TestCase):
 
     def test_the_check_headings_name_every_check_the_engine_reports(self) -> None:
         reference = Path(audit.__file__).resolve().parent.parent / "references/audit-policy.md"
-        headings = re.findall(r"^### \d+\. .*\((.*)\)$", reference.read_text(encoding="utf-8"), re.MULTILINE)
+        numbered = (
+            re.fullmatch(r"\d+\. .*\((.*)\)", heading["text"])
+            for _, heading in document_headings(LINE_BREAK.split(reference.read_text(encoding="utf-8")))
+            if heading["marks"] == "###"
+        )
+        headings = [match.group(1) for match in numbered if match]
         documented = {name for heading in headings for name in re.findall(r"`([a-z-]+)`", heading)}
         self.assertEqual(self.CHECKS, documented)
         tree = ast.parse(Path(audit.__file__).read_text(encoding="utf-8"))
@@ -10162,7 +10171,8 @@ class GeneratorPathTests(unittest.TestCase):
 
     def test_the_skill_takes_the_generator_from_the_engines_inventory_finding(self) -> None:
         skill = (self.SKILL_DIRECTORY / "SKILL.md").read_text(encoding="utf-8")
-        step = skill[skill.index("## 3. Optional operational validation") :]
+        step = markdown_section(skill, "## 3. Optional operational validation")
+        assert step is not None
         self.assertIn('`{{PYTHON}} -B "<path>" --check`', step)
         self.assertIn("message begins `Generator script found:` in the engine's `--json` report", step)
         for candidate in audit.GENERATOR_CANDIDATES:
@@ -10235,7 +10245,12 @@ class ProvenanceTests(unittest.TestCase):
 
     def test_every_check_the_policy_describes_is_a_check(self) -> None:
         policy = (self.PROVENANCE.parent / "audit-policy.md").read_text(encoding="utf-8")
-        headings = re.findall(r"^### \d+\. .*\((.*)\)$", policy, re.MULTILINE)
+        numbered = (
+            re.fullmatch(r"\d+\. .*\((.*)\)", heading["text"])
+            for _, heading in document_headings(LINE_BREAK.split(policy))
+            if heading["marks"] == "###"
+        )
+        headings = [match.group(1) for match in numbered if match]
         described = {name for heading in headings for name in re.findall(r"`([a-z-]+)`", heading)}
         self.assertEqual(sorted(audit.CHECKS), sorted(described))
 

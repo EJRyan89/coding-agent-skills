@@ -10,6 +10,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import frontmatter
+from markdown_sections import document_headings, markdown_section, top_level_sections
+from text_lines import LINE_BREAK
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 PROFILE = REPOSITORY_ROOT / "docs" / "implementing-changes.md"
@@ -24,15 +26,30 @@ REQUIRED_HEADINGS = (
     "Model guidance",
     "Pull requests",
 )
+# A step's heading text in implement-change's SKILL.md: its number, a full stop, and its name.
+STEP_HEADING = re.compile(r"\d+\. (.+)")
 # Sections the profile holds for this repository's own work, which the implement-change skill does not read.
 REPOSITORY_HEADINGS = ("Shared code",)
 ISSUE_TEMPLATES = REPOSITORY_ROOT / ".github" / "ISSUE_TEMPLATE"
 
 
 def headings(text: str) -> dict[str, str]:
-    """Map each second-level heading to its body."""
-    parts = re.split(r"^## (.+)$", text, flags=re.MULTILINE)
-    return {parts[index].strip(): parts[index + 1].strip() for index in range(1, len(parts), 2)}
+    """Map each second-level heading to its body, as markdown_sections' top_level_sections reads the document's own
+    sections: a heading-shaped line a code block, a list item, or a blockquote holds is its section's text."""
+    lines = LINE_BREAK.split(text)
+    return {
+        heading.group("text"): "\n".join(lines[index + 1 : end]).strip()
+        for index, heading, end in top_level_sections(lines, 2)
+    }
+
+
+def skill_steps(text: str) -> list[str]:
+    """The name of each step heading, a second-level heading STEP_HEADING matches, in order, as markdown_sections'
+    document_headings reads the document's own headings: a heading-shaped line a code block, a list item, or a
+    blockquote holds is its text."""
+    lines = LINE_BREAK.split(text)
+    names = (heading.group("text") for _, heading in document_headings(lines) if heading.group("marks") == "##")
+    return [step.group(1) for name in names if (step := STEP_HEADING.fullmatch(name))]
 
 
 class ImplementingChangesProfileTest(unittest.TestCase):
@@ -43,6 +60,15 @@ class ImplementingChangesProfileTest(unittest.TestCase):
                 self.assertIn(name, found, f"docs/implementing-changes.md lacks a '## {name}' section")
                 self.assertTrue(found[name], f"'## {name}' is empty")
         self.assertEqual(set(REQUIRED_HEADINGS + REPOSITORY_HEADINGS), set(found), "a section this suite does not hold")
+
+    def test_a_heading_shaped_line_in_a_code_block_is_its_section_s_text(self) -> None:
+        found = headings("# Title\n\n## Size gate\n\n```bash\n## Worktree\n```\n\n> ## Validation\n")
+        self.assertEqual({"Size gate": "```bash\n## Worktree\n```\n\n> ## Validation"}, found)
+
+    def test_a_step_heading_is_read_only_where_the_document_holds_it(self) -> None:
+        text = "# Skill\n\n## 1. Worktree\n\n```bash\n## 2. Fenced\n```\n\n- ## 3. Listed\n\n### 4. Deeper\n\n"
+        text += "## 5. Plan\n"
+        self.assertEqual(["Worktree", "Plan"], skill_steps(text))
 
     def test_headings_detector_reports_a_missing_section(self) -> None:
         found = headings("# Title\n\n## Size gate\n\nText.\n\n## Worktree\n\n")
@@ -56,12 +82,13 @@ class ImplementingChangesProfileTest(unittest.TestCase):
                 self.assertIn(f"*{name}*", text)
 
     def test_skill_finds_the_bug_class_before_the_fix(self) -> None:
-        steps = re.findall(r"^## \d+\. (.+)$", SKILL.read_text(encoding="utf-8"), flags=re.MULTILINE)
+        steps = skill_steps(SKILL.read_text(encoding="utf-8"))
         self.assertIn("Bug class", steps)
         self.assertLess(steps.index("Bug class"), steps.index("Implement"))
 
     def test_step_8_drafts_brings_current_checks_pushes_then_opens(self) -> None:
-        section = SKILL.read_text(encoding="utf-8").split("## 8. Pull request", 1)[1]
+        section = markdown_section(SKILL.read_text(encoding="utf-8"), "## 8. Pull request")
+        assert section is not None
         steps = [
             "1. Draft the body",
             "pull_request.py draft --closes",
@@ -80,7 +107,8 @@ class ImplementingChangesProfileTest(unittest.TestCase):
         self.assertIn("upgrade note", section)
 
     def test_skill_hands_over_the_title_and_the_upgrade_note_with_the_plan(self) -> None:
-        plan = SKILL.read_text(encoding="utf-8").split("## 5. Plan", 1)[1].split("## 6.", 1)[0]
+        plan = markdown_section(SKILL.read_text(encoding="utf-8"), "## 5. Plan")
+        assert plan is not None
         self.assertIn("- the pull request's title, and whether the change owes an upgrade note", plan)
 
     def test_profile_states_both_starts_and_the_base_rules(self) -> None:
@@ -124,7 +152,8 @@ class ImplementingChangesProfileTest(unittest.TestCase):
 
     def test_skill_checks_each_fact_of_a_revert_by_its_command_and_asks_for_the_design(self) -> None:
         text = SKILL.read_text(encoding="utf-8")
-        bug_class = text.split("## 3. Bug class", 1)[1].split("## 4.", 1)[0]
+        bug_class = markdown_section(text, "## 3. Bug class")
+        assert bug_class is not None
         for command in (
             "git merge-base --is-ancestor '<commit>' '<base>'",
             "git tag --contains '<commit>'",
@@ -134,7 +163,8 @@ class ImplementingChangesProfileTest(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertIn(f"`{command}`", bug_class)
-        gate = text.split("## 4. Size gate and lessons", 1)[1].split("## 5.", 1)[0]
+        gate = markdown_section(text, "## 4. Size gate and lessons")
+        assert gate is not None
         self.assertIn("A change that adds a mechanism, as *Size gate* defines one", gate)
         self.assertIn("write no code until the review is back", gate)
 
@@ -192,7 +222,8 @@ class ImplementingChangesProfileTest(unittest.TestCase):
                 self.assertRegex(text, "applies none of (a|the) template's labels")
 
     def test_step_8_pastes_no_title_into_a_command(self) -> None:
-        section = SKILL.read_text(encoding="utf-8").split("## 8. Pull request", 1)[1]
+        section = markdown_section(SKILL.read_text(encoding="utf-8"), "## 8. Pull request")
+        assert section is not None
         commands = re.findall(r"^ *```bash\n *(.+)\n *```$", section, flags=re.MULTILINE)
         self.assertEqual(3, len(commands), commands)
         for command in commands:
