@@ -1162,6 +1162,8 @@ class VerifyCommandTests(DeployerTestCase):
         self.runtimes = Runtimes()
         self.installed = dict(EXECUTABLES)
         self.versions = dict(VERSIONS)
+        # The runtimes whose version probe the system cannot start, as a script whose interpreter is gone.
+        self.unstartable: set[str] = set()
 
     def adapter(self, name: str) -> str:
         return forward(self.agents_dir / name)
@@ -1189,6 +1191,8 @@ class VerifyCommandTests(DeployerTestCase):
         """A runtime's --version output, the only command verify runs besides each listing."""
         runtime = next(name for name, path in self.installed.items() if path == arguments[0])
         self.assertEqual([self.installed[runtime], "--version"], arguments)
+        if runtime in self.unstartable:
+            raise OSError(8, "Exec format error", arguments[0])
         return platform_support.ToolResult(0, self.versions[runtime])
 
     def verify(self, *arguments: str) -> Result:
@@ -1662,13 +1666,43 @@ class VerifyCommandTests(DeployerTestCase):
         self.assertEqual({"FOUND": ["alpha", "beta"]}, self.groups(result.output, "COPILOT CLI"))
         self.assertEqual([EXECUTABLES["copilot"]], [call[0][0] for call in self.runtimes.calls])
 
-    def test_a_runtime_at_its_floor_or_with_an_unreadable_version_is_listed(self) -> None:
+    def test_a_runtime_at_its_floor_is_listed(self) -> None:
         self.answer()
-        self.versions.update(codex="codex-cli 0.88.0\n", copilot="no version here\n")
+        self.versions.update(codex="codex-cli 0.88.0\n", copilot="GitHub Copilot CLI 1.0.88.\n")
         result = self.verify()
         self.assertEqual(0, result.code, result.output)
         # Each runtime's listing, and Codex's catalog.
         self.assertEqual(3, len(self.runtimes.calls))
+
+    def test_a_runtime_whose_version_cannot_be_read_is_unusable_and_not_listed(self) -> None:
+        # A version that cannot be read is no evidence the floor is met, so verify reports what the probe did, as
+        # check does, counts the runtime as failed, and still checks the other.
+        self.answer()
+        self.versions.update(copilot="no version here\n")
+        result = self.verify()
+        self.assertEqual(1, result.code, result.output)
+        self.assertIn(
+            f"\n=== COPILOT CLI ===\n\nUNUSABLE: Copilot CLI {EXECUTABLES['copilot']}: version probe printed no "
+            "version, only: no version here; needs 1.0.88 or newer. Put right what it names, then rerun.\n\n",
+            result.output,
+        )
+        self.assertEqual({"FOUND": ["alpha", "beta"]}, self.groups(result.output, "CODEX CLI"))
+        # Codex's listing and its catalog, and no Copilot listing.
+        self.assertEqual([EXECUTABLES["codex"]] * 2, [call[0][0] for call in self.runtimes.calls])
+        self.assertIn("Verification failed for Copilot CLI.\nSee docs/copilot-support.md.\n", result.output)
+
+    def test_a_runtime_whose_version_probe_cannot_start_is_unusable_and_the_other_is_still_checked(self) -> None:
+        self.answer()
+        self.unstartable.add("codex")
+        result = self.verify()
+        self.assertEqual(1, result.code, result.output)
+        self.assertIn(
+            f"\n=== CODEX CLI ===\n\nUNUSABLE: Codex CLI {EXECUTABLES['codex']}: version probe could not start it: "
+            "Exec format error. Put right what it names, then rerun.\n\n",
+            result.output,
+        )
+        self.assertEqual({"FOUND": ["alpha", "beta"]}, self.groups(result.output, "COPILOT CLI"))
+        self.assertIn("Verification failed for Codex CLI.\nSee docs/codex-support.md.\n", result.output)
 
     def test_nothing_verified_is_a_failure(self) -> None:
         self.installed.clear()

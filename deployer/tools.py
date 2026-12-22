@@ -235,11 +235,15 @@ def codex_sandbox_mode(codex: str) -> CodexSandbox:
     that exits nonzero is named by its exit code and what Codex printed on one line, such as a configuration it cannot
     load, and one that exits 0 by naming no mode.
 
-    A probe that does not finish raises ToolTimedOut, which stops `check` as every other tool's deadline does.
+    A probe that does not finish raises ToolTimedOut, which stops `check` as every other tool's deadline does; one the
+    system cannot start names the system's reason.
     """
     command = codex_sandbox_command(codex)
-    result = platform_support.run_tool(command)
     probe = " ".join(["codex", *CODEX_SANDBOX_PROBE[:2]])
+    try:
+        result = platform_support.run_tool(command)
+    except OSError as exc:
+        return CodexSandbox(None, f"{probe} could not start: {reason_line(exc.strerror or str(exc))}")
     if result.returncode != 0:
         printed = reason_line(result.output)
         return CodexSandbox(
@@ -341,7 +345,14 @@ def probe(tool: Tool) -> Probe:
         return Probe(tool, exc.scripts[0], None, refusal=str(exc))
     if path is None or not tool.version_arguments:
         return Probe(tool, path, None)
-    result = platform_support.run_tool([path, *tool.version_arguments])
+    try:
+        result = platform_support.run_tool([path, *tool.version_arguments])
+    except OSError as exc:
+        # A program the system cannot start, such as a script whose interpreter is gone, is unusable whatever its
+        # floor, so the probe refuses it with the system's reason, and each reader reports that tool and goes on.
+        return Probe(
+            tool, path, None, refusal=f"version probe could not start it: {reason_line(exc.strerror or str(exc))}"
+        )
     version = parse_version(result.output) if result.returncode == 0 else None
     if version is None and tool.minimum:
         # A version that cannot be read is no evidence the floor is met, so the probe refuses it as pdf_tool's does,
