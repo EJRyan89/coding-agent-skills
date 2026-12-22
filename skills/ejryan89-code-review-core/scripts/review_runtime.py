@@ -352,10 +352,6 @@ PRESENCE_ALLOWED = {
     "stopped it, which an error of the removal must not replace",
     "materialize_source_snapshot_from_github": "removes the folder it made, part way filled, before raising the "
     "failure that stopped it, which an error of the removal must not replace",
-    "_walk_snapshot": (
-        "a DirEntry's is_dir, which answers from the listing and raises every error but not found, as "
-        "file_presence's own listing does, so a failed stat is never read as no folder"
-    ),
     "fetch_source_file": (
         "raises the replace's own PermissionError again unless the same content is already at the target; a target "
         "it cannot stat raises it again too"
@@ -1652,8 +1648,15 @@ class _SnapshotTree:
             raise RuntimeContractError(self.faults[0])
 
 
+# The walk's refusal of a link or junction among a folder's entries: the walk cannot tell a symbolic link to a folder
+# from one to a file without following it, so every one is refused alike, naming the entry.
+REPARSE_ENTRY = "Source snapshot contains a reparse point"
+
+
 def _walk_snapshot(root: Path) -> _SnapshotTree:
-    """Walk the snapshot once, folder by folder, classifying each entry from its directory listing.
+    """Walk the snapshot once, folder by folder, classifying each entry from its directory listing's own metadata of
+    it, never by following it: a symbolic link, a junction, or another reparse point, whatever it leads to, is refused
+    as REPARSE_ENTRY and never entered or stat through.
 
     The root is resolved once. Each folder below it is entered only once its listing entry shows no reparse point and
     it resolves inside the root, so the cost is a listing and a resolve per folder, never a call per file or per
@@ -1670,31 +1673,32 @@ def _walk_snapshot(root: Path) -> _SnapshotTree:
                 tree.faults.append(f"Source snapshot path escapes its root: {folder}")
                 continue
             with os.scandir(folder) as listing:
-                entries = [(entry.name, entry.is_dir(), entry.stat(follow_symlinks=False)) for entry in listing]
+                entries = [(entry.name, entry.stat(follow_symlinks=False)) for entry in listing]
         except OSError as exc:
             raise RuntimeContractError(f"Source snapshot folder cannot be read: {folder}: {exc}") from exc
         subfolders: list[tuple[Path, str]] = []
-        for name, is_folder, metadata in entries:
-            if not is_folder:
+        for name, metadata in entries:
+            if not stat.S_ISDIR(metadata.st_mode):
                 continue
             child, relative = folder / name, prefix + name
             if is_link_or_junction(child, metadata):
                 tree.reparse.add(relative)
-                tree.faults.append(f"Source snapshot contains a reparse-point directory: {child}")
+                tree.faults.append(f"{REPARSE_ENTRY}: {child}")
             else:
                 subfolders.append((child, relative + "/"))
-        for name, is_folder, metadata in entries:
-            if is_folder:
+        for name, metadata in entries:
+            if stat.S_ISDIR(metadata.st_mode):
                 continue
             child, relative = folder / name, prefix + name
             if is_link_or_junction(child, metadata):
                 tree.reparse.add(relative)
-            elif stat.S_ISREG(metadata.st_mode):
+                tree.faults.append(f"{REPARSE_ENTRY}: {child}")
+                continue
+            if stat.S_ISREG(metadata.st_mode):
                 tree.files[relative] = metadata.st_size
                 tree.modified[relative] = metadata.st_mtime_ns
                 continue
-            else:
-                tree.irregular.add(relative)
+            tree.irregular.add(relative)
             tree.faults.append(f"Source snapshot contains a non-regular file: {child}")
         pending.extend(reversed(subfolders))  # depth first, in listing order
     return tree
@@ -2777,7 +2781,9 @@ def cited_file(
     never opens that file. An excluded path gives its exclusion's reason. A held file's bytes must hash as the
     manifest lists them; a fetchable one is fetched as `source-file` fetches it, which gives NAME_COLLISION or
     `binary`, or raises SnapshotFull at the snapshot's size limit, and its bytes must hash to its blob id. A mismatch,
-    a checkout that does not return the blob, and a manifest that does not verify raise RuntimeContractError."""
+    a checkout that does not return the blob, and a manifest that does not verify raise RuntimeContractError. Anything
+    but a regular file where a held file lies, such as a FIFO, whose open would wait for a writer, raises
+    `file_presence.NotAFile`, an OSError, before anything opens it."""
     if _is_reserved_snapshot_path(relative):
         return SNAPSHOT_WRITTEN
     metadata, _ = _read_snapshot_metadata(root)
@@ -2791,7 +2797,9 @@ def cited_file(
     if place in excluded:
         return str(excluded[place])
     if place in hashes:
-        content = _snapshot_path(root, place).read_bytes()
+        held = _snapshot_path(root, place)
+        file_presence.is_present(held)  # NotAFile for a FIFO or a folder, before anything opens it
+        content = held.read_bytes()
         if hashlib.sha256(content).hexdigest() != hashes[place]:
             raise RuntimeContractError(f"Source snapshot hash mismatch: {place}")
         return content

@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import bash_syntax
+import file_presence
 import git_client
 import review_guard
 import review_runtime
@@ -50,6 +51,7 @@ from review_runtime import (
     search_source,
     verify_source_snapshot,
 )
+from test_file_lock import writers_opened
 from test_review_documents import paragraph, word_document
 from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON
 from test_review_runtime import CUT_REASON, LONG_OUTPUT
@@ -478,7 +480,7 @@ class LazySnapshotTests(LazySnapshotFixture):
         elsewhere = self.root / "elsewhere"
         elsewhere.mkdir()
         directory_link(self.source / "src" / "deep", elsewhere)
-        with self.assertRaisesRegex(RuntimeContractError, "reparse-point directory"):
+        with self.assertRaisesRegex(RuntimeContractError, "contains a reparse point"):
             self.fetch("src/deep/nested/store.py")
         self.assertEqual([], list(elsewhere.iterdir()), "nothing is written through the junction")
 
@@ -718,6 +720,15 @@ class CitedFileTests(LazySnapshotFixture):
         self.assertEqual(UNCHANGED.encode(), self.cite("src/unchanged.py"))
         self.assertIn("src/unchanged.py", self.held(), "fetched as source-file fetches it")
         self.assertEqual(UNCHANGED.encode(), self.cite("src/unchanged.py"), "and read as held after that")
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+    def test_a_fifo_in_a_held_file_s_place_is_refused_before_anything_opens_it(self) -> None:
+        held = self.source / "src" / "changed.py"
+        held.unlink()
+        os.mkfifo(held)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        with writers_opened(held) as opened, self.assertRaises(file_presence.NotAFile):
+            self.cite("src/changed.py")
+        self.assertEqual([], opened)
 
     def test_agent_folder_code_is_cited_by_its_repository_path_never_where_the_snapshot_holds_it(self) -> None:
         self.assertEqual(HOOK, self.cite(".claude/hooks/tool.py"))

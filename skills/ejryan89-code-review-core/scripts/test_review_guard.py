@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from collections.abc import Callable, Iterator
@@ -27,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import atomic_file
 import file_lock
+import file_presence
 import json_reader
 import json_writer
 import path_containment
@@ -536,6 +538,85 @@ class WithheldInputTests(GuardFixture):
 UNHELD = "the review's snapshot holds no file or folder spelled so"
 
 
+@unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+class SpecialFileTests(unittest.TestCase):
+    """Each file the guard and check read or append to in a run, or the guard prunes in its claims folder, with a FIFO
+    in its place: refused as not a file before anything opens it, since the open would wait for the pipe's other
+    end."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name)
+
+    def fifo(self, name: str) -> Path:
+        path = self.folder / name
+        os.mkfifo(path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        return path
+
+    def test_a_read_of_a_log_or_a_diff_is_refused_before_anything_opens_it(self) -> None:
+        reads: dict[str, Callable[[Path], object]] = {
+            "the guard's diff lines": guard._diff_lines,
+            "check's log lines": review_dispatch._log_lines,
+            "check's log lines of a log being filled": lambda path: review_dispatch._log_lines(path, replaced=True),
+            "check's diff line counts": review_dispatch._diff_line_counts,
+        }
+        for name, read in reads.items():
+            with self.subTest(name):
+                path = self.fifo(name)
+                with writers_opened(path) as opened, self.assertRaises(file_presence.NotAFile):
+                    read(path)
+                self.assertEqual([], opened)
+
+    def test_an_append_to_a_read_log_is_refused_before_anything_opens_it(self) -> None:
+        path = self.fifo("reads-csharp-review.0.log")
+        with readers_opened(path) as opened, self.assertRaises(file_presence.NotAFile):
+            guard.append_to_log(path, '"app/Role.cs"\n')
+        self.assertEqual([], opened)
+
+    def test_a_prune_keeps_a_fifo_unjudged_and_never_opens_it(self) -> None:
+        path = self.fifo("agent.json")
+        judged: list[os.stat_result] = []
+
+        def stale(status: os.stat_result, _content: Any) -> str:
+            judged.append(status)
+            return guard.REMOVE
+
+        with writers_opened(path) as opened:
+            guard._prune(path, stale)
+        self.assertEqual(([], []), (judged, opened))
+        self.assertTrue(stat.S_ISFIFO(path.lstat().st_mode))
+
+
+@contextlib.contextmanager
+def readers_opened(fifo: Path) -> Iterator[list[Path]]:
+    """While the block runs, open the FIFO's reading end without waiting, and close it, every fifth of a second, so an
+    open of its writing end that would wait for a reader returns rather than hanging the test. Each time a writer had
+    written into it meanwhile, the FIFO is added to the list given."""
+    done, opened = threading.Event(), list[Path]()
+
+    def release() -> None:
+        while not done.wait(0.2):
+            try:
+                descriptor = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)  # type: ignore[attr-defined, unused-ignore]  # POSIX only
+            except OSError:
+                continue
+            with contextlib.suppress(OSError):
+                time.sleep(0.05)
+                if os.read(descriptor, 1):
+                    opened.append(fifo)
+            os.close(descriptor)
+
+    releaser = threading.Thread(target=release, daemon=True)
+    releaser.start()
+    try:
+        yield opened
+    finally:
+        done.set()
+        releaser.join()
+
+
 class LeftOutPathTests(GuardFixture):
     """Below the snapshot a read or search may name only a path its manifest holds, spelled exactly, so a left-out
     spelling, or any other the manifest does not hold, is refused before a case-insensitive file system, or Windows,
@@ -876,6 +957,17 @@ class LeftOutPathTests(GuardFixture):
                 # Nothing below the snapshot is named by a search of it whole, or a read elsewhere in the run.
                 self.assertIsNone(self.decide("Grep", pattern="x", path=str(self.source)))
                 self.assertIsNone(self.decide("Read", file_path=str(self.run_directory / "work" / "x.diff")))
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+    def test_a_fifo_in_the_manifest_s_place_denies_a_read_below_the_snapshot_before_anything_opens_it(self) -> None:
+        # read_bytes() on a FIFO with no writer held the hook until its timeout; its kind is judged before the read.
+        manifest = self.source / "source-snapshot.json"
+        manifest.unlink()
+        os.mkfifo(manifest)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        with writers_opened(manifest) as opened:
+            reason = self.decide("Read", file_path=self.at("app/Service.cs"))
+        self.assert_denied(reason, f"the manifest of the review's snapshot {self.source} could not be read")
+        self.assertEqual([], opened)
 
     def test_the_hook_as_the_agent_runs_it_reads_the_manifest_and_denies_a_left_out_read(self) -> None:
         # The agent's hook runs the guard through runpy in isolated mode, which puts none of its folders on sys.path,

@@ -426,7 +426,9 @@ def posted(client: GitHubClient, repository: str, pull: int, review: int, chosen
 def read_body(path: Path) -> str:
     """The body file's text, decoded as UTF-8 with an optional byte-order mark, as an editor on Windows may save one,
     which is no part of the body, and without a leading severity label; refused when it is not UTF-8, holds a NUL
-    character, holds nothing, or is longer than GitHub takes."""
+    character, holds nothing, or is longer than GitHub takes. Anything but a regular file in its place, such as a FIFO,
+    whose open would wait for a writer, or a folder, is `file_presence.NotAFile`, raised before anything opens it."""
+    file_presence.is_present(path)  # NotAFile for a FIFO, socket, device, or folder, before anything opens it
     try:
         text = path.read_bytes().decode("utf-8-sig")
     except UnicodeDecodeError as exc:

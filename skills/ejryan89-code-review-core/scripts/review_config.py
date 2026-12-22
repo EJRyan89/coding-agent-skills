@@ -1113,6 +1113,7 @@ def _main(arguments: list[str] | None = None) -> int:
             print(single_line(f"VALID {path}"))
         else:
             path = args.output or default_config_path()
+            file_presence.is_present(args.input)  # NotAFile for a FIFO or a folder, a FAILED line before any open
             value = json_reader.loads(args.input.read_text(encoding="utf-8-sig"))
             config = validate_config(value)
             check_reviewer_ref_names(config)

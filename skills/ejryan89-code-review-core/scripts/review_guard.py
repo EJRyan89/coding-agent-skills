@@ -569,7 +569,9 @@ def append_to_log(log: Path, line: str) -> None:
     """Append `line` to a read log only while the log is there: a missing log raises FileNotFoundError, and a folder in
     its place another OSError, never one made. Only a claim makes a log, so no read ever shows a claim of an attempt no
     claim was made at. It opens as `open` appends, with the flags `open` gives on each platform, binary and not
-    inherited on Windows among them, less the one that creates."""
+    inherited on Windows among them, less the one that creates. Something other than a file there, a FIFO, whose open
+    would wait for a reader, among them, raises `file_presence.NotAFile` before anything opens it."""
+    file_presence.is_present(log)
     with open(log, "a", encoding="utf-8", opener=_existing) as stream:
         stream.write(line)
 
@@ -981,6 +983,7 @@ def _prune(path: Path, stale: Callable[[os.stat_result, BinaryIO], str]) -> None
     removal or the move, which Windows refuses while a handle without delete sharing holds it. Any OSError keeps the
     file."""
     with contextlib.suppress(OSError):
+        file_presence.is_present(path)  # NotAFile, kept, for a FIFO whose open would wait for a writer
         with path.open("rb") as handle:
             judged = os.fstat(handle.fileno())
             verdict = stale(judged, handle)
@@ -1593,7 +1596,9 @@ def _diff_lines(diff: Path) -> list[tuple[str, str]]:
     """Each line of the diff as Claude Code's Read may give it, numbered at line feeds alone, each without one CR before
     its LF, and the first without a UTF-8 byte-order mark: decoded as UTF-8, with U+FFFD for a byte that is not, and as
     Windows-1252, as Claude Code on Windows may decode a UTF-8 file. No byte but LF decodes to LF in either, so both
-    number the lines alike. A diff that cannot be read raises OSError."""
+    number the lines alike. A diff that cannot be read raises OSError, and something other than a file in its place
+    `file_presence.NotAFile`, before anything opens it."""
+    file_presence.is_present(diff)
     lines = [line.removesuffix(b"\r") for line in diff.read_bytes().split(b"\n")]
     lines[0] = lines[0].removeprefix(b"\xef\xbb\xbf")
     return [(line.decode("utf-8", errors="replace"), windows_1252(line)) for line in lines]
