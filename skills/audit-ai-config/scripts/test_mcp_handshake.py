@@ -753,7 +753,7 @@ class HandshakeTests(unittest.TestCase):
         docs = self._stdio("ok")
         declared = [("deep", ".mcp.json", {"command": sys.executable, "args": deep}), ("docs", ".mcp.json", docs)]
         with mock.patch.object(mcp_handshake, "declared_servers", return_value=(declared, [])):
-            groups, problems = mcp_handshake.group_servers(self.root, None)
+            groups, problems, _ = mcp_handshake.group_servers(self.root, None)
         self.assertEqual([("docs", [".mcp.json"], docs)], groups)
         self.assertEqual([("ERROR", ".mcp.json", f"Server 'deep': {mcp_handshake.TOO_DEEP}")], problems)
         # The reason is the one the usage documents for such a server.
@@ -773,7 +773,7 @@ class HandshakeTests(unittest.TestCase):
         past = {"command": sys.executable, "args": args(limit)}
         declared = [("at", ".mcp.json", at_limit), ("past", ".codex/config.toml", past)]
         with mock.patch.object(mcp_handshake, "declared_servers", return_value=(declared, [])):
-            groups, problems = mcp_handshake.group_servers(self.root, None)
+            groups, problems, _ = mcp_handshake.group_servers(self.root, None)
         self.assertEqual([("at", [".mcp.json"], at_limit)], groups)
         self.assertEqual([("ERROR", ".codex/config.toml", f"Server 'past': {mcp_handshake.TOO_DEEP}")], problems)
 
@@ -1096,6 +1096,22 @@ class HandshakeTests(unittest.TestCase):
         self.assertEqual((1, ["FAILED no MCP server named absent"]), self._run("--server", "absent"))
         (self.root / ".mcp.json").unlink()
         self.assertEqual((1, ["FAILED no MCP server named absent"]), self._run("--server", "absent"))
+
+    def test_a_server_name_refused_for_its_depth_is_named_by_its_depth_never_as_absent(self) -> None:
+        # The run with --server reports what the run without it does: the definition's depth, never a missing name.
+        deep: list[object] = []
+        for _ in range(100_000):
+            deep = [deep]
+        declared = [
+            ("deep", ".mcp.json", {"command": sys.executable, "args": deep}),
+            ("docs", ".mcp.json", self._stdio("ok")),
+        ]
+        # Each run gets its own problem list, which group_servers adds to.
+        with mock.patch.object(mcp_handshake, "declared_servers", side_effect=lambda _root: (declared, [])):
+            self.assertEqual(
+                (1, [f"CONFIG_ERROR .mcp.json Server 'deep': {mcp_handshake.TOO_DEEP}"]), self._run("--server", "deep")
+            )
+            self.assertEqual((1, ["FAILED no MCP server named absent"]), self._run("--server", "absent"))
 
     def test_a_server_name_beside_an_unreadable_config_names_both(self) -> None:
         (self.root / ".mcp.json").write_text('{"mcpServers": {', encoding="utf-8")

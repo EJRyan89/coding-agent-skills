@@ -170,12 +170,19 @@ def connection(entry: dict[str, Any]) -> dict[str, Any]:
     return {key: entry[key] for key in ("command", "args", "cwd", "env", "url", "type") if key in entry}
 
 
-def group_servers(root: Path, only: str | None) -> tuple[list[tuple[str, list[str], dict[str, Any]]], list[Problem]]:
+def group_servers(
+    root: Path, only: str | None
+) -> tuple[list[tuple[str, list[str], dict[str, Any]]], list[Problem], bool]:
+    """The servers to start, each definition once with every file that declares it, the configuration problems, and
+    whether a declared server has the name `only` (always, without one): a server named but refused for its depth is
+    named by that problem, never as one that does not exist."""
     groups: dict[tuple[str, str], tuple[str, list[str], dict[str, Any]]] = {}
     servers, problems = declared_servers(root)
+    matched = only is None
     for name, source, entry in servers:
         if only is not None and name != only:
             continue
+        matched = True
         if json_writer.nests_too_deep(connection(entry)):
             problems.append(("ERROR", source, f"Server '{name}': {TOO_DEEP}"))
             continue
@@ -186,7 +193,7 @@ def group_servers(root: Path, only: str | None) -> tuple[list[tuple[str, list[st
             groups[key][1].append(source)
         else:
             groups[key] = (name, [source], entry)
-    return list(groups.values()), problems
+    return list(groups.values()), problems, matched
 
 
 class Session:
@@ -451,13 +458,13 @@ def main(arguments: list[str] | None = None) -> int:
         print(single_line(f"FAILED {refusal}"))
         return 1
     root = handshake_root(given)
-    groups, problems = group_servers(root, args.server)
+    groups, problems, matched = group_servers(root, args.server)
     refused = refuse_outside(root, groups, problems)
     for severity, source, message in problems:
         print(single_line(f"CONFIG_{severity} {source} {flat_text(message)}"))
     failed = any(severity == "ERROR" for severity, _, _ in problems)
     if not groups:
-        if args.server is not None:
+        if not matched:
             print(single_line(f"FAILED no MCP server named {args.server}"))
             return 1
         if not failed:
