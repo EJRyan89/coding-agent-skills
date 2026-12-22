@@ -16,6 +16,9 @@ HELD = "holds files the comparison leaves out, previous copy backed up"
 # The first bytes macOS writes in an AppleDouble sidecar on a FAT, exFAT, or SMB volume, written out so the deployer is
 # held to the bytes macOS writes, not to the constant it uses.
 SIDECAR_BYTES = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
+# The first bytes of a .DS_Store Finder wrote, its alignment word and "Bud1", then more of its store, written out so the
+# deployer is held to the bytes Finder writes, not to the constant it uses.
+FINDER_BYTES = b"\x00\x00\x00\x01Bud1\x00\x00\x10\x00\x00\x00\x08\x00"
 
 
 class CoreLifecycleTests(DeployerTestCase):
@@ -184,6 +187,27 @@ class CoreLifecycleTests(DeployerTestCase):
         self.assertEqual(updated, self.report_groups(result.output, "DEPLOYED")["UPDATED"])
         self.assertIn("v2", self.skill_text("alpha"))
         self.assert_settled(result, "alpha", "plain")
+
+    def test_an_owned_copy_holding_a_ds_store_finder_wrote_is_updated_and_its_previous_copy_kept(self) -> None:
+        # #4260: the comparison leaves Finder's .DS_Store out, so the copy is unmodified and updated, never skipped;
+        # the file holds the user's view settings, so the previous copy is kept rather than deleted.
+        self.make_source_json()
+        self.make_skill("alpha", "alpha v1")
+        self.make_config()
+        self.deploy_ok("--all")
+        (self.skills_dir / "alpha" / ".DS_Store").write_bytes(FINDER_BYTES)
+        self.make_skill("alpha", "alpha v2")
+        result = self.deploy_ok("--all")
+        self.assertEqual([f"alpha ({HELD})"], self.report_groups(result.output, "DEPLOYED")["UPDATED"])
+        self.assertIn("v2", self.skill_text("alpha"))
+        kept = sorted((self.skills_dir / ".backups").glob("*/*"))
+        self.assertEqual(["alpha"], [path.name for path in kept], result.output)
+        self.assertEqual(FINDER_BYTES, (kept[0] / ".DS_Store").read_bytes())
+        self.assertIn(
+            f"WARNING: alpha's previous copy holds .DS_Store, which the deployer's comparison leaves out, so it was "
+            f"kept at .backups/{kept[0].parent.name}/alpha instead of being deleted.",
+            " ".join(result.stderr.split()),
+        )
 
     def test_an_unmodified_owned_copy_holding_what_its_comparison_leaves_out_is_backed_up_on_removal(self) -> None:
         self.make_source_json()
