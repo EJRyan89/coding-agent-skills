@@ -476,17 +476,6 @@ class LoaderTests(unittest.TestCase):
             str(raised.exception),
         )
 
-    def test_a_held_file_in_a_fixture_reviewed_in_place_is_refused(self) -> None:
-        # Only a repository reviewer's run copies its fixture, so any other would be reviewed under the held name.
-        directory = write_scenario(self.root, "case", scenario_spec())
-        (directory / "base" / "store.py.fixture").write_text("", encoding="utf-8")
-        with self.assertRaises(ScenarioError) as raised:
-            skill_evals_scenarios.load_scenarios("demo", root=self.root)
-        self.assertEqual(
-            "case: its base/ tree holds store.py.fixture, which only a repository reviewer's copy restores",
-            str(raised.exception),
-        )
-
     def test_unknown_scenario_and_skill_fail(self) -> None:
         write_scenario(self.root, "one", scenario_spec())
         with self.assertRaisesRegex(ScenarioError, "no scenario three for demo"):
@@ -2968,6 +2957,96 @@ class ReviewerScenarioTests(unittest.TestCase):
             self.assertEqual([("base", "tools/a.py.fixture")], skill_evals_scenarios.held_files(directory))
         with denied(held.parent, stat=False):
             self.assertIn(f"case: cannot read {directory / 'base'}: [Errno {errno.EACCES}]", self.refusal())
+
+
+class HeldFixtureTests(unittest.TestCase):
+    """Any fixture scenario, not only a repository reviewer's, may hold a file under its HELD name, such as a condition
+    script its manifest names, which validation would otherwise read as this repository's own Python. A run reviews a
+    throwaway copy with each held file restored, and a fixture that holds none is still reviewed in place."""
+
+    CONDITION = "review/window.py"
+
+    @override
+    def setUp(self) -> None:
+        self.root = temporary_root(self)
+        self.copies = self.root / "copies"
+        self.copies.mkdir()
+        patcher = mock.patch.object(tempfile, "tempdir", str(self.copies))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def hold(self, directory: Path, relative: str, text: str) -> None:
+        path = directory / f"{relative}{skill_evals_scenarios.HELD}"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def refusal(self) -> str:
+        with self.assertRaises(ScenarioError) as raised:
+            skill_evals_scenarios.load_scenarios("demo", root=self.root)
+        return str(raised.exception)
+
+    def test_a_held_file_is_restored_in_a_copy_and_kept_in_the_fixture(self) -> None:
+        directory = write_scenario(self.root, "case", scenario_spec())
+        for tree in ("base", "head"):
+            self.hold(directory, f"{tree}/{self.CONDITION}", "raise SystemExit(0)\n")
+        (scenario,) = skill_evals_scenarios.load_scenarios("demo", root=self.root)
+        held = [f"{tree}/{self.CONDITION}{skill_evals_scenarios.HELD}" for tree in ("base", "head")]
+        self.assertEqual((None, (), held), (scenario.reviewer, scenario.placed, list(scenario.held)))
+        before = tree_bytes(directory)
+        with skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
+            self.assertEqual((self.copies, "case"), (fixture.parent.parent, fixture.name))
+            copied = tree_bytes(fixture)
+            for path in held:
+                with self.subTest(path=path):
+                    self.assertEqual(before[path], copied[path.removesuffix(skill_evals_scenarios.HELD)])
+            self.assertEqual([], [path for path in copied if path.endswith(skill_evals_scenarios.HELD)])
+            self.assertEqual(
+                ["--canary", "--fixture", str(fixture)],
+                skill_evals_scenarios.skill_arguments(scenario, self.root / "run", GitClient(), fixture),
+            )
+        self.assertEqual(before, tree_bytes(directory))
+        self.assertEqual([], list(self.copies.iterdir()))
+
+    def test_a_fixture_that_holds_no_file_is_reviewed_in_place(self) -> None:
+        directory = write_scenario(self.root, "case", scenario_spec())
+        (scenario,) = skill_evals_scenarios.load_scenarios("demo", root=self.root)
+        self.assertEqual((), scenario.held)
+        with skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
+            self.assertEqual(directory, fixture)
+        self.assertEqual([], list(self.copies.iterdir()))
+
+    def test_a_held_file_no_copy_can_restore_is_refused(self) -> None:
+        cases = [
+            ({"head/.fixture": ""}, "case: its head/ tree holds .fixture, which names no file to restore"),
+            (
+                {"base/review/a.py": "", "base/review/a.py.fixture": ""},
+                "case: its base/ tree holds both review/a.py and review/a.py.fixture",
+            ),
+        ]
+        for files, message in cases:
+            with self.subTest(message=message):
+                directory = write_scenario(self.root, "case", scenario_spec())
+                for path, text in files.items():
+                    (directory / path).parent.mkdir(parents=True, exist_ok=True)
+                    (directory / path).write_text(text, encoding="utf-8")
+                self.assertEqual(message, self.refusal())
+                shutil.rmtree(directory)
+
+    def test_the_change_is_read_with_each_held_file_under_the_name_it_is_restored_to(self) -> None:
+        # The loader judges an expectation against the diff a run reviews, which names the restored file.
+        added = {"kind": "finding", "path": "tool.py", "lines": [2], "severity": "SUGGESTION"}
+        directory = write_scenario(self.root, "case", scenario_spec(added), added=False)
+        self.hold(directory, "head/tool.py", "one\ntwo\nthree\n")
+        (scenario,) = skill_evals_scenarios.load_scenarios("demo", root=self.root)
+        self.assertEqual(("head/tool.py.fixture",), scenario.held)
+        shutil.rmtree(directory)
+        directory = write_scenario(self.root, "case", scenario_spec({**added, "path": "tool.py.fixture"}), added=False)
+        self.hold(directory, "head/tool.py", "one\ntwo\nthree\n")
+        self.assertEqual(
+            "case: finding tool.py.fixture judges no added line: the scenario's change adds no line to "
+            "tool.py.fixture, and a reviewer anchors a finding only on an added line",
+            self.refusal(),
+        )
 
 
 class NoGitHub:
