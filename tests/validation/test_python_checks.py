@@ -1785,13 +1785,14 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
         "def f():\n    return LIB.Probe()\n",
         refused=False,
     ),
-    # "an expression statement that discards the result of ... `run_bounded`, ... `run_tool`, or `GitClient.run`, on a
-    # `GitClient` the module constructs or binds by assignment or annotation".
+    # "an expression statement that discards the result of ... `run_bounded`, ... `run_tool`, ... `program_output`, or
+    # `GitClient.run`, on a `GitClient` the module constructs or binds by assignment or annotation".
     **{
         f"a discarded {runner}": _form(discarded_result_problems, f"{imports}\n\n\ndef f(client):\n    {call}\n")
         for runner, imports, call in (
             ("run_bounded", "from bounded_process import run_bounded", "run_bounded(['x'], 60)"),
             ("run_tool", "from deployer import platform_support", "platform_support.run_tool(['x'])"),
+            ("program_output", "from job_pool import program_output", "program_output(['x'])"),
             (
                 "GitClient.run on a constructed client",
                 "from git_client import GitClient",

@@ -6,6 +6,7 @@ Each policy fails on a violating input and passes on a conforming one.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +21,7 @@ import job_pool
 import shell_targets
 import toolchain
 from bounded_process import Finished, run_bounded
+from credentials import without_credentials
 from job_pool import Terminated
 from shell_targets import (
     PowerShellTarget,
@@ -517,6 +519,30 @@ class ShellTargetsFixtures(unittest.TestCase):
                     self.assertIn("docs/guide.md:2:1: warning:", str(raised.exception))
                     self.assertIn("[SC2164]", str(raised.exception))
 
+    def test_the_shell_checks_start_every_program_with_no_token(self) -> None:
+        # Each check starts its programs as every job does, from this process's environment less every credential
+        # variable, so neither pwsh, with the PSScriptAnalyzer it loads, nor ShellCheck is given one.
+        started: list[dict[str, str]] = []
+        real = subprocess.Popen
+
+        def recording(*arguments: Any, **options: Any) -> subprocess.Popen[bytes]:
+            started.append(dict(options.get("env") or os.environ))
+            return real(*arguments, **options)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repository"
+            write_fixture_tree(root, {"docs/guide.md": "```bash\nls\n```\n\n```powershell\nGet-Date\n```\n"})
+            guide = [root / "docs" / "guide.md"]
+            with (
+                mock.patch.dict(os.environ, {"GH_TOKEN": "marker", "GITHUB_TOKEN": "marker"}),
+                mock.patch.object(subprocess, "Popen", side_effect=recording),
+            ):
+                markdown_shell_check(root, guide)
+                script_analyzer_check(root, guide)
+        self.assertTrue(started)
+        self.assertEqual([without_credentials(held) for held in started], started)
+        self.assertFalse([held for held in started if {"GH_TOKEN", "GITHUB_TOKEN"} & set(held)])
+
     def test_script_analyzer_reads_no_settings_file_beside_a_target_or_in_the_working_folder(self) -> None:
         # Given no settings, PSScriptAnalyzer reads PSScriptAnalyzerSettings.psd1 beside a file and, for a fence's
         # text, in the folder it runs in; either turns the rule off when it is read.
@@ -533,12 +559,12 @@ class ShellTargetsFixtures(unittest.TestCase):
             write_fixture_tree(working, {"PSScriptAnalyzerSettings.psd1": settings})
 
             def in_working(*arguments: Any, **options: Any) -> Finished:
-                return real(*arguments, **options, cwd=working)
+                return real(*arguments, **{**options, "cwd": working})
 
             for target, line in (("tools/bad.ps1", 2), ("docs/bad.md", 3)):
                 with self.subTest(target=target):
                     with (
-                        mock.patch("deployer.platform_support.run_bounded", side_effect=in_working),
+                        mock.patch.object(job_pool, "run_bounded", side_effect=in_working),
                         self.assertRaises(AssertionError) as raised,
                     ):
                         script_analyzer_check(root, [root / target])
@@ -596,7 +622,7 @@ class ShellTargetsFixtures(unittest.TestCase):
         # pwsh answers but lists no module: None, not an error.
         with (
             mock.patch.object(toolchain, "find_powershell", return_value="C:/tools/pwsh.exe"),
-            mock.patch.object(platform_support, "run_tool", return_value=platform_support.ToolResult(0, "\n")),
+            mock.patch.object(toolchain, "program_output", return_value=platform_support.ToolResult(0, "\n")),
         ):
             self.assertIsNone(find_psscriptanalyzer())
         with mock.patch.object(shell_targets, "find_psscriptanalyzer", return_value=None) as missing:
@@ -954,7 +980,7 @@ class ProgramEndingFixtures(unittest.TestCase):
                 mock.patch.object(toolchain, "find_powershell", return_value="C:/tools/pwsh.exe"),
                 mock.patch.object(shell_targets, "find_shellcheck", return_value="C:/tools/shellcheck.exe"),
                 mock.patch.object(
-                    platform_support, "run_tool", return_value=platform_support.ToolResult(2_147_483_652, "")
+                    toolchain, "program_output", return_value=platform_support.ToolResult(2_147_483_652, "")
                 ),
             ):
                 for check, program in ((script_analyzer_check, "pwsh.exe"), (markdown_shell_check, "shellcheck.exe")):
@@ -969,7 +995,7 @@ class ProgramEndingFixtures(unittest.TestCase):
             with (
                 mock.patch.object(shell_targets, "find_shellcheck", return_value="C:/tools/shellcheck.exe"),
                 mock.patch.object(
-                    platform_support, "run_tool", return_value=platform_support.ToolResult(2_147_483_652, "partial\n")
+                    toolchain, "program_output", return_value=platform_support.ToolResult(2_147_483_652, "partial\n")
                 ),
                 self.assertRaises(AssertionError),
             ):

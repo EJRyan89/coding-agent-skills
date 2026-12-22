@@ -206,6 +206,10 @@ class JobPoolFixtures(unittest.TestCase):
         self.assertEqual(1, worker_count({"VALIDATION_JOBS": "0"}, cpus=24))
         with self.assertRaisesRegex(ValueError, "VALIDATION_JOBS must be a whole number of workers, not 'four'"):
             worker_count({"VALIDATION_JOBS": "four"}, cpus=4)
+        # int() reads each of these as a number; a whole number of workers is ASCII digits alone.
+        for configured in ("-4", "+2", "\u0661\u0660", "1_0", " 3 ", "3\n"):
+            with self.subTest(configured=configured), self.assertRaisesRegex(ValueError, "VALIDATION_JOBS must be"):
+                worker_count({"VALIDATION_JOBS": configured}, cpus=4)
 
     def test_a_job_child_receives_no_token_from_the_runner_or_its_caller(self) -> None:
         # The child fails, naming what it holds, when any token variable reached it, in any case.
