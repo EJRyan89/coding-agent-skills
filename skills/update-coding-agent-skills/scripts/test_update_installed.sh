@@ -250,6 +250,98 @@ expect_no_stderr "flat_output.py fails on lines"
   fail "flat_output.py fails on lines: got: $OUTPUT"
 expect_nothing_run "flat_output.py fails on lines"
 
+# Started by a bash named by its path, in an environment whose PATH holds no bash, the update runs its temporary copy
+# with the bash that started it, deploys, and removes the copy. Git Bash's PATH is built from its own folders, so the
+# case runs where the platform's PATH can be rebuilt without bash.
+case "${OSTYPE:-}" in
+  msys* | cygwin*) ;;
+  *)
+    begin_case 'no bash on PATH'
+    new_clone
+    install_update "$FIXTURE/installed (no bash on PATH)/skills"
+    INSTALLED="$FIXTURE/installed (no bash on PATH)/skills/update-coding-agent-skills"
+    NO_BASH="$FIXTURE/no bash on PATH"
+    mkdir -p "$NO_BASH" "$FIXTURE/no bash tmp"
+    IFS=: read -r -a FOLDERS <<<"$PATH"
+    for FOLDER in "${FOLDERS[@]}"; do
+      for PROGRAM in "$FOLDER"/*; do
+        NAME=${PROGRAM##*/}
+        if [ "$NAME" != bash ] && [ -f "$PROGRAM" ] && [ -x "$PROGRAM" ] && [ ! -e "$NO_BASH/$NAME" ]; then
+          ln -s -- "$PROGRAM" "$NO_BASH/$NAME"
+        fi
+      done
+    done
+    [ -z "$(PATH="$NO_BASH" type -P bash || true)" ] || fail "no bash on PATH: a bash is still on the PATH"
+    export FAKE_DEPLOY_LOG="$FIXTURE/deploy-$case_number.log"
+    : >"$FAKE_DEPLOY_LOG"
+    set +e
+    OUTPUT=$(TMPDIR="$FIXTURE/no bash tmp" PATH="$NO_BASH" FAKE_DEPLOY_RECORD="$CLONE/.fake-deployed" \
+      "$BASH" "$INSTALLED/scripts/update.sh" "$CLONE" main 2>"$FIXTURE/stderr")
+    status=$?
+    set -e
+    expect_status 0 "no bash on PATH"
+    expect_no_stderr "no bash on PATH"
+    expect_deployed "no bash on PATH"
+    [ -z "$(ls -A "$FIXTURE/no bash tmp")" ] ||
+      fail "no bash on PATH: temporary copy left behind: $(ls -A "$FIXTURE/no bash tmp")"
+    ;;
+esac
+
+# A Python the update cannot start, as Windows' Microsoft Store placeholder is, stops it before any step, with the
+# interpreter's own words: they cannot go through flat_output.py, which needs that Python, so each byte outside
+# printable ASCII, here ESC and U+202E, is shown as a space, and runs of spaces as one.
+begin_case 'Python cannot start'
+new_clone
+case "${OSTYPE:-}" in
+  msys* | cygwin*) STARTED=python ;;
+  *) STARTED=python3 ;;
+esac
+NO_PYTHON="$FIXTURE/python cannot start"
+mkdir -p "$NO_PYTHON"
+for NAME in python python3; do
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "printf 'Python was not found; run without arguments \\033[2Jto install it.\\342\\200\\256\\n' >&2" 'exit 49' \
+    >"$NO_PYTHON/$NAME"
+  chmod +x "$NO_PYTHON/$NAME"
+done
+mkdir -p "$FIXTURE/python tmp"
+TMPDIR="$FIXTURE/python tmp" PATH="$NO_PYTHON:$PATH" run_subject "$CLONE" main
+expect_status 1 "Python cannot start"
+expect_no_stderr "Python cannot start"
+NOT_STARTED="FAILED $STARTED cannot start: it exited 49: Python was not found; run without arguments [2Jto install it."
+[ "$OUTPUT" = "$NOT_STARTED" ] || fail "Python cannot start: got: $OUTPUT"
+expect_nothing_run "Python cannot start"
+[ -z "$(ls -A "$FIXTURE/python tmp")" ] ||
+  fail "Python cannot start: temporary copy left behind: $(ls -A "$FIXTURE/python tmp")"
+
+# WSL's bash cannot open a clone named by a Windows path, which is what a Windows deployment renders, so the update
+# refuses it before any step and names Git Bash; the same path outside WSL is read as any other clone path.
+case "${OSTYPE:-}" in
+  msys* | cygwin*) ;;
+  *)
+    begin_case 'WSL and a Windows clone'
+    mkdir -p "$FIXTURE/wsl tmp"
+    for WINDOWS_CLONE in 'C:\Users\someone\coding-agent-skills' 'd:/work/coding agent skills'; do
+      TMPDIR="$FIXTURE/wsl tmp" WSL_DISTRO_NAME=Ubuntu run_subject "$WINDOWS_CLONE" main
+      expect_failed "FAILED WSL's bash cannot update the Windows clone $WINDOWS_CLONE; run update.sh with Git Bash" \
+        "WSL and a Windows clone"
+      expect_nothing_run "WSL and a Windows clone"
+      [ -z "$(ls -A "$FIXTURE/wsl tmp")" ] ||
+        fail "WSL and a Windows clone: temporary copy left behind: $(ls -A "$FIXTURE/wsl tmp")"
+      # Under WSL's bash the remedy is Git Bash whatever its Python does, so the refusal comes before the Python check.
+      TMPDIR="$FIXTURE/wsl tmp" WSL_DISTRO_NAME=Ubuntu PATH="$NO_PYTHON:$PATH" run_subject "$WINDOWS_CLONE" main
+      expect_failed "FAILED WSL's bash cannot update the Windows clone $WINDOWS_CLONE; run update.sh with Git Bash" \
+        "WSL, a Windows clone, and a Python that cannot start"
+      if [ -z "${WSL_DISTRO_NAME:-}" ] && [ ! -e /proc/sys/fs/binfmt_misc/WSLInterop ]; then
+        run_subject "$WINDOWS_CLONE" main
+        case "$OUTPUT" in
+          "FAILED WSL"*) fail "WSL and a Windows clone: refused outside WSL: $OUTPUT" ;;
+        esac
+      fi
+    done
+    ;;
+esac
+
 # The deploy can back up the installed skill directory the script runs from, and the temporary copy is removed.
 begin_case 'self backup'
 new_clone
