@@ -235,6 +235,16 @@ def _verify(names: list[str], paths: Paths, environment: dict[str, str]) -> int:
             if probe.path is None:
                 _section(label, "Not installed; skipped.")
                 continue
+            if probe.refusal is not None:
+                # A version that cannot be read is no evidence the floor is met, and a program that cannot start
+                # lists nothing, so the runtime is reported as check reports it and its skills are not listed.
+                _section(
+                    label,
+                    f"UNUSABLE: {label} {platform_support.normalize(probe.path)}: {probe.refusal}. "
+                    "Put right what it names, then rerun.",
+                )
+                problems.append(runtime)
+                continue
             if probe.outdated and probe.version is not None:
                 version, minimum = tools.format_version(probe.version), tools.format_version(probe.tool.minimum)
                 _section(
