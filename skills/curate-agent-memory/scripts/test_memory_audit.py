@@ -3423,6 +3423,26 @@ class ResolveTests(unittest.TestCase):
             result["source"],
         )
 
+    def test_managed_settings_files_merge_objects_key_by_key_and_combine_lists(self) -> None:
+        # Nested blocks merge key by key, each key inside following the same rules, and two lists combine with
+        # duplicates removed (https://code.claude.com/docs/en/managed-settings, "Split a file-based policy across
+        # teams").
+        self.assertEqual(
+            {"permissions": {"allow": ["a", "b", "c"], "blockReadsOutsideWorkingDirectories": True, "deny": ["d"]}},
+            memory_audit.merged_settings(
+                {"permissions": {"allow": ["a", "b"], "blockReadsOutsideWorkingDirectories": True}},
+                {"permissions": {"allow": ["b", "c"], "deny": ["d"]}},
+            ),
+        )
+        self.assertEqual([{"x": 1}, {"x": 2}], memory_audit.merged_settings([{"x": 1}], [{"x": 1}, {"x": 2}]))
+        (self.home / "chosen").mkdir(parents=True)
+        project = self.repo / ".claude" / "settings.json"
+        write(project, json.dumps({"autoMemoryDirectory": "~/chosen"}))
+        drop_ins = self.managed.parent / "managed-settings.d"
+        write(drop_ins / "10-a.json", json.dumps({"permissions": {"blockReadsOutsideWorkingDirectories": True}}))
+        write(drop_ins / "20-b.json", json.dumps({"permissions": {"allow": ["Read"]}}))
+        self.assertEqual(self.blocked_note("managed", "project", project), self.resolve()["notes"][-1])
+
     def test_managed_settings_of_control_keys_alone_or_null_values_do_not_count(self) -> None:
         write(self.home / ".claude" / "settings.json", json.dumps({"autoMemoryDirectory": "~/memory-user"}))
         write(self.managed, json.dumps({"managedSourcesBehavior": "first-wins", "wslInheritsWindowsSettings": True}))
@@ -4140,6 +4160,21 @@ class ResolveTests(unittest.TestCase):
             "names no main worktree; run resolve with --repo naming the main worktree, or pass --memory-dir.",
             result["notes"][-1],
         )
+
+    def test_a_managed_choice_resolves_where_git_cannot_name_the_main_checkout(self) -> None:
+        # Managed settings outrank every local file, so a folder they choose needs no main checkout found; only a
+        # choice below them waits on it, since the main checkout's local file could override that choice.
+        separate = self.new_repository(self.root / "separate", f"--separate-git-dir={self.root / 'separate git'}")
+        linked = self.root / "separate worktree"
+        git("-C", str(separate), "worktree", "add", "-q", "-b", "feature", str(linked))
+        write(self.managed, json.dumps({"autoMemoryDirectory": "~/memory-managed"}))
+        self.assertEqual(str(self.home / "memory-managed"), self.resolve(repo=linked)["memory_dir"])
+        failing = mock.patch.object(memory_audit, "main_worktree", side_effect=GitError("git did not finish"))
+        with failing:
+            self.assertEqual(str(self.home / "memory-managed"), self.resolve()["memory_dir"])
+        self.managed.unlink()
+        write(self.home / ".claude" / "settings.json", json.dumps({"autoMemoryDirectory": "~/memory-user"}))
+        self.assertIsNone(self.resolve(repo=linked)["memory_dir"])
 
     def test_an_empty_core_worktree_is_reported_not_followed(self) -> None:
         separate = self.new_repository(self.root / "separate", f"--separate-git-dir={self.root / 'separate git'}")

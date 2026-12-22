@@ -1786,6 +1786,15 @@ def locate(
     if managed is None:
         notes.append(MANAGED_UNKNOWN_NOTE)
     try:
+        policy = managed_policy(managed)
+    except UnreadableSettings as exc:
+        return unresolved([*notes, str(exc)])
+    # Managed settings outrank every local file, so a folder they choose needs no main checkout found, and git is asked
+    # for it only once a choice below them may hang on it.
+    if policy.directory is not None:
+        origin, value = policy.directory
+        return chosen_directory(repo, home, ((), policy), ("managed", origin, value), notes)
+    try:
         root = main_worktree(repo)
     except UnknownMainWorktree as exc:
         return unresolved([*notes, str(exc)])
@@ -1802,10 +1811,6 @@ def locate(
         ("user", config_dir / "settings.json"),
     )
     try:
-        policy = managed_policy(managed)
-        if policy.directory is not None:
-            origin, value = policy.directory
-            return chosen_directory(repo, home, (scopes, policy), ("managed", origin, value), notes)
         for scope, path in scopes:
             value = read_settings(path, scope_reader(scope, path)).get("autoMemoryDirectory")
             if value is not None:
