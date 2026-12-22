@@ -1413,7 +1413,15 @@ class ResultCommandTests(MainCase):
                 self.assertEqual(
                     expected, self.run_main("validate-result", "--run", "run one", "--role", "generic-review")
                 )
-                self.assertEqual([((Path("run one"), "generic-review"), {})], stub.calls)
+                self.assertEqual([((Path("run one"), "generic-review", 0), {})], stub.calls)
+
+    def test_validate_result_passes_the_attempt_a_retry_s_self_check_names(self) -> None:
+        stub = self.stub("validate_result", None)
+        self.assertEqual(
+            (0, "VALID\n", ""),
+            self.run_main("validate-result", "--run", "run one", "--role", "generic-review", "--attempt", "1"),
+        )
+        self.assertEqual([((Path("run one"), "generic-review", 1), {})], stub.calls)
 
     def test_workflow_prints_the_script_between_markers(self) -> None:
         stub = self.stub("workflow_script", (Path("flow.js"), "line one\nline two\n", 3))
