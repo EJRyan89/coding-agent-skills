@@ -208,11 +208,11 @@ def checkout_deletions(
             found = client.output(
                 ["log", "--format=%H", "--diff-filter=D", "--no-renames", f"{base}..{head}", "--", path],
                 directory=checkout,
-            ).split()
+            ).split("\n")
         except GitError as exc:
             answers[path] = Deletion("unknown", str(exc))
             continue
-        answers[path] = Deletion("yes", found[0]) if found else Deletion("no", "")
+        answers[path] = Deletion("yes", found[0]) if found[0] else Deletion("no", "")
     return answers
 
 
