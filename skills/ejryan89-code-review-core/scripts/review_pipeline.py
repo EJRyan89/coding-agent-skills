@@ -225,6 +225,7 @@ from review_snapshot import (
 )
 from review_source import source_commands
 from review_specialists import (
+    WALK_ROLE,
     CitedFileError,
     adds_file,
     assemble,
@@ -253,6 +254,13 @@ OPTION_DEFAULT_ALLOWED = {
 # Seconds between finalize's attempts to remove a recorded run whose files another process, such as antivirus or the
 # exiting Copilot CLI host, still holds open.
 RUN_REMOVAL_DELAYS = (0.25, 0.5, 1.0, 2.0)
+# The note a walk's run is prepared with, which prepare prints in its RUN block and the record keeps.
+WALK_NOTE = "One walk reviewer reviews the whole change in phases, in place of the split reviewers."
+# The note a run is prepared with when `--walk` asks for a walk its entrypoint reviewer cannot give.
+WALK_ENTRYPOINT_NOTE = (
+    "A walk was asked for, but this repository's entrypoint reviewer reviews by its own protocol, so it reviews "
+    "the change as it always does."
+)
 
 
 def choose_scope(
@@ -573,6 +581,8 @@ class PlanChange(NamedTuple):
     omitted: Mapping[str, int | None]
     scope: Scope | None
     unseen: set[str]
+    # The changed lines at which the plan walks the change, 0 for every change, as `--walk` asks; None never walks.
+    walk_threshold: int | None = None
 
 
 def _guidance_root(config: dict[str, Any], run: Path) -> Path | None:
@@ -700,6 +710,7 @@ def _write_roles(
         languages=defaults.languages,
         retries=retries,
         omitted=change.omitted,
+        walk_threshold=change.walk_threshold,
     )
     roles: list[RunRole] = []
     for planned in plan["roles"]:
@@ -800,6 +811,9 @@ class _Review:
     # The repository's own file-name globs of the build and installer files a binary's references are looked for in;
     # a fixture has none.
     binary_reference_globs: tuple[str, ...] = ()
+    # The changed lines at which the review walks the change: 0 for `--walk`, else the repository's walk_threshold, or
+    # None, which never walks.
+    walk_threshold: int | None = None
     # The stage of a fixture's design document, which the design-review specialist's prompt names; None for a pull
     # request read from GitHub.
     document_stage: str | None = None
@@ -829,6 +843,7 @@ def prepare(
     canary: bool = False,
     host: str | None = None,
     inline: bool = False,
+    walk: bool = False,
     config_path: Path | None = None,
     run_directory: Path | None = None,
     services: Services | None = None,
@@ -837,7 +852,8 @@ def prepare(
 
     A re-review names its `scope` (`auto`, `full`, or `incremental`); nothing picks one for it. `host` is the
     runtime the orchestrating session says it runs in, which decides an `auto` runtime. `inline` has the orchestrating
-    session work every role itself, as it does on a runtime whose reviewers do not start as subagents.
+    session work every role itself, as it does on a runtime whose reviewers do not start as subagents. `walk` has one
+    walk reviewer review the whole change, as a repository's `walk_threshold` has for a change that reaches it.
     """
     services = services or Services()
     config_path = resolved_path(config_path or default_config_path())
@@ -888,6 +904,7 @@ def prepare(
         snapshot_exclude=tuple(entry["snapshot_exclude"]),
         unreviewed_suffixes=tuple(entry["unreviewed_suffixes"]),
         binary_reference_globs=tuple(entry["binary_reference_globs"]),
+        walk_threshold=0 if walk else entry["walk_threshold"],
     )
     return _prepare_run(
         review,
@@ -908,6 +925,7 @@ def prepare_fixture(
     prior: Path | None = None,
     host: str | None = None,
     inline: bool = False,
+    walk: bool = False,
     config_path: Path | None = None,
     run_directory: Path | None = None,
     services: Services | None = None,
@@ -1001,6 +1019,26 @@ def _with_suite_hashes(adapter: dict[str, Any], roles: list[Any], guidance: dict
         **{reference: applied["sha256"] for reference, applied in guidance.items()},
     }
     return {**adapter, "source_hashes": {**adapter["source_hashes"], **generic}} if generic else adapter
+
+
+def _walk_notes(roles: list[RunRole], walk_threshold: int | None, kind: str, notes: list[str]) -> bool:
+    """Whether the plan walks the change, which only a walk does, since its role's identity is reserved; noted either
+    way, and noted too when `--walk` asked for a walk an entrypoint reviewer cannot give."""
+    walking = any(role["id"] == WALK_ROLE for role in roles)
+    if walking:
+        notes.append(WALK_NOTE)
+    elif walk_threshold == 0 and kind == "entrypoint":
+        notes.append(WALK_ENTRYPOINT_NOTE)
+    return walking
+
+
+def _add_optional_state(state: RunState, guidance: dict[str, Any], *, walking: bool) -> None:
+    """The fields only some runs' run.json holds: each language guidance the prompts embed, with the file later steps
+    hold to the hash recorded for it, and whether the run walks."""
+    if guidance:
+        state["language_guidance"] = {reference: applied["path"] for reference, applied in guidance.items()}
+    if walking:
+        state["walk"] = True
 
 
 def _prepare_run(
@@ -1168,6 +1206,7 @@ def _prepare_run(
                 omitted,
                 scope_record,
                 set() if review.previous is None else unreviewed_files(review.previous, patches),
+                review.walk_threshold,
             ),
             notes=notes,
             lazy=lazy,
@@ -1185,6 +1224,7 @@ def _prepare_run(
             ),
         )
         snapshot["seconds"] = snapshot_seconds({**snapshot["seconds"], "prompts": services.timer() - writing})
+        walking = _walk_notes(roles, review.walk_threshold, kind, notes)
         adapter = _with_suite_hashes(adapter, roles, guidance)
         prepared_at = time.time()
         state: RunState = {
@@ -1224,9 +1264,7 @@ def _prepare_run(
             # Each file only some roles are given, with those roles, which the reviewer guard holds the others from.
             "restricted": restricted,
         }
-        if guidance:
-            # Each language guidance the prompts embed, with the file later steps hold to the hash recorded for it.
-            state["language_guidance"] = {reference: applied["path"] for reference, applied in guidance.items()}
+        _add_optional_state(state, guidance, walking=walking)
         _write_run(run, state, default_effort=config["reviewer_effort"])
     except BaseException:
         if created:
@@ -1494,6 +1532,9 @@ def _build_parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument(
         "--inline", action="store_true", help="have this session work every reviewer role itself, one at a time"
     )
+    prepare_parser.add_argument(
+        "--walk", action="store_true", help="have one walk reviewer review each whole change, in phases"
+    )
     commands.add_parser("dispatch").add_argument("--run", required=True, type=Path)
     commands.add_parser("next-role").add_argument("--run", required=True, type=Path)
     wait_parser = commands.add_parser("wait")
@@ -1566,6 +1607,7 @@ def _check_prepare(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         "--batch": args.batch is not None,
         "--host": args.host is not None,
         "--inline": args.inline,
+        "--walk": args.walk,
     }
     if args.run_list is not None:
         # The run list holds the arguments the first call was given; every group takes the same.
@@ -1717,18 +1759,23 @@ def _first_run_list(args: argparse.Namespace) -> dict[str, Any]:
         "canary": bool(args.canaries),
         "scope": args.scope,
         "prior": None if args.prior is None else str(args.prior),
+        # Only a list whose runs walk holds it, so one that does not reads as before.
+        **({"walk": True} if args.walk else {}),
     }
     return new_run_list(pending, options)
 
 
 def _prepare_item(item: dict[str, str], options: dict[str, Any], services: Services | None) -> dict[str, Any]:
     config_path = None if options["config"] is None else Path(options["config"])
+    # Only a run list whose runs walk asks for a walk, so every other call is as it was.
+    walk: dict[str, Any] = {"walk": True} if options.get("walk") else {}
     if item["kind"] == "fixture":
         return prepare_fixture(
             Path(item["target"]),
             prior=None if options["prior"] is None else Path(options["prior"]),
             host=options["host"],
             inline=options["inline"],
+            **walk,
             config_path=config_path,
             services=services,
         )
@@ -1741,6 +1788,7 @@ def _prepare_item(item: dict[str, str], options: dict[str, Any], services: Servi
         canary=options["canary"],
         host=options["host"],
         inline=options["inline"],
+        **walk,
         config_path=config_path,
         services=services,
     )

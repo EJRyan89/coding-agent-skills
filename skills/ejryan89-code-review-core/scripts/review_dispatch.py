@@ -79,7 +79,6 @@ from review_run import (
     verify_seal,
 )
 from review_runtime import (
-    GENERIC_SPECIALIST,
     MATERIALIZATION_FILE,
     READS_EACH_FILE,
     SOURCE_SNAPSHOT_MANIFEST,
@@ -87,7 +86,6 @@ from review_runtime import (
     _snapshot_files,
 )
 from review_specialists import (
-    GENERIC_INSTRUCTIONS_KEY,
     CitedFileError,
     CitedSource,
     SpecialistError,
@@ -96,6 +94,7 @@ from review_specialists import (
     load_materialized_manifest,
     parse_unified_diff,
     quoted_path,
+    suite_instructions,
     verify_generic_instructions,
 )
 from skill_roots import plugin_name
@@ -133,11 +132,11 @@ def verify_reviewer(state: RunState) -> None:
     """
     selector = state["selector"]
     recorded = state["adapter"].get("source_hashes")
-    generic = GENERIC_SPECIALIST in {role["id"] for role in state["roles"]}
+    suite_roles = suite_instructions(role["id"] for role in state["roles"])
     languages = state.get("language_guidance", {})
     try:
-        if generic and recorded is not None:
-            verify_generic_instructions(recorded)
+        if recorded is not None:
+            verify_generic_instructions(recorded, suite_roles)
         if languages:
             verify_guidance(recorded or {}, languages)
         materialized = _materialized_hashes(state)
@@ -145,8 +144,8 @@ def verify_reviewer(state: RunState) -> None:
         raise PipelineError(f"{selector}: the reviewer is not what prepare materialized: {exc}") from exc
     if recorded is None:  # a run prepared before the hashes were recorded, whose record names none
         return
-    if generic:  # just checked against the file the role follows
-        materialized[GENERIC_INSTRUCTIONS_KEY] = recorded[GENERIC_INSTRUCTIONS_KEY]
+    for key, _ in suite_roles.values():  # each just checked against the file its role follows
+        materialized[key] = recorded[key]
     for reference in languages:  # each just checked against the file its prompt embeds
         materialized[reference] = recorded[reference]
     differing = sorted(
@@ -257,6 +256,10 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
             return {
                 role["id"]: f"Finding {finding['candidate_key']} gives cited, which the entrypoint protocol does not "
                 "take; leave cited out and name the site in the finding's body"
+            }
+        if "phase" in finding:
+            return {
+                role["id"]: f"Finding {finding['candidate_key']} gives phase, which only a walk gives; leave phase out"
             }
         if finding["path"] not in changed:
             return {
@@ -882,7 +885,7 @@ def attempt_state(run: Path, state: RunState, role: str, now: float) -> str:
     after its hand-out, as `handed_out` gives it, which counts as ended, so nothing waits on a reviewer for good."""
     started = _started(run, state, role)
     since = handed_out(state, role)
-    if started in {NOT_STARTED_STATE, RUNNING_STATE} and since is not None and now - since >= REVIEWER_LIMIT_SECONDS:
+    if started in {NOT_STARTED_STATE, RUNNING_STATE} and since is not None and now - since >= reviewer_limit(state):
         return OVERDUE_STATE
     return started
 
@@ -1234,6 +1237,14 @@ def wait_for_host(run: Path, timeout: int, services: Services) -> tuple[Path | N
 # even when the Workflow's completion never reaches the session. Longer than the Copilot host's 30 minutes, because a
 # role's clock starts when workflow writes the script and a role queued behind the tool's concurrency limit starts late.
 REVIEWER_LIMIT_SECONDS = 3600
+# A walk's one role reviews the whole of a change too large to split, so each of its attempts runs this long instead.
+WALK_LIMIT_SECONDS = 3 * 3600
+
+
+def reviewer_limit(state: RunState) -> int:
+    """How long each attempt of the run's roles runs before it is overdue: WALK_LIMIT_SECONDS for a walk, else
+    REVIEWER_LIMIT_SECONDS."""
+    return WALK_LIMIT_SECONDS if state.get("walk") else REVIEWER_LIMIT_SECONDS
 
 
 def reviewer_progress(run: Path, state: RunState, now: float) -> dict[str, tuple[str, int]]:
@@ -1262,7 +1273,7 @@ def reviewer_progress(run: Path, state: RunState, now: float) -> dict[str, tuple
         phase = None if identity not in errors else attempt_state(run, state, identity, now)
         if phase is None or phase == ENDED_STATE:
             status = "ready"
-        elif phase == OVERDUE_STATE or (phase == UNTRACKED_STATE and elapsed >= REVIEWER_LIMIT_SECONDS):
+        elif phase == OVERDUE_STATE or (phase == UNTRACKED_STATE and elapsed >= reviewer_limit(state)):
             status = "overdue"
         else:
             status = "running"

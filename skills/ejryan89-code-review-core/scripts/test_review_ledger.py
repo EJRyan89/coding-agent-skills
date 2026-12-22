@@ -1650,9 +1650,9 @@ class FlaggedVerdictTests(unittest.TestCase):
         accepted = copy.deepcopy(records[2])
         accepted["review"]["flagged"] = {"v1:F001": ["RF-000001"], "v3:F002": ["RF-000007"]}
         self.assertIs(accepted, validate_record(accepted))
-        # A record that sets findings aside is written at this release's version 5; a version 2 record, written before
+        # A record that sets findings aside is written at this release's version 6; a version 2 record, written before
         # flags could, holds neither the field nor the verdict.
-        self.assertEqual([5, 5, 5], [record["schema_version"] for record in records])
+        self.assertEqual([6, 6, 6], [record["schema_version"] for record in records])
         earlier = copy.deepcopy(records[2])
         earlier["schema_version"] = 2
         with self.assertRaisesRegex(RecordError, "flagged"):
@@ -1711,7 +1711,7 @@ class UnverifiedVerdictTests(unittest.TestCase):
         )
         self.assertEqual("CHANGES_REQUESTED", second["review"]["verdict"])
         self.assertEqual(["unverified"] * 3, [item["state"] for item in second["ledger"]])
-        self.assertEqual(5, second["schema_version"])
+        self.assertEqual(6, second["schema_version"])
         self.assertIs(second, validate_record(second))
         summary = ledger_summary(second["ledger"], 2)
         self.assertEqual(NO_OPEN, summary["open"])

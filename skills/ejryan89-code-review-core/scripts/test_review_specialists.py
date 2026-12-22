@@ -151,6 +151,10 @@ class ManifestTests(unittest.TestCase):
         for expected, value in cases.items():
             with self.subTest(expected=expected), self.assertRaisesRegex(RuntimeContractError, expected):
                 validate_adapter_manifest(value)
+        for identity in ("walk-review", "generic-review"):
+            walked = manifest(specialists=[{**manifest()["specialists"][0], "id": identity}])
+            with self.subTest(identity=identity), self.assertRaisesRegex(RuntimeContractError, "invalid or duplicated"):
+                validate_adapter_manifest(walked)
         reserved = manifest(specialists=[{**manifest()["specialists"][0], "id": "generic-review"}])
         with self.assertRaisesRegex(RuntimeContractError, "invalid or duplicated"):
             validate_adapter_manifest(reserved)
@@ -5773,3 +5777,150 @@ class WithheldReadsTests(SpecialistFixture, unittest.TestCase):
         for inputs in (None, ["description", "comments", "closing-issues"]):
             with self.subTest(inputs=inputs):
                 self.assertNotIn("reads", self.given(inputs, closing=True))
+
+
+class WalkTests(SpecialistFixture, unittest.TestCase):
+    """A walk: one role, walk-review, reviews every changed file of the change in five phases, each finding naming
+    the phase it came from, chosen by `walk` or by a repository's `walk_threshold` of changed lines."""
+
+    def walk_plan(self, **options: Any) -> dict[str, Any]:
+        write_adapter_request(self.request_path, build_adapter_request(mode="initial", **self.request_args))
+        return rs.build_plan(self.request_path, self.reviewer, self.root / "work-walk", **options)
+
+    def walk_result(self, plan: dict[str, Any], **finding: Any) -> None:
+        self.write(
+            plan, rs.WALK_ROLE, [{"path": "src/A.cs", "line": 2, "severity": "SHOULD_FIX", "body": "Odd.", **finding}]
+        )
+
+    def test_a_walk_plans_one_role_over_every_changed_file_following_the_suite_s_walk_profile(self) -> None:
+        plan = self.walk_plan(walk_threshold=0)
+        self.assertEqual([rs.WALK_ROLE], [role["id"] for role in plan["roles"]])
+        role = plan["roles"][0]
+        self.assertEqual(["db/Procs.sql", "src/A.cs"], role["files"])
+        self.assertEqual("suite:walk-review", role["profile"])
+        self.assertEqual("walk-reviewer.md", Path(role["instructions"]).name)
+        self.assertTrue(Path(role["instructions"]).is_file())
+        self.assertIs(True, plan["walk"])
+        self.assertEqual(["Database", "C#", rs.GENERIC_CATEGORY], role["finding_categories"])
+        self.assertEqual(rs.GENERIC_CATEGORY, role["fallback_finding_category"])
+
+    def test_a_walk_threshold_walks_a_change_of_that_many_changed_lines_and_splits_a_smaller_one(self) -> None:
+        # The fixture's head adds one line to db/Procs.sql and two to src/A.cs, and removes none.
+        self.assertEqual(
+            3,
+            rs.changed_line_count(
+                rs.parse_unified_diff(Path(self.request_args["diff_path"]).read_text(encoding="utf-8"))
+            ),
+        )
+        self.assertEqual([rs.WALK_ROLE], [role["id"] for role in self.walk_plan(walk_threshold=3)["roles"]])
+        shutil.rmtree(self.root / "work-walk")
+        split = self.walk_plan(walk_threshold=4)
+        self.assertEqual(["db-review", "csharp-review"], [role["id"] for role in split["roles"]])
+        self.assertNotIn("walk", split)
+
+    def test_removed_lines_count_toward_the_threshold_as_added_ones_do(self) -> None:
+        diff = (
+            "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1,3 +1,2 @@\n-a\n-b\n+c\n d\n"
+            "diff --git a/y.py b/y.py\n--- a/y.py\n+++ b/y.py\n@@ -1 +1 @@\n--- not a header\n+++ added\n"
+        )
+        self.assertEqual(5, rs.changed_line_count(rs.parse_unified_diff(diff)))
+        self.assertEqual(9, rs.changed_line_count(rs.parse_unified_diff(diff), {"z.bin": 4, "w.bin": None}))
+
+    def test_a_walk_prompt_names_each_routed_specialist_s_profile_as_a_checklist_and_asks_for_each_finding_s_phase(
+        self,
+    ) -> None:
+        plan = self.walk_plan(walk_threshold=0)
+        prompt = Path(plan["roles"][0]["prompt_file"]).read_text(encoding="utf-8")
+        self.assertIn("Follow " + plan["roles"][0]["instructions"], prompt)
+        self.assertIn('- db-review (Database): TRUSTED_ROOT/agents/db.md, for "db/Procs.sql"', prompt)
+        self.assertIn('- csharp-review (C#): TRUSTED_ROOT/agents/cs.md, for "src/A.cs"', prompt)
+        self.assertNotIn("compat-review", prompt)  # its condition is closed, so it would not have run
+        self.assertIn('"phase": "spec | walk | trace | tests"', prompt)
+        split = self.plan()
+        for role in split["roles"]:
+            with self.subTest(role["id"]):
+                text = Path(role["prompt_file"]).read_text(encoding="utf-8")
+                self.assertNotIn('"phase"', text)
+                self.assertNotIn("checklist", text)
+
+    def test_a_walk_finding_s_phase_reaches_its_record_finding(self) -> None:
+        plan = self.walk_plan(walk_threshold=0)
+        self.walk_result(plan, phase="trace", category="C#")
+        request = json.loads(self.request_path.read_text(encoding="utf-8"))
+        result = rs.assemble(plan, request)
+        self.assertEqual("complete", result["status"], result["summary"])
+        self.assertEqual([("trace", "C#")], [(f["phase"], f["category"]) for f in result["findings"]])
+        validate_adapter_result(
+            result, expected_repository="example/one", expected_number=7, expected_head_sha=self.head
+        )
+        self.walk_result(plan, category="C#")
+        self.assertNotIn("phase", rs.assemble(plan, request)["findings"][0])
+
+    def test_phase_is_refused_from_a_role_that_does_not_walk_and_outside_the_four_phases(self) -> None:
+        split = self.plan()
+        self.write(
+            split,
+            "csharp-review",
+            [{"path": "src/A.cs", "line": 2, "severity": "SUGGESTION", "body": "x", "phase": "walk"}],
+        )
+        self.assertEqual(
+            "csharp-review: finding 0 gives phase; leave phase out, which only a walk gives",
+            rs.check(split)["csharp-review"],
+        )
+        plan = self.walk_plan(walk_threshold=0)
+        for phase in ("report", "Walk", 1, None):
+            with self.subTest(phase=phase):
+                self.walk_result(plan, phase=phase, category="C#")
+                self.assertIn(f"{rs.WALK_ROLE}: specialist-result.findings[0].phase", rs.check(plan)[rs.WALK_ROLE])
+
+    def test_a_walk_s_record_finding_holds_the_phase_validation_reads(self) -> None:
+        with self.assertRaisesRegex(ValueError, r"phase"):
+            validate_adapter_result(
+                {
+                    "protocol_version": 1,
+                    "repository": "example/one",
+                    "pull_number": 7,
+                    "head_sha": self.head,
+                    "reviewer": "fixture-specialists",
+                    "summary": "s",
+                    "status": "complete",
+                    "findings": [
+                        {
+                            "candidate_key": "walk-review-1",
+                            "severity": "SHOULD_FIX",
+                            "category": "C#",
+                            "path": "src/A.cs",
+                            "line": 2,
+                            "body": "Odd.",
+                            "evidence": "src/A.cs:2 adds: // Arrange",
+                            "source": "walk-review",
+                            "phase": "report",
+                        }
+                    ],
+                    "prior_dispositions": [],
+                },
+                expected_repository="example/one",
+                expected_number=7,
+                expected_head_sha=self.head,
+            )
+
+    def test_a_walk_of_a_generic_review_reports_in_the_generic_category_alone(self) -> None:
+        write_adapter_request(self.request_path, build_adapter_request(mode="initial", **self.request_args))
+        plan = rs.build_plan(self.request_path, None, self.root / "work-generic-walk", walk_threshold=0)
+        role = plan["roles"][0]
+        self.assertEqual((rs.WALK_ROLE, ["db/Procs.sql", "src/A.cs"]), (role["id"], role["files"]))
+        self.assertNotIn("finding_categories", role)
+        self.assertEqual(rs.GENERIC_CATEGORY, role["category"])
+        prompt = Path(role["prompt_file"]).read_text(encoding="utf-8")
+        self.assertNotIn("checklist", prompt)
+
+    def test_a_walk_s_suite_profile_is_hashed_for_its_record_and_held_to_that_hash(self) -> None:
+        hashes = rs.generic_instructions_hashes([rs.WALK_ROLE])
+        profile = review_runtime.suite_profile_path("suite:walk-review")
+        self.assertEqual({"suite:walk-review": hashlib.sha256(profile.read_bytes()).hexdigest()}, hashes)
+        rs.verify_generic_instructions(hashes, [rs.WALK_ROLE])
+        with self.assertRaisesRegex(
+            rs.SpecialistError, "^The walk reviewer's profile does not match its hash at prepare: .*walk-reviewer.md$"
+        ):
+            rs.verify_generic_instructions({"suite:walk-review": "0" * 64}, [rs.WALK_ROLE])
+        self.assertEqual({}, rs.generic_instructions_hashes(["db-review"]))

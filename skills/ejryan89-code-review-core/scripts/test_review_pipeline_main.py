@@ -432,6 +432,7 @@ def prepare_call(
     canary: bool = False,
     host: str | None = None,
     inline: bool = False,
+    walk: bool = False,
     config_path: Path | None = None,
 ) -> Call:
     return (
@@ -443,6 +444,8 @@ def prepare_call(
             "canary": canary,
             "host": host,
             "inline": inline,
+            # Passed only when a walk is asked for.
+            **({"walk": True} if walk else {}),
             "config_path": config_path,
             "services": SERVICES,
         },
@@ -793,6 +796,26 @@ class PrepareTests(RunListCase):
             self.run_main("prepare", "--pull", "not-a-pull", "--pull", "not-a-pull"),
         )
         self.assertEqual(2, len(prepare.calls))
+
+    def test_walk_reaches_every_group_of_its_run_list(self) -> None:
+        selectors = [f"example/app#{number}" for number in range(1, 6)]
+        prepare = self.stub(
+            "prepare", effect=lambda selector, **_: ready(selector, f"run {selector[-1]}", dispatch="inline")
+        )
+        self.stub("mark_dispatched")
+        arguments = [part for selector in selectors for part in ("--pull", selector)]
+        code, _, _ = self.run_main("--config", CONFIG, "prepare", *arguments, "--walk")
+        self.assertEqual(0, code)
+        common: dict[str, Any] = {"walk": True, "config_path": Path(CONFIG)}
+        self.assertEqual(
+            [prepare_call(selector, **common) for selector in selectors[:4]],
+            sorted(prepare.calls, key=lambda call: call[0][0]),
+        )
+        self.assertIs(True, self.listed()["options"]["walk"])
+        prepare.calls.clear()
+        code, _, _ = self.run_main("prepare", "--runs", str(self.run_list))
+        self.assertEqual(0, code)
+        self.assertEqual([prepare_call(selectors[4], **common)], prepare.calls)
 
     def test_more_than_four_pull_requests_are_prepared_four_at_a_time_from_the_run_list(self) -> None:
         selectors = [f"example/app#{number}" for number in range(1, 7)]

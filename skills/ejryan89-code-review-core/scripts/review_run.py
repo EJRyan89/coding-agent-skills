@@ -237,6 +237,8 @@ class RunState(TypedDict):
     # Each language guidance the prompts embed, by its reference, with the file it was read from, which every later
     # step holds to the hash `adapter.source_hashes` records for that reference.
     language_guidance: NotRequired[dict[str, str]]
+    # A run one walk role reviews, whose attempts run to WALK_LIMIT_SECONDS; a run that does not walk leaves it out.
+    walk: NotRequired[bool]
 
 
 def _fields(shape: type) -> tuple[frozenset[str], frozenset[str]]:

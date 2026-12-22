@@ -87,6 +87,10 @@
             "if": { "properties": { "coverage": { "const": "custom-candidate" } } },
             "then": { "properties": { "rule": { "maxLength": 60, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" } } }
           },
+          "phase": {
+            "description": "The phase of a walk that found the finding: reading what the change is for, walking its files in dependency order, tracing the paths it changes, or reading its tests. The suite writes it for a walk's finding that names its phase; a repository entrypoint reviewer's result that gives it is refused.",
+            "enum": ["spec", "walk", "trace", "tests"]
+          },
           "cited": {
             "description": "The code the finding is about, which may lie outside the diff while the finding sits on an added line: a repository path, its first line, and end_line, its last, no earlier than line, only when it names more than one. The suite writes it for a specialist whose reviewer manifest sets cites, after checking that the review's source snapshot holds those lines; a repository entrypoint reviewer's result that gives it is refused.",
             "type": "object",
