@@ -2171,6 +2171,26 @@ class BinaryFactPromptTests(unittest.TestCase):
         self.assertIn("\n".join(rs.binary_lines(self.FACTS)), prompt)
         self.assertNotIn(rs.BINARY_RULE, tests.render(tests.request()))
 
+    def test_a_finding_s_evidence_names_what_the_change_does_to_the_binary_or_that_it_changes_one_past_the_cap(
+        self,
+    ) -> None:
+        # A binary past MAX_BINARY_FACTS is listed with no facts, so its evidence cannot say how the change touches it.
+        facts = {**self.FACTS, "lib/past-cap.dll": None}
+        request = {"coverage": {"unreviewed_files": {}, "binary_facts": facts}}
+        self.assertEqual(
+            [
+                "native/Foo.dll is a binary file the review cannot read, which this change adds",
+                "img/logo.png is a binary file the review cannot read, which this change modifies",
+                "lib/old.so is a binary file the review cannot read, which this change deletes",
+                "lib/b.dll is a binary file the review cannot read, which this change renames",
+                "lib/past-cap.dll is a binary file the review cannot read, which this change changes",
+            ],
+            [
+                rs.binary_evidence(path, request)
+                for path in ("native/Foo.dll", "img/logo.png", "lib/old.so", "lib/b.dll", "lib/past-cap.dll")
+            ],
+        )
+
 
 class HeldSourcesTests(unittest.TestCase):
     """Where a snapshot holds the files a role held to reading each file it reviews must read."""

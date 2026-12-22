@@ -3202,6 +3202,18 @@ class BinaryFactTests(PrepareFixture):
         )
         self.assertNotIn("list_pull_commit_ids", [call[0] for call in self.github.calls])
 
+    def test_a_search_that_cannot_finish_leaves_a_binary_s_references_unknown_with_why(self) -> None:
+        self.add_binary_again()
+
+        def refuse(*_arguments: object, **_options: object) -> None:
+            raise review_runtime.RuntimeContractError("git grep could not read the head")
+
+        with mock.patch.object(rp, "search_source", refuse):
+            self.prepare()
+        facts = self.json_file("request.json")["coverage"]["binary_facts"]["native/Foo.dll"]
+        self.assertEqual("git grep could not read the head", facts["references_unknown"])
+        self.assertFalse({"references", "references_unnamed", "references_complete"} & facts.keys())
+
     def test_a_finding_on_an_unreviewed_binary_in_the_role_s_scope_is_anchored_at_its_line_one_only(self) -> None:
         self.add_binary_again()
         self.github.threads = []  # so the role owes no comment disposition
