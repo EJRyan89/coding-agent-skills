@@ -15,6 +15,7 @@ import graphlib
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TypeGuard
 
 import file_presence
 import frontmatter
@@ -171,6 +172,16 @@ def load_source_id(paths: Paths) -> str:
     if len(source_id) > SOURCE_ID_MAX_LENGTH:
         raise SourceRefusal(f"ERROR: Source ID exceeds {SOURCE_ID_MAX_LENGTH} characters", SOURCE_JSON_REMEDY)
     return source_id
+
+
+def is_valid_source_id(source_id: object) -> TypeGuard[str]:
+    """Whether `source_id` is a source ID a source.json or a manifest may hold: text that matches SOURCE_ID_PATTERN and
+    is no longer than SOURCE_ID_MAX_LENGTH, the test every reader of a source ID given as a value applies."""
+    return (
+        isinstance(source_id, str)
+        and len(source_id) <= SOURCE_ID_MAX_LENGTH
+        and bool(SOURCE_ID_PATTERN.fullmatch(source_id))
+    )
 
 
 def checkout_gone(directory: Path) -> str:

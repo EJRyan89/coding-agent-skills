@@ -540,6 +540,11 @@ class ManifestValidationTests(DeployerTestCase):
                 lambda data: data["sources"].update({"other/source\n": {}}),
             ),
             (
+                # One character past the 128 a source ID may hold, written out rather than from the constant.
+                f"Manifest source ID is malformed: 'a/{'b' * 127}'",
+                lambda data: data["sources"].update({"a/" + "b" * 127: {}}),
+            ),
+            (
                 "Manifest selection fields are malformed",
                 lambda data: data["sources"]["test/skills"].update(requested_skills=["alpha\n"]),
             ),
