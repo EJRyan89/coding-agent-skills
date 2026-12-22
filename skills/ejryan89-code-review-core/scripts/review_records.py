@@ -571,7 +571,7 @@ class RecordFieldError(FieldError, RecordError):
 READ = FieldReader(RecordFieldError)
 # A reviewer's result: the reviewer chooses its keys, steered by the pull request under review, so a refusal of a field
 # it adds counts the fields and quotes none.
-RESULT = FieldReader(RecordFieldError, name_unknown=False)
+RESULT = FieldReader(RecordFieldError, name_unknown=False, quote_strings=False)
 
 
 ANALYZER_NAME_KIND = (
@@ -604,7 +604,9 @@ def read_cited(reader: FieldReader, value: object, path: str) -> Cited:
     cited = reader.json_object(value, path, required=CITED_FIELDS, optional=OPTIONAL_CITED_FIELDS)
     relative = reader.repository_path(cited["path"], f"{path}.path")
     if reviewable_path(relative) is None:
-        raise reader.fail(f"{path}.path", "a path a diff header may name", json_writer.dumps(relative))
+        # The path whole, as a record names it, or by its length alone for a reader that quotes no string.
+        found = json_writer.dumps(relative) if reader.quote_strings else reader.describe(relative)
+        raise reader.fail(f"{path}.path", "a path a diff header may name", found)
     line = reader.integer(cited["line"], f"{path}.line", minimum=1)
     read: Cited = {"path": relative, "line": line}
     if "end_line" in cited:
@@ -636,12 +638,12 @@ def read_analyzer(reader: FieldReader, value: object, path: str) -> Analyzer:
     for field in ("tool", "rule"):
         name = reader.string(analyzer[field], f"{path}.{field}")
         if not ANALYZER_NAME.fullmatch(name):
-            raise reader.fail(f"{path}.{field}", ANALYZER_NAME_KIND, describe(name))
+            raise reader.fail(f"{path}.{field}", ANALYZER_NAME_KIND, reader.describe(name))
     rule = analyzer["rule"]
     if coverage == "custom-candidate" and not (
         len(rule) <= CUSTOM_RULE_MAXIMUM_LENGTH and CUSTOM_RULE.fullmatch(rule) is not None
     ):
-        raise reader.fail(f"{path}.rule", CUSTOM_RULE_KIND, describe(rule))
+        raise reader.fail(f"{path}.rule", CUSTOM_RULE_KIND, reader.describe(rule))
     return cast(Analyzer, analyzer)
 
 

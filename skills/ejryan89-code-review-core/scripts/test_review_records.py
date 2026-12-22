@@ -73,6 +73,16 @@ def field_pattern(path: str, expected: str, found: str) -> str:
     return f"^{re.escape(field_message(path, expected, found))}$"
 
 
+def written_by_a_reviewer(found: str) -> str:
+    """What a refusal of a reviewer's result says it found where a record's says `found`: a string the reviewer wrote,
+    which a record quotes, by its length alone, so none of the reviewer's text reaches the line the refusal is on."""
+    quoted = re.fullmatch(r'(?:string )?(".*")', found)
+    if quoted is None:
+        return found
+    length = len(json.loads(quoted.group(1)))
+    return "a string of 1 character" if length == 1 else f"a string of {length} characters"
+
+
 def valid_request(repository: str = "example/one", number: int = 12) -> dict[str, Any]:
     return {
         "repository": repository,
@@ -285,7 +295,8 @@ class RecordTests(unittest.TestCase):
             result = valid_adapter_result()
             result["findings"][0]["analyzer"] = bad
             with self.assertRaisesRegex(
-                RecordFieldError, field_pattern(f"adapter-result.findings[0].analyzer{field}", expected, found)
+                RecordFieldError,
+                field_pattern(f"adapter-result.findings[0].analyzer{field}", expected, written_by_a_reviewer(found)),
             ):
                 validate(result)
             tampered = json.loads(json.dumps(record))
@@ -368,8 +379,9 @@ class RecordTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 result = valid_adapter_result()
                 result["findings"][0]["cited"] = bad
-                # A reviewer's result counts the fields it adds; a record, which the pipeline writes, names them.
-                counted = "an unknown field" if found.startswith("unknown field") else found
+                # A reviewer's result counts the fields it adds and names a string it wrote by its length; a record,
+                # which the pipeline writes, names them.
+                counted = "an unknown field" if found.startswith("unknown field") else written_by_a_reviewer(found)
                 with self.assertRaisesRegex(
                     RecordFieldError, field_pattern(f"adapter-result.findings[0].cited{field}", expected, counted)
                 ):

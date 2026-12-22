@@ -385,6 +385,13 @@ class TestTruthy:
         pass
 
 
+class CaseTruthy(unittest.TestCase):
+    __test__ = 1
+
+    def test_guard(self):
+        pass
+
+
 class TestAnnotatedOnly:
     __test__: bool
 
@@ -538,8 +545,9 @@ STRICTER_REFUSALS = {
     "TestBased.test_plain": NO_TEST,
     "TestGrandchild.test_based": NO_TEST,
     "TestGrandchild.test_plain": NO_TEST,
-    "TestTruthy.test_guard": UNCOLLECTED,
-    "TestMethodFlag.test_guard": UNCOLLECTED,
+    "TestTruthy.test_guard": catalogue_tests.UNJUDGED,
+    "TestMethodFlag.test_guard": catalogue_tests.UNJUDGED,
+    "CaseTruthy.test_guard": catalogue_tests.UNJUDGED,
 }
 STRICTER = list(STRICTER_REFUSALS)
 
@@ -830,9 +838,15 @@ def test_a_test_bound_by_assignment_inherited_or_switched_on_by_another_true_val
 def test_each_refusal_names_its_cause() -> None:
     assert catalogue_tests.NO_TEST == "defines no test of that name"
     assert catalogue_tests.UNCOLLECTED == (
-        "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than "
-        "True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of "
-        "True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+        "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no "
+        "unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that "
+        "defines __init__ or __new__, or whose bases Python can put in no order"
+    )
+    # pytest collects a `Test` class or a TestCase whose __test__ is any true value, so a refusal of one bound to
+    # another value says it is refused unjudged, never that pytest does not collect it.
+    assert catalogue_tests.UNJUDGED == (
+        "defines it in a class pytest collects by its name or as a unittest TestCase when its __test__ is true, whose "
+        "lineage binds __test__ nearest to a value other than the literal True or False, which is refused unjudged"
     )
     assert catalogue_tests.UNSETTLED == (
         "defines it in a class whose collection the suite alone does not settle, through a base imported from another "

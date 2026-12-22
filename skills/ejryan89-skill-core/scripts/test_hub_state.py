@@ -86,7 +86,16 @@ class DifferenceTests(HubTestCase):
     def test_a_path_that_would_read_as_two_or_as_the_count_is_named_in_quotes(self) -> None:
         # Each name repo-cleanup's own lists quote: one holding a comma or a semicolon, or beginning with "and ", in
         # double quotes with JSON's escapes, so it reads as one name and never as the count of the rest.
-        for name, shown in (("a, b.txt", '"a, b.txt"'), ("x; y", '"x; y"'), ("and 2 more", '"and 2 more"')):
+        # So is one whose flattened form begins "and ", its leading blank dropped or, where the file system allows one
+        # in a name, its tab made a space.
+        tabbed = [] if sys.platform == "win32" else [("and\t2 more", '"and\\t2 more"')]
+        for name, shown in (
+            ("a, b.txt", '"a, b.txt"'),
+            ("x; y", '"x; y"'),
+            ("and 2 more", '"and 2 more"'),
+            (" and 2 more", '" and 2 more"'),
+            *tabbed,
+        ):
             with self.subTest(name=name):
                 path = self.hub / name
                 path.write_text("x", encoding="utf-8")

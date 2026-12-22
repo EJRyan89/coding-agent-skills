@@ -116,14 +116,15 @@ class Difference:
 
 def listed_name(name: str) -> str:
     """`name` as a sentence's comma-separated list gives it: as `flat_text` gives it, or, when it holds a comma, a
-    semicolon, or a double quote, or begins with "and ", in double quotes with JSON's escapes, then as `flat_text`
-    gives that, so no name reads as two, as the end of its clause, or as the count of the rest. Its control characters
-    are JSON's escapes, and its invisible ones the escapes `flat_text` shows, inside the quotes as outside them. Each
-    byte git gave that is not UTF-8, which GitClient decodes with surrogateescape and JSON cannot hold, is U+FFFD inside
-    the quotes, as repo-cleanup's own lists show it."""
-    if any(mark in name for mark in ',;"') or name.startswith("and "):
+    semicolon, or a double quote, or `flat_text` gives it beginning with "and ", in double quotes with JSON's escapes,
+    then as `flat_text` gives that, so no name reads as two, as the end of its clause, or as the count of the rest. Its
+    control characters are JSON's escapes, and its invisible ones the escapes `flat_text` shows, inside the quotes as
+    outside them. Each byte git gave that is not UTF-8, which GitClient decodes with surrogateescape and JSON cannot
+    hold, is U+FFFD inside the quotes, as repo-cleanup's own lists show it."""
+    flat = flat_text(name)
+    if any(mark in name for mark in ',;"') or flat.startswith("and "):
         return flat_text(json_writer.dumps(replace_undecodable(name)[0], ensure_ascii=False))
-    return flat_text(name)
+    return flat
 
 
 def plural(count: int, noun: str) -> str:

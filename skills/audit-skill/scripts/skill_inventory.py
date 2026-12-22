@@ -298,14 +298,16 @@ fails on one the grammar refuses, as on a Python script that does not parse, sin
 would refuse cannot be read.
 
 Report and findings: report makes a folder under the temporary directory, owner only, through ejryan89-skill-core's
-private_folder, and prints REPORT <path>, report.md in it, where the agent writes the rendered report. findings reads
+private_folder, and prints REPORT <path>, report.md in it, where the agent writes the rendered report, or FAILED cannot
+make the report's folder: <reason> when the temporary directory cannot hold one. findings reads
 that report as audit_findings reads one, refusing a report that lies inside a skills directory, and fails naming the
 first line it cannot read as a finding, a bucket section the report lacks or repeats, or a finding whose file is not
 a UTF-8 file of the skill folder or holds fewer lines than its anchor. Then, when the skill folder lies in a git
 checkout, it prints COMMIT <commit>, the checkout's HEAD; when every file of the folder is that commit's, as git status
 says, untracked files included and ignored ones not, and git tracks each file a finding names, it writes
 report.findings.json beside the report, a reviewer result ejryan89-code-review-core's validate_adapter_result accepts,
-and prints FINDINGS <path> <count>. A report with no finding writes a result with none. Otherwise it writes nothing and
+and prints FINDINGS <path> <count>, or FAILED cannot write the findings file: <reason> when the file or its temporary
+copy cannot be written. A report with no finding writes a result with none. Otherwise it writes nothing and
 prints NO_FINDINGS_FILE <reason>, since the lines it measured are no commit's: the folder lies in no checkout, the
 checkout has no commit, a file of the folder differs from the commit, or a finding's file is not in it. Each finding
 carries the path of its file in the repository, its line, its severity, its bucket as its category, a body of its
@@ -6415,8 +6417,12 @@ FINDINGS_SUFFIX = ".findings.json"
 
 def report() -> list[str]:
     """A new owner-only folder under the temporary directory, as private_folder judges it, and the report's path in
-    it, which the agent writes the rendered report to."""
-    folder = Path(tempfile.mkdtemp(prefix="audit-skill-", dir=private_folder.temporary_directory()))
+    it, which the agent writes the rendered report to. A folder the temporary directory cannot hold, as on a full
+    disk, raises InputError naming that, never a read."""
+    try:
+        folder = Path(tempfile.mkdtemp(prefix="audit-skill-", dir=private_folder.temporary_directory()))
+    except OSError as exc:
+        raise InputError(f"cannot make the report's folder: {exc.strerror or exc}") from exc
     return [f"REPORT {posix(folder / REPORT_NAME)}"]
 
 
@@ -6461,7 +6467,10 @@ def findings(report_path: Path, directory: Path, git: GitClient | None = None) -
     except audit_findings.ReportError as error:
         raise InputError(str(error)) from error
     target = report_path.with_name(report_path.name.removesuffix(".md") + FINDINGS_SUFFIX)
-    json_writer.write(target, result, indent=2)
+    try:
+        json_writer.write(target, result, indent=2)
+    except OSError as exc:  # a write of the file or its temporary copy that failed, as on a full disk
+        raise InputError(f"cannot write the findings file: {exc.strerror or exc}") from exc
     return [*lines, f"FINDINGS {posix(target)} {len(found)}"]
 
 

@@ -186,6 +186,22 @@ class ReadFilesTests(unittest.TestCase):
         with self.assertRaisesRegex(DiffPathError, "a copy naming no target"):
             unified_diff.read_files("copy from tools/a.py\ndiff --git a/y.py b/y.py\nnew file mode 100644\n", self.root)
 
+    def test_a_rename_naming_no_target_is_refused_as_a_copy_naming_none_is(self) -> None:
+        # git writes `rename to` beside every `rename from`; a block holding only the source would otherwise read as
+        # the file's deletion, so its new content would be passed over.
+        for diff in (
+            "diff --git a/a.py b/b.py\nsimilarity index 100%\nrename from a.py\n",
+            "diff --git a/a.py b/b.py\nrename from a.py\n--- a/a.py\n@@ -1 +1 @@\n-a\n+b\n",
+            "rename from tools/a.py\ndiff --git a/y.py b/y.py\nnew file mode 100644\n",
+        ):
+            with self.subTest(diff=diff), self.assertRaisesRegex(DiffPathError, "a rename naming no target"):
+                unified_diff.read_files(diff, self.root)
+        # A rename whose target a `+++` line names is read as that target.
+        files, refused = unified_diff.read_files(
+            "diff --git a/a.py b/b.py\nrename from a.py\n--- a/a.py\n+++ b/b.py\n@@ -1 +1 @@\n-a\n+b\n", self.root
+        )
+        self.assertEqual(([], [("a.py", "b.py")]), (refused, [(file.old, file.new) for file in files]))
+
     def test_a_crlf_diff_reads_as_an_lf_one_and_text_before_any_file_is_no_file(self) -> None:
         diff = "preamble\r\ndiff --git a/k.py b/k.py\r\n--- a/k.py\r\n+++ b/k.py\r\n@@ -1 +1 @@\r\n-a\r\n+b\r\n"
         files, refused = unified_diff.read_files(diff, self.root)
