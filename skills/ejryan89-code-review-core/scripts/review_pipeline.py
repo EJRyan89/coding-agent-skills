@@ -43,6 +43,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import functools
+import os
 import shutil
 import sys
 import tempfile
@@ -78,7 +79,7 @@ from review_batches import (
     worked_by_subagents,
 )
 from review_canary import fixture_change, read_fixture_pull, validate_prior_record
-from review_config import default_config_path, load_config
+from review_config import PI_HOST, default_config_path, load_config, refuse_pi
 from review_dispatch import (
     MAX_WAIT_SECONDS,
     SCRIPT_BEGIN,
@@ -1368,7 +1369,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     prepare_parser.add_argument(
         "--host",
-        choices=sorted(RUNTIME_CAPABILITIES),
+        choices=sorted({*RUNTIME_CAPABILITIES, PI_HOST}),
         help="the runtime this session runs in; decides an auto runtime before PATH does",
     )
     prepare_parser.add_argument(
@@ -1421,7 +1422,7 @@ def _build_parser() -> argparse.ArgumentParser:
     validate_parser.add_argument("--ref", help="commit to read the reviewer from when no --pull is given")
     validate_parser.add_argument(
         "--host",
-        choices=sorted(RUNTIME_CAPABILITIES),
+        choices=sorted({*RUNTIME_CAPABILITIES, PI_HOST}),
         help="the runtime prepare would run in; decides an auto runtime before PATH does, as prepare's --host does",
     )
     return parser
@@ -1973,6 +1974,13 @@ COMMANDS: dict[str, Callable[[argparse.Namespace, Services | None], int]] = {
 }
 
 
+def _outside_pi(args: argparse.Namespace, services: Services | None) -> int:
+    """Run the command, once code review is known not to run in a Pi session: every command is refused there, before
+    it reads or writes anything, since this script runs only reviews, and `--host pi` is refused anywhere."""
+    refuse_pi(os.environ if services is None else services.environ, getattr(args, "host", None))
+    return COMMANDS[args.command](args, services)
+
+
 def _translate_errors(
     handler: Callable[[argparse.Namespace, Services | None], int], args: argparse.Namespace, services: Services | None
 ) -> int:
@@ -1989,7 +1997,7 @@ def main(arguments: list[str] | None = None, services: Services | None = None) -
     args = parser.parse_args(arguments)
     if args.command == "prepare":
         _check_prepare(parser, args)
-    return _translate_errors(COMMANDS[args.command], args, services)
+    return _translate_errors(_outside_pi, args, services)
 
 
 if __name__ == "__main__":

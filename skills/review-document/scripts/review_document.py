@@ -131,7 +131,7 @@ import shutil
 import stat
 import sys
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -157,7 +157,7 @@ from link_probe import is_plain_file
 from path_containment import resolved_path, within
 from path_keys import name_key
 from review_batches import load_run_list
-from review_config import LOCAL_OWNER, ConfigurationError
+from review_config import LOCAL_OWNER, ConfigurationError, refuse_pi
 from review_documents import ExtractionRefused, document_format, extract, unlabeled
 from review_github import GitHubClient, NotOneFile
 from review_io import PersistenceError, working_path
@@ -1410,17 +1410,24 @@ def build_command(args: argparse.Namespace, git: GitClient | None, github: GitHu
     return build(Path(args.path), args.base, args.output, git or GitClient(), args.stage)
 
 
-def main(arguments: list[str] | None = None, git: GitClient | None = None, github: GitHubClient | None = None) -> int:
+def main(
+    arguments: list[str] | None = None,
+    git: GitClient | None = None,
+    github: GitHubClient | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> int:
     parser = build_parser()
     args = parser.parse_args(arguments)
     try:
+        # This script runs only reviews, so a Pi session is refused every command before it reads or writes anything.
+        refuse_pi(os.environ if environ is None else environ, None)
         if args.command == "build":
             lines = build_command(args, git, github)
         elif args.command == "resolve":
             lines = resolve(args.name, Path.cwd())
         else:
             lines = report_command(parser, args)
-    except (DocumentError, PipelineError, PersistenceError, GitError, GitHubError, OSError) as exc:
+    except (DocumentError, ConfigurationError, PipelineError, PersistenceError, GitError, GitHubError, OSError) as exc:
         print(f"FAILED {flat_text('; '.join([str(exc), *getattr(exc, '__notes__', [])]))}")
         return 1
     print("\n".join(single_line(line) for line in lines))

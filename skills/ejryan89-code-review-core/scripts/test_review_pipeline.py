@@ -10457,7 +10457,8 @@ class OneLineFactTests(unittest.TestCase):
     def run_main(self, *arguments: str) -> tuple[int, list[str]]:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = rp.main(list(arguments), services=mock.Mock())
+            # An empty environment: a bare Mock's `environ` would answer every lookup and read as a Pi session.
+            code = rp.main(list(arguments), services=mock.Mock(environ={}))
         return code, out.getvalue().splitlines()
 
     def test_a_repository_failure_holding_gh_s_lines_is_one_line(self) -> None:
