@@ -444,7 +444,7 @@ class CheckCommandTests(DeployerTestCase):
         self.assertIn("Python 3.12.0 (needed to deploy; 3.12.0 or newer)", found)
 
     def test_the_python_command_the_skills_run_is_held_to_the_floor_on_every_platform(self) -> None:
-        # #4279: the deployer may run under a newer Python than the python3 every skill's scripts run, as a venv's
+        # The deployer may run under a newer Python than the python3 every skill's scripts run, as a venv's
         # 3.15 beside macOS's own 3.9.6 does, so check judges the command too. The skills need what the deployer
         # needs, so an older one is reported outdated among the skills' lines and the deployment still goes on.
         command = platform_support.PYTHON
