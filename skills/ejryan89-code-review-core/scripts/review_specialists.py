@@ -2618,6 +2618,64 @@ def applied_guidance(given: Mapping[str, Sequence[Guidance]]) -> dict[str, dict[
     }
 
 
+def _plan_roles(
+    request: dict[str, Any],
+    manifest: dict[str, Any],
+    routes: dict[str, list[str]],
+    reviewer_root: Path | None,
+    diff: dict[str, Any],
+    *,
+    renamed: dict[str, list[str]],
+    walking: bool,
+    review_files: set[str] | None,
+    generic_instructions: Path,
+    omitted: Mapping[str, int | None],
+    notes: list[str],
+) -> tuple[list[dict[str, Any]], dict[str, list[Any]], dict[str, list[Any]], list[str]]:
+    """The roles a plan gives the change, with the prior findings and comments each judges, and the files the generic
+    reviewer ignores: one walk role, which judges every prior finding and comment, or the specialists the manifest
+    routes and the generic reviewer, which judges those no specialist owns."""
+    changed = list(diff)
+    assigned, assigned_comments, unowned, unowned_comments = _assign(request, manifest, routes)
+    if walking:
+        roles = [_walk_role(manifest, changed, routes, review_files=review_files, design=design_files(manifest, diff))]
+        return (
+            roles,
+            {WALK_ROLE: list(request.get("prior_findings") or [])},
+            {WALK_ROLE: list(request.get("github_comments") or [])},
+            [],
+        )
+    roles = _specialist_roles(
+        manifest,
+        routes,
+        reviewer_root,
+        assigned=assigned,
+        assigned_comments=assigned_comments,
+        review_files=review_files,
+        notes=notes,
+        diff=diff,
+        omitted=omitted,
+    )
+    generic, ignored = _generic_role(
+        manifest,
+        changed,
+        routes,
+        renamed=renamed,
+        specialists_planned=bool(roles),
+        unowned=unowned,
+        unowned_comments=unowned_comments,
+        review_files=review_files,
+        generic_instructions=generic_instructions,
+        notes=notes,
+        design=design_files(manifest, diff),
+    )
+    if generic is not None:
+        roles.append(generic)
+        assigned[GENERIC_SPECIALIST] = unowned
+        assigned_comments[GENERIC_SPECIALIST] = unowned_comments
+    return roles, assigned, assigned_comments, ignored
+
+
 def build_plan(
     request_path: Path,
     reviewer_root: Path | None,
@@ -2677,42 +2735,20 @@ def build_plan(
         request["pull_request"]["title"],
     )
     walking = walk_threshold is not None and changed_line_count(diff, omitted) >= walk_threshold
-    assigned, assigned_comments, unowned, unowned_comments = _assign(request, manifest, routes)
     notes: list[str] = []
-    ignored: list[str] = []
-    if walking:
-        roles = [_walk_role(manifest, changed, routes, review_files=review_files, design=design_files(manifest, diff))]
-        assigned = {WALK_ROLE: list(request.get("prior_findings") or [])}
-        assigned_comments = {WALK_ROLE: list(request.get("github_comments") or [])}
-    else:
-        roles = _specialist_roles(
-            manifest,
-            routes,
-            reviewer_root,
-            assigned=assigned,
-            assigned_comments=assigned_comments,
-            review_files=review_files,
-            notes=notes,
-            diff=diff,
-            omitted=omitted or {},
-        )
-        generic, ignored = _generic_role(
-            manifest,
-            changed,
-            routes,
-            renamed=renamed,
-            specialists_planned=bool(roles),
-            unowned=unowned,
-            unowned_comments=unowned_comments,
-            review_files=review_files,
-            generic_instructions=DEFAULT_GENERIC_INSTRUCTIONS if generic_instructions is None else generic_instructions,
-            notes=notes,
-            design=design_files(manifest, diff),
-        )
-        if generic is not None:
-            roles.append(generic)
-            assigned[GENERIC_SPECIALIST] = unowned
-            assigned_comments[GENERIC_SPECIALIST] = unowned_comments
+    roles, assigned, assigned_comments, ignored = _plan_roles(
+        request,
+        manifest,
+        routes,
+        reviewer_root,
+        diff,
+        renamed=renamed,
+        walking=walking,
+        review_files=review_files,
+        generic_instructions=DEFAULT_GENERIC_INSTRUCTIONS if generic_instructions is None else generic_instructions,
+        omitted=omitted or {},
+        notes=notes,
+    )
     # The manifest's issue-type categories apply to every role it plans, the generic reviewer's included; a plan
     # without them is as before.
     if manifest.get("finding_categories"):
