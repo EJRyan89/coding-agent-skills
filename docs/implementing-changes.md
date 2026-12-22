@@ -291,8 +291,10 @@ documents or to suites that cannot reach the mutants, carries the verdict, while
 a suite that reaches them, runs the mutants again, as it must to show the kill. The summary of a finished run, or of
 the run a carried verdict names, is the record for the head it names: read it, and for a
 surviving mutant on a line the pull request changed that alters behavior a caller relies on, such as a refusal or a line
-a document or test treats as a contract, add the test that kills it, or name it in the pull request with why it is
-equivalent. A mutant that only changes text no reader depends on needs neither, and no kill ratio is copied anywhere.
+a document or test treats as a contract, add the test that kills it, or name it with why it is equivalent, in the pull
+request's "Mutation survivors" comment once the gate has run, which may be after the merge, since the gate is not a
+required check and runs while the last `Validation` run does. A mutant that only changes text no reader depends on
+needs neither, and no kill ratio is copied anywhere.
 mutmut refuses Windows, so the mutants are made on Linux and run on a Linux leg for every module and on a Windows leg,
 which never runs mutmut, for each module whose behavior differs on Windows: `deployer/platform_support.py` and
 the ejryan89-skill-core seam modules `CLAUDE.md` names, each module that imports one, each that holds a
