@@ -1404,3 +1404,69 @@ class EffortOrderTests(unittest.TestCase):
         ):
             with self.subTest(base=base, raised=raised):
                 self.assertEqual(expected, review_config.higher_effort(base, raised))
+
+
+# The refusals' text, pinned as written rather than read back from the module under test.
+PI_SUPPORT_URL = "https://github.com/EJRyan89/coding-agent-skills/issues/4072"
+PI_HOST_REFUSAL = (
+    f"code review does not run in Pi yet; Pi support is in progress ({PI_SUPPORT_URL}); run this review from "
+    "Claude Code, Codex, or Copilot CLI and name that runtime with --host"
+)
+
+
+def pi_session_refusal(markers: str) -> str:
+    return (
+        f"this session runs in Pi, which sets {markers}, and a review records the runtime that runs it, so code "
+        "review refuses to run here; run it from Claude Code, Codex, or Copilot CLI started outside Pi"
+    )
+
+
+class PiSessionTests(unittest.TestCase):
+    """Pi marks every process it starts; code review refuses to run under those marks until Pi is supported."""
+
+    def test_the_markers_pi_sets_are_read_and_nothing_else(self) -> None:
+        cases = [
+            ({}, []),
+            ({"AI_AGENT": "pi"}, ["AI_AGENT"]),
+            ({"AI_AGENT": "Pi"}, ["AI_AGENT"]),
+            ({"AI_AGENT": " pi\n"}, ["AI_AGENT"]),
+            ({"AI_AGENT": "codex"}, []),
+            ({"AI_AGENT": "pip"}, []),
+            ({"AI_AGENT": ""}, []),
+            ({"PI_CODING_AGENT": "true"}, ["PI_CODING_AGENT"]),
+            ({"PI_CODING_AGENT": "1"}, ["PI_CODING_AGENT"]),
+            ({"PI_CODING_AGENT": ""}, []),
+            ({"AI_AGENT": "pi", "PI_CODING_AGENT": "true"}, ["AI_AGENT", "PI_CODING_AGENT"]),
+            ({"PI_CODING_AGENT_DIR": "agent folder", "ai_agent": "pi"}, []),
+        ]
+        for environ, expected in cases:
+            with self.subTest(environ=environ):
+                self.assertEqual(expected, review_config.pi_markers(environ))
+
+    def test_a_pi_session_is_refused_naming_its_markers_whatever_host_it_names(self) -> None:
+        for host in (None, "claude-code", "codex", "copilot-cli"):
+            for environ, markers in (
+                ({"AI_AGENT": "pi"}, "AI_AGENT"),
+                ({"PI_CODING_AGENT": "true"}, "PI_CODING_AGENT"),
+                ({"AI_AGENT": "pi", "PI_CODING_AGENT": "true"}, "AI_AGENT and PI_CODING_AGENT"),
+            ):
+                with self.subTest(host=host, environ=environ):
+                    with self.assertRaises(ConfigurationError) as raised:
+                        review_config.refuse_pi(environ, host)
+                    self.assertEqual(pi_session_refusal(markers), str(raised.exception))
+
+    def test_the_pi_host_is_refused_as_support_in_progress_with_or_without_the_markers(self) -> None:
+        for environ in ({}, {"AI_AGENT": "pi", "PI_CODING_AGENT": "true"}):
+            with self.subTest(environ=environ):
+                with self.assertRaises(ConfigurationError) as raised:
+                    review_config.refuse_pi(environ, "pi")
+                self.assertEqual(PI_HOST_REFUSAL, str(raised.exception))
+
+    def test_a_session_outside_pi_passes_with_any_supported_host(self) -> None:
+        for host in (None, "claude-code", "codex", "copilot-cli"):
+            with self.subTest(host=host):
+                self.assertIsNone(review_config.refuse_pi({"AI_AGENT": "codex", "PATH": "/usr/bin"}, host))
+
+    def test_the_pi_host_is_a_name_apart_from_the_runtimes_a_configuration_takes(self) -> None:
+        self.assertEqual("pi", review_config.PI_HOST)
+        self.assertNotIn("pi", review_config.RUNTIME_HOSTS)

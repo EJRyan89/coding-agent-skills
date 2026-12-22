@@ -1168,7 +1168,9 @@ class CrossSkillContractTests(unittest.TestCase):
         )
         pipeline = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_pipeline.py"
         host = declared_options(pipeline, "prepare_parser")["--host"]
-        self.assertEqual("sorted(RUNTIME_CAPABILITIES)", host["choices"])
+        # `pi` is a choice only so that prepare can refuse it as support in progress; the skill names the runtimes
+        # a review runs on, which are RUNTIME_CAPABILITIES' alone.
+        self.assertEqual("sorted({*RUNTIME_CAPABILITIES, PI_HOST})", host["choices"])
         runtime = (REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_runtime.py").read_text(
             encoding="utf-8"
         )

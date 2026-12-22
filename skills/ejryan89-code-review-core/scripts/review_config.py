@@ -15,7 +15,7 @@ import os
 import posixpath
 import re
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -71,6 +71,14 @@ PULL_NUMBER = r"[1-9][0-9]{0,9}"
 # matches a pull request only by a key whose repository is an identity, and sets only such a key.
 STATUS_OVERRIDE_KEY_PATTERN = re.compile(rf"[{REPOSITORY_CHARACTERS}]+/[{REPOSITORY_CHARACTERS}]+#{PULL_NUMBER}")
 RUNTIME_HOSTS = {"auto", "claude-code", "codex", "copilot-cli"}
+# Pi (https://github.com/earendil-works/pi) reads the runtime adapters under ~/.agents/skills too, but code review does
+# not run there yet: a Pi session cannot start the subagents a review's roles need, nor ask before a command runs, and a
+# review records the runtime that runs it. `--host pi` is refused as support in progress until that support lands, and
+# a session Pi started, which these variables mark in every process it starts (its environment-variables page), is
+# refused whatever runtime it names. AI_AGENT is a name several runtimes set, so only Pi's value counts there.
+PI_HOST = "pi"
+PI_SUPPORT_URL = "https://github.com/EJRyan89/coding-agent-skills/issues/4072"
+PI_MARKERS = ("AI_AGENT", "PI_CODING_AGENT")
 TOP_LEVEL_KEYS = {
     "schema_version",
     "default_repository_set",
@@ -221,6 +229,34 @@ class ConfigurationFieldError(FieldError, ConfigurationError):
 
 
 READ = FieldReader(ConfigurationFieldError)
+
+
+def pi_markers(environ: Mapping[str, str]) -> list[str]:
+    """The variables in `environ` that mark a process Pi started: AI_AGENT naming Pi, in any case and spacing, and
+    PI_CODING_AGENT set to any value, since Pi sets it to `true` and any other value fails closed."""
+    agent, coding_agent = PI_MARKERS
+    found = []
+    if environ.get(agent, "").strip().casefold() == PI_HOST:
+        found.append(agent)
+    if environ.get(coding_agent, ""):
+        found.append(coding_agent)
+    return found
+
+
+def refuse_pi(environ: Mapping[str, str], host: str | None) -> None:
+    """Refuse code review in a Pi session, or for `--host pi`, before any work: the host as support still in progress,
+    and a session Pi started as one that would record its review under another runtime's name."""
+    if host == PI_HOST:
+        raise ConfigurationError(
+            f"code review does not run in Pi yet; Pi support is in progress ({PI_SUPPORT_URL}); run this review from "
+            "Claude Code, Codex, or Copilot CLI and name that runtime with --host"
+        )
+    markers = pi_markers(environ)
+    if markers:
+        raise ConfigurationError(
+            f"this session runs in Pi, which sets {' and '.join(markers)}, and a review records the runtime that runs "
+            "it, so code review refuses to run here; run it from Claude Code, Codex, or Copilot CLI started outside Pi"
+        )
 
 
 # The default configuration file's name; update-pr-dashboard names its tracker record after the configuration file.
