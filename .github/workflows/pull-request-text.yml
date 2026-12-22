@@ -5,8 +5,10 @@ name: Pull request title and body
 # this job's check beside Validation. It runs on every event that changes the text and on every push, since the checks
 # also read the branch, and each run reads the text its own event carries in the payload, so the newest run is the
 # verdict on the newest text. Validation does not run on an edit, so an edit of the text never touches its legs. It
-# runs no pull_request_target, so a pull request's code never runs with the base repository's token or secrets, and
-# the job's command runs with no token in its environment.
+# runs on pull_request, never pull_request_target, so a run from a fork gets no secret and a token that can only
+# read. A branch of this repository can change this job in its own pull request, as it can any workflow, so review
+# of that change is what holds it; as written, the job reads `contents` alone, its pinned actions read with that
+# read-only token as their default, and its command runs with no token in its environment.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
