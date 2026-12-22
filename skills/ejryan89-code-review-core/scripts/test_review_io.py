@@ -134,6 +134,34 @@ class ReadJsonTests(unittest.TestCase):
         self.assertEqual([], waits)
 
 
+class ReadDiffTests(unittest.TestCase):
+    """read_diff, the one reader of a run's diff.patch, judges the kind before anything opens it."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / "diff.patch"
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+    def test_a_fifo_is_not_a_file_before_anything_opens_it(self) -> None:
+        # read_bytes() on a FIFO with no writer blocked every step that reads the diff.
+        os.mkfifo(self.path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        with writers_opened(self.path) as opened, self.assertRaises(file_presence.NotAFile):
+            review_io.read_diff(self.path)
+        self.assertEqual([], opened)
+
+    def test_a_folder_is_not_a_file(self) -> None:
+        self.path.mkdir()
+        with self.assertRaises(file_presence.NotAFile) as caught:
+            review_io.read_diff(self.path)
+        self.assertEqual(errno.EISDIR, caught.exception.errno)
+
+    def test_a_file_is_read_with_each_byte_that_is_not_utf_8_replaced(self) -> None:
+        self.path.write_bytes(b"+caf\xc3\xa9 \xff\n")
+        self.assertEqual("+caf\u00e9 \ufffd\n", review_io.read_diff(self.path))
+
+
 class ReadJsonRefusedForAMomentTests(unittest.TestCase):
     """read_json of a file whose read another process refuses for a moment, as Windows refuses one that meets a
     replace through atomic_file, such as a concurrent run's write of the batch state or the dashboard's record."""
