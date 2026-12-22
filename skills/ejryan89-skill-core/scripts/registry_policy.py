@@ -18,8 +18,11 @@ PLATFORM_ALLOWED = {
     "module is absent and there is no value to read",
     "sys.platform": "only Windows has the registry winreg reads",
 }
+INDIRECTION_ALLOWED = {
+    "registry": "hands back the winreg module as a value, so the suite stands in for it on every platform, where the "
+    "module is absent",
+}
 
-HIVES = {"HKLM": "HKEY_LOCAL_MACHINE", "HKCU": "HKEY_CURRENT_USER"}
 POLICY_KEY = "SOFTWARE\\Policies\\ClaudeCode"
 POLICY_VALUE = "Settings"
 
@@ -45,9 +48,8 @@ def policy_text(hive: str) -> str | None:
     if winreg is None:
         return None
     try:
-        with winreg.OpenKey(
-            getattr(winreg, HIVES[hive]), POLICY_KEY, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY
-        ) as key:
+        root = winreg.HKEY_LOCAL_MACHINE if hive == "HKLM" else winreg.HKEY_CURRENT_USER
+        with winreg.OpenKey(root, POLICY_KEY, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
             value, kind = winreg.QueryValueEx(key, POLICY_VALUE)
     except FileNotFoundError:
         return None
