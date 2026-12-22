@@ -120,7 +120,9 @@ Before anything is written to GitHub, a last line `FAILED <reason>` refuses, for
 code-review configuration does not name, a pull request that is not open, and a digest that is not the request's.
 `review` also refuses a finding the record or file does not hold or one named twice, a findings file naming another
 pull request, a review or findings file whose head is not the pull request's head now, a head that moved while its
-diff was read, and a finding on a line the pull request does not add or change at its head (naming each). It reads
+diff was read, and a finding on a line the pull request does not add or change at its head (naming each). A finding
+on a binary the review cannot read, which names the file's line 1 though its diff shows no line, is refused as one no
+review comment can be placed on, naming the remedy: post it by hand as a comment on the file. It reads
 the pull request's diff as `prepare` reads it for a review: from GitHub's diff endpoint, or, for a pull request over
 one of the endpoint's limits, from git in the repository's configured `checkout_path`, fetching the head there when
 it is not local, else from GitHub's files API, so a pull request a review could read can have its findings posted.
@@ -397,6 +399,12 @@ A matching file is recorded in the snapshot's manifest as a `configured` exclusi
 
 ```json
 "unreviewed_suffixes": [".nupkg", ".bin"]
+```
+
+Such a file is still a change, so its reviewer is told what `prepare` could prove about it: whether the change adds, changes, deletes, or renames it, which build and installer files of the head name it, and, for one it adds, whether an earlier commit of the pull request deleted it. A binary added again after the branch deleted it, or one no build file names while a package the repository references would supply it, is then something the reviewer raises a finding on, at line 1 of the file, which it may name only for such a file. `binary_reference_globs`, in a repository's entry, optionally adds glob patterns over a file's name, matched ignoring case, to the build and installer files the suite already looks in, as the [contract](code-review-operations-contract.md#configuration) lists them: a repository whose release manifests name the files it ships lists them here. For example:
+
+```json
+"binary_reference_globs": ["*.manifest", "release-*.list"]
 ```
 
 `batch_size`, in a repository's entry, optionally bounds how many of its pull requests one batch run reviews: a positive integer, or `null`, the default, for no bound. A repository that receives more pull requests than one run reviews well is reviewed in chunks of that size, the oldest first, and each run's `LISTED` line counts the rest as `deferred`; run `review-prs` again to take the next chunk. Nothing is skipped, because the watermark never moves past a deferred merged pull request. `enumerate --batch-size N` overrides it for one run. For example:

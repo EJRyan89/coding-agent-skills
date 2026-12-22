@@ -52,6 +52,7 @@ from github_client import GitHubClient, GitHubError, replace_undecodable
 from github_remote import github_repository
 from link_probe import is_link_or_junction
 from path_containment import posix_within, relative_within, resolved_path, strictly_resolved_path, within
+from review_binaries import BinaryFacts
 from review_config import (
     REVIEWER_EFFORT_ORDER,
     REVIEWER_EFFORTS,
@@ -3498,6 +3499,8 @@ class RequestCoverage(TypedDict):
 
     unavailable_sources: list[str]
     unreviewed_files: dict[str, str]
+    # Each unreviewed file's facts, as `review_binaries.gather` gives them, which prepare adds when there is any.
+    binary_facts: NotRequired[dict[str, BinaryFacts | None]]
 
 
 class AdapterRequest(TypedDict):

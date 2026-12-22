@@ -1157,6 +1157,50 @@ class GitHubDocumentTests(unittest.TestCase):
                     self.assertEqual([], calls)
                     self.assertEqual(0, client.call_count)
 
+    def test_the_pull_request_s_commits_are_read_with_whether_github_listed_them_all(self) -> None:
+        commits = [{"sha": f"{index:040x}"} for index in range(3)]
+        client, calls = self._client([commits])
+        self.assertEqual(({f"{index:040x}" for index in range(3)}, True), client.list_pull_commit_ids("Example/One", 7))
+        self.assertEqual(
+            [["gh", "api", "--paginate", "--slurp", "repos/example/one/pulls/7/commits?per_page=100"]], calls
+        )
+        # GitHub lists at most PULL_COMMITS_LISTED commits of a pull request, so a list that long may be cut.
+        listed = [{"sha": f"{index:040x}"} for index in range(review_github.PULL_COMMITS_LISTED)]
+        client, _ = self._client([listed[:100], listed[100:200], listed[200:]])
+        self.assertFalse(client.list_pull_commit_ids("example/one", 7)[1])
+
+    def test_a_path_s_commits_are_read_newest_first_from_the_head(self) -> None:
+        head = "a" * 40
+        client, calls = self._client([{"sha": "b" * 40}, {"sha": "c" * 40}])
+        self.assertEqual(["b" * 40, "c" * 40], client.list_path_commit_ids("example/one", head, "native/x 1.dll"))
+        self.assertEqual(
+            [["gh", "api", f"repos/example/one/commits?sha={head}&path=native/x%201.dll&per_page=100"]], calls
+        )
+
+    def test_a_commit_s_removed_paths_are_read_from_every_page_of_its_files(self) -> None:
+        sha = "d" * 40
+        pages = [
+            {"files": [{"filename": "a.dll", "status": "removed"}, {"filename": "b.dll", "status": "added"}]},
+            {"files": [{"filename": "c.dll", "status": "removed"}]},
+        ]
+        client, calls = self._client(pages)
+        self.assertEqual({"a.dll", "c.dll"}, client.removed_paths("example/one", sha))
+        self.assertEqual(
+            [["gh", "api", "--paginate", "--slurp", f"repos/example/one/commits/{sha}?per_page=100"]], calls
+        )
+
+    def test_the_commit_reads_refuse_malformed_answers(self) -> None:
+        for name, arguments, value, message in (
+            ("list_pull_commit_ids", ("example/one", 7), [[{"sha": 1}]], "pages[0][0].sha"),
+            ("list_path_commit_ids", ("example/one", "a" * 40, "x.dll"), [{}], "commits[0].sha"),
+            ("removed_paths", ("example/one", "a" * 40), [{"files": [{"status": "removed"}]}], "filename"),
+        ):
+            with self.subTest(read=name):
+                client, _ = self._client(value)
+                with self.assertRaises(GitHubFieldError) as context:
+                    getattr(client, name)(*arguments)
+                self.assertIn(message, str(context.exception))
+
     def test_merge_base_rejects_malformed_compare_responses(self) -> None:
         sha = "compare.merge_base_commit.sha"
         values: tuple[tuple[Any, str], ...] = (
