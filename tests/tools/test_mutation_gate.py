@@ -5607,6 +5607,127 @@ def test_a_selections_reach_deal_that_the_select_step_does_not_write_is_refused(
     assert str(refused.value) == message
 
 
+def reach_selection() -> Selected:
+    """dealt_selection at a commit, as the select step records one."""
+    return replace(dealt_selection(), head="cd" * 20)
+
+
+READ_REACH_OF = Reach(
+    2.5,
+    {PATH_MODULE: frozenset({4, 5})},
+    {PATH_MODULE: {4: frozenset({"tests/a.py::test_one", "tests/a.py::test_two"})}},
+    3,
+)
+
+
+def reach_run(**changes: Any) -> Any:
+    """The Linux leg's first reach shard of reach_selection, which measured tests/a.py."""
+    run = mutation_gate.ReachRun(LINUX_LEG, 1, 2, "cd" * 20, {"tests/a.py": READ_REACH_OF}, {}, [])
+    return replace(run, **changes)
+
+
+def read_reach_record(record: dict[str, Any], leg: str = LINUX_LEG, shard: int = 1) -> Any:
+    with tempfile.TemporaryDirectory() as temporary:
+        path = Path(temporary) / "record.json"
+        path.write_text(json.dumps(record), encoding="utf-8")
+        return mutation_gate.read_reach(path, reach_selection(), leg, shard)
+
+
+def test_a_reach_shards_record_reads_back_as_it_was_written() -> None:
+    written = mutation_gate.reach_record(reach_run())
+    assert written["reach"]["tests/a.py"] == {
+        "seconds": 2.5,
+        "collected": 3,
+        "lines": {PATH_MODULE: [4, 5]},
+        "tests": {PATH_MODULE: {"4": ["tests/a.py::test_one", "tests/a.py::test_two"]}},
+    }
+    assert read_reach_record(written) == reach_run()
+    failed = reach_run(reach={}, failed_suites={"tests/a.py": "failed unmutated with exit code 1"})
+    assert read_reach_record(mutation_gate.reach_record(failed)) == failed
+    unmeasured = reach_run(reach={}, unmeasured_suites=["tests/a.py"])
+    assert read_reach_record(mutation_gate.reach_record(unmeasured)) == unmeasured
+    windows = mutation_gate.ReachRun(WINDOWS_LEG, 1, 1, "cd" * 20, {"tests/b.py": READ_REACH_OF}, {}, [])
+    assert read_reach_record(mutation_gate.reach_record(windows), WINDOWS_LEG) == windows
+
+
+def test_a_reach_shard_that_stopped_partway_leaves_the_suites_it_did_not_reach_unmeasured() -> None:
+    stopped = reach_run(reach={}, ended=False)
+    assert read_reach_record(mutation_gate.reach_record(stopped)) == replace(stopped, unmeasured_suites=["tests/a.py"])
+    # A shard whose step left no record measured nothing.
+    assert mutation_gate.unwritten_reach(LINUX_LEG, reach_selection(), 2) == mutation_gate.ReachRun(
+        LINUX_LEG, 2, 2, "cd" * 20, {}, {}, ["tests/b.py"], ended=False
+    )
+
+
+REACH_AT = ("reach", "tests/a.py")
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "message"),
+    [
+        (("leg",), WINDOWS_LEG, "record.json holds the Windows leg's reach, not the Linux leg's"),
+        (("shard",), 2, "record.json holds shard 2 of the Linux leg's reach, not shard 1"),
+        (("shards",), 3, "record.json deals the Linux leg's reach into 3 shards, not the 2 its selection deals"),
+        (("head",), "ef" * 20, f"record.json measured the reach at {'ef' * 20}, not {'cd' * 20}, the selection's"),
+        (
+            ("reach", "tests/b.py"),
+            {"seconds": 1, "collected": 0, "lines": {}, "tests": {}},
+            "record.json.reach.tests/b.py must be a suite of the shard, found tests/b.py",
+        ),
+        (
+            ("failed_suites",),
+            {"tests/a.py": "x"},
+            "record.json.failed_suites.tests/a.py must be a suite the record names once, found it twice",
+        ),
+        (
+            (*REACH_AT, "lines", "tools/other.py"),
+            [1],
+            "record.json.reach.tests/a.py.lines.tools/other.py must be a module the leg mutates, found tools/other.py",
+        ),
+        (
+            (*REACH_AT, "lines", PATH_MODULE),
+            [0],
+            "record.json.reach.tests/a.py.lines.tools/paths.py[0] must be an integer of at least 1, found integer 0",
+        ),
+        (
+            (*REACH_AT, "seconds"),
+            -1,
+            "record.json.reach.tests/a.py.seconds must be a number of at least 0, found -1",
+        ),
+        (
+            (*REACH_AT, "tests", PATH_MODULE, "9"),
+            ["t"],
+            "record.json.reach.tests/a.py.tests.tools/paths.py.9 must be a line the suite executed, found 9",
+        ),
+        (
+            (*REACH_AT, "tests", PATH_MODULE, "four"),
+            ["t"],
+            "record.json.reach.tests/a.py.tests.tools/paths.py.four must be a line the suite executed, found four",
+        ),
+        (
+            (*REACH_AT, "tests", PATH_MODULE, "4"),
+            [""],
+            "record.json.reach.tests/a.py.tests.tools/paths.py.4[0] must be a non-empty string, found an empty string",
+        ),
+    ],
+)
+def test_a_reach_record_the_reach_step_does_not_write_is_refused(
+    path: Sequence[str | int], value: object, message: str
+) -> None:
+    with pytest.raises(RecordError) as refused:
+        read_reach_record(set_field(mutation_gate.reach_record(reach_run()), path, value))
+    assert str(refused.value) == message
+
+
+def test_a_finished_reach_record_that_names_no_outcome_of_a_suite_or_names_a_shard_never_dealt_is_refused() -> None:
+    with pytest.raises(RecordError) as refused:
+        read_reach_record(mutation_gate.reach_record(reach_run(reach={})))
+    assert str(refused.value) == "record.json ended without measuring tests/a.py, which its shard was dealt"
+    with pytest.raises(RecordError) as refused:
+        read_reach_record(mutation_gate.reach_record(reach_run(shard=3)), shard=3)
+    assert str(refused.value) == "the selection deals the Linux leg's reach into 2 shards, so it has no shard 3"
+
+
 @pytest.mark.parametrize(
     ("path", "value", "message"),
     [
@@ -6516,7 +6637,9 @@ class ShardStepFixtures(unittest.TestCase):
                 mock.patch("sys.stdout", io.StringIO()) as printed,
             ):
                 self.assertEqual(0, mutation_gate.main(["select", str(folder)], {"GITHUB_OUTPUT": str(outputs)}))
-            self.assertEqual("linux=[1, 2]\nwindows=[]\nlinux_reach=[]\nwindows_reach=[]\n", outputs.read_text(encoding="utf-8"))
+            self.assertEqual(
+                "linux=[1, 2]\nwindows=[]\nlinux_reach=[]\nwindows_reach=[]\n", outputs.read_text(encoding="utf-8")
+            )
             self.assertIn("The Linux leg runs in 2 shards\n", printed.getvalue())
             with (
                 mock.patch.object(Gate, "leg", return_value=shard) as leg,
@@ -6948,7 +7071,9 @@ def test_the_windows_legs_step_runs_its_own_shards_and_the_select_step_names_the
         outputs = Path(temporary) / "outputs.txt"
         with mock.patch.object(Gate, "selection", return_value=MIXED), mock.patch("sys.stdout", io.StringIO()):
             mutation_gate.main(["select", str(Path(temporary) / "handed on")], {"GITHUB_OUTPUT": str(outputs)})
-        assert outputs.read_text(encoding="utf-8") == "linux=[1, 2, 3]\nwindows=[1, 2]\nlinux_reach=[]\nwindows_reach=[]\n"
+        assert (
+            outputs.read_text(encoding="utf-8") == "linux=[1, 2, 3]\nwindows=[1, 2]\nlinux_reach=[]\nwindows_reach=[]\n"
+        )
 
 
 def test_a_whole_legs_record_of_a_selection_dealt_into_shards_reads_as_one_shard() -> None:

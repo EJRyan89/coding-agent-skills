@@ -544,6 +544,7 @@ MUTANTS_FILE = "mutants.json"
 OUTCOMES_FILE = "outcomes-{leg}.json"
 SHARD_FILE = "outcomes-{leg}-{shard}.json"
 LOCAL_FILE = "local-{leg}.json"
+REACH_FILE = "reach-{leg}-{shard}.json"
 STATUSES = (KILLED, TIMED_OUT, SURVIVED, NOT_REACHED, NOT_RUN, ERRORED)
 # Why a leg left a mutant not run: its leg step stopped before its end, the local run that ran it again did, or a cap,
 # the leg's or the local run's, cut the run short, which is the one cause a step that reached its end leaves; and how
@@ -771,6 +772,23 @@ class LegRun:
         against no mutant, so it might have killed one that survived or that no suite reached, as an unmeasured suite
         might."""
         return self.local.failed_suites if self.local else self.failed_suites
+
+
+@dataclass
+class ReachRun:
+    """One reach shard's run of a leg's reaching suites, unmutated under coverage: the leg, the shard, from 1, of
+    `shards`, the commit it measured at, each suite's reach it measured, the suites that failed unmutated, each with
+    why, and those its cap left unmeasured, and whether its step reached its end, which a record it writes as it goes
+    does not, so a suite of the shard it names no outcome of is unmeasured."""
+
+    leg: str
+    shard: int
+    shards: int
+    head: str
+    reach: dict[str, Reach]
+    failed_suites: dict[str, str]
+    unmeasured_suites: list[str]
+    ended: bool = True
 
 
 def judged_outcomes(leg: LegRun) -> dict[str, list[Outcome]]:
@@ -2546,6 +2564,28 @@ def local_name(leg: str) -> str:
     return LOCAL_FILE.format(leg=leg.casefold())
 
 
+def reach_name(leg: str, shard: int) -> str:
+    return REACH_FILE.format(leg=leg.casefold(), shard=shard)
+
+
+def reach_shard_suites(leg: str, selected: Selected, shard: int) -> tuple[str, ...]:
+    """The suites the selection deals to reach shard `shard`, from 1, of a leg; a shard it never dealt stops the
+    step or the read."""
+    shards = selected.reach.get(leg, ())
+    if not 1 <= shard <= len(shards):
+        raise RecordError(
+            f"the selection deals the {leg} leg's reach into {len(shards)} shards, so it has no shard {shard}"
+        )
+    return shards[shard - 1]
+
+
+def unwritten_reach(leg: str, selected: Selected, shard: int) -> ReachRun:
+    """The run of a reach shard, from 1, of a leg whose step left no record, as one stopped before its first suite:
+    every suite dealt to it unmeasured."""
+    suites = reach_shard_suites(leg, selected, shard)
+    return ReachRun(leg, shard, len(selected.reach[leg]), selected.head, {}, {}, list(suites), ended=False)
+
+
 def joined_shards(leg: str, selected: Selected, shards: Sequence[LegRun]) -> LegRun:
     """A leg's run from each of its shards' runs, in shard order: each module's outcomes at the places of its
     mutants, the shard that ran each place, the shards' workers and estimates summed, their longest time, and each
@@ -2935,6 +2975,36 @@ def leg_record(leg: LegRun) -> dict[str, Any]:
     }
 
 
+def measured_record(measured: Reach) -> dict[str, Any]:
+    """A suite's reach as a reach shard hands it on: its seconds, the count of tests pytest listed, each changed
+    module's lines it executed, and, for each line only the suite's own tests executed, those tests, each line by its
+    number in decimal."""
+    return {
+        "seconds": measured.seconds,
+        "collected": measured.collected,
+        "lines": {module: sorted(lines) for module, lines in measured.lines.items()},
+        "tests": {
+            module: {str(line): sorted(tests) for line, tests in sorted(by_line.items())}
+            for module, by_line in measured.tests.items()
+        },
+    }
+
+
+def reach_record(run: ReachRun) -> dict[str, Any]:
+    """A reach shard's run as the reach step hands it to the deal, the legs, and the join, and whether the step
+    reached its end, which a record it writes as it goes does not."""
+    return {
+        "leg": run.leg,
+        "shard": run.shard,
+        "shards": run.shards,
+        "head": run.head,
+        "ended": run.ended,
+        "reach": {suite: measured_record(measured) for suite, measured in run.reach.items()},
+        "failed_suites": run.failed_suites,
+        "unmeasured_suites": run.unmeasured_suites,
+    }
+
+
 def local_record(leg: str, local: LocalRun) -> dict[str, Any]:
     """A local run as the unrun step writes it beside the record of the leg it completed, whether it reached its end,
     which a record it writes as it goes does not, and, for one that resumed a stopped run, the places it kept."""
@@ -3054,6 +3124,85 @@ def read_leg(path: Path, selected: Selected, leg: str, shard: int = 0) -> LegRun
     )
     refuse_unjudged_suites(path.name, "leg", run.outcomes, run.failed_suites, run.unmeasured_suites)
     return run
+
+
+def read_measured(value: object, where: str, modules: Collection[str]) -> Reach:
+    """A suite's reach as measured_record writes it: its lines only of modules the leg mutates, and its tests only at
+    lines it executed, each named by its number in decimal."""
+    entry = READ.json_object(value, where, required=("seconds", "collected", "lines", "tests"))
+    seconds = READ.number(entry["seconds"], f"{where}.seconds")
+    if seconds < 0:
+        raise READ.fail(f"{where}.seconds", "a number of at least 0", str(seconds))
+    lines: dict[str, frozenset[int]] = {}
+    for module, listed in READ.json_object(entry["lines"], f"{where}.lines").items():
+        if module not in modules:
+            raise READ.fail(f"{where}.lines.{module}", "a module the leg mutates", module)
+        lines[module] = frozenset(READ.array(listed, f"{where}.lines.{module}", at_least(1)))
+    tests: dict[str, dict[int, frozenset[str]]] = {}
+    for module, by_line in READ.json_object(entry["tests"], f"{where}.tests").items():
+        executed = lines.get(module, frozenset())
+        found: dict[int, frozenset[str]] = {}
+        for key, named in READ.json_object(by_line, f"{where}.tests.{module}").items():
+            at = f"{where}.tests.{module}.{key}"
+            line = whole_number.parse(key)
+            # measured_record writes a line as str() does, so a number written any other way is not its key.
+            if line is None or str(line) != key or line not in executed:
+                raise READ.fail(at, "a line the suite executed", key)
+            found[line] = frozenset(READ.array(named, at, READ.string))
+        tests[module] = found
+    return Reach(seconds, lines, tests, READ.integer(entry["collected"], f"{where}.collected", minimum=0))
+
+
+def read_reach(path: Path, selected: Selected, leg: str, shard: int) -> ReachRun:
+    """The run the reach step of reach shard `shard`, from 1, of `leg` wrote: a record that names another leg, another
+    shard, another count of shards than the selection deals, or another commit than the selection's, a suite the
+    selection does not deal the shard or one it names twice, or a line of a module the leg does not mutate stops the
+    read, and one that reached its end naming no outcome of a suite dealt to it too. A suite a record written as the
+    step went names no outcome of is unmeasured."""
+    suites = reach_shard_suites(leg, selected, shard)
+    fields = ("leg", "shard", "shards", "head", "ended", "reach", "failed_suites", "unmeasured_suites")
+    record = read_record(path, fields)
+    name = READ.one_of(record["leg"], f"{path.name}.leg", LEGS)
+    if name != leg:
+        raise RecordError(f"{path.name} holds the {name} leg's reach, not the {leg} leg's")
+    number = READ.integer(record["shard"], f"{path.name}.shard", minimum=1)
+    if number != shard:
+        raise RecordError(f"{path.name} holds shard {number} of the {leg} leg's reach, not shard {shard}")
+    count = READ.integer(record["shards"], f"{path.name}.shards", minimum=1)
+    dealt = len(selected.reach[leg])
+    if count != dealt:
+        raise RecordError(
+            f"{path.name} deals the {leg} leg's reach into {count} shards, not the {dealt} its selection deals"
+        )
+    head = READ.hex_digest(record["head"], f"{path.name}.head", 40, 64)
+    if head != selected.head:
+        raise RecordError(f"{path.name} measured the reach at {head}, not {selected.head}, the selection's")
+    modules = frozenset(chosen.module for chosen in leg_modules(leg, selected))
+    named: set[str] = set()
+
+    def once(suite: str, where: str) -> str:
+        if suite not in suites:
+            raise READ.fail(where, "a suite of the shard", suite)
+        if suite in named:
+            raise READ.fail(where, "a suite the record names once", "it twice")
+        named.add(suite)
+        return suite
+
+    reach = {
+        once(suite, f"{path.name}.reach.{suite}"): read_measured(value, f"{path.name}.reach.{suite}", modules)
+        for suite, value in READ.json_object(record["reach"], f"{path.name}.reach").items()
+    }
+    failed = read_failed(record["failed_suites"], f"{path.name}.failed_suites")
+    for suite in failed:
+        once(suite, f"{path.name}.failed_suites.{suite}")
+    unmeasured = READ.array(record["unmeasured_suites"], f"{path.name}.unmeasured_suites", READ.string)
+    for index, suite in enumerate(unmeasured):
+        once(suite, f"{path.name}.unmeasured_suites[{index}]")
+    ended = READ.boolean(record["ended"], f"{path.name}.ended")
+    left = [suite for suite in suites if suite not in named]
+    if left and ended:
+        raise RecordError(f"{path.name} ended without measuring {left[0]}, which its shard was dealt")
+    return ReachRun(leg, shard, count, head, reach, failed, [*unmeasured, *left], ended)
 
 
 def refuse_unjudged_suites(
