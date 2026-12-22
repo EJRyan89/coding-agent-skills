@@ -2008,6 +2008,50 @@ class BehavioralConstraintTests(unittest.TestCase):
             with self.subTest(not_a_gate=not_a_gate):
                 self.assertEqual(1, len(gate_warnings(not_a_gate)))
 
+    def test_the_rules_are_read_without_the_block_comments_claude_code_strips(self) -> None:
+        # The memory page, "How CLAUDE.md files load": "Block-level HTML comments (<!-- maintainer notes -->) in
+        # CLAUDE.md files are stripped before the content is injected into Claude's context", and "Comments inside
+        # code blocks are preserved". The rules a block comment holds are not the agent's.
+        rules = "Never disable a failing check.\nNever work around a failing check.\nEvery check must pass.\n"
+        base = "# CLAUDE.md\n\n## Maintaining AI Agent Config\n\nRun the generator.\n\n"
+
+        def warnings(text: str) -> list[str]:
+            (self.root / "CLAUDE.md").write_text(base + text, encoding="utf-8")
+            return [f.message for f in audit.audit(self.root).findings if f.check == "behavioral"]
+
+        every_rule_missing = [
+            "No 'never disable/suppress' rule found",
+            "No rule forbidding workarounds for failing checks "
+            "(skip or expected-failure markers, weakened gates, TODO comments)",
+            "No quality gate found (a coverage threshold, a lint severity level, or a rule that every check must pass)",
+        ]
+        self.assertEqual(every_rule_missing, warnings(f"<!--\n{rules}-->\n"))
+        self.assertEqual(every_rule_missing, warnings(f"Overview.\n\n<!-- {rules} -->\n\nMore.\n"))
+        # A comment the agent sees, inside code, holds rules it reads; so does the text a block comment's line holds
+        # after its -->.
+        self.assertEqual([], warnings(f"```text\n<!--\n{rules}-->\n```\n"))
+        self.assertEqual([], warnings(f"<!-- notes --> {rules}"))
+        # Where the audit does not read the comment as Claude Code's lexer surely does, it keeps the text, so a rule
+        # there is never reported missing: a comment that does not close, one inside a paragraph, and one within a
+        # line.
+        self.assertEqual([], warnings(f"<!--\n{rules}"))
+        self.assertEqual([], warnings(f"Overview.\n<!--\n{rules}-->\n"))
+        self.assertEqual([], warnings(f"Overview <!-- {rules.replace(chr(10), ' ')} --> text.\n"))
+
+    def test_the_injected_text_is_the_file_without_its_block_comments(self) -> None:
+        cases = {
+            "<!-- a -->\nkept\n": "\nkept\n",
+            "<!-- a --> b <!-- c -->\nkept\n": " b \nkept\n",
+            "kept\n\n<!--\na\n-->\n": "kept\n\n\n",
+            "\ufeff<!-- a -->\nkept\n": "\nkept\n",
+            "```\n<!-- a -->\n```\n": "```\n<!-- a -->\n```\n",
+            "kept <!-- a -->\n": "kept <!-- a -->\n",
+            "<!-- open\nkept\n": "<!-- open\nkept\n",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, audit.claude_injected_text(text))
+
 
 # ---------------------------------------------------------------------------
 # Collision tests

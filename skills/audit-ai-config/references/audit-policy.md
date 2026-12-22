@@ -132,7 +132,7 @@ In a conforming repository, optional manifest `runtimeRoles` must map `copilot_c
 
 ### 9. Behavioral Constraints (`behavioral`)
 
-In a conforming repository only, since these are the scheme's own repository's rules: `WARNING` when `CLAUDE.md` lacks a "never disable" or "never suppress" rule, a rule forbidding workarounds for failing checks, or a quality gate (a coverage threshold, a lint severity level, or a rule that every check must pass). Gate detection is a text heuristic.
+In a conforming repository only, since these are the scheme's own repository's rules: `WARNING` when `CLAUDE.md` lacks a "never disable" or "never suppress" rule, a rule forbidding workarounds for failing checks, or a quality gate (a coverage threshold, a lint severity level, or a rule that every check must pass). Gate detection is a text heuristic. Each `CLAUDE.md` is read as Claude Code injects it: without its front matter and without each block-level HTML comment, which the memory page says Claude Code strips, so a rule kept only inside one is reported missing. A comment is stripped where the import reader of check 12 reads a comment block: one opening at a block's start, after a blank line or at the file's start, and closed by `-->`. A comment inside code, one within a line, one a paragraph, list item, or blockquote holds, and one that does not close are kept, so a rule there is read as the agent's and never reported missing, though Claude Code may strip some of them.
 
 **Why**: These guardrails stop agents from weakening the repository's own quality standards.
 

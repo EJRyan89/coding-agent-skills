@@ -2108,11 +2108,12 @@ def _has_claude_md(root: Path) -> bool:
     return any(found_file(root, root / name) for name in CLAUDE_MD_FILES)
 
 
-def claude_md_text(root: Path) -> tuple[str, str] | None:
-    """The first CLAUDE.md Claude Code reads, as a path, and the text of every one it reads, or None when there is
-    none it can read; the inventory reports one it cannot read or examine as an ERROR."""
+def claude_md_text(root: Path, view: Callable[[str], str] | None = None) -> tuple[str, str] | None:
+    """The first CLAUDE.md Claude Code reads, as a path, and the text of every one it reads, each through `view` when
+    one is given, or None when there is none it can read; the inventory reports one it cannot read or examine as an
+    ERROR."""
     found = [(name, read_text_or_none(root, root / name)) for name in CLAUDE_MD_FILES if found_file(root, root / name)]
-    texts = [text for _, text in found if text is not None]
+    texts = [text if view is None else view(text) for _, text in found if text is not None]
     return (found[0][0], "\n".join(texts)) if texts else None
 
 
@@ -3844,6 +3845,24 @@ def read_claude_imports(text: str) -> ClaudeImports:
     its line ends read as marked reads them, is read from its start: blank lines are passed over, a fence at a line's
     start is skipped to its closing, a comment block at a line's start to its end, what is left of it once its comments
     are taken out named as unknown, and any other line starts a chunk, read by `_ImportReading.chunk`."""
+    return _claude_reading(text).result()
+
+
+def claude_injected_text(text: str) -> str:
+    """A CLAUDE.md as Claude Code injects it into the agent's context, as far as the import reader reads its blocks:
+    what its loader leaves of the file (`_lexed_body`), line ends read as marked reads them, without each comment a
+    comment block at a block's start closes, which the memory page says are stripped. A comment in code, one within a
+    line, one a paragraph or other block holds, and one that does not close are kept, where the reader does not place
+    a comment block surely, so a rule they hold is read as the agent's."""
+    reading = _claude_reading(text)
+    kept = reading.text
+    for start, end in reversed(reading.stripped):
+        kept = kept[:start] + kept[end:]
+    return kept
+
+
+def _claude_reading(text: str) -> _ImportReading:
+    """The import reader's walk of a CLAUDE.md (`read_claude_imports`)."""
     lines = _lexed_body(text).replace("\r\n", "\n").replace("\r", "\n").split("\n")
     reading = _ImportReading(lines)
     index = 0
@@ -3857,7 +3876,7 @@ def read_claude_imports(text: str) -> ClaudeImports:
             index = reading.comment(index)
         else:
             index = reading.chunk(index)
-    return reading.result()
+    return reading
 
 
 def _lexed_body(text: str) -> str:
@@ -3925,6 +3944,8 @@ class _ImportReading:
     lines: list[str]
     loaded: list[str] = field(default_factory=list)
     unknown: dict[str, bool] = field(default_factory=dict)
+    # Where each comment a comment block closes starts and ends in `text`, which Claude Code strips.
+    stripped: list[tuple[int, int]] = field(default_factory=list)
     text: str = field(init=False)
     starts: list[int] = field(init=False)
 
@@ -3951,10 +3972,16 @@ class _ImportReading:
         its comments are taken out as unknown; the index of the line after it. A comment that does not close reaches to
         the end."""
         # _line_kind read the line as a comment's opening, where the first match starts.
-        raw = next(COMMENT_BLOCK.finditer(self.text, self.starts[index])).group()
+        block = next(COMMENT_BLOCK.finditer(self.text, self.starts[index]))
+        raw = block.group()
         if COMMENT_CLOSER not in raw:
             return self.to_end(index)
         self.name_unknown(_without_closed_comments(raw))
+        closed = raw[: raw.rfind(COMMENT_CLOSER) + len(COMMENT_CLOSER)]
+        self.stripped.extend(
+            (block.start() + comment.start(), block.start() + comment.end())
+            for comment in CLOSED_COMMENT.finditer(closed)
+        )
         return index + raw.count("\n") + (0 if raw.endswith("\n") else 1)
 
     def chunk(self, index: int) -> int:
@@ -4631,8 +4658,9 @@ QUALITY_GATE_PATTERNS = (
 
 
 def check_behavioral_constraints(root: Path) -> list[Finding]:
+    """The rules the agent reads in CLAUDE.md, each file read as Claude Code injects it (`claude_injected_text`)."""
     findings: list[Finding] = []
-    claude_md = claude_md_text(root)
+    claude_md = claude_md_text(root, claude_injected_text)
     if claude_md is None:  # absent, or unreadable, which the inventory reports as an ERROR
         return findings
     path, content = claude_md
