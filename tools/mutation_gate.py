@@ -242,6 +242,7 @@ import importlib
 import importlib.metadata
 import io
 import itertools
+import math
 import os
 import queue
 import re
@@ -271,12 +272,20 @@ import python_reader
 import whole_number
 from bounded_process import run_bounded
 from console import run_main
+from dealing import deal
 from duplication import SANCTION_SUFFIX
 from flat_text import flat_text
 from fsops_platform import PLATFORM_ALLOWANCE, platform_tokens_named
 from git_client import GitClient, output_line
 from job_pool import append_step_summary, worker_count
-from job_selection import host_job_seconds, imported_names, importers, python_imports, reached_suites
+from job_selection import (
+    host_job_seconds,
+    imported_names,
+    importers,
+    python_imports,
+    reached_suites,
+    recorded_job_seconds,
+)
 from path_containment import relative_within, resolved_path
 from suite_discovery import PYTEST_ENVIRONMENT, pytest_base, pytest_command
 from suite_names import is_suite_name
@@ -295,6 +304,16 @@ REACH_SHARE = 0.5
 # that makes a loop endless is killed rather than waited on.
 SUITE_TIME_FACTOR = 3
 MINIMUM_SUITE_SECONDS = 60.0
+# Each leg's reaching suites run once unmutated under coverage in reach shards of their own, before any mutant runs,
+# each shard capped at an hour, which holds the longest suite recorded on either leg. A suite recorded past it is
+# never measured. The select step deals them by their recorded seconds, a suite with none weighing
+# MINIMUM_SUITE_SECONDS, into one shard for each REACH_FILL of what an hour of LEG_WORKERS workers holds, which
+# leaves room for a suite that runs longer than recorded, and at most MAX_REACH_SHARDS.
+REACH_MINUTES = 60
+# The cores of the hosted runners the legs run on, whose workers each leg starts one of per core.
+LEG_WORKERS = 4
+REACH_FILL = 0.8
+MAX_REACH_SHARDS = 8
 # How long past the cap a suite already running may go on: every suite's bound is clipped to what is left before
 # this stop, which .github/workflows/mutation.yml sets each leg's "Run the mutants" step's own time limit beyond,
 # so the step ends, and its record is uploaded, before its job's time limit, which would run no later step.
@@ -669,8 +688,9 @@ class Selected:
     """What a run mutates: the base it diffs against, the mutmut release that made the mutants, each module, the
     commit the select step's checkout held, whose suites the legs run, which a local run must run at too, the suites
     that reach a module with a mutant, as reaching_suites selects them, the earlier verdict the run carries, if it
-    carries one, and the pull request's head that commit merges, as pull_request_head reads it, empty when it merges
-    none."""
+    carries one, the pull request's head that commit merges, as pull_request_head reads it, empty when it merges
+    none, and, for each leg with a mutant to run, its reaching suites dealt into reach shards and those no shard
+    measures, as dealt_reach deals them."""
 
     base: str
     mutmut: str
@@ -679,6 +699,8 @@ class Selected:
     suites: tuple[str, ...] = ()
     carried: Carried | None = None
     pull_head: str = ""
+    reach: dict[str, tuple[tuple[str, ...], ...]] = field(default_factory=dict)
+    unmeasurable: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -2607,6 +2629,8 @@ def selection_record(selected: Selected) -> dict[str, Any]:
         "pull_head": selected.pull_head,
         "suites": list(selected.suites),
         "carried": None if selected.carried is None else carried_record(selected.carried),
+        "reach": {leg: [list(shard) for shard in shards] for leg, shards in selected.reach.items()},
+        "unmeasurable": {leg: list(suites) for leg, suites in selected.unmeasurable.items()},
         "modules": [
             {
                 "module": chosen.module,
@@ -2706,10 +2730,71 @@ def read_selection(path: Path) -> Selected:
     return read_selected(read_record(path), path.name)
 
 
+def read_leg_name(value: str, where: str) -> str:
+    """A leg's name as a key of a record's object at `where`."""
+    if value not in LEGS:
+        raise READ.fail(f"{where}.{value}", f"a leg, one of {', '.join(f'"{leg}"' for leg in LEGS)}", f'"{value}"')
+    return value
+
+
+def read_suites_of(suites: Collection[str]) -> Callable[[object, str], str]:
+    """A reader of a suite the selection names, for an array's items."""
+
+    def read(value: object, where: str) -> str:
+        suite = READ.string(value, where)
+        if suite not in suites:
+            raise READ.fail(where, "a suite of the selection", suite)
+        return suite
+
+    return read
+
+
+def read_reach_deal(
+    reach: object, unmeasurable: object, where: str, suites: Collection[str]
+) -> tuple[dict[str, tuple[tuple[str, ...], ...]], dict[str, tuple[str, ...]]]:
+    """Each leg's reach shards and its unmeasurable suites as selection_record writes them: at most MAX_REACH_SHARDS
+    shards of at least one suite each, every suite one of the selection's, and none dealt twice or both dealt and
+    named unmeasurable, so each suite's reach comes from one shard alone."""
+    dealt: dict[str, tuple[tuple[str, ...], ...]] = {}
+    for leg, shards in READ.json_object(reach, f"{where}.reach").items():
+        at = f"{where}.reach.{read_leg_name(leg, f'{where}.reach')}"
+        listed = READ.array(shards, at)
+        if len(listed) > MAX_REACH_SHARDS:
+            raise READ.fail(at, f"at most {MAX_REACH_SHARDS} shards", str(len(listed)))
+        found = []
+        for index, shard in enumerate(listed):
+            named = tuple(READ.array(shard, f"{at}[{index}]", read_suites_of(suites)))
+            if not named:
+                raise READ.fail(f"{at}[{index}]", "a shard of at least one suite", "none")
+            found.append(named)
+        dealt[leg] = tuple(found)
+    named_unmeasurable: dict[str, tuple[str, ...]] = {}
+    for leg, listed in READ.json_object(unmeasurable, f"{where}.unmeasurable").items():
+        at = f"{where}.unmeasurable.{read_leg_name(leg, f'{where}.unmeasurable')}"
+        named_unmeasurable[leg] = tuple(READ.array(listed, at, read_suites_of(suites)))
+    for leg in LEGS:
+        counted = Counter(
+            [suite for shard in dealt.get(leg, ()) for suite in shard] + list(named_unmeasurable.get(leg, ()))
+        )
+        twice = sorted(suite for suite, count in counted.items() if count > 1)
+        if twice:
+            raise READ.fail(f"{where}.reach.{leg}", "a deal of each suite once", f"{twice[0]} twice")
+    return dealt, named_unmeasurable
+
+
 def read_selected(value: object, where: str) -> Selected:
-    """A selection as selection_record writes it, read at `where`."""
+    """A selection as selection_record writes it, read at `where`. One written before the select step dealt the
+    suites' reach, whose legs measured it themselves, stops the read, naming the run that makes one this gate reads."""
+    if isinstance(value, dict) and "reach" not in value:
+        raise RecordError(
+            f"{where} records no deal of the suites' reach, as an earlier release of the gate wrote it: run the "
+            "Mutation workflow again to make a selection this gate reads"
+        )
     record = READ.json_object(
-        value, where, required=("base", "mutmut", "head", "suites", "carried", "modules"), optional=("pull_head",)
+        value,
+        where,
+        required=("base", "mutmut", "head", "suites", "carried", "modules", "reach", "unmeasurable"),
+        optional=("pull_head",),
     )
     modules = tuple(READ.array(record["modules"], f"{where}.modules", read_selected_module))
     # The select step records the commit it ran at; a selection made without one reads back as empty, which a local
@@ -2725,14 +2810,18 @@ def read_selected(value: object, where: str) -> Selected:
         if chosen.module in seen:
             raise READ.fail(f"{where}.modules[{index}].module", "a module no earlier entry names", chosen.module)
         seen.add(chosen.module)
+    suites = tuple(READ.array(record["suites"], f"{where}.suites", READ.string))
+    reach, unmeasurable = read_reach_deal(record["reach"], record["unmeasurable"], where, frozenset(suites))
     return Selected(
         READ.string(record["base"], f"{where}.base"),
         READ.string(record["mutmut"], f"{where}.mutmut"),
         modules,
         head,
-        tuple(READ.array(record["suites"], f"{where}.suites", READ.string)),
+        suites,
         READ.optional(read_carried, record["carried"], f"{where}.carried"),
         pull_head,
+        reach,
+        unmeasurable,
     )
 
 
@@ -3112,6 +3201,27 @@ def reaching_suites(root: Path, modules: Sequence[str]) -> list[str]:
     ]
 
 
+def dealt_reach(
+    suites: Sequence[str], seconds: Mapping[str, float]
+) -> tuple[tuple[tuple[str, ...], ...], tuple[str, ...]]:
+    """A leg's reaching suites dealt into its reach shards by their recorded `seconds`, each shard's in path order, the
+    heaviest first onto the lightest as dealing.deal deals Validation's, and those recorded past REACH_MINUTES, which
+    no shard measures: one shard for each REACH_FILL of what REACH_MINUTES of LEG_WORKERS workers hold, at most
+    MAX_REACH_SHARDS, and none when no suite is dealt."""
+    cost = {suite: seconds.get(suite, MINIMUM_SUITE_SECONDS) for suite in suites}
+    limit = REACH_MINUTES * 60
+    dealt = [suite for suite in suites if cost[suite] <= limit]
+    unmeasurable = tuple(sorted(suite for suite in suites if cost[suite] > limit))
+    if not dealt:
+        return (), unmeasurable
+    # Each dealt suite weighs at most an hour, less than a shard holds, so no shard is dealt none.
+    count = min(MAX_REACH_SHARDS, math.ceil(sum(cost[suite] for suite in dealt) / (limit * LEG_WORKERS * REACH_FILL)))
+    shards = deal(dealt, count, cost)
+    return tuple(
+        tuple(sorted(suite for suite in dealt if shards[suite] == index)) for index in range(count)
+    ), unmeasurable
+
+
 @dataclass(frozen=True)
 class Result:
     """A run's summary, whether every mutant ran and every suite's reach was measured, and the line naming the commit
@@ -3137,6 +3247,7 @@ class Gate:
     run: SuiteRunner = run_suite
     clock: Clock = time.monotonic
     measure: Callable[[ReachRunner], str | None] = measurement_problem
+    recorded: Callable[[], Mapping[str, Mapping[str, float]]] = recorded_job_seconds
 
     def select(self, tree: Path, modules: Sequence[str]) -> dict[str, Selection]:
         """Each module's count of changed lines, the mutants of those lines, and the sanction tables holding one, each
@@ -3178,7 +3289,17 @@ class Gate:
             chosen.append(SelectedModule(module, lines, tuple(mutants), tables, windows, digest))
         mutated = [entry.module for entry in chosen if entry.mutants]
         suites = tuple(reaching_suites(self.root, mutated)) if mutated else ()
-        return Selected(self.base, self.version(), tuple(chosen), suites=suites)
+        made = Selected(self.base, self.version(), tuple(chosen), suites=suites)
+        seconds = self.recorded()
+        reach: dict[str, tuple[tuple[str, ...], ...]] = {}
+        unmeasurable: dict[str, tuple[str, ...]] = {}
+        for leg in LEGS:
+            modules = [entry.module for entry in leg_modules(leg, made)]
+            if modules:
+                # The Linux leg runs every module with a mutant, whose reaching suites are the selection's.
+                reaching = suites if modules == mutated else tuple(reaching_suites(self.root, modules))
+                reach[leg], unmeasurable[leg] = dealt_reach(reaching, seconds.get(leg, {}))
+        return replace(made, reach=reach, unmeasurable=unmeasurable)
 
     def mutate(self, trees: Sequence[Path], modules: Sequence[str], started: float) -> Report:
         """Select the mutants of the changed lines, then run every module's mutants as one leg, this platform's."""
@@ -3670,13 +3791,25 @@ def select_step(gate: Gate, folder: Path, environment: Mapping[str, str]) -> Non
     json_writer.write(folder / MUTANTS_FILE, selection_record(selected))
     legs = needed_legs(selected)
     shards = {leg: list(range(1, leg_shards(leg, selected) + 1)) if leg in legs else [] for leg in LEGS}
-    append_step_outputs(environment, {leg.casefold(): f"[{', '.join(map(str, shards[leg]))}]" for leg in LEGS})
+    reach = {leg: list(range(1, len(selected.reach.get(leg, ())) + 1)) if leg in legs else [] for leg in LEGS}
+    append_step_outputs(
+        environment,
+        {
+            **{leg.casefold(): f"[{', '.join(map(str, shards[leg]))}]" for leg in LEGS},
+            **{f"{leg.casefold()}_reach": f"[{', '.join(map(str, reach[leg]))}]" for leg in LEGS},
+        },
+    )
     for chosen in selected.modules:
         ran = [leg for leg in legs if chosen in leg_modules(leg, selected)]
         print(f"{chosen.module}: {len(chosen.mutants)} mutants, run on {', '.join(ran) or 'no leg'}", flush=True)
     for leg in legs:
         count = len(shards[leg])
         print(f"The {leg} leg runs in {count} {'shard' if count == 1 else 'shards'}", flush=True)
+    for leg in legs:
+        count = len(reach[leg])
+        print(f"The {leg} leg's reach runs in {count} {'shard' if count == 1 else 'shards'}", flush=True)
+        for suite in selected.unmeasurable.get(leg, ()):
+            print(f"The {leg} leg never measures {suite}, recorded past {REACH_MINUTES} minutes", flush=True)
 
 
 def parse_arguments(argv: Sequence[str] | None, environment: Mapping[str, str]) -> argparse.Namespace:
