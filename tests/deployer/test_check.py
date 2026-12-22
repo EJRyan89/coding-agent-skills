@@ -93,6 +93,8 @@ def prompt_input(mode: str) -> str:
 
 
 GIT_VERSION = "git version 2.54.0.windows.1\n"
+# What the sandbox probe prints once Codex would run a skill's scripts in a writable sandbox.
+WRITABLE_SANDBOX = (0, prompt_input("workspace-write"))
 # The machine every check runs on unless a test gives another: a native 64-bit Python on x64 Windows, a tested
 # platform, so no test reads the facts of the machine it runs on.
 TESTED_WINDOWS = platform_support.MachineFacts("win32", "10.0.26100", "x86_64", "x86_64", 64, False)
@@ -120,7 +122,7 @@ class Machine:
         settings: bool = False,
         python_command: str | None = PYTHON_COMMAND,
         pwsh_command: str | None = None,
-        codex_probe: tuple[int, str] = (0, prompt_input("workspace-write")),
+        codex_probe: tuple[int, str] | OSError = WRITABLE_SANDBOX,
         statuses: dict[str, int] | None = None,
         describe_failure: str | None = None,
         rev_parse_failure: str | None = None,
@@ -128,6 +130,7 @@ class Machine:
         located: dict[str, str] | None = None,
         *,
         facts: platform_support.MachineFacts = TESTED_WINDOWS,
+        unstartable: tuple[str, ...] = (),
     ) -> None:
         # describe is what git describe prints for the deployed commit, which the checkout holds; None makes git answer
         # that it holds no such commit. describe_failure is what git describe prints when it fails instead, and
@@ -138,8 +141,10 @@ class Machine:
         # Codex's sandbox probe prints. statuses is the exit status of each named tool's version probe, 0 if unnamed.
         # located maps each program a test installs to what its version probe prints; Copilot CLI is then looked up
         # by ejryan89-skill-core's real locator on the test's PATH rather than at its INSTALLED path.
-        # facts is what platform_support.machine_facts reads of the machine.
+        # facts is what platform_support.machine_facts reads of the machine. unstartable names each tool, Git and the
+        # deploy tools included, whose version probe the system cannot start, as a script whose interpreter is gone.
         self.facts = facts
+        self.unstartable = unstartable
         self.located = dict(located or {})
         self.settings = settings
         self.python_command = python_command
@@ -163,6 +168,8 @@ class Machine:
         self.bash = None if "git-bash" in missing else "C:/Program Files/Git/bin/bash.exe"
         self.powershell = None if "powershell" in missing else "C:/tools/pwsh.exe"
         self.versions["C:/tools/pwsh.exe"] = f"{powershell}\n"
+        paths = {"git": GIT, "powershell": "C:/tools/pwsh.exe"}
+        self.unstartable_paths = {paths.get(name) or self.installed[name][0] for name in unstartable}
 
     def patches(self) -> contextlib.ExitStack:
         stack = contextlib.ExitStack()
@@ -221,7 +228,12 @@ class Machine:
         return parse_banner(banner, 0 if "The Poppler Developers" in banner else 99)
 
     def run_tool(self, arguments: list[str], options: dict[str, Any]) -> platform_support.ToolResult:
+        version_probe = arguments[1:] in (["--version"], list(tools.POWERSHELL_VERSION))
+        if version_probe and arguments[0] in self.unstartable_paths:
+            raise OSError(8, "Exec format error", arguments[0])
         if arguments[1:] == list(tools.CODEX_SANDBOX_PROBE):
+            if isinstance(self.codex_probe, OSError):
+                raise self.codex_probe
             return platform_support.ToolResult(*self.codex_probe)
         if arguments[0] != GIT:
             return platform_support.ToolResult(self.statuses.get(arguments[0], 0), self.versions[arguments[0]])
@@ -986,6 +998,78 @@ class CheckCommandTests(DeployerTestCase):
                     self.assertEqual([f"{label} (version probe {failure}; needs {floor} or newer)"], lines)
                     self.assertIn(lines[0], groups["UNUSABLE"])
                     self.assertIn("Skills cannot use a missing, outdated, or unusable tool\n", result.output)
+
+    def test_a_tool_whose_version_probe_cannot_start_is_unusable_and_the_check_finishes(self) -> None:
+        # A program the system cannot start, as a script whose interpreter is gone, is reported unusable with what its
+        # version probe met, floor or no floor, and the check prints its whole report and exits 0 for a tool only a
+        # skill uses, as "When a command fails" in docs/installation.md promises.
+        set_tools(self, "formatter", ["dotnet-format", "dotnet"])
+        labels = {
+            "gh": "gh",
+            "copilot": "copilot",
+            "codex": "codex",
+            "dotnet": "dotnet",
+            "dotnet-format": "dotnet-format",
+            "claude": "Claude Code",
+        }
+        for name, label in labels.items():
+            with self.subTest(tool=name):
+                result = self.check(Machine(unstartable=(name,)))
+                self.assertEqual(0, result.code, result.output)
+                groups = self.report_groups(result.output, "CHECK")
+                lines = [line for lines in groups.values() for line in lines if line.startswith(f"{label} ")]
+                self.assertEqual([f"{label} (version probe could not start it: Exec format error)"], lines)
+                self.assertIn(lines[0], groups["UNUSABLE"])
+                self.assertIn("Deployed commit: ", result.output)
+                self.assertIn("Skills cannot use a missing, outdated, or unusable tool\n", result.output)
+
+    def test_a_tool_needed_to_deploy_whose_version_probe_cannot_start_is_unusable_and_blocks(self) -> None:
+        # ShellCheck, PowerShell, and Git from a Git checkout are needed to deploy, so each is reported unusable and
+        # the check, still whole, asks for it to be put right.
+        (self.source / ".git").mkdir()
+        for name, label, detail in (
+            ("shellcheck", "ShellCheck", "needed to deploy"),
+            ("powershell", "PowerShell", "needed to deploy"),
+            ("git", "Git", "needed to deploy from a Git checkout; used by every skill"),
+        ):
+            with self.subTest(tool=name):
+                result = self.check(Machine(unstartable=(name,)))
+                self.assertEqual(1, result.code, result.output)
+                groups = self.report_groups(result.output, "CHECK")
+                expected = f"{label} ({detail}; version probe could not start it: Exec format error)"
+                self.assertEqual([expected], groups["UNUSABLE"])
+                self.assertIn("Put right what each unusable tool's line names before deploying", result.output)
+
+    def test_a_codex_sandbox_probe_that_cannot_start_is_unusable_and_the_check_finishes(self) -> None:
+        refused = OSError(8, "Exec format error", INSTALLED["codex"][0])
+        result = self.check(Machine(settings=True, codex_probe=refused))
+        self.assertEqual(0, result.code, result.output)
+        [line] = [line for line in self.report_groups(result.output, "CHECK")["UNUSABLE"] if "sandbox" in line]
+        self.assertTrue(
+            line.startswith("codex sandbox (codex debug prompt-input could not start: Exec format error; set "), line
+        )
+
+    @unittest.skipIf(sys.platform == "win32", "Windows starts no script by its #! line")
+    def test_a_skill_tool_whose_interpreter_is_gone_is_unusable_as_the_system_refuses_it(self) -> None:
+        # The issue's reproduction, run for real: gh is a script whose #! interpreter does not exist.
+        folder = Path(tempfile.mkdtemp(dir=self.root))
+        script = folder / "gh"
+        script.write_text("#!/no/such/interpreter\n", encoding="utf-8")
+        script.chmod(0o755)
+        machine = Machine()
+        machine.installed["gh"] = (str(script), "")
+        real = platform_support.run_tool
+
+        def run_tool(arguments: list[str], environment: dict[str, str] | None = None, **options: Any) -> Any:
+            if arguments[0] == str(script):
+                return real(arguments, environment, **options)
+            return machine.run_tool(arguments, options)
+
+        with machine.patches(), mock.patch("deployer.platform_support.run_tool", side_effect=run_tool):
+            result = self.run_cli("check")
+        self.assertEqual(0, result.code, result.output)
+        [line] = [line for line in self.report_groups(result.output, "CHECK")["UNUSABLE"] if line.startswith("gh ")]
+        self.assertTrue(line.startswith("gh (version probe could not start it: "), line)
 
     def test_tools_no_skill_declares_are_not_listed(self) -> None:
         set_tools(self, "formatter", [])
