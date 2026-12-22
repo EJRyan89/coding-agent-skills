@@ -516,6 +516,19 @@ def _wrong(path: str, expected: str, value: Any) -> str:
     return f"{path} must be {expected}, found {_found(value, text='string' in expected)}"
 
 
+def _withheld(value: Any) -> str:
+    """What the reader of a reviewer's result names as found: a string by its length alone, never its text, and any
+    other value as `_found` names it."""
+    if isinstance(value, str):
+        return f"a string of {len(value)} character{'' if len(value) == 1 else 's'}"
+    return _found(value)
+
+
+def _wrong_withheld(path: str, expected: str, value: Any) -> str:
+    """`_wrong` for a field of a reviewer's result, whose reader names a string by its length."""
+    return f"{path} must be {expected}, found {_withheld(value)}"
+
+
 def _missing(path: str, field: str) -> str:
     return f"{path} must be an object with field {field}, found an object without it"
 
@@ -2345,7 +2358,7 @@ def _disposition_faults(label: str, key: str, item: dict[str, Any], identifier: 
             f"{label} disposition not an object",
             given([identifier]),
             F,
-            f"{path}[0] must be an object, found string {json.dumps(identifier)}",
+            f"{path}[0] must be an object, found {_withheld(identifier)}",
             {},
         ),
         (
@@ -2363,7 +2376,7 @@ def _disposition_faults(label: str, key: str, item: dict[str, Any], identifier: 
                 f"{label} disposition {name}",
                 given([{**item, "disposition": value}]),
                 F,
-                _wrong(f"{path}[0].disposition", DISPOSITION_KIND, value),
+                _wrong_withheld(f"{path}[0].disposition", DISPOSITION_KIND, value),
                 listed,
             )
             for name, value in (("unknown", "fixed"), ("unhashable", []))
@@ -2520,7 +2533,7 @@ REJECTED_RESULTS: list[ResultCase] = [
         "finding not an object",
         _set(("findings",), ["key-a"]),
         F,
-        'adapter-result.findings[0] must be an object, found string "key-a"',
+        "adapter-result.findings[0] must be an object, found a string of 5 characters",
         {},
     ),
     (
@@ -2720,7 +2733,7 @@ REJECTED_RESULTS: list[ResultCase] = [
         "usage a string",
         _set(("usage",), "1"),
         F,
-        'adapter-result.usage must be an object or null, found string "1"',
+        "adapter-result.usage must be an object or null, found a string of 1 character",
         {},
     ),
 ]
@@ -2757,7 +2770,7 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "finding object",
         _set(RESULT_FINDING, "key-a"),
         F,
-        'adapter-result.findings[0] must be an object, found string "key-a"',
+        "adapter-result.findings[0] must be an object, found a string of 5 characters",
     ),
     ("finding fields", _set((*RESULT_FINDING, "extra"), 1), F, _counted("adapter-result.findings[0]")),
     (
@@ -2825,7 +2838,7 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "prior disposition",
         _set(("prior_dispositions",), [{**RESULT_PRIOR, "disposition": "fixed"}]),
         F,
-        _wrong("adapter-result.prior_dispositions[0].disposition", DISPOSITION_KIND, "fixed"),
+        _wrong_withheld("adapter-result.prior_dispositions[0].disposition", DISPOSITION_KIND, "fixed"),
     ),
     (
         "prior rationale",
@@ -2867,7 +2880,7 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "comment disposition",
         _set(("comment_dispositions",), [{**RESULT_COMMENT, "disposition": "fixed"}]),
         F,
-        _wrong("adapter-result.comment_dispositions[0].disposition", DISPOSITION_KIND, "fixed"),
+        _wrong_withheld("adapter-result.comment_dispositions[0].disposition", DISPOSITION_KIND, "fixed"),
     ),
     (
         "comment rationale",
