@@ -6482,8 +6482,8 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                     ("ERROR", "Hook on 'Notification': Claude Code does not support a prompt hook on this event"),
                 ],
             ),
-            # The hooks page's Interrupt (Claude Code v2.1.335 on): its matcher names the interrupt's source, its default
-            # timeout is 30 seconds, and "Prompt-based hooks" gives it command, http, and mcp_tool hooks only.
+            # The hooks page's Interrupt (Claude Code v2.1.335 on): its matcher names the interrupt's source, its
+            # default timeout is 30 seconds, and "Prompt-based hooks" gives it command, http, and mcp_tool hooks only.
             "an Interrupt hook": (
                 {
                     "hooks": {
