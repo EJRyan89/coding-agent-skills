@@ -3256,6 +3256,25 @@ def _claude_md_files(sources: InstructionSources) -> list[str]:
     ]
 
 
+def _claude_code_sources(root: Path, sources: InstructionSources) -> list[str]:
+    """The project files Claude Code's memory page has it load: CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md, and the
+    rules below .claude/rules, and a root AGENTS.md only where none of the three files is there, which it reads in
+    their place (provenance.json's AGENTS.md passage)."""
+    local = found_file(root, root / CLAUDE_LOCAL_MD)
+    in_place = sources.agents_md and not (sources.project_claude_md or local)
+    return [
+        name
+        for name, present in (
+            ("CLAUDE.md", sources.claude_md),
+            (".claude/CLAUDE.md", sources.dot_claude_md),
+            (CLAUDE_LOCAL_MD, local),
+            (CLAUDE_RULES, sources.claude_rules),
+            (CLAUDE_AGENTS_MD, in_place),
+        )
+        if present
+    ]
+
+
 def _codex_sources(root: Path, sources: InstructionSources) -> list[str]:
     """The root file Codex loads, as its layering finding chooses it, and the CLAUDE.md it redirects to when it is an
     AGENTS.md that only redirects; none when Codex chooses no file or skips the one it chooses as empty."""
@@ -3299,14 +3318,17 @@ def _vscode_sources(sources: InstructionSources) -> list[str]:
 
 def review_files(root: Path, scope: dict[str, Any]) -> list[ReviewFile]:
     """The files the skill's step 2 reads for contradictions: each source a runtime or surface in `scope` loads, as
-    its layering check resolves it (Codex's and the cloud agent's root selection, the sources JetBrains reads, and the
-    effective sources of Copilot CLI and app, code review, and VS Code, behind its settings), a folder by the files
+    its layering check resolves it (Claude Code's memory files, Codex's and the cloud agent's root selection, the
+    sources JetBrains reads, and the effective sources of Copilot CLI and app, code review, and VS Code, behind its
+    settings), a folder by the files
     its own walk finds, which leaves out a link that leads out, a nested checkout, and a loop. A fixed file behind a
     link that leads out, which the runtime loads, or one a line cannot print as it is, is listed with why step 2 must
     not open it, so the skill reads only what the engine would read itself."""
     surfaces = set(scope.get("surfaces", []))
     sources = _instruction_sources(root)
     names: set[str] = set()
+    if "claude" in set(scope.get("runtimes", [])):
+        names.update(_claude_code_sources(root, sources))
     if "codex" in set(scope.get("runtimes", [])):
         names.update(_codex_sources(root, sources))
     if {"copilot_cli", "copilot_app"} & surfaces:

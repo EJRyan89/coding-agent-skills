@@ -121,7 +121,7 @@ tab characters where the table says so, in this order.
 | `RESULT` | The result, space-separated, as the Markdown report's |
 | `SUMMARY` | The counts, space-separated, as the Markdown report's, every one printed |
 | `FINDING` | Severity, check, path, line, and message, tab-separated, for every `ERROR` and `WARNING` finding and every `limitation` and `layering` finding, the `layering` ones naming each surface's effective sources, in the report's order; the other `INFO` findings are counted by the `SUMMARY` lines alone |
-| `REVIEW` | The path of a file the skill's step 2 reads, tab-separated: each source a runtime or surface in scope loads, as its `layering` check resolves it, a folder by the files its walk finds, sorted by path |
+| `REVIEW` | The path of a file the skill's step 2 reads, tab-separated: each source a runtime or surface in scope loads, as check 7 of `audit-policy.md` lists them, a folder by the files its walk finds, sorted by path |
 | `UNREVIEWED` | The path and the reason, tab-separated, for each such source that step 2 must not open: one behind a link that leads out of the repository, which the runtime loads but the audit does not follow, one with a step on its path that cannot be examined, or one whose path would not print as it is, in the same order as the `REVIEW` lines |
 | `SOURCE` | With `--provenance`, the check, its page or `decision`, and the passage, tab-separated, a line per source of each check the findings name |
 

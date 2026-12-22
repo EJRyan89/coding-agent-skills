@@ -5787,14 +5787,64 @@ class ReviewLinesTests(unittest.TestCase):
         # no REVIEW line, though its layering finding names the root file Codex loads, which step 2 read before.
         cases: list[tuple[dict[str, str | bytes], list[str]]] = [
             ({"AGENTS.md": AGENTS_TEXT}, ["AGENTS.md"]),
-            ({"AGENTS.override.md": AGENTS_TEXT, "AGENTS.md": AGENTS_TEXT}, ["AGENTS.override.md"]),
-            ({"AGENTS.md": " \n"}, []),
+            # Claude Code reads CLAUDE.md here, never AGENTS.md, so AGENTS.md is listed only where Codex chooses it.
+            (
+                {"AGENTS.override.md": AGENTS_TEXT, "AGENTS.md": AGENTS_TEXT, "CLAUDE.md": AGENTS_TEXT},
+                ["AGENTS.override.md", "CLAUDE.md"],
+            ),
+            ({"AGENTS.md": " \n", "CLAUDE.md": AGENTS_TEXT}, ["CLAUDE.md"]),
             ({"AGENTS.md": REDIRECTING_AGENTS, "CLAUDE.md": AGENTS_TEXT}, ["AGENTS.md", "CLAUDE.md"]),
             ({"AGENTS.md": REDIRECTING_AGENTS, ".claude/CLAUDE.md": AGENTS_TEXT}, [".claude/CLAUDE.md", "AGENTS.md"]),
         ]
         for files, expected in cases:
             with self.subTest(files=sorted(files)):
                 self.assertEqual(expected, self.review_paths(files))
+
+    def test_claude_code_lists_each_memory_file_it_loads_and_agents_md_only_in_their_place(self) -> None:
+        # Before, no Claude Code source was listed, so a repository Claude Code alone reads had no REVIEW line. The
+        # memory page reads CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md, and the rules below .claude/rules, and
+        # AGENTS.md only where none of the three files is there (provenance.json's claude-agents-md passage).
+        memory: dict[str, str | bytes] = {
+            "CLAUDE.md": AGENTS_TEXT,
+            ".claude/CLAUDE.md": AGENTS_TEXT,
+            "CLAUDE.local.md": AGENTS_TEXT,
+            ".claude/rules/a/style.md": AGENTS_TEXT,
+        }
+        self.assertEqual(
+            [".claude/CLAUDE.md", ".claude/rules/a/style.md", "CLAUDE.local.md", "CLAUDE.md"], self.review_paths(memory)
+        )
+        # Codex chooses AGENTS.override.md, so AGENTS.md is listed only where Claude Code reads it.
+        override: dict[str, str | bytes] = {"AGENTS.override.md": AGENTS_TEXT, "AGENTS.md": AGENTS_TEXT}
+        self.assertEqual(["AGENTS.md", "AGENTS.override.md"], self.review_paths(override))
+        self.assertEqual(
+            [".claude/CLAUDE.md", "AGENTS.override.md"],
+            self.review_paths({**override, ".claude/CLAUDE.md": AGENTS_TEXT}),
+        )
+
+    def test_code_review_lists_its_sources_and_a_redirecting_agents_md_through_its_claude_md(self) -> None:
+        files: dict[str, str | bytes] = {
+            "CLAUDE.md": AGENTS_TEXT,
+            "AGENTS.md": AGENTS_TEXT,
+            "GEMINI.md": AGENTS_TEXT,
+            "REVIEW.md": AGENTS_TEXT,
+            ".github/copilot-instructions.md": AGENTS_TEXT,
+            ".github/instructions/a.instructions.md": AGENTS_TEXT,
+            ".claude/rules/style.md": AGENTS_TEXT,
+            MANIFEST_PATH: _manifest(surfaces=["code_review"]),
+        }
+        sources = [
+            ".github/copilot-instructions.md",
+            ".github/instructions/a.instructions.md",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "GEMINI.md",
+            "REVIEW.md",
+        ]
+        self.assertEqual(sources, self.review_paths(files))
+        self.assertEqual(
+            [source for source in sources if source != "AGENTS.md"],
+            self.review_paths({**files, "AGENTS.md": REDIRECTING_AGENTS}),
+        )
 
     def test_each_other_surface_a_manifest_declares_lists_the_sources_its_layering_check_reads(self) -> None:
         files: dict[str, str | bytes] = {
@@ -5822,10 +5872,24 @@ class ReviewLinesTests(unittest.TestCase):
         ):
             with self.subTest(surface=surface):
                 self.assertEqual(expected, self.review_paths({**files, MANIFEST_PATH: _manifest(surfaces=[surface])}))
-        selected = {"CLAUDE.md": AGENTS_TEXT, "GEMINI.md": AGENTS_TEXT}
-        self.assertEqual(
-            ["CLAUDE.md"], self.review_paths({**selected, MANIFEST_PATH: _manifest(surfaces=["cloud_agent"])})
-        )
+        # The cloud agent's selection, read through review_files for its scope alone, since a manifest needs a root
+        # CLAUDE.md to be the repository's scope and a file scope holding the cloud agent holds Copilot CLI too.
+        cloud_cases: list[tuple[dict[str, str | bytes], list[str]]] = [
+            # A redirecting AGENTS.md is selected with the CLAUDE.md it names.
+            ({"AGENTS.md": REDIRECTING_AGENTS, "CLAUDE.md": AGENTS_TEXT}, ["AGENTS.md", "CLAUDE.md"]),
+            ({"CLAUDE.md": AGENTS_TEXT, "GEMINI.md": AGENTS_TEXT}, ["CLAUDE.md"]),
+            # Without a root AGENTS.md or CLAUDE.md, GEMINI.md; the cloud agent never reads .claude/CLAUDE.md.
+            ({".claude/CLAUDE.md": AGENTS_TEXT, "GEMINI.md": AGENTS_TEXT}, ["GEMINI.md"]),
+        ]
+        for selected, expected in cloud_cases:
+            with self.subTest(selected=sorted(selected)):
+                shutil.rmtree(self.root)
+                (self.root / ".git").mkdir(parents=True)
+                _write_fixture(self.root, selected)
+                self.assertEqual(
+                    [audit.ReviewFile(path) for path in expected],
+                    audit.review_files(self.root, {"surfaces": ["cloud_agent"]}),
+                )
 
     def test_a_source_behind_a_link_out_is_unreviewed_and_still_an_effective_source(self) -> None:
         (self.outside / "CLAUDE.md").write_text(AGENTS_TEXT, encoding="utf-8")
