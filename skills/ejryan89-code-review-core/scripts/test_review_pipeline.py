@@ -2001,6 +2001,20 @@ class RetryFileTests(PipelineFixture):
         self.write_role_result(retry, findings=[self.finding()])
         self.assertEqual((0, "VALID\n"), self.run_main(*validate)[:2])
 
+    def test_each_specialist_s_retry_prompt_names_its_attempt_and_its_first_prompt_names_none(self) -> None:
+        self.configure(self.repository_reviewer("review/specialists.json"))
+        ready = self.prepare()
+        self.assertGreater(len(ready["roles"]), 1)
+        for role in ready["roles"]:
+            with self.subTest(role=role["id"]):
+                self_check = review_run.self_check_command(ready["run"], role["id"])
+                first = Path(role["prompt_file"]).read_text(encoding="utf-8")
+                retried = Path(role["retries"][0]["prompt_file"]).read_text(encoding="utf-8")
+                self.assertIn(f"\n{self_check}\n", first)
+                self.assertNotIn("--attempt", first)
+                self.assertIn(f"\n{self_check} --attempt 1\n", retried)
+                self.assertNotIn(f"\n{self_check}\n", retried)
+
     def test_a_reviewer_set_aside_runs_its_own_self_check_and_is_told_to_stop_naming_no_path(self) -> None:
         for runtime in ("claude-code", "codex"):
             with self.subTest(runtime=runtime):
@@ -2182,7 +2196,7 @@ class RetryFileTests(PipelineFixture):
         self.assertEqual((1, stop, ""), self.run_main(*validate))
         # The retry's self-check names its attempt, and is told of its own result, naming no path.
         retried = ("--attempt", "1")
-        self.assertIn(f" --attempt 1\n", Path(retry["prompt_file"]).read_text(encoding="utf-8"))
+        self.assertIn(" --attempt 1\n", Path(retry["prompt_file"]).read_text(encoding="utf-8"))
         invalid("result file is missing", *retried)
         Path(retry["result_file"]).mkdir()
         invalid("result file is not a file", *retried)
@@ -5025,8 +5039,9 @@ class DiffReadTests(PipelineFixture):
             state["offered"] = {role["id"]: {"attempt": state["attempts"][role["id"]], "at": started}}
         return review_dispatch.reviewer_progress(run, state, now)[role["id"]]
 
-    def self_check(self, run: Path, role: Mapping[str, Any]) -> tuple[int, str]:
-        code, out, _ = self.run_main("validate-result", "--run", str(run), "--role", role["id"])
+    def self_check(self, run: Path, role: Mapping[str, Any], *attempt: str) -> tuple[int, str]:
+        """The self-check the prompt of the role's attempt gives, a retry's with `--attempt` and its number."""
+        code, out, _ = self.run_main("validate-result", "--run", str(run), "--role", role["id"], *attempt)
         return code, out
 
     LINE_17_OWED = (
@@ -5061,7 +5076,7 @@ class DiffReadTests(PipelineFixture):
         self.claim_role(retry, self.SECOND)
         self.read_lines(retry, self.SECOND, 1, 16)
         self.write_role_result(retry, findings=[self.finding()], claimed=False)
-        self.assertEqual((1, self.LINE_17_OWED), self.self_check(run, retry))
+        self.assertEqual((1, self.LINE_17_OWED), self.self_check(run, retry, "--attempt", "1"))
         self.assertEqual(("running", 0), self.progress(run, retry))
         self.read_lines(retry, self.SECOND, 17, 18)
         self.assertEqual(("ready", 0), self.progress(run, retry))
