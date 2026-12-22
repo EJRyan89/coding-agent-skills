@@ -2,33 +2,39 @@
 
 Usage:
   python -B tools/mutation_gate.py [--base REF] [--minutes N]
-      [select FOLDER | leg FOLDER [--shard N] | join FOLDER | unrun FOLDER]
+      [select FOLDER | reach FOLDER --shard N | deal FOLDER | leg FOLDER [--shard N] | join FOLDER
+       | unrun FOLDER]
 
 The `Mutation` workflow runs it once a pull request is ready, when it opens or reopens other than as a draft and when a
 draft is marked ready, never on a push to it, where requirements/requirements-mutation.txt installs mutmut and
 coverage.py; it is not a required check, and it calls no model and reads no secret. Without a step it runs a whole run
 in one process, as one leg on this platform. The workflow splits the run across jobs, each step handing on files in
-FOLDER: `select`, on Linux, since mutmut refuses Windows, makes the mutants and writes them to mutants.json, with step
-outputs listing, as a JSON list of their numbers, the shards each leg's mutants are dealt into: one for each
-SHARD_MUTANTS of them, at most MAX_SHARDS, each holding as few modules as an even deal allows and each module's mutants
-spread across the shards that hold it, as dealt_shards deals them; `leg`, on Linux and on Windows, runs that platform's
-leg of them, or with --shard that shard's share, never running mutmut, and writes its outcomes to
-outcomes-<platform>.json, or outcomes-<platform>-<shard>.json, replacing the file whole before its reach pass, after it,
-and after each mutant, each mutant not yet reached written as not run and the record marked as not ended until its last
-write, so a step that failed, was cancelled, or ran past its own time limit partway leaves the outcomes it reached for
-its upload, which runs whatever the step did; a runner's shutdown, or a job past its own time limit, runs no later step,
-the upload included, so its shard leaves no record; and `join` reports them, reading each leg's whole record, or each
-shard the selection deals and no other, joined into the leg's, a record not ended, or a shard that left none, read as a
-step stopped before its end, whose mutants it had not reached did not run. The Linux leg runs every module's mutants,
-and the Windows leg those of each module whose behavior differs on Windows by design, as runs_on_windows selects it: one
-of PLATFORM_MODULES, one holding a PLATFORM_ALLOWED table, one importing one of PLATFORM_MODULES, or one whose code
-reads the platform in any expression: a token of any kind the platform policy's PLATFORM_TOKENS catalogues, such as
-sys.platform, msvcrt, or creationflags, or one of PLATFORM_VALUES, such as os.altsep. A mutant either leg killed counts
-as killed, and the summary names the legs that ran each module and each mutant one leg alone killed, so a mutant whose
-effect shows only on Windows is judged where it shows. It mutates the lines the pull request's commits add or change
-since the base (`origin/<GITHUB_BASE_REF>`, or origin/main, unless --base names another), as `git diff -U0` names them,
-in each module under deployer/, tools/, a skill's scripts/, or a repository skill's scripts/, in each validation policy
-directly under tests/validation/, whose fixture suite, tests/validation/test_<module>.py, reaches it as any suite
+FOLDER: `select`, on Linux, since mutmut refuses Windows, makes the mutants and writes them to mutants.json, with each
+leg's reaching suites dealt by their recorded seconds into reach shards, as dealt_reach deals them, and step outputs
+listing, as a JSON list of their numbers, each leg's reach shards; `reach`, on each leg's platform, measures the reach
+of its shard's suites, unmutated, for at most REACH_MINUTES, and writes it to reach-<platform>-<shard>.json before its
+first suite and after each, marked as not ended until its last write; `deal`, after every reach shard, reads their
+records, a shard that left none read as having measured none of its suites, and deals each leg's mutants into shards by
+what each costs when it survives every suite planned for it, as dealt_mutants deals them, into deal.json, with step
+outputs listing each leg's shards; `leg`, on Linux and on Windows, runs that platform's leg of them, or with --shard
+that shard's share of the deal on the reach its leg's reach shards recorded, its mutants taking the whole cap, never
+running mutmut, and writes its outcomes to outcomes-<platform>.json, or outcomes-<platform>-<shard>.json, replacing the
+file whole before its reach pass, after it, and after each mutant, each mutant not yet reached written as not run and
+the record marked as not ended until its last write, so a step that failed, was cancelled, or ran past its own time
+limit partway leaves the outcomes it reached for its upload, which runs whatever the step did; a runner's shutdown, or a
+job past its own time limit, runs no later step, the upload included, so its shard leaves no record; and `join` reports
+them, reading each leg's whole record, or each shard the deal deals and no other, joined into the leg's, a record not
+ended, or a shard that left none, read as a step stopped before its end, whose mutants it had not reached did not run,
+as is a leg with neither a deal nor a record, which a deal step that stopped leaves. The Linux leg runs every module's
+mutants, and the Windows leg those of each module whose behavior differs on Windows by design, as runs_on_windows
+selects it: one of PLATFORM_MODULES, one holding a PLATFORM_ALLOWED table, one importing one of PLATFORM_MODULES, or one
+whose code reads the platform in any expression: a token of any kind the platform policy's PLATFORM_TOKENS catalogues,
+such as sys.platform, msvcrt, or creationflags, or one of PLATFORM_VALUES, such as os.altsep. A mutant either leg killed
+counts as killed, and the summary names the legs that ran each module and each mutant one leg alone killed, so a mutant
+whose effect shows only on Windows is judged where it shows. It mutates the lines the pull request's commits add or
+change since the base (`origin/<GITHUB_BASE_REF>`, or origin/main, unless --base names another), as `git diff -U0` names
+them, in each module under deployer/, tools/, a skill's scripts/, or a repository skill's scripts/, in each validation
+policy directly under tests/validation/, whose fixture suite, tests/validation/test_<module>.py, reaches it as any suite
 reaches a module, and in each validation program directly under tests/, such as tests/run_validation.py, beside its own
 suite, leaving out suites, conftest.py, the suites' own fixtures elsewhere under tests/, and deleted files. mutmut's
 operators make the mutants, string literals included, each one mutation of the whole module, and mutmut's own line
@@ -107,57 +113,61 @@ under tests/validation, not a suite, that binds the table's name as a string to 
 ALLOWANCE, as FSOPS_ALLOWANCE = "FSOPS_ALLOWED"; the summary names each table skipped and its policy, and a changed
 table no policy reads stops the gate, since nothing would check it.
 
-When no changed line yields a mutant, no suite runs. Otherwise each leg is bounded by --minutes (DEFAULT_MINUTES): the
-reach pass, over the suites that reach a module with a mutant, takes at most half of it, and the mutants then run from
-one queue that takes one mutant from each module in turn, each module's in line order, so a module late in the list
-starts as soon as the first. Past the cap no suite starts, and every suite's bound is clipped to what is left before the
-stop, STOP_GRACE_MINUTES past the cap, which the workflow sets each leg step's own time limit beyond, so a suite still
-running at the cap ends before its step does and the step's record reaches its upload; a suite the stop cuts short
-judged nothing, so its mutant is not run. The stop holds a local run, `unrun` and a whole run alike, too: a local run
-that left a mutant not run so has still ended, and `unrun` resumes only a run that stopped before its end, so its local
-file is removed to run those mutants again. The reach pass gives each suite at most what its share left, so its suites
-and their coverage steps end long before the stop. A mutant the cap leaves untested is counted as not run, and a suite
-whose reach the cap left unmeasured, one the reach pass's share left no time to start or whose unmutated run reached the
-time it left, is named; a suite that failed is named with its reason however late it ended. A mutant not run leaves the
-run unfinished, which is no verdict, and so do a leg's unmeasured suites, and its suites that failed unmutated, while a
-mutant that leg ran survived or went unreached, since one of them might have killed it, on a CI leg as in a local run.
-Once a local run completed the leg, its own such suites hold open only the mutants it ran, since a survivor the CI leg
-judged with every suite and the local run never ran keeps the CI leg's verdict. A mutant killed on either leg keeps its
-verdict, so such suites beside only killed mutants leave the run finished, and the summary says so beside their names.
-An unfinished run's summary says so on its first line, naming each module's mutants not run and how many of them lie on
-lines that run at import, in a sentence for each cause, with its own advice: a leg step that stopped before its end, as
-LegRun.stopped records it, a local run that stopped before its end, or a cap, which alone leaves mutants not run where a
-step reached its end, its sentence also naming each such leg's count of unmeasured suites and of the mutants they leave
-open; then each leg's suites that failed unmutated and the mutants they leave open; then each module's mutants a CI leg
-timed out on with no local run to confirm it, which leave the run unfinished too, and each module's line names the cause
-of its own mutants not run. The summary's table counts confirmed and unconfirmed timeouts apart, and each module's kill
-ratio is its killed and confirmed timed-out mutants over every mutant it judged. Any exit but a pass whose output shows
-a MemoryError raised, as MEMORY_ERROR reads its lines, kills a mutant, the log saying so; otherwise pytest's exit for a
-failed test kills a mutant, and so does its interrupted exit when it failed to collect a test module, as a mutant that
-breaks an import does, or its usage error then, which it exits with instead when the run named the module's tests by
-node id, or when it failed to import a conftest.py, as a mutant that breaks a module the root conftest.py imports makes
-it, and its internal error when a SystemExit ended its import of a test module, as skill_roots.MissingSibling does when
-a mutant breaks a `sibling_scripts` call, since pytest lets that exception end its run rather than collecting it as a
-failed module. pytest heads a module it failed to collect with a line of its own, which the gate reads wherever it
-lies in the first COLLECTION_SCAN_LIMIT bytes of the output, since a run that named many tests puts a usage-error line
-for each before it; a heading past that bound is not read, so its mutant errors. Two stated limits: a line of that form
-that a conftest.py, a plugin, or a test whose output pytest does not capture prints before the run is interrupted reads
-as a kill, which no code here prints, and so does a module whose import the environment breaks in the mutant's run
-alone, as a transient OSError would. Any other exit, an interruption, another internal error, a usage error such as a
-node id it cannot resolve or a file it cannot find, no test collected, or one pytest does not document, such as a
-signal's, judges nothing: the mutant runs against the next suite, and is errored when none killed it, which leaves the
-run unfinished too, naming each such mutant. Each exit pytest and coverage.py document is read, as TESTS_FAILED_EXIT
-and the tables beside it say, or named in NOT_READ with why. The log, and a reach's reason for a suite that failed
-unmutated or a coverage step that failed, give an exit with the signal or the Windows status that ended the process
-beside it, as `pytest exited -9 (status SIGKILL)`, and a program's own exit as its number alone.
+When no changed line yields a mutant, no suite runs. Otherwise each leg is bounded by --minutes (DEFAULT_MINUTES). A
+shard the workflow runs measures no reach, since its leg's reach shards measured it, so its mutants take the whole cap,
+and a suite its reach shard left unmeasured or saw fail is its leg's as if the leg had measured it; a run of a whole
+leg, as a local run is, first runs the reach pass, over the suites that reach a module with a mutant, for at most
+REACH_SHARE of the cap, and the mutants then run from one queue that takes one mutant from each module in turn, each
+module's in line order, so a module late in the list starts as soon as the first. Past the cap no suite starts, and
+every suite's bound is clipped to what is left before the stop, STOP_GRACE_MINUTES past the cap, which the workflow sets
+each leg step's own time limit beyond, so a suite still running at the cap ends before its step does and the step's
+record reaches its upload; a suite the stop cuts short judged nothing, so its mutant is not run. The stop holds a local
+run, `unrun` and a whole run alike, too: a local run that left a mutant not run so has still ended, and `unrun` resumes
+only a run that stopped before its end, so its local file is removed to run those mutants again. The reach pass gives
+each suite at most what its share left, so its suites and their coverage steps end long before the stop. A mutant the
+cap leaves untested is counted as not run, and a suite whose reach the cap left unmeasured, one the reach pass's share
+left no time to start or whose unmutated run reached the time it left, is named; a suite that failed is named with its
+reason however late it ended. A mutant not run leaves the run unfinished, which is no verdict, and so do a leg's
+unmeasured suites, and its suites that failed unmutated, while a mutant that leg ran survived or went unreached, since
+one of them might have killed it, on a CI leg as in a local run. Once a local run completed the leg, its own such suites
+hold open only the mutants it ran, since a survivor the CI leg judged with every suite and the local run never ran keeps
+the CI leg's verdict. A mutant killed on either leg keeps its verdict, so such suites beside only killed mutants leave
+the run finished, and the summary says so beside their names. An unfinished run's summary says so on its first line,
+naming each module's mutants not run and how many of them lie on lines that run at import, in a sentence for each cause,
+with its own advice: a leg step that stopped before its end, as LegRun.stopped records it, a local run that stopped
+before its end, or a cap, which alone leaves mutants not run where a step reached its end, its sentence also naming each
+such leg's count of unmeasured suites and of the mutants they leave open; then each leg's suites that failed unmutated
+and the mutants they leave open; then each module's mutants a CI leg timed out on with no local run to confirm it, which
+leave the run unfinished too, and each module's line names the cause of its own mutants not run. The summary's table
+counts confirmed and unconfirmed timeouts apart, and each module's kill ratio is its killed and confirmed timed-out
+mutants over every mutant it judged. Any exit but a pass whose output shows a MemoryError raised, as MEMORY_ERROR reads
+its lines, kills a mutant, the log saying so; otherwise pytest's exit for a failed test kills a mutant, and so does its
+interrupted exit when it failed to collect a test module, as a mutant that breaks an import does, or its usage error
+then, which it exits with instead when the run named the module's tests by node id, or when it failed to import a
+conftest.py, as a mutant that breaks a module the root conftest.py imports makes it, and its internal error when a
+SystemExit ended its import of a test module, as skill_roots.MissingSibling does when a mutant breaks a
+`sibling_scripts` call, since pytest lets that exception end its run rather than collecting it as a failed module.
+pytest heads a module it failed to collect with a line of its own, which the gate reads wherever it lies in the first
+COLLECTION_SCAN_LIMIT bytes of the output, since a run that named many tests puts a usage-error line for each before it;
+a heading past that bound is not read, so its mutant errors. Two stated limits: a line of that form that a conftest.py,
+a plugin, or a test whose output pytest does not capture prints before the run is interrupted reads as a kill, which no
+code here prints, and so does a module whose import the environment breaks in the mutant's run alone, as a transient
+OSError would. Any other exit, an interruption, another internal error, a usage error such as a node id it cannot
+resolve or a file it cannot find, no test collected, or one pytest does not document, such as a signal's, judges
+nothing: the mutant runs against the next suite, and is errored when none killed it, which leaves the run unfinished
+too, naming each such mutant. Each exit pytest and coverage.py document is read, as TESTS_FAILED_EXIT and the tables
+beside it say, or named in NOT_READ with why. The log, and a reach's reason for a suite that failed unmutated or a
+coverage step that failed, give an exit with the signal or the Windows status that ended the process beside it, as
+`pytest exited -9 (status SIGKILL)`, and a program's own exit as its number alone.
 
-Once a leg's reach pass ends, before its mutants run, it estimates what they need: each mutant at its first suite's
-unmutated seconds, shared out by the count of that suite's tests it runs when it runs only some, summed by module, in
-worker-seconds, against the cap's time left times the workers. When they need more, the leg's log gets a warning
-annotation naming the modules to move into pull requests of their own, the costliest first, until the rest fit, and
-each whose changed lines alone need more, whose change is split; the leg's record keeps the estimate, and an unfinished
-run's summary repeats the advice under its first line. A finished run's summary leaves it out, since the estimate was
-then wrong.
+Once a leg's reach is known, before its mutants run, the deal step, or a whole leg's run after its reach pass,
+estimates what they need: each mutant at its first suite's unmutated seconds, shared out by the count of that suite's
+tests it runs when it runs only some, summed by module, in worker-seconds, against the cap's time left times the
+workers, or, in the deal step, every shard's cap times LEG_WORKERS. When they need more, the step's log gets a warning
+annotation naming the modules to move into pull requests of their own, the costliest first, until the rest fit, and each
+whose changed lines alone need more, whose change is split; the leg's record keeps the estimate, and an unfinished run's
+summary repeats the advice under its first line. A finished run's summary leaves it out, since the estimate was then
+wrong.
 
 A finished run that made mutants leaves its verdict for the next run of its pull request: its join, given the run's
 address and ref by GitHub Actions' variables and at the commit the select step made the mutants at, writes the run's
@@ -212,19 +222,21 @@ names that head, merged into the base as the commit the run checked out, which a
 that merges none, as on a branch, is named alone. The line is kept out of the verdict a later run carries, since that
 run names its own. A run, or its join, unfinished on any leg ends after its summary and an error annotation repeating
 its first line, which names each leg step that stopped before its end. A step cannot run when the join finds no
-selection, a run file twice, a leg's whole record beside its shards', a shard the selection does not deal, or a record
+selection, a run file twice, a leg's whole record beside its shards', a shard the deal does not deal, a shard's
+record with no deal, a deal of another commit, leg, module, or count of mutants than the selection's, or a record
 that is not as its step writes it, such as a leg's or a shard's naming another leg or shard, another deal, or leaving
 out a module it had mutants for, or a local run's naming another leg, a leg that ran no mutant, a place outside a
 module's mutants, a module the leg does not run, or a place whose leg outcome was a verdict, or a selection's mutant
-recorded as its module's whole text, the leg step is given a shard the selection does not deal, the leg step or `unrun`
-finds a module whose text is not the selection's, `unrun` finds no leg of this platform, a completed one, or a HEAD
-that is not the commit the run tested, mutmut no longer makes the mutant its canary expects on the canary's line
-alone, the reach run no longer measures its canary suite's own process and the process the suite's test starts, each
-line named with that test, which a missing coverage.py .pth file would cause, a changed sanction table is one no
-policy reads, or a git command fails.
+recorded as its module's whole text, the reach or leg step is given a shard the selection or the deal does not deal,
+a reach shard's record names another leg, shard, count of shards, or commit, or a suite its shard was not dealt, the
+leg step or `unrun` finds a module whose text is not the selection's, `unrun` finds no leg of this platform, a completed
+one, or a HEAD that is not the commit the run tested, mutmut no longer makes the mutant its canary expects on the
+canary's line alone, the reach run no longer measures its canary suite's own process and the process the suite's test
+starts, each line named with that test, which a missing coverage.py .pth file would cause, a changed sanction table is
+one no policy reads, or a git command fails.
 
 Exit status:
-  0  the gate ran to its end, whatever survived, or select or leg wrote its file
+  0  the gate ran to its end, whatever survived, or select, reach, deal, or leg wrote its file
   1  the run was unfinished on any leg, a step could not run, or a last line FAILED <reason>
   2  a usage error
 """
@@ -297,7 +309,8 @@ from deployer import platform_support
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MINUTES = 40
-# The share of the run the reach pass may take, so the mutants always get the rest.
+# The share of a whole leg's run, such as a local one, its reach pass may take, so the mutants always get the rest;
+# a shard the workflow runs reads the reach its leg's reach shards measured, and gives its mutants the whole cap.
 REACH_SHARE = 0.5
 # A mutant's suite times out at this many times its unmutated seconds, and never sooner than the floor, so a mutant
 # that makes a loop endless is killed rather than waited on.

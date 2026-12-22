@@ -234,11 +234,15 @@ summary gives each module's changed lines and kill ratio, names each changed mod
 names each surviving mutant by its line, the mutation, and the suites it passed, with how many of a suite's tests
 ran when not all did, and names each mutant no suite reached by its line and the mutation, as the run log does beside
 each mutant killed and each that survived; a pull request that changes no such module gets one line saying so. Each
-leg's mutants are dealt into shards, each a job of its own: one for each `SHARD_MUTANTS` of them, at most `MAX_SHARDS`,
-each module's mutants kept in as few shards as an even deal allows and spread across them in turn, so a small change
-runs in one job and a large one gets its verdict in a shard's share of the time, with no shard holding a module's slow
-stretch alone. The join reads each shard's outcomes as it would a whole leg's, and a
-shard whose record names another leg or shard, or holds another share stops it. A leg step rewrites its record after
+leg's reach is measured once, before any mutant runs: the select job deals the suites that reach the leg's modules into
+reach jobs by their recorded time, each measuring its suites unmutated for at most `REACH_MINUTES`, and a suite recorded
+past that is never measured, which the select job's log names. The deal job then deals each leg's mutants into shards,
+each a job of its own, by what each mutant costs when it survives every suite planned for it, as the reach shows, into
+as many shards as the cap needs, at most `MAX_SHARDS`, so a small change runs in one job and a large one gets its
+verdict in a shard's share of the time, and each shard gives its mutants its whole cap on the reach its leg measured.
+A suite a reach job left unmeasured, as a job stopped before its end leaves the rest of its suites, or saw fail, is the
+leg's as if the leg had measured it. The join reads each shard's outcomes as it would a whole leg's, and a shard whose
+record names another leg or shard, or holds another share, or a shard's record with no deal stops it. A leg step rewrites its record after
 each mutant, marked as not ended until its last write, and its upload runs whatever the step did, so a step that failed,
 was cancelled, or ran past its own time limit keeps the outcomes it reached; a shard that left no record, as a
 runner's shutdown or the job's own time limit leaves one, since neither runs a later step, is read as stopped before
@@ -257,8 +261,9 @@ written after `coverage combine`, or a reach folder left behind, started a proce
 within its test. A suite left unmeasured or failed
 beside only mutants killed on either leg opens no
 verdict, since nothing it could do changes a kill, so the run finishes and the summary says so beside the suite's name. An unfinished gate is not
-a verdict, whatever its table shows. Once a leg has measured its reach, before its mutants run, it estimates what they
-need, each at its first suite's unmutated time, and when that is more than its cap left, its log warns, naming the
+a verdict, whatever its table shows. Once a leg's reach is measured, before its mutants run, the deal job estimates
+what they need, each at its first suite's unmutated time, and when that is more than every shard's cap holds, its log
+warns, naming the
 modules to move into pull requests of their own and each whose change alone needs more; an unfinished run's summary
 repeats the advice. A fix the gate cannot finish is split, as that advice names, or its module-level tables moved into
 the functions that use them, until its gate finishes: it is not judged by hand. Where a split cannot help, as for a
