@@ -5,6 +5,14 @@ name: Mutation
 # summary. It is not a required check; the summary is the record, which the author reads. A run its cap cuts short
 # fails the job, since it is no verdict. A body or title edit does not rerun it, since it reads neither.
 #
+# It runs once a pull request is ready, never on a push to one, so it does not hold runners the required Validation
+# check waits for on every push: when a pull request opens or reopens other than as a draft, and when a draft is marked
+# ready. The select job and the join skip a draft, and the legs, which need the select job, skip with it; a draft's
+# opening therefore starts no job. To run it again on a later head, mark the pull request a draft and ready again
+# (`gh pr ready <number> --undo`, then `gh pr ready <number>`); re-running a run's jobs replays its event, and so tests
+# the commit that run tested. The summary's first line names the pull request's head it tested, and GitHub shows the
+# run's checks on that head alone, so a later push leaves the new head without them rather than with a stale verdict.
+#
 # Each leg step rewrites its record after each mutant and uploads it whatever the step did, its own time limit ending it
 # before the job's would, and the join reads a shard whose step stopped before its end, or left no record, as having
 # run the mutants it reached and no other, which fails the job too.
@@ -20,7 +28,7 @@ name: Mutation
 # that reaches them or the gate; the summary names the run the verdict came from.
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, reopened, ready_for_review]
 
 permissions:
   contents: read
@@ -32,8 +40,9 @@ env:
   SHELLCHECK_VERSION: '0.9.0'
   SHELLCHECK_LINUX_SHA256: '700324c6dd0ebea0117591c6cc9d7350d9c7c5c287acbad7630fa17b1d4d9e2f'
 
-# A newer push to a pull request cancels its older run: whether the newer one can carry a verdict is known only once
-# its select job has run, and a run cancelled before its join leaves none to carry.
+# A newer run of a pull request, as marking it ready again starts, cancels its older run, which tested an older head:
+# whether the newer one can carry a verdict is known only once its select job has run, and a run cancelled before its
+# join leaves none to carry.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -41,6 +50,8 @@ concurrency:
 jobs:
   select:
     name: Mutation gate mutants
+    # A draft opens and reopens without the gate, which runs once it is marked ready.
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -256,8 +267,9 @@ jobs:
   mutation:
     name: Mutation gate
     needs: [select, linux, windows]
-    # It runs whatever the legs did, so a leg that failed or was skipped is named in its outcome rather than hidden.
-    if: ${{ !cancelled() }}
+    # It runs whatever the legs did, so a leg that failed or was skipped is named in its outcome rather than hidden, but
+    # never for a draft, whose select job and legs skipped.
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

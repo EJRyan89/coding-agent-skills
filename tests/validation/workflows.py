@@ -240,6 +240,10 @@ SECRET_REFERENCE = re.compile(r"\bsecrets\b", re.IGNORECASE)
 # the token and the event payload, which an expression would paste into the step, so a step reads the payload from the
 # file GITHUB_EVENT_PATH names instead.
 GITHUB_FIELDS = frozenset({"event_name", "ref", "workflow"})
+# The paths below the event payload an expression may read, each whole, with nothing below it. A pull request's `draft`
+# is a boolean, so it carries no text into a step: its author can set it, and mutation.yml reads it only to skip a
+# draft's opening.
+GITHUB_EVENT_PATHS = frozenset({("event", "pull_request", "draft")})
 # One token of an expression: a string literal, a name, a number, or an operator. Anything else is unreadable.
 EXPRESSION_TOKEN = re.compile(
     r"\s*(?:'(?:[^']|'')*'|(?P<name>[A-Za-z_][A-Za-z0-9_-]*)|\d+(?:\.\d+)?|==|!=|<=|>=|&&|\|\||[.()\[\],!<>*])\s*"
@@ -281,29 +285,37 @@ def _expression_tokens(expression: str) -> list[tuple[str, bool]] | None:
     return tokens
 
 
-def github_context_problem(expression: str) -> str | None:
-    """Why an expression may reach the github context beyond GITHUB_FIELDS, or None when it cannot.
+def _dotted_names(tokens: list[tuple[str, bool]], start: int) -> tuple[tuple[str, ...], int]:
+    """The names a dotted read from `start` takes, casefolded, and the index of the token after them."""
+    names: list[str] = []
+    position = start
+    while position + 1 < len(tokens) and tokens[position] == (".", False) and tokens[position + 1][1]:
+        names.append(tokens[position + 1][0].casefold())
+        position += 2
+    return tuple(names), position
 
-    Each reference to the context must be a dotted read of one allowed field and nothing after it, so the whole
-    context, toJSON or fromJSON of it, a bracketed or computed field, and a field below an allowed one all fail, and so
-    does an expression this reader cannot split into tokens."""
+
+def github_context_problem(expression: str) -> str | None:
+    """Why an expression may reach the github context beyond GITHUB_FIELDS and GITHUB_EVENT_PATHS, or None when it
+    cannot.
+
+    Each reference to the context must be a dotted read of one allowed field, or of one allowed event path whole, and
+    nothing after it, so the whole context, toJSON or fromJSON of it, a bracketed or computed field, a field below an
+    allowed one, and a path above, below, or beside an allowed event path all fail, and so does an expression this
+    reader cannot split into tokens."""
     tokens = _expression_tokens(expression)
     if tokens is None:
         return "the policy cannot read it, so it may reach the token or event data"
     for index, (text, is_name) in enumerate(tokens):
         if not is_name or text.casefold() != "github" or (index and tokens[index - 1][0] == "."):
             continue
-        field = tokens[index + 1 : index + 3]
-        after = tokens[index + 3 : index + 4]
-        if (
-            len(field) != 2
-            or field[0][0] != "."
-            or not field[1][1]
-            or field[1][0].casefold() not in GITHUB_FIELDS
-            or after in ([(".", False)], [("[", False)])
-        ):
-            allowed = ", ".join(f"github.{name}" for name in sorted(GITHUB_FIELDS))
-            return f"it reads the github context, which carries the token and event data, beyond {allowed}"
+        names, end = _dotted_names(tokens, index + 1)
+        allowed = (len(names) == 1 and names[0] in GITHUB_FIELDS) or names in GITHUB_EVENT_PATHS
+        if not allowed or tokens[end : end + 1] in ([(".", False)], [("[", False)]):
+            fields = [f"github.{name}" for name in sorted(GITHUB_FIELDS)]
+            paths = ["github." + ".".join(path) for path in sorted(GITHUB_EVENT_PATHS)]
+            beyond = ", ".join(fields + paths)
+            return f"it reads the github context, which carries the token and event data, beyond {beyond}"
     return None
 
 
@@ -515,7 +527,8 @@ WORKFLOWS_DIRECTORY = ".github/workflows"
 # on a pull request, and its schedule is Tuesday's, the day after validate.yml's Monday run. runtime-command-lines.yml
 # likewise takes only dispatch and a weekly schedule, Wednesday's, the day after deployable.yml's, and
 # runtime-changelogs.yml Thursday's, the day after that, and python-diagnostics.yml Friday's, the day after that.
-# mutation.yml runs on pull requests only, also without pull_request_target, and its job is not the required check.
+# mutation.yml runs on pull requests only, also without pull_request_target, and its job is not the required check;
+# mutation_job_problems holds it to running once a pull request is ready, never on a push to one.
 WORKFLOW_GUARDS: dict[str, tuple[list[str], set[str], tuple[str, ...]]] = {
     "deployable.yml": (
         ["workflow_dispatch", "schedule"],
@@ -2092,9 +2105,9 @@ def uninstall_check_problems(workflow: str) -> list[str]:
     return problems
 
 
-# What mutation.yml's jobs run. mutmut refuses Windows, so the select job, on Linux, installs the lock, which holds the
-# development dependencies and the mutation tools, with hash checking and wheels only, restores the newest verdict a
-# finished run of the pull request cached under its ref, makes the mutants, carrying that verdict when the gate finds
+# What mutation.yml's jobs run, once a pull request is ready. mutmut refuses Windows, so the select job, on Linux,
+# installs the lock, which holds the development dependencies and the mutation tools, with hash checking and wheels
+# only, restores the newest verdict a finished run of the pull request cached under its ref, makes the mutants, carrying that verdict when the gate finds
 # nothing against it, and hands them on as an artifact, with step outputs listing the shards each leg's mutants are
 # dealt into. Each leg runs one job for each of its shards, none stopping another, and checks out what its platform's
 # validation job does, since a suite run unmutated there reads main's history and tags, installs the same lock, and
@@ -2154,6 +2167,11 @@ MUTATION_OUTPUTS = {leg: f"${{{{ steps.select.outputs.{leg} }}}}" for leg in ("l
 
 
 MUTATION_SHARD = "${{ matrix.shard }}"
+# The gate runs once a pull request is ready: when it opens or reopens ready, or a draft is marked ready, and never on
+# a push to it, which Validation alone runs on. A draft opens and reopens without it, so the select job skips one, and
+# the legs, which need that job, skip with it.
+MUTATION_TRIGGERS = ["opened", "reopened", "ready_for_review"]
+MUTATION_NOT_DRAFT = "${{ !github.event.pull_request.draft }}"
 MUTATION_VERDICT_PATH = "mutation/verdict"
 # The order of a job's steps: each action by its name after actions/, and each script as `run`.
 MUTATION_LEG_ORDER = ["checkout", "setup-python", "run", "run", "run", "download-artifact", "run", "upload-artifact"]
@@ -2210,7 +2228,7 @@ MUTATION_JOBS: dict[str, dict[str, object]] = {
     "select": {
         "name": "Mutation gate mutants",
         "needs": None,
-        "if": None,
+        "if": MUTATION_NOT_DRAFT,
         "runs-on": "ubuntu-latest",
         "strategy": None,
         "timeout-minutes": "15",
@@ -2248,7 +2266,8 @@ MUTATION_JOBS: dict[str, dict[str, object]] = {
     "mutation": {
         "name": "Mutation gate",
         "needs": ["select", "linux", "windows"],
-        "if": "${{ !cancelled() }}",
+        # It runs whatever the legs did, but never for a draft, whose select job and legs skipped.
+        "if": "${{ !cancelled() && !github.event.pull_request.draft }}",
         "strategy": None,
         "runs-on": "ubuntu-latest",
         "timeout-minutes": "15",
@@ -2315,8 +2334,9 @@ def _mutation_job_shape(job: dict[str, Node]) -> dict[str, object]:
 
 
 def mutation_job_problems(workflow: str) -> list[str]:
-    """Report how mutation.yml departs from the mutation gate: run on a pull request's opening, pushes, and reopening
-    but not an edit of its text, as the jobs MUTATION_JOBS gives, in its order, each with its name, none the required
+    """Report how mutation.yml departs from the mutation gate: run once a pull request is ready, on its opening or
+    reopening when it is not a draft and when a draft is marked ready, but not on a push or an edit of its text, as the
+    jobs MUTATION_JOBS gives, in its order, each with its name, none the required
     check's, its dependencies and condition, matrix, runner, time limit, checkout, Python, scripts, step ids, the order
     of its steps, its artifact and cache steps, and each script's own `env`, and the select job's outputs listing each
     leg's shards. A script step's own `if` or `continue-on-error` is not read, so a step that is skipped, or whose
@@ -2325,8 +2345,8 @@ def mutation_job_problems(workflow: str) -> list[str]:
     tree = read_workflow(workflow)
     problems: list[str] = []
     types = _mapping(tree, "on", "pull_request").get("types")
-    if types != ["opened", "synchronize", "reopened"]:
-        problems.append(f"the gate runs on pull request events {types}, not opened, synchronize, and reopened")
+    if types != MUTATION_TRIGGERS:
+        problems.append(f"the gate runs on pull request events {types}, not {', '.join(MUTATION_TRIGGERS)}")
     jobs = _mapping(tree, "jobs")
     if list(jobs) != list(MUTATION_JOBS):
         return [*problems, f"the workflow's jobs are {list(jobs)}, not {list(MUTATION_JOBS)}"]
