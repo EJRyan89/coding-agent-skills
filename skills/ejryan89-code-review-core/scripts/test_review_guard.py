@@ -37,6 +37,7 @@ import review_guard as guard
 import review_pipeline as rp
 import review_run
 import review_runtime
+import skill_roots
 import snapshot_manifest
 from executable_locator import PYTHON
 from review_source import filled, source_commands
@@ -1536,7 +1537,7 @@ class DiffReadCountTests(GuardFixture):
         # as for any other diff.
         self.write_quoted_diff()
         self.claim()
-        event = {**read_event(self.diff, 1, 10, 41), "agent_type": guard.reviewer_agent_type(guard.plugin_name())}
+        event = {**read_event(self.diff, 1, 10, 41), "agent_type": guard.reviewer_agent_type(skill_roots.plugin_name())}
         with mock.patch.object(sys, "stdin", console_stdin(event)):
             self.assertEqual(0, guard.post_hook())
         self.assertEqual([{"diff": [1, 10, 41]}], self.logged())
@@ -1546,7 +1547,7 @@ class DiffReadCountTests(GuardFixture):
         # credited, not even the lines its stray byte leaves alone, and check runs the role again.
         self.write_quoted_diff()
         self.claim()
-        event = {**read_event(self.diff, 1, 10, 41), "agent_type": guard.reviewer_agent_type(guard.plugin_name())}
+        event = {**read_event(self.diff, 1, 10, 41), "agent_type": guard.reviewer_agent_type(skill_roots.plugin_name())}
         stray = json.dumps(event, ensure_ascii=False).encode("utf-8").replace("\u201d".encode(), b"\x9d", 1)
         with mock.patch.object(sys, "stdin", console_stdin(stray)):
             self.assertEqual(0, guard.post_hook())
@@ -3879,7 +3880,7 @@ class PluginScopeTests(GuardFixture):
         return guard.decide(event, "a-suite")
 
     def test_the_checkout_runs_the_deployed_agents_hook_and_names_the_bare_agent(self) -> None:
-        self.assertIsNone(guard.plugin_name())
+        self.assertIsNone(skill_roots.plugin_name())
         self.assertEqual("code-review-reviewer", guard.reviewer_agent_type(None))
         self.assertEqual("a-suite:code-review-reviewer", guard.reviewer_agent_type("a-suite"))
 
@@ -3981,7 +3982,7 @@ class HookTests(GuardFixture):
         # An event holding U+201D, which the Windows console's code page cannot decode, is judged as any other:
         # the reviewer writes its own result file, and a read outside its run is denied for where it leads.
         self.claim()
-        agent_type = guard.reviewer_agent_type(guard.plugin_name())
+        agent_type = guard.reviewer_agent_type(skill_roots.plugin_name())
         result = {"file_path": self.result(), "content": '{"summary": "a \u201cquoted\u201d finding"}'}
         outside = {"file_path": str(self.checkout / "app" / "\u201cx\u201d.cs")}
         for tool, tool_input, denied in (("Write", result, None), ("Read", outside, "may only look inside")):
@@ -4502,7 +4503,7 @@ class AttemptMarkTests(GuardFixture):
         event = {
             "hook_event_name": "SubagentStop",
             "agent_id": AGENT,
-            "agent_type": guard.reviewer_agent_type(guard.plugin_name()),
+            "agent_type": guard.reviewer_agent_type(skill_roots.plugin_name()),
             "last_assistant_message": "Wrote the result: one \u201cquoted\u201d finding.",
         }
         stdout = io.StringIO()

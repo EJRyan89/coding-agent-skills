@@ -29,14 +29,16 @@ import refusing_rename
 from atomic_file import UnfinishedCopyError, present_when_replaced, read_refusals, replace_bytes, while_refused
 from flat_text import prints_as_is
 from process_identity import ProcessStatus, process_status, read_pid
-from review_json import CONTENT_ERRORS, content_reason, parse_json
+from review_json import CONTENT_ERRORS as CONTENT_ERRORS
+from review_json import content_reason as content_reason
+from review_json import parse_json as parse_json
 from review_process import same_process
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader
 
-# review_json holds the parse this module's readers use, its CONTENT_ERRORS, and content_reason; the modules of this
-# skill that load review_io anyway import them from here, and snapshot_manifest, which the reviewer guard loads on every
-# tool call, from review_json, so the guard loads none of this module's process and lock machinery.
+# review_json holds the parse this module's readers use, its CONTENT_ERRORS, and content_reason, which this module
+# exports for the modules of this skill that load it anyway; snapshot_manifest, which the reviewer guard loads on every
+# tool call, imports them from review_json, so the guard loads none of this module's process and lock machinery.
 CONTENT_ERRORS_ALLOWED = {
     "atomic_write_json": (
         "its one read reads back the text json_writer.dumps just wrote and read back itself, which cannot fail, and "
