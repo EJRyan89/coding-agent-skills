@@ -2,9 +2,9 @@
 and at the commit its remote's default branch held when git last fetched it.
 
 Where parallel sessions work beside a main checkout, the hub, each change belongs in a worktree, and the hub only
-follows the remote. A write to the hub a session makes by mistake, which no guard saw, shows here as one of these
-differences. The shepherd-pull-requests tick and repo-cleanup run this check after their own steps, so such a write
-is reported at the next run, naming what differs.
+follows the remote. A write to the hub a session makes by mistake shows here as one of these differences. The
+shepherd-pull-requests tick and repo-cleanup run this check after their own steps, so such a write is reported at the
+next run, naming what differs.
 
 Each difference is a kind and a sentence:
 
@@ -22,20 +22,16 @@ The changed paths are read through git_worktrees.changes, so reading them never 
 its lock, which a session committing or a fast-forward in the hub at that moment needs. A checkout git cannot read
 raises GitError with git's reason.
 
-The hub's git configuration is shared by every worktree, so a program that writes it, which no guard reads, can turn
-the hub guard off by setting `coding-agent-skills.hubGuard` to anything but true, or add a hook path or an alias. The
-check reads that file's own settings with `git config --local`, not following an include, and keeps, between the
-shepherd's ticks, a record of them in the hub's git directory, RECORD_NAME beside its configuration file: whether the
-guard was on, whether any tick saw it on (the clone's opting in), and a SHA-256 digest of each setting's values, never
-the values themselves, keyed by the setting's name with a backslash doubled and each byte that is not UTF-8 written as
-`\\x<hex>`, so a name in any encoding has one key JSON can hold. `changes` compares the hub with the record, and with
-`keep` writes the record anew; a first tick, with no record, reports nothing for it. A record that cannot be read is
-named, and the one written in its place records the clone as opted in, since whether it was is unknown: a clone that
-never opted in is then named `lapsed` until the record is deleted. `lapse` names a hub whose guard is off while the
-record says the clone opted in, and reads nothing else, so a clone no tick recorded is never named. A
+The hub's git configuration is shared by every worktree, so a program that writes it can add a hook path or an alias
+that reaches every worktree. The check reads that file's own settings with `git config --local`, not following an
+include, and keeps, between the shepherd's ticks, a record of them in the hub's git directory, RECORD_NAME beside its
+configuration file: a SHA-256 digest of each setting's values, never the values themselves, keyed by the setting's
+name with a backslash doubled and each byte that is not UTF-8 written as `\\x<hex>`, so a name in any encoding has one
+key JSON can hold. `changes` compares the hub with the record, and with `keep` writes the record anew; a first tick,
+with no record, reports nothing for it, and so does the first after a record of an earlier version, which
+EARLIER_RECORD_VERSIONS lists and which reads as none. A record that cannot be read is named and replaced. A
 `branch.<name>.<key>` setting of any branch but the hub's own is left out of the digests, since git writes one in the
-shared file for a worktree's branch at its first `push -u` and drops it with the branch, and so is the guard's own,
-which its own line covers.
+shared file for a worktree's branch at its first `push -u` and drops it with the branch.
 
 Beside the configuration the hub's git directory holds other files every worktree shares: a hook in `hooks/` runs at
 a commit or a push in any of them, and `info/exclude` and `info/attributes` apply in each, an exclude entry hiding an
@@ -45,18 +41,15 @@ whose `.sample` names it never runs, and of each info file by its path. A hook's
 its owner may run it, since git runs a hook only when it is executable, so making one executable is a change; an info
 file's covers its bytes alone, since git reads it whatever its mode. Each is read through a link, as git reads it, so
 a link to nothing is no file, and an entry of `hooks/` that is not a regular file is digested as its kind alone. A
-first tick, and the first after a record written before these files were read, which holds none, names none of them
-and records them. A file that cannot be read, or a `hooks/` that cannot be listed, raises GitError with the reason.
-Their kinds:
+first tick names none of them and records them. A file that cannot be read, or a `hooks/` that cannot be listed,
+raises GitError with the reason. Their kinds:
 
-    unguarded  its coding-agent-skills.hubGuard was true at the previous tick and is no longer
     configured its git configuration changed since the previous tick: <key> added|changed|removed, ...
     hooks      its git hooks or info files changed since the previous tick: <path> added|changed|removed, ...
-    lapsed     its coding-agent-skills.hubGuard is not true, though a tick recorded that this clone opted in
     record     its record of the previous tick, <path>, could not be read|written: <reason>
 
-Only `changes` with `keep`, which the shepherd's tick calls, writes the record; `lapse`, which repo-cleanup calls,
-only reads it. Its limits:
+Only `changes` with `keep`, which the shepherd's tick calls, writes the record; without it, as the shepherd's dry run
+calls it, the record is only read. Its limits:
 
 - The record is a detector's memory, not a control: whatever can write the configuration can delete or rewrite the
   record beside it.
@@ -64,8 +57,6 @@ only reads it. Its limits:
   file is not read.
 - A branch's own settings, other than the hub's own branch's, its `remote`, `pushRemote`, and `merge` among them, are
   not read, so a worktree branch whose pushes were sent elsewhere is not named.
-- Deleting the record forgets the clone's opting in, which is how a clone that turned the guard off on purpose stops
-  `lapsed`.
 - The hooks a `core.hooksPath` setting points at, elsewhere than `hooks/`, are not read; the setting itself is named
   as a configuration change. Nor is anything a hook runs beyond its own file, or what a folder in `hooks/` holds.
 - No other file in the git directory is read, and a hook or an info file that stays unreadable is named at each tick
@@ -97,11 +88,12 @@ from typed_fields import FieldError, FieldReader
 
 # How many changed paths a difference names before it counts the rest.
 NAMED_PATHS = 3
-# The setting by which a clone opts in to the hub guard, tools/hub_guard.py, which reads it from here.
-GUARD_SETTING = "coding-agent-skills.hubGuard"
 # The record of the previous tick's configuration, in the hub's git directory beside its configuration file.
 RECORD_NAME = "hub-state.json"
-RECORD_VERSION = 1
+RECORD_VERSION = 2
+# The versions of a record an earlier release wrote, which read as no record: version 1 left the opt-in of a hub guard
+# since removed out of its digests and held fields for it, so its settings cannot be compared with this tick's.
+EARLIER_RECORD_VERSIONS = frozenset({1})
 # How many changed settings or files a difference names before it counts the rest.
 NAMED_CHANGES = 3
 # The section of the settings git writes in the shared configuration for each branch, `branch.<name>.<key>`.
@@ -112,13 +104,6 @@ HOOKS_FOLDER = "hooks"
 SAMPLE_SUFFIX = ".sample"
 # The files in that git directory git reads in every worktree for paths to ignore and for paths' attributes.
 INFO_FILES = ("info/exclude", "info/attributes")
-
-GIT_STATUS_ALLOWED = {
-    "guarded": (
-        "reads the opt-in as tools/hub_guard.py's guard_enabled does: on only when git reads the value as true, so "
-        "an unset one (exit 1) and one git cannot read as a boolean are off, as the guard runs then"
-    ),
-}
 
 
 @dataclass(frozen=True)
@@ -198,37 +183,21 @@ class RecordField(FieldError, RecordError):
 
 @dataclass(frozen=True)
 class Configuration:
-    """What the check reads of a hub's shared git directory: whether the guard is on, a digest of each other setting's
+    """What the check reads of a hub's shared git directory, and what a record holds: a digest of each setting's
     values, keyed by the setting's name as git lists it, and a digest of each watched file, keyed by its path in that
-    directory, None in a record written before files were read."""
+    directory."""
 
-    guarded: bool
     settings: dict[str, str]
-    files: dict[str, str] | None
-
-
-@dataclass(frozen=True)
-class Record:
-    """The configuration the previous tick read, and whether any tick saw the guard on."""
-
-    configuration: Configuration
-    opted_in: bool
-
-
-def guarded(git: GitClient, checkout: Path) -> bool:
-    """Whether the hub guard is on: the opt-in read from the repository's own configuration file, as the guard reads
-    it."""
-    result = git.run(["config", "--local", "--type=bool", "--get", GUARD_SETTING], directory=checkout)
-    return result.returncode == 0 and output_line(result.stdout) == "true"
+    files: dict[str, str]
 
 
 def is_watched(key: str, branch: str) -> bool:
-    """Whether a setting, named as git lists it, is one whose change the check reports: any but the guard's own and
-    the settings of a branch other than `branch`, the hub's own."""
+    """Whether a setting, named as git lists it, is one whose change the check reports: any but the settings of a
+    branch other than `branch`, the hub's own."""
     section, _, rest = key.partition(".")
     if section.lower() == BRANCH_SECTION and "." in rest:
         return rest.rpartition(".")[0] == branch
-    return key.lower() != GUARD_SETTING.lower()
+    return True
 
 
 def raw_bytes(text: str) -> bytes:
@@ -297,7 +266,7 @@ def watched_files(common: Path) -> dict[str, str]:
 
 
 def configuration(git: GitClient, checkout: Path, branch: str, common: Path) -> Configuration:
-    """The guard's state, a digest of each watched setting the configuration file of `checkout`'s repository holds,
+    """A digest of each watched setting the configuration file of `checkout`'s repository holds,
     `branch` being the hub's own, and of each watched file in its git directory `common`; a configuration git cannot
     read raises GitError with git's reason, and a watched file that cannot be read with the reason."""
     values: dict[str, list[str]] = {}
@@ -309,7 +278,7 @@ def configuration(git: GitClient, checkout: Path, branch: str, common: Path) -> 
         if is_watched(key, branch):
             values.setdefault(setting_key(key), []).append(separator + value)
     settings = {key: hashlib.sha256(raw_bytes("\0".join(listed))).hexdigest() for key, listed in values.items()}
-    return Configuration(guarded(git, checkout), settings, watched_files(common))
+    return Configuration(settings, watched_files(common))
 
 
 def common_directory(git: GitClient, checkout: Path) -> Path:
@@ -320,16 +289,11 @@ def common_directory(git: GitClient, checkout: Path) -> Path:
     return common
 
 
-def record_path(git: GitClient, checkout: Path) -> Path:
-    """Where the record of `checkout`'s repository lies: in the git directory every worktree of it shares."""
-    return common_directory(git, checkout) / RECORD_NAME
-
-
-def read_record(path: Path) -> Record | None:
-    """The record at `path`, or None where there is none; RecordError for one that cannot be read or is not one
-    `write_record` writes. The check and the read are each those of a file another process replaces, since a shepherd
-    tick replaces the record while repo-cleanup reads it, so on Windows a record whose name is hidden for a moment is
-    never taken for none, nor fails as unreadable."""
+def read_record(path: Path) -> Configuration | None:
+    """The record at `path`, or None where there is none or it is of an earlier version; RecordError for one that
+    cannot be read or is not one `write_record` writes. The check and the read are each those of a file another process
+    replaces, since a shepherd tick replaces the record while a dry-run tick reads it, so on Windows a record whose name
+    is hidden for a moment is never taken for none, nor fails as unreadable."""
     try:
         if not present_when_replaced(path):
             return None
@@ -341,11 +305,11 @@ def read_record(path: Path) -> Record | None:
     return record_of(value)
 
 
-def record_of(value: Any) -> Record:
+def record_of(value: Any) -> Configuration | None:
+    if isinstance(value, dict) and type(value.get("version")) is int and value["version"] in EARLIER_RECORD_VERSIONS:
+        return None
     reader = FieldReader(RecordField)
-    fields = reader.json_object(
-        value, "record", required=("version", "guarded", "opted_in", "settings"), optional=("files",)
-    )
+    fields = reader.json_object(value, "record", required=("version", "settings", "files"))
     version = reader.integer(fields["version"], "record.version")
     if version != RECORD_VERSION:
         raise RecordField("record.version", f"{RECORD_VERSION}", str(version))
@@ -356,22 +320,12 @@ def record_of(value: Any) -> Record:
             key: reader.hex_digest(digest, f"record.{field}[{flat_text(key)}]", 64) for key, digest in listed.items()
         }
 
-    # A record written before the check read files holds none, and the next tick compares none.
-    files = digests("files") if "files" in fields else None
-    configured = Configuration(reader.boolean(fields["guarded"], "record.guarded"), digests("settings"), files)
-    return Record(configured, reader.boolean(fields["opted_in"], "record.opted_in"))
+    return Configuration(digests("settings"), digests("files"))
 
 
-def write_record(path: Path, record: Record) -> None:
+def write_record(path: Path, record: Configuration) -> None:
     """Replace the record at `path`; an OSError where it cannot be written."""
-    value = {
-        "version": RECORD_VERSION,
-        "guarded": record.configuration.guarded,
-        "opted_in": record.opted_in,
-        "settings": record.configuration.settings,
-    }
-    if record.configuration.files is not None:
-        value["files"] = record.configuration.files
+    value = {"version": RECORD_VERSION, "settings": record.settings, "files": record.files}
     json_writer.write(path, value, indent=2, sort_keys=True)
 
 
@@ -393,58 +347,34 @@ def record_problem(path: Path, what: str, reason: str) -> Difference:
 
 
 def configuration_differences(previous: Configuration, current: Configuration) -> list[Difference]:
-    """How the configuration changed since `previous`: the guard turned off, each watched setting added, changed, or
-    removed, and each watched file, the first few of each named; no file where `previous` holds none."""
+    """How the configuration changed since `previous`: each watched setting added, changed, or removed, and each
+    watched file, the first few of each named."""
     found: list[Difference] = []
-    if previous.guarded and not current.guarded:
-        found.append(Difference("unguarded", f"its {GUARD_SETTING} was true at the previous tick and is no longer"))
     if named := named_changes(previous.settings, current.settings):
         found.append(Difference("configured", f"its git configuration changed since the previous tick: {named}"))
-    if (
-        previous.files is not None
-        and current.files is not None
-        and (named := named_changes(previous.files, current.files))
-    ):
+    if named := named_changes(previous.files, current.files):
         found.append(Difference("hooks", f"its git hooks or info files changed since the previous tick: {named}"))
     return found
 
 
 def changes(git: GitClient, checkout: Path, branch: str, *, keep: bool) -> list[Difference]:
     """How the hub's configuration changed since the record of the previous tick, nothing where there is none, `branch`
-    being the hub's own; with `keep`, the record is then replaced by what this tick read, recording the clone as opted
-    in where the previous record could not be read. A configuration git cannot read, or a watched file that cannot be
-    read, raises GitError."""
+    being the hub's own; with `keep`, the record is then replaced by what this tick read. A configuration git cannot
+    read, or a watched file that cannot be read, raises GitError."""
     common = common_directory(git, checkout)
     path = common / RECORD_NAME
     current = configuration(git, checkout, branch, common)
     found: list[Difference] = []
-    unread = False
     try:
         previous = read_record(path)
     except RecordError as exc:
         found.append(record_problem(path, "read", str(exc)))
-        previous, unread = None, True
+        previous = None
     if previous is not None:
-        found.extend(configuration_differences(previous.configuration, current))
+        found.extend(configuration_differences(previous, current))
     if keep:
-        # Whether a record that cannot be read said the clone opted in is unknown, so it is taken to have said so:
-        # lapse then names a guard that is off rather than forget an opting in.
-        opted_in = current.guarded or unread or (previous is not None and previous.opted_in)
         try:
-            write_record(path, Record(current, opted_in))
+            write_record(path, current)
         except (OSError, ValueError) as exc:
             found.append(record_problem(path, "written", str(exc)))
     return found
-
-
-def lapse(git: GitClient, checkout: Path) -> Difference | None:
-    """The hub guard off in a clone whose record says it opted in; None where it is on, where no record says so, and
-    where there is no record. A configuration git cannot read raises GitError."""
-    path = record_path(git, checkout)
-    try:
-        record = read_record(path)
-    except RecordError as exc:
-        return record_problem(path, "read", str(exc))
-    if record is None or not record.opted_in or guarded(git, checkout):
-        return None
-    return Difference("lapsed", f"its {GUARD_SETTING} is not true, though a tick recorded that this clone opted in")

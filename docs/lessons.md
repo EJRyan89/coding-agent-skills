@@ -82,7 +82,6 @@ or removed fails validation until its pattern follows it.
   `tests/deployer/test_invariants.py::TreeStateTests::test_a_folder_that_cannot_be_listed_fails_the_state_and_a_root_nothing_is_at_holds_nothing`,
   which holds the deployer harness's walk, in the tests that policy leaves out, to failing on a folder it cannot list,
   `skills/ejryan89-skill-core/scripts/test_file_presence.py::MatchingTests`,
-  `tests/tools/test_hub_guard.py::UnstatablePlaceTests`,
   `tests/validation/python_checks.py::PythonChecksPolicies::test_no_git_exit_status_is_read_outside_the_client`,
   which refuses a git exit status read outside the git client unless its module states why,
   `skills/ejryan89-skill-core/scripts/test_git_client.py::ThreeAnswerTests`,
@@ -93,8 +92,6 @@ or removed fails validation until its pattern follows it.
   `tests/tools/test_mutation_gate.py::test_a_run_file_of_another_kind_is_refused_never_read_as_one_the_job_never_wrote`,
   `tests/deployer/test_deploy_at.py::DeployAtTests::test_a_pin_whose_tags_git_cannot_read_is_refused_with_gits_reason`,
   `tests/deployer/test_deploy_at.py::RefValidationTests::test_only_gits_quiet_answer_is_a_ref_that_names_no_commit`,
-  `tests/tools/test_hub_guard.py::UnreadableCheckoutFileTests`,
-  `tests/tools/test_hub_guard.py::PlaceLookupTests`,
   `skills/ejryan89-skill-core/scripts/test_file_presence.py::FilePresenceTests::test_a_stat_that_fails_with_anything_but_not_found_reaches_the_caller`,
   `skills/ejryan89-skill-core/scripts/test_file_presence.py::EveryHelperTests`,
   `tests/deployer/test_presence_reads.py::PresenceReadTests`,
@@ -157,16 +154,12 @@ or removed fails validation until its pattern follows it.
   pass.
 - **Why:** A step that never ran, a listing that failed, or an empty input otherwise reads as everything checked and
   nothing found.
-- **Use:** `conditions:MissingEvidence`, `deployer.discovery:ListingError`, `tools.hub_guard:Reading.time_left`, the
-  hub guard's own reading time, below the hook timeout, so a command it cannot finish reading is refused with a reason
-  rather than blocked by a timed-out hook, `tools.skill_evals_results:kept_models`, the models whose committed results
-  row a write keeps because no record of theirs counted
+- **Use:** `conditions:MissingEvidence`, `deployer.discovery:ListingError`, `tools.skill_evals_results:kept_models`,
+  the models whose committed results row a write keeps because no record of theirs counted
 - **Guard:** `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::test_finalize_refuses_a_result_the_guard_never_claimed_with_nothing_recorded`,
   `tests/tools/test_skill_evals.py::EvaluateTests::test_a_write_keeps_the_committed_row_of_a_model_no_record_of_which_counted`,
   `tests/tools/test_skill_evals.py::EvaluateTests::test_a_write_in_which_no_record_counted_keeps_every_committed_row`,
   `skills/audit-ai-config/scripts/test_audit_ai_config.py::test_a_repository_whose_files_show_nothing_says_the_checks_did_not_run`,
-  `tests/tools/test_hub_guard.py::test_an_event_that_names_no_command_or_file_is_allowed_with_a_note_never_unseen`,
-  `tests/tools/test_hub_guard.py::ReadingBoundTests`,
   `.claude/skills/evaluate-skill/SKILL.md#5-read-the-sampled-transcript`
 - **Search for:** `rg -n "os\.walk\(" | rg -v onerror`, a walk that skips what it cannot read; `if not <input>:`
   followed by `return True` or `return 0`; a count, verdict, or summary computed over a list that is empty because its
@@ -347,7 +340,7 @@ or removed fails validation until its pattern follows it.
 - **Use:** each shared reader's family, `json_reader:CONTENT_ERRORS`, `json_writer:CONTENT_ERRORS`,
   `xml_reader:CONTENT_ERRORS`, `frontmatter:CONTENT_ERRORS`, `typed_text:CONTENT_ERRORS`,
   `guidance_record:CONTENT_ERRORS`, `check_provenance:CONTENT_ERRORS`, and `diff_paths:CONTENT_ERRORS`, named whole in
-  the handler, and the readers each module names, such as `json_reader:CONTENT_READERS`; `review_io:CONTENT_ERRORS`
+  the handler, and the readers each module names, such as `json_reader:CONTENT_READERS`; `review_json:CONTENT_ERRORS`
   and `file_presence:NotAFile`; `review_io:PersistenceError`, the family of `review_io:read_json`, which the
   content-errors policy's `tests.validation.python_checks:core_reader_families` names for that reader; and
   `deployer.journal:RECOVERY_FAILURES`, every failure a recovery step meets that a rerun would meet again.
@@ -476,8 +469,6 @@ or removed fails validation until its pattern follows it.
   `tests/validation/python_checks.py::PythonChecksPolicies::test_json_reader_is_the_one_parse_of_json`,
   `tests/validation/skill_grants.py::SkillGrantsPolicies::test_skill_markdown_names_every_status_line_its_scripts_print`,
   `tests/validation/workflows.py::WorkflowsPolicies::test_deployable_workflow_answers_every_prompt_configure_declares_in_every_job`,
-  `tests/tools/test_hub_guard.py::ContractListTests::test_the_forms_the_hub_allows_are_the_read_only_forms`,
-  `tests/tools/test_worktrees.py::GuardImportsTests::test_the_docstring_names_every_name_the_hub_guard_reads_from_here`,
   `tests/code-review/test_format_contract.py::test_the_threat_model_rows_name_each_file_the_analyzer_inventory_parses`,
   `.claude/skills/review-repository/scripts/test_review_repository.py::test_the_trust_boundary_route_matches_its_scripts_and_each_choice_matches_a_file`,
   `tests/validation/test_duplication.py::SharedFactPolicy::test_a_fence_read_by_hand_fails_and_one_read_through_find_fences_passes`,
@@ -584,7 +575,7 @@ or removed fails validation until its pattern follows it.
   The hub guard's modelling reader closed one spelling per fix and every review found the next, until it was rebuilt
   to refuse what it does not understand; being a guard against accidents rather than a trust boundary, it was later
   narrowed to read git's own words alone and allow the rest, with a check of the hub's state behind it.
-- **Use:** `tools.hub_guard:read_powershell`, `option_reader:option_refusal`, `bash_syntax:simple_commands`, every
+- **Use:** `option_reader:option_refusal`, `bash_syntax:simple_commands`, every
   command Bash may run for a script, read through the one Bash grammar, each on the line it starts, and
   `command_wrappers:bash_program`, the program a Bash command's word names by its file name, `text_lines:text_lines`,
   the lines of a file an author writes, broken only where YAML, CommonMark, and .NET break them, and
@@ -621,11 +612,6 @@ or removed fails validation until its pattern follows it.
   `tests/validation/test_skill_scripts.py::SkillScriptsFixtures::test_shell_command_extraction_runs_a_program_a_quoted_function_name_never_defined`,
   `skills/ejryan89-skill-core/scripts/test_git_client.py::IsolatedClientTests::test_a_plain_client_refuses_a_command_line_setting_that_can_define_an_alias`,
   `skills/ejryan89-skill-core/scripts/test_git_client.py::IsolatedClientTests::test_a_plain_client_refuses_every_carrier_of_another_command_in_every_spelling`,
-  `tests/tools/test_hub_guard_pwsh.py::NodeCatalogueTests::test_every_node_type_powershell_has_has_a_sample_and_each_understood_one_is_a_type_it_has`,
-  `tests/tools/test_hub_guard.py::ReadOnlyFormTests::test_a_dash_word_after_a_valued_option_written_alone_is_refused`,
-  which refuses a dash word git would take as a lone valued option's value,
-  `tests/tools/test_hub_guard.py::UnderstoodSetTests::test_a_gh_flag_before_its_subcommand_is_not_read_past`, which
-  reads no gh call with a flag cobra may take the next word for before its subcommand as a checkout,
   `tests/tools/test_captured_samples.py::test_every_sample_has_its_provenance_and_every_provenance_its_sample`,
   `tests/tools/test_runtime_changelogs.py::test_a_term_matches_only_where_a_real_entry_names_it`,
   `.claude/skills/shepherd-pull-requests/scripts/test_shepherd_pull_requests.py::ShapeTest::test_the_recorded_rollup_reads_its_newest_validation_run`,
@@ -675,14 +661,9 @@ or removed fails validation until its pattern follows it.
   spells, rather than the one Bash grammar, `bash_syntax.parse`, or a function name read from such a word
   rather than from its syntax, which is None for a quoted or escaped name Bash refuses; a glob or a brace expansion
   looked for in each part of a Bash word on its own, which misses one a quoted part splits, as `{"/tmp",}`, rather
-  than in the word whole through `bash_syntax.expansion_start`; in `tools/hub_guard.py`, a redirection's pattern
-  judged by the folder before its wildcard alone, which misses a match below a folder that holds a hub and one a `..`
-  after the wildcard leads out of the folder, a
-  wrapper's command read other than through `command_wrappers.unwrapped`, so a wrapper `COMMAND_WRAPPERS` names, or
-  one under a build prefix such as `gtimeout`, hides the git it runs, a literal `bash -c` or `pwsh -Command` script left
-  unread rather than read by its shell's reader, a builtin or a cmdlet that may move the shell placed as one that does
-  not, as `BUILTINS_NOT_FOLLOWED` and `POWERSHELL_COMMANDS` decide, and a git call's word settled from what an earlier
-  command assigns; a `re.compile(` in `tools/runtime_*.py` or `deployer/discovery.py` with no sample
+  than in the word whole through `bash_syntax.expansion_start`; a wrapper's command read other than through
+  `command_wrappers.unwrapped`, so a wrapper `COMMAND_WRAPPERS` names, or one under a build prefix such as `gtimeout`,
+  hides the git it runs; a `re.compile(` in `tools/runtime_*.py` or `deployer/discovery.py` with no sample
   under `tests/fixtures/captured-output/`; a test whose sample output was typed rather than captured; a refusal of an
   empty or absent member of another program's entries, such as `reported(..., empty=False)`, whose fixture rows give
   every kind of entry the member typed in, never read from what the program lists for each kind it reports, as gh
@@ -703,14 +684,10 @@ or removed fails validation until its pattern follows it.
   case pattern's `)`, a `;&` or `;;&`, or a function's `()`, or that compares a command's first word, such as
   `head == "git"` or `head in SCRIPT_SHELLS`, with a program's name rather than the file name
   `command_wrappers.bash_program` reads, so `/usr/bin/git` and `git.exe` go unread, or that reads a here-document's
-  body as commands or splits the script with `str.splitlines()` rather than at LF alone; in `tools/hub_guard.py`, an
-  environment variable git reads to choose where it writes, as `GIT_TRACE`, `GIT_OBJECT_DIRECTORY`, or `GIT_COMMON_DIR`
-  does, or a setting it reads from the system or global configuration, as `trace2.eventTarget`, that no judgement of a
-  call or of the whole command reads, or one judged only for a call that acts on a hub when a call in one of its
-  worktrees writes the refs the hub's store holds; a reader of Python calls that takes a call's function through a
-  call in its receiver, so `git_output(...).split(...)` reads as `git_output`'s call, or by a word of its name alone,
-  so an exception class or a helper named for git that starts none counts as a git call, rather than through
-  `runtime_support.starts_git`; a reader of a Markdown body that runs a `<!--` left unclosed inside a paragraph to the
+  body as commands or splits the script with `str.splitlines()` rather than at LF alone; a reader of Python calls
+  that takes a call's function through a call in its receiver, so `git_output(...).split(...)` reads as
+  `git_output`'s call, or by a word of its name alone, so an exception class or a helper named for git that starts
+  none counts as a git call, rather than through `runtime_support.starts_git`; a reader of a Markdown body that runs a `<!--` left unclosed inside a paragraph to the
   end of the body, where GitHub shows it as text, that reads one body's fences or list items with a walk of its own
   beside the block walker's, or that removes comments with `HTML_COMMENT` without reading which code shows them.
 - **Examples:** #1412, #1429, #1430, #1592, #1606, #1843, #1851, #1865, #2032, #2088, #2089, #2134, #2135, #2136,
@@ -761,7 +738,6 @@ or removed fails validation until its pattern follows it.
   `skills/dotnet-format/scripts/test_csharp_layout.py::test_braces_nested_past_the_shared_depth_limit_fail_by_name`,
   `skills/dotnet-dependencies/scripts/test_msbuild_conditions.py::ConditionTests::test_negations_and_parentheses_nested_past_the_shared_depth_limit_are_not_settled`,
   `skills/ejryan89-skill-core/scripts/test_json_reader.py::RefusalTests::test_nesting_past_the_recursion_limit_is_refused`,
-  `tests/tools/test_hub_guard.py::EndToEndTests::test_bash_nested_deeper_than_the_reader_follows_is_refused_where_it_may_run_git_alike_in_its_own_process`,
   `tests/validation/python_checks.py::PythonChecksPolicies::test_json_reader_is_the_one_parse_of_json`,
   `tests/malformed_input/test_malformed_input.py::test_each_reader_refuses_or_documents_accepting_each_case`, whose
   table holds each parser of text by its own grammar's deep nesting
@@ -1074,7 +1050,6 @@ or removed fails validation until its pattern follows it.
   `skills/ejryan89-skill-core/scripts/test_release_tags.py::LastReleaseTests::test_a_tag_whose_name_holds_a_character_splitlines_breaks_on_is_one_name`,
   `skills/ejryan89-skill-core/scripts/test_git_client.py::ThreeAnswerTests::test_a_path_holding_a_character_splitlines_breaks_on_is_one_path`,
   `tests/tools/test_worktrees.py::CheckoutTests::test_a_checkout_whose_path_holds_a_character_splitlines_breaks_on_is_found`,
-  `tests/tools/test_hub_guard.py::FileGuardTests::test_a_guarded_hub_whose_path_holds_a_character_splitlines_breaks_on_is_protected`,
   `skills/ejryan89-skill-core/scripts/test_git_client.py::NamesTests::test_names_reads_a_name_holding_a_non_ascii_character_or_a_newline_exactly`,
   `tests/tools/test_mutation_gate.py::test_the_gate_reads_a_changed_module_whose_path_holds_a_non_ascii_character_or_a_newline`,
   `skills/repo-cleanup/scripts/test_pr_status.py::BranchTipTests::test_an_upstream_whose_name_holds_a_bar_is_read_whole`,
@@ -1217,9 +1192,7 @@ or removed fails validation until its pattern follows it.
   comparison any of whose arguments spells the no-index option or an abbreviation of it
   (`git_client:reads_no_repository`), reading no option grammar, and takes a search's pattern apart from its arguments;
   for a runtime that reads pull request content, `review_hosts:isolated_copilot_environment`, which keeps none of
-  the runtime's own variables but its sign-in; and for the hub guard's own git calls,
-  `tools.hub_guard:withhold_written_variables`, which takes out the variables that have git write a trace or its
-  output into a file they name and turns off the trace2 targets the configuration names; and for a runtime started in
+  the runtime's own variables but its sign-in; and for a runtime started in
   a throwaway folder, `search_boundary:bound_search`, which makes the folder a git repository of its own, so Copilot
   CLI's and Claude Code's search for project skills and agents ends there
 - **Guard:** `tests/validation/python_checks.py::PythonChecksPolicies::test_every_process_starts_without_git_repository_variables`,
@@ -1230,8 +1203,6 @@ or removed fails validation until its pattern follows it.
   `tests/validation/test_suite_discovery.py::PytestEnvironmentFixtures`,
   `tests/tools/test_mutation_gate.py::RunSuiteFixtures::test_a_test_the_users_environment_would_leave_out_still_kills_the_mutant`,
   `skills/ejryan89-code-review-core/scripts/test_review_hosts_copilot.py::CopilotProcessTests::test_this_processs_copilot_variables_never_reach_the_host`,
-  `tests/tools/test_hub_guard.py::CommandGuardTests::test_the_guard_s_own_git_calls_write_no_trace_the_environment_names`,
-  `tests/tools/test_hub_guard.py::HookCommandTests::test_an_inherited_trace_or_output_file_has_the_hook_s_own_git_write_nothing`,
   `skills/ejryan89-skill-core/scripts/test_search_boundary.py::BoundSearchTests`,
   `tests/deployer/test_verify.py::VerifyCommandTests::test_a_project_skill_planted_above_the_working_directory_never_stands_in_for_an_adapter`,
   `tests/tools/test_deployable_report.py::DeployableReportTests::test_a_project_skill_planted_above_the_working_directory_never_stands_in_for_an_adapter`,
@@ -1244,7 +1215,7 @@ or removed fails validation until its pattern follows it.
   `PYTEST_PLUGINS`, and plugin autoloading to the user; a runtime started to read pull request content with the
   variables of that runtime the caller set for their own sessions, such as Copilot CLI's `COPILOT_*`; a git command run with its working directory, or `-C`, inside content a pull request or a
   reviewer wrote, such as a review snapshot, through a client that is not isolated; a git started where it must
-  write nothing, as the hub guard's lookups and its hook command's `git config` are, with the environment's
+  write nothing, as a hook's own lookup is, with the environment's
   `GIT_TRACE` or `GIT_REDIRECT_*` variables left set, or without `GIT_TRACE2`, `GIT_TRACE2_PERF`, and
   `GIT_TRACE2_EVENT` set to `0`, which outrank a trace2 target the configuration names; and a Copilot CLI or Claude
   Code started with its working directory in a folder `tempfile.mkdtemp`, `TemporaryDirectory`, or
@@ -1336,15 +1307,7 @@ or removed fails validation until its pattern follows it.
 - **Why:** A step that keeps its own fixed timeout, or that runs between two looks at the clock, can outlast the
   deadline by as much as the input asks of it, and the promise past it, such as the hook's own timeout, is broken
   unseen.
-- **Use:** `tools.hub_guard:lookups_within`, which holds every hub lookup made inside it to the reading deadline, and
-  `tools.hub_guard:lookup_timeout`, the timeout each of their git calls takes.
-- **Guard:** `tests/tools/test_hub_guard.py::ReadingBoundTests::test_the_hub_lookups_after_reading_end_with_the_reading_time`,
-  `tests/tools/test_hub_guard.py::ReadingBoundTests::test_a_lookups_git_call_gets_what_is_left_of_the_reading_time`,
-  and one test for each step the deadline holds, each failing with that step's bound removed:
-  `tests/tools/test_hub_guard.py::ReadingBoundTests::test_a_lookup_while_reading_ends_with_the_reading_time`,
-  `tests/tools/test_hub_guard.py::ReadingBoundTests::test_a_lookup_while_judging_ends_with_the_reading_time`, and
-  `tests/tools/test_hub_guard.py::ReadingBoundTests::test_a_lookup_the_reading_time_cuts_short_is_refused_with_no_hub_in_view_of_the_session`,
-  `tests/tools/test_hub_guard.py::PlaceLookupTests::test_a_lookup_git_call_the_reading_time_cuts_short_refuses_a_command_naming_git`,
+- **Guard:** one test for each step a deadline holds, each failing with that step's bound removed:
   `tests/deployer/test_verify.py::ConverseTests::test_a_program_whose_kill_is_never_reported_ends_in_a_listing_error_within_the_waits_bounds`,
   `tests/deployer/test_verify.py::ConverseTests::test_a_line_already_queued_when_the_deadline_passes_is_not_read`,
   `skills/ejryan89-skill-core/scripts/test_bounded_process.py::StreamingTests::test_closing_kills_a_command_that_never_reads_while_another_thread_is_blocked_writing`,
@@ -1352,8 +1315,8 @@ or removed fails validation until its pattern follows it.
   and `skills/update-coding-agent-skills/scripts/test_remote_refs.py::test_the_git_directory_lookup_after_an_answered_failure_keeps_the_callers_time_limit`
   with `skills/update-coding-agent-skills/scripts/test_remote_refs.py::test_a_failure_git_did_not_answer_makes_no_further_git_call`,
   which hold the lookup made while a failure is classified to the caller's limit, and to the failures it can change
-- **Search for:** `deadline` or `time_left` in a module whose functions start a process with a fixed `timeout=`, such
-  as `GUARD_GIT_TIMEOUT_SECONDS`, while a caller holds a deadline; a loop that looks at the clock once per item while
+- **Search for:** `deadline` or `time_left` in a module whose functions start a process with a fixed `timeout=` while a
+  caller holds a deadline; a loop that looks at the clock once per item while
   each item's work starts processes; a deadline set after work it promises to bound has begun; a loop that gathers
   what it finds into a local and returns it only at the end, while a step inside it can raise the deadline's error;
   a handler that counts the deadline's own error as cut short but not a process's timeout error, which a step given
@@ -1372,11 +1335,9 @@ or removed fails validation until its pattern follows it.
   hands each real process it starts a limit of the test's own, through the same seam as the code's real limit.
 - **Why:** A real process given a limit it can beat, or a real clock a loaded runner can run out, decides the result
   by the runner's speed, so the test fails at random on a change that touches nothing it reads.
-- **Guard:** `tests/tools/test_hub_guard.py::ReadingBoundTests::test_a_reading_in_this_process_takes_its_time_from_the_tests_clock_and_never_from_the_wall`,
-  which fails while the guard's tests read with the wall clock or hand pwsh or git a limit other than the test's
-  own, and
-  `tests/tools/test_hub_guard.py::PlaceLookupTests::test_a_lookup_git_call_the_reading_time_cuts_short_refuses_a_command_naming_git`,
-  whose git stub raises the time-out of the call the reading time cuts short.
+- **No guard:** The suites that held this rule by a test of their own clock left with the hub guard they tested.
+  Whether a test races a real limit is a judgment reading the test settles, so review of each test that expects a
+  time-out holds the rule.
 - **Search for:** a stub that hands a real git or other process a timeout under a second and expects it to expire,
   such as `READING_SECONDS - 0.0005`; `time.monotonic() - started` asserted below a bound when the process timed
   can finish on its own, rather than one that sleeps far past the bound to show it was stopped; a test of a reason
@@ -1509,15 +1470,15 @@ or removed fails validation until its pattern follows it.
   the Runtime Changelogs workflow runs weekly as an advisory watch that refuses nothing: it lists the
   changelog entries and moved guidance pages for a reader to act on; and
   `tests.validation.skill_layout:runtime_statement_source_problems`, which holds each sentence of a runtime's support
-  page that states how a runtime behaves to a link, in its paragraph, to a page or changelog the guidance record
+  page or the installation guide that states how a runtime behaves to a link, in its paragraph, to a page or changelog the guidance record
   lists, so the guidance audit and the watch reread it, or to a reason in `tests.validation.skill_layout:UNSOURCED_STATEMENTS`.
 - **Guard:** `.github/workflows/runtime-command-lines.yml`,
   `tests/validation/skill_layout.py::SkillLayoutPolicies::test_runtime_pages_link_a_source_the_guidance_record_rereads_for_each_runtime_statement`,
   `tests/validation/test_skill_layout.py::test_a_runtime_statement_with_no_link_in_its_block_fails_and_one_beside_a_recorded_page_passes`,
   `tests/tools/test_runtime_command_lines.py::CapturedTests::test_each_runtimes_real_refusal_of_a_flag_is_read_as_one`,
   `tests/tools/test_captured_samples.py::test_a_sample_older_than_its_runtimes_version_is_behind_and_one_at_it_is_not`
-- **Search for:** a sentence about a runtime's behavior in `docs/installation.md`, which the policy does not read,
-  with no link; one in `docs/*-support.md` whose verb the policy does not read after the runtime's name, as in
+- **Search for:** a sentence about a runtime's behavior in a table row or one that starts with the deployer, which
+  the policy does not read, with no link; one in `docs/*-support.md` or `docs/installation.md` whose verb the policy does not read after the runtime's name, as in
   `Codex CLI before 0.88.0 does not say`; `always`, `never`, `only`, `cannot`, or `does not` in a support page; a `"--` flag literal in a list passed to
   `copilot`, `codex`, or `claude` that `tools/runtime_command_lines.py` does not build; a `"decision"` entry in a
   skill's `references/provenance.json` that states what a runtime does, where no `"page"` entry of the same check
@@ -1888,9 +1849,7 @@ or removed fails validation until its pattern follows it.
   matches on a machine with only the other.
 - **Use:** `executable_locator:PYTHON`, the name the deployer gives the interpreter token on each platform;
   `skill_menu:plugin_hook_command`, the command a plugin hook starts Python with in sh and in PowerShell.
-- **Guard:** `tests/tools/test_hub_guard.py::HookCommandTests::test_an_opted_in_clone_with_only_python3_runs_the_guard_with_python3`,
-  `tests/tools/test_hub_guard.py::HookCommandTests::test_python_is_run_before_python3_where_both_resolve`,
-  `tests/validation/shell_targets.py::ShellTargetsPolicies::test_shipped_skills_name_python_through_the_interpreter_token`,
+- **Guard:** `tests/validation/shell_targets.py::ShellTargetsPolicies::test_shipped_skills_name_python_through_the_interpreter_token`,
   `tests/tools/test_plugin_build.py::test_the_plugins_hook_starts_python_in_sh_and_bash_by_the_name_the_machine_gives_it`,
   `tests/tools/test_plugin_build.py::test_the_plugins_hook_starts_python_under_pwsh_and_exits_with_its_status`,
   `tests/validation/test_skill_layout.py::test_plugin_policy_refuses_what_its_sources_do_not_hold`
@@ -1910,8 +1869,7 @@ or removed fails validation until its pattern follows it.
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_console.py::Utf8InputTests`,
   `skills/ejryan89-code-review-core/scripts/test_review_guard.py::DiffReadCountTests::test_the_hook_reads_its_event_as_utf8_whatever_the_console_code_page`,
   `skills/ejryan89-code-review-core/scripts/test_review_guard.py::HookTests::test_the_hook_judges_an_event_the_console_code_page_cannot_decode`,
-  `skills/ejryan89-code-review-core/scripts/test_review_guard.py::AttemptMarkTests::test_the_stop_hook_reads_its_event_as_utf8_whatever_the_console_code_page`,
-  `tests/tools/test_hub_guard.py::EventEncodingTests`
+  `skills/ejryan89-code-review-core/scripts/test_review_guard.py::AttemptMarkTests::test_the_stop_hook_reads_its_event_as_utf8_whatever_the_console_code_page`
 - **Search for:** `sys.stdin.read(`, `sys.stdin.readline(`, `json.load(sys.stdin)`, or `for line in sys.stdin` in a
   script another program feeds, such as a hook; `text=True` or `universal_newlines=True` with no `encoding=` on a
   `subprocess` call; `open(` of `/dev/stdin` or a pipe with no `encoding=`. A prompt a person answers at an

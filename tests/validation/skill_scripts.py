@@ -125,7 +125,6 @@ from validation_support import (
 )
 
 from deployer import platform_support, render
-from tools.hub_guard import TEMPORARY_VARIABLES
 
 LINE_SPLIT_ALLOWED = {
     "script_contract_problems": (
@@ -3082,6 +3081,7 @@ FOLDER_KEEPING_METHODS = frozenset({"resolve", "absolute"})
 # mapping by a subscript or a getter, or expanded in a string, the variables it reads first.
 TEMPORARY_LOOKUPS = frozenset({"tempfile.gettempdir", "tempfile.gettempdirb"})
 TEMPORARY_VALUE = "tempfile.tempdir"
+TEMPORARY_VARIABLES = frozenset({"TMP", "TEMP", "TMPDIR"})
 ENVIRONMENT_GETTERS = frozenset({"os.getenv", "os.getenvb"})
 EXPANDED_TEMPORARY_VARIABLE = re.compile(r"\$\{?(?:TMPDIR|TEMP|TMP)\b|%(?:TMPDIR|TEMP|TMP)%")
 DUPLICATION_ALLOWED = {

@@ -1,0 +1,50 @@
+{
+  "schema_version": 2,
+  "id": "lending-review",
+  "protocol_version": 1,
+  "kind": "specialists",
+  "supports": ["initial", "re-review"],
+  "required_capabilities": ["agent-delegation", "read-diff", "write-result"],
+  "resources": ["docs/conventions/severity.md"],
+  "specialists": [
+    {
+      "id": "service-review",
+      "category": "Service",
+      "profile": "review/profiles/service.md",
+      "include": ["^src/.*\\.cs$"],
+      "exclude": [],
+      "resources": ["docs/conventions/service.md"],
+      "when": null
+    },
+    {
+      "id": "sql-review",
+      "category": "Database",
+      "profile": "review/profiles/sql.md",
+      "include": ["^db/.*\\.sql$"],
+      "exclude": [],
+      "resources": ["docs/conventions/sql.md"],
+      "when": null
+    },
+    {
+      "id": "upgrade-review",
+      "category": "Upgrade safety",
+      "profile": "review/profiles/upgrade.md",
+      "include": ["^db/(procedures|migrations)/.*\\.sql$"],
+      "exclude": [],
+      "resources": ["docs/conventions/upgrade.md"],
+      "when": "upgrade-window-open"
+    },
+    {
+      "id": "client-review",
+      "category": "Client",
+      "profile": "review/profiles/client.md",
+      "include": ["^client/.*\\.ts$"],
+      "exclude": [],
+      "resources": ["docs/conventions/client.md"],
+      "when": null
+    }
+  ],
+  "conditions": {
+    "upgrade-window-open": {"script": "review/upgrade_window.py", "reads": ["deploy/versions.json"]}
+  }
+}
