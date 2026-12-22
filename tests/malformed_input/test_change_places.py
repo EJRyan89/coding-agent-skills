@@ -72,6 +72,7 @@ NOT_HELD: dict[str, str] = {
     "review_io.ResourceLock._claim": LOCK,
     "review_io.ResourceLock._reclaim_stale": LOCK,
     "review_io.ResourceLock._remove_directory": LOCK,
+    "review_io.ResourceLock._remove_created": LOCK,
     "review_io._remove_made": LOCK,
     "review_batches.enumerate_batch": AFTER_GITHUB,
     "dashboard_pipeline.collect": AFTER_GITHUB,
