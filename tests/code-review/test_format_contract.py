@@ -51,6 +51,7 @@ sys.path.insert(0, str(sibling_scripts("review-insights")))
 sys.path.insert(0, str(sibling_scripts("update-pr-dashboard")))
 
 import review_analyzers
+import review_binaries
 import review_guidance
 import review_insights
 import review_languages
@@ -829,6 +830,7 @@ def config_fixtures() -> list[dict[str, Any]]:
                 "checkout_path": native("C:\\Repos\\Five"),
                 "snapshot_exclude": ["**/*.resx", "Reports/Generated/**"],
                 "unreviewed_suffixes": [".nupkg", ".tar.lz"],
+                "binary_reference_globs": ["*.nuspec", "Directory.*.props"],
                 "batch_size": 25,
             },
             "example/two": {
@@ -1684,8 +1686,9 @@ def legacy_accepts(scratch: Path) -> Callable[[Any], bool]:
 
 def request_fixtures(scratch: Path, prior: list[CarriedFinding]) -> list[AdapterRequest]:
     """Requests as `build_adapter_request` writes them: one with a head branch, prior findings, review comments, a
-    changed file the snapshot could not hold, and a changed binary of a type the review does not read, and one with
-    none of them."""
+    changed file the snapshot could not hold, and a changed binary of a type the review does not read, with the facts
+    `prepare` gathers about it, and one with none of them; and one whose binary was renamed and whose search could not
+    finish, beside two it added, one no commit deleted earlier and one whose earlier deletion went unanswered."""
     diff = scratch / "diff.patch"
     diff.write_text(
         "diff --git a/src/file.cs b/src/file.cs\ndiff --git a/assets/large.txt b/assets/large.txt\n"
@@ -1719,6 +1722,34 @@ def request_fixtures(scratch: Path, prior: list[CarriedFinding]) -> list[Adapter
             **common,
         )
     full["pull_request"]["ci"] = {"file": str(scratch / "ci-results.json"), **CI_FAILING}
+    # The facts as prepare's _write_request adds them beside unreviewed_files, gathered by the pipeline's own code.
+    added = "diff --git a/assets/setup.msi b/assets/setup.msi\nnew file mode 100644\nBinary files differ\n"
+    full["coverage"]["binary_facts"] = review_binaries.gather(
+        full["coverage"]["unreviewed_files"],
+        {"assets/setup.msi": added},
+        search=lambda _pattern: ([("installer/Product.wxs", "4", "<File Source='setup.msi' />")], False),
+        deletions=lambda paths: {path: review_binaries.Deletion("yes", "c" * 40) for path in paths},
+    )
+    renamed = copy.deepcopy(full)
+    renamed["coverage"]["unreviewed_files"] = {
+        "assets/tool.msi": ".msi",
+        "assets/new.msi": ".msi",
+        "assets/x.msi": ".msi",
+    }
+
+    def unfinished(_pattern: str) -> tuple[list[tuple[str, str, str]], bool]:
+        raise review_binaries.SearchError("the search timed out")
+
+    renamed["coverage"]["binary_facts"] = review_binaries.gather(
+        renamed["coverage"]["unreviewed_files"],
+        {
+            "assets/tool.msi": "diff --git a/assets/setup.msi b/assets/tool.msi\nrename from assets/setup.msi\n",
+            "assets/new.msi": added.replace("setup", "new"),
+            "assets/x.msi": added.replace("setup", "x"),
+        },
+        search=unfinished,
+        deletions=lambda _paths: {"assets/new.msi": review_binaries.Deletion("no", "")},
+    )
     with mock.patch.object(review_runtime, "verify_source_snapshot", return_value={"excluded_paths": {}}):
         plain = build_adapter_request(mode="initial", **common)
     # The same request under each other state of the head's check runs, which prepare names beside the file.
@@ -1727,7 +1758,7 @@ def request_fixtures(scratch: Path, prior: list[CarriedFinding]) -> list[Adapter
         request = copy.deepcopy(plain)
         request["pull_request"]["ci"] = {"file": str(scratch / "ci-results.json"), **ci}
         stated.append(request)
-    return [full, plain, *stated]
+    return [full, plain, renamed, *stated]
 
 
 def adapter_fixtures() -> list[Fixture]:

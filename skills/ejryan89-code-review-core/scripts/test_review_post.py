@@ -29,6 +29,7 @@ from github_client import CommandResult, GitHubError
 from review_config import write_config
 from review_github import UPDATE_COMMENT_MUTATION, GitHubClient, PendingComment, pending_review_payload
 from review_snapshot import PullDiff
+from test_file_lock import writers_opened
 from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON
 from test_review_runtime import CUT_REASON, LONG_OUTPUT
 
@@ -62,6 +63,13 @@ DIFF = (
 DIFF_KEEPING_14 = DIFF.replace(
     "@@ -12,2 +12,4 @@\n context\n+    log()\n+    return None\n",
     "@@ -12,3 +12,4 @@\n context\n+    log()\n     return None\n",
+)
+# The pull request also adds a binary, whose block git writes with no hunk, so it adds no line.
+DIFF_WITH_BINARY = (
+    DIFF + "diff --git a/native/Foo.dll b/native/Foo.dll\n"
+    "new file mode 100644\n"
+    "index 0000000..1234567\n"
+    "Binary files /dev/null and b/native/Foo.dll differ\n"
 )
 # gh's answer to the diff of a pull request over the diff endpoint's file limit.
 OVER_LIMIT = (
@@ -774,6 +782,26 @@ class PostTests(PostFixture):
             f"a line {REPOSITORY}#{PULL} does not add or change at {HEAD}",
         )
 
+    def test_a_finding_on_a_binary_is_refused_as_a_file_level_finding_naming_the_remedy(self) -> None:
+        # A finding on a binary the review cannot read names its line 1, which the diff does not show, so no review
+        # comment can hold it: the refusal says so, and how to leave it, beside any other finding off an added line.
+        dll = self.audit_finding("A001", "native/Foo.dll", 1, "Re-added.")
+        off = self.audit_finding("A002", "src/lock.py", 12, "Kept.")
+        path = self.findings_file([dll, off])
+        github = FakeGitHub(diff=DIFF_WITH_BINARY)
+        self.assert_refused(
+            github,
+            self.review(github, "--findings-file", str(path), "A001", "A002"),
+            "A001 is on native/Foo.dll:1, a binary file, which a review comment cannot be placed on: "
+            "post it by hand as a comment on the file",
+            "A002 is on src/lock.py:12",
+            f"a line {REPOSITORY}#{PULL} does not add or change at {HEAD}",
+        )
+        github = FakeGitHub(diff=DIFF_WITH_BINARY)
+        refused = self.review(github, "--findings-file", str(self.findings_file([dll])), "A001")
+        self.assert_refused(github, refused, "a binary file")
+        self.assertNotIn("does not add or change", refused[1][0])
+
     def test_a_pull_request_that_is_not_open_is_refused(self) -> None:
         github = FakeGitHub(state="closed", merged_at="2026-01-01T00:00:00Z")
         self.assert_refused(github, self.review(github, "--version", "3", "F001"), f"{REPOSITORY}#{PULL} is merged")
@@ -1102,6 +1130,19 @@ class PostTests(PostFixture):
         self.assert_refused(github, self.edit(github, b"MUST_FIX:  \n"), "has no text")
         self.assert_refused(github, self.edit(github, b"Text\x00."), "holds a NUL character")
         self.assert_refused(github, self.edit(github, b"x" * (review_post.BODY_LIMIT + 1)), "more than the 65536")
+        self.assertEqual([], github.calls)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+    def test_a_fifo_in_the_body_file_s_place_is_refused_before_anything_opens_it(self) -> None:
+        # read_bytes() on a FIFO with no writer blocked the edit; its kind is judged before anything opens it.
+        github = FakeGitHub()
+        path = self.root / "body.md"
+        os.mkfifo(path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        arguments = ("--repository", REPOSITORY, "--pull", PULL, "--comment", NODE, "--body-file", str(path))
+        with writers_opened(path) as opened:
+            result = self.run_post(github, "edit", *arguments)
+        self.assert_refused(github, result, "not a file")
+        self.assertEqual([], opened)
         self.assertEqual([], github.calls)
 
     def test_a_body_files_byte_order_mark_is_no_part_of_the_body(self) -> None:

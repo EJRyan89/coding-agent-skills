@@ -63,6 +63,7 @@ from review_records import (
 from review_runtime import validate_adapter_manifest
 from test_path_keys import case_sensitive_folder
 from test_permission_denial import can_deny_access
+from test_review_config import pi_session_refusal
 from test_review_documents import (
     INSTALL,
     NOT_INSTALLED,
@@ -3787,6 +3788,55 @@ def test_a_document_line_holding_a_line_break_prints_on_one_line() -> None:
     lines = ["DOCUMENT docs/a\u2028FIXTURE elsewhere.md", "ROUTE generic"]
     with mock.patch.object(review_document, "build_command", return_value=lines):
         assert run_main("build", "docs/a.md") == (0, ["DOCUMENT docs/a FIXTURE elsewhere.md", "ROUTE generic"])
+
+
+class PiSessionTests(DocumentTestCase):
+    """review-document exists only to run a review, so a Pi session is refused every command before it does anything."""
+
+    def run_in(self, environ: dict[str, str], *arguments: str) -> tuple[int, list[str]]:
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = review_document.main(list(arguments), environ=environ)
+        return code, output.getvalue().splitlines()
+
+    def every_command(self, document: Path) -> dict[str, list[str]]:
+        runs = self.root / "runs.json"
+        return {
+            "build": ["build", str(document), "--output", str(self.output)],
+            "resolve": ["resolve", document.name],
+            "report": ["report", "--runs", str(runs)],
+        }
+
+    def test_every_command_is_covered(self) -> None:
+        # argparse's usage names the commands in braces, as `{build,resolve,report}`.
+        listed = re.search(r"\{([a-z,-]+)\}", review_document.build_parser().format_usage())
+        if listed is None:
+            self.fail("argparse's usage lists no commands")
+        self.assertEqual(set(listed.group(1).split(",")), set(self.every_command(self.root / "design.md")))
+
+    def test_every_command_is_refused_in_a_pi_session_before_it_writes_anything(self) -> None:
+        document = self.root / "design.md"
+        document.write_bytes(COMMITTED)
+        before = sorted(path.relative_to(self.root) for path in self.root.rglob("*"))
+        for environ, markers in (
+            ({"AI_AGENT": "pi"}, "AI_AGENT"),
+            ({"PI_CODING_AGENT": "true"}, "PI_CODING_AGENT"),
+        ):
+            for command, arguments in self.every_command(document).items():
+                with self.subTest(command=command, environ=environ):
+                    self.assertEqual((1, [f"FAILED {pi_session_refusal(markers)}"]), self.run_in(environ, *arguments))
+                    self.assertEqual(before, sorted(path.relative_to(self.root) for path in self.root.rglob("*")))
+
+    def test_without_an_environment_the_process_environment_is_read(self) -> None:
+        with mock.patch.dict(os.environ, {"PI_CODING_AGENT": "true"}):
+            self.assertEqual((1, [f"FAILED {pi_session_refusal('PI_CODING_AGENT')}"]), run_main("resolve", "design.md"))
+
+    def test_a_session_outside_pi_builds_its_fixture(self) -> None:
+        document = self.root / "design.md"
+        document.write_bytes(COMMITTED)
+        code, lines = self.run_in({"AI_AGENT": "codex"}, "build", str(document), "--output", str(self.output))
+        self.assertEqual(0, code, lines)
+        self.assertTrue(self.output.is_dir())
 
 
 class ResolveTests(unittest.TestCase):

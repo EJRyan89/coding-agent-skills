@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 
+import file_presence
 import whole_number
 from review_archive import (
     archive_head,
@@ -504,8 +505,10 @@ LEGACY_COUNT = re.compile(
 
 def legacy_counts(report: Path) -> dict[Severity, int] | None:
     """Finding counts from a migrated legacy report's collapsible section headings, or None if unreadable, a count
-    in digits past the digit limit or other than ASCII digits included."""
+    in digits past the digit limit or other than ASCII digits included, and anything but a regular file there, such as
+    a FIFO, whose open would wait for a writer, judged before anything opens it."""
     try:
+        file_presence.is_present(report)  # NotAFile, an OSError, for a FIFO, socket, device, or folder
         text = report.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError):
         return None

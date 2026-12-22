@@ -17,11 +17,13 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import file_presence
 import json_reader
 import json_writer
 import nesting_depth
 import whole_number
 from json_reader import CONTENT_ERRORS, JsonRefused, loads, raw_decode, read_file
+from test_file_lock import writers_opened
 from validation_notes import note_line
 
 # The refusal of a number whose float is an infinity, spelled here rather than read from the module.
@@ -262,6 +264,26 @@ class ReadFileTests(unittest.TestCase):
     def test_a_missing_file_is_an_os_error(self) -> None:
         with self.assertRaises(OSError):
             read_file(self.path)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+    def test_a_fifo_is_refused_as_not_a_file_before_anything_opens_it(self) -> None:
+        # read_bytes() on a FIFO with no writer blocked forever; its kind is judged before anything opens it.
+        os.mkfifo(self.path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        for replaced in (False, True):
+            with self.subTest(replaced=replaced), writers_opened(self.path) as opened:
+                with self.assertRaises(file_presence.NotAFile):
+                    read_file(self.path, replaced=replaced)
+                self.assertEqual([], opened)
+
+    def test_a_folder_is_refused_as_not_a_file_at_once_never_waited_out(self) -> None:
+        # Windows refused the folder's open with a PermissionError, which read_file waited out as a replace.
+        self.path.mkdir()
+        waits: list[float] = []
+        with mock.patch.object(time, "sleep", waits.append):
+            for replaced in (False, True):
+                with self.subTest(replaced=replaced), self.assertRaises(file_presence.NotAFile):
+                    read_file(self.path, replaced=replaced)
+        self.assertEqual([], waits)
 
 
 # A writer in a process of its own, as the code-review pipeline's `check` replaces a run's run.json: it puts the folder

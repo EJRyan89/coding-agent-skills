@@ -20,7 +20,7 @@ as Claude Code does not give a subagent that lists Bash on macOS, Linux, and WSL
 
 The reviewer fills in <path> or <pattern> inside the single quotes, where neither Bash nor PowerShell expands
 anything, and writes each single quote of its own as review_guard's QUOTE_IN_VALUE, `'"'"'`, which both shells read
-as one quote. `filled` fills one in so, and the guard allows that spelling alone. Claude Code still asks before a
+as one quote: review_guard's `single_quoted` is that spelling, the one the guard allows. Claude Code still asks before a
 granted command in which a `$` stands before a letter, as in `'a$b'`, even inside single quotes, though a backtick,
 `$(`, `${`, and a double quote there run unasked, so the prompt tells a reviewer to write a dollar sign in a pattern
 as `[$]` and the guard denies a pattern that does not. A path holding one is asked about, so `prepare` writes every
@@ -56,7 +56,7 @@ from console import run_main
 from executable_locator import PYTHON
 from flat_text import single_line
 from path_containment import resolved_path
-from review_guard import QUOTE_IN_VALUE, ROLE_ID, RUN_FILE, RUN_PREFIX, run_version_refusal, unquotable_command_path
+from review_guard import ROLE_ID, RUN_FILE, RUN_PREFIX, run_version_refusal, unquotable_command_path
 from review_io import PersistenceError, read_json
 from review_runtime import RuntimeContractError, fetch_source_file, search_source
 from typed_fields import FieldError, FieldReader
@@ -65,7 +65,6 @@ SCRIPT = Path(__file__).resolve()
 # Python named as review-prs's rendered grant names it, by the platform's command.
 FILE_COMMAND = PYTHON + ' -B "{script}" source-file --run "{run}" --role "{role}" --path=\'<path>\''
 SEARCH_COMMAND = PYTHON + ' -B "{script}" source-search --run "{run}" --role "{role}" --pattern=\'<pattern>\''
-PLACEHOLDERS = ("<path>", "<pattern>")
 
 
 class SourceError(ValueError):
@@ -93,16 +92,6 @@ def source_commands(run: Path, role: str, *, script: Path | str = SCRIPT) -> tup
         FILE_COMMAND.format(script=script, run=run, role=role),
         SEARCH_COMMAND.format(script=script, run=run, role=role),
     )
-
-
-def filled(command: str, value: str) -> str:
-    """A command source_commands gives with its <path> or <pattern> filled in as a reviewer's prompt says: the value
-    inside the single quotes, each single quote of its own written as review_guard's QUOTE_IN_VALUE."""
-    for placeholder in PLACEHOLDERS:
-        head, found, tail = command.rpartition(placeholder)
-        if found:
-            return head + value.replace("'", QUOTE_IN_VALUE) + tail
-    raise ValueError(f"the command holds neither {' nor '.join(PLACEHOLDERS)}: {command}")
 
 
 def _require_run_file(run: Path) -> None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import os
 import re
@@ -34,6 +35,7 @@ from review_io import PersistenceError, atomic_write_text
 from review_records import Finding, ReviewRecord, build_record, review_hashes, write_record_pair
 from test_atomic_file import BACK_OFF, hidden_for_a_moment
 from test_review_archive import unstatable
+from test_review_config import PI_HOST_REFUSAL, pi_session_refusal
 from test_review_insights import DECIDED_AT, LINE_BREAKS, LITERAL, MARKUP, UNTRUSTED, InsightFixture, covered, record
 from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON, STEERED_KEY
 
@@ -2523,3 +2525,59 @@ class GuardTests(SynthesisFixture):
         ):
             with self.subTest(command=command):
                 self.assert_denied("Bash", command=command)
+
+
+class PiSessionTests(SynthesisFixture):
+    """A synthesis is reviewer work that records the runtime it ran on, so a Pi session cannot check or record one, and
+    `--host pi` is refused as support still in progress; the deterministic report still runs there."""
+
+    def in_pi(self) -> None:
+        self.services = dataclasses.replace(self.services, environ={"AI_AGENT": "pi", "PI_CODING_AGENT": "true"})
+
+    def test_a_pi_session_can_neither_check_nor_record_a_synthesis_whatever_host_it_names(self) -> None:
+        json_path, _ = self.run_report()
+        result = self.write_result(json_path, self.valid_result(json_path))
+        before = (json_path.read_bytes(), json_path.with_suffix(".md").read_bytes())
+        self.in_pi()
+        for extra in (
+            ("--check",),
+            ("--host", "codex"),
+            ("--host", "copilot-cli"),
+            ("--host", "claude-code"),
+            ("--host", "claude-code", "--inline"),
+        ):
+            with self.subTest(extra=extra):
+                self.assertEqual(
+                    (1, f"FAILED {pi_session_refusal('AI_AGENT and PI_CODING_AGENT')}\n", ""),
+                    self.synthesize(json_path, result, *extra),
+                )
+                self.assertEqual(before, (json_path.read_bytes(), json_path.with_suffix(".md").read_bytes()))
+        self.assertEqual("pending", self.synthesis(json_path)["status"])
+
+    def test_the_pi_host_is_refused_as_support_in_progress_in_or_out_of_a_pi_session(self) -> None:
+        json_path, _ = self.run_report()
+        result = self.write_result(json_path, self.valid_result(json_path))
+        for in_pi in (False, True):
+            if in_pi:
+                self.in_pi()
+            for extra in (("--host", "pi"), ("--host", "pi", "--inline")):
+                with self.subTest(extra=extra, in_pi=in_pi):
+                    self.assertEqual((1, f"FAILED {PI_HOST_REFUSAL}\n", ""), self.synthesize(json_path, result, *extra))
+        self.assertEqual("pending", self.synthesis(json_path)["status"])
+
+    def test_a_pi_session_still_runs_the_report(self) -> None:
+        self.in_pi()
+        json_path, lines = self.run_report()
+        self.assertTrue(json_path.is_file())
+        self.assertIn(f"REPORT {json_path}", lines)
+
+    def test_a_session_outside_pi_records_a_synthesis(self) -> None:
+        self.services = dataclasses.replace(self.services, environ={"AI_AGENT": "codex"})
+        json_path, _ = self.run_report()
+        result = self.write_result(json_path, self.valid_result(json_path))
+        code, out, err = self.synthesize(json_path, result, "--host", "codex")
+        self.assertEqual((0, ""), (code, err), out)
+        self.assertEqual("complete", self.synthesis(json_path)["status"])
+
+    def test_the_services_read_the_process_environment_by_default(self) -> None:
+        self.assertIs(os.environ, ri.Services().environ)
