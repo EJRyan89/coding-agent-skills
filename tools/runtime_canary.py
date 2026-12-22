@@ -677,7 +677,16 @@ class Outcome:
     word: str
 
 
-def compare(outcomes: Sequence[Outcome], declared: Declarations) -> list[str]:
+@dataclass(frozen=True)
+class MatrixLine:
+    """A MATRIX line and whether its run agrees with the skill's declared support, carried beside the line from the
+    comparison that chose it, never read back from its text."""
+
+    text: str
+    agrees: bool
+
+
+def compare(outcomes: Sequence[Outcome], declared: Declarations) -> list[MatrixLine]:
     """One MATRIX line per runtime and skill, from its last outcome, since an UNCOUNTED run is followed by another:
     whether what ran is what the skill's declared support expects."""
     last = {(item.runtime, item.skill): item.word for item in outcomes}
@@ -685,14 +694,16 @@ def compare(outcomes: Sequence[Outcome], declared: Declarations) -> list[str]:
     for (runtime, skill), outcome in last.items():
         support = (declared.get(skill) or {}).get(DECLARED_RUNTIME[runtime])
         if support is None:
-            result.append(f"MATRIX {runtime} {skill} DISAGREES undeclared {quote('it declares no runtime_support')}")
+            undeclared = quote("it declares no runtime_support")
+            result.append(MatrixLine(f"MATRIX {runtime} {skill} DISAGREES undeclared {undeclared}", agrees=False))
             continue
         want = expected(support)
         if outcome == want:
-            result.append(f"MATRIX {runtime} {skill} AGREES {support.level}")
+            result.append(MatrixLine(f"MATRIX {runtime} {skill} AGREES {support.level}", agrees=True))
         else:
             reason = f"{support.level} expects {want}, but the run was {outcome}"
-            result.append(f"MATRIX {runtime} {skill} DISAGREES {support.level} {quote(reason)}")
+            line = f"MATRIX {runtime} {skill} DISAGREES {support.level} {quote(reason)}"
+            result.append(MatrixLine(line, agrees=False))
     return result
 
 
@@ -1540,8 +1551,8 @@ def checked(
         if not checks(lines, found):
             reasons.append(unchecked(runtime, lines, discovery_only))
     matrix = compare(outcomes, declared)
-    for line in matrix:
-        say(line)
+    for matrix_line in matrix:
+        say(matrix_line.text)
     # A runtime whose skill list could not be read proves nothing about it, so it fails the run as a miss does, and
     # so does a run that checked no runtime, as `deploy.py verify` fails when it finds none to verify.
     nothing = not checks(printed, outcomes)
@@ -1549,7 +1560,7 @@ def checked(
         what = "discovery" if discovery_only else "discovery or run"
         say(f"NOTHING_CHECKED {quote(f'no runtime was checked for {what}: ' + '; '.join(reasons))}")
     unestablished = nothing or any(line.startswith(("UNDISCOVERED ", "DISCOVERY_FAILED ")) for line in printed)
-    return 1 if unestablished or any(" DISAGREES " in line for line in matrix) else 0
+    return 1 if unestablished or not all(matrix_line.agrees for matrix_line in matrix) else 0
 
 
 def read_version(executable: str, runner: Runner, base: Mapping[str, str], home: Path) -> tuple[int, ...] | None:

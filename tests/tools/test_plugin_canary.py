@@ -17,7 +17,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
-from checkout_fixture import FOREIGN, make_foreign, own_checkout
+from checkout_fixture import FOREIGN, UNREADABLE_STEP, make_foreign, own_checkout
 from git_client import GitClient, GitError
 from skill_roots import sibling_scripts
 
@@ -423,6 +423,64 @@ def test_a_listing_that_is_not_a_list_of_plugin_objects_lists_no_plugin(tmp_path
         canary.Judged(f"INSTALL_FAILED claude {plugin.name} {refusal}", fails=True) for plugin in plugins
     ]
     assert judged[-1] == canary.Judged("PATHS {}")
+
+
+class FailingClaude(FakeClaude):
+    """Claude Code answering one plugin command, `list` or `details`, with `failure`."""
+
+    def __init__(self, home: Path, command: str, failure: Completed) -> None:
+        super().__init__(home)
+        self.command = command
+        self.failure = failure
+
+    @override
+    def __call__(self, arguments: list[str], cwd: Path, environment: dict[str, str], timeout: float) -> Completed:
+        if arguments[1:3] == ["plugin", self.command]:
+            super().__call__(arguments, cwd, environment, timeout)
+            return self.failure
+        return super().__call__(arguments, cwd, environment, timeout)
+
+
+FAILED_COMMANDS = [
+    (Completed(1, "", "Error: settings unreadable\n"), "Error: settings unreadable"),
+    (Completed(-1, "", "", timed_out=True), "exited with code -1"),
+    (Completed(-1, "", "", error="cannot run claude: gone"), "cannot run claude: gone"),
+]
+
+
+@pytest.mark.parametrize(("failure", "reason"), FAILED_COMMANDS)
+def test_a_plugin_listing_that_failed_is_reported_as_the_command_s_failure(
+    tmp_path: Path, failure: Completed, reason: str
+) -> None:
+    plugins = canary.build(tmp_path, [FIXTURE_SOURCE])
+    runner = FailingClaude(tmp_path, "list", failure)
+    runner.plugins = plugins
+    judged = list(canary.install(session(tmp_path, runner), "claude", plugins))
+    failed = quote(f"claude plugin list --json failed: {reason}")
+    assert judged[1:] == [
+        canary.Judged(f"INSTALL_FAILED claude runtime-canary {failed}", fails=True),
+        canary.Judged("PATHS {}"),
+    ]
+
+
+@pytest.mark.parametrize(("failure", "reason"), FAILED_COMMANDS)
+def test_plugin_details_that_failed_is_one_discovery_failure_not_an_undiscovered_line_per_item(
+    tmp_path: Path, failure: Completed, reason: str
+) -> None:
+    plugins = canary.build(tmp_path, [FIXTURE_SOURCE])
+    runner = FailingClaude(tmp_path, "details", failure)
+    runner.plugins = plugins
+    judged = list(canary.install(session(tmp_path, runner), "claude", plugins))
+    assert [item.text for item in judged[1:-1]] == [
+        "INSTALLED claude runtime-canary 0.0.0-dev",
+        f"DISCOVERY_FAILED claude runtime-canary {quote(reason)}",
+    ]
+    assert [item.fails for item in judged[1:-1]] == [False, True]
+    # The plugin was installed, so its path is kept for the sessions that follow.
+    assert json.loads(judged[-1].text.removeprefix("PATHS ")) == {
+        "runtime-canary": str(tmp_path / "cache" / "runtime-canary")
+    }
+    assert "DISCOVERY_FAILED" in canary.RECORDED
 
 
 def test_a_plugin_the_canary_cannot_place_leaves_the_later_plugins_checked(tmp_path: Path) -> None:
@@ -998,7 +1056,7 @@ def test_main_refuses_a_checkout_git_cannot_read_before_making_a_home(
     monkeypatch.setattr(canary, "create_home", unreachable)
     monkeypatch.setattr(canary, "canary", unreachable)
     assert canary.main(["--discovery-only"]) == 1
-    refusal = "cannot read the checkout's branch: fatal: not a git repository"
+    refusal = f"cannot read the checkout's branch: fatal: not a git repository; {UNREADABLE_STEP}"
     assert capsys.readouterr().out.splitlines() == [f"FAILED {quote(refusal)}"]
 
 

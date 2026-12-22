@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -30,11 +31,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import console
 import private_folder
 import runtime_support
 import search_boundary
 import whole_number
-from checkout_fixture import FOREIGN, make_foreign, own_checkout
+from checkout_fixture import FOREIGN, UNREADABLE_STEP, make_foreign, own_checkout
 from git_client import GitClient, GitError
 from test_job_tree import SignalledTree
 
@@ -395,6 +397,11 @@ def child_pid(pid_file: Path, wait: float = PID_WAIT_SECONDS) -> int:
 
 def running(pid_file: Path) -> bool:
     return platform_support.process_status(child_pid(pid_file)).alive
+
+
+def matrix_texts(matrix: list[runtime_canary.MatrixLine]) -> list[str]:
+    """The MATRIX lines compare made, as the canary prints them."""
+    return [line.text for line in matrix]
 
 
 class RuntimeCanaryTestCase(unittest.TestCase):
@@ -1057,7 +1064,9 @@ class RunTests(RuntimeCanaryTestCase):
                 # The pass rule is unchanged: the runtime started the right copy.
                 declared = {"alpha": {"codex": runtime_support.Support("full")}}
                 ran = Outcome("codex", "alpha", outcome.word)
-                self.assertEqual(["MATRIX codex alpha AGREES full"], runtime_canary.compare([ran], declared))
+                self.assertEqual(
+                    ["MATRIX codex alpha AGREES full"], matrix_texts(runtime_canary.compare([ran], declared))
+                )
 
     def test_a_bash_script_that_exits_nonzero_before_a_timeout_is_ran_with_both(self) -> None:
         runner = FakeRuntimes()
@@ -1989,7 +1998,7 @@ class MatrixTests(RuntimeCanaryTestCase):
                 "MATRIX codex reviews AGREES none",
                 'MATRIX claude undeclared DISAGREES undeclared "it declares no runtime_support"',
             ],
-            runtime_canary.compare(outcomes, declared),
+            matrix_texts(runtime_canary.compare(outcomes, declared)),
         )
         # A partial that ran past a limit the canary can see, or stopped short of one it cannot, says more or less
         # than the run showed.
@@ -1998,9 +2007,11 @@ class MatrixTests(RuntimeCanaryTestCase):
                 'MATRIX copilot user-only DISAGREES partial "partial expects UNSUPPORTED, but the run was RAN"',
                 'MATRIX copilot reviews DISAGREES partial "partial expects RAN, but the run was FAILED"',
             ],
-            runtime_canary.compare(
-                [Outcome("copilot", "user-only", "RAN"), Outcome("copilot", "reviews", "FAILED")],
-                declared,
+            matrix_texts(
+                runtime_canary.compare(
+                    [Outcome("copilot", "user-only", "RAN"), Outcome("copilot", "reviews", "FAILED")],
+                    declared,
+                )
             ),
         )
 
@@ -2073,6 +2084,38 @@ class MatrixTests(RuntimeCanaryTestCase):
         self.assertIn(
             f'MATRIX codex {FIXTURE} DISAGREES full "full expects RAN, but the run was FAILED"',
             output.getvalue().splitlines(),
+        )
+
+    def test_the_canary_s_status_is_the_verdict_each_matrix_line_carries_never_a_word_in_its_text(self) -> None:
+        # compare decides whether each run agrees with its skill's declared support and carries that verdict beside
+        # the line, so the status reads the verdict, whatever words the line's text holds.
+        def ran(*_: object) -> Iterator[tuple[str, Outcome | None]]:
+            yield 'RUNTIME codex alpha RAN "s" "c" KEPT "k"', Outcome("codex", "alpha", "RAN")
+
+        def run(matrix: list[runtime_canary.MatrixLine]) -> tuple[int, list[str]]:
+            with (
+                mock.patch.object(runtime_canary, "check_runtime", ran),
+                mock.patch.object(runtime_canary, "compare", return_value=matrix),
+            ):
+                code, lines = self.outcome(FakeRuntimes(), ["alpha"])
+            return code, [line for line in lines if line.startswith("MATRIX ")]
+
+        worded = 'MATRIX codex alpha AGREES full "a reason naming DISAGREES "'
+        self.assertEqual((0, [worded]), run([runtime_canary.MatrixLine(worded, agrees=True)]))
+        silent = "MATRIX codex alpha AGREES full"
+        self.assertEqual((1, [silent]), run([runtime_canary.MatrixLine(silent, agrees=False)]))
+        declared = {"alpha": {"codex": runtime_support.Support("full")}}
+        self.assertEqual(
+            [
+                runtime_canary.MatrixLine("MATRIX codex alpha AGREES full", agrees=True),
+                runtime_canary.MatrixLine(
+                    'MATRIX codex alpha DISAGREES full "full expects RAN, but the run was FAILED"', agrees=False
+                ),
+            ],
+            [
+                *runtime_canary.compare([Outcome("codex", "alpha", "RAN")], declared),
+                *runtime_canary.compare([Outcome("codex", "alpha", "FAILED")], declared),
+            ],
         )
 
     def test_every_shipped_skill_and_the_fixture_declare_what_the_canary_compares(self) -> None:
@@ -3759,7 +3802,7 @@ def test_main_refuses_a_checkout_git_cannot_read_before_making_a_home(
     monkeypatch.setattr(runtime_canary, "create_home", unreachable)
     monkeypatch.setattr(runtime_canary, "canary", unreachable)
     assert runtime_canary.main(["--discovery-only"]) == 1
-    refusal = "cannot read the checkout's branch: fatal: not a git repository"
+    refusal = f"cannot read the checkout's branch: fatal: not a git repository; {UNREADABLE_STEP}"
     assert capsys.readouterr().out.splitlines() == [f"FAILED {runtime_canary.quote(refusal)}"]
 
 
@@ -3783,3 +3826,33 @@ def test_main_stops_with_failed_when_the_home_cannot_be_made_and_starts_nothing(
         'FAILED "cannot make a canary home: a folder made in the temporary directory /shared/u/tmp could be '
         'replaced by another account"'
     ]
+
+
+def test_step_3_names_each_line_run_main_ends_a_run_with() -> None:
+    # The canary's __main__ block ends every run through run_main, which prints FAILED <type>: <message>, FAILED <type>
+    # for an exception with an empty message, and FAILED interrupted for Ctrl+C. Each line is taken from run_main called
+    # as the block calls it, with the exception's type and message as their placeholders, and step 3 of the skill names
+    # each.
+    with mock.patch.object(console, "run_main") as recorded, mock.patch.object(sys, "path", list(sys.path)):
+        runpy.run_path(runtime_canary.__file__, run_name="__main__")
+    (_main,), options = recorded.call_args
+
+    def interrupted() -> int:
+        raise KeyboardInterrupt
+
+    def unexpected() -> int:
+        raise type("<type>", (Exception,), {})("<message>")
+
+    def unexpected_without_a_message() -> int:
+        raise type("<type>", (Exception,), {})()
+
+    printed = []
+    for stop in (interrupted, unexpected, unexpected_without_a_message):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), pytest.raises(SystemExit) as exited:
+            console.run_main(stop, **options)
+        printed.append((exited.value.code, output.getvalue().splitlines()[-1]))
+    assert printed == [(130, "FAILED interrupted"), (1, "FAILED <type>: <message>"), (1, "FAILED <type>")]
+    skill = (REPOSITORY_ROOT / ".claude" / "skills" / "runtime-canary" / "SKILL.md").read_text(encoding="utf-8")
+    step = skill[skill.index("## 3. Say what each line means") : skill.index("## 4. Record the result")]
+    assert [line for _, line in printed if f"`{line}`" not in step] == []

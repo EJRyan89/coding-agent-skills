@@ -39,6 +39,7 @@ Each check is judged from the session's stream, never from what the model report
   INSTALLED claude <plugin> <version>                 or INSTALL_FAILED claude <plugin> "<reason>"
   DISCOVERED claude <plugin>:<item> <kind>            a skill, agent, or hook event the installed plugin lists
   UNDISCOVERED claude <plugin>:<item> <kind>          one the plugin carries that it does not list
+  DISCOVERY_FAILED claude <plugin> "<reason>"         claude plugin details failed, so it listed nothing
   RUNTIME claude <plugin>:<skill> RAN "<script>" "<cwd>"   or FAILED "<reason>"
   GUARD claude main-session PASSED                    or DENIED "<reason>" or FAILED "<reason>"
   GUARD claude <plugin>:<agent> DENIED "<reason>"     or PASSED, which fails the run, or FAILED "<reason>"
@@ -152,6 +153,7 @@ RECORDED = (
     "INSTALL_FAILED",
     "DISCOVERED",
     "UNDISCOVERED",
+    "DISCOVERY_FAILED",
     "RUNTIME",
     "GUARD",
     "UNGUARDED",
@@ -322,6 +324,10 @@ def install(session: Session, executable: str, plugins: list[plugin_build.Plugin
             yield Judged(f"INSTALL_FAILED claude {plugin.name} {quote(last_line(result))}", fails=True)
             continue
         listing = session.runner(list_command(executable), session.home, session.config, session.timeout)
+        if listing.returncode != 0 or listing.error:
+            failed = quote(f"claude plugin list --json failed: {last_line(listing)}")
+            yield Judged(f"INSTALL_FAILED claude {plugin.name} {failed}", fails=True)
+            continue
         installed = listed_entry(listing.stdout, identifier)
         if installed is None:
             unlisted = quote("claude plugin list --json does not list it")
@@ -334,6 +340,10 @@ def install(session: Session, executable: str, plugins: list[plugin_build.Plugin
         paths[plugin.name] = path
         yield Judged(f"INSTALLED claude {plugin.name} {installed.get('version', 'unknown')}")
         shown = session.runner(details_command(executable, identifier), session.home, session.config, session.timeout)
+        if shown.returncode != 0 or shown.error:
+            # The command listed nothing, so no item is missing from it: one line names the command's failure.
+            yield Judged(f"DISCOVERY_FAILED claude {plugin.name} {quote(last_line(shown))}", fails=True)
+            continue
         listed = details(shown.stdout)
         for kind, names in expected(plugin).items():
             for name in sorted(names):

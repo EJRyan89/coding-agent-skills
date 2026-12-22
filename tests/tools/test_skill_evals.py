@@ -49,7 +49,7 @@ import review_specialists
 import review_synthesis
 import search_boundary
 import skill_inventory
-from checkout_fixture import follow, own_checkout
+from checkout_fixture import PULL_REQUEST_STEP, follow, own_checkout
 from git_client import GitClient, GitError, GitResult
 from markdown_sections import markdown_section
 from presence_denial import denied
@@ -2528,7 +2528,8 @@ class CheckoutTests(unittest.TestCase):
             self.assertIsNone(skill_evals.this_checkout())
             follow(self.root, self.git, "origin", "refs/pull/7/head")
             self.assertEqual(
-                "its branch main follows refs/pull/7/head, a pull request's ref", skill_evals.this_checkout()
+                f"its branch main follows refs/pull/7/head, a pull request's ref; {PULL_REQUEST_STEP}",
+                skill_evals.this_checkout(),
             )
 
 
