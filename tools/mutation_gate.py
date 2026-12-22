@@ -578,6 +578,9 @@ MAX_SHARDS = 8
 # shard for each MUTANT_FILL of what a leg's cap of LEG_WORKERS workers holds, at most MAX_SHARDS and at most one a
 # mutant: a mutant a suite kills ends sooner, so a shard so dealt ends early rather than late.
 MUTANT_FILL = 0.8
+# The least a mutant weighs in the deal: one no suite reaches costs nothing, but each shard the count names must hold a
+# mutant, which a positive weight on every mutant ensures, since an empty shard is then always the lightest.
+MUTANT_FLOOR_SECONDS = 1.0
 # Where a finished run's join leaves its verdict for the next run of the pull request, under the folder it was given,
 # and where the select step finds the one the workflow restored.
 VERDICT_FOLDER = "verdict"
@@ -2003,7 +2006,8 @@ def dealt_mutants(
     """How many shards a leg's mutants are dealt into, and the shard, from 1, that runs each of a module's mutants in
     the order of its places: each weighed by its planned_seconds, the heaviest first onto the lightest as dealing.deal
     deals Validation's, into one shard for each MUTANT_FILL of what `minutes` of LEG_WORKERS workers hold, at least
-    one, at most MAX_SHARDS, and at most one a mutant."""
+    one, at most MAX_SHARDS, and at most one a mutant, each holding at least one, since each mutant weighs at least
+    MUTANT_FLOOR_SECONDS."""
     modules = leg_modules(leg, selected)
     # A name of a mutant that sorts its module's places in order, for deal's tie on equal seconds.
     names = {
@@ -2018,7 +2022,8 @@ def dealt_mutants(
     }
     held = minutes * 60 * LEG_WORKERS * MUTANT_FILL
     count = min(MAX_SHARDS, len(cost), max(1, math.ceil(sum(cost.values()) / held)))
-    shards = deal(list(cost), count, cost)
+    weights = {name: max(seconds, MUTANT_FLOOR_SECONDS) for name, seconds in cost.items()}
+    shards = deal(list(cost), count, weights)
     return count, {
         chosen.module: [shards[names[chosen.module, place]] + 1 for place in range(len(chosen.mutants))]
         for chosen in modules

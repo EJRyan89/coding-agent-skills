@@ -6747,6 +6747,18 @@ def test_the_deal_needs_a_shard_a_mutant_at_most_and_stops_at_eight() -> None:
     assert shards(5, 0.0) == 1
 
 
+def test_mutants_no_suite_reaches_still_fill_every_shard_the_count_names() -> None:
+    # One mutant costs 30,000 seconds, four shards' worth, and two cost nothing, since no suite reaches their lines;
+    # at most one shard a mutant makes three, and each must hold one, or the deal's reader refuses the empty one.
+    selected = deal_selection([1, 2, 3])
+    dealt = mutation_gate.dealt_mutants(LINUX_LEG, selected, deal_reach(30000.0, 0.0, []))
+    assert dealt == (3, {DEAL_MODULE: [1, 2, 3]})
+    with tempfile.TemporaryDirectory() as temporary:
+        path = Path(temporary) / "deal.json"
+        path.write_text(json.dumps(mutation_gate.deal_record(selected, {LINUX_LEG: dealt})), encoding="utf-8")
+        assert mutation_gate.read_deal(path, selected) == {LINUX_LEG: dealt}
+
+
 def joined_deal_reach() -> Any:
     """The Linux leg's reach of deal_selection(range(1, 12)), joined from its two shards."""
     return mutation_gate.ReachRun(
