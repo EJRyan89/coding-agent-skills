@@ -25,8 +25,14 @@ from powershell_commands import UNREAD_WORD
 from python_names import chosen_callables, chosen_callee
 from text_lines import text_lines
 
+# The catalogue of runtimes: each one's id, and its title. audit-repository's script reads both from this file's source
+# without running it, so each stays one literal assignment.
 RUNTIMES = ("claude-code", "codex", "copilot-cli")
-RUNTIME_TITLES = {"claude-code": "Claude Code", "codex": "Codex CLI", "copilot-cli": "Copilot CLI"}
+# A table holding one value per runtime, keyed by its id in RUNTIMES. Annotating a module-level table with it marks the
+# table, and repository validation (tests/validation/runtime_tables.py) holds every marked table to every runtime in
+# RUNTIMES, but for an absence its module states beside the code as RUNTIME_ALLOWED = {"<table> <runtime>": reason}.
+type RuntimeTable[T] = dict[str, T]
+RUNTIME_TITLES: RuntimeTable[str] = {"claude-code": "Claude Code", "codex": "Codex CLI", "copilot-cli": "Copilot CLI"}
 CAPABILITIES = {
     "agent-delegation": "starting a subagent from the session",
     "workflow": "Claude Code's Workflow tool, which starts subagents from a script with a per-call effort",
@@ -81,7 +87,7 @@ CAPABILITY_GUIDES = {
 # where Claude Code's agent definition blocks it, so a guard there holds only when it runs (the fail-closed decision in
 # docs/design.md). Codex's default
 # sandbox gives commands no network until a setting opens it ("Network access" in docs/codex-support.md).
-RUNTIME_CAPABILITIES = {
+RUNTIME_CAPABILITIES: RuntimeTable[frozenset[str]] = {
     "claude-code": frozenset(
         {"agent-delegation", "workflow", "fail-closed-agent-hooks", "user-only-start", "sandbox-network"}
     ),
@@ -92,7 +98,9 @@ FULL = "full"
 PARTIAL = "partial"
 NONE = "none"
 SHAPE = (
-    'runtime_support, where present, must name each of claude-code, codex, and copilot-cli once: either "full", '
+    "runtime_support, where present, must name each of "
+    + ", ".join(RUNTIMES[:-1])
+    + f', and {RUNTIMES[-1]} once: either "full", '
     'or an object {"level": "partial" or "none", "needs": [capabilities], "reason": "<one line>"}, where a partial '
     "names at least one need. Known capabilities: " + ", ".join(CAPABILITIES) + '. See "Metadata" in '
     "docs/adding-a-skill.md."

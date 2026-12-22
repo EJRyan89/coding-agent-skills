@@ -21,6 +21,22 @@ from powershell_commands import UNREAD_WORD
 PARTIAL = {"level": "partial", "needs": ["sandbox-network"], "reason": "Its gh calls need the network."}
 
 
+def test_the_catalogue_names_each_runtime_and_its_title() -> None:
+    # Pinned against literals, so a runtime added or renamed in the catalogue is a change this test sees.
+    assert runtime_support.RUNTIMES == ("claude-code", "codex", "copilot-cli")
+    assert runtime_support.RUNTIME_TITLES == {
+        "claude-code": "Claude Code",
+        "codex": "Codex CLI",
+        "copilot-cli": "Copilot CLI",
+    }
+
+
+def test_the_declaration_shape_names_the_catalogued_runtimes_as_a_sentence_lists_them() -> None:
+    assert runtime_support.SHAPE.startswith(
+        "runtime_support, where present, must name each of claude-code, codex, and copilot-cli once: "
+    )
+
+
 def test_a_declaration_reads_full_and_partial_runtimes() -> None:
     support = runtime_support.parse({"claude-code": "full", "codex": PARTIAL, "copilot-cli": "full"})
     assert support["claude-code"] == runtime_support.Support("full")

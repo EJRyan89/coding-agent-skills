@@ -101,8 +101,13 @@ changed module itself or names a changed file, and the suites `CHANGE_REACHES` a
 for a Python file, but for the near-full runs `PRE_PUSH_LEFT_OUT` names, the deployer's suites and every Python suite),
 on at most `PRE_PUSH_WORKERS` workers, names each, and leaves the rest to continuous integration. When it cannot tell
 the files changed since the base, it refuses with exit 2 and names the base to fetch, rather than run every suite. The
-mutation gate's reach leaves out the whole-tree suites, which execute no mutated module, so a later change only they
-read keeps its verdict.
+mutation gate's reach leaves out the whole-tree suites (`WHOLE_TREE_SUITES` in `tests/validation/job_selection.py`)
+for the files they read as text or a syntax tree, which no mutant changes, so a later change only they read keeps its
+verdict; a whole-tree suite that imports or names a mutated module stays in its reach. Some of them run a module on the
+files they read: the captured-sample and corpus suites on their fixtures, and the runtime-needs and source-tree audit
+suites, which import audit-skill's modules, on each skill's files. The gate keeps the verdict when such a file changes
+and does not run again for it, so a change to one can leave a verdict standing that the module's mutants would no
+longer earn.
 
 Before those runs, `local_checks.py` sweeps the repository's text for each statement the change renames or removes,
 since a document left stating the old one is the drift audits most often find after a merge. It takes the statements
