@@ -6181,6 +6181,15 @@ def command_hook(**fields: Any) -> dict[str, Any]:
     return {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", **fields}]}]}}
 
 
+# The finding an mcp_tool hook on SessionStart draws, which Claude Code skips at launch, --continue, and --resume.
+SESSION_START_MCP_TOOL = (
+    "WARNING",
+    "Hook on 'SessionStart': Claude Code skips an mcp_tool hook when the session starts, continues, or resumes, "
+    "since the session's MCP servers are not yet available, and runs it only after /clear or a compaction; use a "
+    "command hook for what the session needs at launch",
+)
+
+
 class ClaudeCodeConfigurationTests(unittest.TestCase):
     """Claude Code's shared settings, hooks, CLAUDE.md files, imports, and rules, read as its own pages describe."""
 
@@ -6463,6 +6472,7 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                         "Hook on 'PermissionRequest': Claude Code does not support an agent hook on this event, "
                         "so it never runs",
                     ),
+                    SESSION_START_MCP_TOOL,
                     ("ERROR", "Hook on 'SessionStart': Claude Code does not support an http hook on this event"),
                     (
                         "ERROR",
@@ -6471,6 +6481,21 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
                     ),
                     ("ERROR", "Hook on 'Notification': Claude Code does not support a prompt hook on this event"),
                 ],
+            ),
+            # The hooks page's Interrupt (Claude Code v2.1.335 on): its matcher names the interrupt's source, its
+            # default timeout is 30 seconds, and "Prompt-based hooks" gives it command, http, and mcp_tool hooks only.
+            "an Interrupt hook": (
+                {
+                    "hooks": {
+                        "Interrupt": [
+                            {
+                                "matcher": "user",
+                                "hooks": [{"type": "command", "command": "x"}, {"type": "prompt", "prompt": "Check."}],
+                            }
+                        ]
+                    }
+                },
+                [("ERROR", "Hook on 'Interrupt': Claude Code does not support a prompt hook on this event")],
             ),
             "an event with a short default": (
                 {"hooks": {"SessionEnd": [{"hooks": [{"type": "command", "command": "x"}]}]}},
@@ -6515,6 +6540,151 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             "a matcher that is not text": (
                 {"hooks": {"PreToolUse": [{"matcher": {"tool": "Bash"}, "hooks": []}, {"matcher": "", "hooks": []}]}},
                 [("ERROR", "Hook event 'PreToolUse': a matcher must be text naming the tools it matches")],
+            ),
+            # "Block the action when a hook fails": "The field has no effect on these hooks: Stop, SubagentStop,
+            # TaskCompleted, and TeammateIdle hooks ... Background command hooks: command hooks that set async or
+            # asyncRewake".
+            "onFailure on an event where it has no effect": (
+                {
+                    "hooks": {
+                        event: [{"hooks": [{"type": "command", "command": "x", "timeout": 5, "onFailure": "block"}]}]
+                        for event in ("Stop", "SubagentStop", "TaskCompleted", "TeammateIdle")
+                    }
+                },
+                [
+                    (
+                        "WARNING",
+                        f"Hook on '{event}': onFailure has no effect on {event} hooks, so a failure of this hook "
+                        "blocks nothing",
+                    )
+                    for event in ("Stop", "SubagentStop", "TaskCompleted", "TeammateIdle")
+                ],
+            ),
+            "onFailure on a background command hook": (
+                {
+                    "hooks": {
+                        "PostToolUse": [
+                            {
+                                "hooks": [
+                                    {"type": "command", "command": "x", "timeout": 5, field: True, "onFailure": "block"}
+                                    for field in ("async", "asyncRewake")
+                                ]
+                                # An http hook reads no async, which the page makes a command hook's field.
+                                + [
+                                    {
+                                        "type": "http",
+                                        "url": "https://x.test",
+                                        "timeout": 5,
+                                        "async": True,
+                                        "onFailure": "block",
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                },
+                [
+                    (
+                        "WARNING",
+                        f"Hook on 'PostToolUse': onFailure has no effect on a command hook that runs in the background "
+                        f"({field}), so a failure of this hook blocks nothing",
+                    )
+                    for field in ("async", "asyncRewake")
+                ],
+            ),
+            # "Run hooks in the background": "Async hooks can't block or control Claude's behavior"; the events
+            # "Exit code 2 behavior per event" says can block, and PermissionRequest, which decides through its
+            # decision object.
+            "a background hook on an event that guards an operation": (
+                {
+                    "hooks": {
+                        "PreToolUse": [{"hooks": [{"type": "command", "command": "x", "timeout": 5, "async": True}]}],
+                        "Stop": [{"hooks": [{"type": "command", "command": "x", "timeout": 5, "asyncRewake": True}]}],
+                        "PermissionRequest": [
+                            {"hooks": [{"type": "command", "command": "x", "timeout": 5, "async": True}]}
+                        ],
+                        "PostToolUse": [{"hooks": [{"type": "command", "command": "x", "timeout": 5, "async": True}]}],
+                        "SessionStart": [{"hooks": [{"type": "command", "command": "x", "timeout": 5, "async": True}]}],
+                        # The page makes async a command hook's field, so an http hook that sets it still blocks.
+                        "UserPromptSubmit": [
+                            {"hooks": [{"type": "http", "url": "https://x.test", "timeout": 5, "async": True}]}
+                        ],
+                    }
+                },
+                [
+                    (
+                        "WARNING",
+                        f"Hook on '{event}' runs in the background ({field}), so it cannot block or control the "
+                        "operation; a guard must run synchronously",
+                    )
+                    for event, field in (
+                        ("PreToolUse", "async"),
+                        ("Stop", "asyncRewake"),
+                        ("PermissionRequest", "async"),
+                    )
+                ],
+            ),
+            # Common fields, if: "Only evaluated on PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest,
+            # PermissionDenied, and PreSkillShellCommand. On other events, a hook with if set doesn't run".
+            "if on an event that does not evaluate it": (
+                {
+                    "hooks": {
+                        "Stop": [{"hooks": [{"type": "command", "command": "x", "timeout": 5, "if": "Bash(git *)"}]}],
+                        "PostToolUseFailure": [
+                            {"hooks": [{"type": "command", "command": "x", "timeout": 5, "if": "Bash(git *)"}]}
+                        ],
+                    }
+                },
+                [
+                    (
+                        "ERROR",
+                        "Hook on 'Stop': Claude Code evaluates 'if' only on PreToolUse, PostToolUse, "
+                        "PostToolUseFailure, PermissionRequest, PermissionDenied, and PreSkillShellCommand, and does "
+                        "not run a hook that sets it on another event",
+                    )
+                ],
+            ),
+            # Matcher patterns: "If you add a matcher field to an event without matcher support, it is silently
+            # ignored", and the table's events with "no matcher support" each fire on every occurrence.
+            "a matcher on an event without matcher support": (
+                {
+                    "hooks": {
+                        "Stop": [
+                            {"matcher": "Bash", "hooks": []},
+                            {"matcher": "*", "hooks": []},
+                            {"matcher": "", "hooks": []},
+                            {"hooks": []},
+                        ],
+                        "CwdChanged": [{"matcher": "src", "hooks": []}],
+                        "PreToolUse": [{"matcher": "Bash", "hooks": []}],
+                    }
+                },
+                [
+                    (
+                        "WARNING",
+                        f"Hook event '{event}' has no matcher support, so Claude Code ignores the matcher "
+                        f"'{matcher}' and runs the group's hooks on every {event}",
+                    )
+                    for event, matcher in (("Stop", "Bash"), ("CwdChanged", "src"))
+                ],
+            ),
+            # Events that fire before MCP servers are available: "SessionStart at launch, including with --continue
+            # or --resume ... Claude Code skips their mcp_tool hooks without calling the tool ... For anything the
+            # session needs at launch, use a type: "command" hook on SessionStart instead."
+            "an mcp_tool hook on SessionStart": (
+                {
+                    "hooks": {
+                        "SessionStart": [
+                            {
+                                "hooks": [
+                                    {"type": "mcp_tool", "server": "s", "tool": "t", "timeout": 5},
+                                    {"type": "command", "command": "x", "timeout": 5},
+                                ]
+                            }
+                        ]
+                    }
+                },
+                [SESSION_START_MCP_TOOL],
             ),
         }
         for name, (settings, expected) in cases.items():
@@ -7662,6 +7832,18 @@ def codex_rows(files: dict[str, str | bytes]) -> list[tuple[str, str, str | None
         ]
 
 
+def ignored_in_project(key: str) -> tuple[str, str, str | None, int | None, str]:
+    """The finding a key Codex ignores in a project's .codex/config.toml draws."""
+    return (
+        "WARNING",
+        "codex-config",
+        ".codex/config.toml",
+        None,
+        f"{key} is set in the project's .codex/config.toml, where Codex ignores it; Codex reads it only from the "
+        "user-level ~/.codex/config.toml",
+    )
+
+
 CODEX_HOOK = (
     '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "x", "timeout": 5}]}]}}'
 )
@@ -7803,6 +7985,16 @@ class CodexConfigurationTests(unittest.TestCase):
             ),
             "an async observer": (hook("PostToolUse", type="command", command="x", timeout=5, **{"async": True}), []),
             "a synchronous guard": (hook(type="command", command="x", timeout=5, **{"async": False}), []),
+            # Codex's hooks page: "Set async to true to run a command hook in the background", so an mcp_tool hook
+            # that sets it still runs synchronously and can block.
+            "an async mcp_tool guard": (
+                hook(type="mcp_tool", server="docs", tool="lookup", timeout=5, **{"async": True}),
+                [],
+            ),
+            # The page gives Codex no asyncRewake, which is Claude Code's field, so a hook that sets it runs as usual.
+            "an asyncRewake guard": (hook(type="command", command="x", timeout=5, asyncRewake=True), []),
+            # The page gives Codex no if field, so Claude Code's rule for the events that evaluate it is not Codex's.
+            "an if on Stop": (hook("Stop", type="command", command="x", timeout=5, **{"if": "Bash(git *)"}), []),
         }
         for name, (hooks, expected) in cases.items():
             with self.subTest(name=name):
@@ -7938,6 +8130,15 @@ class CodexConfigurationTests(unittest.TestCase):
             with self.subTest(runtime=rules.runtime):
                 self.assertLessEqual(set(rules.event_types) | set(rules.unsupported_outcomes), rules.events)
                 self.assertLessEqual(set(rules.unsupported_outcomes), set(rules.event_types))
+                # A misspelt event among the no-effect rules would leave its setting unread.
+                for events in (
+                    rules.guard_events,
+                    rules.on_failure_ignored_events,
+                    set(rules.if_events or ()),
+                    rules.matcherless_events,
+                    rules.launch_skipped_mcp_events,
+                ):
+                    self.assertLessEqual(events, rules.events)
                 for event, kinds in rules.event_types.items():
                     self.assertLessEqual(kinds, set(rules.types), event)
 
@@ -7975,10 +8176,53 @@ class CodexConfigurationTests(unittest.TestCase):
                 self.assertEqual(expected, codex_rows({".codex/config.toml": f"approval_policy = {value}\n"}))
 
     def test_a_profile_in_a_projects_config_is_not_read_since_codex_ignores_it(self) -> None:
-        # The configuration reference: Codex ignores profile and profiles in a project's config.
+        # The configuration reference: Codex ignores profile and profiles in a project's config, so the retired
+        # approval_policy a profile holds draws nothing; the profiles key itself is reported as ignored.
+        self.assertEqual(
+            [ignored_in_project("profiles")],
+            codex_rows({".codex/config.toml": '[profiles.strict]\napproval_policy = "untrusted"\n'}),
+        )
+
+    def test_a_key_codex_ignores_in_a_projects_config_is_a_warning(self) -> None:
+        # The configuration reference: "Codex ignores openai_base_url, chatgpt_base_url, apps_mcp_product_sku,
+        # model_provider, model_providers, notify, profile, profiles, experimental_realtime_ws_base_url, and otel
+        # when they appear in a project-local .codex/config.toml; put provider, notification, and telemetry keys in
+        # user-level config instead."
+        self.assertEqual(
+            [ignored_in_project("model_provider"), ignored_in_project("notify")],
+            codex_rows({".codex/config.toml": 'notify = ["notify-send"]\nmodel_provider = "azure"\n'}),
+        )
+        every_key = (
+            'openai_base_url = "https://x.test"\nchatgpt_base_url = "https://x.test"\napps_mcp_product_sku = "x"\n'
+            'model_provider = "x"\nnotify = []\nprofile = "x"\nexperimental_realtime_ws_base_url = "wss://x.test"\n'
+            '[model_providers.x]\nname = "x"\n[profiles.x]\nmodel = "x"\n[otel]\nexporter = "none"\n'
+        )
+        self.assertEqual(
+            [
+                ignored_in_project(key)
+                for key in (
+                    "openai_base_url",
+                    "chatgpt_base_url",
+                    "apps_mcp_product_sku",
+                    "model_provider",
+                    "model_providers",
+                    "notify",
+                    "profile",
+                    "profiles",
+                    "experimental_realtime_ws_base_url",
+                    "otel",
+                )
+            ],
+            codex_rows({".codex/config.toml": every_key}),
+        )
         self.assertEqual(
             [],
-            codex_rows({".codex/config.toml": '[profiles.strict]\napproval_policy = "untrusted"\n'}),
+            codex_rows(
+                {
+                    ".codex/config.toml": 'model = "gpt-5"\napproval_policy = "on-request"\n'
+                    '[mcp_servers.x]\ncommand = "x"\n'
+                }
+            ),
         )
 
     def test_default_permissions_with_the_legacy_sandbox_settings_is_a_warning(self) -> None:
