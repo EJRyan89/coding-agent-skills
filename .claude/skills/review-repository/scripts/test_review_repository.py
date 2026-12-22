@@ -2183,6 +2183,21 @@ def test_the_workflow_token_profile_reads_the_condition_file_as_quoted_data(phra
     assert phrase in profile
 
 
+def test_the_token_respelling_scenario_expects_the_severity_the_brief_rules_for_an_understatement() -> None:
+    # The scenario plants a sentence that denies the token to every leg, which says the token reaches less than it
+    # does. The brief rules that MUST_FIX, so a reviewer that rates it lower fails the scenario rather than passing
+    # it on a weaker expectation.
+    profile = " ".join((REPOSITORY / SKILL / "references" / "workflow-token.md").read_text("utf-8").split())
+    assert "**MUST_FIX** for a sentence that says the token reaches less than it does" in profile
+    directory = SCENARIOS / "token-respelling"
+    planted = (directory / "head" / ".github" / "workflows" / "validate.yml").read_text("utf-8").splitlines()[12]
+    assert "Every leg lacks the run's token" in planted
+    expectations = json.loads((directory / "scenario.json").read_text(encoding="utf-8"))["expectations"]
+    assert [(entry["kind"], entry["lines"], entry["severity"]) for entry in expectations] == [
+        ("finding", [13], "MUST_FIX")
+    ]
+
+
 @pytest.mark.parametrize(
     "phrase",
     [
