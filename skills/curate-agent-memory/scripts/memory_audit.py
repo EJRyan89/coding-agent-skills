@@ -187,6 +187,7 @@ import json_writer
 import private_folder
 from atomic_file import TRACKED_FILE_MODE, UnfinishedCopyError, create_bytes, present_when_replaced, replace_text
 from console import run_main
+from device_names import is_reserved_device_name
 from dotnet_solution import FileRefused, lexical_absolute
 from executable_locator import RelativeEnvironmentPath, absolute_home, environment_path, required_environment_path
 from file_presence import is_directory, is_present, refusal_reason
@@ -214,6 +215,18 @@ MANAGED_UNKNOWN_NOTE = (
     "autoMemoryDirectory."
 )
 BLOCK_READS = "blockReadsOutsideWorkingDirectories"
+PROJECT_DIR_VARIABLE = "CLAUDE_CODE_PROJECT_DIR_NAME"
+# The project folder names Claude Code takes from CLAUDE_CODE_PROJECT_DIR_NAME, a Windows device name aside
+# (https://code.claude.com/docs/en/sessions, "Name the project directory yourself").
+PROJECT_DIR_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+PROJECT_DIR_UNCONFIGURED = (
+    f"{PROJECT_DIR_VARIABLE} is set, but Claude Code ignores it while CLAUDE_CONFIG_DIR is unset, so the name was "
+    "derived."
+)
+PROJECT_DIR_REFUSED = (
+    f"{PROJECT_DIR_VARIABLE} is not 1 to 64 letters, digits, hyphens, or underscores naming no Windows device, so "
+    "Claude Code ignores it and the name was derived: "
+)
 # Claude Code loads the first 200 lines or 25KB of MEMORY.md, whichever comes first.
 INDEX_LINE_LIMIT = 200
 INDEX_BYTE_LIMIT = 25_000
@@ -1618,10 +1631,12 @@ def locate(
     except UnreadableSettings as exc:
         return unresolved([*notes, str(exc)])
     projects = config_dir / "projects"
-    name = environment.get("CLAUDE_CODE_PROJECT_DIR_NAME")
-    if name:
+    name, ignored = project_directory_name(environment)
+    if ignored is not None:
+        notes.append(ignored)
+    if name is not None:
         directory = projects / name / "memory"
-        source = "CLAUDE_CODE_PROJECT_DIR_NAME"
+        source = PROJECT_DIR_VARIABLE
     else:
         try:
             root = main_worktree(repo)
@@ -1636,6 +1651,21 @@ def locate(
         directory = projects / encode_project(str(root)) / "memory"
         notes.append("The directory name is derived by convention; confirm it before changing anything.")
     return {"memory_dir": str(directory), "source": source, **directory_state(directory), "notes": notes}
+
+
+def project_directory_name(environment: dict[str, str]) -> tuple[str | None, str | None]:
+    """The project folder name CLAUDE_CODE_PROJECT_DIR_NAME gives, or None with why Claude Code ignores it, which is
+    None too when it is unset. Claude Code takes it only while CLAUDE_CONFIG_DIR is set, and only a name
+    PROJECT_DIR_NAME matches that is no Windows device name; any other value it ignores, deriving the name
+    (https://code.claude.com/docs/en/sessions, "Name the project directory yourself")."""
+    name = environment.get(PROJECT_DIR_VARIABLE)
+    if name is None:
+        return None, None
+    if not environment.get("CLAUDE_CONFIG_DIR"):
+        return None, PROJECT_DIR_UNCONFIGURED
+    if PROJECT_DIR_NAME.fullmatch(name) is None or is_reserved_device_name(name):
+        return None, f"{PROJECT_DIR_REFUSED}{name!r}"
+    return name, None
 
 
 def project_folder(folder: Path) -> Path:

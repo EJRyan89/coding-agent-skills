@@ -3361,6 +3361,36 @@ class ResolveTests(unittest.TestCase):
         result = self.resolve({"CLAUDE_CONFIG_DIR": str(config), "CLAUDE_CODE_PROJECT_DIR_NAME": "shared"})
         self.assertEqual(str(config / "projects" / "shared" / "memory"), result["memory_dir"])
         self.assertEqual("CLAUDE_CODE_PROJECT_DIR_NAME", result["source"])
+        result = self.resolve({"CLAUDE_CONFIG_DIR": str(config), "CLAUDE_CODE_PROJECT_DIR_NAME": "work_1-a" + "b" * 56})
+        self.assertEqual(str(config / "projects" / ("work_1-a" + "b" * 56) / "memory"), result["memory_dir"])
+
+    def test_a_project_directory_name_without_a_config_dir_is_ignored_and_the_name_derived(self) -> None:
+        # Before, the name was honored without CLAUDE_CONFIG_DIR, which Claude Code ignores it without
+        # (https://code.claude.com/docs/en/sessions, "Name the project directory yourself").
+        result = self.resolve({"CLAUDE_CODE_PROJECT_DIR_NAME": "shared"})
+        self.assertEqual(str(self.derived()), result["memory_dir"])
+        self.assertIn("main worktree", result["source"])
+        self.assertIn(
+            "CLAUDE_CODE_PROJECT_DIR_NAME is set, but Claude Code ignores it while CLAUDE_CONFIG_DIR is unset, so the "
+            "name was derived.",
+            result["notes"],
+        )
+
+    def test_a_project_directory_name_claude_code_does_not_accept_is_ignored_and_the_name_derived(self) -> None:
+        # Before, `..` named the configuration directory itself, outside projects/, and `a/b` a folder below another
+        # project's. Claude Code takes 1 to 64 letters, digits, hyphens, or underscores that name no Windows device.
+        config = self.root / "config"
+        derived = config / "projects" / memory_audit.encode_project(str(self.repo.resolve())) / "memory"
+        for name in ("..", "a/b", "", "a" * 65, "CON", "com1", "dots.name", "sp ace"):
+            with self.subTest(name=name):
+                result = self.resolve({"CLAUDE_CONFIG_DIR": str(config), "CLAUDE_CODE_PROJECT_DIR_NAME": name})
+                self.assertEqual(str(derived), result["memory_dir"])
+                self.assertIn("main worktree", result["source"])
+                self.assertIn(
+                    "CLAUDE_CODE_PROJECT_DIR_NAME is not 1 to 64 letters, digits, hyphens, or underscores naming no "
+                    f"Windows device, so Claude Code ignores it and the name was derived: {name!r}",
+                    result["notes"],
+                )
 
     def test_a_config_dir_that_is_not_an_absolute_path_fails_resolve_on_one_line(self) -> None:
         # Before, resolve named a memory directory under the folder it names relative to its working directory.
@@ -3433,23 +3463,21 @@ class ResolveTests(unittest.TestCase):
                     self.resolve_lines(),
                 )
 
-    def test_a_directory_holding_a_line_break_resolves_to_none(self) -> None:
-        for character in LINE_BREAKS:
-            name = f"shared{character}EXISTS yes"
-            with self.subTest(character=repr(character)):
-                result = self.resolve({"CLAUDE_CODE_PROJECT_DIR_NAME": name})
+    def test_a_project_directory_name_holding_a_line_break_is_ignored_on_one_line(self) -> None:
+        # Before, such a name was honored, and the directory it named was refused as one a line cannot print. Claude
+        # Code ignores it as no name it accepts, so the note naming it holds to one line.
+        config = self.root / "config"
+        derived = config / "projects" / memory_audit.encode_project(str(self.repo.resolve())) / "memory"
+        for name in [f"shared{character}EXISTS yes" for character in LINE_BREAKS] + ["pro" + chr(0x200C) + "ject"]:
+            with self.subTest(name=ascii(name)):
+                result = self.resolve({"CLAUDE_CONFIG_DIR": str(config), "CLAUDE_CODE_PROJECT_DIR_NAME": name})
                 lines = one_fact_per_line(
                     self, "\n".join(memory_audit.resolve_lines(self.repo, result)) + "\n", RESOLVE_LABELS
                 )
-                directory = self.home / ".claude" / "projects" / name / "memory"
-                self.assertEqual(
-                    [
-                        f"REPO {self.repo}",
-                        "NO_MEMORY_DIR",
-                        self.SETTINGS_NOTE,
-                        "NOTE The memory directory from CLAUDE_CODE_PROJECT_DIR_NAME holds a line break: "
-                        f"{flat_text(repr(str(directory)))}",
-                    ],
+                self.assertIn(f"MEMORY_DIR {derived}", lines)
+                self.assertIn(
+                    "NOTE CLAUDE_CODE_PROJECT_DIR_NAME is not 1 to 64 letters, digits, hyphens, or underscores naming "
+                    f"no Windows device, so Claude Code ignores it and the name was derived: {flat_text(repr(name))}",
                     lines,
                 )
 
@@ -3470,23 +3498,6 @@ class ResolveTests(unittest.TestCase):
                 for path in left_out
             ],
             [line for line in lines if line.startswith("NOTE Left out")],
-        )
-
-    def test_a_directory_a_line_cannot_print_as_it_is_resolves_to_none(self) -> None:
-        # A later command takes the printed path, which would name another folder.
-        name = "pro" + chr(0x200C) + "ject"
-        result = self.resolve({"CLAUDE_CODE_PROJECT_DIR_NAME": name})
-        lines = one_fact_per_line(self, "\n".join(memory_audit.resolve_lines(self.repo, result)) + "\n", RESOLVE_LABELS)
-        directory = self.home / ".claude" / "projects" / name / "memory"
-        self.assertEqual(
-            [
-                f"REPO {self.repo}",
-                "NO_MEMORY_DIR",
-                self.SETTINGS_NOTE,
-                f"NOTE The memory directory from CLAUDE_CODE_PROJECT_DIR_NAME {UNPRINTABLE}: "
-                f"{flat_text(repr(str(directory)))}",
-            ],
-            lines,
         )
 
     def test_a_candidate_a_line_cannot_print_as_it_is_is_left_out_with_a_note(self) -> None:
