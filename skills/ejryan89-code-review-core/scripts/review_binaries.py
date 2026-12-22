@@ -1,0 +1,247 @@
+"""Facts the pipeline can prove about each changed binary file the review does not read, for its reviewer to judge.
+
+A reviewer cannot read such a file, but it can judge that the change adds it. `prepare` gives the role whose scope
+holds the file these facts, each bounded: how the change touches it (`change_kind`, from its diff block), which build
+or installer files of the head snapshot name it (`references`, from one `source-search` of its name), and, for one
+the change adds, whether a commit of the pull request deleted it earlier (`checkout_deletions` on the checkout route,
+`github_deletions` on the GitHub route). A question it could not answer is `unknown` with its reason, never a no. The
+facts are evidence the reviewer weighs, never a verdict: they never remove a file from `coverage.unreviewed_files`,
+and the reviewer, not the pipeline, raises any finding.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import re
+import sys
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path, PurePosixPath
+from typing import Final, Literal, NamedTuple, NotRequired, TypedDict
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+
+from diff_paths import unquote
+from git_client import GitClient, GitError, Runner, subprocess_runner
+from github_client import GitHubError
+
+# The build, project, and installer files a binary's reference is looked for in, as glob patterns over a file's name,
+# matched ignoring case: a path such a file names is one the build or the installer uses.
+BINARY_REFERENCE_GLOBS = (
+    "*.csproj",
+    "*.vbproj",
+    "*.fsproj",
+    "*.vcxproj",
+    "*.props",
+    "*.targets",
+    "*.sln",
+    "*.nuspec",
+    "*.wxs",
+    "*.wxi",
+    "*.iss",
+    "packages.config",
+    "directory.build.*",
+    "cmakelists.txt",
+    "*.cmake",
+    "makefile",
+    "*.mk",
+    "package.json",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "manifest.in",
+    "cargo.toml",
+    "*.gradle",
+    "*.gradle.kts",
+    "pom.xml",
+    "*.spec",
+    "dockerfile",
+)
+# The key of the request's coverage that holds each unreviewed binary's facts, when a change has any.
+BINARY_FACTS: Final = "binary_facts"
+# The one line a finding on a binary the review cannot read may name, since its diff adds none.
+BINARY_ANCHOR_LINE = 1
+# How many binaries are given facts in one run, how many referencing files are named for one, and how many commits
+# the GitHub route reads in one run; past them, a binary is listed with no facts, a reference is counted, and a
+# deletion is unknown.
+MAX_BINARY_FACTS = 20
+MAX_REFERENCES_NAMED = 10
+MAX_COMMIT_READS = 30
+# The characters an extended regular expression gives a meaning, each escaped in a file's name.
+ERE_SPECIAL = re.compile(r"([.\[\]()*+?{}|^$\\])")
+
+
+class SearchError(Exception):
+    """A search for a binary's references that could not finish, with why: its references are then unknown."""
+
+
+ChangeKind = Literal["added", "modified", "deleted", "renamed"]
+
+
+class Deletion(NamedTuple):
+    """Whether a commit of the pull request deleted a path: `yes` with that commit, `no`, or `unknown` with why."""
+
+    state: Literal["yes", "no", "unknown"]
+    detail: str
+
+
+class DeletionFact(TypedDict):
+    state: Literal["yes", "no", "unknown"]
+    detail: str
+
+
+class BinaryFacts(TypedDict):
+    """One binary's facts. A deleted file has only its change; any other has its references, and an added one the
+    answer to whether the branch deleted it earlier."""
+
+    change: ChangeKind
+    renamed_from: NotRequired[str]
+    references: NotRequired[list[str]]
+    references_unnamed: NotRequired[int]
+    references_complete: NotRequired[bool]
+    references_unknown: NotRequired[str]
+    deleted_earlier: NotRequired[DeletionFact]
+
+
+Search = Callable[[str], tuple[Sequence[tuple[str, str, str]], bool]]
+Deletions = Callable[[list[str]], Mapping[str, Deletion]]
+
+
+def change_kind(block: str) -> tuple[ChangeKind, str | None]:
+    """How a file's diff block says the change touches it, and for a rename the path it had before."""
+    renamed_from = None
+    for line in block.split("\n"):
+        if line.startswith("new file mode "):
+            return "added", None
+        if line.startswith("deleted file mode "):
+            return "deleted", None
+        if line.startswith("rename from "):
+            renamed_from = unquote(line.removeprefix("rename from "))
+    return ("renamed", renamed_from) if renamed_from is not None else ("modified", None)
+
+
+def is_build_file(path: str, globs: Iterable[str] = ()) -> bool:
+    """Whether the file at `path` is a build, project, or installer file, by its name: one BINARY_REFERENCE_GLOBS or
+    the repository's own `globs` matches, ignoring case."""
+    name = PurePosixPath(path).name.lower()
+    return any(fnmatch.fnmatchcase(name, pattern.lower()) for pattern in (*BINARY_REFERENCE_GLOBS, *globs))
+
+
+def search_pattern(path: str) -> str:
+    """The extended regular expression that finds the file's name, its own characters only, in any line and in any
+    case, as a build file written on Windows may name it: each letter is a bracket of its two cases."""
+    escaped = ERE_SPECIAL.sub(r"\\\1", PurePosixPath(path).name)
+    return "".join(f"[{char.lower()}{char.upper()}]" if char.lower() != char.upper() else char for char in escaped)
+
+
+def references(
+    matches: Iterable[tuple[str, str, str]], *, more: bool, globs: Iterable[str] = ()
+) -> tuple[list[str], bool]:
+    """The build or installer files among a search's matches, sorted, and whether the search saw every match: one cut
+    at its limit may have missed a file, so it can never show that none names the binary."""
+    globs = tuple(globs)
+    return sorted({path for path, _, _ in matches if is_build_file(path, globs)}), not more
+
+
+def gather(
+    unreviewed: Mapping[str, str],
+    blocks: Mapping[str, str],
+    *,
+    search: Search,
+    deletions: Deletions,
+    globs: Iterable[str] = (),
+) -> dict[str, BinaryFacts | None]:
+    """Each unreviewed binary's facts, by path in sorted order; None for one past MAX_BINARY_FACTS, which is listed with
+    no facts. `blocks` holds each one's diff block, `search` runs one `source-search` over the head snapshot, raising
+    SearchError when it cannot finish, `globs` adds the repository's own build files to the suite's, and `deletions`
+    answers, for the added ones, whether a commit of the pull request deleted each earlier."""
+    globs = tuple(globs)
+    paths = sorted(unreviewed)
+    facts: dict[str, BinaryFacts | None] = {}
+    for path in paths[:MAX_BINARY_FACTS]:
+        kind, renamed_from = change_kind(blocks.get(path, ""))
+        entry: BinaryFacts = {"change": kind}
+        if renamed_from is not None:
+            entry["renamed_from"] = renamed_from
+        if kind != "deleted":
+            try:
+                matches, more = search(search_pattern(path))
+            except SearchError as exc:
+                entry["references_unknown"] = str(exc)
+            else:
+                named, complete = references(matches, more=more, globs=globs)
+                entry["references"] = named[:MAX_REFERENCES_NAMED]
+                entry["references_unnamed"] = len(named[MAX_REFERENCES_NAMED:])
+                entry["references_complete"] = complete
+        facts[path] = entry
+    added = {path: entry for path, entry in facts.items() if entry is not None and entry["change"] == "added"}
+    if added:
+        answers = deletions(list(added))
+        for path, entry in added.items():
+            answer = answers.get(path, Deletion("unknown", "not answered"))
+            entry["deleted_earlier"] = {"state": answer.state, "detail": answer.detail}
+    for path in paths[MAX_BINARY_FACTS:]:
+        facts[path] = None
+    return facts
+
+
+def checkout_deletions(
+    checkout: Path, base: str, head: str, paths: Sequence[str], *, runner: Runner = subprocess_runner
+) -> dict[str, Deletion]:
+    """For each path, the latest commit between `base` and `head` in the checkout that deleted it, as the pull request's
+    own commits are those `head` reaches and `base` does not; a range git cannot read is unknown, naming why. git runs
+    through `runner`, which tests replace."""
+    client = GitClient(runner)
+    answers: dict[str, Deletion] = {}
+    for path in paths:
+        try:
+            found = client.output(
+                ["log", "--format=%H", "--diff-filter=D", "--no-renames", f"{base}..{head}", "--", path],
+                directory=checkout,
+            ).split()
+        except GitError as exc:
+            answers[path] = Deletion("unknown", str(exc))
+            continue
+        answers[path] = Deletion("yes", found[0]) if found else Deletion("no", "")
+    return answers
+
+
+def github_deletions(
+    paths: Sequence[str],
+    *,
+    pull_commits: Callable[[], tuple[set[str], bool]],
+    path_commits: Callable[[str], list[str]],
+    removed_in: Callable[[str], set[str]],
+) -> dict[str, Deletion]:
+    """For each path, the latest commit of the pull request that deleted it, from GitHub. `pull_commits` gives the
+    pull request's commits and whether that list is whole, `path_commits` the commits on the head that touched a
+    path, newest first, and `removed_in` the paths a commit deleted. Only the pull request's own commits are read, at
+    most MAX_COMMIT_READS in all; a read past them, a failed read, or a list GitHub cut answers unknown."""
+    answers: dict[str, Deletion] = {}
+    try:
+        own, whole = pull_commits()
+    except GitHubError as exc:
+        return {path: Deletion("unknown", str(exc)) for path in paths}
+    reads = 0
+    for path in paths:
+        try:
+            touched = [commit for commit in path_commits(path) if commit in own]
+            found = None
+            for commit in touched:
+                if reads >= MAX_COMMIT_READS:
+                    break
+                reads += 1
+                if path in removed_in(commit):
+                    found = commit
+                    break
+        except GitHubError as exc:
+            answers[path] = Deletion("unknown", str(exc))
+            continue
+        if found is not None:
+            answers[path] = Deletion("yes", found)
+        elif reads >= MAX_COMMIT_READS and touched:
+            answers[path] = Deletion("unknown", f"the review reads at most {MAX_COMMIT_READS} commits (cap)")
+        elif not whole:
+            answers[path] = Deletion("unknown", "GitHub lists only part of the pull request's commits")
+        else:
+            answers[path] = Deletion("no", "")
+    return answers
