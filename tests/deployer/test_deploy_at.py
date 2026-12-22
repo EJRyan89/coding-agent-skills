@@ -815,6 +815,25 @@ class DeployAtTests(DeployerTestCase):
         self.assertNotIn("source_ref", self.manifest()["sources"][SOURCE_ID])
         self.assertNotIn("pinned with --at", self.check().output)
 
+    def test_an_uninstall_given_at_records_no_pin_and_the_next_deployment_needs_no_unpin(self) -> None:
+        # #4229: a run that leaves the source nothing deploys nothing at --at's commit, so it pins nothing, whether it
+        # uninstalls with --uninstall or by answering none, over no pin or over one the user made.
+        cases = {
+            "--uninstall, no earlier pin": ((), ("--uninstall", "--at", "v1.0.0"), ""),
+            "none answered, no earlier pin": ((), ("--at", "v1.0.0"), "none\n"),
+            "--uninstall over a pin": (("--at", "v1.0.0"), ("--uninstall", "--at", "main"), ""),
+            "none answered over a pin": (("--at", "v1.0.0"), ("--at", "main"), "none\n"),
+        }
+        for name, (first, uninstall, stdin) in cases.items():
+            with self.subTest(name):
+                self.deploy_ok("--all", *first, "--unpin")
+                self.deploy_ok(*uninstall, stdin=stdin)
+                self.assertFalse((self.skills_dir / "alpha").exists())
+                self.assertNotIn("source_ref", self.manifest()["sources"][SOURCE_ID])
+                self.assertNotIn("pinned with --at", self.check().output)
+                self.deploy_ok("--all")
+                self.assertIn("Alpha on main", self.skill_text("alpha"))
+
     def test_the_update_skill_reports_the_line_the_deployer_prints_over_a_pin(self) -> None:
         # update-coding-agent-skills started with --unpin deploys main's tip with --unpin and quotes this line.
         skill = REPOSITORY_ROOT / "skills" / "update-coding-agent-skills" / "SKILL.md"
