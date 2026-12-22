@@ -1414,15 +1414,18 @@ class ReadLogTests(GuardFixture):
         self.assertEqual(['"app/Service.cs"', '"app/Role.cs"'], log.read_text(encoding="utf-8").splitlines())
 
     def test_a_log_that_cannot_be_written_never_denies_a_read(self) -> None:
-        guard.read_log(self.run_directory, "csharp-review", 0).mkdir(parents=True)  # a folder where the log should be
         self.claim()
+        log = guard.read_log(self.run_directory, "csharp-review", 0)
+        log.unlink()
+        log.mkdir()  # a folder where the claim's log was, which no read can append to
         self.assertIsNone(self.decide("Read", file_path=str(self.source / "app" / "Service.cs")))
 
     def test_a_folder_where_the_read_log_is_shows_no_claim(self) -> None:
         # Only the log the claim creates proves the guard held the role. A folder in its place, which the claim cannot
-        # replace, proves nothing, so the role reads as unclaimed, never as one the guard held.
+        # replace, proves nothing, so the role reads as unclaimed, never as one the guard held, and the claim it would
+        # leave with no log is denied.
         guard.read_log(self.run_directory, "csharp-review", 0).mkdir(parents=True)
-        self.claim()
+        self.assertIsNotNone(self.decide("Read", file_path=self.prompt()))
         self.claim("sql-review", agent=OTHER_AGENT)
         self.assertEqual(
             (False, True),
@@ -4257,6 +4260,38 @@ class AttemptMarkTests(GuardFixture):
         with self.no_hard_links_for_the_log():
             self.tracked_claim(agent=OTHER_AGENT)
         self.assertEqual([self.STOPS], self.entries())
+
+    def test_an_untracked_claim_whose_log_cannot_be_made_is_denied_naming_why(self) -> None:
+        # A claim the hook made without `stops`, as an agent definition loaded before the Stop hook makes it, is denied
+        # as a tracked one is when its log cannot be made, never made with no log for check to refuse as a guard that
+        # never ran, which would send the user to the hook settings.
+        log = self.log()
+        exclusive = atomic_file.create_exclusive
+        full = OSError(errno.ENOSPC, "injected: the disk is full", str(log))
+
+        def failing(path: Path, flags: int, *args: Any, **kwargs: Any) -> int:
+            if Path(path) == log:
+                raise full
+            return exclusive(path, flags, *args, **kwargs)
+
+        with mock.patch.object(atomic_file, "create_exclusive", failing):
+            reason = guard.decide(self.claim_event(), stops=False)
+        self.assertEqual(f"{self.UNLOGGED}{full}.", reason)
+        self.assert_no_claim("the claim is not made")
+        log.mkdir(parents=True)
+        reason = guard.decide(self.claim_event(), stops=False)
+        self.assertEqual(f"{self.UNLOGGED}something other than a file is at {log}.", reason)
+        self.assert_no_claim("the claim is not made")
+        self.assertTrue(log.is_dir(), "the folder is left as it is")
+
+    def test_an_untracked_claim_of_a_role_whose_id_names_no_log_is_denied_naming_it(self) -> None:
+        state = json.loads((self.run_directory / "run.json").read_text(encoding="utf-8"))
+        state["roles"][0]["id"] = "C#-review"
+        state["attempts"] = {"C#-review": 0, "sql-review": 0}
+        (self.run_directory / "run.json").write_text(json.dumps(state), encoding="utf-8")
+        reason = guard.decide(self.claim_event(), stops=False)
+        self.assertEqual(f"{self.UNLOGGED}no read log is named for the role ID 'C#-review'.", reason)
+        self.assert_no_claim("the claim is not made")
 
     def test_a_tracked_claim_with_a_folder_where_its_log_goes_is_denied_naming_it(self) -> None:
         # A folder in the log's place is neither a claim held nor a log the claim can make, so the claim is denied
