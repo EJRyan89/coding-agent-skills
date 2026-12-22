@@ -22,7 +22,7 @@ import job_tree
 import json_reader
 import private_folder
 import search_boundary
-from bounded_process import KILL_WAIT_SECONDS
+from bounded_process import CUT_NOTE, KILL_WAIT_SECONDS
 from git_client import GitClient, GitError
 from harness import (
     DEPLOY_COMMAND,
@@ -928,6 +928,64 @@ class ConverseTests(DeployerTestCase):
             self.talk(arguments, ['{"id": 0}'], answered=answered, timeout=1)
         killed.assert_not_called()  # the deadline killed it, so closing waited for no grace
 
+    def test_the_listing_output_bound_is_sixteen_mebibytes_of_characters(self) -> None:
+        # Pinned contract value: the bound a listing keeps of a runtime's output, which its refusal names.
+        self.assertEqual(16 * 1024 * 1024, discovery.LISTING_OUTPUT_LIMIT)
+
+    def test_a_program_that_writes_past_the_bound_is_refused_naming_it_before_its_deadline(self) -> None:
+        # A runtime that writes without end, in lines or in one line that never ends, is stopped once its output
+        # passes the bound, and the refusal names the bound, never the deadline, which is far off.
+        endless = {
+            "lines": 'sys.stdout.write("noise\\n" * 100)',
+            "one line": 'sys.stdout.write("noise" * 100)',
+        }
+        expected = r"^its output passed 1000 characters, far more than any skill listing, so it was stopped$"
+        for shape, write in endless.items():
+            for answered in (discovery.codex_answered, None):
+                with self.subTest(shape=shape, awaits_an_answer=answered is not None):
+                    arguments = self.program(f"""
+                        import sys
+                        while True:
+                            {write}
+                            sys.stdout.flush()
+                    """)
+                    with (
+                        mock.patch.object(discovery, "LISTING_OUTPUT_LIMIT", 1000),
+                        self.assertRaisesRegex(ListingError, expected),
+                    ):
+                        self.talk(arguments, ['{"id": 0}'], answered=answered, timeout=OUTLASTING_GRACE)
+
+    def test_output_at_the_bound_is_read_and_one_character_past_it_is_refused(self) -> None:
+        at_the_bound = ["x" * 99, "y" * 899]  # 100 and 900 characters with their line ends: 1000 in all
+        arguments = self.program(f"print({at_the_bound[0]!r})\nprint({at_the_bound[1]!r})\n")
+        with mock.patch.object(discovery, "LISTING_OUTPUT_LIMIT", 1000):
+            self.assertEqual(at_the_bound, self.talk(arguments))
+        arguments = self.program(f"print({at_the_bound[0]!r})\nprint({at_the_bound[1] + 'z'!r})\n")
+        with (
+            mock.patch.object(discovery, "LISTING_OUTPUT_LIMIT", 1000),
+            self.assertRaisesRegex(ListingError, r"^its output passed 1000 characters"),
+        ):
+            self.talk(arguments)
+
+    def test_errors_past_the_bound_are_cut_and_the_refusal_says_so(self) -> None:
+        # Only the first LISTING_OUTPUT_LIMIT bytes of what a runtime writes to stderr are read back, so a runtime that
+        # writes without end there costs no more memory than the bound, and its refusal says the rest was cut.
+        arguments = self.program("""
+            import sys
+            sys.stderr.write("noise\\n" * 1000)
+            sys.stderr.write("Error: the last\\n")
+            sys.exit(3)
+        """)
+        with (
+            mock.patch.object(discovery, "LISTING_OUTPUT_LIMIT", 1000),
+            self.assertRaises(ListingError) as caught,
+        ):
+            self.talk(arguments)
+        self.assertEqual(
+            f"it failed with exit code 3: {CUT_NOTE.format(cut=6000 + 16 - 1000, limit=1000).strip()}",
+            str(caught.exception),
+        )
+
     def test_a_line_already_queued_when_the_deadline_passes_is_not_read(self) -> None:
         # Queue.get with no time left still returns a queued line, so an answer, or noise, read after the deadline was
         # taken; the deadline is read before each line, and the program is killed with nothing more read, whether the
@@ -939,7 +997,7 @@ class ConverseTests(DeployerTestCase):
         )
         for queued, answered in cases:
             with self.subTest(queued=queued, awaits_an_answer=answered is not None):
-                lines: queue.Queue[str | None] = queue.Queue()
+                lines: queue.Queue[discovery.QueuedLine] = queue.Queue()
                 for line in queued:
                     lines.put(line + "\n")
                 process = mock.MagicMock(spec=subprocess.Popen)
