@@ -3,6 +3,7 @@ through a stand-in for winreg."""
 
 from __future__ import annotations
 
+import platform
 import sys
 import unittest
 from pathlib import Path
@@ -116,3 +117,21 @@ class PolicyTextTests(unittest.TestCase):
             self.assertIs(winreg, registry_policy.registry())
         else:
             self.assertIsNone(registry_policy.registry())
+
+
+class UnderWslTests(unittest.TestCase):
+    def test_linux_whose_kernel_release_names_microsoft_is_wsl(self) -> None:
+        # WSL 2's kernel release ends in microsoft-standard-WSL2 and WSL 1's in Microsoft.
+        for system, release, expected in (
+            ("linux", "5.15.167.4-microsoft-standard-WSL2", True),
+            ("linux", "4.4.0-19041-Microsoft", True),
+            ("linux", "6.8.0-45-generic", False),
+            ("darwin", "24.1.0-microsoft", False),
+            ("win32", "10", False),
+        ):
+            with (
+                self.subTest(system=system, release=release),
+                mock.patch.object(sys, "platform", system),
+                mock.patch.object(platform, "release", return_value=release),
+            ):
+                self.assertIs(expected, registry_policy.under_wsl())

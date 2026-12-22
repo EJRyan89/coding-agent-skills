@@ -3519,6 +3519,21 @@ class ResolveTests(unittest.TestCase):
             context.exception.strerror,
         )
 
+    def test_an_answer_on_wsl_says_the_windows_managed_settings_it_cannot_read_may_apply(self) -> None:
+        # On WSL, Claude Code inherits the Windows managed settings when wslInheritsWindowsSettings is on
+        # (https://code.claude.com/docs/en/managed-settings, "How Claude Code combines managed sources"); the audit
+        # does not read the Windows side, so every answer there says they may win.
+        note = (
+            "On WSL, Claude Code inherits the Windows managed settings when wslInheritsWindowsSettings is on; this "
+            "audit cannot read them, and they win over every settings file when they apply."
+        )
+        with mock.patch.object(memory_audit, "UNDER_WSL", True):
+            self.assertIn(note, self.resolve()["notes"])
+            write(self.managed, json.dumps({"autoMemoryDirectory": "~/memory-files"}))
+            self.assertIn(note, self.resolve()["notes"])
+        with mock.patch.object(memory_audit, "UNDER_WSL", False):
+            self.assertNotIn(note, self.resolve()["notes"])
+
     def test_every_answer_says_a_managed_source_the_audit_cannot_read_wins_over_the_settings_files(self) -> None:
         note = (
             "A managed source this audit cannot read, server-managed settings or a macOS configuration profile, wins "

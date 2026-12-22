@@ -219,6 +219,13 @@ SETTINGS_NOTE = (
 CONTROL_KEYS = frozenset({"managedSourcesBehavior", "wslInheritsWindowsSettings"})
 # Claude Code reads its managed policy from the registry on Windows, ranking HKLM above the files and HKCU below them.
 MANAGED_FROM_REGISTRY = sys.platform == "win32"
+# On WSL, Claude Code inherits the Windows managed settings when wslInheritsWindowsSettings is on (the same page), and
+# this audit reads nothing on the Windows side, so every answer there names them as a source that may win.
+UNDER_WSL = registry_policy.under_wsl()
+WSL_NOTE = (
+    "On WSL, Claude Code inherits the Windows managed settings when wslInheritsWindowsSettings is on; this audit "
+    "cannot read them, and they win over every settings file when they apply."
+)
 DROP_INS = "managed-settings.d"
 MANAGED_UNKNOWN_NOTE = (
     "The Program Files folder is not named by an absolute path, so managed settings were not read; one there can set "
@@ -1782,7 +1789,7 @@ def locate(
 ) -> dict[str, Any]:
     """The auto-memory directory Claude Code uses for repo, following its documented order, with no managed settings
     files read when `managed`, the path of managed-settings.json, is None."""
-    notes = [SETTINGS_NOTE]
+    notes = [SETTINGS_NOTE, *([WSL_NOTE] if UNDER_WSL else [])]
     if managed is None:
         notes.append(MANAGED_UNKNOWN_NOTE)
     try:
