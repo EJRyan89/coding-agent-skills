@@ -81,7 +81,7 @@ import json_writer
 from audit_ai_config import (
     CODEX_CONFIG,
     MCP_JSON_FILES,
-    _read_codex_mcp,
+    codex_mcp_entries,
     declared_type,
     leaves_root,
     not_a_checkout,
@@ -137,22 +137,26 @@ Problem = tuple[str, str, str]  # (ERROR or WARNING, source, message)
 TOO_DEEP = "its definition nests too deep to compare with the others"
 
 
-def declared_servers(root: Path) -> tuple[list[tuple[str, str, dict[str, Any]]], list[Problem]]:
-    """Return (name, source, definition) for every server definition, in file order, and each config problem.
+def declared_servers(root: Path) -> tuple[list[tuple[str, str, dict[str, Any]]], list[Problem], set[str], bool]:
+    """Return (name, source, definition) for every server definition, in file order, each config problem, the names
+    of the entries that are not servers, and whether a file's servers could not be read.
 
     A config that cannot be read is a problem to report, never an empty server list: otherwise a malformed
-    file would read as "no servers" and the handshake would pass.
+    file would read as "no servers" and the handshake would pass. A reader that returns no servers beside an ERROR
+    read none of the file's, so no name can be said to be missing from it.
     """
     found: list[tuple[str, str, dict[str, Any]]] = []
     problems: list[Problem] = []
-    for rel in MCP_JSON_FILES:
-        servers, findings = read_mcp_json(root, rel)
+    not_servers: set[str] = set()
+    unread = False
+    readings = [(rel, *read_mcp_json(root, rel)) for rel in MCP_JSON_FILES]
+    readings.append((CODEX_CONFIG, *codex_mcp_entries(root)))
+    for rel, servers, findings in readings:
         problems.extend((finding.severity, rel, finding.message) for finding in findings)
         found.extend((name, rel, entry) for name, entry in servers.items() if isinstance(entry, dict))
-    codex_servers, codex_findings = _read_codex_mcp(root)
-    problems.extend((finding.severity, CODEX_CONFIG, finding.message) for finding in codex_findings)
-    found.extend((name, CODEX_CONFIG, entry) for name, entry in codex_servers.items())
-    return found, problems
+        not_servers.update(name for name, entry in servers.items() if not isinstance(entry, dict))
+        unread = unread or (not servers and any(finding.severity == "ERROR" for finding in findings))
+    return found, problems, not_servers, unread
 
 
 def transport(entry: dict[str, Any], sources: list[str]) -> str:
@@ -174,11 +178,12 @@ def group_servers(
     root: Path, only: str | None
 ) -> tuple[list[tuple[str, list[str], dict[str, Any]]], list[Problem], bool]:
     """The servers to start, each definition once with every file that declares it, the configuration problems, and
-    whether a declared server has the name `only` (always, without one): a server named but refused for its depth is
-    named by that problem, never as one that does not exist."""
+    whether the name `only` may be declared (always, without one): an entry so named that is refused for its depth or
+    is not a server is named by that problem, and a file whose servers could not be read may hold it, so neither is
+    reported as a name that does not exist."""
     groups: dict[tuple[str, str], tuple[str, list[str], dict[str, Any]]] = {}
-    servers, problems = declared_servers(root)
-    matched = only is None
+    servers, problems, not_servers, unread = declared_servers(root)
+    matched = only is None or unread or only in not_servers
     for name, source, entry in servers:
         if only is not None and name != only:
             continue

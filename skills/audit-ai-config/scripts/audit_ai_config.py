@@ -2622,7 +2622,15 @@ CODEX_CONFIG = ".codex/config.toml"
 
 def _read_codex_mcp(root: Path) -> tuple[dict[str, dict[str, Any]], list[Finding]]:
     """Read the table-valued mcp_servers entries of .codex/config.toml, reporting what is not a table as
-    read_mcp_json reports what is not an object. The handshake reads Codex servers through this too."""
+    read_mcp_json reports what is not an object."""
+    servers, findings = codex_mcp_entries(root)
+    return {name: server for name, server in servers.items() if isinstance(server, dict)}, findings
+
+
+def codex_mcp_entries(root: Path) -> tuple[dict[str, Any], list[Finding]]:
+    """Every mcp_servers entry of .codex/config.toml, a table or not, as read_mcp_json returns every entry of a JSON
+    file, with a WARNING for each that is not a table. The handshake reads Codex servers through this, so it can name
+    an entry that is not a server by its warning."""
     rel = CODEX_CONFIG
     path = root / rel
     try:
@@ -2648,7 +2656,7 @@ def _read_codex_mcp(root: Path) -> tuple[dict[str, dict[str, Any]], list[Finding
             for name, server in servers.items()
             if not isinstance(server, dict)
         ]
-        return {name: server for name, server in servers.items() if isinstance(server, dict)}, findings
+        return servers, findings
     return {}, [Finding(severity="ERROR", check="mcp", path=rel, message=message)]
 
 
