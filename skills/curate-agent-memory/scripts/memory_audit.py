@@ -298,6 +298,8 @@ STOP_WORDS = frozenset(
 DESTINATION_GLOBS = (
     "README.md",
     "CONTRIBUTING.md",
+    # GitHub reads the contributing guide from .github/ too, and from docs/, which docs/**/*.md covers.
+    ".github/CONTRIBUTING.md",
     ".claude/rules/**/*.md",
     ".github/copilot-instructions.md",
     ".github/instructions/**/*.md",

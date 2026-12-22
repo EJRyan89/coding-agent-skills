@@ -1227,6 +1227,9 @@ class MemoryAuditTests(unittest.TestCase):
             ".claude/CLAUDE.md",
             "README.md",
             "CONTRIBUTING.md",
+            # GitHub reads the contributing guide from the root, .github/, and docs/.
+            ".github/CONTRIBUTING.md",
+            "docs/CONTRIBUTING.md",
             "src/AGENTS.md",
             ".github/copilot-instructions.md",
         ]
