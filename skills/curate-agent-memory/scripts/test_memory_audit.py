@@ -1225,8 +1225,13 @@ class MemoryAuditTests(unittest.TestCase):
             ".claude/rules/testing/naming.md",
             "CLAUDE.local.md",
             ".claude/CLAUDE.md",
+            # GitHub surfaces a README, and reads the contributing guide, from the root, .github/, and docs/.
             "README.md",
+            ".github/README.md",
+            "docs/README.md",
             "CONTRIBUTING.md",
+            ".github/CONTRIBUTING.md",
+            "docs/CONTRIBUTING.md",
             "src/AGENTS.md",
             ".github/copilot-instructions.md",
         ]
