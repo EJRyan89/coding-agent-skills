@@ -914,3 +914,78 @@ class ResourceFileLockTests(unittest.TestCase):
         ):
             ResourceLock(self.path, place=PLACE, probe=self.probe).__enter__()
         self.assertEqual([], list(self.folder.iterdir()))
+
+
+class LockFoldersLeftTests(unittest.TestCase):
+    """A lock that is not taken leaves no folder it made for it: each folder its call made is removed, deepest first,
+    when anything raises out of the take, and a folder that was there, or that another process filled meanwhile,
+    stays."""
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name)
+        self.path = self.folder / "store" / ".locks" / "resource.lock"
+
+    def listing(self) -> list[str]:
+        return sorted(item.relative_to(self.folder).as_posix() for item in self.folder.rglob("*"))
+
+    def failures(self) -> dict[str, tuple[Any, type[BaseException], float]]:
+        """Each way the take fails after the folders are made: the patch, what it raises, and the lock's timeout."""
+        return {
+            "no file lock": (
+                mock.patch.object(file_lock, "_lock", side_effect=OSError(errno.ENOTSUP, "No locks available")),
+                PersistenceError,
+                10.0,
+            ),
+            "lock file unopenable": (
+                mock.patch.object(file_lock, "take", side_effect=PermissionError(errno.EACCES, "Access is denied")),
+                PersistenceError,
+                10.0,
+            ),
+            "timed out": (mock.patch.object(file_lock, "take", return_value=None), PersistenceError, 0.01),
+            "interrupted": (
+                mock.patch.object(file_lock, "take", side_effect=KeyboardInterrupt),
+                KeyboardInterrupt,
+                10.0,
+            ),
+        }
+
+    def test_a_lock_not_taken_removes_every_folder_it_made(self) -> None:
+        for name, (patch, raised, timeout) in self.failures().items():
+            with self.subTest(name), patch, self.assertRaises(raised):
+                ResourceLock(self.path, place=PLACE, timeout_seconds=timeout).__enter__()
+            self.assertEqual([], self.listing())
+
+    def test_a_lock_not_taken_keeps_the_folders_that_were_there(self) -> None:
+        for name, (patch, raised, timeout) in self.failures().items():
+            with self.subTest(name):
+                self.path.parent.parent.mkdir(exist_ok=True)
+                with patch, self.assertRaises(raised):
+                    ResourceLock(self.path, place=PLACE, timeout_seconds=timeout).__enter__()
+                self.assertEqual(["store"], self.listing())
+
+    def test_a_folder_another_lock_filled_meanwhile_stays(self) -> None:
+        other = self.path.parent / "other.lock.held"
+
+        def refused_beside_another(_descriptor: int) -> None:
+            other.write_bytes(b"")
+            raise OSError(errno.ENOTSUP, "No locks available")
+
+        with (
+            mock.patch.object(file_lock, "_lock", side_effect=refused_beside_another),
+            self.assertRaises(PersistenceError),
+        ):
+            ResourceLock(self.path, place=PLACE).__enter__()
+        self.assertEqual(["store", "store/.locks", "store/.locks/other.lock.held"], self.listing())
+
+    def test_a_folder_that_cannot_be_removed_leaves_the_refusal_as_it_was(self) -> None:
+        with (
+            mock.patch.object(file_lock, "_lock", side_effect=OSError(errno.ENOTSUP, "No locks available")),
+            mock.patch.object(Path, "rmdir", side_effect=PermissionError(errno.EACCES, "Access is denied")),
+            self.assertRaises(PersistenceError) as raised,
+        ):
+            ResourceLock(self.path, place=PLACE).__enter__()
+        self.assertTrue(str(raised.exception).startswith(f"Cannot lock {self.path.parent / 'resource.lock.held'}: "))
+        self.assertEqual(["store", "store/.locks"], self.listing())
