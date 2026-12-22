@@ -519,6 +519,25 @@ def test_a_documented_install_from_a_requirements_file_checks_hashes_as_ci_does(
         ], drifted
 
 
+def test_a_venv_route_is_each_command_of_a_sections_fences_that_builds_the_environment_in_order() -> None:
+    # The route a development install hint must run: the venv module's install alone, out of a line installing more,
+    # then each command naming the environment, in the order the fences give them; other commands are not part of it.
+    section = (
+        "Install these:\n\n```bash\nsudo apt-get update && sudo apt-get install --yes git python3-venv\n"
+        "pwsh -Command 'Install-Module PSScriptAnalyzer'\n"
+        f"python3 -m venv {toolchain.VENV_FOLDER}\n"
+        f"{toolchain.VENV_FOLDER}/bin/python -m pip install -r requirements/requirements-dev.txt\n```\n"
+    )
+    assert toolchain.venv_route(section) == [
+        "sudo apt-get install --yes python3-venv",
+        f"python3 -m venv {toolchain.VENV_FOLDER}",
+        f"{toolchain.VENV_FOLDER}/bin/python -m pip install -r requirements/requirements-dev.txt",
+    ]
+    # Outside a fence, or with no venv module to install, a command is not read into the route.
+    assert toolchain.venv_route(f"python3 -m venv {toolchain.VENV_FOLDER}\n") == []
+    assert toolchain.venv_route("```bash\nsudo apt-get install --yes git\n```\n") == []
+
+
 def test_a_copy_of_a_floor_that_is_missing_or_names_another_version_fails() -> None:
     pattern = r"Codex CLI (\S+) or newer"
     assert floor_copy_problems("| Codex CLI 0.88.0 or newer (optional) |", pattern, "0.88.0") == []

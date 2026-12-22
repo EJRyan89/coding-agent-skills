@@ -911,12 +911,14 @@ class InstallHintTests(unittest.TestCase):
         )
         # The development dependencies install from the lock as CI installs it: hashes checked, wheels only. Homebrew's,
         # Debian's, and Ubuntu's Pythons refuse that install (PEP 668), so elsewhere it goes into a virtual environment,
-        # as the section of .github/CONTRIBUTING.md the hint names does.
+        # as the section of .github/CONTRIBUTING.md the hint names does, after the venv module Debian and Ubuntu ship
+        # apart on Linux.
 
-        def venv_install(section: str) -> str:
+        def venv_install(section: str, venv_module: str = "") -> str:
             return (
                 "install it into a virtual environment outside the checkout and run validation with its interpreter, "
-                f'as "{section}" in .github/CONTRIBUTING.md says: python3 -m venv ~/.venvs/coding-agent-skills && '
+                f'as "{section}" in .github/CONTRIBUTING.md says: {venv_module}python3 -m venv '
+                "~/.venvs/coding-agent-skills && "
                 "~/.venvs/coding-agent-skills/bin/python -m pip install --require-hashes --only-binary :all: -r "
                 "requirements/requirements-dev.txt"
             )
@@ -932,7 +934,10 @@ class InstallHintTests(unittest.TestCase):
                 "Bash": "sudo apt install bash",
                 "ShellCheck": "sudo apt install shellcheck",
                 "PowerShell": "sudo snap install powershell --classic",
-                **dict.fromkeys(("ruff", "mypy", "pytest"), venv_install("Validating on Linux")),
+                **dict.fromkeys(
+                    ("ruff", "mypy", "pytest"),
+                    venv_install("Validating on Linux", "sudo apt-get install --yes python3-venv && "),
+                ),
                 "PSScriptAnalyzer": "pwsh -Command 'Install-Module PSScriptAnalyzer -Scope CurrentUser -Force'",
             },
             platform_support.LINUX_INSTALL_HINTS,

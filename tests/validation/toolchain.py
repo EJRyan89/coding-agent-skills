@@ -465,6 +465,33 @@ def hash_install_problems(workflow: str, locks: tuple[str, ...]) -> list[str]:
     ]
 
 
+DEVELOPMENT_HEADING = "## Development environment"
+LINUX_VALIDATION_HEADING = "### Validating on Linux"
+# The virtual environment .github/CONTRIBUTING.md installs the development dependencies into on macOS and Linux, and
+# the Debian and Ubuntu package that ships Python's venv module apart from Python.
+VENV_FOLDER = "~/.venvs/coding-agent-skills"
+VENV_MODULE_PACKAGE = "python3-venv"
+
+
+def venv_route(section: str) -> list[str]:
+    """The commands a section's fences run, in order, to install the development dependencies into VENV_FOLDER: each
+    `&&`-joined command that names the folder, and, from a package install that names VENV_MODULE_PACKAGE among others,
+    that install with its options and VENV_MODULE_PACKAGE alone."""
+    lines = text_lines(section)
+    route: list[str] = []
+    for fence in find_fences(lines):
+        for index in fence.body():
+            for command in (part.strip() for part in lines[index].split("&&")):
+                words = command.split()
+                if VENV_FOLDER in command:
+                    route.append(command)
+                elif VENV_MODULE_PACKAGE in words and "install" in words:
+                    start = words.index("install") + 1
+                    options = [word for word in words[start:] if word.startswith("-")]
+                    route.append(" ".join([*words[:start], *options, VENV_MODULE_PACKAGE]))
+    return route
+
+
 def fence_install_problems(markdown: str, locks: tuple[str, ...]) -> list[str]:
     """Report each pip install in a Markdown fence that installs from a requirements file other than as CI installs
     a lock, so a documented install of a lock checks hashes and builds no source distribution, as hash_install_problems
@@ -761,20 +788,24 @@ class ToolchainPolicies(unittest.TestCase):
     def test_each_unix_development_install_hint_runs_contributings_virtual_environment_commands(self) -> None:
         # Homebrew's, Debian's, and Ubuntu's Pythons refuse a pip install as an externally managed environment (PEP
         # 668), so on macOS and Linux the hint validation prints for a missing or outdated development dependency runs
-        # the commands .github/CONTRIBUTING.md gives, which install into a virtual environment outside the checkout,
-        # taken from its fences rather than restated here.
-        lines = text_lines((REPOSITORY_ROOT / ".github" / "CONTRIBUTING.md").read_text(encoding="utf-8"))
-        fenced = {lines[index].strip() for fence in find_fences(lines) for index in fence.body()}
-        commands = {line for line in fenced if "~/.venvs/coding-agent-skills" in line}
-        self.assertEqual(2, len(commands), commands)
-        for name, hints in (
-            ("Linux", platform_support.LINUX_INSTALL_HINTS),
-            ("macOS", platform_support.MACOS_INSTALL_HINTS),
+        # the route the section of .github/CONTRIBUTING.md it names gives, in order, taken from that section's fences
+        # rather than restated here: on Linux, the install of the venv module Debian and Ubuntu ship apart first.
+        contributing = (REPOSITORY_ROOT / ".github" / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        linux = markdown_section(contributing, LINUX_VALIDATION_HEADING) or ""
+        development = markdown_section(contributing, DEVELOPMENT_HEADING) or ""
+        # The macOS route is the development section's own, before the Linux section it holds.
+        macos = development.split(LINUX_VALIDATION_HEADING, 1)[0]
+        for name, section, hints in (
+            ("Linux", linux, platform_support.LINUX_INSTALL_HINTS),
+            ("macOS", macos, platform_support.MACOS_INSTALL_HINTS),
         ):
+            route = venv_route(section)
+            # The route holds the environment's creation and the lock's install into it, so an empty reading fails.
+            self.assertEqual(2, sum(VENV_FOLDER in command for command in route), (name, route))
             for package in (package for package in DEVELOPMENT_PACKAGES if package in VALIDATION_FLOORS):
                 with self.subTest(platform=name, package=package):
-                    for command in commands:
-                        self.assertIn(command, hints[package])
+                    self.assertIn(" && ".join(route), hints[package])
+        self.assertIn(VENV_MODULE_PACKAGE, " ".join(venv_route(linux)))
 
     def test_no_document_or_install_hint_names_a_package_homebrew_removed(self) -> None:
         documents = [path for path in repository_files(REPOSITORY_ROOT) if path.suffix == ".md"]

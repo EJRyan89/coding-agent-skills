@@ -78,11 +78,12 @@ WINDOWS_INSTALL_HINTS = {
 
 # Homebrew's, Debian's, and Ubuntu's Pythons refuse a pip install as an externally managed environment (PEP 668), so on
 # macOS and Linux the validation-only dependencies go into a virtual environment outside the checkout, whose interpreter
-# then runs validation, as the section of .github/CONTRIBUTING.md each platform's hint names installs them.
-def _venv_development_install(section: str) -> str:
+# then runs validation, as the section of .github/CONTRIBUTING.md each platform's hint names installs them. Debian and
+# Ubuntu ship Python's venv module apart, as python3-venv, so the Linux route installs it first.
+def _venv_development_install(section: str, venv_module: str = "") -> str:
     return (
         "install it into a virtual environment outside the checkout and run validation with its interpreter, as "
-        f'"{section}" in .github/CONTRIBUTING.md says: python3 -m venv ~/.venvs/coding-agent-skills && '
+        f'"{section}" in .github/CONTRIBUTING.md says: {venv_module}python3 -m venv ~/.venvs/coding-agent-skills && '
         "~/.venvs/coding-agent-skills/bin/python -m pip install --require-hashes --only-binary :all: "
         "-r requirements/requirements-dev.txt"
     )
@@ -93,7 +94,10 @@ LINUX_INSTALL_HINTS = {
     "Bash": "sudo apt install bash",
     "ShellCheck": "sudo apt install shellcheck",
     "PowerShell": "sudo snap install powershell --classic",
-    **dict.fromkeys(("ruff", "mypy", "pytest"), _venv_development_install("Validating on Linux")),
+    **dict.fromkeys(
+        ("ruff", "mypy", "pytest"),
+        _venv_development_install("Validating on Linux", "sudo apt-get install --yes python3-venv && "),
+    ),
     "PSScriptAnalyzer": "pwsh -Command 'Install-Module PSScriptAnalyzer -Scope CurrentUser -Force'",
 }
 # Homebrew's commands. macOS's own /bin/bash is a Bash 3.2 that Apple no longer updates, so the hint installs a current
