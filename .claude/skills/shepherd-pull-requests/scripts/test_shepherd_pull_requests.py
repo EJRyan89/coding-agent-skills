@@ -1791,6 +1791,23 @@ class TextCheckTest(FixtureTestCase):
         )
         self.assertEqual([], gh.writes())
 
+    def test_a_red_check_whose_url_names_no_job_is_still_a_defect(self) -> None:
+        listed = pull(54, text="FAILURE")
+        jobless = f"https://github.com/{REPOSITORY}/actions/runs/{TEXT_RUN}"
+        listed["statusCheckRollup"] = [
+            {**entry, "detailsUrl": jobless} if entry.get("workflowName") == TEXT_CHECK else entry
+            for entry in listed["statusCheckRollup"]
+        ]
+        gh = StubGh([listed])
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertEqual(
+            f'DEFECT #54 fix/topic-54 leg "{TEXT_CHECK}" check "the check names no job"', self.line(lines, "DEFECT ")
+        )
+        self.assertEqual([], [call for call in gh.calls if call[1:3] == ["run", "view"]])
+        self.assertEqual([], gh.writes())
+        self.assertFalse(any(line.startswith(("RERUN", "JUDGED")) for line in lines))
+
     def test_a_log_that_cannot_be_read_fails_the_judgement_alone(self) -> None:
         gh = StubGh([pull(53, text="FAILURE")], failing=["run view"])
         status, lines = self.tick(gh)
@@ -2020,6 +2037,9 @@ class ShapeTest(unittest.TestCase):
                 self.malformed(f"a check without its {key}", shepherd.required_check, [*older, cut])
         nameless = {**newer, "detailsUrl": "https://github.com/owner/repo/checks/6"}
         self.malformed("a Validation check whose URL names no run", shepherd.required_check, [*older, nameless])
+        oversized = text_check("FAILURE", TEXT_RUN, TEXT_JOB)
+        oversized["detailsUrl"] = f"https://github.com/{REPOSITORY}/actions/runs/{TEXT_RUN}/job/{'9' * 4301}"
+        self.malformed("a job id that is too long", shepherd.required_check, [oversized], TEXT_CHECK)
 
     def test_the_recorded_rollup_reads_its_newest_validation_run(self) -> None:
         # The newer run's legs are running and one of them finished; without them, the older run's required check.

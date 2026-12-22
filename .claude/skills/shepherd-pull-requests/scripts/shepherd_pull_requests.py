@@ -112,7 +112,8 @@ Every line is one fact:
     DEFECT #<number> <branch> leg "<leg>" check "<check>"
                                        a failure for the session that owns the pull request: the leg and the first
                                        failing check; leg "Pull request title and body" is its title or body, or a
-                                       base change, with check "its log names no check" when none is named
+                                       base change, with check "its log names no check" when none is named, and
+                                       "the check names no job" when its URL names no job whose log to read
     UNPRINTABLE_BRANCH #<number> <branch>
                                        after an OUT_OF_STEP, CONFLICT, DEFECT, RERUN_SPENT, or REVIEWED line, once: the
                                        pull request's branch holds a character a line shows only as a space or an
