@@ -131,14 +131,16 @@ class Machine:
         *,
         facts: platform_support.MachineFacts = TESTED_WINDOWS,
         unstartable: tuple[str, ...] = (),
+        python_command_version: str = "Python 3.12.1\n",
     ) -> None:
         # describe is what git describe prints for the deployed commit, which the checkout holds; None makes git answer
         # that it holds no such commit. describe_failure is what git describe prints when it fails instead, and
         # rev_parse_failure what the lookup of the commit prints when it exits 128, each on stderr; describe_warning is
         # what a describe that succeeds prints on stderr.
         # settings says whether this machine's platform has the machine settings check reports, as Windows does: then
-        # python_command is what the skills' Python command runs, pwsh_command what pwsh runs, and codex_probe what
-        # Codex's sandbox probe prints. statuses is the exit status of each named tool's version probe, 0 if unnamed.
+        # pwsh_command is what pwsh runs, and codex_probe what Codex's sandbox probe prints. On every platform
+        # python_command is what the skills' Python command runs, and python_command_version what its --version prints.
+        # statuses is the exit status of each named tool's version probe, 0 if unnamed.
         # located maps each program a test installs to what its version probe prints; Copilot CLI is then looked up
         # by ejryan89-skill-core's real locator on the test's PATH rather than at its INSTALLED path.
         # facts is what platform_support.machine_facts reads of the machine. unstartable names each tool, Git and the
@@ -168,7 +170,9 @@ class Machine:
         self.bash = None if "git-bash" in missing else "C:/Program Files/Git/bin/bash.exe"
         self.powershell = None if "powershell" in missing else "C:/tools/pwsh.exe"
         self.versions["C:/tools/pwsh.exe"] = f"{powershell}\n"
-        paths = {"git": GIT, "powershell": "C:/tools/pwsh.exe"}
+        if python_command is not None:
+            self.versions[python_command] = python_command_version
+        paths = {"git": GIT, "powershell": "C:/tools/pwsh.exe", "python-command": PYTHON_COMMAND}
         self.unstartable_paths = {paths.get(name) or self.installed[name][0] for name in unstartable}
 
     def patches(self) -> contextlib.ExitStack:
@@ -282,7 +286,7 @@ class CheckCommandTests(DeployerTestCase):
             "\n"
             "=== CHECK ===\n"
             "\n"
-            "FOUND (8):\n"
+            "FOUND (9):\n"
             f"{before}"
             "  Git 2.54.0 (used by every skill)\n"
             f"{after}"
@@ -292,6 +296,7 @@ class CheckCommandTests(DeployerTestCase):
             "  ShellCheck 0.11.0 (needed to deploy)\n"
             "  dotnet-format 5.1.250801 (used by formatter)\n"
             "  gh 2.97.0 (used by operations, reporter)\n"
+            f"  {platform_support.PYTHON} command (runs {PYTHON_COMMAND}, Python 3.12.1)\n"
             "\n"
             "OPTIONAL (3):\n"
             "  Claude Code 2.1.300 (used by every skill run in Claude Code)\n"
@@ -313,7 +318,7 @@ class CheckCommandTests(DeployerTestCase):
             [" ".join(line.split()) for line in found],
         )
         self.assertIn(
-            f"{platform_support.PYTHON} command (runs {PYTHON_COMMAND}, not an app execution alias)",
+            f"{platform_support.PYTHON} command (runs {PYTHON_COMMAND}, Python 3.12.1, not an app execution alias)",
             [" ".join(line.split()) for line in found],
         )
         self.assertNotIn("UNUSABLE", self.report_groups(result.output, "CHECK"))
@@ -402,7 +407,7 @@ class CheckCommandTests(DeployerTestCase):
                 self.assertEqual(0, result.code, result.output)
                 probed.assert_not_called()
                 self.assertNotIn("codex sandbox", result.output)
-        self.assertNotIn("python command", self.check(Machine(settings=False)).output)
+        self.assertNotIn("app execution alias", self.check(Machine(settings=False)).output)
 
     def test_missing_deploy_tool_fails_with_its_install_command(self) -> None:
         result = self.check(Machine(missing=("shellcheck",)))
@@ -437,6 +442,65 @@ class CheckCommandTests(DeployerTestCase):
         self.assertEqual(0, result.code, result.output)
         found = self.report_groups(result.output, "CHECK")["FOUND"]
         self.assertIn("Python 3.12.0 (needed to deploy; 3.12.0 or newer)", found)
+
+    def test_the_python_command_the_skills_run_is_held_to_the_floor_on_every_platform(self) -> None:
+        # The deployer may run under a newer Python than the python3 every skill's scripts run, as a venv's
+        # 3.15 beside macOS's own 3.9.6 does, so check judges the command too. The skills need what the deployer
+        # needs, so an older one is reported outdated among the skills' lines and the deployment still goes on.
+        command = platform_support.PYTHON
+        for settings, alias in ((False, ""), (True, ", not an app execution alias")):
+            with self.subTest(settings=settings):
+                result = self.check(
+                    Machine(settings=settings, python=(3, 15, 2), python_command_version="Python 3.9.6\n")
+                )
+                self.assertEqual(0, result.code, result.output)
+                groups = self.report_groups(result.output, "CHECK")
+                self.assertEqual(
+                    [
+                        f"{command} command (runs {PYTHON_COMMAND}, Python 3.9.6; every skill's scripts run "
+                        f"{command}, which needs 3.12.0 or newer)"
+                    ],
+                    [" ".join(line.split()) for line in groups["OUTDATED"]],
+                )
+                self.assertIn("Python 3.15.2 (needed to deploy; 3.12.0 or newer)", groups["FOUND"])
+                self.assertIn(
+                    "Ready to deploy. Skills cannot use a missing, outdated, or unusable tool\n", result.output
+                )
+                # 3.12.0, the floor itself, is enough.
+                found = self.report_groups(
+                    self.check(Machine(settings=settings, python_command_version="Python 3.12.0\n")).output, "CHECK"
+                )["FOUND"]
+                self.assertIn(
+                    f"{command} command (runs {PYTHON_COMMAND}, Python 3.12.0{alias})",
+                    [" ".join(line.split()) for line in found],
+                )
+
+    def test_a_python_command_missing_or_whose_version_cannot_be_read_is_named_on_every_platform(self) -> None:
+        command = platform_support.PYTHON
+        for settings in (False, True):
+            with self.subTest(settings=settings):
+                missing = self.check(Machine(settings=settings, python_command=None))
+                self.assertEqual(0, missing.code, missing.output)
+                self.assertIn(
+                    f"{command} command (every skill's scripts run {command}; put Python on PATH)",
+                    [" ".join(line.split()) for line in self.report_groups(missing.output, "CHECK")["MISSING"]],
+                )
+                for machine, reason in (
+                    (
+                        Machine(settings=settings, python_command_version="Python\n"),
+                        "version probe printed no version, only: Python; needs 3.12.0 or newer",
+                    ),
+                    (
+                        Machine(settings=settings, unstartable=("python-command",)),
+                        "version probe could not start it: Exec format error",
+                    ),
+                ):
+                    result = self.check(machine)
+                    self.assertEqual(0, result.code, result.output)
+                    self.assertEqual(
+                        [f"{command} command (runs {PYTHON_COMMAND}; {reason})"],
+                        [" ".join(line.split()) for line in self.report_groups(result.output, "CHECK")["UNUSABLE"]],
+                    )
 
     def test_a_missing_and_an_outdated_deploy_tool_ask_for_both_in_one_lead(self) -> None:
         result = self.check(Machine(missing=("shellcheck",), python=(3, 11, 18)))

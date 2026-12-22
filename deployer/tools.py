@@ -169,6 +169,15 @@ STANDARD_COMMANDS = (
     | platform_support.STANDARD_COMMANDS
 )
 
+# The Python command every skill's scripts run, {{PYTHON}}: the first python3, or python on Windows, on PATH, which
+# need not be the interpreter running the deployer. The skills share the deployer's floor.
+SKILL_PYTHON = Tool(
+    "python-command",
+    f"{platform_support.PYTHON} command",
+    lambda: platform_support.find_executable(platform_support.PYTHON),
+    minimum=MINIMUM_PYTHON,
+)
+
 COPILOT_MINIMUM = (1, 0, 88)
 # Copilot CLI as the code-review skills run it, through their bounded Copilot host, which starts it with a command line
 # built from reviewed content and so finds it by the host's own lookup, refusing a host whose only `copilot` is a
