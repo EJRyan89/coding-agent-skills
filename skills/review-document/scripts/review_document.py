@@ -148,6 +148,7 @@ import json_writer
 import private_folder
 from atomic_file import TRACKED_FILE_MODE, create_bytes
 from console import run_main
+from double_quotes import QUOTE_BREAKS
 from flat_text import flat_text, prints_as_is, single_line
 from folder_walk import BOUNDED, UNEXAMINED, UNLISTABLE, Walk, is_hidden
 from git_client import GitClient, GitError, output_line
@@ -192,9 +193,9 @@ REPORT_NAME = "report.md"
 # The most folders `resolve` lists, the working directory included, before it stops and says where.
 RESOLVE_FOLDER_LIMIT = 10_000
 # What a double-quoted argument does not keep as it is in Bash or PowerShell, so an output directory whose path holds
-# one cannot be named in the PREPARE_ARGUMENTS line: PowerShell also ends one at a curly double quote, U+201C, U+201D,
-# or U+201E, which Bash keeps.
-UNQUOTABLE = frozenset('"$`\\\u201c\u201d\u201e')
+# one cannot be named in the PREPARE_ARGUMENTS line: each of skill-core's QUOTE_BREAKS, and a backslash, which Bash
+# reads inside double quotes as an escape before some characters.
+UNQUOTABLE = frozenset(QUOTE_BREAKS) | {"\\"}
 # The fields of a fixture's pull.json a record keeps under its pull_request, which together name the reviewed document.
 REVIEWED_FIELDS = ("number", "title", "base_ref", "head_ref")
 

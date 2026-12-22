@@ -177,6 +177,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/device_names.py",
     f"{SKILL_CORE}/diff_paths.py",
     f"{SKILL_CORE}/dotnet_solution.py",
+    f"{SKILL_CORE}/double_quotes.py",
     f"{SKILL_CORE}/executable_locator.py",
     f"{SKILL_CORE}/file_lock.py",
     f"{SKILL_CORE}/file_presence.py",

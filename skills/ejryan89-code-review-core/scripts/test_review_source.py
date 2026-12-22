@@ -55,6 +55,50 @@ from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON
 from test_review_runtime import CUT_REASON, LONG_OUTPUT
 from test_review_runtime_validation import directory_link
 
+# The placeholders a command source_commands gives holds, each between single quotes, for the reviewer to fill in.
+PLACEHOLDERS = ("<path>", "<pattern>")
+
+
+def filled(command: str, value: str) -> str:
+    """A command source_commands gives with its <path> or <pattern> filled in as a reviewer's prompt says: the
+    placeholder and its single quotes replaced by review_guard's `single_quoted` spelling of `value`, the one the guard
+    allows."""
+    for placeholder in PLACEHOLDERS:
+        head, found, tail = command.rpartition(f"'{placeholder}'")
+        if found:
+            return head + review_guard.single_quoted(value) + tail
+    raise ValueError(f"the command holds neither {' nor '.join(PLACEHOLDERS)}: {command}")
+
+
+# One of each kind of character the review's command builders and the reviewer guard treat apart: each the guard's
+# QUOTE_BREAK_NAMES and VALUE_BREAK_NAMES name, each of its GLOB_SPECIAL, a dollar sign before a letter, and the
+# punctuation a shell reads (a space, a single quote, a backslash alone and two in a row, `%`, `!`, `&`, `;`, `#`, and
+# parentheses), with a letter outside ASCII. A builder's output and the guard's reading of it are held to each other
+# over every one, at the start, in the middle, and at the end of a name, so a fix to one side that the other does not
+# follow fails here.
+CORPUS_PIECES = (
+    *review_guard.QUOTE_BREAK_NAMES,
+    *review_guard.VALUE_BREAK_NAMES,
+    *sorted(review_guard.GLOB_SPECIAL),
+    "$a",
+    " ",
+    "'",
+    "\\\\",
+    "%",
+    "&",
+    ";",
+    "#",
+    "(",
+    ")",
+    "\u00e9",
+)
+
+
+def corpus_names() -> list[str]:
+    """Each of CORPUS_PIECES at the start, in the middle, and at the end of a file or folder name."""
+    return [name for piece in dict.fromkeys(CORPUS_PIECES) for name in (f"{piece}x", f"x{piece}y", f"x{piece}")]
+
+
 REPOSITORY = "example/one"
 UNCHANGED = "def helper(value):\n    return value * 2\n"
 NESTED = "class Store:\n    def load(self):\n        return {}\n"
@@ -856,14 +900,14 @@ class UnnameablePathTests(LazySnapshotFixture):
         )
         for path in self.EXTRA:
             with self.subTest(path=path):
-                self.assertIsNone(review_guard.source_value(review_source.filled(fetch, path), "path"))
+                self.assertIsNone(review_guard.source_value(filled(fetch, path), "path"))
                 self.assertTrue(upfront(path))
                 self.assertIn(path, metadata["source_hashes"])
                 self.assertNotIn(path, metadata["fetchable"])
                 self.assertEqual(self.EXTRA[path], destination.joinpath(*path.split("/")).read_bytes())
         # The plain apostrophe a reviewer names in single quotes is still fetched, as before.
         self.assertFalse(upfront("docs/Don't.md"))
-        plain = review_source.filled(fetch, "docs/Don't.md")
+        plain = filled(fetch, "docs/Don't.md")
         self.assertEqual("docs/Don't.md", review_guard.source_value(plain, "path"))
 
 
@@ -1748,11 +1792,11 @@ class CommandTests(LazySnapshotFixture):
         fetch, search = review_source.source_commands(self.run_directory, "generic-review")
         for command, expected in (
             (
-                review_source.filled(fetch, "src/with space.py"),
+                filled(fetch, "src/with space.py"),
                 f"SOURCE_FILE {self.source / 'src' / 'with space.py'}\n",
             ),
             (
-                review_source.filled(search, "SPACED = 'helper'"),
+                filled(search, "SPACED = 'helper'"),
                 "MATCH src/with space.py:1: SPACED = 'helper'\nMATCHES 1\n",
             ),
         ):
@@ -1794,18 +1838,22 @@ class ShellValueTests(LazySnapshotFixture):
         for command, option in zip(commands, ("path", "pattern"), strict=True):
             for value in self.VALUES:
                 with self.subTest(option=option, value=value):
-                    filled = review_source.filled(command, value)
-                    [parsed] = bash_syntax.simple_commands(filled)
+                    written = filled(command, value)
+                    [parsed] = bash_syntax.simple_commands(written)
                     self.assertEqual(
-                        [], [part for word in parsed.words for part in word.parts if part.kind != "text"], filled
+                        [], [part for word in parsed.words for part in word.parts if part.kind != "text"], written
                     )
                     self.assertEqual(f"--{option}={value}", bash_syntax.word_text(parsed.words[-1]))
                     # The guard reads the same value from it, so the command the prompt teaches is one it allows.
-                    self.assertEqual(value, review_guard.source_value(filled, option))
+                    self.assertEqual(value, review_guard.source_value(written, option))
+
+    def test_a_filled_value_writes_each_single_quote_as_the_guard_s_one_spelling(self) -> None:
+        fetch, _ = review_source.source_commands(self.run_directory, "generic-review")
+        self.assertTrue(filled(fetch, "it's").endswith(""" --path='it'"'"'s'"""))
 
     def test_a_command_with_no_placeholder_is_refused(self) -> None:
         with self.assertRaisesRegex(ValueError, "holds neither <path> nor <pattern>"):
-            review_source.filled("python -B x.py", "a")
+            filled("python -B x.py", "a")
 
     def test_each_shell_gives_the_search_the_pattern_as_written(self) -> None:
         _, search = review_source.source_commands(self.run_directory, "generic-review")
@@ -1819,7 +1867,7 @@ class ShellValueTests(LazySnapshotFixture):
             self.assertNotEqual("MATCHES 0", lines[-1], pattern)
             for shell in reviewer_shells():
                 with self.subTest(shell=shell[0], pattern=pattern):
-                    result = run_in_shell(shell, review_source.filled(search, pattern))
+                    result = run_in_shell(shell, filled(search, pattern))
                     self.assertEqual((0, lines), (result.returncode, result.stdout.splitlines()), result.stderr)
 
     def test_each_shell_gives_the_fetch_a_path_holding_a_quote_and_a_dollar_sign_as_written(self) -> None:
@@ -1827,7 +1875,7 @@ class ShellValueTests(LazySnapshotFixture):
         expected = f"SOURCE_FILE {self.source / 'src' / "it's $HOME.txt"}"
         for shell in reviewer_shells():
             with self.subTest(shell=shell[0]):
-                result = run_in_shell(shell, review_source.filled(fetch, "src/it's $HOME.txt"))
+                result = run_in_shell(shell, filled(fetch, "src/it's $HOME.txt"))
                 self.assertEqual((0, [expected]), (result.returncode, result.stdout.splitlines()), result.stderr)
 
 
@@ -2042,6 +2090,56 @@ class ConfiguredExclusionTests(LazySnapshotFixture):
         )
         for snapshot in (self.manifest, metadata):
             self.assertEqual(["src/changed.py"], review_runtime.review_coverage(diff, snapshot)["unavailable_sources"])
+
+
+class BuilderJudgeTests(unittest.TestCase):
+    """Each command builder's output read back through the reviewer guard's reader, over every name of
+    `corpus_names`."""
+
+    VALUES: ClassVar[dict[str, str]] = {"path": "app/Service.cs", "pattern": "def main"}
+
+    def test_every_run_or_script_path_prepare_accepts_gives_commands_the_guard_reads_whole(self) -> None:
+        # prepare refuses a run or script path through source_commands; every path it accepts must give commands
+        # SOURCE_COMMAND matches with that path, and whose value source_value reads back, or every source read in the
+        # review is denied. A NUL is left out: no file system names one, so prepare is never given one.
+        base = Path(tempfile.gettempdir())
+        for name in corpus_names():
+            if "\0" in name:
+                continue
+            for which, path in (("run", base / name / "code-review-run-a"), ("script", base / name / "x.py")):
+                run, script = (path, review_source.SCRIPT) if which == "run" else (base / "run", path)
+                with self.subTest(which=which, name=name):
+                    try:
+                        commands = review_source.source_commands(run, "generic-review", script=script)
+                    except RuntimeContractError as refused:
+                        reason = review_guard.quoted_value_refusal(str(path))
+                        self.assertIsNotNone(reason, "prepare refuses only what the guard's double quotes cannot keep")
+                        self.assertIn(f"'{path}' {reason}", str(refused))
+                        continue
+                    for command, option in zip(commands, ("path", "pattern"), strict=True):
+                        written = filled(command, self.VALUES[option])
+                        match = review_guard.SOURCE_COMMAND.fullmatch(written)
+                        self.assertIsNotNone(match, written)
+                        assert match is not None
+                        self.assertEqual(str(path), match.group(which))
+                        self.assertEqual(self.VALUES[option], review_guard.source_value(written, option))
+
+    def test_every_path_a_lazy_snapshot_leaves_to_fetching_is_one_the_guard_reads_whole(self) -> None:
+        # A path the snapshot does not hold up front is fetched with source-file, so the guard must read it back from
+        # the command its prompt teaches; a path held up front is one the guard cannot read, or one holding a dollar
+        # sign, which Claude Code asks about.
+        fetch, _ = review_source.source_commands(Path(tempfile.gettempdir()) / "run", "generic-review")
+        upfront = review_snapshot.lazy_upfront(())
+        for name in corpus_names():
+            for path in (name, f"docs/{name}"):
+                with self.subTest(path=path):
+                    read = review_guard.source_value(filled(fetch, path), "path")
+                    if not upfront(path):
+                        self.assertEqual(path, read)
+                    elif review_guard.VALUE_BREAKS.isdisjoint(path):
+                        self.assertIn("$", path)
+                    else:
+                        self.assertIsNone(read)
 
 
 class GlobMatcherTests(unittest.TestCase):

@@ -37,6 +37,7 @@ import review_runtime
 import review_source
 import review_specialists
 import runtime_support
+import test_review_source
 from module_assignments import assigned_names, sole_assignment
 from module_closure import closure, copy_with_imports, imports_of
 from review_config import COMPUTED_DASHBOARD_STATES
@@ -625,7 +626,7 @@ class CrossSkillContractTests(unittest.TestCase):
                 ),
                 *[
                     (
-                        review_source.filled(command, chosen),
+                        test_review_source.filled(command, chosen),
                         review_guard.SOURCE_COMMAND,
                         (option, chosen),
                         [name, "--run", str(run), "--role", role, f"--{option}={chosen}"],
@@ -681,7 +682,7 @@ class CrossSkillContractTests(unittest.TestCase):
         }
         for quote, breaks_out in breaks.items():
             value = f"Service{quote}; Write-Output marker; #"
-            command = review_source.filled(fetch, value)
+            command = test_review_source.filled(fetch, value)
             with self.subTest(quote=quote):
                 result = subprocess.run(
                     [executable, "-NoProfile", "-Command", parser],
@@ -1340,6 +1341,52 @@ def profile_anchor_problems(text: str, anchors: dict[str, str], unprinted: froze
         expected = {name for name, kept in anchors.items() if kept == form} - unprinted
         found += [f"{name}, anchored by {form}, is named in no paragraph about it" for name in sorted(expected - words)]
     return found
+
+
+# A fresh interpreter that adds a character to ejryan89-skill-core's double_quotes.QUOTE_BREAKS before it imports the
+# three modules that refuse a value a double-quoted argument cannot keep, then prints whether each refuses one holding
+# it. argv: the skill-core, code-review-core, review-document, and review-insights scripts folders.
+QUOTE_BREAK_PROBE = """
+import sys
+from pathlib import Path
+for folder in reversed(sys.argv[1:5]):
+    sys.path.insert(0, folder)
+import double_quotes
+double_quotes.QUOTE_BREAKS["\\u00a7"] = "a section sign"
+import review_guard
+import review_document
+import review_synthesis
+value = "a\\u00a7b"
+refused = {"review_guard": review_guard.quoted_value_refusal(value) is not None}
+try:
+    review_document.refuse_unquotable(Path(value))
+    refused["review_document"] = False
+except review_document.DocumentError:
+    refused["review_document"] = True
+refused["review_synthesis"] = review_synthesis.UNSAFE_ARGUMENT.search(value) is not None
+print(sorted(refused.items()))
+"""
+
+
+class QuoteBreakTests(unittest.TestCase):
+    def test_a_character_added_to_the_one_set_of_quote_breaks_reaches_each_module_that_refuses_one(self) -> None:
+        # The reviewer guard, review-document, and review-insights each refuse a value a double-quoted argument does not
+        # keep in Bash or PowerShell; they share one set, so a character found later is added once.
+        folders = [
+            REPOSITORY_ROOT / "skills" / name / "scripts"
+            for name in ("ejryan89-skill-core", "ejryan89-code-review-core", "review-document", "review-insights")
+        ]
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", QUOTE_BREAK_PROBE, *map(str, folders)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        self.assertEqual(
+            (0, "[('review_document', True), ('review_guard', True), ('review_synthesis', True)]", ""),
+            (done.returncode, done.stdout.strip(), done.stderr),
+        )
 
 
 class SkillAuditConditionTests(SuiteConditionFixture):
