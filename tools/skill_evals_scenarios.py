@@ -175,7 +175,7 @@ class Scenario:
     stage: str | None = None
     # Whether a document scenario starts the skill with its document's file name alone, staged in the model's home.
     by_name: bool = False
-    # A repository reviewer's fixture's held files, each by its path in the fixture, which the copy restores.
+    # A fixture's held files, each by its path in the fixture, which a throwaway copy of it restores.
     held: tuple[str, ...] = ()
     # A trigger scenario's requests that should start its skill, and its near misses, which should not: its
     # neighbours' requests, then its requests no skill serves.
@@ -828,11 +828,11 @@ def _fixture(directory: Path) -> None:
     _require(directory / "pull.json", "has no pull.json", "its pull.json")
 
 
-def _fixture_in_place(directory: Path) -> None:
-    """Check a fixture reviewed in place, which holds no held file, since only a reviewer's copy restores one."""
+def _fixture_held(directory: Path) -> tuple[str, ...]:
+    """Check a fixture that is not a repository reviewer's, and return its held files (`_held`), which no run places
+    anything beside."""
     _fixture(directory)
-    for tree, relative in held_files(directory):
-        raise ScenarioError(f"its {tree}/ tree holds {relative}, which only a repository reviewer's copy restores")
+    return _held(directory, ())
 
 
 def _raise(error: OSError) -> None:
@@ -1276,8 +1276,9 @@ def held_files(directory: Path) -> list[tuple[str, str]]:
 
 
 def _held(directory: Path, placed: Sequence[str]) -> tuple[str, ...]:
-    """A repository reviewer's fixture's held files, each by its path in the fixture. Raise ScenarioError when one is
-    named HELD alone, sits beside the file it is restored to, or is restored to a file the run places."""
+    """A fixture's held files, each by its path in the fixture. Raise ScenarioError when one is named HELD alone, sits
+    beside the file it is restored to, or is restored to a file the run places, which only a repository reviewer's
+    run does."""
     found = []
     for tree, relative in held_files(directory):
         restored = relative.removesuffix(HELD)
@@ -1518,7 +1519,7 @@ def review_scenario(skill: str, directory: Path, spec: Mapping[str, object], mod
         stage = _choice(spec["stage"], tuple(DOCUMENT_STAGES), "stage") if "stage" in spec else None
         by_name = _by_name(spec)
     elif reviewer is None:
-        _fixture_in_place(directory)  # a reviewer's scenario had its fixture checked in _reviewer
+        held = _fixture_held(directory)  # a reviewer's scenario had its fixture checked in _reviewer
     prior = None
     if mode == "re-review":
         prior = directory / _path(spec["prior"])
@@ -1585,11 +1586,13 @@ def stage_document(scenario: Scenario, folder: Path, git: GitClient) -> Path:
 
 @contextlib.contextmanager
 def reviewed_fixture(scenario: Scenario) -> Iterator[Path]:
-    """The fixture a run reviews. A repository reviewer's scenario's is a throwaway copy of it, outside the run's home
-    so the session never finds the copied skill as one of its own, with each held file renamed without HELD and each
-    placed file written from the checkout at its path in both trees; the copy is removed when the block ends, however
-    it ends. Any other scenario's is its own folder, untouched."""
-    if scenario.reviewer is None or scenario.checkout is None:
+    """The fixture a run reviews. A repository reviewer's scenario's, and any scenario's that holds a file under its
+    HELD name, is a throwaway copy of it, outside the run's home so the session never finds a copied skill as one of
+    its own, with each held file renamed without HELD and each placed file written from the checkout at its path in
+    both trees; the copy is removed when the block ends, however it ends. Any other scenario's is its own folder,
+    untouched."""
+    checkout = scenario.checkout if scenario.reviewer is not None else None
+    if checkout is None and not scenario.held:
         yield scenario.directory
         return
     copy = resolved_path(tempfile.mkdtemp(prefix="skill-evals-fixture-", dir=private_folder.temporary_directory()))
@@ -1599,12 +1602,13 @@ def reviewed_fixture(scenario: Scenario) -> Iterator[Path]:
         for relative in scenario.held:
             held = fixture / relative
             held.rename(held.with_name(held.name.removesuffix(HELD)))
-        for relative in scenario.placed:
-            content = (scenario.checkout / relative).read_bytes()
-            for tree in ("base", "head"):
-                target = fixture / tree / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(content)
+        if checkout is not None:  # only a repository reviewer's scenario places its reviewer's files
+            for relative in scenario.placed:
+                content = (checkout / relative).read_bytes()
+                for tree in ("base", "head"):
+                    target = fixture / tree / relative
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(content)
         yield fixture
     finally:
         fsops.remove(copy)
