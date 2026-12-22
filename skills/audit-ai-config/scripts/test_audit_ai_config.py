@@ -5927,6 +5927,25 @@ class ReviewLinesTests(unittest.TestCase):
             ["REVIEW\t.github/copilot-instructions.md", "REVIEW\t.github/instructions/a.instructions.md"], review
         )
 
+    @unittest.skipIf(sys.platform == "win32", "a FIFO needs os.mkfifo")
+    def test_a_source_the_engine_cannot_read_is_unreviewed_with_why(self) -> None:
+        # Codex's choice and Claude Code's list name a file by its presence, so a pipe in AGENTS.md's place or a
+        # CLAUDE.md past the reader's bound was listed as REVIEW, though the engine's own read refuses both.
+        _write_fixture(self.root, {"CLAUDE.md": "12345678", ".codex/hooks.json": "{}"})
+        os.mkfifo(self.root / "AGENTS.md")  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        with mock.patch.object(dotnet_solution, "READ_LIMIT_BYTES", 4):
+            _, review = self.review_lines()
+            listed = json.loads(audit.format_json(audit.audit(self.root)))["review"]
+        self.assertEqual(
+            ["UNREVIEWED\tAGENTS.md", "UNREVIEWED\tCLAUDE.md"], [line.rsplit("\t", 1)[0] for line in review]
+        )
+        for line, entry in zip(review, listed, strict=True):
+            with self.subTest(path=entry["path"]):
+                self.assertTrue(entry["unreviewed"].startswith("it cannot be read: "), entry)
+                self.assertEqual(line, f"UNREVIEWED\t{entry['path']}\t{entry['unreviewed']}")
+        self.assertIn("not a regular file", listed[0]["unreviewed"])
+        self.assertIn("larger than the reader's bound", listed[1]["unreviewed"])
+
     def test_a_source_that_cannot_be_examined_is_unreviewed_with_the_error(self) -> None:
         # A step on the path whose kind cannot be examined is neither a link that leads out nor a file step 2 may open.
         _write_fixture(self.root, {"CLAUDE.md": AGENTS_TEXT, ".github/copilot-instructions.md": AGENTS_TEXT})

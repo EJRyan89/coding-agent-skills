@@ -3353,7 +3353,9 @@ def review_files(root: Path, scope: dict[str, Any]) -> list[ReviewFile]:
 
 
 def _review_file(root: Path, path: Path) -> ReviewFile:
-    """`path` as step 2 may read it, or with why it must not."""
+    """`path` as step 2 may read it, or with why it must not: behind a link that leads out, with a step that cannot be
+    examined, refused by the engine's own read, as one that is not a regular file or is past the reader's bound, which
+    a list made from the files present can still name, or one a line cannot print as it is."""
     relative = path.relative_to(root).as_posix()
     try:
         _refuse_outside_link(root, path)
@@ -3361,6 +3363,10 @@ def _review_file(root: Path, path: Path) -> ReviewFile:
         # OutsideLinkError names the link; any other error is a step whose kind could not be examined.
         reason = str(error) if isinstance(error, OutsideLinkError) else f"it cannot be examined: {error}"
         return ReviewFile(relative, reason)
+    try:
+        read_bytes(root, path)
+    except OSError as error:
+        return ReviewFile(relative, f"it cannot be read: {error}")
     if not prints_as_is(relative, flat_text):
         return ReviewFile(relative, UNPRINTABLE_REASON)
     return ReviewFile(relative)
