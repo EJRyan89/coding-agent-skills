@@ -431,10 +431,20 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
             time.sleep(0.05)
 
     def _take_file_lock(self) -> int | None:
-        """The descriptor holding the file lock, or None while another process holds it. A refusal that is not
-        `unsupported`, such as ENOLCK or EIO, keeps the `.held` file, and so the folder it sits in (see the class)."""
+        """The descriptor holding the file lock, or None while another process holds it, or while the folder the lock
+        file goes in is gone. Another taker that made that folder removes it when its own take fails, as `__enter__`
+        does, once no lock file is left in it, which may come between this take's make and an open: the folder is made
+        again and None returned, so `_take` looks once more within its one deadline, and a removal that races every
+        look ends as the timeout. A refusal that is not `unsupported`, such as ENOLCK or EIO, keeps the `.held` file,
+        and so the folder it sits in (see the class)."""
         try:
             return file_lock.take(self.file_lock_path)
+        except FileNotFoundError as exc:
+            try:
+                self.directory.parent.mkdir(parents=True, exist_ok=True)
+            except OSError as made:
+                raise PersistenceError(f"Cannot prepare lock parent {self.directory.parent}: {made}") from exc
+            return None
         except file_lock.FileLockError as exc:
             if exc.unsupported:
                 # A file system with no lock at all lets no process hold this one, so the file is no one's. Any other
