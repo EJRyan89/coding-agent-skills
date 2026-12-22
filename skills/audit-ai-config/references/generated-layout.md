@@ -67,7 +67,7 @@ Check 7 of `audit-policy.md` resolves which instructions each surface reads; thi
 
 Code review reads its instructions from the pull request's head branch, and an `AGENTS.md` that only redirects to `CLAUDE.md` reaches it through the `CLAUDE.md` it names.
 
-Copilot CLI checks repository skills in `.github/skills`, then `.agents/skills`, then `.claude/skills`, and personal `~/.copilot/skills` before `~/.agents/skills`, so a higher-priority skill can shadow a generated shim.
+Copilot CLI checks repository skills in `.github/skills`, then `.agents/skills`, then `.claude/skills`, then the `.github/skills` a parent directory holds, which a monorepo's folders inherit, and personal `~/.copilot/skills` before `~/.agents/skills` ([Skill locations](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#skill-locations)), so a higher-priority skill, one in a parent directory's `.github/skills` among them, can shadow a generated shim.
 
 ## Files the layout leaves to each runtime
 

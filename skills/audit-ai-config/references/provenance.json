@@ -44,6 +44,10 @@
         "passage": "async and asyncRewake are command hook fields that run a hook in the background, and async hooks can't block or control Claude's behavior; onFailure has no effect on Stop, SubagentStop, TaskCompleted, and TeammateIdle hooks or on command hooks that set async or asyncRewake; and Claude Code skips the mcp_tool hooks of SessionStart at launch, including with --continue or --resume, running them only when SessionStart fires again after /clear or a compaction, so a command hook should do what the session needs at launch."
       },
       {
+        "page": "https://code.claude.com/docs/en/hooks",
+        "passage": "Interrupt runs when an interrupt ends Claude's turn in the main conversation and requires Claude Code v2.1.335 or later; its matcher filters the interrupt source, user, session, or system, its default timeout is 30 seconds, and it supports command, http, and mcp_tool hooks but not prompt or agent."
+      },
+      {
         "page": "https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md",
         "passage": "Claude Code 2.1.332 added a PreSkillShellCommand hook event that can refuse a skill or command's inline shell commands as it loads."
       },

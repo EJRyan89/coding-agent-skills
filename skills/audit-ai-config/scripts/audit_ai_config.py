@@ -3441,6 +3441,8 @@ CLAUDE_HOOKS = HookRules(
             "TaskCompleted",
             "Stop",
             "StopFailure",
+            # From Claude Code v2.1.335 on.
+            "Interrupt",
             "TeammateIdle",
             "InstructionsLoaded",
             "ConfigChange",
@@ -3480,6 +3482,7 @@ CLAUDE_HOOKS = HookRules(
                 "ElicitationResult",
                 "FileChanged",
                 "InstructionsLoaded",
+                "Interrupt",
                 "MessageDisplay",
                 "Notification",
                 "PostCompact",
@@ -3507,7 +3510,7 @@ CLAUDE_HOOKS = HookRules(
         "PreSkillShellCommand": "it blocks each command the hook matches",
     },
     short_timeout_events=frozenset(
-        {"UserPromptSubmit", "PreModelSwitch", "PostModelSwitch", "MessageDisplay", "SessionEnd"}
+        {"UserPromptSubmit", "Interrupt", "PreModelSwitch", "PostModelSwitch", "MessageDisplay", "SessionEnd"}
     ),
     timeout_limits={},
     long_timeout_types=frozenset({"command", "http", "mcp_tool"}),
