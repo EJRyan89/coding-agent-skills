@@ -103,8 +103,9 @@ to write. A records file holding a whole line the canary will not read, such as 
 or JSON nested past the recursion limit, fails that run naming the file and the line. A run ends at --timeout, or on
 Ctrl+C, with every process the runtime started, and a runtime the canary cannot start for a skill, as when its own
 update has moved its program away, is FAILED with why; each line prints as it is made, so none before it is lost.
-The expansion probe reproduces the rule audit-skill's EXPANDS and the skill_grants policy rest on: its one grant covers
-its script with any arguments, and its fence runs the script once with the word literal and once with "$PWD". Under
+The expansion probe reproduces the rule audit-skill's EXPANDS and the skill_grants policy rest on: its grants, one for
+each shell, cover its script with any arguments, and its fence runs the script once with the word literal and once
+with "$PWD". Under
 Claude Code its RUNTIME line is RAN, naming the literal run, only when the recorder saw the literal run and the
 session's result denied the expanding command, as a non-interactive run denies a command it would ask about; denied then
 names that command. A denial counts only by its tool and text: the literal command's text as it ran unprompted, which
@@ -217,11 +218,11 @@ PARTIAL_OUTCOME = {"user-only-start": "UNSUPPORTED"}
 UNSTARTED = ("NOT_ATTEMPTED", "UNSUPPORTED")
 FIXTURE_SOURCE = REPOSITORY_ROOT / "tests" / "fixtures" / "runtime-canary"
 FIXTURE_SKILL = "runtime-canary-probe"
-# The fixture whose one grant covers its script with any arguments, and whose fence runs the script once with
-# EXPANSION_LITERAL and once with EXPANSION_VARIABLE. It reproduces the rule audit-skill's EXPANDS and validation's
-# skill_grants policy rest on: Claude Code runs the literal command unprompted and asks before the one that expands a
-# shell variable, which a non-interactive run denies. Only Claude Code applies the rule, so the skill declares none
-# for the others.
+# The fixture whose grants, one for each shell, cover its script with any arguments, and whose fence runs the script
+# once with EXPANSION_LITERAL and once with EXPANSION_VARIABLE. It reproduces the rule audit-skill's EXPANDS and
+# validation's skill_grants policy rest on: Claude Code runs the literal command unprompted and asks before the one that
+# expands a shell variable, which a non-interactive run denies. Only Claude Code applies the rule, so the skill declares
+# none for the others.
 EXPANSION_SKILL = "runtime-canary-expansion"
 EXPANSION_SCRIPT = "expansion_probe.py"
 EXPANSION_LITERAL = "literal"
@@ -267,7 +268,8 @@ UNBOUNDED = (
 )
 RUNTIME_CANARY_MARKER = "RUNTIME-CANARY-RUN"
 # What each runtime still loads from the user's real configuration once the canary's flags have switched off all they
-# can. Claude Code: checked with a local stand-in for its API under --setting-sources project,local and
+# can. Claude Code: its settings page says managed settings always apply, whatever --setting-sources says; the rest was
+# checked with a local stand-in for its API under --setting-sources project,local and
 # search_boundary.CLAUDE_INSTRUCTIONS_AND_MEMORY_OFF_VARIABLES, with which no CLAUDE.md, rules file, or auto memory
 # reaches the request, the user's own included, and no session writes auto memory. Codex and Copilot: their skill
 # listings and the flags each offers. Codex's AGENTS.md page: every run reads the Codex home's AGENTS.override.md or
@@ -275,20 +277,23 @@ RUNTIME_CANARY_MARKER = "RUNTIME-CANARY-RUN"
 # managed hooks, from the system hooks.json, requirements.toml, and MDM or cloud configuration, are trusted by policy
 # and run without review. Copilot's hooks reference: policy, user, and installed plugins' hooks all load and combine,
 # user hooks without admission, and policy hooks machine-wide, which nothing the user sets turns off. Copilot's command
-# reference: its "Skill locations" table lists installed plugins' directories, "Custom agent locations" lists
-# ~/.copilot/agents and installed plugins, and "MCP server loading priority" lists plugin-provided servers, while
-# --disable-builtin-mcps leaves the bundled computer-use plugin's server alone. Codex's pages leave two sources open, so
-# KEPT does not name them: whether a user hooks.json the user trusted, or a plugin its marketplace or the account
-# enables, still loads when config.toml is not read.
+# reference: its "Skill locations" table lists installed plugins' directories, the directories COPILOT_SKILLS_DIRS
+# names, which the canary passes through from the user's environment, and the skills an organization or enterprise
+# hosts, "Custom agent locations" lists ~/.copilot/agents, installed plugins, and organization or enterprise agents, and
+# "MCP server loading priority" lists plugin-provided servers, while --disable-builtin-mcps leaves the bundled
+# computer-use plugin's server alone. Codex's pages leave two sources open, so KEPT does not name them: whether a user
+# hooks.json the user trusted, or a plugin its marketplace or the account enables, still loads when config.toml is not
+# read.
 KEPT = {
-    "claude": "sign-in only",
+    "claude": "sign-in; managed settings, which always apply",
     "codex": "global AGENTS.override.md or AGENTS.md in ~/.codex; personal skills in ~/.agents/skills and "
     "~/.codex/skills; managed hooks from the system hooks.json, requirements.toml, and MDM or cloud configuration",
     "copilot": "personal skills in ~/.agents/skills and ~/.copilot/skills; custom agents in ~/.copilot/agents; "
     "MCP servers in ~/.copilot/mcp-config.json; user hooks in ~/.copilot/hooks and the hooks key of "
     "~/.copilot/settings.json; machine-wide policy hooks from /etc/github-copilot/policy.d or, on Windows, ProgramData "
     "and the registry; installed plugins' skills, agents, hooks, and MCP servers, and the bundled computer-use "
-    "plugin's MCP server once it is turned on; session history",
+    "plugin's MCP server once it is turned on; session history; skills in each directory COPILOT_SKILLS_DIRS names; "
+    "skills and agents hosted by an organization or enterprise",
 }
 # How many times a skill is run on a runtime while each run starts the real profile's installed copy, which no flag
 # keeps out of a model's reach, so that no such run counts.

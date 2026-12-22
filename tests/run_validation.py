@@ -54,10 +54,10 @@ selects a single suite job, is a usage error rather than a pass that ran nothing
 check, each `ok <seconds>s <name>` or `FAIL <seconds>s <name>`, a policy check named by its unittest ID; CI passes -v,
 and tools/record_job_seconds.py reads those lines from its logs into tests/validation/job_seconds.json.
 
-The one check that reads GitHub, whether each issue the malformed-input known failures name is open, is not run here:
-tests/known_failure_issues.py runs it alone, importing none of this runner's policy modules, and CI runs that in a job
-of its own, the only job whose command is given the run's token, so no policy, no suite, and no process a suite
-starts holds it.
+The one check that reads GitHub, whether each issue the malformed-input known failures, PENDING, or a refusal gap names
+is open, is not run here: tests/known_failure_issues.py runs it alone, importing tests/validation/known_failures.py and
+none of this runner's other policy modules, and CI runs that in a job of its own, the only job whose command is given
+the run's token, so no policy, no suite, and no process a suite starts holds it.
 
 The policy checks run on the main thread while the pool's thread starts jobs from os.environ and prints each result
 to sys.stdout, so no policy check swaps a standard stream or changes the environment, and
@@ -202,9 +202,8 @@ DOCUMENTATION_FILES = {
     ".github/pull_request_template.md",
 }
 
-# The policy checks that judge the pull request, each policy module's own: the title, closing-line, upgrade-note,
-# forms-considered, silent-revert, and known-failure closing checks, which a run given only --pr-title or --pr-body
-# limits itself to.
+# The policy checks that judge the pull request, each policy module's own PullRequestChecks class, which a run given
+# only --pr-title or --pr-body limits itself to.
 PULL_REQUEST_POLICIES = tuple(
     check
     for module in POLICY_MODULES

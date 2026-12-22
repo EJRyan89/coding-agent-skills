@@ -2607,3 +2607,21 @@ def test_tree_read_policy_counts_a_path_method_on_self_its_class_does_not_define
         f"{SCRIPTS}/own.py:{line} reads a path with {read}; {TREE_READ_ADVICE}"
         for line, read in ((5, "Path.exists"), (6, "Path.walk"), (12, "Path.walk"))
     ]
+
+
+def test_core_reads_and_the_sibling_check_leave_out_every_suite_suite_names_names() -> None:
+    # A suite is told from a module by suite_names' rule, in every form it allows and any case, not by a test_ prefix:
+    # a reader in a suite derives nothing, and a sibling holding only suites holds no script.
+    suite = "def load(path):\n    return path.read_bytes()\n"
+    with tempfile.TemporaryDirectory() as temporary:
+        core, sibling = Path(temporary) / "core", Path(temporary) / "sibling"
+        write_fixture_tree(
+            core, {"paths.py": "def read(path):\n    return path.read_bytes()\n", "Test_paths.py": suite}
+        )
+        write_fixture_tree(sibling, {"sib_test.py": suite, "sib-test.py": suite, "sib.test.py": suite})
+        assert core_reads(core, (sibling,)) == frozenset({"paths.read"})
+    files = {
+        f"{SCRIPTS}/loads.py": loader("fixture-suites"),
+        "skills/fixture-suites/scripts/only_test.py": "def test_x():\n    pass\n",
+    }
+    assert tree_read_findings(files) == [f"skills/fixture-suites/scripts: {SIBLING_PROBLEM}"]

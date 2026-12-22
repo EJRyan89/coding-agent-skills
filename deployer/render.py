@@ -337,13 +337,14 @@ def _adapter_frontmatter(skill: str, rendered: bytes) -> tuple[str, str | None, 
 def _adapter(skill: str, home: str, guidance: list[str], rendered: bytes) -> dict[str, bytes]:
     """The adapter another runtime loads. Claude reads the authoritative skill directly and never sees it.
 
-    It carries the skill's description, which Codex and Copilot match requests against and show in their skill
-    listings and pickers, and its `argument-hint`, which Copilot shows when the user starts the skill. A skill
-    only the user may start keeps its description too, since each runtime's own switch for explicit-only
-    invocation, which the adapter sets, keeps the model from selecting it. `allowed-tools` is not carried: Codex
-    ignores it, and Copilot matches a shell grant by command name, so the closest grant to a skill's scripts
-    would pre-approve every Python command ("Granting tools" in docs/adding-a-skill.md). Each runtime asks as
-    it normally would.
+    It carries the skill's description, which Copilot matches requests against, and Codex only with
+    `omit_skill_descriptions = false`, since by default it offers the model each skill by its name and location
+    ("Supported surfaces" in docs/codex-support.md), and which both show in their skill listings and pickers, and its
+    `argument-hint`, which Copilot shows when the user starts the skill. A skill only the user may start keeps its
+    description too, since each runtime's own switch for explicit-only invocation, which the adapter sets, keeps the
+    model from selecting it. `allowed-tools` is not carried: Codex ignores it, and Copilot matches a shell grant by
+    command name, so the closest grant to a skill's scripts would pre-approve every Python command ("Granting tools" in
+    docs/adding-a-skill.md). Each runtime asks as it normally would.
 
     A shared Markdown asset the skill declares is runtime guidance (such as the Claude tool and model
     mapping), so only the adapter points to it; the skill itself does not spend a read on it under Claude.
