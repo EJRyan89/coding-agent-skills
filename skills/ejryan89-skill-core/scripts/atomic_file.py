@@ -11,14 +11,16 @@ where Linux replaces it as it would any other, so the one answer both can give i
 read-only when its owner may not write it, the bit the Windows read-only attribute clears. A copy that cannot be
 removed because it took a read-only `mode` is made writable first, so a replace refused part way leaves nothing.
 
-`create_bytes` makes a file that must not replace anything, such as a copy a script puts beside a user's files, with
-the same promise: a reader sees no file or the whole of it, and a write that fails leaves nothing at the target and
-no copy beside it. Its last step links the synced copy at the target, which every platform refuses where any entry is
-already there, where a rename would replace one on Linux and macOS. A file system with no hard links, such as FAT or
-exFAT, has no other step that keeps that promise on every platform: macOS refuses a rename that refuses an existing
-entry there too. So a caller whose readers may see an empty file asks for `allow_empty_reservation`, which reserves
-the target empty with an exclusive create and then replaces the reservation with the copy; any other caller gets the
-link's refusal.
+`create_bytes` makes a file that must not replace anything, such as a copy a script puts beside a user's files, with the
+same promise: a reader sees no file or the whole of it, and a write that fails leaves no copy beside it and nothing at
+the target, but for the empty reservation below. Its last step links the synced copy at the target, which every platform
+refuses where any entry is already there, where a rename would replace one on Linux and macOS. A file system with no
+hard links, such as FAT or exFAT, has no other step that keeps that promise on every platform: macOS refuses a rename
+that refuses an existing entry there too. So a caller whose readers may see an empty file asks for
+`allow_empty_reservation`, which reserves the target empty with an exclusive create and then replaces the reservation
+with the copy; any other caller gets the link's refusal. That reservation is the one thing a failure may leave at the
+target: an interrupt as it is made, a failed check of it, or a kill before the replace leaves it empty there, as
+`create_bytes` says.
 """
 
 from __future__ import annotations
@@ -248,8 +250,9 @@ def _link_new(copy: Path, target: Path, *, reserve: bool) -> bool:
 def _replace_reservation(copy: Path, target: Path) -> None:
     """Reserve `target` empty with an exclusive create, which raises FileExistsError where any entry is, then replace
     the reservation with `copy` as _replace_waiting does, since a reader may hold the empty reservation open. Whatever
-    is raised once the reservation is made, _remove_reservation removes what is at `target` and the failure is raised
-    as it was. An interrupt that lands as os.open returns, or as create_exclusive hands back the checked reservation, is
+    is raised once create_exclusive hands back the checked reservation, _remove_reservation removes what is at `target`
+    and the failure is raised as it was; a failure of create_exclusive's own check leaves the reservation, as it says
+    why. An interrupt that lands as os.open returns, or as create_exclusive hands back the checked reservation, is
     raised outside every clean-up, so it leaves the reservation, as a kill does."""
     descriptor = create_exclusive(target, os.O_WRONLY)
     try:
