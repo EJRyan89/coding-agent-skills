@@ -6594,6 +6594,93 @@ def test_a_local_run_completes_a_sharded_leg_from_its_own_file() -> None:
     assert result.finished
 
 
+class ReachStepFixtures(unittest.TestCase):
+    """The reach step over a fixture repository: real worktrees, the select step's real deal, and the reach stubbed,
+    since coverage.py is not a development dependency."""
+
+    def selected(self, root: Path, folder: Path) -> Selected:
+        mutation_gate.select_step(Gate(root, "main", 5, 2, GitClient(), stub_generator, refuse_reach), folder, {})
+        return read_selection(folder / "mutants.json")
+
+    def test_a_reach_shard_measures_its_suites_for_an_hour_and_hands_on_its_run_as_it_goes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository"
+            FIXTURE.copy(root)
+            folder = Path(temporary) / "handed on"
+            with mock.patch("sys.stdout", io.StringIO()):
+                selected = self.selected(root, folder)
+            calc = "tests/tools/test_calc.py"
+            self.assertEqual(((calc,),), selected.reach[LINUX_LEG])
+            gate = Gate(root, "main", 5, 2, GitClient(), stub_generator, stub_reach, clock=lambda: 100.0)
+            gate = replace(gate, measure=measured)
+            written: list[Any] = []
+            with (
+                mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
+                mock.patch.object(mutation_gate, "measure_reach", wraps=mutation_gate.measure_reach) as measuring,
+                mock.patch("sys.stdout", io.StringIO()),
+            ):
+                run = gate.reach_step(selected, 1, written.append)
+            path = folder / "reach-linux-1.json"
+            path.write_text(json.dumps(mutation_gate.reach_record(run)), encoding="utf-8")
+            read = mutation_gate.read_reach(path, selected, LINUX_LEG, 1)
+        reached = stub_reach(root, calc, (), 0.0)
+        self.assertEqual(mutation_gate.ReachRun(LINUX_LEG, 1, 1, selected.head, {calc: reached}, {}, []), run)
+        self.assertEqual(run, read)
+        # The reach gets the shard's whole hour from its start, not a share of a leg's cap.
+        self.assertEqual(100.0 + 60 * 60, measuring.call_args.args[3])
+        # A record before the first suite, once the measurement canary passes, and one after each suite, each marked
+        # as stopped before the step's end.
+        self.assertEqual(
+            [
+                mutation_gate.ReachRun(LINUX_LEG, 1, 1, selected.head, {}, {}, [], ended=False),
+                mutation_gate.ReachRun(LINUX_LEG, 1, 1, selected.head, {calc: reached}, {}, [], ended=False),
+            ],
+            written,
+        )
+
+    def test_a_reach_shard_the_selection_never_dealt_another_head_or_a_refused_canary_stops_the_step(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository"
+            FIXTURE.copy(root)
+            with mock.patch("sys.stdout", io.StringIO()):
+                selected = self.selected(root, Path(temporary) / "folder")
+            gate = Gate(root, "main", 5, 2, GitClient(), stub_generator, refuse_reach, measure=measured)
+            written: list[Any] = []
+            with mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG):
+                with self.assertRaisesRegex(
+                    RuntimeError, r"^the selection deals the Linux leg's reach into 1 shards, so it has no shard 2$"
+                ):
+                    gate.reach_step(selected, 2, written.append)
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    rf"^HEAD is {selected.head}, not {'ab' * 20}, the commit the select step made the mutants at, "
+                    r"so this shard's suites would measure their reach at another commit$",
+                ):
+                    gate.reach_step(replace(selected, head="ab" * 20), 1, written.append)
+                refusing = replace(gate, measure=lambda reach: "the canary refused")
+                with self.assertRaisesRegex(RuntimeError, r"^the canary refused$"):
+                    refusing.reach_step(selected, 1, written.append)
+        self.assertEqual([], written)
+
+    def test_the_reach_step_writes_its_shards_record_and_names_the_shard_it_measures(self) -> None:
+        run = mutation_gate.ReachRun(LINUX_LEG, 1, 1, "cd" * 20, {}, {}, ["tests/tools/test_calc.py"])
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            (folder / "mutants.json").write_text(json.dumps(selection_record(reach_selection())), encoding="utf-8")
+            with (
+                mock.patch.object(Gate, "reach_step", return_value=run) as step,
+                mock.patch.object(platform_support, "PLATFORM_NAME", LINUX_LEG),
+                mock.patch("sys.stdout", io.StringIO()),
+            ):
+                self.assertEqual(0, mutation_gate.main(["reach", str(folder), "--shard", "2"], {}))
+            step.assert_called_once_with(reach_selection(), 2, mock.ANY)
+            written = json.loads((folder / "reach-linux-2.json").read_text(encoding="utf-8"))
+            self.assertEqual(mutation_gate.reach_record(run), written)
+            for missing in ([], ["--shard", "0"]):
+                with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                    mutation_gate.main(["reach", str(folder), *missing], {})
+
+
 class ShardStepFixtures(unittest.TestCase):
     """The leg step of one shard, with the worktrees and the leg's run replaced, so only what it is handed shows."""
 

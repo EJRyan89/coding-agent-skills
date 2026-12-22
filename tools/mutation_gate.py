@@ -1772,25 +1772,31 @@ class Workers:
 
 
 def measure_reach(
-    workers: Workers, suites: Sequence[str], modules: Sequence[str], deadline: float, reach: ReachRunner
+    workers: Workers,
+    suites: Sequence[str],
+    modules: Sequence[str],
+    deadline: float,
+    reach: ReachRunner,
+    done: Callable[[str, Reach | str | None], None] | None = None,
 ) -> tuple[dict[str, Reach], dict[str, str], list[str]]:
     """Each suite's unmutated reach, the longest-recorded suites first, and the suites that failed unmutated, each with
     why, and those the reach pass's share of the run left unmeasured: each it left no time to start, and each whose run
-    reached the time that share left it. Only REACH_TIMED_OUT is the cap's; a failure is named whenever it ends."""
+    reached the time that share left it. Only REACH_TIMED_OUT is the cap's; a failure is named whenever it ends. Each
+    suite's reach, failure, or None for one left unmeasured is handed to `done` as soon as it is known."""
     recorded = host_job_seconds()
     ordered = sorted(suites, key=lambda suite: (-recorded.get(suite, 0.0), suite))
 
     def measure(tree: Path, index: int) -> Reach | str | None:
         left = deadline - workers.clock()
-        if left <= 0:
-            return None
-        result = reach(tree, ordered[index], modules, left)
-        if isinstance(result, ReachTimedOut):
-            return None
-        if isinstance(result, Reach) and result.late:
-            result = result.late
-        print(f"reach {ordered[index]}: {result if isinstance(result, str) else 'measured'}", flush=True)
-        return result
+        found: Reach | str | None = None
+        if left > 0:
+            result = reach(tree, ordered[index], modules, left)
+            if not isinstance(result, ReachTimedOut):
+                found = result.late if isinstance(result, Reach) and result.late else result
+                print(f"reach {ordered[index]}: {found if isinstance(found, str) else 'measured'}", flush=True)
+        if done:
+            done(ordered[index], found)
+        return found
 
     results = dict(zip(ordered, workers.map(measure, len(ordered)), strict=True))
     measured = {suite: result for suite, result in results.items() if isinstance(result, Reach)}
@@ -3561,14 +3567,7 @@ class Gate:
         started = self.clock()
         if not modules:
             return LegRun(name, self.minutes, 0.0, 0, {}, {}, [])
-        if not selected.head:
-            raise RuntimeError(f"{MUTANTS_FILE} records no commit the select step made its mutants at")
-        head = output_line(self.git.output(["rev-parse", "HEAD"], directory=self.root))
-        if head != selected.head:
-            raise RuntimeError(
-                f"HEAD is {head}, not {selected.head}, the commit the select step made the mutants at, so this leg's "
-                "suites would judge them at another commit"
-            )
+        self.require_head(selected, "this leg's suites would judge them at another commit")
         with (
             scratch_folder("mutation-gate-") as temporary,
             worktrees(self.root, self.workers, Path(temporary), self.git) as trees,
@@ -3583,6 +3582,61 @@ class Gate:
                 else lambda run: record(replace(run, shard=shard, shards=shards, stopped=(shard,))),
             )
         return replace(ran, shard=shard, shards=shards)
+
+    def require_head(self, selected: Selected, consequence: str) -> None:
+        """Stop a step whose HEAD is not the commit the select step made the mutants at, saying the `consequence`."""
+        if not selected.head:
+            raise RuntimeError(f"{MUTANTS_FILE} records no commit the select step made its mutants at")
+        head = output_line(self.git.output(["rev-parse", "HEAD"], directory=self.root))
+        if head != selected.head:
+            raise RuntimeError(
+                f"HEAD is {head}, not {selected.head}, the commit the select step made the mutants at, so {consequence}"
+            )
+
+    def reach_step(self, selected: Selected, shard: int, record: Callable[[ReachRun], None] | None = None) -> ReachRun:
+        """The reach step: the unmutated reach of the suites the select step dealt reach shard `shard`, from 1, of this
+        platform's leg, measured in worktrees of HEAD, which must be the commit the select step's checkout held, for
+        REACH_MINUTES from the step's start. Once the measurement canary passes, `record` is handed the run so far,
+        marked as stopped before its end, before the first suite and after each, so a step stopped before its end
+        leaves what it measured for its caller to have written."""
+        name = platform_support.PLATFORM_NAME
+        suites = reach_shard_suites(name, selected, shard)
+        self.require_head(selected, "this shard's suites would measure their reach at another commit")
+        count = len(selected.reach[name])
+        modules = [chosen.module for chosen in leg_modules(name, selected)]
+        started = self.clock()
+        problem = self.measure(self.reach)
+        if problem:
+            raise RuntimeError(problem)
+        measured: dict[str, Reach] = {}
+        failed: dict[str, str] = {}
+        unmeasured: list[str] = []
+        # Suites end on every worker's thread; the lock keeps each record whole and each later than the last.
+        lock = threading.Lock()
+
+        def hand_on(suite: str | None = None, result: Reach | str | None = None) -> None:
+            if record is None:
+                return
+            with lock:
+                if isinstance(result, Reach) and suite:
+                    measured[suite] = result
+                elif isinstance(result, str) and suite:
+                    failed[suite] = result
+                elif suite:
+                    unmeasured.append(suite)
+                record(
+                    ReachRun(name, shard, count, selected.head, dict(measured), dict(failed), list(unmeasured), False)
+                )
+
+        hand_on()
+        with (
+            scratch_folder("mutation-gate-") as temporary,
+            worktrees(self.root, self.workers, Path(temporary), self.git) as trees,
+        ):
+            reach, failures, left = measure_reach(
+                Workers(trees, self.clock), suites, modules, started + REACH_MINUTES * 60, self.reach, hand_on
+            )
+        return ReachRun(name, shard, count, selected.head, reach, failures, left)
 
     def report(self) -> Result:
         """The summary of one run, one line when no module changed, else every module's mutants tested, and whether
@@ -3977,6 +4031,11 @@ def parse_arguments(argv: Sequence[str] | None, environment: Mapping[str, str]) 
     steps = parser.add_subparsers(dest="step", metavar="step", help="one step of a run split across jobs")
     for name, text in (
         ("select", "make the mutants and write them to the folder"),
+        (
+            "reach",
+            "measure the reach of the suites the select step dealt one reach shard of this platform's leg, and write "
+            "it to reach-<leg>-<shard>.json beside them",
+        ),
         ("leg", "run this platform's leg of the folder's mutants and write its outcomes beside them"),
         ("join", "report the folder's mutants and every leg's outcomes"),
         (
@@ -3994,6 +4053,13 @@ def parse_arguments(argv: Sequence[str] | None, environment: Mapping[str, str]) 
                 type=whole_number.argument(1),
                 default=0,
                 help="run only this shard, from 1, of the leg, as the select step deals it (default: the whole leg)",
+            )
+        if name == "reach":
+            step.add_argument(
+                "--shard",
+                type=whole_number.argument(1),
+                required=True,
+                help="the reach shard, from 1, of the leg, as the select step deals it",
             )
     return parser.parse_args(argv)
 
@@ -4014,6 +4080,16 @@ def main(argv: Sequence[str] | None = None, environment: Mapping[str, str] = os.
             lambda run: json_writer.write(written, leg_record(run)),
         )
         json_writer.write(written, leg_record(leg))
+        return 0
+    if arguments.step == "reach":
+        # Every write replaces the file whole, so a step stopped between two leaves the last for its upload.
+        written = arguments.folder / reach_name(platform_support.PLATFORM_NAME, arguments.shard)
+        run = gate.reach_step(
+            read_selection(arguments.folder / MUTANTS_FILE),
+            arguments.shard,
+            lambda progress: json_writer.write(written, reach_record(progress)),
+        )
+        json_writer.write(written, reach_record(run))
         return 0
     if arguments.step == "unrun":
         # Every write replaces the file whole, so a run stopped between two leaves the last.
