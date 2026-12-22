@@ -63,7 +63,7 @@ def parse_arguments(namespace: argparse.Namespace, source_id: str) -> Options:
     """
     options = Options(**{key: value for key, value in vars(namespace).items() if key != "command"})
     if options.migrate_from is not None:
-        if not source.SOURCE_ID_PATTERN.fullmatch(options.migrate_from):
+        if not source.is_valid_source_id(options.migrate_from):
             raise usage_error(f"Invalid migration source ID: {options.migrate_from}")
         if options.migrate_from == source_id:
             raise usage_error("--migrate-from must name a different source")
