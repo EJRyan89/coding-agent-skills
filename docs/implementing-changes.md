@@ -541,13 +541,14 @@ has. Then push it under its own name with `git push -u origin HEAD`. While the p
 to make that merge; it moves the remote branch, so pull before the next push. If a push is rejected, fetch and inspect
 the remote branch before anything else: the maintainer may have updated it.
 
-Open the pull request as a draft, with `gh pr create --draft`, so `Validation` runs on each push and the `Mutation`
-workflow does not. When its review clears, the maintainer, or the session governing the work, marks it ready with
-`gh pr ready <number>` and arms it in the same step, so the gate runs once, while the last `Validation` run does. A
-push after that which changes a module the gate mutates gets the gate again: mark the pull request a draft and ready
-again, with `gh pr ready <number> --undo` and then `gh pr ready <number>`. A push that only merges the base or changes
-documents does not need it. Each surviving mutant the summary names is ruled on after the merge, in the pull
-request's "Mutation survivors" comment, as [Validation](#validation) says.
+Open the pull request as a draft, with `gh pr create --draft`, as the `implement-change` repository skill's `open` does,
+so `Validation` runs on each push and the `Mutation` workflow does not. When its review clears, the maintainer, or the
+session governing the work, marks it ready with `gh pr ready <number>` and arms it in the same step, so the gate runs
+once, while the last `Validation` run does. A push after that which changes a module the gate mutates gets the gate
+again: mark the pull request a draft and ready again, with `gh pr ready <number> --undo` and then `gh pr ready
+<number>`. A push that only merges the base or changes documents does not need it. Each surviving mutant the summary
+names is ruled on after the merge, in the pull request's "Mutation survivors" comment, as [Validation](#validation)
+says.
 
 ## Documentation
 
