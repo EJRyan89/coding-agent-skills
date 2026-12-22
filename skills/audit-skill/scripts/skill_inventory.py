@@ -197,9 +197,9 @@ no check, is a failure.
 
 Runtime prompts: RUNTIME_PROMPT <file> <line> <writer> is a subagent told to read a prompt file, or to read and follow
 the file any placeholder names, that the named script (or unknown) writes at runtime, which the skill's own files never
-show. A skill source tree keeps a rendered sample of
-each such prompt as docs/runtime-prompts/<skill>/<name>.txt, naming the throwaway folder it was rendered in as <temp>
-and the source tree as <source>. For each sample of the skill, scan prints RUNTIME_PROMPT_SAMPLE <sample> <tokens>,
+show. A skill source tree keeps a rendered sample of each such prompt, a repository skill's under its .claude/skills
+included, as docs/runtime-prompts/<skill>/<name>.txt, naming the throwaway folder it was rendered in as <temp> and the
+source tree as <source>. For each sample of the skill, scan prints RUNTIME_PROMPT_SAMPLE <sample> <tokens>,
 one RUNTIME_PROMPT_READ <sample> <path> <tokens> per file of the source tree the prompt names other than a script,
 which the subagent reads on every run, and REPLY_BOUNDED <sample> yes|no, whether the prompt bounds the reply, then a
 CUE line for each candidate in the sample's order and wording: after-reply at the first text after a reply line that
@@ -3349,13 +3349,25 @@ def skill_folder(path: Path) -> Path | None:
     return None
 
 
+def samples_root(folder: Path) -> Path | None:
+    """The source tree that keeps a skill's runtime prompt samples, or None: a shipped skill's, which holds its deploy
+    metadata, or, for a repository skill under .claude/skills, the checkout holding it when that is a skill source
+    tree, which holds the source file; under a review's confinement it must lie in the snapshot."""
+    root = source_root(folder)
+    if root is not None or folder.parent.name != "skills" or folder.parent.parent.name != ".claude":
+        return root
+    checkout = folder.parent.parent.parent
+    confine(checkout / skill_menu.SOURCE_FILE)
+    return checkout if is_present(checkout / skill_menu.SOURCE_FILE) else None
+
+
 def sample_lines(runtime_prompts: list[tuple[Path, int]]) -> list[str]:
     """Measure the rendered sample of each runtime prompt once per skill, or say why a prompt has none."""
     output: list[str] = []
     measured: set[Path] = set()
     for path, line in runtime_prompts:
         folder = skill_folder(path)
-        root = None if folder is None else source_root(folder)
+        root = None if folder is None else samples_root(folder)
         if folder is None or root is None:
             output.append(f"RUNTIME_PROMPT_UNSAMPLED {posix(path)} {line} not in a skill source tree")
             continue

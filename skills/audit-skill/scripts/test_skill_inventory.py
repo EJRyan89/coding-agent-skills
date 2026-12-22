@@ -1681,6 +1681,33 @@ class ScanTests(TemporaryTestCase):
             [line for line in lines if line.startswith("RUNTIME_PROMPT_")],
         )
 
+    def test_a_repository_skill_of_a_source_tree_keeps_its_samples_in_that_tree(self) -> None:
+        # A skill under .claude/skills is the source tree's own, so its samples sit beside the shipped skills' samples;
+        # a .claude/skills folder in a checkout that is no skill source tree keeps none.
+        text = self.source_skill().read_text(encoding="utf-8")
+        skill = write(self.root / ".claude" / "skills" / "beta" / "SKILL.md", text)
+        write(self.root / "source.json", "{}")
+        samples = self.root / "docs" / "runtime-prompts" / "beta"
+        _, lines, _ = run("scan", str(skill))
+        self.assertEqual(
+            [f"RUNTIME_PROMPT_UNSAMPLED {skill.as_posix()} 4 no sample under {samples.as_posix()}"],
+            [line for line in lines if line.startswith("RUNTIME_PROMPT_")],
+        )
+
+        brief = write(samples / "brief.txt", "Write the result to <temp>/result.json.\n")
+        _, lines, _ = run("scan", str(skill))
+        self.assertEqual(
+            [f"RUNTIME_PROMPT_SAMPLE {brief.as_posix()} 10", f"REPLY_BOUNDED {brief.as_posix()} no"],
+            [line for line in lines if line.startswith(("RUNTIME_PROMPT_", "REPLY_BOUNDED"))],
+        )
+
+        other = write(self.root / "other" / ".claude" / "skills" / "beta" / "SKILL.md", text)
+        _, lines, _ = run("scan", str(other))
+        self.assertEqual(
+            [f"RUNTIME_PROMPT_UNSAMPLED {other.as_posix()} 4 not in a skill source tree"],
+            [line for line in lines if line.startswith("RUNTIME_PROMPT_")],
+        )
+
     def test_a_runtime_prompt_in_a_folder_whose_path_holds_a_space_keeps_its_line(self) -> None:
         text = self.source_skill().read_text(encoding="utf-8")
         for folder in ("space dir/my-skill", "two  spaces/my skill"):
