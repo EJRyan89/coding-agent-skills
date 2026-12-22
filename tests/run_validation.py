@@ -269,7 +269,7 @@ class PolicyLoader(unittest.TestLoader):
         if not issubclass(testCaseClass, PullRequestChecks):
             return super().loadTestsFromTestCase(testCaseClass)
         if self.without_pull_request_checks:
-            return self.suiteClass()
+            return self.suiteClass([])
         names = self.getTestCaseNames(testCaseClass)
         return self.suiteClass([testCaseClass(name, self.pull_request) for name in names])
 
