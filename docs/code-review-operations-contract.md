@@ -366,7 +366,7 @@ The request a reviewer is given, as `build_adapter_request` in `review_runtime.p
 
 #### Shared-path leads (`request.shared_path_leads`)
 
-What `prepare` found by rule about changes to functions the base branch already ran, which `review_shared_paths.py` gathers; each role is given the leads in its scope, at most 15, and an incremental re-review gathers them only from the files changed since the last review.
+What `prepare` found by rule about changes to functions the base branch already ran, which `review_shared_paths.py` gathers; each role is given the leads in its scope, at most 15, or, when it has none, a note naming how many of its candidates the run did not search, and an incremental re-review gathers them only from the files changed since the last review.
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |

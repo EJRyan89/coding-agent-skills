@@ -2233,6 +2233,21 @@ class SharedPathLeadTests(PrepareFixture):
             self.text_file("work/generic-review.prompt.md"),
         )
 
+    def test_a_search_that_cannot_finish_leaves_its_candidate_unchecked_and_its_role_told_so(self) -> None:
+        call_total_elsewhere(self)
+
+        def refuse(*_arguments: object, **_options: object) -> None:
+            raise review_runtime.RuntimeContractError("git grep could not read the head")
+
+        with mock.patch.object(rp, "search_source", refuse):
+            self.prepare()
+        self.assertEqual(
+            {"leads": [], "unchecked": ["app/service.py"]}, self.json_file("request.json")["shared_path_leads"]
+        )
+        prompt = self.text_file("work/generic-review.prompt.md")
+        self.assertIn(review_specialists.SHARED_PATH_UNCHECKED.format(count=1), prompt)
+        self.assertNotIn(review_specialists.SHARED_PATH_INTRO, prompt)
+
     def test_a_change_whose_function_no_other_file_names_has_no_lead(self) -> None:
         self.github.diff = NAMED_SERVICE_DIFF
         self.prepare()

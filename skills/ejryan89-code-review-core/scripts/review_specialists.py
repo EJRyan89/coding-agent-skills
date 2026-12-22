@@ -1571,6 +1571,14 @@ SHARED_PATH_INTRO = (
     "Changes to code the base branch already ran (leads the pipeline found by rule, not by judgment; each path, "
     "name, header, and caller a JSON string):"
 )
+# The note a role is given when its scope holds candidates for a lead but the run searched none of them.
+SHARED_PATH_UNCHECKED = (
+    "No lead was found in your scope, but the run did not search for the callers of {count} of its changes to code "
+    f"the base branch already ran: a run searches at most {MAX_CHECKED_PER_RUN} functions, and a search can fail. "
+    "Before you pass a change to a function other files may call, read the whole function and its callers in "
+    "SOURCE_ROOT and check that its new behavior does not reach deployments that do not use the feature this change "
+    "is for."
+)
 SHARED_PATH_RULE = (
     "For each lead, read the whole function in SOURCE_ROOT, not only DIFF_FILE's lines; take its base version as "
     "that function with the hunk's added lines removed and its removed lines put back; and read enough of its callers "
@@ -1617,14 +1625,15 @@ def _line_ranges(numbers: Sequence[int]) -> list[str]:
 
 def shared_path_lines(request: Mapping[str, Any], files: Sequence[str] | None) -> list[str]:
     """A prompt's block of the request's shared-path leads in `files`, every lead's file for an entrypoint's (None),
-    with the rule for judging them; none when there is no lead there."""
+    with the rule for judging them; where there is no lead there but the run left candidates there unsearched, a note
+    saying so; else nothing."""
     leads = request.get(SHARED_PATH_LEADS)
     if leads is None:
         return []
     scope = files if files is not None else [*(lead["path"] for lead in leads["leads"]), *leads["unchecked"]]
     given, left_out = role_leads(leads, scope)
     if not given:
-        return []
+        return [SHARED_PATH_UNCHECKED.format(count=left_out), ""] if left_out else []
     return [
         SHARED_PATH_INTRO,
         *(f"- {describe_lead(lead)}" for lead in given),
