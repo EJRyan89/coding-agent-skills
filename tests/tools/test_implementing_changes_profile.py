@@ -10,6 +10,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import frontmatter
+from markdown_sections import document_headings, top_level_sections
+from text_lines import LINE_BREAK
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 PROFILE = REPOSITORY_ROOT / "docs" / "implementing-changes.md"
@@ -24,15 +26,30 @@ REQUIRED_HEADINGS = (
     "Model guidance",
     "Pull requests",
 )
+# A step's heading text in implement-change's SKILL.md: its number, a full stop, and its name.
+STEP_HEADING = re.compile(r"\d+\. (.+)")
 # Sections the profile holds for this repository's own work, which the implement-change skill does not read.
 REPOSITORY_HEADINGS = ("Shared code",)
 ISSUE_TEMPLATES = REPOSITORY_ROOT / ".github" / "ISSUE_TEMPLATE"
 
 
 def headings(text: str) -> dict[str, str]:
-    """Map each second-level heading to its body."""
-    parts = re.split(r"^## (.+)$", text, flags=re.MULTILINE)
-    return {parts[index].strip(): parts[index + 1].strip() for index in range(1, len(parts), 2)}
+    """Map each second-level heading to its body, as markdown_sections' top_level_sections reads the document's own
+    sections: a heading-shaped line a code block, a list item, or a blockquote holds is its section's text."""
+    lines = LINE_BREAK.split(text)
+    return {
+        heading.group("text"): "\n".join(lines[index + 1 : end]).strip()
+        for index, heading, end in top_level_sections(lines, 2)
+    }
+
+
+def skill_steps(text: str) -> list[str]:
+    """The name of each step heading, a second-level heading STEP_HEADING matches, in order, as markdown_sections'
+    document_headings reads the document's own headings: a heading-shaped line a code block, a list item, or a
+    blockquote holds is its text."""
+    lines = LINE_BREAK.split(text)
+    names = (heading.group("text") for _, heading in document_headings(lines) if heading.group("marks") == "##")
+    return [step.group(1) for name in names if (step := STEP_HEADING.fullmatch(name))]
 
 
 class ImplementingChangesProfileTest(unittest.TestCase):
@@ -43,6 +60,15 @@ class ImplementingChangesProfileTest(unittest.TestCase):
                 self.assertIn(name, found, f"docs/implementing-changes.md lacks a '## {name}' section")
                 self.assertTrue(found[name], f"'## {name}' is empty")
         self.assertEqual(set(REQUIRED_HEADINGS + REPOSITORY_HEADINGS), set(found), "a section this suite does not hold")
+
+    def test_a_heading_shaped_line_in_a_code_block_is_its_section_s_text(self) -> None:
+        found = headings("# Title\n\n## Size gate\n\n```bash\n## Worktree\n```\n\n> ## Validation\n")
+        self.assertEqual({"Size gate": "```bash\n## Worktree\n```\n\n> ## Validation"}, found)
+
+    def test_a_step_heading_is_read_only_where_the_document_holds_it(self) -> None:
+        text = "# Skill\n\n## 1. Worktree\n\n```bash\n## 2. Fenced\n```\n\n- ## 3. Listed\n\n### 4. Deeper\n\n"
+        text += "## 5. Plan\n"
+        self.assertEqual(["Worktree", "Plan"], skill_steps(text))
 
     def test_headings_detector_reports_a_missing_section(self) -> None:
         found = headings("# Title\n\n## Size gate\n\nText.\n\n## Worktree\n\n")
@@ -56,7 +82,7 @@ class ImplementingChangesProfileTest(unittest.TestCase):
                 self.assertIn(f"*{name}*", text)
 
     def test_skill_finds_the_bug_class_before_the_fix(self) -> None:
-        steps = re.findall(r"^## \d+\. (.+)$", SKILL.read_text(encoding="utf-8"), flags=re.MULTILINE)
+        steps = skill_steps(SKILL.read_text(encoding="utf-8"))
         self.assertIn("Bug class", steps)
         self.assertLess(steps.index("Bug class"), steps.index("Implement"))
 

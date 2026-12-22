@@ -34,6 +34,7 @@ from harness import (
     manual_steps,
     probe_returning,
 )
+from markdown_sections import markdown_section
 
 from deployer import config, errors, fsops, journal, manifest, pipeline, platform_support
 from deployer.errors import DeployError
@@ -1040,11 +1041,9 @@ class RecoveryGuideTests(unittest.TestCase):
             ),
             errors.RECOVERY_SECTIONS,
         )
-        headings = re.findall(
-            r"^## (.+)$", (REPOSITORY_ROOT / "docs" / "recovery.md").read_text(encoding="utf-8"), re.MULTILINE
-        )
+        guide = (REPOSITORY_ROOT / "docs" / "recovery.md").read_text(encoding="utf-8")
         for section in errors.RECOVERY_SECTIONS:
-            self.assertIn(section, headings)
+            self.assertIsNotNone(markdown_section(guide, f"## {section}"))
 
     def test_a_section_the_guide_lacks_is_refused(self) -> None:
         with self.assertRaises(ValueError):

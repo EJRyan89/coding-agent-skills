@@ -42,6 +42,7 @@ from harness import (
     forward,
     meeting_a_replace,
 )
+from markdown_sections import markdown_section
 from pdf_tool import MINIMUMS, PdfIdentity, PdfToolRefused, parse_banner
 
 from deployer import platform_support, tools
@@ -1475,14 +1476,13 @@ class DeployWarningTests(DeployerTestCase):
 class InstallationGuideTests(unittest.TestCase):
     def test_the_section_install_messages_name_exists(self) -> None:
         guide = (REPOSITORY_ROOT / "docs" / "installation.md").read_text(encoding="utf-8")
-        self.assertIn("Installing the tools", re.findall(r"^## (.+)$", guide, re.MULTILINE))
+        self.assertIsNotNone(markdown_section(guide, "## Installing the tools"))
 
     def test_the_sections_the_setting_lines_name_exist(self) -> None:
         guide = (REPOSITORY_ROOT / "docs" / "codex-support.md").read_text(encoding="utf-8")
-        headings = re.findall(r"^## (.+)$", guide, re.MULTILINE)
         for section in ("Windows sandbox mode", "Python app execution aliases", "PowerShell app execution alias"):
             with self.subTest(section=section):
-                self.assertIn(section, headings)
+                self.assertIsNotNone(markdown_section(guide, f"## {section}"))
 
 
 class StandardCommandTests(unittest.TestCase):
