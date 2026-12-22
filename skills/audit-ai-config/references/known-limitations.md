@@ -62,7 +62,7 @@ Deterministic reconstruction covers AGENTS.md, skill shims, and copilot-instruct
 
 ## Instruction-layering analysis is incomplete
 
-Surface resolvers exist for Codex, Copilot CLI/app, JetBrains, cloud agent, code review, and VS Code. Codex nested files use correct additive-chain semantics for `AGENTS.override.md` and `AGENTS.md`; the fallback names a repository's `.codex/config.toml` gives Codex are read for the root only, and the fallback names a user's own Codex configuration gives cannot be read. The Copilot CLI/app resolver reads each source at the repository root only, not the files Copilot CLI also reads from the working directory, the directories between, and the directories in the path of a file it works on. The size cap is held for the root file only, not for the chain of nested files Codex adds below it, and against the cap the repository's `.codex/config.toml` sets, never one a user's own configuration sets. The engine does not judge whether effective sources contradict or overlap, including path-specific instructions; the skill asks the agent to review that content as a separate, labelled assessment.
+Surface resolvers exist for Codex, Copilot CLI/app, JetBrains, cloud agent, code review, and VS Code. Codex nested files use correct additive-chain semantics for `AGENTS.override.md` and `AGENTS.md`; the fallback names a repository's `.codex/config.toml` gives Codex are read for the root only, and the fallback names a user's own Codex configuration gives cannot be read. The Copilot CLI/app resolver reads each source at the repository root only, not the files Copilot CLI also reads from the working directory, the directories between, and the directories in the path of a file it works on. The size cap is held for the root file only, not for the chain of nested files Codex adds below it, and against the cap the repository's `.codex/config.toml` sets, never one a user's own configuration sets.
 
 ## Codex rules are read with Python's parser
 
@@ -111,7 +111,7 @@ artifacts rather than authority sources.
 
 - A missing `mcpServers` wrapper in `.mcp.json` or `.github/mcp.json`, non-object server entries, and non-table
   `.codex/config.toml` server entries produce warnings, not errors; a missing `servers` wrapper in `.vscode/mcp.json`
-  is an error. The audit and the handshake read each file through one reader, so they report the same problems.
+  is an error.
 - VS Code and Codex server definitions receive minimal structural validation beyond container type checks.
 - Ancestor-chain `.mcp.json` discovery is not implemented; nested `.mcp.json` files are reported as a limitation but not validated.
 - Cross-runtime parity does not cover `env_vars`, HTTP headers, or authentication fields.
@@ -127,7 +127,7 @@ Beyond the safety model in `audit-policy.md`, the engine starts no subprocess an
 
 ## Behavioral checks are heuristics
 
-The engine checks suppression language, workaround rules, and quality-gate statements (a coverage threshold, a lint severity level, or a rule that every check must pass). Quality-gate detection is a text heuristic and can miss gates phrased in other ways. Whether a repository needs a dogfooding requirement is a judgment the skill leaves to the agent.
+The engine checks suppression language, workaround rules, and quality-gate statements (a coverage threshold, a lint severity level, or a rule that every check must pass). Quality-gate detection is a text heuristic and can miss gates phrased in other ways.
 
 ## The MCP handshake covers stdio servers only
 

@@ -128,7 +128,7 @@ A path, a message, and the repository's name are text the audited repository con
 ejryan89-skill-core's `flat_text.fact_line`: a control character or line break in it, such as a newline, becomes a
 space, and each run of whitespace one space, so each fact stays on its line, and each character that renders as
 nothing, such as a bidirectional override, a zero-width space, or a variation selector, is shown as its escape, such as
-`\u202e`; its punctuation stays as it is, never a character entity. The full Markdown report, with every `INFO` finding, is the default output.
+`\u202e`; its punctuation stays as it is, never a character entity.
 
 ### JSON (for CI integration)
 
@@ -202,4 +202,4 @@ These are emitted per surface when static validation is insufficient:
 
 ## No Remediation
 
-The audit never fixes findings. Remediation is a manual fix; `generated-layout.md` describes the generated files the checks expect.
+`generated-layout.md` describes the generated files the checks expect.
