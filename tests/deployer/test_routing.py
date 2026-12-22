@@ -261,7 +261,7 @@ class DeployUsageErrorTests(DeployerTestCase):
         self.assert_usage_error(("--migrate-from", "test/skills"), "ERROR: --migrate-from must name a different source")
 
     def test_a_migration_source_id_longer_than_a_source_id_may_be_is_a_usage_error(self) -> None:
-        # #4155: no manifest or source.json can hold an ID past 128 characters, so --migrate-from refuses one as it
+        # No manifest or source.json can hold an ID past 128 characters, so --migrate-from refuses one as it
         # refuses a malformed one, and an ID of exactly 128 characters goes on to the manifest. Built from literals,
         # not from the length constant under test.
         longest = "a/" + "b" * 126
