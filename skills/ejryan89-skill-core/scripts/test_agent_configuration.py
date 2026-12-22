@@ -36,6 +36,13 @@ from agent_configuration import held_code_path, is_agent_instruction_path, names
         # Claude Code's project MCP servers, in any folder.
         (True, ".mcp.json"),
         (True, "sub/.MCP.json"),
+        # Copilot CLI's MCP servers, language servers, and extensions in a `.github` folder.
+        (True, ".github/mcp.json"),
+        (True, "nested/.GitHub/MCP.JSON"),
+        (True, ".github/lsp.json"),
+        (True, "nested/.github/LSP.json"),
+        (True, ".github/extensions/x/extension.mjs"),
+        (True, "nested/.github/Extensions/x/README.md"),
         (False, "src/app.py"),
         (False, ".github/workflows/ci.yml"),
         (False, "dot-claude/x.py"),
@@ -46,6 +53,11 @@ from agent_configuration import held_code_path, is_agent_instruction_path, names
         (False, "hooks/guard.json"),
         (False, "docs/mcp.json"),
         (False, "copilot/settings.json"),
+        # A settings file of that name outside a `.github` folder's top, and an extensions folder outside `.github`.
+        (False, "docs/lsp.json"),
+        (False, ".github/workflows/mcp.json"),
+        (False, ".github/config/lsp.json"),
+        (False, "extensions/x/extension.mjs"),
     ],
 )
 def test_a_path_is_agent_configuration_by_its_case_folded_folders_and_name(expected: bool, relative: str) -> None:
