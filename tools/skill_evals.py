@@ -42,12 +42,15 @@ there, at its path in both trees, each of the reviewer's files from this checkou
 but its regression suites, and every file its manifest declares. A condition's `reads` add none, since they name what
 its script reads of the reviewed tree. The copy is removed when the run ends, however it ends, and the fixture itself is
 never written. The run starts review-prs on the copy, and its rows are the reviewer's. A reviewer the checkout lacks, a
-file it declares that the checkout lacks, or a fixture already holding a file the run places, fails the load. Such a
-fixture may hold a file of its trees under its name with `.fixture` appended, which the copy drops: this repository's
-reviewers review its Python, which validation would otherwise lint and type-check as this repository's own, each
-module under its bare name, shadowing the real one of that name. A held file named `.fixture` alone, one beside the
-file it is restored to, or one restored to a file the run places fails the load, and so does one in any other
-scenario's fixture, which is reviewed in place.
+file it declares that the checkout lacks, or a fixture already holding a file the run places, fails the load.
+Any fixture may hold a file of its trees under its name with `.fixture` appended, which a run's copy drops: Python the
+fixture reviews or runs, such as this repository's own code a reviewer reviews or a condition script a fixture's
+manifest names, which validation would otherwise lint and type-check as this repository's own, each module under its
+bare name, shadowing the real one of that name. A fixture that holds such a file is copied into a throwaway folder
+outside the home as a reviewer's is, its held files restored there and nothing placed unless it is a reviewer's, and
+the copy is removed when the run ends; one that holds none is reviewed in place. The load reads the change as the copy
+holds it. A held file named `.fixture` alone, one beside the file it is restored to, or one restored to a file the run
+places fails the load.
 The scenario.json:
 
   {"skill": "<skill>", "mode": "initial" | "re-review",
