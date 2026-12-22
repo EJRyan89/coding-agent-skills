@@ -2160,8 +2160,8 @@ class BashTests(GuardFixture):
                     self.assertIsNone(self.decide("Bash", agent=f"agent-{ord(quote)}", command=written))
 
     def test_a_run_folder_holding_each_piece_prepare_accepts_keeps_both_source_commands(self) -> None:
-        # One case of each piece of #4208's corpus through the hook's own judgment, with a real run folder: a run path
-        # prepare accepts gives commands the guard allows. Windows names no file with `*` or `?`.
+        # One case of each piece of the builder corpus through the hook's own judgment, with a real run folder: a run
+        # path prepare accepts gives commands the guard allows. Windows names no file with `*` or `?`.
         for number, piece in enumerate(dict.fromkeys(CORPUS_PIECES)):
             folder = self.root / f"x{piece}y" / "code-review-run-e"
             if "\0" in piece or guard.unquotable_command_path("run", folder) is not None:

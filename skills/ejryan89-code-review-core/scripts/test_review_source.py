@@ -75,7 +75,7 @@ def filled(command: str, value: str) -> str:
 # punctuation a shell reads (a space, a single quote, a backslash alone and two in a row, `%`, `!`, `&`, `;`, `#`, and
 # parentheses), with a letter outside ASCII. A builder's output and the guard's reading of it are held to each other
 # over every one, at the start, in the middle, and at the end of a name, so a fix to one side that the other does not
-# follow fails here (#4208).
+# follow fails here.
 CORPUS_PIECES = (
     *review_guard.QUOTE_BREAK_NAMES,
     *review_guard.VALUE_BREAK_NAMES,
@@ -2094,7 +2094,7 @@ class ConfiguredExclusionTests(LazySnapshotFixture):
 
 class BuilderJudgeTests(unittest.TestCase):
     """Each command builder's output read back through the reviewer guard's reader, over every name of
-    `corpus_names` (#4208)."""
+    `corpus_names`."""
 
     VALUES: ClassVar[dict[str, str]] = {"path": "app/Service.cs", "pattern": "def main"}
 
