@@ -3864,12 +3864,26 @@ class PluginScopeTests(GuardFixture):
         self.assert_no_claim()
 
     def test_a_plugin_that_cannot_be_told_counts_and_marks_nothing(self) -> None:
+        # The claim is made first, so a count or a mark the manifest's failure did not stop would land in its log: a
+        # diff read counted, or the attempt marked ended, for a reviewer the guard cannot tell is the plugin's.
+        diff = self.run_directory / "work" / "csharp-review.diff"
+        diff.write_text("".join(f"+ {number} | line\n" for number in range(1, 41)), encoding="utf-8")
+        self.claim()
+        log = guard.read_log(self.run_directory, "csharp-review", 0)
+        claimed = log.read_text("utf-8")
         unreadable = ValueError("/plugin/.claude-plugin/plugin.json names no plugin")
-        event = {"tool_name": "Read", "tool_input": {"file_path": self.prompt()}, "agent_id": AGENT}
+        read = json.dumps(read_event(diff, 1, 10, 41))
         with mock.patch.object(guard, "plugin_name", side_effect=unreadable):
-            self.assertEqual(0, guard.post(json.dumps(event)))
+            self.assertEqual(0, guard.post(read))
             self.assertEqual(0, guard.stop(json.dumps({"agent_id": AGENT})))
-        self.assert_no_claim()
+        self.assertEqual(claimed, log.read_text("utf-8"), "no diff entry and no ended entry")
+        # With the manifest read, the same calls count the read and mark the attempt, so the calls above reached both.
+        self.assertEqual(0, guard.post(read))
+        self.assertEqual(0, guard.stop(json.dumps({"agent_id": AGENT})))
+        self.assertEqual(
+            [{"diff": [1, 10, 41]}, guard.ENDED_ENTRY],
+            [json.loads(line) for line in log.read_text("utf-8").splitlines()][-2:],
+        )
 
     def plugin_decide(self, tool: str, agent: str | None, agent_type: str | None, **tool_input: object) -> str | None:
         event: dict[str, Any] = {"tool_name": tool, "tool_input": tool_input, "cwd": str(self.outside_cwd)}
