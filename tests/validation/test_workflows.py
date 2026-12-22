@@ -2569,6 +2569,22 @@ def test_the_mutation_jobs_make_the_mutants_on_linux_run_both_legs_and_join_them
             MUTATION.replace(MUTATION_DEAL, ""), "the workflow's jobs", id="legs that measure their own reach again"
         ),
         pytest.param(
+            MUTATION.replace(
+                "  linux:\n    name: Mutation gate on Linux\n    needs: deal\n",
+                "  linux:\n    name: Mutation gate on Linux\n    needs: select\n",
+            ),
+            "linux job's needs",
+            id="a leg needing the select job instead of the deal",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "  windows:\n    name: Mutation gate on Windows\n    needs: deal\n",
+                "  windows:\n    name: Mutation gate on Windows\n",
+            ),
+            "windows job's needs",
+            id="a leg needing nothing",
+        ),
+        pytest.param(
             MUTATION.replace("    if: needs.select.outputs.linux_reach != '[]'\n", ""),
             "reach-linux job's if",
             id="a reach job with no shard dealt",
