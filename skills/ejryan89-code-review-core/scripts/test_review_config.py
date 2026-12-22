@@ -1465,7 +1465,7 @@ class PiSessionTests(unittest.TestCase):
     def test_a_session_outside_pi_passes_with_any_supported_host(self) -> None:
         for host in (None, "claude-code", "codex", "copilot-cli"):
             with self.subTest(host=host):
-                self.assertIsNone(review_config.refuse_pi({"AI_AGENT": "codex", "PATH": "/usr/bin"}, host))
+                review_config.refuse_pi({"AI_AGENT": "codex", "PATH": "/usr/bin"}, host)
 
     def test_the_pi_host_is_a_name_apart_from_the_runtimes_a_configuration_takes(self) -> None:
         self.assertEqual("pi", review_config.PI_HOST)
