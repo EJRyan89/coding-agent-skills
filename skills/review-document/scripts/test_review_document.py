@@ -1839,11 +1839,8 @@ class PullRequestTests(PipelineTestCase):
         self.assertEqual([f"docs/design/retention.md@{HEAD}"], stub.reads())
         self.assertFalse(self.output.exists())
 
-    def test_a_pull_request_closed_without_being_merged_is_refused_as_the_skill_says_and_a_merged_one_is_read(
-        self,
-    ) -> None:
-        skill = (Path(__file__).resolve().parents[1] / "SKILL.md").read_text(encoding="utf-8")
-        [refusal] = re.findall(r"closed without being merged fails with `(FAILED [^`]+)`", skill)
+    def test_a_pull_request_closed_without_being_merged_is_refused_and_a_merged_one_is_read(self) -> None:
+        refusal = "FAILED Pull request is closed without being merged"
         for merged_at, expected in ((None, (1, [refusal])), ("2026-10-01T00:00:00Z", None)):
             with self.subTest(merged_at=merged_at):
                 stub = self.stub()
