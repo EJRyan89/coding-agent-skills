@@ -1676,7 +1676,7 @@ or removed fails validation until its pattern follows it.
   link, pipe, or device is opened to decide; and `ds_store:is_ds_store`, the one test of the file Finder writes there,
   by its name and its header, which the deployer's tree hash and agents listing apply to a regular file. A checkout's
   untracked files, which git lists sidecars among, are read through `git_worktrees:changes` or
-  `git_worktrees:untracked_files`, or validation's `validation_support:untracked_paths`, each of which drops what
+  `git_worktrees:untracked_files`, or validation's `tests.validation.validation_support:untracked_paths`, each of which drops what
   `file_presence:untracked_sidecars` finds; a tracked file, a sidecar committed by mistake included, stays a change.
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_folder_walk.py::SidecarTests`,
   `skills/ejryan89-skill-core/scripts/test_apple_double.py::SidecarTests`,
