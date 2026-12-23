@@ -6,38 +6,39 @@ git archive, which writes each file as a checkout would. The row on readers of a
 Decisions records why both stay. This policy names every place in the repository that runs git archive, ls-tree,
 cat-file, show, grep, diff, diff-tree, diff-index, log, format-patch, or whatchanged, or, in words known to be git's,
 any subcommand NON_READER_SUBCOMMANDS does not name, or one of NON_READER_OPTIONS, a non-reader git gives an option that
-writes a patch, given any option it does not name or an unread one, which gives a checkout's bytes, or names a GitHub
-endpoint that reads a commit's tree, by its module and its scope, with the bytes it promises, and fails on a reader the
-catalogue does not name, on one whose reads no longer give the bytes its entry promises, and on an entry that names no
-reader, so a change to one reader is made with the others in view. archive gives a checkout's bytes, and so does a grep
-that reads the working tree, given --no-index or no revision before `--`, as git reads its options, its pattern, and its
-revisions, and not --cached, the last of each option and its negation deciding; ls-tree gives entries, and so does
-cat-file given -e, -s, -t, or --batch-check; any other cat-file, show of blobs, or grep gives the committed bytes. Each
-of ls-tree, cat-file, a show of blobs, and grep gives entries or the committed bytes only given options its catalogue
-names, LS_TREE_OPTIONS, CAT_FILE_OPTIONS, SHOW_BLOB_OPTIONS, or GREP_LONG and GREP_SHORT, each spelled whole, none of
-them --filters or --textconv, which apply what a checkout applies; any other option, an abbreviation of a known one
-included, gives a checkout's bytes. A diff's listing gives entries where git writes no patch beside it and every option
-is one the policy knows, --name-only or --name-status, or --raw or the plumbing's default beside only options
-DIFF_NO_PATCH names; a diff's patch gives the committed bytes only where it compares two commits' trees with no textconv
-or external driver, as DIFF_PLUMBING's comment says, never diff-index's, which compares a tree with the index or the
-working tree, and a checkout's bytes in every other shape, one the policy cannot place included: a revision is placed
-only before `--`, as a literal, an f-string that opens with text, or any value between --end-of-options and `--`, where
-git reads no option and no path, and an option word only where DIFF_FLAGS or DIFF_TAKES_NEXT names it, so any other, an
-abbreviation of a known one included, leaves the shape unplaced. Before any reader gives entries or the committed bytes,
-no word before --end-of-options, or a grep's `--`, may be an unread starred value or a word whose text opens with `-`
-after an unread part, either of which may be any option. A show is of blobs only where each object it names is a path
-after its revision's `:` outside any `{...}` group, so `HEAD@{10:00}` names a commit; an object that opens with `:`
-names the index's blob, of which a show or a diff gives a checkout's bytes, unless it opens with `:/`, a search of
-messages, which names a commit; of a commit, or of no object, it writes the commit's patch, so it gives entries given
-only options LOG_NO_PATCH names and one of SHOW_FORMATS, which replaces the patch with a listing, the committed bytes
-given --no-textconv and --no-ext-diff last and only options the policy knows, and a checkout's bytes otherwise. log and
-whatchanged give entries given only options LOG_NO_PATCH names and a checkout's bytes given any other, a patch's among
-them, and format-patch, which always writes a patch, a checkout's bytes. GitHub's tarball and zipball endpoints and
-github.com's archive downloads give a checkout's bytes, since GitHub builds them as git archive does; its contents,
-readme, and blobs endpoints and its raw files give the committed bytes; its trees endpoint gives entries. An archive
-gives the committed bytes only in a scope that calls the check CHECKED_READERS names for it, a function its module
-defines, such as verify_github_tarball, which refuses a tarball whose members are not exactly the blobs of the commit's
-tree; the policy fails an entry there whose scope no longer calls its check, or reads no archive.
+writes a patch or reads a tree's entries or a file's bytes, given any option it does not name or an unread one, which
+gives a checkout's bytes, or names a GitHub endpoint that reads a commit's tree, by its module and its scope, with the
+bytes it promises, and fails on a reader the catalogue does not name, on one whose reads no longer give the bytes its
+entry promises, and on an entry that names no reader, so a change to one reader is made with the others in view. archive
+gives a checkout's bytes, and so does a grep that reads the working tree, given --no-index or no revision before `--`,
+as git reads its options, its pattern, and its revisions, and not --cached, the last of each option and its negation
+deciding; ls-tree gives entries, and so does cat-file given -e, -s, -t, or --batch-check; any other cat-file, show of
+blobs, or grep gives the committed bytes. Each of ls-tree, cat-file, a show of blobs, and grep gives entries or the
+committed bytes only given options its catalogue names, LS_TREE_OPTIONS, CAT_FILE_OPTIONS, SHOW_BLOB_OPTIONS, or
+GREP_LONG and GREP_SHORT, each spelled whole, none of them --filters or --textconv, which apply what a checkout applies;
+any other option, an abbreviation of a known one included, gives a checkout's bytes. A diff's listing gives entries
+where git writes no patch beside it and every option is one the policy knows, --name-only or --name-status, or --raw or
+the plumbing's default beside only options DIFF_NO_PATCH names; a diff's patch gives the committed bytes only where it
+compares two commits' trees with no textconv or external driver, as DIFF_PLUMBING's comment says, never diff-index's,
+which compares a tree with the index or the working tree, and a checkout's bytes in every other shape, one the policy
+cannot place included: a revision is placed only before `--`, as a literal, an f-string that opens with text, or any
+value between --end-of-options and `--`, where git reads no option and no path, and an option word only where DIFF_FLAGS
+or DIFF_TAKES_NEXT names it, so any other, an abbreviation of a known one included, leaves the shape unplaced. Before
+any reader gives entries or the committed bytes, no word before --end-of-options, or a grep's `--`, may be an unread
+starred value or a word whose text opens with `-` after an unread part, either of which may be any option. A show is of
+blobs only where each object it names is a path after its revision's `:` outside any `{...}` group, so `HEAD@{10:00}`
+names a commit; an object that opens with `:` names the index's blob, of which a show or a diff gives a checkout's
+bytes, unless it opens with `:/`, a search of messages, which names a commit; of a commit, or of no object, it writes
+the commit's patch, so it gives entries given only options LOG_NO_PATCH names and one of SHOW_FORMATS, which replaces
+the patch with a listing, the committed bytes given --no-textconv and --no-ext-diff last and only options the policy
+knows, and a checkout's bytes otherwise. log and whatchanged give entries given only options LOG_NO_PATCH names and a
+checkout's bytes given any other, a patch's among them, and format-patch, which always writes a patch, a checkout's
+bytes. GitHub's tarball and zipball endpoints and github.com's archive downloads give a checkout's bytes, since GitHub
+builds them as git archive does; its contents, readme, and blobs endpoints and its raw files give the committed bytes;
+its trees endpoint gives entries. An archive gives the committed bytes only in a scope that calls the check
+CHECKED_READERS names for it, a function its module defines, such as verify_github_tarball, which refuses a tarball
+whose members are not exactly the blobs of the commit's tree; the policy fails an entry there whose scope no longer
+calls its check, or reads no archive.
 
 What counts as a reader's git words, in every Python file outside the suites, the root conftest.py, and tests/fixtures/:
 the items of each list or tuple literal, and the positional arguments of each call whose name says git, as
@@ -52,15 +53,15 @@ of words; and such a tuple the module splices into words it reads, a list, a tup
 a diff where it is spliced, not at its binding; and each call of a method named file_at, GitClient's reader of a file's
 committed bytes. Words known to be git's are a call's named for git itself or for a method of runtime_support's
 GIT_ARGUMENT_METHODS, as `git.output`, the first list or tuple such a method is given, a list or tuple whose first item
-is the string literal `git`, other than a subscript's, a shell's command, and a script's; another method of a git
-client, as `commit_of`, names its own subcommand. A first word that names the git program itself, as in
-`["git", "archive", ...]`, is passed over, and git_client.subcommand reads past git's own options to the subcommand. The
-command string of each call_tables PROCESS_STARTS runner that runs it through a shell, and each Bash or PowerShell
-script outside the suites, are read by ejryan89-skill-core's git_subcommands, through skill_layout's
-script_git_subcommands for a script. A GitHub endpoint is read from the text each string expression in a Python file
-renders, as python_checks reads one: a string literal, an f-string, or a `%`, `+`, or `.format` of one, each part it
-formats read as one word, so `f"...{repository}/tarball/{commit}"` after the API's repository path is read in the scope
-that writes it, whatever call then hands it to GitHubClient or gh api.
+is a string literal that names the git program, as `git` or `/usr/bin/git`, other than a subscript's, a shell's command,
+and a script's; another method of a git client, as `commit_of`, names its own subcommand. A first word that names the
+git program itself, as in `["git", "archive", ...]`, is passed over, and git_client.subcommand reads past git's own
+options to the subcommand. The command string of each call_tables PROCESS_STARTS runner that runs it through a shell,
+and each Bash or PowerShell script outside the suites, are read by ejryan89-skill-core's git_subcommands, through
+skill_layout's script_git_subcommands for a script. A GitHub endpoint is read from the text each string expression in a
+Python file renders, as python_checks reads one: a string literal, an f-string, or a `%`, `+`, or `.format` of one, each
+part it formats read as one word, so `f"...{repository}/tarball/{commit}"` after the API's repository path is read in
+the scope that writes it, whatever call then hands it to GitHubClient or gh api.
 
 Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows:
 - A subcommand that only a value names, as `verb` in `git.output([verb, commit])`, is not read, and a list or tuple no
@@ -81,6 +82,8 @@ Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows
   that answers with an object's size and a log's listing among them; a non-reader there is read with no words, so one of
   NON_READER_OPTIONS given an option that writes a patch, as `git status -v`, reads as none, a form no repository script
   writes.
+- A fast-import's commands on its stdin, as `cat-blob` and `ls`, and the atoms of a `--format` value given to
+  for-each-ref, branch, or tag, as `%(raw)`, are not read, so each reads as none, forms no repository code writes.
 - A git a shell function or array runs with the words it is given, as `g() { git -C x "$@"; }`,
   `cmd=(git archive HEAD); "${cmd[@]}"`, `"$GIT" archive`, or `& git @args`, is not read at its callers.
 - A grep whose words one list or tuple literal ends before `--` is read as one over a commit, since a revision may
@@ -495,15 +498,22 @@ NON_READER_SUBCOMMANDS = frozenset(
     }
 )
 # The options of the non-readers git gives an option that writes a patch, as `status -v`, `commit -v`, and `-p` on add,
-# checkout, and restore do, each the repository passes, spelled whole: given any other option, an abbreviation, or an
-# unread word before `--`, such a non-reader reads as a checkout's bytes. git gives the other NON_READER_SUBCOMMANDS no
-# option that writes a file's bytes, so they read as none whatever their words; reset and stash, which take -p too, are
-# no non-readers, so words known to be git's read them as a checkout's bytes.
+# checkout, and restore do, or one that reads a tree's entries or a file's bytes, as `rev-list --objects`, `ls-files
+# --with-tree`, and `config --blob` do, each the repository passes, spelled whole: given any other option, an
+# abbreviation, or an unread word before `--`, such a non-reader reads as a checkout's bytes. git gives the other
+# NON_READER_SUBCOMMANDS no option that writes a file's bytes or lists a tree's entries, so they read as none whatever
+# their words; reset and stash, which take -p too, are no non-readers, so words known to be git's read them as a
+# checkout's bytes.
 NON_READER_OPTIONS = {
     "add": frozenset({"-A", "--force"}),
     "checkout": frozenset({"-q", "--detach"}),
     "commit": frozenset({"-m", "--message", "-am", "-q", "--quiet", "--no-verify"}),
+    "config": frozenset({"--add", "--file", "--get", "--get-all", "--list", "--local", "-z"}),
+    "ls-files": frozenset({"--cached", "--exclude-standard", "--full-name", "--others", "-s", "-v", "-z"}),
     "restore": frozenset(),
+    "rev-list": frozenset(
+        {"--count", "--first-parent", "--ignore-missing", "--left-right", "--max-count", "--not", "--parents", "--skip"}
+    ),
     "status": frozenset({"--porcelain"}),
 }
 # The word after which git reads every word up to `--` as a revision, never an option, and `--`, after which it reads
@@ -699,7 +709,8 @@ def _words(values: Sequence[ast.expr], spliced: Mapping[str, tuple[str, ...]] | 
 
 def _reads(words: Sequence[str], line: int = 0, *, git: bool = False) -> tuple[str, str] | None:
     """The tree-reading subcommand git words run, as `git <subcommand>`, and the bytes it gives, or None for words that
-    run none. Words known to be git's, `git`, read any subcommand NON_READER_SUBCOMMANDS does not name as a checkout's
+    run none, a word that names the git program itself among them, since git has no such subcommand. Words known to be
+    git's, `git`, read any subcommand NON_READER_SUBCOMMANDS does not name as a checkout's
     bytes; other words, a list no git call is given, only one of READER_SUBCOMMANDS. A reader of blobs or entries
     gives either only given options its catalogue names, each spelled whole, and none unread. Raises UnreadCommand,
     naming `line`, for a grep given an abbreviated long option."""
@@ -709,7 +720,11 @@ def _reads(words: Sequence[str], line: int = 0, *, git: bool = False) -> tuple[s
     subcommand = words[index]
     reader = f"{GIT} {subcommand}"
     if subcommand not in READER_SUBCOMMANDS:
-        if not git or runtime_support.SUBCOMMAND_NAME.fullmatch(subcommand) is None:
+        if (
+            not git
+            or runtime_support.SUBCOMMAND_NAME.fullmatch(subcommand) is None
+            or powershell_program(subcommand) == GIT
+        ):
             return None
         if subcommand in NON_READER_OPTIONS:
             return None if _known_options(words[index + 1 :], NON_READER_OPTIONS[subcommand]) else (reader, CHECKOUT)
@@ -1160,11 +1175,12 @@ def python_tree_reads(
 
 
 def _opens_with_git(values: Sequence[ast.expr]) -> bool:
-    """Whether a list's or tuple's first item is the string literal `git`, as in
-    `subprocess.run(["git", "blame", path])`, whose words are git's wherever the list is passed; a subscript's, as
-    `Literal["git", ...]`, is a type or an index, never a command, and python_tree_reads passes it over."""
+    """Whether a list's or tuple's first item is a string literal that names the git program, as `_words` reads one, as
+    in `subprocess.run(["git", "blame", path])` or `["/usr/bin/git", ...]`, whose words are git's wherever the list is
+    passed; a subscript's, as `Literal["git", ...]`, is a type or an index, never a command, and python_tree_reads
+    passes it over."""
     first = values[0] if values else None
-    return isinstance(first, ast.Constant) and first.value == GIT
+    return isinstance(first, ast.Constant) and isinstance(first.value, str) and powershell_program(first.value) == GIT
 
 
 def _runs_git_words(function: ast.expr) -> bool:

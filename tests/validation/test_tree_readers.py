@@ -519,7 +519,69 @@ class TreeReaderFixtures(TreeReaderCase):
             ),
             "the restore the repository runs": ("py", "git.output(['restore', '--', 'a'])", None),
             "a commit given a message an f-string formats": ("py", "git.output(['commit', f'--message={mode}'])", None),
-            # git gives the other non-readers no option that writes a file's bytes, so any words leave them none.
+            # rev-list, ls-files, and config are non-readers only given options NON_READER_OPTIONS names.
+            "a git client's rev-list given --objects": (
+                "py",
+                "git.output(['rev-list', '--objects', commit])",
+                CHECKOUT,
+            ),
+            "a git client's rev-list given --objects-edge": (
+                "py",
+                "git.output(['rev-list', '--objects-edge', commit])",
+                CHECKOUT,
+            ),
+            "a rev-list given an unread starred value": ("py", "git.output(['rev-list', *verb, commit])", CHECKOUT),
+            "a git client's ls-files given a tree": (
+                "py",
+                "git.output(['ls-files', f'--with-tree={commit}'])",
+                CHECKOUT,
+            ),
+            "a git client's config read from a blob": (
+                "py",
+                "git.output(['config', '--blob', f'{commit}:.gitmodules', '--list'])",
+                CHECKOUT,
+            ),
+            "the rev-list the repository runs": (
+                "py",
+                "git.output(['rev-list', '--parents', '--ignore-missing', '--end-of-options', *verb, f'^{commit}'])",
+                None,
+            ),
+            "the rev-list's count the repository runs": (
+                "py",
+                "git.output(['rev-list', '--count', '--first-parent', '--left-right', '--max-count=1', '--not', mode])",
+                None,
+            ),
+            "the rev-list's skip the repository runs": (
+                "py",
+                "git.output(['rev-list', f'--skip={mode}', commit])",
+                None,
+            ),
+            "the ls-files the repository runs": (
+                "py",
+                "git.output(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--full-name'])",
+                None,
+            ),
+            "the ls-files of the index's stages the repository runs": (
+                "py",
+                "git.output(['ls-files', '-s', '-v'])",
+                None,
+            ),
+            "the config the repository runs": (
+                "py",
+                "git.output(['config', '--local', '--get-all', '-z', 'a.b'])",
+                None,
+            ),
+            "the config the repository writes": (
+                "py",
+                "git.output(['config', '--file', mode, '--add', 'a.b', 'c'])",
+                None,
+            ),
+            "the config the repository lists": ("py", "git.output(['config', '--get', '--list'])", None),
+            # Stated limits: a fast-import's stdin commands and a format's atoms are not read.
+            "a fast-import's stdin commands": ("py", "git.output(['fast-import', '--quiet', '--cat-blob-fd=1'])", None),
+            "a for-each-ref format's atoms": ("py", "git.output(['for-each-ref', '--format=%(raw)', 'refs/x/'])", None),
+            "a branch format's atoms": ("py", "git.output(['branch', '--format=%(raw)'])", None),
+            # git gives the other non-readers no option that writes a file's bytes or lists a tree's entries.
             "a rev-parse given any words": ("py", "git.output(['rev-parse', '--frobnicate', *verb])", None),
             "a push given an unread starred value": ("py", "git.output(['push', '-q', *verb, 'fork'])", None),
             # A stated limit: a script's or shell's non-reader is read by its subcommand alone.
@@ -534,6 +596,9 @@ class TreeReaderFixtures(TreeReaderCase):
                 CHECKOUT,
             ),
             "a list that opens with git, given to no call": ("py", "words = ('git', 'range-diff', commit)", CHECKOUT),
+            "a list that opens with git's path": ("py", "subprocess.run(['/usr/bin/git', 'blame', commit])", CHECKOUT),
+            "a list that opens with git.exe": ("py", "subprocess.run(['git.exe', 'blame', commit])", CHECKOUT),
+            "a list that opens with Git": ("py", "subprocess.run(['Git', 'blame', commit])", CHECKOUT),
             "a runner's arguments that open with git": ("py", "runner('git', 'blame', commit)", None),
             "a subscript that opens with git": ("py", "kind = Literal['git', 'blame']", None),
             "a program's name before its command": ("py", "programs = [('Git', 'git'), ('GitHub CLI', 'gh')]", None),
