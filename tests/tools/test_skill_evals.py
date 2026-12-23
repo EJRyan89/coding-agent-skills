@@ -3798,16 +3798,19 @@ class RunPieceTests(unittest.TestCase):
         started = f"{home.as_posix()}/.claude/skills/review-prs/../ejryan89-code-review-core/scripts/"
         resolved = f"{home / '.claude' / 'skills' / 'ejryan89-code-review-core' / 'scripts'}{os.sep}"
         python = platform_support.PYTHON
+        # One value, the grants joined by commas, since Claude Code stops a launch on some lists given as several.
         self.assertEqual(
             [
-                f'{shell}({python} -B "{folder}{script}" {subcommand} --run *)'
-                for folder in dict.fromkeys([started, resolved])
-                for script, subcommand in (
-                    ("review_pipeline.py", "validate-result"),
-                    ("review_source.py", "source-file"),
-                    ("review_source.py", "source-search"),
+                ",".join(
+                    f'{shell}({python} -B "{folder}{script}" {subcommand} --run *)'
+                    for folder in dict.fromkeys([started, resolved])
+                    for script, subcommand in (
+                        ("review_pipeline.py", "validate-result"),
+                        ("review_source.py", "source-file"),
+                        ("review_source.py", "source-search"),
+                    )
+                    for shell in ("Bash", "PowerShell")
                 )
-                for shell in ("Bash", "PowerShell")
             ],
             command[command.index("--allowedTools") + 1 :],
         )
@@ -3848,11 +3851,37 @@ class RunPieceTests(unittest.TestCase):
 
     def test_a_home_whose_path_holds_a_star_is_refused_before_anything_is_deployed(self) -> None:
         home = self.root / "a*b" / "haiku"
-        reason = skill_evals_runs.prepare_home(home, "haiku", fake_deploy)
+        reason = skill_evals_runs.prepare_home(home, "haiku", fake_deploy, ["review-document"])
         self.assertEqual(
             f"the home's path {home.as_posix()} holds a *, which a reviewer's grant would read as any text", reason
         )
         self.assertFalse(home.parent.exists())
+
+    def test_a_home_whose_reviewer_grant_would_run_into_the_next_is_refused_before_anything_is_deployed(self) -> None:
+        # A ) in the home's path closes the grant's parenthesis early, so the space after it would end the grant, and
+        # the rest would run into the grants after it once they are joined into the one --allowedTools value.
+        home = self.root / "a)b" / "haiku"
+        deployed: list[Path] = []
+
+        def deploy(target: Path, source: Path) -> tuple[int, str]:
+            deployed.append(target)
+            return fake_deploy(target, source)
+
+        reason = skill_evals_runs.prepare_home(home, "haiku", deploy, ["review-document"])
+        grant = (
+            f'Bash({platform_support.PYTHON} -B "{home.as_posix()}/.claude/skills/review-document/../'
+            'ejryan89-code-review-core/scripts/review_pipeline.py" validate-result --run *)'
+        )
+        self.assertEqual(
+            f"the grant {grant!r} has a comma or a space outside its parentheses, so joined into the one "
+            "--allowedTools value it would run into the grants beside it; write it with its parentheses balanced and "
+            "no comma, space, or backslash outside them",
+            reason,
+        )
+        self.assertEqual([], deployed)
+        self.assertFalse(home.parent.exists())
+        # A trigger scenario's skill starts no reviewer, so a home that runs only those checks no grant.
+        self.assertIsNone(skill_evals_runs.prepare_home(self.root / "c)d" / "haiku", "haiku", fake_deploy, []))
 
     def test_the_session_model_is_the_strongest_and_one_of_the_models(self) -> None:
         self.assertEqual(
@@ -5183,6 +5212,25 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn("cannot be passed with --agents: the home has no", lines[-1])
         self.assertEqual([], claude.calls)
 
+    def test_a_home_that_breaks_a_reviewer_grant_stops_the_run_before_any_home_is_deployed(self) -> None:
+        deployed: list[Path] = []
+
+        def deploy(home: Path, source: Path) -> tuple[int, str]:
+            deployed.append(home)
+            return fake_deploy(home, source)
+
+        def make_home() -> Path:
+            home = self.root / "a)b"
+            home.mkdir()
+            return home
+
+        claude = StubClaude(self)
+        status, lines = self.evaluate([], self.seams(claude, deploy=deploy, make_home=make_home))
+        self.assertEqual(1, status)
+        self.assertTrue(lines[-1].startswith("DEPLOY_FAILED haiku \"the grant 'Bash("), lines)
+        self.assertIn("has a comma or a space outside its parentheses", lines[-1])
+        self.assertEqual(([], []), (deployed, claude.calls))
+
     def test_a_run_without_a_record_fails_its_expectations_keeps_the_home_and_records_not_run(self) -> None:
         status, lines = self.evaluate(["--write", "--jobs", "2"], self.seams(StubClaude(self, review=False)))
         self.assertEqual(1, status)
@@ -6334,6 +6382,19 @@ def named_scenarios(*names: str) -> list[Scenario]:
         Scenario(skill="alpha", name=name, directory=Path(name), mode="initial", prior=None, expectations=())
         for name in names
     ]
+
+
+def test_the_reviewed_skills_are_each_skill_a_review_scenario_runs_once_in_order_and_no_trigger_only_skill() -> None:
+    def scenario(skill: str, name: str, mode: str) -> Scenario:
+        return Scenario(skill=skill, name=name, directory=Path(name), mode=mode, prior=None, expectations=())
+
+    scenarios = [
+        scenario("trigger-only", "starts", skill_evals_scenarios.TRIGGER),
+        scenario("alpha", "first", "initial"),
+        scenario("alpha", "second", "re-review"),
+        scenario("beta", "third", "initial"),
+    ]
+    assert skill_evals.reviewed_skills(scenarios) == ["alpha", "beta"]
 
 
 def sampled_outcomes(passed: dict[tuple[str, str, int | None], bool]) -> list[Outcome]:
@@ -7753,7 +7814,10 @@ def test_a_synthesis_run_starts_review_insights_on_its_range_and_repository_and_
     script = home / ".claude" / "skills" / "review-insights" / "scripts" / "review_insights.py"
     granted = arguments[arguments.index("--allowedTools") + 1 :]
     assert granted == [
-        f'{shell}({platform_support.PYTHON} -B "{script}" synthesize --report *)' for shell in ("Bash", "PowerShell")
+        ",".join(
+            f'{shell}({platform_support.PYTHON} -B "{script}" synthesize --report *)'
+            for shell in ("Bash", "PowerShell")
+        )
     ]
     # The fixture is copied into each run's folder, never written in place.
     assert not (SYNTHESIS / "summaries").exists()

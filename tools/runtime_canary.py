@@ -315,13 +315,16 @@ INSTRUCTIONS = {
     ),
 }
 # Without a [windows] sandbox value, which --ignore-user-config leaves out, Codex on Windows runs read-only even
-# under --sandbox workspace-write and refuses every command. A -c override still applies beside that flag. The
-# value is left bare, which Codex reads as a string, so cmd.exe never sees a quote. mxc is the implementation OpenAI
-# recommends where Windows offers it, elevated its fallback. See docs/codex-support.md.
+# under --sandbox workspace-write and refuses every command. A -c override still applies beside that flag: Codex
+# deprecated -c for every key that has a flag of its own, and windows.sandbox has none, so it stays a -c override of a
+# legacy key. The value is left bare, which Codex reads as a string, so cmd.exe never sees a quote. mxc is the
+# implementation OpenAI recommends where Windows offers it, elevated its fallback. See docs/codex-support.md.
 CODEX_SANDBOXES = ("mxc", "elevated", "unelevated")
 DEFAULT_CODEX_SANDBOX = "elevated"
 # codex exec asks for no approval, but the canary says so itself, beside the sandbox, as OpenAI asks of a
-# non-interactive run, so a changed default cannot make a run wait for an answer or skip the sandbox.
+# non-interactive run, so a changed default cannot make a run wait for an answer or skip the sandbox. It stays a -c
+# override of a legacy key: codex exec takes no --ask-for-approval, and the top-level codex's flags do not all reach a
+# subcommand, as its --sandbox does not reach `codex sandbox` (docs/codex-support.md).
 CODEX_APPROVAL_POLICY = "approval_policy=never"
 CODEX_SUPPORT = "docs/codex-support.md#windows-sandbox-mode"
 # Whether Codex here has a Windows sandbox mode to be given: on Windows only.
