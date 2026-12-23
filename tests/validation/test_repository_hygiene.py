@@ -243,17 +243,17 @@ def test_a_path_under_a_file_reports_its_name_alone() -> None:
         assert private_references(root, [under]) == [joined("One", "Drive - Fixture Org/notes.md: path")]
 
 
-def link_folder(target: Path, link: Path) -> None:
-    """A real link to a folder: a junction on Windows, which needs no privilege, else a symbolic link."""
-    if sys.platform == "win32":
-        import _winapi
-
-        _winapi.CreateJunction(str(target), str(link))
-    else:
-        link.symlink_to(target, target_is_directory=True)
-
-
 class PrivateReferenceLinkTests(unittest.TestCase):
+    @staticmethod
+    def link_folder(target: Path, link: Path) -> None:
+        """A real link to a folder: a junction on Windows, which needs no privilege, else a symbolic link."""
+        if sys.platform == "win32":
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            link.symlink_to(target, target_is_directory=True)
+
     @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
     def test_a_link_is_reported_by_its_target_and_never_read_through(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -277,7 +277,7 @@ class PrivateReferenceLinkTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "folder").mkdir()
-            link_folder(root / "folder", root / "alias")
+            self.link_folder(root / "folder", root / "alias")
             with mock.patch("os.readlink", side_effect=ValueError("not a symbolic link")):
                 found = private_references(root, [root / "alias"])
             self.assertEqual(["alias: a link whose target cannot be read: not a symbolic link"], found)
