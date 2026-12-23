@@ -1,7 +1,7 @@
 # What catalogue_tests.refusal returns on each of its forms. Written by python tools/reader_outputs.py --write.
 == a class defined twice
 Twice.test_earlier: "defines no test of that name"
-Twice.test_later: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Twice.test_later: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_missing: "defines no test of that name"
 == TestThing, no base, no __test__, no constructor
 TestThing.test_one: collected
