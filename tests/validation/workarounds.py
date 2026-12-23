@@ -470,11 +470,13 @@ def table_writes(tree: ast.Module, name: str = NOT_READ_TABLE) -> list[int]:
 
 
 def later_comment_problems(root: Path, files: list[Path]) -> list[str]:
-    """Each comment that leaves work for later, as path:line and the word."""
+    """Each comment that leaves work for later, as path:line and the word, and that no file was read when none was,
+    since a policy that read nothing found nothing."""
+    paths = sorted((path for path in files if checked(root, path)), key=lambda path: path.relative_to(root).as_posix())
+    if not paths:
+        return ["no Python file was read, so the later-comment policy could not judge anything"]
     problems: list[str] = []
-    for path in sorted(files, key=lambda path: path.relative_to(root).as_posix()):
-        if not checked(root, path):
-            continue
+    for path in paths:
         name = path.relative_to(root).as_posix()
         problems += [
             f"{name}:{token.start[0]} leaves {match.group(0)} in a comment; finish the work in this change, or file "
@@ -814,9 +816,12 @@ def duration_assertions(tree: ast.Module) -> list[int]:
 
 
 def clock_problems(root: Path, files: list[Path]) -> list[str]:
-    """Each assertion in a suite, or a helper module under tests/, that holds a clock duration."""
-    problems: list[str] = []
+    """Each assertion in a suite, or a helper module under tests/, that holds a clock duration, and that no such file
+    was read when none was."""
     paths = [path for path, _ in runner_files(root, files)]
+    if not paths:
+        return ["no suite or helper module was read, so the clock policy could not judge anything"]
+    problems: list[str] = []
     for _, name, tree in python_trees(paths, root, problems):
         problems += [
             f"{name}:{line} holds a clock duration in an assertion, a verdict a loaded runner skews; count the "
@@ -1053,11 +1058,14 @@ def mode_denials(tree: ast.Module, resolver: CallableResolver) -> list[tuple[int
 
 def user_problems(root: Path, files: list[Path]) -> list[str]:
     """Each read of the user in a suite or a helper module under tests/, and each mode a suite sets that refuses only
-    a user other than root outside a skip on the probe, but in the probe's own home."""
-    problems: list[str] = []
+    a user other than root outside a skip on the probe, but in the probe's own home, and that no such file was read
+    when none was."""
     read = [
         (path, suite) for path, suite in runner_files(root, files) if path.relative_to(root).as_posix() != PROBE_HOME
     ]
+    if not read:
+        return ["no suite or helper module was read, so the user policy could not judge anything"]
+    problems: list[str] = []
     suites = {path for path, suite in read if suite}
     for path, name, tree in python_trees([path for path, _ in read], root, problems):
         resolver = CallableResolver(tree)
