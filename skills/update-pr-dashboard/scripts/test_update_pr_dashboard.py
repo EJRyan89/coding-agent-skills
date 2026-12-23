@@ -1066,7 +1066,10 @@ class DashboardNotAFileTests(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a path names")
     def test_a_fifo_is_refused_as_not_a_file_before_it_is_opened(self) -> None:
-        error, opened, calls = self.refused(lambda path: os.mkfifo(path))
+        def make_fifo(path: Path) -> None:
+            os.mkfifo(path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+
+        error, opened, calls = self.refused(make_fifo)
         self.assertEqual(([], []), (opened, calls))
         self.assertRegex(str(error), r"^Dashboard .*dashboard\.md is not a file; ")
 
