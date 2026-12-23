@@ -754,8 +754,21 @@ class RotationTests(Fixture):
     def test_a_record_is_committed_text_two_space_indented_with_text_past_ascii_kept(self) -> None:
         # The guidance and rotation records are committed files a diff reads, so their bytes are fixed.
         path = self.root / "record.json"
-        audit.write_json(path, {"page": "café", "read": ["v0.1.0"]})
+        audit.write_json(self.root, "record.json", {"page": "café", "read": ["v0.1.0"]})
         self.assertEqual('{\n  "page": "café",\n  "read": [\n    "v0.1.0"\n  ]\n}\n'.encode(), path.read_bytes())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_link_at_the_record_s_folder_fails_the_record_and_nothing_is_written_through_it(self) -> None:
+        linked = self.linked_worktree()
+        folder, moved = (linked / RECORD).parent, self.temporary / "elsewhere"
+        folder.rename(moved)
+        folder.symlink_to(moved, target_is_directory=True)
+        before = (moved / Path(RECORD).name).read_bytes()
+        code, lines = self.run_main("rotation", "--record", "v0.2.0", repository=linked)
+        self.assertEqual(1, code)
+        refusal = f"{folder} is a link, which a write of a tracked file never goes through"
+        self.assertEqual(f"FAILED cannot write the rotation record {RECORD}, which is unchanged: {refusal}", lines[-1])
+        self.assertEqual(before, (moved / Path(RECORD).name).read_bytes())
 
     def test_a_failed_record_write_leaves_the_record_unchanged_and_no_copy_beside_it(self) -> None:
         linked = self.linked_worktree()

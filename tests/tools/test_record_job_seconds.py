@@ -155,12 +155,12 @@ SUCCESS = json.dumps({"workflowName": "Validation", "status": "completed", "conc
 
 
 def run_record(arguments: list[str], stub: Stub, directory: Path) -> tuple[int, str, str, Path]:
-    """Run the command with its table in directory, returning its exit code, its output, its errors, and the table."""
-    table = directory / "job_seconds.json"
+    """Run the command with directory as its checkout, returning its exit code, its output, its errors, and the
+    table."""
     output, errors = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-        code = record_job_seconds.main(arguments, client=GitHubClient(runner=stub), table=table)
-    return code, output.getvalue(), errors.getvalue(), table
+        code = record_job_seconds.main(arguments, client=GitHubClient(runner=stub), root=directory)
+    return code, output.getvalue(), errors.getvalue(), directory / record_job_seconds.TABLE_PATH
 
 
 def runs_stub(logs: dict[int, str]) -> Stub:
@@ -425,13 +425,27 @@ class MainTests(unittest.TestCase):
         # Line feeds on every platform, so a rerun on another machine changes only the seconds.
         self.assertNotIn(b"\r", table.read_bytes())
 
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_link_at_a_folder_on_the_way_to_the_table_is_refused_and_nothing_is_written_through_it(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root, elsewhere = Path(directory.name) / "checkout", Path(directory.name) / "elsewhere"
+        (root / "tests").mkdir(parents=True)
+        elsewhere.mkdir()
+        (root / "tests" / "validation").symlink_to(elsewhere, target_is_directory=True)
+        stub = Stub({"gh run view 38 --json": SUCCESS, "gh run view 38 --log": LOG})
+        with self.assertRaisesRegex(OSError, "validation is a link, which a write of a tracked file never goes"):
+            run_record(["38"], stub, root)
+        self.assertEqual([], list(elsewhere.iterdir()))
+
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
     def test_a_link_to_nothing_in_the_tables_place_is_replaced_and_never_followed(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         folder = Path(directory.name)
         nowhere = folder / "nowhere.json"
-        (folder / "job_seconds.json").symlink_to(nowhere)
+        (folder / record_job_seconds.TABLE_PATH).parent.mkdir(parents=True)
+        (folder / record_job_seconds.TABLE_PATH).symlink_to(nowhere)
         stub = Stub({"gh run view 38 --json": SUCCESS, "gh run view 38 --log": LOG})
         code, _, _, table = run_record(["38"], stub, folder)
         self.assertEqual(0, code)
@@ -680,9 +694,8 @@ class MainTests(unittest.TestCase):
                 self.assertTrue(errors.startswith(f"ERROR: cannot read the validate runs: {message}"), errors)
 
     def test_the_table_it_writes_is_the_one_validation_reads(self) -> None:
-        table = record_job_seconds.TABLE.relative_to(record_job_seconds.REPOSITORY_ROOT)
-        self.assertEqual(Path("tests/validation/job_seconds.json"), table)
-        self.assertTrue(record_job_seconds.TABLE.is_file())
+        self.assertEqual(Path("tests/validation/job_seconds.json"), record_job_seconds.TABLE_PATH)
+        self.assertTrue((record_job_seconds.REPOSITORY_ROOT / record_job_seconds.TABLE_PATH).is_file())
 
     def test_the_release_procedure_refreshes_the_table_before_tagging(self) -> None:
         text = (record_job_seconds.REPOSITORY_ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")

@@ -112,6 +112,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import atomic_file
 import calendar_date
 import file_presence
 import guidance_record
@@ -711,17 +712,23 @@ def next_area(entries: list[Entry]) -> Area:
     )
 
 
-def write_record(path: Path, entries: list[Entry]) -> None:
-    """Replace the record with `entries` through a copy written beside it, so a write that fails leaves the record as
-    it was and removes the copy. Raises OSError, naming the copy too when it cannot be removed."""
-    write_json(path, {"audits": [{"date": entry.date, "tag": entry.tag, "area": entry.area} for entry in entries]})
+def write_record(top: Path, entries: list[Entry]) -> None:
+    """Replace the rotation record under the checkout's top folder with `entries` through a copy written beside it, so
+    a write that fails leaves the record as it was and removes the copy. Raises OSError, naming the copy too when it
+    cannot be removed."""
+    document = {"audits": [{"date": entry.date, "tag": entry.tag, "area": entry.area} for entry in entries]}
+    write_json(top, RECORD_PATH, document)
 
 
-def write_json(path: Path, document: object) -> None:
-    """Replace a record with `document` through a copy written beside it, as write_record describes. A document the
-    JSON writer refuses is an OSError too, raised before a copy exists, so its caller says the record is unchanged."""
+def write_json(top: Path, relative: str, document: object) -> None:
+    """Replace the record at `relative` under the checkout's top folder with `document` through a copy written beside
+    it, as write_record describes, with atomic_file.replace_tracked: in the place of a link at the record, and never
+    through a link at a folder on the way, which raises OSError before anything is written. A document the JSON
+    writer refuses is an OSError too, raised before a copy exists, so its caller says the record is unchanged."""
     try:
-        json_writer.write(path, document, indent=2, ensure_ascii=False)
+        atomic_file.replace_tracked(
+            top, Path(relative), json_writer.dumps(document, indent=2, ensure_ascii=False) + "\n"
+        )
     except json_writer.JsonWriteRefused as exc:
         raise OSError(str(exc)) from exc
     except UnfinishedCopyError as exc:
@@ -867,8 +874,8 @@ def read_guidance(path: Path, subjects: Sequence[str]) -> list[Page]:
     return read_guidance_record(path, subjects).pages
 
 
-def write_guidance(path: Path, record: GuidanceRecord) -> None:
-    write_json(path, guidance_record.document(record))
+def write_guidance(top: Path, record: GuidanceRecord) -> None:
+    write_json(top, GUIDANCE_PATH, guidance_record.document(record))
 
 
 def unread_runtimes(pages: Sequence[Page], runtimes: Sequence[str]) -> list[str]:
@@ -1497,7 +1504,7 @@ def rotation(
                 f"{top.as_posix()} is the main checkout; record the rotation area from a worktree, such as one "
                 "`python tools/worktrees.py new chore <name>` creates, and merge it through a pull request"
             )
-        return [*lines, append_entry(git, repository, path, entries, Entry(today().isoformat(), record, area.name))]
+        return [*lines, append_entry(git, repository, top, entries, Entry(today().isoformat(), record, area.name))]
     files = [file for file in tracked_files(git, repository, head) if area_of(file) is area]
     if not files:
         raise AuditError(f"HEAD tracks no file of the {area.name} area, so its reader would read nothing")
@@ -1554,7 +1561,7 @@ def guidance(
                 f"{top.as_posix()} is the main checkout; record the guidance audit from a worktree, such as one "
                 "`python tools/worktrees.py new chore <name>` creates, and merge it through a pull request"
             )
-        return [*lines, record_reads(git, repository, path, record_read, record)]
+        return [*lines, record_reads(git, repository, top, record_read, record)]
     released = released_tag(git, repository, head)
     milestones = open_milestones_after(github, released)
     following = milestones[0] if milestones else None
@@ -1616,7 +1623,7 @@ def twins(
     return lines + write_briefs(briefs)
 
 
-def record_reads(git: GitClient, repository: Path, path: Path, record: GuidanceRecord, tag: str) -> str:
+def record_reads(git: GitClient, repository: Path, top: Path, record: GuidanceRecord, tag: str) -> str:
     """Append `tag` to every page's reads, refusing a tag a page already holds or that names no tag, and keep the
     record's changelogs as they are."""
     pages = record.pages
@@ -1627,22 +1634,22 @@ def record_reads(git: GitClient, repository: Path, path: Path, record: GuidanceR
     commit_of(git, repository, f"refs/tags/{tag}")
     try:
         read = [Page(page.url, page.subject, page.governs, (*page.read, tag)) for page in pages]
-        write_guidance(path, GuidanceRecord(read, record.changelogs))
+        write_guidance(top, GuidanceRecord(read, record.changelogs))
     except OSError as exc:
-        raise AuditError(f"cannot write the guidance record {path.as_posix()}, which is unchanged: {exc}") from exc
+        raise AuditError(f"cannot write the guidance record {GUIDANCE_PATH}, which is unchanged: {exc}") from exc
     return f"RECORDED_PAGES {tag} {len(pages)}"
 
 
-def append_entry(git: GitClient, repository: Path, path: Path, entries: list[Entry], entry: Entry) -> str:
+def append_entry(git: GitClient, repository: Path, top: Path, entries: list[Entry], entry: Entry) -> str:
     if not is_release_tag(entry.tag):
         raise AuditError(f"{entry.tag} is not a release tag vX.Y.Z")
     if any(existing.tag == entry.tag for existing in entries):
         raise AuditError(f"{entry.tag} is already in the rotation record")
     commit_of(git, repository, f"refs/tags/{entry.tag}")
     try:
-        write_record(path, [*entries, entry])
+        write_record(top, [*entries, entry])
     except OSError as exc:
-        raise AuditError(f"cannot write the rotation record {path.as_posix()}, which is unchanged: {exc}") from exc
+        raise AuditError(f"cannot write the rotation record {RECORD_PATH}, which is unchanged: {exc}") from exc
     return f"RECORDED {entry.tag} {entry.area} {entry.date}"
 
 
