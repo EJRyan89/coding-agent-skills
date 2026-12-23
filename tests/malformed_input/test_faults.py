@@ -437,6 +437,42 @@ def test_the_runner_stops_a_program_a_connection_and_a_write_outside_the_tempora
     assert not (REPOSITORY / "never-made").exists()
 
 
+@pytest.mark.parametrize(
+    ("event", "arguments", "program"),
+    [
+        ("subprocess.Popen", ("/usr/bin/git", ["git", "status"], None, None), "/usr/bin/git"),
+        ("subprocess.Popen", (None, ["git", "status"], None, None), "git"),
+        (
+            "subprocess.Popen",
+            (None, '"C:\\Program Files\\Git\\cmd\\git.exe" status', None, None),
+            "C:\\Program Files\\Git\\cmd\\git.exe",
+        ),
+        ("os.system", (b"git status",), "git"),
+        ("os.exec", ("/usr/bin/git", ["git", "status"], None), "/usr/bin/git"),
+        ("os.posix_spawn", ("/usr/bin/git", ["git", "status"], None), "/usr/bin/git"),
+        ("os.spawn", (os.P_WAIT, "/usr/bin/git", ["git", "status"], None), "/usr/bin/git"),
+        ("os.startfile", ("C:\\tools\\git.exe", "open"), "C:\\tools\\git.exe"),
+        ("os.fork", (), ""),
+    ],
+)
+def test_the_program_a_start_names_is_read_from_each_start_event_s_own_arguments(
+    event: str, arguments: tuple[Any, ...], program: str
+) -> None:
+    # Each audit event lays out its arguments its own way: os.spawn's first is the mode, os.system's its command line.
+    assert fault_runner.started_program(event, arguments) == program
+
+
+def test_the_runner_stops_a_program_started_by_os_spawn_past_any_handler() -> None:
+    # Windows raises os.spawn; elsewhere os.spawnv forks, then execs in the child, so the fork is what is stopped.
+    body = (
+        "import os\ntry:\n    os.spawnv(os.P_WAIT, sys.executable, [sys.executable, '--version'])\n"
+        "except Exception:\n    pass"
+    )
+    finished, record = fixture_run(body, GIT_EXIT)
+    assert record["stopped"] is not None, finished
+    assert record["stopped"].startswith("started a program"), record
+
+
 def test_the_runner_lets_a_run_start_macos_ps_by_its_own_path_alone() -> None:
     # The process probe of process_identity and job_tree where there is no /proc; on another platform the start
     # fails, which the body passes over, after the runner has judged it.
@@ -585,6 +621,14 @@ def test_a_lead_word_is_a_refusal_only_where_the_docstring_names_it() -> None:
     found = judged(FIXTURE_DOCSTRING, GIT_EXIT, None, ended("", "ERROR: bad config\n"), record)
     assert len(found) == 1, found
     assert found[0].startswith("no line naming what failed is its refusal"), found
+
+
+@pytest.mark.parametrize("line", ["A snapshot could not be read", "I: could not read the snapshot"])
+def test_a_one_letter_capital_that_leads_a_line_is_no_refusal_word(line: str) -> None:
+    # Nearly every docstring holds the word "A" or "I", so a prose line they lead is no documented refusal form.
+    docstring = f"{FIXTURE_DOCSTRING}  2  A usage error, as I read it, or an ERROR line\n"
+    assert not fault_check.refuses(line, docstring, 1)
+    assert fault_check.refuses("ERROR: could not read the snapshot", docstring, 1)
 
 
 def test_argparse_s_usage_error_is_a_refusal_at_exit_2_alone() -> None:

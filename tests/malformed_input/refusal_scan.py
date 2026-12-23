@@ -8,6 +8,11 @@ names a reader: the function that holds it, a method by `Class.method` and a fun
 outermost function, prefixed `tools.` under tools/, `deployer.` under deployer/, and by the module alone under a skill's
 or a repository skill's scripts/ or tests/validation/; a module-level tuple by its own name in place of a function's.
 json_writer itself, which raises the refusal, is left out.
+
+Limit: a function counts when it names the refusal anywhere, so one that only raises it or tests an error against it,
+as `isinstance(error, JsonWriteRefused)`, counts as a catch too, and test_write_refusals.py fails it until a row
+drives it; it is never left out, and reading the name anywhere also finds a catch through a tuple the function builds
+first.
 """
 
 from __future__ import annotations

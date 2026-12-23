@@ -11375,6 +11375,23 @@ class LanguageGuidanceRunTests(PipelineFixture):
                     str(raised.exception),
                 )
 
+    def test_a_guidance_root_spelled_so_a_file_system_merges_it_with_the_archive_is_refused(self) -> None:
+        # The long s, U+017F, which APFS opens as `s`, in place of the first `s` of the archive's path: there it is the
+        # archive itself, or a folder in it.
+        text = str(self.archive)
+        self.assertIn("s", text)
+        spelled = Path(text.replace("s", "\N{LATIN SMALL LETTER LONG S}", 1))
+        for root in (spelled, spelled / "guidance"):
+            with self.subTest(root=root):
+                self.configure(language_guidance_root=str(root))
+                with self.assertRaises(review_run.PipelineError) as raised:
+                    self.prepare(force=True)
+                self.assertEqual(
+                    f"language_guidance_root {root} overlaps the review archive, {self.archive.resolve()}; keep the "
+                    "guidance in a folder outside it",
+                    str(raised.exception),
+                )
+
     def test_a_guidance_root_overlapping_the_archive_s_mirror_is_refused(self) -> None:
         mirror = self.root / "mirror"
         for root, overlaps in ((mirror / "guidance", True), (self.root / "beside the mirror", False)):
