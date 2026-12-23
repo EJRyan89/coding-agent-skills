@@ -13,8 +13,9 @@
 #                    is at another commit than the release the update would deploy
 #   FETCH_FAILED     followed by Git's error on one line: a call to origin failed; a fetch that failed in the clone
 #                    itself, such as a ref Git could not lock, is a FAILED line
-#   TAG_SHADOWS_BRANCH followed by each tag named main or origin/main, as "<tag> on origin" or "<tag> in the clone";
-#                    nothing was fetched
+#   TAG_SHADOWS_BRANCH followed by each tag named main or origin/main in any case, as "<tag> on origin" or "<tag> in
+#                    the clone"; nothing was fetched, or, for a tag the fetch itself brought, nothing after the fetch
+#                    ran
 #   NO_RELEASE       alone, on the release channel: no release tag reaches origin/main; the clone was fetched
 #   MAJOR_UPDATE <current>..<target> followed by the commits it would deploy; origin/main's highest
 #                    release tag raises the breaking component (the major, or the minor while the
@@ -44,7 +45,7 @@
 #   FAILED <reason>  alone, before anything is merged or deployed and with the clone on the branch it was found on: a
 #                    step failed rather than answering, and the reason names the step and why, with Git's or the
 #                    operating system's own words where they failed, such as a clone that is not a repository, a Python
-#                    that cannot start, or WSL's bash given a Windows clone
+#                    that cannot start, or WSL's bash given a clone path that is not POSIX-absolute
 # Each list of commits above that git cannot read, or that has no commit to start from, as when check names no deployed
 # commit the clone holds and the clone has no local main, is one UNLISTED <range> <reason> line in its place, after any
 # status line, never an empty list.
@@ -104,10 +105,14 @@ done
 
 # A Windows deployment renders the clone as a Windows path, which only Git Bash opens. PowerShell's `bash`, the one Codex
 # and Copilot CLI run there, may be WSL's, which cannot open it and would run Linux's Python on it, so the update
-# refuses that pairing before any step and names the shell that runs it.
+# refuses that pairing before any step and names the shell that runs it. WSL reads a path as the clone's own only when
+# it is POSIX-absolute with one leading slash, so any other is refused rather than a list of Windows spellings: a drive
+# letter, and a UNC root, which a deployment from a network share records with two leading slashes and Linux would read
+# as another folder.
 if [ -n "${WSL_DISTRO_NAME:-}" ] || [ -e /proc/sys/fs/binfmt_misc/WSLInterop ]; then
   case "$1" in
-    [A-Za-z]:[\\/]*)
+    / | /[!/]*) ;;
+    *)
       echo "FAILED WSL's bash cannot update the Windows clone $1; run update.sh with Git Bash"
       exit 1
       ;;
@@ -671,10 +676,11 @@ fi
 # runs git through ejryan89-skill-core's GitClient: with no prompt, no askpass helper that an inherited GIT_ASKPASS,
 # core.askPass, or SSH_ASKPASS names, no Git Credential Manager dialog, and a time limit, so a credential the helpers
 # cannot give without asking, or a remote that never answers, ends the update with FETCH_FAILED and git's reason
-# instead of holding it. Its last line is CHECKED, FETCHED, or ORIGIN_FAILED <reason> for origin's failure, which alone
-# is FETCH_FAILED; FAILED <reason>, a fault of the script, of a git that could not run, or of the clone itself, such as
-# a ref git could not lock, and any other last line end the update with FAILED naming remote_refs.py, never as a fetch
-# origin refused.
+# instead of holding it. Each IN_CLONE <tag> line before CHECKED or FETCHED names a tag the clone holds that shadows a
+# branch, read there too, so the update has one rule for which tag shadows a branch. Its last line is CHECKED,
+# FETCHED, or ORIGIN_FAILED <reason> for origin's failure, which alone is FETCH_FAILED; FAILED <reason>, a fault of the
+# script, of a git that could not run, or of the clone itself, such as a ref git could not lock or tags it could not
+# list, and any other last line end the update with FAILED naming remote_refs.py, never as a fetch origin refused.
 REMOTE_REFS="$SCRIPTS/remote_refs.py"
 REMOTE_OUT=
 remote_refs() {
@@ -695,29 +701,28 @@ remote_refs() {
   return 1
 }
 
-# A tag named like a branch the update reads, on origin or in the clone, stops it before anything is fetched: such a
-# tag still shadows the branch in the user's own Git commands.
+# A tag named like a branch the update reads, in any case, on origin or in the clone, stops it before anything is
+# fetched: such a tag still shadows the branch in the user's own Git commands. stop_shadowed stops the update with
+# each tag remote_refs.py named, origin's first.
+stop_shadowed() {
+  local shadows
+  shadows=$(printf '%s\n' "$REMOTE_OUT" |
+    awk '$1 == "ON_ORIGIN" { print $2 " on origin" } $1 == "IN_CLONE" { print $2 " in the clone" }')
+  if [ -n "$shadows" ]; then
+    echo "TAG_SHADOWS_BRANCH"
+    printf '%s\n' "$shadows"
+    exit 1
+  fi
+}
 remote_refs shadows "$CLONE" || exit 1
-SHADOWS=$(printf '%s\n' "$REMOTE_OUT" | awk '$1 == "ON_ORIGIN" { print $2 " on origin" }')
-# The clone's own tags are listed rather than probed one by one, so tags git cannot read stop the update instead of
-# reading as none.
-if ! git_quiet for-each-ref --format='%(refname)' refs/tags/main refs/tags/origin/main; then
-  echo "FAILED cannot read the clone's tags: ${GIT_REASON:-git answered no}"
-  exit 1
-fi
-LOCAL_SHADOWS=$(printf '%s\n' "$GIT_OUT" |
-  awk '$0 == "refs/tags/main" || $0 == "refs/tags/origin/main" { print $0 " in the clone" }')
-SHADOWS+="${SHADOWS:+${LOCAL_SHADOWS:+$'\n'}}$LOCAL_SHADOWS"
-if [ -n "$SHADOWS" ]; then
-  echo "TAG_SHADOWS_BRANCH"
-  printf '%s\n' "$SHADOWS"
-  exit 1
-fi
+stop_shadowed
 
 # Release tags are fetched too, so both sides' versions can be compared below and the release channel finds its
 # release. The negative refspecs keep the tag fetch from creating a shadowing tag that origin published after the
-# check above. remote_refs.py names the same refs as MAIN and ORIGIN_MAIN above.
+# check above, by its exact name alone, so a tag in another case the fetch brought stops the update here. remote_refs.py
+# names the same refs as MAIN and ORIGIN_MAIN above.
 remote_refs fetch "$CLONE" || exit 1
+stop_shadowed
 
 # origin/main as the fetch left it, looked up exactly before anything names it in a revision: AFTER_COMMIT, the full
 # object id main is fast-forwarded to and every list of the pulled commits ends at, so a ref named like a short id never
