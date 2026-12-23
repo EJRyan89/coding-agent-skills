@@ -15,7 +15,7 @@ from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 from atomic_file import read_refusals, refuse_uncreatable, while_refused
-from file_presence import is_occupied
+from file_presence import NotAFile, is_occupied, is_present
 from markdown_literal import markdown_line, navigation_url
 from skill_roots import sibling_scripts
 
@@ -1027,9 +1027,19 @@ def _read_dashboard(dashboard: Path) -> str:
     meets a concurrent run's replace of the dashboard is tried again after `atomic_file.while_refused`'s short waits
     while it fails with one of `atomic_file.read_refusals` for a replaced file, since on Windows such a read may be
     refused while the replace runs, or find the name absent for a moment. A dashboard absent throughout fails once the
-    waits are spent; any other error fails at once."""
+    waits are spent; any other error fails at once. Something other than a regular file at the path, such as a folder
+    or a FIFO, whose open blocks until a writer comes, is refused by its kind before it is opened."""
+
+    def read() -> bytes:
+        is_present(dashboard)
+        return dashboard.read_bytes()
+
     try:
-        return while_refused(lambda: dashboard.read_bytes(), read_refusals(replaced=True)).decode("utf-8")
+        return while_refused(read, read_refusals(replaced=True)).decode("utf-8")
+    except NotAFile as exc:
+        raise TrackerError(
+            f"Dashboard {dashboard} is not a file; name a regular Markdown file as the dashboard_file"
+        ) from exc
     except (OSError, UnicodeError) as exc:
         raise TrackerError(str(exc)) from exc
 
