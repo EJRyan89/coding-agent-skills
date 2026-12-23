@@ -21,7 +21,7 @@ import atomic_file
 import file_lock
 from harness import NO_WAITS, DeployerTestCase, meeting_a_replace
 
-from deployer import plan, platform_support
+from deployer import manifest, plan, platform_support
 
 RACE_REFUSAL = (
     "ERROR: A deployment ran while this dry run read the home, so this dry run cannot say what the next deployment "
@@ -75,6 +75,24 @@ class DryRunReadsTests(DeployerTestCase):
                 self.assertEqual({"UNCHANGED": ["alpha"]}, self.report_groups(result.output, "DRY RUN"))
                 self.assertEqual(0, refusals["left"])
                 self.assertEqual(["absent"] * hidden, events[:hidden])
+
+
+class ManifestDigestTests(DeployerTestCase):
+    """The re-check's digest of the manifest as it stands is a load's digest of the same text, None where no manifest
+    is, and, for bytes that are not UTF-8, an answer no load's digest can be, so such a swap reads as a change."""
+
+    def test_a_manifest_that_is_not_utf_8_digests_as_its_sentinel_which_no_load_gives(self) -> None:
+        path = self.paths.manifest_file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.assertIsNone(manifest.current_digest(path))
+        self.assertIsNone(manifest.load(path).digest)
+        path.write_bytes(b'{"manifest_version": \xff}\n')
+        self.assertEqual("not UTF-8", manifest.current_digest(path))
+        text = json.dumps({"manifest_version": manifest.MANIFEST_VERSION, "sources": {}}) + "\n"
+        path.write_text(text, encoding="utf-8")
+        loaded = manifest.load(path).digest
+        self.assertRegex(str(loaded), r"^[0-9a-f]{64}$")
+        self.assertEqual(loaded, manifest.current_digest(path))
 
 
 class RaceCase(DeployerTestCase):
