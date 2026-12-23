@@ -8941,6 +8941,25 @@ class FixtureCanaryTests(PipelineFixture):
         split = self.prepare_fixture_run("--fixture", str(fixture))
         self.assertEqual((["generic-review"], None), ([role["id"] for role in split["roles"]], split.get("walk")))
 
+    def test_a_walk_on_copilot_cli_is_worked_inline_never_on_the_copilot_host(self) -> None:
+        # Only an entrypoint reviewer runs on the Copilot CLI host, whose timeout is COPILOT_TIMEOUT_SECONDS, and an
+        # entrypoint reviewer never walks; a walk is a suite's role, which Copilot CLI works inline, under the walk's
+        # limit, so the host's timeout never cuts one short.
+        fixture = self.fixture("walked on copilot", FIXTURE_HEAD, check_runs=NO_CHECK_RUNS)
+        self.fixture_services.resolve_runtime = lambda configured, host: host or configured
+        code, lines = self.fixture_main(
+            "prepare", "--host", "copilot-cli", "--canary", "--fixture", str(fixture), "--walk"
+        )
+        self.assertEqual(0, code, lines)
+        run = next(line for line in lines if line.startswith("RUN ")).split(" ", 2)[2]
+        self.assertIn(f"INLINE {run}", lines)
+        state = review_run.load_run(Path(run))
+        self.assertEqual(
+            (["walk-review"], True, "inline", "copilot-cli"),
+            ([role["id"] for role in state["roles"]], state.get("walk"), state["dispatch"], state["runtime"]),
+        )
+        self.assertEqual(review_dispatch.WALK_LIMIT_SECONDS, review_dispatch.reviewer_limit(state))
+
     def test_a_fixture_with_a_planted_defect_runs_through_every_step_with_no_gh_call(self) -> None:
         body = "Totals the items.\n\n## Upgrade note\n\nNone\n"
         # The fixture's head has no check run, as the real pull request's below has none, so both records state it.
