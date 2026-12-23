@@ -16,12 +16,13 @@ Run it from the hub on main. One tick:
   its git directory's hooks/, but git's samples, and each of its info/exclude and info/attributes added, changed, or
   removed; the tick then replaces the record, and a first tick, with none, names none of them, as the first after a
   record of an earlier version does;
-- lists the open pull requests that are not drafts, with their merge state, auto-merge, head, and the state of the
-  required check Validation on that head, and the files each admitted one changes: when gh's listing, which holds
-  a pull request's first 100 files, holds fewer than the pull request changes, it reads every page of GitHub's files
-  endpoint and then the pull request's head, and a count that still disagrees or a head that moved since the listing
-  ends the tick, so a HOLD is never judged on part of a pull request or on another head's files; a pull request it
-  does not admit is judged on nothing it changes, so its files are never read past the listing;
+- lists the open pull requests that are not drafts, with their merge state, auto-merge, head, and the state of each
+  required check on that head, Validation and Pull request title and body, and the files each admitted one changes:
+  when gh's listing, which holds a pull request's first 100 files, holds fewer than the pull request changes, it
+  reads every page of GitHub's files endpoint and then the pull request's head, and a count that still disagrees or a
+  head that moved since the listing ends the tick, so a HOLD is never judged on part of a pull request or on another
+  head's files; a pull request it does not admit is judged on nothing it changes, so its files are never read past
+  the listing;
 - holds each admitted pull request whose body has a line `Shepherd-hold: <reason>`: it neither arms it nor lets it
   merge, turning off an auto-merge already armed, and names it with the reason, while it still names, judges, and
   reruns for it as for any other; deleting the line releases it;
@@ -38,7 +39,10 @@ Run it from the hub on main. One tick:
   on the same head replaced, is no failure; then it reruns the failed legs, once per head, when every failure is a
   program's termination, a cancellation, a service failure, or a suite that exited with no output, and names any
   other failure as a defect;
-- merges main into one armed pull request behind main whose check is green or pending, through GitHub's
+- names each red Pull request title and body check as a defect, by the first failing check its job's log names,
+  since its title or its body, or a base change, is the owner's to fix by an edit or a push, and never reruns it;
+- merges main into one armed pull request behind main whose Validation check is green or pending, and whose title
+  and body check is not red, through GitHub's
   update-branch merge, never a rebase or a force-push, and only while no armed pull request is up to date with main
   and green or pending, since that one merges next; it takes the one furthest along in Validation, the share of the
   newest run's legs that finished, and otherwise the oldest, and leaves every other one alone, even behind, because
@@ -78,13 +82,15 @@ Every line is one fact:
                                        the previous tick, <path>, could not be read|written: <reason>`
     HOLD #<number> changes <path>      an admitted pull request that holds every other one's update while it is open
     HELD #<number> <branch> "<reason>" an admitted pull request whose body holds it from arming and merging
-    PR #<number> <branch> <merge state> auto-merge <on|off> head <commit> Validation <state> <actions>
-                                       one per pull request, oldest first; <merge state> is GitHub's, <state> is a
-                                       conclusion of the newest run on the head, such as SUCCESS or FAILURE,
-                                       PENDING, or MISSING, and <actions> is none or a comma-separated
-                                       list of armed, disarmed, updated, rerun (would-arm, would-disarm,
-                                       would-update, and would-rerun with --dry-run), held, an update a HOLD line
-                                       holds, and next-tick, a behind pull request left for a later tick
+    PR #<number> <branch> <merge state> auto-merge <on|off> head <commit> Validation <state>
+       title-and-body <state> <actions>
+                                       one per pull request, oldest first, on one line; <merge state> is GitHub's,
+                                       each <state> is a conclusion of its workflow's newest run on the head, such
+                                       as SUCCESS or FAILURE, PENDING, or MISSING, and <actions> is none or a
+                                       comma-separated list of armed, disarmed, updated, rerun (would-arm,
+                                       would-disarm, would-update, and would-rerun with --dry-run), held, an
+                                       update a HOLD line holds, and next-tick, a behind pull request left for a
+                                       later tick
     NOT_ADMITTED #<number> <branch> head <commit> from another repository|onto <base>
                                        a pull request whose head branch is not in this repository, or that would
                                        merge into a branch other than main, left to the maintainer: never armed,
@@ -105,7 +111,9 @@ Every line is one fact:
                                        a rerun case on a head already rerun once, left to the shepherd's judgment
     DEFECT #<number> <branch> leg "<leg>" check "<check>"
                                        a failure for the session that owns the pull request: the leg and the first
-                                       failing check
+                                       failing check; leg "Pull request title and body" is its title or body, or a
+                                       base change, with check "its log names no check" when none is named, and
+                                       "the check names no job" when its URL names no job whose log to read
     UNPRINTABLE_BRANCH #<number> <branch>
                                        after an OUT_OF_STEP, CONFLICT, DEFECT, RERUN_SPENT, or REVIEWED line, once: the
                                        pull request's branch holds a character a line shows only as a space or an
@@ -167,6 +175,14 @@ REMOTE = "origin"
 BASE = "main"
 # The required check branch protection names, which is also the name of the workflow that runs it and its legs.
 REQUIRED_CHECK = "Validation"
+# The second required check, the one job of the workflow of the same name that judges a pull request's title and body.
+TEXT_CHECK = "Pull request title and body"
+DUPLICATION_ALLOWED = {
+    "TEXT_CHECK": (
+        "tools/branch_protection.py requires the same context of branch protection, and this script puts only "
+        "ejryan89-skill-core's scripts on its path, as a repository skill does"
+    ),
+}
 RERUNS_PER_HEAD = 1
 # The paths whose change holds every other pull request's update while it is open: the validation policies, which
 # hold the job selection, and the runner that selects what a pull request runs.
@@ -202,6 +218,7 @@ UPDATABLE = frozenset({"SUCCESS", "NEUTRAL", "PENDING"})
 UNJUDGED = UPDATABLE | {"MISSING"}
 FAILED_LEG = frozenset({"failure", "cancelled", "timed_out", "startup_failure"})
 RUN_URL = re.compile(r"/actions/runs/(\d+)")
+JOB_URL = re.compile(r"/actions/runs/\d+/job/(\d+)")
 # The page of a GitHub Actions run, which only a check run an Actions workflow reports links to. gh lists a check run
 # no workflow reports, such as the one code scanning's app adds under the name CodeQL, with an empty workflowName and
 # a URL of the check run itself, never this page.
@@ -265,6 +282,7 @@ class Check:
     state: str
     run: int | None
     progress: float = 0.0  # the share of the newest run's legs that finished
+    job: int | None = None  # the check's own job, read for TEXT_CHECK, whose run has no other
 
 
 @dataclass(frozen=True)
@@ -281,6 +299,7 @@ class Pull:
     hold: str | None  # the reason a Shepherd-hold line gives, or None when none holds it
     base: str  # the branch it would merge into
     changed_files: int  # how many files GitHub counts the pull request changing, which `files` may fall short of
+    text: Check = Check("MISSING", None)  # TEXT_CHECK's state on the head
 
 
 @dataclass
@@ -493,10 +512,10 @@ def workflow_check(entry: dict[str, Any]) -> bool:
     return False
 
 
-def required_check(rollup: Any) -> Check:
-    """The required check's state in the newest run on the head, PENDING while that run's legs run before it starts,
-    and MISSING without it, with the share of that run's legs that finished. An older run on the same head, such as
-    one a newer run cancelled, is not read.
+def required_check(rollup: Any, workflow: str = REQUIRED_CHECK) -> Check:
+    """A required check's state in the newest run of `workflow` on the head, its job named as the workflow is: PENDING
+    while that run's legs run before it starts, and MISSING without it, with the share of that run's legs that
+    finished, and the check's own job. An older run on the same head, such as one a newer run cancelled, is not read.
 
     The state gates updating a branch and the pre-merge review, so each member it rests on is read only as GitHub
     reported it: a check run without its name, workflow, status, conclusion, start, or URL, or a Validation one whose
@@ -519,24 +538,26 @@ def required_check(rollup: Any) -> Check:
             reported(entry, key, str, "a check")
         if not workflow_check(entry):
             continue
-        if entry["workflowName"] == REQUIRED_CHECK:
+        if entry["workflowName"] == workflow:
             run = run_of(entry)
             if run is None:
-                raise malformed(f"a {REQUIRED_CHECK} check whose URL names no run")
+                raise malformed(f"a {workflow} check whose URL names no run")
             runs.append((entry, run))
     if not runs:
         return Check("MISSING", None)
     newest = max(run for _, run in runs)
     entries = [entry for entry, run in runs if run == newest]
-    named = [entry for entry in entries if entry["name"] == REQUIRED_CHECK]
-    legs = [entry for entry in entries if entry["name"] != REQUIRED_CHECK]
+    named = [entry for entry in entries if entry["name"] == workflow]
+    legs = [entry for entry in entries if entry["name"] != workflow]
     progress = sum(entry["status"] == "COMPLETED" for entry in legs) / len(legs) if legs else 0.0
     if named:
         # A rerun of the run adds another entry of the check; the one started last is the current one.
         entry = max(named, key=lambda item: str(item["startedAt"]))
+        job = JOB_URL.search(entry["detailsUrl"])
+        number = whole_number.read(job.group(1), malformed("a job id that is too long")) if job else None
         if entry["status"] != "COMPLETED":
-            return Check("PENDING", newest, progress)
-        return Check(entry["conclusion"].upper() or "UNKNOWN", newest, 1.0)
+            return Check("PENDING", newest, progress, number)
+        return Check(entry["conclusion"].upper() or "UNKNOWN", newest, 1.0, number)
     return Check("PENDING", newest, progress)
 
 
@@ -588,6 +609,7 @@ def pull_of(item: Any) -> Pull:
         hold_of(reported(item, "body", str, what)),
         base,
         reported(item, "changedFiles", int, what),
+        required_check(item["statusCheckRollup"], TEXT_CHECK),
     )
 
 
@@ -870,6 +892,24 @@ def judge_red(client: GitHubClient, repository: str, pull: Pull, outcome: Outcom
         rerun(client, repository, pull, judgement, outcome, dry_run)
 
 
+def judge_text(client: GitHubClient, repository: str, pull: Pull, outcome: Outcome) -> None:
+    """Name a red TEXT_CHECK as a defect for the pull request's owner, by the first failing check its job's log names:
+    its title or its body, or a base change, which an edit or a push clears and a rerun never does."""
+    if pull.text.state in UNJUDGED:
+        return
+    check = "the check names no job"
+    if pull.text.job is not None:
+        try:
+            log = client.run(["run", "view", "--repo", repository, "--job", str(pull.text.job), "--log-failed"])
+        except GitHubError as exc:
+            outcome.failed(pull.number, "judge", exc)
+            return
+        check = flat_text(first_failing_check(log_lines(log.stdout)) or "its log names no check")
+    outcome.lines.append(f'DEFECT #{pull.number} {flat_text(pull.branch)} leg "{TEXT_CHECK}" check "{check}"')
+    name_unprintable_branch(pull, outcome)
+    outcome.flagged = True
+
+
 def rerun(
     client: GitHubClient, repository: str, pull: Pull, judgement: Judgement, outcome: Outcome, dry_run: bool
 ) -> None:
@@ -934,7 +974,11 @@ def update(
     `pulls` are the admitted pull requests alone, so one the shepherd does not admit holds no update. `places` holds
     the numbers of the pull requests behind main and of those blocked: out of step or in conflict."""
     behind, blocked = places
-    ready = [pull for pull in pulls if pull.check.state in UPDATABLE and armed(pull, outcomes[pull.number])]
+    ready = [
+        pull
+        for pull in pulls
+        if pull.check.state in UPDATABLE and pull.text.state in UNJUDGED and armed(pull, outcomes[pull.number])
+    ]
     merging = any(pull.number not in behind and pull.number not in blocked for pull in ready)
     candidates = [pull for pull in ready if pull.number in behind and (not holds or pull.number in holds)]
     due = None if merging else min(candidates, key=lambda pull: (-pull.check.progress, pull.number), default=None)
@@ -1057,13 +1101,13 @@ def pull_line(pull: Pull, outcome: Outcome) -> str:
     return (
         f"PR #{pull.number} {flat_text(pull.branch)} {flat_text(pull.merge_state)} auto-merge "
         f"{'on' if pull.armed else 'off'} head {short(pull.head)} {REQUIRED_CHECK} {flat_text(pull.check.state)} "
-        f"{','.join(outcome.actions) or 'none'}"
+        f"title-and-body {flat_text(pull.text.state)} {','.join(outcome.actions) or 'none'}"
     )
 
 
 def act(client: GitHubClient, repository: str, pull: Pull, outcome: Outcome, stale: str | None, dry_run: bool) -> None:
     """Name `pull` when it is not admitted; otherwise arm it, and name it when it is out of step, where `stale` is its
-    branch's commit on origin, or in conflict, and judge its red check."""
+    branch's commit on origin, or in conflict, and judge each of its red checks."""
     named = f"{flat_text(pull.branch)} head {short(pull.head)}"
     if not admitted(pull):
         source = "from another repository" if pull.cross_repository else f"onto {flat_text(pull.base)}"
@@ -1081,6 +1125,7 @@ def act(client: GitHubClient, repository: str, pull: Pull, outcome: Outcome, sta
         name_unprintable_branch(pull, outcome)
         outcome.flagged = True
     judge_red(client, repository, pull, outcome, dry_run)
+    judge_text(client, repository, pull, outcome)
 
 
 def name_unprintable_branch(pull: Pull, outcome: Outcome) -> None:

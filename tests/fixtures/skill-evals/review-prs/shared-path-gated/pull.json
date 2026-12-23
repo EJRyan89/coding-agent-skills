@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "repository": "example/storefront",
+  "number": 7,
+  "title": "Hold large orders where wholesale holds are on",
+  "body": "Wholesale deployments set `WHOLESALE_HOLDS=1` and need orders at or above `WHOLESALE_HOLD_MINIMUM` held for review, so the customer can no longer cancel them, and the wholesale portal labels them. Retail deployments leave the setting off and must behave as they do today.\n",
+  "base_ref": "main",
+  "head_ref": "wholesale-holds",
+  "threads": []
+}
