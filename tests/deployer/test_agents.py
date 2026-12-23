@@ -18,6 +18,9 @@ from deployer import fsops, platform_support
 # The first bytes macOS writes in an AppleDouble sidecar on a FAT, exFAT, or SMB volume, written out so the deployer is
 # held to the bytes macOS writes, not to the constant it uses.
 SIDECAR_BYTES = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
+# The first bytes of a .DS_Store Finder wrote, its alignment word and "Bud1", then more of its store, written out so the
+# deployer is held to the bytes Finder writes, not to the constant it uses.
+FINDER_BYTES = b"\x00\x00\x00\x01Bud1\x00\x00\x10\x00\x00\x00\x08\x00"
 
 
 def sha256(content: bytes) -> str:
@@ -71,6 +74,24 @@ class AgentDeploymentTests(DeployerTestCase):
         (self.skills_dir / "alpha" / "._SKILL.md").write_bytes(SIDECAR_BYTES)
         again = self.deploy_ok("--all")
         self.assertIn("alpha", self.report_groups(again.output, "DEPLOYED")["UNCHANGED"])
+
+    def test_a_ds_store_finder_wrote_in_the_source_or_a_deployed_folder_is_neither_read_nor_deployed(self) -> None:
+        # Finder writes a .DS_Store into each folder it opens, on any volume, and .gitignore hides it, so a
+        # checkout git calls clean holds one. Planted with the bytes Finder writes, on every platform.
+        for folder in ("agents", "deploy-meta", "skills", "skills/alpha"):
+            (self.source / folder / ".DS_Store").write_bytes(FINDER_BYTES)
+        result = self.deploy_ok("--all")
+        self.assertEqual(["alpha"], sorted(self.owned("skills")))
+        self.assertEqual(["reviewer.md"], sorted(self.owned("agents")))
+        self.assertNotIn(".DS_Store", [path.name for path in (self.skills_dir / "alpha").iterdir()])
+        self.assertIn("alpha", self.report_groups(result.output, "DEPLOYED")["INSTALLED"])
+        # One Finder writes into a deployed skill's or adapter's folder, or beside the agents, leaves each unmodified.
+        for deployed in (self.skills_dir / "alpha", self.agents_dir / "alpha", self.claude_agents_dir):
+            (deployed / ".DS_Store").write_bytes(FINDER_BYTES)
+        # An unchanged adapter's line folds into its skill's, and one read as modified would be skipped with its own.
+        groups = self.report_groups(self.deploy_ok("--all").output, "DEPLOYED")
+        self.assertEqual(["alpha", "reviewer.md (agent)"], sorted(groups["UNCHANGED"]))
+        self.assertNotIn("SKIPPED", groups)
 
     def test_an_updated_agent_replaces_the_owned_copy(self) -> None:
         self.deploy_ok("--all")
@@ -240,6 +261,11 @@ class AgentDeploymentTests(DeployerTestCase):
             ),
             "not markdown": (
                 lambda: self.write(self.source / "agents" / "notes.txt", "x\n"),
+                "agents may contain only <name>.md agent definitions",
+            ),
+            # A .DS_Store is Finder's only by its content, never by its name alone.
+            "a .DS_Store Finder did not write": (
+                lambda: self.write(self.source / "agents" / ".DS_Store", "my notes\n"),
                 "agents may contain only <name>.md agent definitions",
             ),
             "bad name": (lambda: self.make_agent("Bad_Name"), "Agent name 'Bad_Name' does not match naming grammar"),

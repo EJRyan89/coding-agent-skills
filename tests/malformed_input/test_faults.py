@@ -4,11 +4,12 @@ the harness that runs them does what it promises.
 tests/validation/exit_tables.py finds the entry points by reading the code: a module whose `__main__` block calls
 run_main, so a new one is held here from the pull request that adds it. faults.py drives each of its commands, its
 argparse subcommands read from the code, or names it in FAULTS_NOT_RUN with the reason the harness cannot drive it.
-fault_table.py names the faults: a file the command reads made unreadable, put in a directory's place, removed, or
-given a stat that raises, a file the command changes made read-only or put in a directory's place, and git exiting
-128, git timing out, and gh failing; a member of a record of another type is the content corpus's,
-test_malformed_input.py's field cases. The runs themselves are the suites test_faults_<group>.py,
-one per group of faults, each judged by fault_check.py; the tests below show the harness stopping and judging a run.
+fault_table.py names the faults: a file the command reads made unreadable, put in a directory's place, removed, replaced
+by a symbolic link to nothing, or given a stat that raises, a file the command changes made read-only, put in a
+directory's place, or held in a folder made read-only, and git exiting 128, git timing out, and gh failing; a member of
+a record of another type is the content corpus's, test_malformed_input.py's field cases. The runs themselves are the
+suites test_faults_<group>.py, one per group of faults, each judged by fault_check.py; the tests below show the harness
+stopping and judging a run.
 """
 
 from __future__ import annotations

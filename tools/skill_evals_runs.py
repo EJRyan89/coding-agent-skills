@@ -1032,7 +1032,9 @@ def guarded_lines(scenario: str, model: str, index: Index, run: Run) -> list[str
 
 def diff_read(reviewer: Mapping[str, Any]) -> str:
     """A reviewer's reads of its diff as its GUARDED line gives them: the lines read of its diff's lines, as `<n>/<L>`,
-    or `unknown` when the guard counted none, which makes the record count for nothing."""
+    or `unknown` when the guard counted none. No GUARDED line carries `unknown`: a run keeps no record `unguarded`
+    refuses, and it refuses one with a reviewer whose diff_read is null. The branch stays so a record read another way
+    gives a line, never a traceback."""
     counted = reviewer.get("diff_read")
     return "unknown" if not isinstance(counted, dict) else f"{counted['read']}/{counted['lines']}"
 

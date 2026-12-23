@@ -260,9 +260,9 @@ session model and the judged one. A skill with no row has not been run since its
 <!-- skill-evals:begin -->
 | Skill | Model | Model ID | Reviewer effort | Route pins | Passed | Runs | By scenario | Session model | Claude Code | Date |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| audit-ai-config | haiku | claude-haiku-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-haiku-5-5 | 2.1.332 | 2026-12-12 |
-| audit-ai-config | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.332 | 2026-12-12 |
-| audit-ai-config | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.332 | 2026-12-12 |
+| audit-ai-config | haiku | claude-haiku-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-haiku-5-5 | 2.1.332 | 2026-12-22 |
+| audit-ai-config | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.332 | 2026-12-22 |
+| audit-ai-config | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.332 | 2026-12-22 |
 | audit-skill | haiku | claude-haiku-5-5 | none | none | 5/9 | 1 | description 5/9 | claude-haiku-5-5 | 2.1.332 | 2026-12-18 |
 | audit-skill | sonnet | claude-sonnet-5-5 | none | none | 9/9 | 1 | description 9/9 | claude-sonnet-5-5 | 2.1.332 | 2026-12-18 |
 | audit-skill | opus | claude-opus-5-5 | none | none | 9/9 | 1 | description 9/9 | claude-opus-5-5 | 2.1.332 | 2026-12-18 |
@@ -331,7 +331,7 @@ fails while a committed row is still `unread`, so the reading travels with the r
 <!-- skill-evals-samples:begin -->
 | Skill | Scenario | Model | Run | Date | Transcript |
 | --- | --- | --- | --- | --- | --- |
-| audit-ai-config | description | opus | 1 | 2026-12-12 | agrees |
+| audit-ai-config | description | haiku | 1 | 2026-12-22 | agrees |
 | audit-skill | description | sonnet | 1 | 2026-12-18 | agrees |
 | curate-agent-memory | description | sonnet | 1 | 2026-11-21 | agrees |
 | dotnet-dependencies | description | sonnet | 1 | 2026-12-12 | agrees |

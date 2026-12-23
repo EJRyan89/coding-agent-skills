@@ -634,12 +634,14 @@ class ManifestTests(unittest.TestCase):
         ]
         self.assertEqual(sources, route(MANIFEST, [*sources, *others], lambda name: True)["reader-change"])
 
-    def test_the_skill_audit_route_audits_the_source_tree_skills_and_fetches_their_trigger_scenarios(self) -> None:
+    def test_the_skill_audit_route_audits_the_source_tree_skills_and_names_where_their_scenarios_are_kept(self) -> None:
         # The suite's skill-audit specialist, as "Skill folders" in docs/code-review-operations.md shows it: it
         # measures only skills in the source tree and their deploy metadata, which its condition measures as the
         # skill's and its profile anchors a finding on, so an agent folder's skill, which the snapshot leaves out, and
-        # the deliberately broken skills of the fixtures start no route; and it reads the trigger scenarios where this
-        # repository keeps them, which the suite cannot know.
+        # the deliberately broken skills of the fixtures start no route; and its `reads` names where this repository
+        # keeps the trigger scenarios, which the suite cannot know. Under the snapshot_exclude this repository's
+        # configuration recommends, which leaves out tests/fixtures/skill-evals/**, those reads fetch nothing, so a
+        # scenario is listed but not fetched.
         entry = next(item for item in MANIFEST["specialists"] if item["id"] == "skill-audit")
         self.assertEqual(
             {
