@@ -137,11 +137,36 @@ def is_build_file(path: str, globs: Iterable[str] = ()) -> bool:
     return any(fnmatch.fnmatchcase(name, pattern.lower()) for pattern in (*BINARY_REFERENCE_GLOBS, *globs))
 
 
+def _upper(char: str) -> str:
+    """A character's one-character upper case, as Windows compares a file's name ignoring case: itself when Unicode's
+    upper case of it is several characters, as ß's SS is."""
+    upper = char.upper()
+    return upper if len(upper) == 1 else char
+
+
+def case_forms(char: str) -> list[str]:
+    """The characters a file's name may hold in place of `char` and still name the same file on Windows, which
+    compares names ignoring case one character for one: `char`'s lower and upper case, each when it is one character
+    whose upper case is `char`'s own, and `char` itself, in that order."""
+    forms = (char.lower(), char.upper(), char)
+    return list(dict.fromkeys(form for form in forms if len(form) == 1 and _upper(form) == _upper(char)))
+
+
 def search_pattern(path: str) -> str:
     """The extended regular expression that finds the file's name, its own characters only, in any line and in any
-    case, as a build file written on Windows may name it: each letter is a bracket of its two cases."""
-    escaped = ERE_SPECIAL.sub(r"\\\1", PurePosixPath(path).name)
-    return "".join(f"[{char.lower()}{char.upper()}]" if char.lower() != char.upper() else char for char in escaped)
+    case, as a build file written on Windows may name it: each character as one of its `case_forms`. Two ASCII forms
+    are a bracket; any other form is matched whole in an alternation, since in the C locale `git grep` reads a bracket
+    as a set of bytes."""
+    parts = []
+    for char in PurePosixPath(path).name:
+        forms = case_forms(char)
+        if len(forms) == 1:
+            parts.append(ERE_SPECIAL.sub(r"\\\1", char))
+        elif all(form.isascii() for form in forms):
+            parts.append(f"[{''.join(forms)}]")
+        else:
+            parts.append(f"({'|'.join(forms)})")
+    return "".join(parts)
 
 
 def references(
@@ -206,7 +231,7 @@ def checkout_deletions(
     for path in paths:
         try:
             found = client.output(
-                ["log", "--format=%H", "--diff-filter=D", "--no-renames", f"{base}..{head}", "--", path],
+                ["log", "--format=%H", "--diff-filter=D", "--no-renames", f"{base}..{head}", "--", f":(literal){path}"],
                 directory=checkout,
             ).split("\n")
         except GitError as exc:
