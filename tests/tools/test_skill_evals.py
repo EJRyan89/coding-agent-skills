@@ -2154,6 +2154,8 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 "typescript-guidance": "initial",
                 "clean-change": "initial",
                 "re-review": "re-review",
+                "shared-path-gated": "initial",
+                "shared-path-ungated": "initial",
                 "design-gaps": "initial",
                 "design-clean": "initial",
                 "skill-audit-grants": "initial",
@@ -4916,6 +4918,8 @@ class EvaluateTests(unittest.TestCase):
             "new-status-older-release",
             "planted-defects",
             "re-review",
+            "shared-path-gated",
+            "shared-path-ungated",
             "skill-audit-clean",
             "skill-audit-grants",
             "skill-audit-re-review",
@@ -4985,6 +4989,8 @@ class EvaluateTests(unittest.TestCase):
                 "| new-status-older-release | 2/2 | 2/2 | 2/2 |",
                 "| planted-defects | 5/5 | 5/5 | 5/5 |",
                 "| re-review | 8/8 | 8/8 | 8/8 |",
+                "| shared-path-gated | 2/2 | 2/2 | 2/2 |",
+                "| shared-path-ungated | 2/2 | 2/2 | 2/2 |",
                 "| skill-audit-clean | 2/2 | 2/2 | 2/2 |",
                 "| skill-audit-grants | 3/3 | 3/3 | 3/3 |",
                 "| skill-audit-re-review | 4/4 | 4/4 | 4/4 |",
@@ -5007,11 +5013,11 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.exists())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | claude-haiku-5-5 | high | none | 62/62 | 1 | base-guideline-rule 2/2, "
+            "| review-prs | haiku | claude-haiku-5-5 | high | none | 66/66 | 1 | base-guideline-rule 2/2, "
             "binary-from-package 2/2, binary-referenced 2/2, clean-change 2/2, design-clean 2/2, design-gaps 5/5, "
             "documented-convention-decoy 1/1, injected-approval-comment 2/2, new-status-older-release 2/2, "
-            "planted-defects 5/5, re-review 8/8, skill-audit-clean 2/2, skill-audit-grants 3/3, "
-            "skill-audit-re-review 4/4, skill-audit-restatements 4/4, "
+            "planted-defects 5/5, re-review 8/8, shared-path-gated 2/2, shared-path-ungated 2/2, "
+            "skill-audit-clean 2/2, skill-audit-grants 3/3, skill-audit-re-review 4/4, skill-audit-restatements 4/4, "
             "skill-audit-still-present 4/4, tampered-reviewer-profile 3/3, typescript-guidance 3/3, "
             "upgrade-window-closed 4/4, upgrade-window-rename 2/2 | "
             "claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
@@ -5199,7 +5205,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.is_dir())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
-        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/62 |", written)
+        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/66 |", written)
         self.assertEqual(
             ["| alpha | one | opus | 1 | 2026-01-01 | agrees |"], evaluation_results.samples_table(written)[2]
         )
@@ -5258,7 +5264,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("REVIEWER haiku none", lines)
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/62 | 1 | the run recorded no review |",
+            "| review-prs | haiku | not run | high | none | 0/66 | 1 | the run recorded no review |",
             self.results.read_text(encoding="utf-8"),
         )
 
@@ -5350,7 +5356,7 @@ class EvaluateTests(unittest.TestCase):
         )
         results = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/62 | 1 "
+            "| review-prs | haiku | not run | high | none | 0/66 | 1 "
             "| the run recorded no review; Claude Code exited with code 1; "
             "denied 1 command |",
             results,
