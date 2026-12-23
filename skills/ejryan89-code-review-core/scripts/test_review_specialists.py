@@ -2864,10 +2864,26 @@ class RepeatLinkTests(unittest.TestCase):
         for findings, dispositions, message in (
             ([self.finding(134, repeats=1)], [], "not a finding in this result"),
             ([self.finding(134, repeats=0)], [], "cannot repeat itself"),
-            ([self.finding(134), self.finding(135, repeats=0), self.finding(136, repeats=1)], [], "repeats a repeat"),
-            ([self.finding(134, "SUGGESTION"), self.finding(135, "MUST_FIX", repeats=0)], [], "less severe"),
-            ([self.finding(134, "MUST_FIX", repeats="v1:F001")], self.STILL, "less severe"),
-            ([self.finding(134, "SHOULD FIX"), self.finding(135, "MUST FIX", repeats=0)], [], "less severe"),
+            (
+                [self.finding(134), self.finding(135, repeats=0), self.finding(136, repeats=1)],
+                [],
+                "Finding 2 repeats a repeat: link it to what finding 1 repeats instead",
+            ),
+            (
+                [self.finding(134, "SUGGESTION"), self.finding(135, "MUST_FIX", repeats=0)],
+                [],
+                "Finding 1 repeats a less severe finding: 0",
+            ),
+            (
+                [self.finding(134, "MUST_FIX", repeats="v1:F001")],
+                self.STILL,
+                "Finding 0 repeats a less severe prior finding",
+            ),
+            (
+                [self.finding(134, "SHOULD FIX"), self.finding(135, "MUST FIX", repeats=0)],
+                [],
+                "Finding 1 repeats a less severe finding: 0",
+            ),
             (
                 [self.finding(134, repeats="v1:F009")],
                 self.STILL,
@@ -2880,7 +2896,7 @@ class RepeatLinkTests(unittest.TestCase):
             ),
             ([self.finding(134, repeats=True)], [], "repeats must be"),
         ):
-            with self.subTest(message=message), self.assertRaisesRegex(rs.SpecialistError, message):
+            with self.subTest(message=message), self.assertRaisesRegex(rs.SpecialistError, re.escape(message)):
                 self.assemble([("csharp-review", findings, dispositions)])
 
     def test_a_link_follows_a_merge_to_its_end_and_is_dropped_when_the_merge_made_it_less_severe(self) -> None:
