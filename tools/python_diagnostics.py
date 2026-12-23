@@ -44,7 +44,8 @@ does with its step summary.
 Exit status:
   0  the probe and every suite passed, and no process recorded an unraisable exception
   1  CHILD_UNSET, FAILED, or UNRAISABLE above, or a last line FAILED <reason>
-  2  a usage error: a setting missing from its environment, or a suite that is missing or not a file
+  2  a usage error: a setting missing from its environment, or one the interpreter ignored, as -I or -E would make
+     it, or a suite that is missing or not a file
 """
 
 from __future__ import annotations

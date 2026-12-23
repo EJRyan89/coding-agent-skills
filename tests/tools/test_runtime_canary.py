@@ -3243,7 +3243,10 @@ class KeptTests(unittest.TestCase):
                 "server once it is turned on",
             ),
             ("copilot", "session history"),
-            ("claude", "sign-in only"),
+            ("copilot", "skills in each directory COPILOT_SKILLS_DIRS names"),
+            ("copilot", "skills and agents hosted by an organization or enterprise"),
+            ("claude", "sign-in"),
+            ("claude", "managed settings, which always apply"),
         ):
             with self.subTest(runtime=runtime, loaded=loaded):
                 self.assertIn(loaded, runtime_canary.KEPT[runtime].split("; "))

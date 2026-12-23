@@ -14,8 +14,9 @@ adds missing sections; it never changes the prose or removes a section. Skill se
 error, a directory that does not hold source.json and .claude/skills, or that lies in a skills directory.
 
 Exit status:
-  0  the reference is current, or --write regenerated it
-  1  a STALE line for a stale or missing part, or a last line FAILED <reason>
+  0  the reference is current, with or without --write
+  1  a STALE line for a stale or missing part, --write's for one still not current after it wrote, such as a section
+     that names no selectable skill or a new section with no hand-written explanation, or a last line FAILED <reason>
   2  a usage error, or a FAILED line when a skill or the reference cannot be read or written
 """
 
