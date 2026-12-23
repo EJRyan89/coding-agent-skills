@@ -37,6 +37,7 @@ Reports are especially useful when they involve a boundary the [trust model](../
 - **Authored upgrade notes**: a pull request's body reaching executable script text in continuous integration, or the release notes other than as authored Markdown.
 - **What a skill may run**: a skill that runs a command beyond the standard set and the tools it declares, or writes inside a deployed skill directory.
 - **A repository a skill examines**: a skill that reads outside the examined tree or past its read limits, or starts a command the repository configures, such as an MCP server for `audit-ai-config`'s handshake, without the user's explicit authorization.
+- **Publication**: a private name kept outside the repository, such as an internal organization's name or a real user profile path, in the tree of a commit a release tag names, or a release scan that passes having read nothing.
 - **A grant**: an `allowed-tools` grant that pre-approves more than the commands its skill runs, such as a bare shell or a pattern that reaches another skill's scripts.
 - **The deployer**: path traversal, reparse points, symlinks, or writes outside an intended deployment root; configuration parsing or template rendering that permits command execution or injection; and ownership, collision, rollback, locking, or recovery behavior that can overwrite or lose user files.
 - **The reviewer guard**: a reviewer call outside its role that the guard allows, or a result it lets count without having claimed the role.
