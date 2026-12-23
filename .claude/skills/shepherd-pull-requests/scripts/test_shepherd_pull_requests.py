@@ -1619,6 +1619,14 @@ class UpdateTest(FixtureTestCase):
         )
         self.assertTrue(self.line(lines, "PR #13 ").endswith(" updated"))
 
+    def test_a_blocked_pull_request_whose_branch_cannot_print_as_it_is_is_named_unprintable_after_it(self) -> None:
+        # The skill messages the session holding the branch for a MERGE_BLOCKED line, which a printed name would miss.
+        hidden = "fix/zero" + chr(0x200D) + "width"
+        status, lines = self.tick(StubGh([pull(12, merge="BLOCKED", branch=hidden)]))
+        self.assertEqual(1, status)
+        blocked = self.line(lines, "MERGE_BLOCKED #12 ")
+        self.assertEqual("UNPRINTABLE_BRANCH #12 fix/zero" + chr(92) + "u200dwidth", lines[lines.index(blocked) + 1])
+
     def test_a_blocked_pull_request_whose_required_check_runs_still_merges_next(self) -> None:
         # GitHub blocks a merge while a required check runs, so that pull request still merges once it passes.
         for state, text in (("PENDING", "SUCCESS"), ("SUCCESS", "PENDING")):
