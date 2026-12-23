@@ -1,9 +1,11 @@
 {
   "env": {
-    "source": "GNU coreutils 8.32, its --help",
+    "source": "GNU coreutils 9.12, its --help",
     "abbreviates": true,
     "options": [
+      {"short": "-a", "long": "--argv0", "value": "value"},
       {"short": "-i", "long": "--ignore-environment", "value": "none"},
+      {"short": null, "long": "--env0-from", "value": "value"},
       {"short": "-0", "long": "--null", "value": "none"},
       {"short": "-u", "long": "--unset", "value": "value"},
       {"short": "-C", "long": "--chdir", "value": "value"},
@@ -45,11 +47,11 @@
     ]
   },
   "timeout": {
-    "source": "GNU coreutils 8.32, its --help",
+    "source": "GNU coreutils 9.12, its --help",
     "abbreviates": true,
     "options": [
-      {"short": null, "long": "--preserve-status", "value": "none"},
-      {"short": null, "long": "--foreground", "value": "none"},
+      {"short": "-p", "long": "--preserve-status", "value": "none"},
+      {"short": "-f", "long": "--foreground", "value": "none"},
       {"short": "-k", "long": "--kill-after", "value": "value"},
       {"short": "-s", "long": "--signal", "value": "value"},
       {"short": "-v", "long": "--verbose", "value": "none"},
@@ -58,7 +60,7 @@
     ]
   },
   "nice": {
-    "source": "GNU coreutils 8.32, its --help",
+    "source": "GNU coreutils 9.12, its --help",
     "abbreviates": true,
     "options": [
       {"short": "-n", "long": "--adjustment", "value": "value"},
@@ -67,7 +69,7 @@
     ]
   },
   "nohup": {
-    "source": "GNU coreutils 8.32, its --help",
+    "source": "GNU coreutils 9.12, its --help",
     "abbreviates": true,
     "options": [
       {"short": null, "long": "--help", "value": "none"},
@@ -75,7 +77,7 @@
     ]
   },
   "stdbuf": {
-    "source": "GNU coreutils 8.32, its --help",
+    "source": "GNU coreutils 9.12, its --help",
     "abbreviates": true,
     "options": [
       {"short": "-i", "long": "--input", "value": "value"},
@@ -86,7 +88,7 @@
     ]
   },
   "chroot": {
-    "source": "GNU coreutils 8.32, its --help",
+    "source": "GNU coreutils 9.12, its --help",
     "abbreviates": true,
     "options": [
       {"short": null, "long": "--groups", "value": "value"},
