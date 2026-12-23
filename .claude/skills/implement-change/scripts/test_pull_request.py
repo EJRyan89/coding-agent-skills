@@ -961,6 +961,30 @@ class CheckCommandTests(Repository):
         git(self.root, "remote", "set-url", "origin", url)
         self.assertEqual(["CLOSES 5", "CLOSES 6", "CLOSES 7", "CLOSES 8"], self.closes_lines())
 
+    def test_a_base_whose_remote_has_more_than_one_url_is_a_failed_line_naming_each(self) -> None:
+        # git fetches from the first URL, while `config --get` answers the last: the fallback read another repository's
+        # issues as the base's own. A URL holding a line break is printed flattened, on the FAILED line's one line.
+        first = git(self.root, "remote", "get-url", "origin")
+        for second, shown in (
+            ("https://github.com/Owner/Repo", "https://github.com/Owner/Repo"),
+            ("https://github.com/Owner/Re\npo", "https://github.com/Owner/Re po"),
+        ):
+            with self.subTest(second=second):
+                git(self.root, "config", "--unset-all", "remote.origin.url")
+                git(self.root, "config", "--add", "remote.origin.url", first)
+                git(self.root, "config", "--add", "remote.origin.url", second)
+                self.title.write_text("fix: resolves #5 and fixes owner/repo#6\n", encoding="utf-8")
+                code, lines = self.run_script("check", *self.files_arguments())
+                self.assertEqual(
+                    (
+                        1,
+                        f"FAILED origin has more than one URL, {first} and {shown}, so which repository it names "
+                        "cannot be told; keep one with git remote set-url origin <url>",
+                    ),
+                    (code, lines[-1]),
+                    lines,
+                )
+
     def test_a_base_whose_remote_names_no_github_repository_names_only_references_that_name_none(self) -> None:
         self.assertEqual(["CLOSES 5", "CLOSES 7"], self.closes_lines())
 
@@ -972,7 +996,7 @@ class CheckCommandTests(Repository):
                 "FAILED git remote: error: No such remote 'origin'",
             ),
             (
-                ("config", "--get", "remote.origin.url"),
+                ("config", "-z", "--get-all", "remote.origin.url"),
                 GitResult(3, "", "error: could not lock config file\n"),
                 "FAILED git config: error: could not lock config file",
             ),

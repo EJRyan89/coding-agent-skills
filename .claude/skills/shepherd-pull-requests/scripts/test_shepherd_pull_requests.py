@@ -469,7 +469,12 @@ class StubGh:
         if verb == "run list":
             self.check_run_list(arguments)
             commit = arguments[arguments.index("--commit") + 1]
-            listed = [{"databaseId": number} for number, run in self.runs.items() if run["headSha"] == commit]
+            fields = arguments[arguments.index("--json") + 1].split(",")
+            listed = [
+                {key: {"databaseId": number, "attempt": run.get("attempt", 1)}[key] for key in fields}
+                for number, run in self.runs.items()
+                if run["headSha"] == commit
+            ]
             return CommandResult(
                 0, json.dumps(limited(arguments, sorted(listed, key=lambda run: -run["databaseId"]))), ""
             )
@@ -848,6 +853,22 @@ class HubTest(FixtureTestCase):
         self.assertEqual(
             f'HUB_DIFFERS "{self.hub.as_posix()}" it is 1 commit ahead of origin/main', self.line(lines, "HUB_DIFFERS")
         )
+
+    def test_an_origin_with_more_than_one_url_is_refused_before_github_is_asked(self) -> None:
+        # `git config --get` answers the last URL, while git fetches from the first.
+        git("config", "--add", "remote.origin.url", "https://github.com/other/repo", directory=self.hub)
+        gh = StubGh([pull(12)])
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertEqual(
+            [
+                "FAILED origin has more than one URL, https://github.com/owner/repo and "
+                "https://github.com/other/repo, so which repository it names cannot be told; "
+                "keep one with git remote set-url origin <url>"
+            ],
+            lines,
+        )
+        self.assertEqual([], gh.calls)
 
     def test_a_hub_with_no_origin_main_or_on_a_detached_head_is_named(self) -> None:
         git("update-ref", "-d", "refs/remotes/origin/main", directory=self.hub)
@@ -1585,6 +1606,44 @@ class UpdateTest(FixtureTestCase):
         )
         self.assertTrue(self.line(lines, "PR #18 ").endswith(" updated"))
 
+    def test_a_current_green_pull_request_github_blocks_is_named_and_holds_no_update(self) -> None:
+        # Both required checks passed and the branch is current, so only something else GitHub requires, such as an
+        # unresolved review conversation, keeps it from merging: it is not the one that merges next.
+        gh = StubGh([pull(12, merge="BLOCKED"), pull(13, merge="BEHIND")])
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertEqual([["pr", "update-branch", "13", "--repo", REPOSITORY]], gh.writes())
+        self.assertEqual(
+            "MERGE_BLOCKED #12 fix/topic-12 head aaaaaaa both required checks passed",
+            self.line(lines, "MERGE_BLOCKED "),
+        )
+        self.assertTrue(self.line(lines, "PR #13 ").endswith(" updated"))
+
+    def test_a_blocked_pull_request_whose_branch_cannot_print_as_it_is_is_named_unprintable_after_it(self) -> None:
+        # The skill messages the session holding the branch for a MERGE_BLOCKED line, which a printed name would miss.
+        hidden = "fix/zero" + chr(0x200D) + "width"
+        status, lines = self.tick(StubGh([pull(12, merge="BLOCKED", branch=hidden)]))
+        self.assertEqual(1, status)
+        blocked = self.line(lines, "MERGE_BLOCKED #12 ")
+        self.assertEqual("UNPRINTABLE_BRANCH #12 fix/zero" + chr(92) + "u200dwidth", lines[lines.index(blocked) + 1])
+
+    def test_a_blocked_pull_request_whose_required_check_runs_still_merges_next(self) -> None:
+        # GitHub blocks a merge while a required check runs, so that pull request still merges once it passes.
+        for state, text in (("PENDING", "SUCCESS"), ("SUCCESS", "PENDING")):
+            with self.subTest(state=state, text=text):
+                gh = StubGh([pull(12, merge="BLOCKED", state=state, text=text), pull(13, merge="BEHIND")])
+                status, lines = self.tick(gh)
+                self.assertEqual(0, status)
+                self.assertEqual([], gh.writes())
+                self.assertFalse(any(line.startswith("MERGE_BLOCKED") for line in lines))
+                self.assertTrue(self.line(lines, "PR #13 ").endswith(" next-tick"))
+
+    def test_a_held_pull_request_github_blocks_is_not_named_blocked(self) -> None:
+        held = {**pull(12, merge="BLOCKED", armed=False), "body": "Shepherd-hold: owes a citation"}
+        status, lines = self.tick(StubGh([held]))
+        self.assertEqual(0, status)
+        self.assertFalse(any(line.startswith("MERGE_BLOCKED") for line in lines))
+
     def test_a_behind_pull_request_that_is_not_armed_is_not_updated(self) -> None:
         held = {**pull(10, merge="BEHIND"), "body": "Shepherd-hold: owes a citation"}
         gh = StubGh([held, pull(11, merge="BEHIND", armed=False)], failing=["pr merge"])
@@ -1986,7 +2045,9 @@ class ShapeTest(unittest.TestCase):
             key: value for key, value in job("unused", "failure", failed_step="Set up job").items() if key != "name"
         }
         found = shepherd.pull_of(pull(20, state="FAILURE"))
-        judged = shepherd.judge(self.client(run_view([nameless]), [{"databaseId": RUN}]), "owner/repo", found)
+        judged = shepherd.judge(
+            self.client(run_view([nameless]), [{"databaseId": RUN, "attempt": 1}]), "owner/repo", found, RUN
+        )
         self.assertEqual((1, "unnamed leg", "service"), (judged.attempt, judged.leg, judged.reason))
 
     def test_a_check_run_member_the_rollup_leaves_out_is_malformed_never_a_default(self) -> None:
@@ -2113,8 +2174,8 @@ class ShapeTest(unittest.TestCase):
                     del run["attempt"]
                 else:
                     run["attempt"] = value
-                client = self.client(run, [{"databaseId": RUN}])
-                self.malformed("a workflow run without its attempt", shepherd.judge, client, "owner/repo", found)
+                client = self.client(run, [{"databaseId": RUN, "attempt": 1}])
+                self.malformed("a workflow run without its attempt", shepherd.judge, client, "owner/repo", found, RUN)
             with self.subTest(member="conclusion", value=value):
                 run = run_view([failed])
                 leg = dict(failed)
@@ -2123,15 +2184,17 @@ class ShapeTest(unittest.TestCase):
                     del leg["conclusion"]
                 else:
                     run["conclusion"] = leg["conclusion"] = value
-                client = self.client(run, [{"databaseId": RUN}])
-                self.malformed("a workflow run without its conclusion", shepherd.judge, client, "owner/repo", found)
-                client = self.client(run_view([leg]), [{"databaseId": RUN}])
-                self.malformed("a job without its conclusion", shepherd.judge, client, "owner/repo", found)
+                client = self.client(run, [{"databaseId": RUN, "attempt": 1}])
+                self.malformed(
+                    "a workflow run without its conclusion", shepherd.judge, client, "owner/repo", found, RUN
+                )
+                client = self.client(run_view([leg]), [{"databaseId": RUN, "attempt": 1}])
+                self.malformed("a job without its conclusion", shepherd.judge, client, "owner/repo", found, RUN)
 
     def test_a_failed_validation_leg_reads_its_log_by_the_job_id(self) -> None:
         failed = job("Linux shard 1/4", "failure", number=8)
         found = shepherd.pull_of(pull(20, state="FAILURE"))
-        shepherd.judge(self.client(run_view([failed]), [{"databaseId": RUN}]), "owner/repo", found)
+        shepherd.judge(self.client(run_view([failed]), [{"databaseId": RUN, "attempt": 1}]), "owner/repo", found, RUN)
         logs = [command for command in self.commands if "--log-failed" in command]
         self.assertEqual(
             [["run", "view", "--repo", "owner/repo", "--job", "8", "--log-failed"]], [log[-7:] for log in logs]
@@ -2174,7 +2237,14 @@ class ShapeTest(unittest.TestCase):
             with self.subTest(change=change):
                 run = {**run_view([failed]), **change}
                 found = shepherd.pull_of(pull(20, state="FAILURE"))
-                self.malformed(reason, shepherd.judge, self.client(run, [{"databaseId": RUN}]), "owner/repo", found)
+                self.malformed(
+                    reason,
+                    shepherd.judge,
+                    self.client(run, [{"databaseId": RUN, "attempt": 1}]),
+                    "owner/repo",
+                    found,
+                    RUN,
+                )
 
     def test_a_merged_listing_of_another_shape_is_malformed(self) -> None:
         merged = {"number": 5, "headRefName": "fix/done", "headRefOid": HEAD}
@@ -2192,14 +2262,22 @@ class ShapeTest(unittest.TestCase):
         self.assertEqual([shepherd.Merged(5, "fix/done", HEAD), shepherd.Merged(6, "fix/two", "")], found)
 
     def test_a_run_listing_of_another_shape_is_malformed(self) -> None:
-        for listing, reason in (
+        unread = "a workflow run without its integer id or its attempt"
+        cases: list[tuple[list[object], str]] = [
             (["7001"], "a workflow run listing that is not a list of objects"),
-            ([{"databaseId": "7001"}], "a workflow run without its integer id"),
-            ([{"databaseId": True}], "a workflow run without its integer id"),
-        ):
+            ([{"databaseId": "7001", "attempt": 1}], unread),
+            ([{"databaseId": True, "attempt": 1}], unread),
+            # The attempts count the head's reruns, so one GitHub leaves out or gives of another kind is never a first.
+            ([{"databaseId": 7001}], unread),
+        ]
+        attempts: tuple[object, ...] = (0, None, "2", True)
+        cases += [([{"databaseId": 7001, "attempt": attempt}], unread) for attempt in attempts]
+        for listing, reason in cases:
             with self.subTest(listing=listing):
-                self.malformed(reason, shepherd.newest_run, self.client(runs=listing), "o/r", HEAD)
-        self.assertEqual(0, shepherd.newest_run(self.client(runs=[]), "o/r", HEAD))
+                self.malformed(reason, shepherd.head_runs, self.client(runs=listing), "o/r", HEAD)
+        self.assertEqual((0, 0), shepherd.head_runs(self.client(runs=[]), "o/r", HEAD))
+        listed = [{"databaseId": 7002, "attempt": 1}, {"databaseId": 7001, "attempt": 3}]
+        self.assertEqual((7002, 2), shepherd.head_runs(self.client(runs=listed), "o/r", HEAD))
 
 
 class JudgementTest(FixtureTestCase):
@@ -2382,6 +2460,43 @@ class JudgementTest(FixtureTestCase):
         )
         self.assertEqual([], gh.writes())
 
+    def test_a_rerun_case_on_a_head_an_earlier_run_of_which_was_rerun_is_left_to_judgment(self) -> None:
+        # An edit of the body or title starts a new run on the same head at attempt 1; the rerun its earlier run had
+        # still spends the head's one.
+        failed = [job("Windows shard 2/4", "failure")]
+        gh = StubGh(
+            [pull(20, state="FAILURE")],
+            runs={RUN - 1: run_view(failed, attempt=2), RUN: run_view(failed)},
+            logs={1: failed_log(TERMINATED_BLOCK)},
+        )
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertEqual(
+            f'RERUN_SPENT #20 run {RUN} attempt 1 termination leg "Windows shard 2/4"', self.line(lines, "RERUN_SPENT ")
+        )
+        self.assertEqual([], gh.writes())
+        # Without the earlier rerun, the newest run's failure is the head's first and is rerun.
+        gh = StubGh(
+            [pull(20, state="FAILURE")],
+            runs={RUN - 1: run_view(failed), RUN: run_view(failed)},
+            logs={1: failed_log(TERMINATED_BLOCK)},
+        )
+        status, lines = self.tick(gh)
+        self.assertEqual(0, status)
+        self.assert_rerun(lines, gh, "termination", "Windows shard 2/4")
+
+    def test_a_rerun_case_on_a_head_with_more_runs_than_are_listed_is_left_to_judgment(self) -> None:
+        # Past the listing's cut, the runs whose reruns cannot be counted might have spent the head's one.
+        failed = [job("Windows shard 2/4", "failure")]
+        runs = {RUN - offset: run_view(failed) for offset in range(shepherd.RUNS_LISTED + 1)}
+        gh = StubGh([pull(20, state="FAILURE")], runs=runs, logs={1: failed_log(TERMINATED_BLOCK)})
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertEqual(
+            f'RERUN_SPENT #20 run {RUN} attempt 1 termination leg "Windows shard 2/4"', self.line(lines, "RERUN_SPENT ")
+        )
+        self.assertEqual([], gh.writes())
+
     def test_a_spent_rerun_whose_branch_a_line_cannot_print_as_it_is_is_named_unprintable_after_it(self) -> None:
         # The skill treats a spent rerun it reads as the change's as a defect, messaging the session holding the branch.
         hidden = "fix/zero" + chr(0x200D) + "width"
@@ -2397,7 +2512,7 @@ class JudgementTest(FixtureTestCase):
         self.assertEqual("UNPRINTABLE_BRANCH #20 fix/zero" + chr(92) + "u200dwidth", lines[lines.index(spent) + 1])
         self.assertEqual([], gh.writes())
 
-    def test_a_validation_check_naming_no_run_ends_the_tick_and_a_red_check_without_one_is_a_defect(self) -> None:
+    def test_a_validation_check_naming_no_run_ends_the_tick(self) -> None:
         # Its run cannot be ordered against the head's other runs, so the listing is malformed: read as run 0, it hid a
         # newer run and fed the update gate.
         entry = pull(20, state="FAILURE", armed=False)
@@ -2411,11 +2526,6 @@ class JudgementTest(FixtureTestCase):
             lines[-1],
         )
         self.assertEqual([], gh.writes())
-        found = dataclasses.replace(shepherd.pull_of(pull(20, state="FAILURE")), check=shepherd.Check("FAILURE", None))
-        judged = shepherd.judge(
-            GitHubClient(lambda command: CommandResult(1, "", "unused"), backoff=NO_WAIT), "o/r", found
-        )
-        self.assertEqual(("defect", "the check names no workflow run"), (judged.kind, judged.check))
 
     def test_a_judgment_that_cannot_read_the_run_is_named(self) -> None:
         status, lines = self.tick(StubGh([pull(20, state="FAILURE")], failing=["run view"]))
@@ -2658,6 +2768,16 @@ class MergedTest(FixtureTestCase):
             [f'MERGED #14 worktree "{reused.as_posix()}" branch fix/reused'], self.merged_lines(StubGh(merged=merged))
         )
 
+    def test_a_detached_worktree_whose_pull_request_s_branch_is_not_local_names_no_branch(self) -> None:
+        detached = self.add_worktree("detached", "fix/detached")
+        head = self.commit_in(detached, "detached")
+        git("switch", "-q", "--detach", directory=detached)
+        git("branch", "-q", "-D", "fix/detached", directory=self.hub)
+        merged = [{"number": 40, "headRefName": "fix/detached", "headRefOid": head}]
+        status, lines = self.tick(StubGh(merged=merged), dry_run=True)
+        self.assertEqual(0, status)
+        self.assertEqual(f'MERGED #40 worktree "{detached.as_posix()}"', self.line(lines, "MERGED "))
+
     def test_a_worktree_at_main_that_reuses_a_merged_branch_s_name_is_not_named(self) -> None:
         self.assert_a_reused_name_is_not_named(own_commit=False)
 
@@ -2754,7 +2874,7 @@ class MergedTest(FixtureTestCase):
         broken = GitResult(128, "", "fatal: bad config line 1 in file .git/config\n")
         head = git("rev-parse", "HEAD", directory=self.hub)
         for name, call in (
-            ("the origin URL", lambda: shepherd.locate(self.answering("--get", broken), self.hub)),
+            ("the origin URL", lambda: shepherd.locate(self.answering("--get-all", broken), self.hub)),
             ("the hub's branch", lambda: shepherd.fast_forward(self.answering("symbolic-ref", broken), self.hub, True)),
             ("origin's main", lambda: shepherd.own_history(self.answering("--verify", broken), self.hub, [head], head)),
         ):
@@ -3109,7 +3229,6 @@ class PremergeReviewTest(FixtureTestCase):
         first = git("rev-parse", "main", directory=self.hub)
         cases = {
             "a refused call": ("gh: Validation Failed (HTTP 422)", first),
-            "a lost login": ("HTTP 401: Bad credentials", first),
             "a base GitHub does not hold": (None, "c" * 40),
         }
         for name, (failure, base) in cases.items():
@@ -3125,6 +3244,22 @@ class PremergeReviewTest(FixtureTestCase):
                     [line for line in lines if line.startswith("REVIEW")],
                 )
                 self.assertNotEqual([], self.compares(gh))
+
+    def test_a_github_failure_every_comparison_meets_is_named_and_starts_no_review(self) -> None:
+        own, _, _ = self.topic()
+        first = git("rev-parse", "main", directory=self.hub)
+        gh = StubGh([pull(64, head=own), pull(65, head=own)])
+        gh.compare_failure = "HTTP 401: Bad credentials"
+        _, lines, _ = self.review_tick(gh, {64: reviewed(own, base=first)})
+        review = [line for line in lines if line.startswith("REVIEW")]
+        self.assertEqual(
+            [f"REVIEW_DUE #65 fix/topic-65 head {own[:7]} first", "REVIEW_ARGUMENTS --pull owner/repo#65"],
+            [line for line in review if not line.startswith("REVIEW_UNCOMPARED")],
+        )
+        uncompared = self.line(review, "REVIEW_UNCOMPARED ")
+        self.assertTrue(uncompared.startswith(f"REVIEW_UNCOMPARED #64 fix/topic-64 head {own[:7]} "), uncompared)
+        self.assertIn("Bad credentials", uncompared)
+        self.assertNotEqual([], self.compares(gh))
 
     def test_with_no_base_to_read_only_a_legacy_review_of_the_head_covers_it(self) -> None:
         gh = StubGh()
