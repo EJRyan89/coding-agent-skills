@@ -841,6 +841,12 @@ cat <<EOF
 ${name^^}
 EOF
 out="$(printf '%s' "${name,,}")"
+IFS= mapfile -t lines < file
+echo "${!name^^}"
+echo "${arr[@]^^}"
+echo "${arr[0],,}"
+echo "${1^^}"
+echo "${@,,}"
 """
 
 # Each GNU-only option on its own line, through a path, a wrapper, and find's action.
@@ -863,6 +869,7 @@ find . -fprintf out '%p\\n'
 env LC_ALL=C sed -i 's/a/b/' file
 xargs sed -i 's/a/b/'
 find . -name '*.txt' -exec sed -i 's/a/b/' {} +
+xargs -I {} sed -i s/a/b/
 """
 
 # The same words where Bash reads them as text, and the forms macOS's tools read.
@@ -895,6 +902,11 @@ readlink -f file
 case "$x" in a) echo a ;; esac
 make 2>&1 | tee log
 make >> log 2>&1
+echo "${#name}" "${name:-,,}"
+xargs echo -a x
+sed -e -i file
+xargs -I {} echo {}
+env --unknown sed -i 's/a/b/' file
 """
 
 
@@ -931,6 +943,12 @@ class ShellPortabilityFixtures(unittest.TestCase):
                     (14, ";;&"),
                     (15, "${name^^}"),
                     (18, "${name,,}"),
+                    (19, "mapfile"),
+                    (20, "${!name^^}"),
+                    (21, "${arr[@]^^}"),
+                    (22, "${arr[0],,}"),
+                    (23, "${1^^}"),
+                    (24, "${@,,}"),
                 )
             ],
             self.forms(BASH_4_REFUSED),
@@ -963,6 +981,7 @@ class ShellPortabilityFixtures(unittest.TestCase):
                         "sed -i",
                         "sed -i",
                         "sed -i",
+                        "sed -i",
                     ),
                     start=1,
                 )
@@ -973,6 +992,16 @@ class ShellPortabilityFixtures(unittest.TestCase):
 
     def test_quoted_text_comments_a_quoted_here_document_and_forms_macos_reads_pass(self) -> None:
         self.assertEqual([], self.problems({self.SCRIPT: PORTABLE_PASSED}))
+
+    def test_a_script_whose_path_holds_a_space_is_named_with_its_forms_in_line_order(self) -> None:
+        script = "skills/alpha/scripts/my run.sh"
+        self.assertEqual(
+            [f"{script}:1 runs sed -i", f"{script}:2 uses |&", f"{script}:2 uses ${{name^^}}"],
+            [
+                problem.split(", ")[0]
+                for problem in self.problems({script: 'sed -i s/a/b/ file\necho "${name^^}" |& tee log\n'})
+            ],
+        )
 
     def test_every_shell_script_but_the_fixtures_is_read_and_no_markdown_fence(self) -> None:
         refused = "make |& tee log\n"

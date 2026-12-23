@@ -922,18 +922,21 @@ def _gnu_only_option(table: GnuOnlyOptions, arguments: list[str]) -> str | None:
     return None
 
 
-def _utility_problems(name: str, line: int, words: list[str]) -> list[str]:
+def _utility_problems(name: str, line: int, words: list[str]) -> list[tuple[int, str]]:
     """The GNU-only option of the command words run, past each wrapper and through find's actions, as
-    command_wrappers reads them."""
-    problems: list[str] = []
+    command_wrappers reads them, each with its line."""
+    problems: list[tuple[int, str]] = []
     while words:
         program = PurePosixPath(words[0]).name
         table = GNU_ONLY_OPTIONS.get(program)
         option = None if table is None else _gnu_only_option(table, words[1:])
         if option is not None:
             problems.append(
-                f"{name}:{line} runs {program} {option}, an option only GNU's {program} reads and macOS's refuses or "
-                "reads differently; write what both builds read"
+                (
+                    line,
+                    f"{name}:{line} runs {program} {option}, an option only GNU's {program} reads and macOS's refuses "
+                    "or reads differently; write what both builds read",
+                )
             )
         if program == "find":
             for action in find_actions(words[1:]):
@@ -946,9 +949,9 @@ def _utility_problems(name: str, line: int, words: list[str]) -> list[str]:
     return problems
 
 
-def _bash_4_command_problems(name: str, command: Command) -> list[str]:
+def _bash_4_command_problems(name: str, command: Command) -> list[tuple[int, str]]:
     """The Bash 4 forms a command's words, its here-documents' bodies, and, for a simple command, its builtin
-    use."""
+    use, each with its line."""
     line = command.line if isinstance(command, Simple) else 0
     forms = [
         (word.line or line, match.group() + "}")
@@ -979,17 +982,18 @@ def _assignments(command: Simple) -> int:
     return next((index for index, word in enumerate(command.words) if word.assignment is None), len(command.words))
 
 
-def _bash_4_problem(name: str, line: int, form: str) -> str:
+def _bash_4_problem(name: str, line: int, form: str) -> tuple[int, str]:
     return (
+        line,
         f"{name}:{line} uses {form}, a Bash 4 form macOS's /bin/bash 3.2 refuses or reads differently; write it as "
-        "Bash 3.2 reads it, as the Bash row of docs/dependency-updates.md says the repository's shell scripts do"
+        "Bash 3.2 reads it, as the Bash row of docs/dependency-updates.md says the repository's shell scripts do",
     )
 
 
-def _token_problems(name: str, text: str) -> list[str]:
+def _token_problems(name: str, text: str) -> list[tuple[int, str]]:
     """The Bash 4 operators and coprocesses text's tokens, and those of each substitution in it, hold, as Bash's
-    lexer reads them, so quoted text and a comment hold none."""
-    problems: list[str] = []
+    lexer reads them, so quoted text and a comment hold none, each with its line."""
+    problems: list[tuple[int, str]] = []
     previous: Word | Operator | None = None
     for token in Lexer(text).run():
         if isinstance(token, Operator) and token.text in BASH_4_OPERATORS:
@@ -1052,7 +1056,7 @@ def shell_portability_problems(root: Path, files: list[Path]) -> list[str]:
             if isinstance(command, Simple):
                 words = command_words(command)
                 found += _utility_problems(name, command.line, words) if words else []
-        problems += sorted(found, key=lambda problem: int(problem.split(" ", 1)[0].rsplit(":", 1)[1]))
+        problems += [problem for _, problem in sorted(found, key=lambda found_at: found_at[0])]
     return problems
 
 
