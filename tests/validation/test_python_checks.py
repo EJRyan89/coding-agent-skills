@@ -1603,8 +1603,22 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
             "# fmt: skip",
             "# yapf: disable",
             "# mypy: ignore-errors",
+            # ruff reads a space before or after the colon, so each spelling is refused with one.
+            "# ruff : noqa",
+            "#  flake8 :noqa",
+            "# ruff :\tnoqa",
+            "# ruff : noqa : F401",
+            "# ruff : disable[E501]",
+            "# ruff: isort : skip_file",
+            "# ruff : isort: skip_file",
+            "# isort : off",
+            "# fmt : skip",
+            "# yapf : disable",
+            "# mypy : ignore-errors",
         )
     },
+    # ruff reads no directive without its colon.
+    "a ruff noqa with no colon": _form(python_suppression_problems, "# ruff noqa\nx = 1\n", refused=False),
     # "a `ruff.toml`, `.ruff.toml`, or `pyproject.toml` anywhere but the repository root".
     **{
         f"ruff configured by skills/alpha/{name}": _form(python_suppression_problems, "", f"skills/alpha/{name}")

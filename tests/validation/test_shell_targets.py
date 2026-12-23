@@ -687,6 +687,35 @@ class ShellTargetsFixtures(unittest.TestCase):
                 shell_targets.shell_suppression_problems(root, [root / name for name in files]),
             )
 
+    def test_a_directive_after_code_on_its_line_is_found(self) -> None:
+        # ShellCheck reads a directive after `{`, `then`, or `(` on its line as the next command's.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            directive = "# shellcheck disable=SC2086"
+            files = {
+                "skills/alpha/scripts/brace.sh": f"f() {{ {directive}\n  echo $1\n}}\n",
+                "skills/alpha/scripts/then.sh": f"if true; then {directive}\n  echo $1\nfi\n",
+                "skills/alpha/scripts/subshell.sh": f"( {directive}\n  echo $1\n)\n",
+                "skills/alpha/scripts/tight.sh": "(#shellcheck disable=SC2086\n  echo $1\n)\n",
+                "docs/guide.md": f"```bash\nif true; then {directive}\n  echo $1\nfi\n```\n",
+                "skills/alpha/scripts/clean.sh": 'f() { # shellcheck shell=bash\n  echo "$1"\n}\n',
+            }
+            write_fixture_tree(root, files)
+            fix = "; fix the cause instead"
+            self.assertEqual(
+                [
+                    f"{name} suppresses a rule with a ShellCheck disable directive{fix}"
+                    for name in (
+                        "docs/guide.md:2",
+                        "skills/alpha/scripts/brace.sh:1",
+                        "skills/alpha/scripts/subshell.sh:1",
+                        "skills/alpha/scripts/then.sh:1",
+                        "skills/alpha/scripts/tight.sh:1",
+                    )
+                ],
+                shell_targets.shell_suppression_problems(root, [root / name for name in files]),
+            )
+
     def test_each_suppression_in_one_text_is_numbered_on_its_own_line(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
