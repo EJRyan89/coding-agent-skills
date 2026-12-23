@@ -2072,8 +2072,12 @@ def _raising_ifs(tree: ast.Module, parents: dict[int, ast.AST]) -> frozenset[int
 
 # The calls that stat, list, or read a path, whose OSError a handler may read as nothing there: a path's stat, lstat,
 # listings, and reads, os's, call_tables' plain file openers, file_presence's own readers, and tree_reader.TreeReader's
-# reads, on any receiver as its presence tests are, besides the presence predicates. A read fails for a path it cannot
-# stat as a stat does, so a handler that answers its failure with nothing reads that path as empty.
+# reads and the methods that judge a path, which raise TreeRefused, an OSError, for one it refuses, on any receiver as
+# its presence tests are, and its search on a receiver the module binds to a TreeReader, besides the presence
+# predicates. A read fails for a path it cannot stat as a stat does, so a handler that answers its failure with nothing
+# reads that path as empty. A stated limit: a call is read only where the try or the suppress makes it, so a method
+# handed on uncalled, as `map(reader.text, ps)`, or looked up by name, as `getattr(reader, "text")(p)`, is not read; no
+# repository code writes either around a handler.
 STATTING_METHODS = frozenset(
     {"stat", "lstat", "iterdir", "scandir", "listdir", "glob", "rglob", "read_text", "read_bytes", "open"}
 )
@@ -2094,7 +2098,13 @@ STATTING_FUNCTIONS = frozenset(
     | PLAIN_FILE_OPENERS
 )
 FILE_PRESENCE_READERS = frozenset({"is_present", "is_directory", "is_there", "is_occupied", "matching", "listed"})
-READER_READS = frozenset({"status", "read_only", "contents", "text", "listing"})
+READER_READS = frozenset(
+    {"status", "read_only", "contents", "text", "listing", "is_link", "opens_as", "judged", "climb"}
+)
+# TreeReader's search, which raises TreeRefused, an OSError, for a top it refuses, is read only on a receiver the module
+# binds to a TreeReader, as `_TreeReaders` reads one, since a compiled pattern's search shares its name.
+READER_SEARCH = "search"
+TREE_READER_CLASS = "tree_reader.TreeReader"
 # The exceptions whose handler takes a failed stat or listing, beyond "not found": OSError, its aliases and the
 # subclass a denied stat raises, and the classes above it.
 SWALLOWING_ERRORS = frozenset(
@@ -2102,7 +2112,75 @@ SWALLOWING_ERRORS = frozenset(
 )
 
 
-def _stats_or_lists(body: Sequence[ast.AST], aliases: dict[str, str]) -> str | None:
+@dataclass(frozen=True)
+class _TreeReaders:
+    """What a module binds to a tree_reader.TreeReader, through its imports: each name assigned a call of one, annotated
+    as one, or a parameter annotated as one, and each attribute name an instance is assigned one or a class annotates
+    as one. A stated limit: a receiver bound otherwise, as a function's result or an element of a container, is not
+    read, so a search on it is passed by; no repository code calls search on one."""
+
+    aliases: dict[str, str] = field(default_factory=dict)
+    names: frozenset[str] = frozenset()
+    attributes: frozenset[str] = frozenset()
+
+    @classmethod
+    def of(cls, tree: ast.Module, aliases: dict[str, str]) -> _TreeReaders:
+        made = cls(aliases)
+        names: set[str] = set()
+        attributes: set[str] = set()
+        for node in ast.walk(tree):
+            targets: list[ast.expr] = []
+            if isinstance(node, ast.Assign) and made.constructed(node.value):
+                targets = node.targets
+            elif isinstance(node, ast.AnnAssign) and (made.annotated(node.annotation) or made.constructed(node.value)):
+                targets = [node.target]
+            elif isinstance(node, ast.arg) and node.annotation is not None and made.annotated(node.annotation):
+                names.add(node.arg)
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    names.add(target.id)
+                elif isinstance(target, ast.Attribute):
+                    attributes.add(target.attr)
+        # A name a class body annotates or assigns so, such as a dataclass field, is an attribute of its instances.
+        attributes |= {
+            statement.target.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ClassDef)
+            for statement in node.body
+            if isinstance(statement, ast.AnnAssign)
+            and isinstance(statement.target, ast.Name)
+            and (made.annotated(statement.annotation) or made.constructed(statement.value))
+        }
+        return cls(aliases, frozenset(names), frozenset(attributes))
+
+    def constructed(self, node: ast.expr | None) -> bool:
+        """Whether an expression is a call of TreeReader."""
+        return isinstance(node, ast.Call) and qualified_name(node.func, self.aliases) == TREE_READER_CLASS
+
+    def annotated(self, annotation: ast.expr) -> bool:
+        """Whether an annotation names TreeReader, alone, in a union, or in a subscript, by name or in quotes."""
+        for part in ast.walk(annotation):
+            if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                try:
+                    quoted = ast.parse(part.value, mode="eval").body
+                except SyntaxError:
+                    continue
+                if self.annotated(quoted):
+                    return True
+            elif isinstance(part, ast.Name | ast.Attribute) and qualified_name(part, self.aliases) == TREE_READER_CLASS:
+                return True
+        return False
+
+    def holds(self, node: ast.expr) -> bool:
+        """Whether a receiver is a TreeReader: one made in place, or a name or an attribute bound to one."""
+        if isinstance(node, ast.Name):
+            return node.id in self.names
+        if isinstance(node, ast.Attribute):
+            return node.attr in self.attributes
+        return self.constructed(node)
+
+
+def _stats_or_lists(body: Sequence[ast.AST], aliases: dict[str, str], readers: _TreeReaders) -> str | None:
     """The first call in a block, or in the expressions given, outside a function it defines, that stats, lists, or
     reads a path, by its name, or None."""
     pending: list[ast.AST] = list(body)
@@ -2114,6 +2192,8 @@ def _stats_or_lists(body: Sequence[ast.AST], aliases: dict[str, str]) -> str | N
             named = presence_test_name(node.func, aliases)
             method = node.func.attr if isinstance(node.func, ast.Attribute) else ""
             if method in STATTING_METHODS | PRESENCE_PREDICATES | READER_READS:
+                return method
+            if isinstance(node.func, ast.Attribute) and method == READER_SEARCH and readers.holds(node.func.value):
                 return method
             if named in STATTING_FUNCTIONS | PRESENCE_FUNCTIONS:
                 return named
@@ -2197,7 +2277,8 @@ def _returned_names(tree: ast.Module) -> dict[int, frozenset[str]]:
 class _Handlers:
     """What a module's handlers are read with: its imports, the global names it declares, the module's names bound
     only to a tuple, the tries whose handler that only logs answers nothing, the names each function returns, the
-    names each try's function reads, each node's parent, and the module's top-level bindings of each name."""
+    names each try's function reads, each node's parent, the module's top-level bindings of each name, and what it binds
+    to a TreeReader."""
 
     aliases: dict[str, str]
     declared: frozenset[str]
@@ -2207,6 +2288,7 @@ class _Handlers:
     read: Mapping[int, frozenset[str]]
     parents: Mapping[int, ast.AST] = field(default_factory=dict)
     module_values: Mapping[str, list[ast.expr | None]] = field(default_factory=dict)
+    readers: _TreeReaders = field(default_factory=_TreeReaders)
 
     def suppress(
         self,
@@ -2271,7 +2353,7 @@ def _handled_answer(
     passes or logs where the try goes on to an empty return or its function's end, one that binds an empty value to a
     name its function returns, or a contextlib.suppress of it."""
     aliases = handlers.aliases
-    if isinstance(node, (ast.Try, ast.TryStar)) and (call := _stats_or_lists(node.body, aliases)):
+    if isinstance(node, (ast.Try, ast.TryStar)) and (call := _stats_or_lists(node.body, aliases, handlers.readers)):
         empty_names = _empty_before(node, bindings)
         for handler in node.handlers:
             if not _swallows(handler.type, aliases, handlers.tuples):
@@ -2293,7 +2375,7 @@ def _handled_answer(
             # does, as well as its body's.
             later = [later.context_expr for later in node.items[index + 1 :]]
             if handlers.suppress(item.context_expr, [bindings, *enclosing]) and (
-                call := _stats_or_lists([*later, *node.body], aliases)
+                call := _stats_or_lists([*later, *node.body], aliases, handlers.readers)
             ):
                 return (
                     f"suppresses {call}'s OSError, which reads a path it cannot stat, list, or read as nothing there; "
@@ -2305,7 +2387,7 @@ def _handled_answer(
         (entered := _stack_entry(node, aliases)) is not None
         and handlers.suppress(entered[1], [bindings, *enclosing])
         and (rest := _rest_of_holding_with(node, _stack_spellings(entered[0], bindings), handlers.parents)) is not None
-        and (call := _stats_or_lists(rest, aliases))
+        and (call := _stats_or_lists(rest, aliases, handlers.readers))
     ):
         return (
             f"suppresses {call}'s OSError through an ExitStack, which reads a path it cannot stat, list, or read as "
@@ -2506,6 +2588,7 @@ def _presence_answers(tree: ast.Module, aliases: dict[str, str]) -> Iterator[tup
         _read_names(tree),
         parents,
         _presence_module_values(tree, parents, bindings),
+        _TreeReaders.of(tree, aliases),
     )
     readers: dict[str, _PresenceReader] = {}
     classes = {scope for node, scope in scoped_nodes(tree.body) if isinstance(node, ast.ClassDef)}

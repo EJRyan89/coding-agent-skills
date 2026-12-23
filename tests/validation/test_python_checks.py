@@ -7498,6 +7498,13 @@ PRESENCE_STAT_CALLS = {
     "a reader's contents": "reader.contents(p)",
     "a reader's text": "reader.text(p)",
     "a reader's listing": "reader.listing(p)",
+    # tree_reader.TreeReader's methods that judge the path, which raise TreeRefused, an OSError, for one it refuses.
+    "a reader's is_link": "reader.is_link(p)",
+    "a reader's opens_as": "reader.opens_as(p, 'a')",
+    "a reader's judged": "reader.judged(p)",
+    "a reader's climb": "list(reader.climb(p))",
+    # Its search, read only on a receiver the module binds to a TreeReader, since a pattern's search shares the name.
+    "a TreeReader's search": "TreeReader(p).search(p, fail)",
 }
 PRESENCE_HANDLERS = {
     "OSError": "except OSError:",
@@ -7511,14 +7518,62 @@ PRESENCE_HANDLERS = {
     "os.error": "except os.error:",
     "a name the module binds to a tuple with OSError": "except ERRORS:",
 }
+_READER_IMPORT = "from tree_reader import TreeReader\n\n\n"
+# Each way a module binds a name to a TreeReader: (its imports, the function's parameters after `p, keep`, the
+# statements before the try, and the receiver called).
+READER_RECEIVERS = {
+    "a TreeReader made in place": (_READER_IMPORT, "", "", "TreeReader(p)"),
+    "a TreeReader the module reaches by its module": ("import tree_reader\n\n\n", "", "", "tree_reader.TreeReader(p)"),
+    "a name assigned a TreeReader": (_READER_IMPORT, "", "    reader = TreeReader(p)\n", "reader"),
+    "a name annotated as a TreeReader": (_READER_IMPORT, "", "    reader: TreeReader = make(p)\n", "reader"),
+    "a parameter annotated as a TreeReader": (_READER_IMPORT, ", reader: TreeReader", "", "reader"),
+    "a parameter annotated as a quoted TreeReader": (_READER_IMPORT, ', reader: "TreeReader"', "", "reader"),
+    "a parameter annotated as a TreeReader or None": (_READER_IMPORT, ", reader: TreeReader | None", "", "reader"),
+    "a parameter annotated through its module": (
+        "import tree_reader\n\n\n",
+        ", reader: tree_reader.TreeReader",
+        "",
+        "reader",
+    ),
+    "a parameter annotated as a TreeReader imported under another name": (
+        "from tree_reader import TreeReader as Reader\n\n\n",
+        ", reader: Reader",
+        "",
+        "reader",
+    ),
+}
+# Each way a class binds an attribute of its instances to a TreeReader.
+READER_ATTRIBUTES = {
+    "an attribute a class annotates as a TreeReader": "    reader: TreeReader\n",
+    "an attribute an instance is assigned a TreeReader": (
+        "    def __init__(self, tree):\n        self.reader = TreeReader(tree)\n"
+    ),
+}
 PRESENCE_HANDLED = {
     **{
         f"{handler} around {call}": (
-            "import io\nimport os\nimport file_presence\n\nERRORS = (ValueError, OSError)\n\n\ndef f(p, fail):\n"
+            "import io\nimport os\nimport file_presence\nfrom tree_reader import TreeReader\n\n"
+            "ERRORS = (ValueError, OSError)\n\n\ndef f(p, fail):\n"
             f"    try:\n        x = {expression}\n    {clause}\n        return []\n    return x\n"
         )
         for call, expression in PRESENCE_STAT_CALLS.items()
         for handler, clause in PRESENCE_HANDLERS.items()
+    },
+    # A reader's search, on each receiver the module binds to a TreeReader.
+    **{
+        f"an OSError handler around search on {receiver}": (
+            f"{header}def f(p, keep{parameters}):\n{before}    try:\n        x = {called}.search(p, keep)\n"
+            "    except OSError:\n        return []\n    return x\n"
+        )
+        for receiver, (header, parameters, before, called) in READER_RECEIVERS.items()
+    },
+    **{
+        f"an OSError handler around search on {receiver}": (
+            f"from tree_reader import TreeReader\n\n\nclass Finder:\n{binding}\n"
+            "    def find(self, p, keep):\n        try:\n            x = self.reader.search(p, keep)\n"
+            "        except OSError:\n            return []\n        return x\n"
+        )
+        for receiver, binding in READER_ATTRIBUTES.items()
     },
     # An opener named by its own name rather than as a method, as `from codecs import open as copen` binds it.
     **{
@@ -8414,6 +8469,38 @@ PRESENCE_PASSED = {
         "def f(reader, p):\n    try:\n        return reader.listing(p)\n    except OSError as error:\n"
         "        raise ValueError(f'{p} cannot be listed: {error}') from error\n"
     ),
+    # A handler around a reader's judging method, or its search, that lets the error through reads no path as
+    # nothing there.
+    **{
+        f"an OSError handler that re-raises around a reader's {method}": (
+            f"{_READER_IMPORT}def f(reader: TreeReader, p, keep):\n    try:\n        return {called}\n"
+            "    except OSError:\n        raise\n"
+        )
+        for method, called in (
+            ("is_link", "reader.is_link(p)"),
+            ("opens_as", "reader.opens_as(p, 'a')"),
+            ("judged", "reader.judged(p)"),
+            ("climb", "list(reader.climb(p))"),
+            ("search", "reader.search(p, keep)"),
+        )
+    },
+    "an OSError handler that reports the path around a reader's search": (
+        f"{_READER_IMPORT}def f(reader: TreeReader, p, keep):\n    try:\n        return reader.search(p, keep)\n"
+        "    except OSError as error:\n        raise ValueError(f'{p} cannot be searched: {error}') from error\n"
+    ),
+    # A search on a receiver the module binds to no TreeReader is a pattern's, or one the policy does not read.
+    **{
+        f"a broad handler around {receiver}'s search": (
+            f"import re\n\nPATTERN = re.compile('a')\n\n\ndef f(text, reader):\n    try:\n"
+            f"        return {called}.search(text)\n    except Exception:\n        return None\n"
+        )
+        for receiver, called in (
+            ("a compiled pattern", "PATTERN"),
+            ("a pattern compiled in place", "re.compile('a')"),
+            ("re", "re"),
+            ("a name bound to no TreeReader", "reader"),
+        )
+    },
     # A reader's missing_reason and require name each cause, as file_presence.refusal_reason and require do.
     "an OSError handler around a reader's missing_reason": (
         "def f(reader, p):\n    try:\n        return reader.missing_reason(p)\n    except OSError:\n"
