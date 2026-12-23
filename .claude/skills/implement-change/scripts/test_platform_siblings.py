@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan8
 
 import file_presence
 import platform_siblings
-from git_client import GitError
+from git_client import GitClient, GitError
 
 
 def facts(root: Path, files: dict[str, str | bytes], names: Sequence[str] | None = None) -> list[tuple[str, ...]]:
@@ -295,6 +295,18 @@ def test_with_no_path_every_tracked_python_and_markdown_file_is_read_but_the_fix
     assert [fact[1] for fact in facts(tmp_path, files, names=["tests/fixtures/scenario/run.py"])][:1] == [
         "tests/fixtures/scenario/run.py:8-8"
     ]
+
+
+def test_with_no_path_and_no_listing_given_the_files_git_tracks_at_the_root_are_read(tmp_path: Path) -> None:
+    # The untracked note names Linux as the tracked ones do, so a listing of more than git's tracked files shows.
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "run.py").write_text(BRANCHES.split("\nif sys.platform != ")[0] + "\n", encoding="utf-8")
+    (tmp_path / "guide.md").write_text("On Windows use `python`, on Linux `python3`.\n", encoding="utf-8")
+    git = GitClient()
+    git.output(["init", "--quiet"], directory=tmp_path)
+    git.output(["add", "--all"], directory=tmp_path)
+    (tmp_path / "untracked.md").write_text("On Windows use `python`, on Linux `python3`.\n", encoding="utf-8")
+    assert [fact[1] for fact in platform_siblings.listing(tmp_path, [])] == ["guide.md:1", "tools/run.py:8-8"]
 
 
 def test_a_file_that_is_not_utf_8_or_python_that_does_not_parse_is_named_unread(tmp_path: Path) -> None:
