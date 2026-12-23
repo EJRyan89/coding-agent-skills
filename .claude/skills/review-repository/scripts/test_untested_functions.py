@@ -15,6 +15,10 @@ from pathlib import Path
 from typing import Any, override
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+
+import diff_paths
+
 SCRIPT = Path(__file__).resolve().parent / "untested_functions.py"
 
 
@@ -61,7 +65,11 @@ class ConditionTests(unittest.TestCase):
 
     def head(self, files: dict[str, str]) -> None:
         # A lone surrogate in a text stands for the byte it escapes, so a test can write bytes that are not UTF-8.
+        # The snapshot's writer leaves out every name it refuses, and no Windows file system holds one, so a head
+        # holding one is no snapshot a review reads.
         for path, text in files.items():
+            if diff_paths.unsafe_snapshot_name(path):
+                raise AssertionError(f"no snapshot holds {path!r}: give its file through the diff alone")
             target = self.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(text.encode("utf-8", "surrogateescape"))
@@ -635,11 +643,16 @@ class ConditionTests(unittest.TestCase):
 
     def test_a_refused_path_s_nearest_admitted_form_is_read(self) -> None:
         # A name git allows on POSIX but the snapshot refuses opens the route; the same name without the refused
-        # character is read as any other.
+        # character is read as any other. The snapshot holds no file under the refused name, so its change comes in
+        # through the diff alone.
         for name in ("app/why?.py", "app/why.py"):
             with self.subTest(name=name):
-                code, out, written = self.run_condition({name: SERVICE}, {name: SERVICE.replace("sum(values)", "0")})
+                before, after = {name: SERVICE}, {name: SERVICE.replace("sum(values)", "0")}
                 refused = name.endswith("?.py")
+                if refused:
+                    code, out, written = self.run_condition({}, {}, extra=diff_of(before, after))
+                else:
+                    code, out, written = self.run_condition(before, after)
                 self.assertEqual((0, f"UNTESTED {0 if refused else 1} given={0 if refused else 1}\n"), (code, out))
                 self.assertEqual(refused, written.startswith(f"REFUSED {json.dumps(name)}"), written)
 
