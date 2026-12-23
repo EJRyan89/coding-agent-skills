@@ -3797,16 +3797,19 @@ class RunPieceTests(unittest.TestCase):
         started = f"{home.as_posix()}/.claude/skills/review-prs/../ejryan89-code-review-core/scripts/"
         resolved = f"{home / '.claude' / 'skills' / 'ejryan89-code-review-core' / 'scripts'}{os.sep}"
         python = platform_support.PYTHON
+        # One value, the grants joined by commas, since Claude Code stops a launch on some lists given as several.
         self.assertEqual(
             [
-                f'{shell}({python} -B "{folder}{script}" {subcommand} --run *)'
-                for folder in dict.fromkeys([started, resolved])
-                for script, subcommand in (
-                    ("review_pipeline.py", "validate-result"),
-                    ("review_source.py", "source-file"),
-                    ("review_source.py", "source-search"),
+                ",".join(
+                    f'{shell}({python} -B "{folder}{script}" {subcommand} --run *)'
+                    for folder in dict.fromkeys([started, resolved])
+                    for script, subcommand in (
+                        ("review_pipeline.py", "validate-result"),
+                        ("review_source.py", "source-file"),
+                        ("review_source.py", "source-search"),
+                    )
+                    for shell in ("Bash", "PowerShell")
                 )
-                for shell in ("Bash", "PowerShell")
             ],
             command[command.index("--allowedTools") + 1 :],
         )
@@ -7752,7 +7755,10 @@ def test_a_synthesis_run_starts_review_insights_on_its_range_and_repository_and_
     script = home / ".claude" / "skills" / "review-insights" / "scripts" / "review_insights.py"
     granted = arguments[arguments.index("--allowedTools") + 1 :]
     assert granted == [
-        f'{shell}({platform_support.PYTHON} -B "{script}" synthesize --report *)' for shell in ("Bash", "PowerShell")
+        ",".join(
+            f'{shell}({platform_support.PYTHON} -B "{script}" synthesize --report *)'
+            for shell in ("Bash", "PowerShell")
+        )
     ]
     # The fixture is copied into each run's folder, never written in place.
     assert not (SYNTHESIS / "summaries").exists()

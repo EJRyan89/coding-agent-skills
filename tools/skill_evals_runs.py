@@ -401,7 +401,7 @@ def claude_command(executable: str, request: str, home: Path, skill: str) -> lis
         "--permission-mode",
         "acceptEdits",
         "--allowedTools",
-        *reviewer_grants(home, skill),
+        runtime_canary.grant_list(reviewer_grants(home, skill)),
     ]
 
 

@@ -213,16 +213,19 @@ CODEX = Tool(
     other_uses=("Codex verification",),
 )
 
+CODEX_WRITABLE_SANDBOX = "workspace-write"
 # The documented probe of the sandbox Codex CLI would run a skill's scripts in, which starts no model: the
 # instructions it would send name the sandbox_mode in effect, workspace-write once the Windows sandbox setting is read.
-CODEX_SANDBOX_PROBE = ("debug", "prompt-input", "-c", "sandbox_mode=workspace-write")
+CODEX_SANDBOX_SUBCOMMAND = ("debug", "prompt-input")
+# Codex's own --sandbox flag asks for the mode, given before the subcommand, which takes no --sandbox of its own, in
+# place of the `-c sandbox_mode=` override Codex deprecated for any key that has a flag (docs/codex-support.md).
+CODEX_SANDBOX_PROBE = ("--sandbox", CODEX_WRITABLE_SANDBOX, *CODEX_SANDBOX_SUBCOMMAND)
 # Codex's instructions are Codex's own output, whose backticks quote a value in a sentence Codex writes, not Markdown's
 # code spans, so markdown_sections is not their reader.
 LANGUAGE_READER_ALLOWED = {
     "CODEX_SANDBOX_MODE": "reads the sandbox mode Codex's own instructions name, quoted by backticks in its sentence",
 }
 CODEX_SANDBOX_MODE = re.compile(r"sandbox_mode` is `([a-z-]+)`")
-CODEX_WRITABLE_SANDBOX = "workspace-write"
 
 
 def codex_sandbox_command(codex: str) -> list[str]:
@@ -248,7 +251,7 @@ def codex_sandbox_mode(codex: str) -> CodexSandbox:
     system cannot start names the system's reason.
     """
     command = codex_sandbox_command(codex)
-    probe = " ".join(["codex", *CODEX_SANDBOX_PROBE[:2]])
+    probe = " ".join(["codex", *CODEX_SANDBOX_SUBCOMMAND])
     try:
         result = platform_support.run_tool(command)
     except OSError as exc:

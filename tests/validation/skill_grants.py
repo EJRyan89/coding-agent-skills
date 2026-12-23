@@ -74,6 +74,9 @@ CHECKOUT_PARSER = "tools.checkout.checkout_root"
 # name, and the pattern its parentheses hold.
 ALLOWED_TOOLS_OPTION = "--allowedTools"
 GRANT_TEXT = re.compile(r"[A-Za-z_][\w-]*(?:\(.*\))?", re.DOTALL)
+# The one function that joins a session's grants into the one --allowedTools value Claude Code advises, since it stops
+# a launch on some lists given as several values.
+GRANT_LIST = "tools.runtime_canary.grant_list"
 
 
 def shipped_skill_files(root: Path) -> list[Path]:
@@ -337,30 +340,76 @@ def _passed_grants(values: list[ast.expr], functions: dict[str, ast.FunctionDef]
     return grants, unreadable
 
 
+def _option_values(values: list[ast.expr]) -> list[ast.expr]:
+    """The values a command line gives an option: those before the next option."""
+    taken: list[ast.expr] = []
+    for value in values:
+        text = _text(value)
+        if text is not None and text.startswith("--"):
+            break
+        taken.append(value)
+    return taken
+
+
+def _joined_grants(argument: ast.expr, functions: dict[str, ast.FunctionDef]) -> tuple[list[str], list[str]]:
+    """The grants grant_list joins: a list or a tuple of them, each read as a value after --allowedTools is, or a call
+    of a module function each string of which is one, with the source of what this policy cannot read as grants."""
+    if isinstance(argument, ast.List | ast.Tuple):
+        return _passed_grants(argument.elts, functions)
+    if isinstance(argument, ast.Call) and isinstance(argument.func, ast.Name) and argument.func.id in functions:
+        built = _function_grants(functions[argument.func.id])
+        if built is not None:
+            return built, []
+    return [], [ast.unparse(argument)]
+
+
 def tool_grant_problems(root: Path) -> list[str]:
     """Report each grant a tools/ module passes to a Claude Code session with --allowedTools that the skill grant
     rules refuse, and each value after the option this policy cannot read as grants.
 
     A session started with these grants runs them without asking, as a skill's allowed-tools do, so they are held to
-    the same rules: each script by its path, never a * that continues one, in both shells. Each value is a string or
-    an f-string that is one whole grant, or a starred call of a function the module defines, each string of which,
-    but its docstring, is one; a value an f-string fills in is read as its name, so the module fills in no text that
-    holds a *.
+    the same rules: each script by its path, never a * that continues one, in both shells. The option takes one value,
+    since Claude Code stops a launch on some lists given as several, so more than one, or a starred call that spreads
+    into several, is refused. That value is one whole grant, a string or an f-string, or a call of GRANT_LIST, through
+    the module's imports, on a list or a tuple of such strings or on a call of a function the module defines, each
+    string of which, but its docstring, is one; a value an f-string fills in is read as its name, so the module fills
+    in no text that holds a *.
     """
     problems: list[str] = []
     for _, name, tree in python_trees(file_presence.matching(root / "tools", "**/*.py"), root, problems):
         functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+        aliases = import_aliases(tree)
         for display in ast.walk(tree):
             if not isinstance(display, ast.List | ast.Tuple):
                 continue
             for index, item in enumerate(display.elts):
                 if _text(item) != ALLOWED_TOOLS_OPTION:
                     continue
-                grants, unreadable = _passed_grants(display.elts[index + 1 :], functions)
+                values = _option_values(display.elts[index + 1 :])
+                if len(values) != 1 or isinstance(values[0], ast.Starred):
+                    sources = ", ".join(ast.unparse(value) for value in values) or "nothing"
+                    problems.append(
+                        f"{name}:{item.lineno} passes {sources} to {ALLOWED_TOOLS_OPTION} as separate values, which "
+                        f"Claude Code stops a launch on for some lists; join the grants into one value with "
+                        f"{GRANT_LIST}; see {GRANTS_DOC}"
+                    )
+                    continue
+                value = values[0]
+                joined = (
+                    isinstance(value, ast.Call)
+                    and qualified_name(value.func, aliases) == GRANT_LIST
+                    and len(value.args) == 1
+                    and not value.keywords
+                )
+                grants, unreadable = (
+                    _joined_grants(value.args[0], functions)
+                    if joined and isinstance(value, ast.Call)
+                    else _passed_grants([value], functions)
+                )
                 problems += [
                     f"{name}:{item.lineno} passes {source} to {ALLOWED_TOOLS_OPTION}, which this policy cannot read "
-                    f"as grants; write each grant as a string or an f-string, or return them from a function of the "
-                    f"module; see {GRANTS_DOC}"
+                    f"as grants; write each grant as a string or an f-string, in a list grant_list joins or returned "
+                    f"from a function of the module; see {GRANTS_DOC}"
                     for source in unreadable
                 ]
                 for line in skill_inventory.grant_findings(skill_inventory.allowed_entries(grants), []):

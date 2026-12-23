@@ -117,6 +117,7 @@ from tools.runtime_canary import (
     environment,
     finish,
     forward,
+    grant_list,
     inside,
     marked,
     placeholders,
@@ -438,7 +439,7 @@ def unguarded_grants() -> list[str]:
 
 def guard_command(executable: str, prompt: str, paths: Mapping[str, str]) -> list[str]:
     """The guard session: a plugin session granted guard_grants."""
-    return [*session_command(executable, prompt, paths), "--allowedTools", *guard_grants()]
+    return [*session_command(executable, prompt, paths), "--allowedTools", grant_list(guard_grants())]
 
 
 def unguarded_command(executable: str, request: str, paths: Mapping[str, str]) -> list[str]:
@@ -446,7 +447,7 @@ def unguarded_command(executable: str, request: str, paths: Mapping[str, str]) -
     return [
         *session_command(executable, request, paths),
         "--allowedTools",
-        *unguarded_grants(),
+        grant_list(unguarded_grants()),
         "--settings",
         HOOKS_OFF,
     ]

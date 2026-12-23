@@ -2075,6 +2075,16 @@ class MatrixTests(RuntimeCanaryTestCase):
             output.getvalue().splitlines(),
         )
 
+    def test_a_sessions_grants_are_one_value_joined_by_commas_each_grant_whole(self) -> None:
+        # Claude Code splits an --allowedTools value at a comma or a space outside parentheses only, so a grant's own
+        # spaces, quotes, and commas, inside its parentheses, stay in it.
+        grants = ['Bash(python -B "C:/a, b/review_pipeline.py" validate-result --run *)', "Read", "Agent"]
+        self.assertEqual(
+            'Bash(python -B "C:/a, b/review_pipeline.py" validate-result --run *),Read,Agent',
+            runtime_canary.grant_list(grants),
+        )
+        self.assertEqual("Read", runtime_canary.grant_list(["Read"]))
+
     def test_every_shipped_skill_and_the_fixture_declare_what_the_canary_compares(self) -> None:
         declared = runtime_canary.declarations([REPOSITORY_ROOT, runtime_canary.FIXTURE_SOURCE])
         self.assertEqual([], sorted(name for name, support in declared.items() if support is None))
