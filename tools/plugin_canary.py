@@ -18,8 +18,9 @@ installs each plugin, giving each option its manifest declares a folder of the h
 installed with `claude plugin list --json` and `claude plugin details`. None of that starts a model.
 
 Unless --discovery-only is given, it then starts Claude Code three times, signed in as the user is, with the installed
-copies loaded through --plugin-dir for that session alone, project settings only, and no CLAUDE.md, rules file, or
-auto-memory, which it would read from each folder above the home, as the runtime canary does:
+copies loaded through --plugin-dir for that session alone, project settings and the managed settings that always
+apply only, and no CLAUDE.md, rules file, or auto-memory, which it would read from each folder above the home, as the
+runtime canary does:
 
 - the fixture's probe, `/runtime-canary:runtime-canary-probe`, which must run the installed copy's script;
 - the plugin's reviewer agent, which the plugin's hooks file must guard though a plugin agent's own hooks are
