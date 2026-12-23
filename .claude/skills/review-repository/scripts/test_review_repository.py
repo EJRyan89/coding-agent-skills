@@ -2233,7 +2233,11 @@ def test_the_briefs_whose_files_write_records_a_later_run_reads_ask_about_succes
 def test_the_briefs_the_installed_update_reaches_ask_about_the_previous_release_s_copy(name: str) -> None:
     text = " ".join((REPOSITORY / SKILL / "references" / name).read_text(encoding="utf-8").split())
     assert "**The previous release's installed copy.**" in text
-    assert "The test #1607 proposes" in text
+    assert (
+        "`tests/deployer/test_installed_update.py`, which runs the latest release's installed update against a clone"
+        " of the current tree, holds the answer." in text
+    )
+    assert "#1607" not in text
     assert "`Installed copy:`" in text
 
 
