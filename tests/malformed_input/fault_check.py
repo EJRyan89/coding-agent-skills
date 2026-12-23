@@ -431,14 +431,19 @@ def written_through(fault: str, target: Path | None) -> list[str]:
 
 
 def refuses(line: str, docstring: str, code: int) -> bool:
-    """Whether a line is a refusal's form: a FAILED line, one led by an upper-case word its docstring names, such as
-    ERROR or a finding's, or, for a run that exits 2, argparse's usage error, `<program>: error: <message>`, which
-    run_main passes through and every exit table names as a usage error. A remedy line may follow it, as the
-    deployer's does, so it need not be the last."""
+    """Whether a line is a refusal's form: a FAILED line, one led by an upper-case word of two letters or more its
+    docstring names, such as ERROR or a finding's, never a capital alone, such as the "A" or "I" that opens a prose
+    line and that nearly every docstring holds, or, for a run that exits 2, argparse's usage error,
+    `<program>: error: <message>`, which run_main passes through and every exit table names as a usage error. A remedy
+    line may follow it, as the deployer's does, so it need not be the last."""
     first = line.split()[0].rstrip(":")
     return (
         first == "FAILED"
-        or (first.isupper() and re.search(rf"(?<![\w-]){re.escape(first)}(?![\w-])", docstring) is not None)
+        or (
+            sum(map(str.isalpha, first)) > 1
+            and first.isupper()
+            and re.search(rf"(?<![\w-]){re.escape(first)}(?![\w-])", docstring) is not None
+        )
         or (code == exit_tables.USAGE and USAGE_ERROR.match(line) is not None)
     )
 

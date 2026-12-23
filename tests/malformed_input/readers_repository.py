@@ -616,7 +616,6 @@ READERS = [
         filename="example.py",
         accepts={
             "empty": "an empty module defines nothing",
-            "bom": "the parser takes a byte-order mark before a module's first line",
             "long_line": "the case is a valid Python module, which defines nothing",
         },
         # A unary chain long enough to overflow the parser's own stack, which nests far deeper than a Python walk.
@@ -945,8 +944,6 @@ READERS = [
         (runtime_changelogs.WatchError,),
         accepts={
             "bom": "GitHub's body is decoded as UTF-8 with an optional byte-order mark",
-            "wrong_type:0": "an item that is not a release object is passed over, as a draft is, and the read_through "
-            "is still found on the page",
             "wrong_type:0.tag_name": "a tag naming no release of numbers is passed over, as a tag of another product "
             "is, and the read_through is still found on the page",
             "wrong_type:0.body": "a body is read as its text, which holds no bullet, so the watch reports the release "

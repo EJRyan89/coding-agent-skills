@@ -652,6 +652,11 @@ def read_record(top: Path) -> GuidanceRecord:
 def watch(top: Path, fetcher: Fetcher, timeout: float, watched: Sequence[Term] | None = None) -> list[Fact]:
     """Every fact of a run over the checkout at `top`, or WatchError."""
     record = read_record(top)
+    # The checkout's own files are read before the network, so a watch that cannot run fails before any request.
+    try:
+        samples = captured_samples.read(top, SUBJECTS)
+    except captured_samples.SampleError as exc:
+        raise WatchError(str(exc)) from exc
     read: list[tuple[Changelog, list[Release]]] = []
     unreadable: list[Fact] = []
     for changelog in record.changelogs:
@@ -664,10 +669,6 @@ def watch(top: Path, fetcher: Fetcher, timeout: float, watched: Sequence[Term] |
         versions = {changelog.subject: [release_number(changelog.read_through)] for changelog in record.changelogs}
         versions.update({changelog.subject: versions_read(changelog, releases) for changelog, releases in read})
         watched = terms(top, versions)
-    try:
-        samples = captured_samples.read(top, SUBJECTS)
-    except captured_samples.SampleError as exc:
-        raise WatchError(str(exc)) from exc
     facts = [Fact("TERMS", (kind, str(sum(1 for term in watched if term.kind == kind)))) for kind in KINDS]
     facts += unreadable
     for changelog, releases in read:
