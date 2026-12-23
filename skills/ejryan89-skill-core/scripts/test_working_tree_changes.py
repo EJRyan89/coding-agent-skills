@@ -15,6 +15,7 @@ from typing import override
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from git_client import GitClient, GitError, GitResult
+from test_folder_walk import reached, recording
 from working_tree_changes import NO_REFRESH, Change, changed_since
 
 
@@ -104,6 +105,23 @@ class UnchangedFileTests(RepositoryTestCase):
         (self.repository / "link").symlink_to("other.txt")
         self.assertEqual([Change("M", "link")], self.listed())
 
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege Windows withholds by default")
+    def test_a_touched_unchanged_link_leading_outside_is_settled_from_its_text_with_nothing_outside_reached(
+        self,
+    ) -> None:
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "target.txt").write_bytes(b"outside\n")
+        link = self.repository / "link"
+        link.symlink_to(outside / "target.txt")
+        self.git(self.repository, "add", "link")
+        self.commit("link")
+        self.touch("link")
+        touched: list[tuple[str, bool]] = []
+        with recording(touched):
+            self.assertEqual([], self.listed())
+        self.assertEqual([], reached(touched, [link], outside))
+
 
 class ChangedFileTests(RepositoryTestCase):
     def test_each_kind_of_change_is_listed_as_git_s_refreshing_read_lists_it(self) -> None:
@@ -177,7 +195,7 @@ class ChangedFileTests(RepositoryTestCase):
     @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO")
     def test_a_tracked_file_replaced_by_a_fifo_is_listed_without_being_opened(self) -> None:
         (self.repository / "text.txt").unlink()
-        os.mkfifo(self.repository / "text.txt")
+        os.mkfifo(self.repository / "text.txt")  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
         self.assertIn("text.txt", [change.path for change in self.listed()])
 
 
@@ -271,6 +289,29 @@ class FailureTests(unittest.TestCase):
             self.assertEqual(
                 ["diff", "ls-files"], [next(w for w in call if w in {"diff", "ls-files"}) for call in calls]
             )
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege Windows withholds by default")
+    def test_a_record_below_a_link_leading_out_of_the_checkout_is_kept_and_nothing_outside_is_reached(self) -> None:
+        # git lists no such record itself; a record that names one anyway is a change, never a read outside.
+        with tempfile.TemporaryDirectory() as folder:
+            top, outside = Path(folder).resolve() / "checkout", Path(folder).resolve() / "outside"
+            top.mkdir()
+            outside.mkdir()
+            (outside / "a.txt").write_text("a\n", encoding="utf-8")
+            (top / "out").symlink_to(outside, target_is_directory=True)
+            record = f":100644 100644 {'1' * 40} {self.ZERO} M\0out/a.txt\0"
+            client, calls = answering(
+                {
+                    "diff": GitResult(0, record, ""),
+                    "ls-files": GitResult(0, "", ""),
+                    "rev-parse": GitResult(0, f"{top}\n", ""),
+                }
+            )
+            touched: list[tuple[str, bool]] = []
+            with recording(touched):
+                self.assertEqual([Change("M", "out/a.txt")], changed_since(client, top, "base"))
+            self.assertEqual([], reached(touched, [top / "out"], outside))
+            self.assertNotIn("hash-object", [word for call in calls for word in call])
 
     def test_a_hash_git_cannot_take_fails_the_listing(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

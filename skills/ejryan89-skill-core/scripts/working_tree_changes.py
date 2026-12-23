@@ -4,14 +4,16 @@ checkout's index: the one listing every skill script and tool that compares a co
 A working-tree `git diff` refreshes each index entry whose stat data no longer matches its file and writes the index
 back under its lock, and `--no-optional-locks` does not stop it, so a commit made in the same checkout during the read
 fails on the lock. `changed_since` reads `git diff --raw` with `diff.autoRefreshIndex` off (`NO_REFRESH`), which writes
-nothing. That read does not compare content for an entry whose stat data moved, such as a file touched but unchanged:
-it lists it as modified with the working tree's object unnamed (all zeros). For that shape alone, status `M` with equal
+nothing. That read does not compare content for an entry whose stat data moved, such as a file touched but unchanged: it
+lists it as modified with the working tree's object unnamed (all zeros). For that shape alone, status `M` with equal
 modes, the listing hashes the file as git would store it, through `git hash-object`, which applies the path's clean
 filters and line-ending conversion as the index would and writes nothing, and drops the entry when the hash equals the
-commit's object. A link is hashed from its own text, which `hash-object` given a path would follow. Every other record
-is kept as git lists it: a submodule, whose shape can be the same, is judged by git from its checked-out commit and
-never from stat data, and a tracked file now something other than a regular file or a link, such as a folder or a
-FIFO, is a change and is never opened. The result is what git's own refreshing read lists.
+commit's object. A link is hashed from its own text, which `hash-object` given a path would follow. Each path is
+examined through ejryan89-skill-core's `TreeReader` bound to the checkout's top, so nothing outside the checkout is
+reached: a path the reader refuses, as one below a link leading out, and a link whose text cannot be read are kept as
+git lists them, and so is every other record: a submodule, whose shape can be the same, is judged by git from its
+checked-out commit and never from stat data, and a tracked file now something other than a regular file or a link, such
+as a folder or a FIFO, is a change and is never opened. The result is what git's own refreshing read lists.
 
 Untracked files come from `git ls-files --others --exclude-standard`, which takes no lock, with the status `?`.
 Renames are not found, so a rename is its deletion and its addition. A patch read compares content itself, so a
@@ -30,6 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from git_client import GitClient, GitError, output_line, output_lines
+from tree_reader import TreeReader, TreeRefused
 
 # Turns off the index refresh a working-tree diff otherwise writes back under the index's lock.
 NO_REFRESH = ("-c", "diff.autoRefreshIndex=false")
@@ -107,12 +110,16 @@ def _unchanged(client: GitClient, directory: str | Path, records: list[_Record])
     if not records:
         return set()
     top = Path(output_line(client.output(["rev-parse", "--show-toplevel"], directory=directory)))
+    reader = TreeReader(top)
     files: list[_Record] = []
     same: set[str] = set()
     for record in records:
-        kind = _kind(top / record.path)
+        kind = _kind(reader, top / record.path)
         if record.old_mode == LINK and kind == "link":
-            text = os.fsencode((top / record.path).readlink())
+            try:
+                text = os.fsencode(reader.link_text(top / record.path))
+            except OSError:
+                continue
             hashed = output_line(client.output(["hash-object", "--stdin"], directory=top, input_bytes=text))
             if hashed == record.before:
                 same.add(record.path)
@@ -127,13 +134,13 @@ def _unchanged(client: GitClient, directory: str | Path, records: list[_Record])
     return same
 
 
-def _kind(path: Path) -> str | None:
-    """`link` or `file` for a link or a regular file at `path`, without following a link; None for anything else or
-    nothing, which is a change git listed and nothing here opens."""
+def _kind(reader: TreeReader, path: Path) -> str | None:
+    """`link` or `file` for a link or a regular file at `path`, judged through `reader`, never following a link; None
+    for anything else, nothing, or a path the reader refuses, as one below a link leading out of the checkout, which is
+    a change git listed and nothing here opens."""
     try:
-        mode = path.lstat().st_mode
-    except FileNotFoundError:
+        if reader.is_link(path):
+            return "link"
+        return "file" if stat.S_ISREG(reader.status(path).st_mode) else None
+    except (TreeRefused, FileNotFoundError):
         return None
-    if stat.S_ISLNK(mode):
-        return "link"
-    return "file" if stat.S_ISREG(mode) else None

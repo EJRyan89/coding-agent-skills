@@ -217,6 +217,19 @@ class FileLinkTests(TreeReaderCase):
         self.assertFalse(self.reader.present(dangling))
         self.assertEqual([], reached(touched, [link], self.outside))
 
+    def test_a_link_s_own_text_is_read_without_following_it_and_one_below_a_link_leading_out_is_refused(self) -> None:
+        # A checkout's listing hashes a link from its text, which names a place outside as readily as one inside.
+        link = self.root / "Linked.csproj"
+        link.symlink_to(self.outside / "Out.csproj")
+        out = self.link(self.outside / "sub", "Out")
+        touched: list[tuple[str, bool]] = []
+        with recording(touched):
+            self.assertEqual(str(self.outside / "Out.csproj"), self.reader.link_text(link))
+            with self.assertRaises(TreeRefused) as caught:
+                self.reader.link_text(out / "Deep.csproj")
+        self.assertEqual(self.outside_reason(out, self.outside / "sub"), caught.exception.reason)
+        self.assertEqual([], reached(touched, [link, out], self.outside))
+
     def test_a_dot_dot_after_a_link_to_the_trees_own_folder_climbs_out_and_is_refused(self) -> None:
         # `Here` leads to the tree's top, so `Here/../outside` is outside once Linux and macOS follow it, though its
         # text reads as inside.
