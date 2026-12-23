@@ -72,6 +72,7 @@ from json_writer import JsonWriteRefused
 
 from deployer import journal, manifest
 from deployer.errors import DeployError
+from deployer.recovery_io import DISK
 from tools import (
     checkout_trust,
     context_probe,
@@ -171,6 +172,13 @@ def _deployer_error(drive: Callable[[Path], None]) -> Callable[[Path], object]:
 
 def _journal(folder: Path) -> None:
     journal.Journal(folder / "journal.jsonl", "run").write(cast(journal.JournalEntry, {}))
+
+
+def _record_deletion(folder: Path) -> object:
+    """A deletion's record of a copy of alpha, which the deployer does not delete once its record cannot be written:
+    the refusal reaches the caller as the OSError a failed append raises, naming the journal."""
+    deleting = journal._Deleting(folder / "journal.jsonl", "run", "claude", "alpha", folder / ".alpha.deploying-del")
+    return forward(raised(OSError, lambda: journal._record_deletion(DISK, deleting, deleting.deletion, {})), folder)
 
 
 def _manifest(folder: Path) -> None:
@@ -463,6 +471,12 @@ REFUSALS: tuple[Row, ...] = (
         DUMPS,
         _deployer_error(_journal),
         f"DeployError: ERROR: Cannot write the journal <tmp>/journal.jsonl: {REASON}\n{DEBUG_HINT}",
+    ),
+    Row(
+        "deployer.journal._record_deletion",
+        DUMPS,
+        _record_deletion,
+        f"OSError: [Errno 22] its record cannot be journaled: {REASON}: '<tmp>/journal.jsonl'",
     ),
     Row(
         "deployer.manifest.Manifest.save",
