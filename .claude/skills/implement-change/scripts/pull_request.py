@@ -38,7 +38,8 @@ reference, which the squash commit carries as its title, so every issue the pull
 The issues `check` and `open` name closed are those of the base's repository, the GitHub repository its remote's URL
 names, the URL git fetches from or else the URL as configured: a reference that names another repository, by its name
 or its URL, closes none of its issues and is refused as any other closing line. When neither URL is a github.com one,
-only a reference that names no repository is named closed, since another may name any repository.
+only a reference that names no repository is named closed, since another may name any repository. A remote with more
+than one URL is a `FAILED` line naming each, since which repository it names cannot be told.
 
 Every line is one fact:
 
@@ -357,12 +358,21 @@ def fetched_base(git: GitClient, repository: Path, base: Base) -> str:
 def base_repository(git: GitClient, repository: Path, base: Base) -> str | None:
     """The GitHub repository, `owner/name`, of the base's remote, which the pull request merges into: from the URL git
     fetches the base from, `insteadOf` applied, or else from the URL as configured, before a rewrite to a mirror or a
-    path; None when neither is a github.com URL."""
+    path; None when neither is a github.com URL. A remote with more than one URL is refused, since git fetches from
+    the first, an empty one resetting the list, while `config --get` answers the last, so which repository it names
+    cannot be told."""
+    # Read with -z, which ends each value with NUL, a byte no value holds, so a value holding a newline is one value.
+    values = quiet_output(git, repository, ["config", "-z", "--get-all", f"remote.{base.remote}.url"])
+    urls = [] if values is None else values.removesuffix("\0").split("\0")
+    if len(urls) > 1:
+        raise PullRequestError(
+            f"{base.remote} has more than one URL, {' and '.join(flat_text(url) for url in urls)}, so which repository "
+            f"it names cannot be told; keep one with git remote set-url {base.remote} <url>"
+        )
     fetched = github_repository(git_output(git, repository, ["remote", "get-url", base.remote]))
     if fetched is not None:
         return fetched
-    configured = quiet_output(git, repository, ["config", "--get", f"remote.{base.remote}.url"])
-    return None if configured is None else github_repository(configured)
+    return github_repository(urls[0]) if urls else None
 
 
 def branch_facts(git: GitClient, repository: Path, base: Base) -> tuple[list[str], list[str]]:
