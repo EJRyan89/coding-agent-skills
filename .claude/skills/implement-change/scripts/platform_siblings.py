@@ -71,6 +71,7 @@ from flat_text import fact_line
 from git_client import GitClient, GitError
 from lessons_patterns import Refused, target_name
 from path_containment import posix_within
+from text_lines import text_lines
 
 # The checkout this script belongs to, whose files the paths name.
 REPOSITORY = Path(__file__).resolve().parents[4]
@@ -98,6 +99,13 @@ MACOS_NAMES = frozenset({"MACOS", "platform_support.MACOS"})
 # The decorators that skip a test, by whether they run it when their condition holds.
 SKIP_WHEN = frozenset({"skipif", "skipIf"})
 RUN_WHEN = frozenset({"skipUnless"})
+
+LANGUAGE_READER_ALLOWED = {
+    "markdown_facts": (
+        "reads the code spans of one sentence of a block the blocks walk gives as prose, never a code block's line, "
+        "so a span of a code block is never read as prose"
+    ),
+}
 
 # One line's fact: its key, then its fields, which main prints through fact_line.
 type Fact = tuple[str, ...]
@@ -218,7 +226,7 @@ def python_facts(name: str, source: str) -> list[Fact]:
         tree = python_reader.parse(source, name)
     except python_reader.PythonRefused as error:
         return [("UNREAD", name, str(error))]
-    lines = source.splitlines()
+    lines = text_lines(source)
     texts = _texts(tree, source)
     facts: list[Fact] = []
     for first, last, test in sorted(branches(tree, lines)):
@@ -231,7 +239,7 @@ def python_facts(name: str, source: str) -> list[Fact]:
 
 def markdown_facts(name: str, text: str) -> list[Fact]:
     # A comment becomes as many line ends as it holds, so every line after it keeps its number.
-    lines = markdown_sections.HTML_COMMENT.sub(lambda match: "\n" * match.group().count("\n"), text).splitlines()
+    lines = text_lines(markdown_sections.HTML_COMMENT.sub(lambda match: "\n" * match.group().count("\n"), text))
     facts: list[Fact] = []
     for block in markdown_sections.blocks(lines):
         if block.kind == markdown_sections.CODE:

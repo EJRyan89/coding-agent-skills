@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import platform_siblings
+from git_client import GitError
 
 
 def facts(root: Path, files: dict[str, str | bytes], names: Sequence[str] | None = None) -> list[tuple[str, ...]]:
@@ -196,7 +197,7 @@ def test_a_path_not_there_is_failed_since_nothing_is_written_to_read(
 
 def test_git_s_failure_to_list_the_files_ends_with_failed(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     def refuse() -> list[str]:
-        raise platform_siblings.GitError("not a git repository")
+        raise GitError("not a git repository")
 
     assert platform_siblings.main([], tmp_path, refuse) == 1
     assert capsys.readouterr().out == "FAILED\tgit cannot list the repository's files: not a git repository\n"
