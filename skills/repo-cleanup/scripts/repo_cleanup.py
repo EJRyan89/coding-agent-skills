@@ -76,7 +76,7 @@ from github_client import Runner as GhRunner
 from github_remote import github_repository
 from link_probe import is_link_or_junction, is_plain_directory, is_plain_file
 from name_lists import listed_name
-from path_containment import relative_within, within
+from path_containment import refused_in, relative_within, within
 from path_keys import name_key, path_key
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader, describe
@@ -442,10 +442,20 @@ def uncommitted(services: Services, path: str) -> str:
 
 def name_with_owner(services: Services, root: str | Path) -> str | None:
     """owner/name of a github.com origin, from the configured URL or its insteadOf expansion; None when git answers
-    that origin has no URL, or the URL names no GitHub repository. Any other git failure raises."""
-    configured = quiet(services, root, "config", "--get", "remote.origin.url")
-    if configured is None:
+    that origin has no URL, or the URL names no GitHub repository. An origin with more than one URL raises, since git
+    fetches from the first, an empty one resetting the list, while `config --get` answers the last, so which
+    repository GitHub should be asked about cannot be told. Any other git failure raises."""
+    # Read with -z, which ends each value with NUL, a byte no value holds, so a value holding a newline is one value.
+    values = quiet(services, root, "config", "-z", "--get-all", "remote.origin.url")
+    if values is None:
         return None
+    urls = values.removesuffix("\0").split("\0")
+    if len(urls) > 1:
+        raise CleanupError(
+            f"origin has more than one URL, {' and '.join(urls)}, so which repository it names cannot be told; "
+            "keep one with git remote set-url origin <url>"
+        )
+    configured = urls[0]
     repository = github_repository(configured)
     if repository:
         return repository
@@ -947,7 +957,7 @@ def save_plan(path: str | Path, document: dict[str, Any]) -> None:
     folder is not the user's alone, before the plan is written. A path that is itself a link or junction is refused
     as well (`refuse_link`), before anything is written."""
     seals = seals_location()
-    if strictly_inside(str(path), str(seals)):
+    if refused_in(path, seals):  # as given and resolved, so a spelling the file system opens as the seals' is refused
         raise CleanupError(f"{path} is inside the seals folder {seals}; {SWEEP_AGAIN}")
     seal = seal_file(path)
     refuse_link(path, "plan or sweep record")

@@ -85,13 +85,14 @@ FIXTURE=$(mktemp -d "${TMPDIR:-/tmp}/update-skills-test.XXXXXX")
 # no system configuration or attributes, no prompt or editor, and none of the shell's other GIT_* variables. A name is
 # matched in any case, as update.sh unsets it, because Windows reads a name so: git there takes git_dir as GIT_DIR.
 unset_git_variables() {
-  local name
-  while IFS= read -r name; do
-    case "${name^^}" in
+  local name upper
+  # awk's toupper, as update.sh reads a name, since Bash 3.2, macOS's /bin/bash, has no ${name^^}.
+  while read -r name upper; do
+    case "$upper" in
       GIT_EXEC_PATH | GIT_BASH) ;;
       GIT_*) unset "$name" ;;
     esac
-  done < <(compgen -e)
+  done < <(compgen -e | awk '{ print $0, toupper($0) }')
 }
 unset_git_variables
 unset XDG_CONFIG_HOME
