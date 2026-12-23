@@ -1172,9 +1172,17 @@ class GitHubDocumentTests(unittest.TestCase):
     def test_a_path_s_commits_are_read_newest_first_from_the_head(self) -> None:
         head = "a" * 40
         client, calls = self._client([{"sha": "b" * 40}, {"sha": "c" * 40}])
-        self.assertEqual(["b" * 40, "c" * 40], client.list_path_commit_ids("example/one", head, "native/x 1.dll"))
+        self.assertEqual(
+            (["b" * 40, "c" * 40], True), client.list_path_commit_ids("example/one", head, "native/x 1.dll")
+        )
         self.assertEqual(
             [["gh", "api", f"repos/example/one/commits?sha={head}&path=native/x%201.dll&per_page=100"]], calls
+        )
+        # Only the first page is read, so a full page may be cut.
+        full = [{"sha": f"{index:040x}"} for index in range(100)]
+        client, _ = self._client(full)
+        self.assertEqual(
+            ([entry["sha"] for entry in full], False), client.list_path_commit_ids("example/one", head, "x")
         )
 
     def test_a_commit_s_removed_paths_are_read_from_every_page_of_its_files(self) -> None:
@@ -1188,6 +1196,36 @@ class GitHubDocumentTests(unittest.TestCase):
         self.assertEqual(
             [["gh", "api", "--paginate", "--slurp", f"repos/example/one/commits/{sha}?per_page=100"]], calls
         )
+
+    def test_a_renamed_file_s_old_path_is_removed_as_the_checkout_route_reads_it_without_renames(self) -> None:
+        renamed = {"status": "renamed", "filename": "b.dll", "previous_filename": "a.dll"}
+        client, _ = self._client([{"files": [renamed, {"filename": "c.dll", "status": "modified"}]}])
+        self.assertEqual({"a.dll"}, client.removed_paths("example/one", "d" * 40))
+        client, _ = self._client([{"files": [{"status": "renamed", "filename": "b.dll"}]}])
+        with self.assertRaises(GitHubFieldError) as context:
+            client.removed_paths("example/one", "d" * 40)
+        self.assertIn("pages[0].files[0].previous_filename", str(context.exception))
+
+    def test_a_commit_s_file_list_that_may_be_incomplete_is_refused_never_read_as_nothing_removed(self) -> None:
+        # GitHub lists at most 3,000 files of one commit, so a list that long may be cut.
+        self.assertEqual(3000, review_github.COMMIT_FILES_LISTED)
+        whole = [{"files": [{"filename": f"f{index}.dll", "status": "added"} for index in range(2999)]}]
+        client, _ = self._client(whole)
+        self.assertEqual(set(), client.removed_paths("example/one", "d" * 40))
+        for name, pages, message in (
+            ("no files", [{}], "pages[0].files must be an array, found null"),
+            ("no pages", [], "GitHub answered with no page of commit"),
+            (
+                "the limit",
+                [{"files": [{"filename": f"f{index}.dll", "status": "added"}]} for index in range(3000)],
+                "GitHub lists at most 3000 files of a commit",
+            ),
+        ):
+            with self.subTest(answer=name):
+                client, _ = self._client(pages)
+                with self.assertRaises(GitHubError) as context:
+                    client.removed_paths("example/one", "d" * 40)
+                self.assertIn(message, str(context.exception))
 
     def test_the_commit_reads_refuse_malformed_answers(self) -> None:
         for name, arguments, value, message in (
