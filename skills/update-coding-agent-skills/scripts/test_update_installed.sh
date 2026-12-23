@@ -321,7 +321,7 @@ case "${OSTYPE:-}" in
   *)
     begin_case 'WSL and a Windows clone'
     mkdir -p "$FIXTURE/wsl tmp"
-    for WINDOWS_CLONE in 'C:\Users\someone\coding-agent-skills' 'd:/work/coding agent skills'; do
+    for WINDOWS_CLONE in 'C:\src\coding-agent-skills' 'd:/work/coding agent skills'; do
       TMPDIR="$FIXTURE/wsl tmp" WSL_DISTRO_NAME=Ubuntu run_subject "$WINDOWS_CLONE" main
       expect_failed "FAILED WSL's bash cannot update the Windows clone $WINDOWS_CLONE; run update.sh with Git Bash" \
         "WSL and a Windows clone"
