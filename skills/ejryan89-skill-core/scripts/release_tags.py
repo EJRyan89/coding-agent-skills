@@ -99,20 +99,28 @@ class CommandFailed(GitError):
     the command that failed."""
 
     def __init__(
-        self, command: str, message: str, *, kind: GitErrorKind = "git", returncode: int | None = None
+        self,
+        command: str,
+        message: str,
+        *,
+        kind: GitErrorKind = "git",
+        returncode: int | None = None,
+        stderr: str | None = None,
     ) -> None:
-        super().__init__(message, kind=kind, returncode=returncode)
+        super().__init__(message, kind=kind, returncode=returncode, stderr=stderr)
         self.command = command
 
 
 @contextlib.contextmanager
 def _failing_as(command: str) -> Iterator[None]:
-    """Raise each GitError the block raises again as a CommandFailed of `command`, with its message, its kind, and
-    git's exit code."""
+    """Raise each GitError the block raises again as a CommandFailed of `command`, with its message, its kind, git's
+    exit code, and git's whole stderr."""
     try:
         yield
     except GitError as error:
-        raise CommandFailed(command, str(error), kind=error.kind, returncode=error.returncode) from error
+        raise CommandFailed(
+            command, str(error), kind=error.kind, returncode=error.returncode, stderr=error.stderr
+        ) from error
 
 
 def releases_naming(client: GitClient, repository: str | Path, commit: str) -> list[str]:

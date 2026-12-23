@@ -9,6 +9,8 @@ option-catalogues-bsd.json. Where installed, env, nice, nohup, stdbuf, timeout, 
 options their programs list, using Git Bash on Windows and the system's programs elsewhere. The suite also checks
 installed BSD builds of chroot and time on macOS. For GNU and uutils builds it reads --help and selects the catalogue
 from --version. For BSD builds it checks the usage synopsis printed for an invalid option against the BSD catalogue.
+Either output the suite reads no option in fails for a wrapper whose catalogue lists options, so no catalogue is held
+to nothing.
 Other wrappers and GNU and uutils builds of chroot and time are held to their checked-in catalogues alone.
 
 The suite lives under tests/ rather than beside command_wrappers.py, since finding the system's Bash and naming its
@@ -430,9 +432,10 @@ class CatalogueTests(unittest.TestCase):
         listed = names(listed_options(path, name))
         bsd = path is BSD_CATALOGUES
         options = usage_options(usage, name) if bsd else help_options(text)
-        if bsd and catalogue(path)[name]["options"]:
-            # A synopsis the reader finds nothing in would hold the catalogue to nothing.
-            self.assertTrue(options, f"{name} printed no options this suite reads: {usage.strip()[:400]!r}")
+        if catalogue(path)[name]["options"]:
+            # A synopsis or a --help the reader finds nothing in would hold the catalogue to nothing.
+            printed = usage if bsd else text
+            self.assertTrue(options, f"{name} printed no options this suite reads: {printed.strip()[:400]!r}")
         for option in options:
             for each in (option.short, option.long):
                 if each is not None:
@@ -443,6 +446,19 @@ class CatalogueTests(unittest.TestCase):
         for name in CHECKED:
             with self.subTest(program=name):
                 self.lists_every_option(name)
+
+    def test_a_help_this_suite_reads_no_option_in_holds_the_catalogue_to_nothing_and_fails(self) -> None:
+        # A --help that is empty, or laid out in a form the reader misses, would leave no option to check, so a GNU or
+        # uutils build fails as a BSD synopsis does, never passes having checked none.
+        for version in ("timeout (GNU coreutils) 9.4\n", "timeout (uutils coreutils) 0.0.30\n"):
+            for text in ("", "Usage: timeout DURATION COMMAND\nNo option is listed here.\n"):
+                helps = {"timeout": (text, version, "")}
+                with (
+                    self.subTest(version=version, text=text),
+                    mock.patch.object(sys.modules[__name__], "installed_help", return_value=helps),
+                    self.assertRaisesRegex(AssertionError, "printed no options this suite reads"),
+                ):
+                    self.lists_every_option("timeout")
 
     def test_the_wrappers_macos_builds_of_its_own_list_no_option_the_fixture_leaves_out(self) -> None:
         for name in MACOS_CHECKED:

@@ -158,6 +158,7 @@ class FlagTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "flags.json"
             with (
+                mock.patch.object(file_lock, "DELETES_AT_RELEASE", True),
                 mock.patch.object(file_lock, "_lock", side_effect=OSError(errno.ENOTSUP, "No locks available")),
                 self.assertRaisesRegex(PersistenceError, "^Cannot lock "),
             ):

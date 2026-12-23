@@ -426,7 +426,8 @@ REFUSALS: tuple[Row, ...] = (
         lambda folder: forward(
             raised(DeployError, lambda: deployable_report._write_results(folder / "results.json", [])), folder
         ),
-        f"DeployError: ERROR: Cannot write the results file: <tmp>/results.json: {REASON}",
+        f"DeployError: ERROR: Cannot write the results file: <tmp>/results.json: {REASON}\n"
+        "Check that you can write --results and the folder that holds it, then run the command again.",
     ),
     Row("tools.context_probe.main", DUMPS, _context_probe, (1, "FAILED JsonWriteRefused\n", "")),
     Row("tools.new_skill.main", "tools.new_skill.scaffold", _new_skill(), (2, "", f"FAILED {REASON}\n")),
