@@ -1935,6 +1935,10 @@ class SkillScriptsFixtures(unittest.TestCase):
             "declare -rn r",
             "cat <<EOF\n${BASH:=./planted}\nEOF",
             ': "${!name:=./planted}"',
+            "printf -v x -v BASH %s ./planted",
+            "trap 'BASH=./planted' EXIT",
+            'echo "${!name}"',
+            'x=SH; read "BA$x"',
             ". ./settings.sh",
             "source ./settings.sh",
         ]
@@ -1943,6 +1947,11 @@ class SkillScriptsFixtures(unittest.TestCase):
                 found = shell_commands(f'{binder}\nexec "$BASH" "$copy"')
                 self.assertIn(f"{UNREAD_PROGRAM}$BASH", found)
                 self.assertNotIn("bash", found)
+        # A script a trap or eval runs holds BASH as text the outer script does not read as a program word.
+        for script in ("trap 'exec \"$BASH\" x' EXIT", "eval 'exec \"$BASH\" x'"):
+            with self.subTest(script):
+                self.assertIn(f"{UNREAD_PROGRAM}$BASH", shell_commands(script))
+                self.assertNotIn("bash", shell_commands(script))
         # A script eval runs reads BASH as the script that runs it binds it.
         self.assertIn(f"{UNREAD_PROGRAM}$BASH", shell_commands("BASH=./planted\neval 'exec \"$BASH\" x'"))
         # A binder of another name, or BASH read and never bound, leaves it the running bash.
@@ -1959,6 +1968,16 @@ class SkillScriptsFixtures(unittest.TestCase):
         for script in (f'{binder}\nexec "$BASH" x' for binder in kept):
             with self.subTest(script):
                 self.assertIn("bash", shell_commands(script))
+
+    def test_a_mktemp_the_running_bash_runs_is_judged_as_one_bash_runs(self) -> None:
+        # The temporary-folder policy reads a shell's -c script through the same reading of the running bash.
+        bare = skill_scripts._bash_temporary_problems("s.sh", "bash -c 'mktemp'")
+        self.assertEqual(1, len(bare), bare)
+        for program in ('"$BASH"', "${BASH}", 'exec "$BASH"'):
+            with self.subTest(program):
+                self.assertEqual(bare, skill_scripts._bash_temporary_problems("s.sh", f"{program} -c 'mktemp'"))
+        # Rebound, it is a program the policy cannot read, which the commands policy refuses.
+        self.assertEqual([], skill_scripts._bash_temporary_problems("s.sh", "BASH=./x\n\"$BASH\" -c 'mktemp'"))
 
     def test_the_running_bash_s_own_variable_as_an_argument_stays_unread(self) -> None:
         # Only a word read as a program names Bash; the same word as an argument is recorded as the script writes it.

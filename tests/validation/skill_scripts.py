@@ -428,50 +428,60 @@ PLACED_PART = re.compile(re.escape(UNREAD_PART) + r"(?:[0-9]+%)?")
 # a script that never binds it (binds_running_bash).
 RUNNING_BASH = [("parameter", "BASH")]
 RUNNING_BASH_NAME = "BASH"
-# The builtins whose arguments name the variables they assign, each read by what it binds: a declaration's names and
-# NAME=value arguments, and any nameref a declaration makes, NAMEREF_BUILTINS with -n in an option, given a value or
-# none, since an assignment to the name later may make it refer to BASH; the names read, mapfile, readarray, and getopts
-# read into, after options some of which take a value; the name printf's -v gives; and the name unset clears, which
-# only leaves "$BASH" empty, so an unset only running names binds nothing a program word could run.
-DECLARATION_NAMES = frozenset({"declare", "export", "local", "readonly", "typeset"})
+# The whole word BASH, not a longer name such as BASH_SOURCE, alone or as the value a short option bundle holds, as
+# `-vBASH`.
+NAMES_RUNNING_BASH = re.compile(r"(?:^|\W)(?:-[A-Za-z]*)?BASH(?!\w)")
+# Indirection, which may read or assign the variable whatever name a value gives it, BASH's included.
+INDIRECTION = "${!"
+# The declarations that may make a nameref, whose later assignment binds whatever variable it names.
 NAMEREF_BUILTINS = frozenset({"declare", "local", "typeset"})
-READING_BUILTINS = frozenset({"getopts", "mapfile", "read", "readarray"})
-# The builtins that run text the reader does not hold as commands, now or later: eval's and a trap's script, which
-# bind BASH when an argument names it or only running settles one, and a sourced file, which may bind anything.
-SCRIPT_BUILTINS = frozenset({"eval", "trap"})
+DECLARATION_NAMES = NAMEREF_BUILTINS | {"export", "readonly"}
+# The builtins that bind the variable an argument names, or run an argument's text as a script, so one given a word
+# only running settles may bind BASH by a name the script computes, as `read "BA$x"`; printf binds only with -v.
+NAMING_BUILTINS = frozenset({"getopts", "mapfile", "read", "readarray", "eval", "trap"})
 SOURCE_BUILTINS = frozenset({".", "source"})
-NAMES_RUNNING_BASH = re.compile(r"(?<![\w])BASH(?![\w])")
 # Whether the script each shell_commands call reads, or one that runs it as eval or a trap does, binds BASH.
 _BASH_BOUND: list[bool] = []
 
 
+def is_running_bash(word: Word) -> bool:
+    """Whether a word is the running bash's own BASH alone, `$BASH` or `${BASH}`, quoted or not (RUNNING_BASH)."""
+    return [(part.kind, part.text) for part in word.parts if part.kind != "text" or part.text] == RUNNING_BASH
+
+
 def binds_running_bash(read: list[Command]) -> bool:
     """Whether a script, as every_command reads it, wherever Bash runs a command, a function's body, a subshell, and a
-    substitution included, may bind BASH, so that its value is no longer the running bash: an assignment to it,
-    before a command or as a declaration's argument, and an expansion or an unquoted here-document's body that
-    assigns it, as ${BASH:=word}, or assigns the variable another names, as ${!name:=word}; a for or select loop over
-    it; a declaration (DECLARATION_NAMES) naming it or one only running settles, and any nameref a NAMEREF_BUILTINS
-    command makes; read, mapfile, readarray, or getopts (READING_BUILTINS) with an argument that names BASH or that
-    only running settles, printf -v naming it, and unset BASH, behind builtin or command too; an eval or a trap
-    whose script does or may; a sourced file; and a command whose program only running settles, which may be any of
-    them, given an argument that names BASH."""
+    substitution included, may bind BASH, so that its value is no longer the running bash. It may unless the whole
+    word BASH stands in it only as a word that is BASH alone (is_running_bash): any other occurrence in a word Bash
+    reads, outside the substitutions it holds, which are read as their own commands, binds it, whether an assignment's
+    name, an argument, an option's value, the text of an eval or a trap, or a here-document's body, and so does a for
+    or select loop over it, any indirection (INDIRECTION), any nameref a NAMEREF_BUILTINS command declares, a
+    declaration or a NAMING_BUILTINS command given a name only running settles, a printf -v whose name only running
+    settles, and a sourced file, behind builtin or command too. A comment is not read."""
     for command in read:
         if isinstance(command, Loop) and command.name == RUNNING_BASH_NAME:
             return True
-        assigned = [name for word in expanded_words(command) for name in word.assigns]
-        assigned += [name for document in here_documents(command) for name in document.assigns]
-        if any(name.partition("[")[0] == RUNNING_BASH_NAME or name.startswith("!") for name in assigned):
+        texts = [
+            _own_text(word.raw, word.substitutions) for word in expanded_words(command) if not is_running_bash(word)
+        ]
+        texts += [_own_text(document.body, document.substitutions) for document in here_documents(command)]
+        if any(NAMES_RUNNING_BASH.search(text) or INDIRECTION in text for text in texts):
             return True
         if isinstance(command, Simple) and _simple_binds_running_bash(command):
             return True
     return False
 
 
+def _own_text(text: str, substitutions: Sequence[str]) -> str:
+    """A word's or a here-document's text without the substitutions it holds, which every_command reads apart."""
+    for source in substitutions:
+        text = text.replace(source, "", 1)
+    return text
+
+
 def _simple_binds_running_bash(command: Simple) -> bool:
-    """Whether a simple command binds BASH, as binds_running_bash reads one."""
+    """Whether a simple command may bind BASH by a name binds_running_bash cannot read in its text."""
     prefix = list(itertools.takewhile(lambda word: word.assignment is not None, command.words))
-    if any(word.assignment is not None and word.assignment.name == RUNNING_BASH_NAME for word in prefix):
-        return True
     words = builtin_words(command.words[len(prefix) :])
     if not words:
         return False
@@ -479,31 +489,20 @@ def _simple_binds_running_bash(command: Simple) -> bool:
     if program in SOURCE_BUILTINS:
         return True
     arguments = words[1:]
-    if program is None:
-        return any(NAMES_RUNNING_BASH.search(word.raw) for word in arguments)
     texts = [settled_text(word) for word in arguments]
     if program in DECLARATION_NAMES:
         options = itertools.takewhile(lambda text: text != "--", texts)
         if program in NAMEREF_BUILTINS and any(text and text.startswith("-") and "n" in text for text in options):
             return True
-        for word, text in zip(arguments, texts, strict=True):
-            if word.assignment is not None:
-                if word.assignment.name == RUNNING_BASH_NAME:
-                    return True
-            elif text is None or text == RUNNING_BASH_NAME:
-                return True
-        return False
-    if program in READING_BUILTINS | SCRIPT_BUILTINS:
-        return any(text is None or NAMES_RUNNING_BASH.search(text) for text in texts)
+        return any(word.assignment is None and text is None for word, text in zip(arguments, texts, strict=True))
+    if program in NAMING_BUILTINS:
+        return any(text is None for text in texts)
     if program == "printf":
-        named = next(((place, text) for place, text in enumerate(texts) if text and text.startswith("-v")), None)
-        if named is None:
-            return False
-        place, option = named
-        given = option[2:] if option != "-v" else (texts[place + 1] if place + 1 < len(texts) else "")
-        return given is None or given.partition("[")[0] == RUNNING_BASH_NAME
-    if program == "unset":
-        return RUNNING_BASH_NAME in texts
+        for place, text in enumerate(texts):
+            if text and text.startswith("-v"):
+                given = text[2:] if text != "-v" else (texts[place + 1] if place + 1 < len(texts) else "")
+                if given is None:
+                    return True
     return False
 
 
@@ -525,10 +524,7 @@ def reading_words(command: Simple, running_bash: bool = False) -> tuple[list[str
     reading: list[str] = []
     written: dict[str, str] = {}
     for place, word in enumerate(words):
-        if (
-            running_bash
-            and [(part.kind, part.text) for part in word.parts if part.kind != "text" or part.text] == RUNNING_BASH
-        ):
+        if running_bash and is_running_bash(word):
             reading.append(RUNNING_BASH_TEXT)
             continue
         placed = f"{UNREAD_PART}{place}%"
@@ -3652,7 +3648,10 @@ class _TemporaryBash:
     def __init__(self, text: str) -> None:
         # Every value written for each variable, wherever it stands, by which a variable may name the judge's script.
         self.assigned: dict[str, list[str]] = {}
-        for command in every_command(text):
+        read = every_command(text)
+        # Whether a word that is BASH alone names the running bash here, as shell_commands reads it.
+        self.running_bash = not binds_running_bash(read)
+        for command in read:
             if isinstance(command, Simple):
                 for word in _assigned_words(command):
                     assert word.assignment is not None
@@ -3787,6 +3786,13 @@ class _TemporaryBash:
         leave where it makes the file to its one template, which starts by reading, in a JUDGED_REFERENCE form, a
         variable holding the judged folder here and names no other temporary directory."""
         words = command_words(command)
+        if self.running_bash:
+            # As reading_words reads it: a word that is BASH alone is the running bash, so the script its -c gives is
+            # read, as bash's is.
+            own = command.words[len(command.words) - len(words) :]
+            words = [
+                RUNNING_BASH_TEXT if is_running_bash(word) else text for word, text in zip(own, words, strict=True)
+            ]
         runs: list[list[str]] = [words]
         _wrapped_programs(words, runs)
         for run in runs:
