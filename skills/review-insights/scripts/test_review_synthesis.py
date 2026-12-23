@@ -12,6 +12,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 from typing import Any, cast, override
@@ -1105,6 +1106,32 @@ class RecordTests(SynthesisFixture):
                 with self.subTest(run=written, extra=extra):
                     code, out, _ = self.synthesize(json_path, result_path, *extra)
                     self.assertEqual((1, [line]), (code, out.splitlines()))
+        self.assertEqual(before, json_path.read_bytes(), "nothing is recorded")
+
+    def test_a_run_whose_state_cannot_be_read_is_refused_naming_the_remedy_before_its_hashes_are_compared(self) -> None:
+        json_path, _ = self.run_report()
+        result_path = self.write_result(json_path, self.valid_result(json_path))
+        run_file = result_path.parent / "run.json"
+        state = json.loads(run_file.read_text(encoding="utf-8"))
+        before = json_path.read_bytes()
+        cases: dict[str, Callable[[], object]] = {
+            "missing": run_file.unlink,
+            "not JSON": lambda: run_file.write_text("{not json", encoding="utf-8"),
+            "not an object": lambda: run_file.write_text("[]", encoding="utf-8"),
+            "another schema version": lambda: run_file.write_text(
+                json.dumps({**state, "schema_version": state["schema_version"] + 1}), encoding="utf-8"
+            ),
+        }
+        for name, spoil in cases.items():
+            spoil()
+            for extra in (("--check",), ()):
+                with self.subTest(run=name, extra=extra):
+                    code, out, _ = self.synthesize(json_path, result_path, *extra)
+                    lines = out.splitlines()
+                    self.assertEqual(1, code, out)
+                    self.assertEqual(1, len(lines), out)
+                    self.assertRegex(lines[0], r"^FAILED .*synthesis run.*; run report again$")
+            run_file.write_text(json.dumps(state), encoding="utf-8")
         self.assertEqual(before, json_path.read_bytes(), "nothing is recorded")
 
 
