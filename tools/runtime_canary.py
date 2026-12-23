@@ -8,9 +8,10 @@ Usage:
 
 It first refuses, with FAILED "<reason>" before it makes a home, a checkout that follows another
 repository's pull request, as tools/checkout_trust.py reads it: a branch whose upstream is a pull request's ref
-(refs/pull/...), a remote other than origin, or another ref that is not a branch, or a HEAD detached at a commit no
-branch of origin holds, a pull request's head mirrored under refs/remotes/origin being no branch, since the run
-deploys and runs the checkout's skills and fixture signed in as the user.
+(refs/pull/...), wherever it stands among several merge values, a remote other than origin, another ref that is not a
+branch, or an empty name, a branch that sets its remote or its merge setting more than once, or a HEAD detached at a
+commit no branch of origin holds, a pull request's head mirrored under refs/remotes/origin being no branch, since the
+run deploys and runs the checkout's skills and fixture signed in as the user.
 
 It makes a fresh home in the temporary directory, which ejryan89-skill-core's private_folder judges first: one another
 account could rename, or replace a folder above, is FAILED "<reason>" naming it before anything is made there. It

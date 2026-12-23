@@ -46,8 +46,9 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   home runs this checkout's skills in a session signed in as the user, so a run vouches for every file of the
   checkout, its scenarios included. A pull request from another author is read in full, as its code is, before its
   scenarios run. Before anything runs, `tools/skill_evals.py` refuses with `FAILED` a checkout whose branch follows a
-  pull request's ref (`refs/pull/...`) on any remote, a branch of a remote other than `origin`, or another ref that is
-  not a branch, and a detached `HEAD` at a commit no branch of `origin` holds. A branch of `origin` is a ref that
+  pull request's ref (`refs/pull/...`) on any remote, wherever it stands among several merge values, a branch of a
+  remote other than `origin`, another ref that is not a branch, or an empty name, or sets its remote or its merge
+  setting more than once, and a detached `HEAD` at a commit no branch of `origin` holds. A branch of `origin` is a ref that
   `origin`'s fetch refspecs write from its branches alone, so a pull request's head mirrored under
   `refs/remotes/origin` is not one. A branch pushed to the author's own fork with `git push -u` is refused too, since
   `gh pr checkout` gives another author's pull request from a fork that same upstream; the refusal names the way out,
@@ -208,9 +209,9 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   ([environment variables](https://code.claude.com/docs/en/env-vars)). No run writes `claudeMdExcludes`: the first
   variable already keeps out every file that setting could name, and the managed one, which it cannot
   ([Memory](https://code.claude.com/docs/en/memory#exclude-specific-claude-md-files)).
-- **What it prints** is `PASS` or `FAIL` per expectation and model, then a table. The tool's `MODELS` constant is the
-  one place the models are named, and `tests/tools/test_skill_evals.py` covers the tool with a stub Claude Code and no
-  model.
+- **What it prints** is `PASS` or `FAIL` per expectation and model, then a table. The `MODELS` constant in
+  `tools/skill_evals_records.py` is the one place the models are named, and `tests/tools/test_skill_evals.py` covers
+  the tool with a stub Claude Code and no model.
 - **What is recorded** in the result table is the skill, model, model ID, reviewer effort, route pins, expectations
   passed, runs, results by scenario, session model, Claude Code version, and date. Tokens, cost, and timings are omitted.
 
