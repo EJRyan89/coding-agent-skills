@@ -124,6 +124,12 @@ RUNNER_REMOTE = "origin"
 # The development tools the runner starts from the interpreter that runs it, which requirements/requirements-dev.txt
 # installs: pytest for the suites, and ruff and mypy for the static checks.
 DEVELOPMENT_TOOLS = ("pytest", "ruff", "mypy")
+INDIRECTION_ALLOWED = {
+    "missing_tools": (
+        "asks this interpreter for each of DEVELOPMENT_TOOLS by its name, without importing it, so an interpreter that "
+        "lacks one is refused before any run starts it"
+    ),
+}
 # The variable that names the base branch to the runner, as continuous integration sets it on a pull request.
 BASE_VARIABLE = "GITHUB_BASE_REF"
 # The platform whose type checks only Windows' legs run, as mypy's --platform and sys.platform spell it.
@@ -263,10 +269,15 @@ def run_check(check: Check, top: Path, branch: str, command: str) -> str:
     return f"PASSED {check.name}" if finished.returncode == 0 else f"NOT_PASSED {check.name} {finished.returncode}"
 
 
+def missing_tools() -> list[str]:
+    """Each of DEVELOPMENT_TOOLS this interpreter cannot import, in their order."""
+    return [name for name in DEVELOPMENT_TOOLS if importlib.util.find_spec(name) is None]
+
+
 def local_checks(git: GitClient, repository: Path, options: argparse.Namespace) -> int:
     """Refuse an interpreter that lacks a development tool, then fetch the base, run each check, print a line for each,
     and return the exit status."""
-    missing = [name for name in DEVELOPMENT_TOOLS if importlib.util.find_spec(name) is None]
+    missing = missing_tools()
     if missing:
         raise PullRequestError(
             f"the interpreter {sys.executable} has no {', '.join(missing)}, which validation runs from it; start "
