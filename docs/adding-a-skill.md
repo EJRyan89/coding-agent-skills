@@ -349,8 +349,7 @@ program's word that is a glob or a brace expansion, as `{git,x} push`, one behin
 settle or a builtin's use that runs text no reader reads, as `timeout --sig TERM 5 git push` or `source lib.sh`, a
 program no literal names, the command's own as `"$git" push` or `"$@"` or one a wrapper or `find`'s action runs as
 `env "$tool" push`, and a script `eval`, a shell's `-c`, a trap's action, or a PowerShell start-up runs that only
-running settles, as `eval "$(ssh-agent -s)"` or `bash -c "$script"`. A Bash parameter keeps its text, so the script
-`pwsh -Command "$cmd"` gives a start-up is read as the PowerShell `$cmd`, which runs nothing. A wrapper's program, or what `&`
+running settles, as `eval "$(ssh-agent -s)"`, `bash -c "$script"`, or `pwsh -Command "$cmd"`. A wrapper's program, or what `&`
 runs, held in a variable, and a program's word that is a glob or a brace expansion, are programs the policy cannot
 read, and fail the declared-tool policy.
 

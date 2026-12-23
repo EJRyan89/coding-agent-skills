@@ -734,14 +734,51 @@ def test_a_start_up_whose_script_only_running_settles_may_run_any_git_subcommand
     assert git_subcommands.bash_git_subcommands(line, no_powershell) == {UNREAD_WORD}
 
 
-def test_a_bash_parameter_a_start_up_runs_is_read_as_the_powershell_text_it_is_written_as() -> None:
-    # The stated limit: a Bash parameter keeps its text, so the script it gives a start-up is read as PowerShell that
-    # names a variable, which runs nothing, as the same text in single quotes is.
-    read: list[str] = []
-    reader = listed({"$cmd": []}, read)
-    assert git_subcommands.bash_git_subcommands('pwsh -Command "$cmd"', reader) == set()
-    assert git_subcommands.bash_git_subcommands("pwsh -Command '$cmd'", reader) == set()
-    assert read == ["$cmd", "$cmd"]
+# A Bash parameter, special parameter, or braced expansion keeps its text, but in the script a start-up runs that text
+# is not the script: Bash gives the start-up the parameter's value, so such a script may run git running any
+# subcommand, as `bash -c "$script"` may. The same text in single quotes is the script, which names a PowerShell
+# variable and runs nothing.
+@pytest.mark.parametrize(
+    ("line", "scripts", "expected"),
+    [
+        ('pwsh -Command "$cmd"', {}, {UNREAD_WORD}),
+        ('pwsh -c "${cmd}"', {}, {UNREAD_WORD}),
+        ('pwsh -c "$1"', {}, {UNREAD_WORD}),
+        ('pwsh -Command "$@"', {}, {UNREAD_WORD}),
+        ('powershell "$cmd"', {}, {UNREAD_WORD}),
+        ('pwsh -NoProfile -Command git "$verb"', {}, {UNREAD_WORD}),
+        ('env pwsh -Command "$cmd"', {}, {UNREAD_WORD}),
+        ("bash -c 'pwsh -Command \"$cmd\"'", {}, {UNREAD_WORD}),
+        ("bash -c \"pwsh -Command '$cmd'\"", {}, {UNREAD_WORD}),
+        ("eval \"pwsh -c '$cmd'\"", {}, {UNREAD_WORD}),
+        # As a substitution there is: the start-up's reader settles no word only running settles.
+        ('pwsh -File "$script"', {}, {UNREAD_WORD}),
+        ('pwsh -Command "git fetch; $cmd"', {"git fetch; $cmd": [["git", "fetch"]]}, {"fetch", UNREAD_WORD}),
+        ("pwsh -Command '$cmd'", {}, set()),
+        ("pwsh -Command 'git fetch; $cmd'", {"git fetch; $cmd": [["git", "fetch"]]}, {"fetch"}),
+    ],
+)
+def test_a_bash_parameter_in_a_start_up_s_script_may_run_any_git_subcommand(
+    line: str, scripts: dict[str, list[list[str]]], expected: set[str]
+) -> None:
+    assert git_subcommands.bash_git_subcommands(line, listed(scripts, [])) == expected
+
+
+# Outside a script a start-up runs, a parameter keeps its text, as the subcommand a reader names in its evidence.
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ('git "$sub" origin', {"$sub"}),
+        ('git -C "$dir" fetch', {"fetch"}),
+        ('git fetch "$remote"', {"fetch"}),
+        ('eval "git $sub"', {"$sub"}),
+        ('bash -c "git $sub"', {"$sub"}),
+        ('timeout "$seconds" git push', {"push"}),
+        ('env GIT_DIR="$dir" git fetch', {"fetch"}),
+    ],
+)
+def test_a_bash_parameter_outside_a_start_up_s_script_keeps_its_text(line: str, expected: set[str]) -> None:
+    assert git_subcommands.bash_git_subcommands(line, no_powershell) == expected
 
 
 # A PowerShell script's commands, as powershell_commands lists them, are read through the same wrappers, find's

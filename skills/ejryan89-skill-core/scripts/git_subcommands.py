@@ -20,17 +20,19 @@ a skill's script through powershell_commands.read.
 A command whose program only running names, as `"$git" push`, `"$@"`, or the script `eval "$(ssh-agent -s)"` runs,
 may be git running any subcommand, and so may a script eval, a shell's -c, a trap's action, or a start-up runs that a
 part only running settles holds: each reads as UNREAD_WORD, which reaches a remote. A dashed program, `git-<name>`, is
-read as git runs it, `git <name>` with none of git's own options.
+read as git runs it, `git <name>` with none of git's own options. A Bash parameter keeps its text where it gives git
+a word, as `git "$sub"` reads the subcommand `$sub`, which may be any; where it gives the script a start-up runs, as
+`pwsh -Command "$cmd"`, its text is not the script Bash hands the start-up, so that script may run any subcommand too,
+while `pwsh -Command '$cmd'` runs the PowerShell `$cmd`, which runs nothing.
 
-Stated limits: PowerShell's `--%` before a native program's words is read as a literal word, so `env --% git push`
-names no git call; and a Bash parameter keeps its text, as `git "$sub"` reads the subcommand `$sub`, so the script
-`pwsh -Command "$cmd"` gives a start-up is read as the PowerShell `$cmd`, which runs nothing, as `pwsh -Command '$cmd'`
-does.
+Stated limit: PowerShell's `--%` before a native program's words is read as a literal word, so `env --% git push`
+names no git call.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import replace
 from pathlib import PureWindowsPath
 
 import bash_syntax
@@ -81,11 +83,49 @@ def bash_git_subcommands(text: str, read_powershell: PowerShellReader) -> set[st
 def command_git_subcommands(command: bash_syntax.Simple, read_powershell: PowerShellReader) -> set[str]:
     """The git subcommands one simple command runs, as program_git_subcommands reads its words, each part only running
     settles UNREAD_PART; a command whose program's word is a glob or a brace expansion, which Bash makes other words
-    of (bash_syntax.expands_to_words), as `{git,x} push`, may be git running any subcommand, so it is UNREAD_WORD."""
+    of (bash_syntax.expands_to_words), as `{git,x} push`, may be git running any subcommand, so it is UNREAD_WORD.
+
+    A parameter keeps its text, which a reader names as the subcommand it gives git, as `$sub` in `git "$sub"`. That
+    text is not the script Bash hands a PowerShell start-up, as in `pwsh -Command "$cmd"`, whose PowerShell `$cmd` runs
+    nothing, so a command that holds a parameter and runs no subcommand that may be any is read again with each
+    parameter UNREAD_PART (parameters_unread), and is UNREAD_WORD too where that reading is: one a parameter's value
+    may make run any subcommand."""
     program = bash_syntax.program_word(command)
     if program is not None and bash_syntax.expands_to_words(program):
         return {UNREAD_WORD}
-    return program_git_subcommands(bash_syntax.command_words(command, UNREAD_PART), read_powershell)
+    found = program_git_subcommands(bash_syntax.command_words(command, UNREAD_PART), read_powershell)
+    unread = parameters_unread(command)
+    if unread == command or any(may_be_any(subcommand) for subcommand in found):
+        return found
+    return found | (
+        {UNREAD_WORD} & program_git_subcommands(bash_syntax.command_words(unread, UNREAD_PART), read_powershell)
+    )
+
+
+def parameters_unread(command: bash_syntax.Simple) -> bash_syntax.Simple:
+    """A simple command with each parameter in its words, `$NAME`, a special parameter such as `$1` or `$@`, or a `${ }`
+    expansion, a part only running settles, UNREAD_PART, as a substitution is."""
+    return replace(
+        command,
+        words=[
+            replace(
+                word,
+                parts=tuple(bash_syntax.Part("text", UNREAD_PART) if parameter(part) else part for part in word.parts),
+            )
+            for word in command.words
+        ],
+    )
+
+
+def parameter(part: bash_syntax.Part) -> bool:
+    """Whether a word's part is a parameter, `$NAME`, or a dynamic part Bash expands from a `$`, such as `$1`, `$@`, or
+    `${NAME}`."""
+    return part.kind == "parameter" or (part.kind == "dynamic" and part.text.startswith("$"))
+
+
+def may_be_any(subcommand: str) -> bool:
+    """Whether a git subcommand a reading found may be any: UNREAD_WORD, or one no literal names, as `$sub`."""
+    return subcommand == UNREAD_WORD or names_no_program(subcommand)
 
 
 def powershell_git_subcommands(commands: Iterable[Sequence[str]], read_powershell: PowerShellReader) -> set[str]:
