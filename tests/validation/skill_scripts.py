@@ -455,7 +455,9 @@ def binds_running_bash(text: str, read: list[Command]) -> bool:
     """Whether a script may bind BASH, so that its value is no longer the running bash, given its text and its
     commands as every_command reads them. Failing closed, it may unless every whole word BASH its text holds, a
     comment, a here-document, a redirection's descriptor, and an eval's or a trap's text included, is a word that is
-    BASH alone (is_running_bash) read as a command's program (_running_bash_programs), and unless the text holds no
+    BASH alone (is_running_bash) read as a command's program (_running_bash_programs), unless no word once Bash removes
+    its quotes (_unquoted) and no here-document body once its backslashes go (_unescaped) holds one, which no program
+    word does, as `declare 'BA'SH=x` and `read BA\\SH` would, and unless the text holds no
     indirection (INDIRECTION), no arithmetic holds a name only running settles (_computes_in_arithmetic), and no
     command binds a name the text cannot show (_simple_binds_running_bash).
 
@@ -463,20 +465,35 @@ def binds_running_bash(text: str, read: list[Command]) -> bool:
     program the word names, as bash; no repository script writes any of them: arithmetic that evaluates a variable's
     value as an expression, as `y=BA$s=1; : $((y))`, or a value assigned to a variable declared integer; the operands
     of `[[ ]]`'s arithmetic tests, as -eq; an array subscript, and a substring's offset or length, holding a name
-    only running settles; and a printf or wait option word only running settles wholly, as `printf "$format"`."""
+    only running settles; a printf or wait option word only running settles wholly, as `printf "$format"`; and an
+    ANSI-C string whose escapes spell the name, as `declare $'\\x42ASH'=x`, whose text the grammar does not decode."""
     if INDIRECTION in text:
         return True
     programs = sum(_running_bash_programs(command) for command in read if isinstance(command, Simple))
     if len(NAMES_RUNNING_BASH.findall(text)) != programs:
         return True
     for command in read:
-        if any(_computes_in_arithmetic(word.raw) for word in expanded_words(command)):
+        words = expanded_words(command)
+        if any(_computes_in_arithmetic(word.raw) or NAMES_RUNNING_BASH.search(_unquoted(word)) for word in words):
             return True
-        if any(_computes_in_arithmetic(document.body) for document in here_documents(command)):
+        bodies = [document.body for document in here_documents(command)]
+        if any(_computes_in_arithmetic(body) or NAMES_RUNNING_BASH.search(_unescaped(body)) for body in bodies):
             return True
         if isinstance(command, Simple) and _simple_binds_running_bash(command):
             return True
     return False
+
+
+def _unquoted(word: Word) -> str:
+    """A word's text once Bash removes its quotes and backslashes, as its text parts hold it, with a NUL in place of
+    each part only running settles, so `'BA'SH` and `BA\\SH` read as BASH, and "$BASH", a parameter, holds none."""
+    return "".join(part.text if part.kind == "text" else "\0" for part in word.parts)
+
+
+def _unescaped(body: str) -> str:
+    """A here-document's body without its backslashes and the newlines they escape, failing closed for a backslash
+    Bash keeps."""
+    return body.replace("\\\n", "").replace("\\", "")
 
 
 def _computes_in_arithmetic(text: str) -> bool:

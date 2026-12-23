@@ -1957,6 +1957,13 @@ class SkillScriptsFixtures(unittest.TestCase):
             "for (( i = BA$x = 1; i < 1; i++ )); do :; done",
             'wait -p "BA$x"',
             'wait -np"$name"',
+            "declare 'BA'SH=./planted",
+            'export BA""SH=./planted',
+            "read 'BA'SH",
+            "unset BA\\SH",
+            "declare $'BA'SH=./planted",
+            "cat <<EOF\n$(( BA$x = 1 ))\nEOF",
+            "cat <<EOF\n${BA\\\nSH:=./planted}\nEOF",
         ]
         for binder in binders:
             with self.subTest(binder):
