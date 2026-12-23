@@ -2955,6 +2955,42 @@ class OutputTests(DocumentTestCase):
         self.assertTrue(lines[0].startswith(expected + f"{target}, which could not be removed: "), lines)
         self.assertTrue((target / "fixture").is_dir())
 
+    def test_an_interrupted_or_unexpected_failure_of_a_build_names_each_folder_it_left(self) -> None:
+        # Ctrl+C, or an error main does not expect, still ends with the FAILED line run_main would print, and the
+        # folders the build left, after it; Ctrl+C keeps its exit status of 130.
+        document = self.root / "plan.md"
+        document.write_bytes(b"# Plan\n")
+        denied = PermissionError(errno.EACCES, "Permission denied")
+        for error, code, start in (
+            (KeyboardInterrupt(), 130, "FAILED interrupted"),
+            (RuntimeError("stopped"), 1, "FAILED RuntimeError: stopped"),
+        ):
+            target = self.root / f"kept out {code}"
+            with (
+                self.subTest(error=type(error).__name__),
+                mock.patch.object(review_document, "write_fixture", side_effect=error),
+                mock.patch.object(shutil, "rmtree", side_effect=denied),
+            ):
+                status, lines = run_main("build", str(document), "--output", str(target))
+                self.assertEqual((code, 1), (status, len(lines)), lines)
+                expected = f"{start}; left {target / 'fixture'}, which could not be removed: Permission denied; left "
+                self.assertTrue(lines[0].startswith(expected + f"{target}, which could not be removed: "), lines)
+
+    def test_an_interrupted_or_unexpected_failure_that_left_nothing_prints_run_main_s_own_line(self) -> None:
+        document = self.root / "plan.md"
+        document.write_bytes(b"# Plan\n")
+        for error, code, line in (
+            (KeyboardInterrupt(), 130, "FAILED interrupted"),
+            (RuntimeError("stopped"), 1, "FAILED RuntimeError: stopped"),
+        ):
+            target = self.root / f"removed {code}"
+            with (
+                self.subTest(error=type(error).__name__),
+                mock.patch.object(review_document, "write_fixture", side_effect=error),
+            ):
+                self.assertEqual((code, [line]), run_main("build", str(document), "--output", str(target)))
+            self.assertFalse(target.exists())
+
     def test_made_folders_makes_the_folders_below_one_another_program_made_first_and_names_only_its_own(self) -> None:
         # Between the make that finds the parent missing and the parent's own make, another program makes the parent:
         # the folders below it are still made, and only they are the build's.
@@ -4224,3 +4260,17 @@ class ResolveTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual((code, expected), (result.returncode, result.stdout.splitlines()), result.stderr)
+
+
+def test_the_refusal_of_a_document_the_pull_request_does_not_change_names_each_changed_document_as_one() -> None:
+    # A changed document's name holding ", " is quoted, so it never reads as two documents to choose from.
+    changes = [
+        review_document.Change("docs/a, b.md", "modified", None),
+        review_document.Change("docs/c.md", "added", None),
+        review_document.Change("src/app.py", "modified", None),
+    ]
+    with pytest.raises(review_document.DocumentError) as raised:
+        review_document.routed_changes(changes, "octo-org/widgets#7", "docs/z.md")
+    assert str(raised.value) == (
+        'docs/z.md is not a document octo-org/widgets#7 changes; name one of: "docs/a, b.md", docs/c.md'
+    )

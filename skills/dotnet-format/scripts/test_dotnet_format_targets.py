@@ -554,6 +554,19 @@ class ResolveTests(unittest.TestCase):
             [["changed files do not belong to any solution found: A.sln, B.sln"]], self.values(self.resolve(), "STOP")
         )
 
+    def test_the_stop_naming_the_solutions_found_reads_each_as_one(self) -> None:
+        # A solution whose path holds ", " is quoted, so it never reads as two solutions.
+        repo = self.repository
+        repo.write("Lib/Lib.csproj", SDK_PROJECT)
+        repo.write("Lib/Code.cs")
+        repo.write("Apps, Old/A.sln", solution("Other\\Other.csproj"))
+        repo.write("B.sln", solution("Third\\Third.csproj"))
+        repo.commit("solutions")
+        self.assertEqual(
+            [['changed files do not belong to any solution found: B.sln, "Apps, Old/A.sln"']],
+            self.values(self.resolve(), "STOP"),
+        )
+
     def test_stops_when_there_is_no_solution(self) -> None:
         self.repository.write("Code.cs")
         self.repository.commit("code")

@@ -40,6 +40,7 @@ Exit status:
   1  a last line FAILED <reason>, from resolve, an UNSEARCHED line for what it could not search, or, from report,
      an UNREPORTED line for a run it could not report
   2  a usage error
+  130  interrupted, as by Ctrl+C: a last line FAILED interrupted, naming after it each folder a build left
 
 For a path, the head is the file as it is on disk, refused over the MAX_CHANGED_FILE_BYTES the snapshot reads of a
 changed file. The base is the version committed at HEAD when the file lies in a git checkout and is committed there,
@@ -147,13 +148,14 @@ import json_reader
 import json_writer
 import private_folder
 from atomic_file import TRACKED_FILE_MODE, create_bytes
-from console import run_main
+from console import INTERRUPTED_EXIT, INTERRUPTED_LINE, failed_line, run_main
 from double_quotes import QUOTE_BREAKS
 from flat_text import flat_text, prints_as_is, single_line
 from folder_walk import BOUNDED, UNEXAMINED, UNLISTABLE, Walk, is_hidden
 from git_client import GitClient, GitError, output_line
 from github_client import GitHubError
 from link_probe import is_plain_file
+from name_lists import listed_names
 from path_containment import resolved_path, within
 from path_keys import name_key
 from review_batches import load_run_list
@@ -1014,7 +1016,7 @@ def routed_changes(changes: list[Change], selector: str, wanted: str | None) -> 
     wanted = wanted.replace("\\", "/")
     chosen = [change for change in routed if change.path == wanted]
     if not chosen:
-        named = ", ".join(change.path for change in routed)
+        named = listed_names(change.path for change in routed)
         raise DocumentError(f"{wanted} is not a document {selector} changes; name one of: {named}")
     return chosen
 
@@ -1410,6 +1412,13 @@ def build_command(args: argparse.Namespace, git: GitClient | None, github: GitHu
     return build(Path(args.path), args.base, args.output, git or GitClient(), args.stage)
 
 
+def left_notes(exc: BaseException) -> str:
+    """The notes output_root added to a failure, each folder the build left, as the end of its FAILED line, or "" for
+    none."""
+    notes = getattr(exc, "__notes__", [])
+    return f"; {flat_text('; '.join(notes))}" if notes else ""
+
+
 def main(
     arguments: list[str] | None = None,
     git: GitClient | None = None,
@@ -1429,6 +1438,13 @@ def main(
             lines = report_command(parser, args)
     except (DocumentError, ConfigurationError, PipelineError, PersistenceError, GitError, GitHubError, OSError) as exc:
         print(f"FAILED {flat_text('; '.join([str(exc), *getattr(exc, '__notes__', [])]))}")
+        return 1
+    except KeyboardInterrupt as exc:
+        # run_main's own lines name nothing output_root notes on a build's failure: each folder the build left.
+        print(f"{INTERRUPTED_LINE}{left_notes(exc)}")
+        return INTERRUPTED_EXIT
+    except Exception as exc:  # noqa: BLE001 - the build's last handler: an unexpected failure names the folders it left
+        print(f"{failed_line(exc)}{left_notes(exc)}")
         return 1
     print("\n".join(single_line(line) for line in lines))
     return 1 if any(line.startswith(("UNSEARCHED ", "UNREPORTED ")) for line in lines) else 0

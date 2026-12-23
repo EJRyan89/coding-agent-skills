@@ -1033,7 +1033,10 @@ or removed fails validation until its pattern follows it.
   line or each line of a newline join, as `review_pipeline:_run_enumerate` and `memory_audit:main` print it, and
   `flat_text:document_line`, for a document's own line kept as its file holds it, as `change_skill:print_section`
   prints it, and
-  `repo_cleanup:fields_line`, which flattens each field of a line it keeps tab-separated.
+  `repo_cleanup:fields_line`, which flattens each field of a line it keeps tab-separated; and
+  `name_lists:listed_names`, which joins the names a printed sentence lists by ", ", each holding a comma, a
+  semicolon, or a double quote, or beginning with "and ", in double quotes, so no name reads as two or as the count of
+  the rest.
 - **Guard:** `tests/validation/python_checks.py::PythonChecksPolicies::test_every_git_listing_and_format_separates_on_nul`,
   which refuses a git name listing without -z, a for-each-ref or log format whose fields a byte but NUL joins, and a
   strip() or split() of git's output given no argument, unless its module states why,
@@ -1071,8 +1074,11 @@ or removed fails validation until its pattern follows it.
   `skills/ejryan89-code-review-core/scripts/test_review_source.py::CommandTests::test_a_match_or_a_failure_holding_a_line_break_prints_on_one_line`,
   `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::OneLineFactTests`,
   `skills/review-document/scripts/test_review_document.py::test_a_document_line_holding_a_line_break_prints_on_one_line`,
-  `skills/curate-agent-memory/scripts/test_memory_audit.py::test_a_skill_file_holding_a_line_break_prints_on_one_line`
+  `skills/curate-agent-memory/scripts/test_memory_audit.py::test_a_skill_file_holding_a_line_break_prints_on_one_line`,
+  `skills/ejryan89-skill-core/scripts/test_name_lists.py::ListedNameTests`
 - **Search for:** a name listing whose arguments a function builds from names rather than string literals;
+  `", ".join(` of paths, branches, solutions, or other names in a refusal or a report line, not through
+  `name_lists:listed_names`;
   `split("|")` or
   `splitlines()` on another program's output, git's included where the policy cannot trace it to the call, such as
   output a method's parameter takes through self, a file another module's process start writes, a log another

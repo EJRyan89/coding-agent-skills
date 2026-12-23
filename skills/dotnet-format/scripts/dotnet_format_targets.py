@@ -102,6 +102,7 @@ from folder_walk import LINKED, LOOP, NESTED_CHECKOUT, followed_inside
 from git_client import GitClient, GitError, GitResult, output_line
 from github_client import GitHubClient, GitHubError, subprocess_runner
 from github_client import Runner as GhRunner
+from name_lists import listed_names
 from ordinal_case import has_suffix, ordinal_fold
 from path_containment import resolved_path, within
 from tree_reader import TreeReader
@@ -699,7 +700,7 @@ def choose_solution(root: Path, cwd: Path, owners: list[list[Path]], emit: Calla
         raise Stop(f"no .sln or .slnx found under {root}")
     best, score = best_solution(root, everything, owners)
     if not score:
-        names = ", ".join(relative(solution, root) for solution in everything)
+        names = listed_names(relative(solution, root) for solution in everything)
         raise Stop(f"changed files do not belong to any solution found: {names}")
     return best, score
 
