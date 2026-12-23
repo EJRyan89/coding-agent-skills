@@ -1708,6 +1708,20 @@ class GuidanceTests(Fixture):
         _, lines = self.run_main("guidance", repository=linked)
         self.assertIn("SUBJECT alpha 2 v0.2.0", lines)
 
+    def test_a_link_at_the_guidance_record_s_folder_fails_the_record_and_nothing_is_written_through_it(self) -> None:
+        linked = self.linked_worktree()
+        folder, moved = (linked / GUIDANCE).parent, self.temporary / "elsewhere"
+        folder.rename(moved)
+        folder.symlink_to(moved, target_is_directory=True)
+        before = (moved / Path(GUIDANCE).name).read_bytes()
+        code, lines = self.run_main("guidance", "--record", "v0.2.0", github=StubGitHub(), repository=linked)
+        self.assertEqual(1, code)
+        refusal = f"{folder} is a link, which a write of a tracked file never goes through"
+        self.assertEqual(
+            f"FAILED cannot write the guidance record {GUIDANCE}, which is unchanged: {refusal}", lines[-1]
+        )
+        self.assertEqual(before, (moved / Path(GUIDANCE).name).read_bytes())
+
     def test_record_keeps_the_changelogs_as_they_are(self) -> None:
         linked = self.linked_worktree()
         changelogs = [changelog("alpha"), changelog("beta", format="github-releases", read_through="0.9")]
