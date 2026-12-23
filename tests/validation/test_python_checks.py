@@ -7491,6 +7491,13 @@ PRESENCE_STAT_CALLS = {
     "a reader's folder": "reader.folder(p)",
     "a reader's there": "reader.there(p)",
     "a reader's occupied": "reader.occupied(p)",
+    "file_presence.listed": "file_presence.listed(p)",
+    # tree_reader.TreeReader's reads, each of which stats, lists, or reads the path, on any receiver.
+    "a reader's status": "reader.status(p)",
+    "a reader's read_only": "reader.read_only(p)",
+    "a reader's contents": "reader.contents(p)",
+    "a reader's text": "reader.text(p)",
+    "a reader's listing": "reader.listing(p)",
 }
 PRESENCE_HANDLERS = {
     "OSError": "except OSError:",
@@ -8398,6 +8405,14 @@ PRESENCE_PASSED = {
     "a refusal after a reader's there rules out nothing there": (
         "def f(reader, p):\n    if reader.there(p) and not reader.present(p, other_is_absent=True):\n"
         "        raise OSError(f'{p} is not a file')\n    return 1\n"
+    ),
+    # A handler around a reader's read that lets the error through, or reports the path, reads no path as nothing there.
+    "an OSError handler that re-raises around a reader's text": (
+        "def f(reader, p):\n    try:\n        return reader.text(p)\n    except OSError:\n        raise\n"
+    ),
+    "an OSError handler that reports the path around a reader's listing": (
+        "def f(reader, p):\n    try:\n        return reader.listing(p)\n    except OSError as error:\n"
+        "        raise ValueError(f'{p} cannot be listed: {error}') from error\n"
     ),
     # A reader's missing_reason and require name each cause, as file_presence.refusal_reason and require do.
     "an OSError handler around a reader's missing_reason": (

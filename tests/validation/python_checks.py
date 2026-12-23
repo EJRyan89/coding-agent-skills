@@ -2071,9 +2071,9 @@ def _raising_ifs(tree: ast.Module, parents: dict[int, ast.AST]) -> frozenset[int
 
 
 # The calls that stat, list, or read a path, whose OSError a handler may read as nothing there: a path's stat, lstat,
-# listings, and reads, os's, call_tables' plain file openers, and file_presence's own readers, besides the presence
-# predicates. A read fails for a path it cannot stat as a stat does, so a handler that answers its failure with nothing
-# reads that path as empty.
+# listings, and reads, os's, call_tables' plain file openers, file_presence's own readers, and tree_reader.TreeReader's
+# reads, on any receiver as its presence tests are, besides the presence predicates. A read fails for a path it cannot
+# stat as a stat does, so a handler that answers its failure with nothing reads that path as empty.
 STATTING_METHODS = frozenset(
     {"stat", "lstat", "iterdir", "scandir", "listdir", "glob", "rglob", "read_text", "read_bytes", "open"}
 )
@@ -2093,7 +2093,8 @@ STATTING_FUNCTIONS = frozenset(
     }
     | PLAIN_FILE_OPENERS
 )
-FILE_PRESENCE_READERS = frozenset({"is_present", "is_directory", "is_there", "is_occupied", "matching"})
+FILE_PRESENCE_READERS = frozenset({"is_present", "is_directory", "is_there", "is_occupied", "matching", "listed"})
+READER_READS = frozenset({"status", "read_only", "contents", "text", "listing"})
 # The exceptions whose handler takes a failed stat or listing, beyond "not found": OSError, its aliases and the
 # subclass a denied stat raises, and the classes above it.
 SWALLOWING_ERRORS = frozenset(
@@ -2112,7 +2113,7 @@ def _stats_or_lists(body: Sequence[ast.AST], aliases: dict[str, str]) -> str | N
         if isinstance(node, ast.Call):
             named = presence_test_name(node.func, aliases)
             method = node.func.attr if isinstance(node.func, ast.Attribute) else ""
-            if method in STATTING_METHODS | PRESENCE_PREDICATES:
+            if method in STATTING_METHODS | PRESENCE_PREDICATES | READER_READS:
                 return method
             if named in STATTING_FUNCTIONS | PRESENCE_FUNCTIONS:
                 return named
