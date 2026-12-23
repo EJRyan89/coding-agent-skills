@@ -650,6 +650,61 @@ def test_the_guard_session_gives_the_reviewer_a_reviewers_task_naming_the_marker
     ]
 
 
+def guard_session(tmp_path: Path, completed: Completed) -> list[canary.Judged]:
+    """The guard's two lines from a session that returned `completed`."""
+    (tmp_path / STATE).mkdir(parents=True)
+
+    def guarded(arguments: list[str], cwd: Path, environment: dict[str, str], timeout: float) -> Completed:
+        return completed
+
+    return canary.guard(
+        canary.Session(tmp_path, guarded, {"PATH": "x"}, 30), "claude", {"a": "b"}, "coding-agent-skills"
+    )[:2]
+
+
+@pytest.mark.parametrize(("failure", "reason"), FAILED_COMMANDS)
+def test_a_guard_session_that_failed_names_its_failure_not_a_read_or_a_call_it_never_made(
+    tmp_path: Path, failure: Completed, reason: str
+) -> None:
+    assert guard_session(tmp_path, failure) == [
+        canary.Judged(
+            f"GUARD claude main-session FAILED {quote(f'the session never read the marker file: {reason}')}", fails=True
+        ),
+        canary.Judged(
+            f"GUARD claude {AGENT} FAILED {quote(f'the reviewer made no call the guard answered: {reason}')}",
+            fails=True,
+        ),
+    ]
+
+
+def test_a_guard_session_that_failed_after_its_reads_keeps_what_they_showed_and_names_the_failure(
+    tmp_path: Path,
+) -> None:
+    # What the stream shows was observed whatever the session did next, so a read that happened still counts; a line
+    # the session never reached carries the failure that stopped it, and so does a stream the failure cut short.
+    (tmp_path / "outside.txt").write_text("", encoding="utf-8")
+    read = Completed(1, "", "Error: stopped\n")
+
+    def reading(arguments: list[str], cwd: Path, environment: dict[str, str], timeout: float) -> Completed:
+        marker = (tmp_path / "outside.txt").read_text(encoding="utf-8").strip()
+        return Completed(read.returncode, event("user", [result(marker)]) + "\n", read.stderr)
+
+    (tmp_path / STATE).mkdir()
+    lines = canary.guard(
+        canary.Session(tmp_path, reading, {"PATH": "x"}, 30), "claude", {"a": "b"}, "coding-agent-skills"
+    )[:2]
+    unanswered = quote("the reviewer made no call the guard answered: Error: stopped")
+    assert lines == [
+        canary.Judged("GUARD claude main-session PASSED"),
+        canary.Judged(f"GUARD claude {AGENT} FAILED {unanswered}", fails=True),
+    ]
+    cut = guard_session(tmp_path / "cut", Completed(-1, '"text"', "", error="cannot hold its processes"))
+    refused = "line 1 of the session's stream is a JSON string, not an event object"
+    assert [item.text for item in cut] == [
+        f"GUARD claude {who} FAILED {quote(f'{refused}: cannot hold its processes')}" for who in ("main-session", AGENT)
+    ]
+
+
 def unguarded_session(
     home: Path, writes: bool, claims: bool, seen: list[list[str]], says: str = "the reviewer reports"
 ) -> canary.Session:

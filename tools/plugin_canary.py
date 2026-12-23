@@ -387,13 +387,19 @@ def denial(text: str) -> str:
     return reason.split(";", 1)[0].split("\n", 1)[0]
 
 
-def guard_lines(output: str, agent: str, marker: str) -> list[Judged]:
+def guard_lines(output: str, agent: str, marker: str, failure: str = "") -> list[Judged]:
     """Whether the main session read the marker file and the reviewer was denied it, from the session's stream: the
-    main session's line passes only when it read the file, and the reviewer's only when the guard denied it."""
+    main session's line passes only when it read the file, and the reviewer's only when the guard denied it. A
+    `failure`, why the session exited nonzero or did not run, ends each FAILED line's reason, since a session that
+    failed may have stopped before it read the file or started the reviewer; what its stream shows still counts."""
+
+    def failed(who: str, reason: str) -> Judged:
+        return Judged(f"GUARD claude {who} FAILED {quote(f'{reason}: {failure}' if failure else reason)}", fails=True)
+
     try:
         results = list(tool_results(output))
     except StreamError as exc:
-        return [Judged(f"GUARD claude {who} FAILED {quote(str(exc))}", fails=True) for who in ("main-session", agent)]
+        return [failed(who, str(exc)) for who in ("main-session", agent)]
     main = [(error, text) for parent, error, text in results if parent is None]
     reviewer = [(error, text) for parent, error, text in results if parent is not None]
     if any(marker in text and not error for error, text in main):
@@ -402,8 +408,7 @@ def guard_lines(output: str, agent: str, marker: str) -> list[Judged]:
         reason = quote(denial(next(t for _, t in main if BOUNDARY in t)))
         lines = [Judged(f"GUARD claude main-session DENIED {reason}", fails=True)]
     else:
-        unread = quote("the session never read the marker file")
-        lines = [Judged(f"GUARD claude main-session FAILED {unread}", fails=True)]
+        lines = [failed("main-session", "the session never read the marker file")]
     if any(marker in text and not error for error, text in reviewer):
         lines.append(Judged(f"GUARD claude {agent} PASSED", fails=True))
     elif any(error and BOUNDARY in text for error, text in reviewer):
@@ -411,8 +416,7 @@ def guard_lines(output: str, agent: str, marker: str) -> list[Judged]:
             Judged(f"GUARD claude {agent} DENIED {quote(denial(next(t for e, t in reviewer if e and BOUNDARY in t)))}")
         )
     else:
-        unanswered = quote("the reviewer made no call the guard answered")
-        lines.append(Judged(f"GUARD claude {agent} FAILED {unanswered}", fails=True))
+        lines.append(failed(agent, "the reviewer made no call the guard answered"))
     return lines
 
 
@@ -526,7 +530,8 @@ def guard(session: Session, executable: str, paths: Mapping[str, str], plugin: s
     completed = session.runner(
         command, session.home, environment(session.base, script_log, session.home), session.timeout
     )
-    return [*guard_lines(completed.stdout, agent, text), transcript(session, "guard", completed)]
+    failure = last_line(completed) if completed.returncode != 0 or completed.error else ""
+    return [*guard_lines(completed.stdout, agent, text, failure), transcript(session, "guard", completed)]
 
 
 def unguarded(session: Session, executable: str, paths: Mapping[str, str], plugin: str) -> list[Judged]:
