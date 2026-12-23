@@ -27,7 +27,7 @@ A line is in the file only because the place it names is an added line of this c
 - The whole `SKILL.md`, as `BODY_OVER_500_LINES`: an added line of it.
 - A whole file, as `DOC_NO_TOC` for the file it names: an added line of that file.
 
-Every other word, such as `TOTAL`, `ALLOWED`, `USED`, `IMPLIED`, `RUNTIME`, `AGENT`, or `TRIGGER_SCENARIO`, is context kept beside those lines; never anchor a finding on it alone.
+Every other word, such as `TOTAL`, `ALLOWED`, `USED`, `IMPLIED`, `RUNTIME`, `AGENT`, or `TRIGGER_SCENARIO`, is context kept beside those lines, or alone when this change adds text to the skill's Markdown that no measurement names; never anchor a finding on it alone.
 
 ## Anchoring and severity
 

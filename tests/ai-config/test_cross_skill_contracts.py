@@ -1430,10 +1430,19 @@ class SkillAuditConditionTests(SuiteConditionFixture):
     def test_the_condition_closes_its_route_by_its_stated_line_when_nothing_it_measured_was_added(self) -> None:
         # Core refuses an exit 1 without the line CLOSED <reason> as a failed condition, so a close here is the
         # owner's stated one, and the route costs no reviewer.
+        # A file the skill does not read as text, which no measurement names.
+        clean = b"---\nname: demo\ndescription: Demo. Use it when asked to demo.\n---\nSay hello.\n"
+        kept = {**self.METADATA, **files({"skills/demo/SKILL.md": clean})}
+        ready = self.prepare_skill_change(files({"skills/demo/notes.txt": b"Notes.\n"}), kept=kept)
+        self.assertEqual(["generic-review"], [role["id"] for role in ready["roles"]])
+
+    def test_a_line_added_to_a_skill_s_markdown_alone_starts_the_skill_audit_reviewer(self) -> None:
+        # The reviewer judges added text from the text, so prose no measurement names still opens its route.
         clean = b"---\nname: demo\ndescription: Demo. Use it when asked to demo.\n---\nSay hello.\n"
         kept = {**self.METADATA, **files({"skills/demo/SKILL.md": clean})}
         ready = self.prepare_skill_change(files({"skills/demo/notes.md": b"Notes.\n"}), kept=kept)
-        self.assertEqual(["generic-review"], [role["id"] for role in ready["roles"]])
+        self.assertIn("skill-audit", [role["id"] for role in ready["roles"]])
+        self.assertEqual("SKILL skills/demo changed", self.given(ready)[0])
 
     def test_a_trigger_scenario_the_manifest_does_not_read_is_stated_unaudited_never_missing(self) -> None:
         kept = {**self.METADATA, **files({self.SCENARIO: b'{"mode": "trigger", "requests": ["a"]}\n'})}
