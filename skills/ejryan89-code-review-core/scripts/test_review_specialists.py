@@ -3204,9 +3204,9 @@ class CitedEvidenceRefusalTests(unittest.TestCase):
 
     def test_each_refusal_names_the_finding_and_never_quotes_its_path(self) -> None:
         for answer, line, why in (
-            (rs.NOT_HELD, 1, "is no file of the head commit the snapshot can hold"),
+            (review_runtime.NOT_HELD, 1, "is no file of the head commit the snapshot can hold"),
             ("agent-instruction", 1, "is left out of the source snapshot (agent-instruction)"),
-            (rs.SnapshotFull("full"), 1, "the source snapshot has no room left to fetch"),
+            (review_runtime.SnapshotFull("full"), 1, "the source snapshot has no room left to fetch"),
             (b"one\ntwo\n", 3, "past the end of the file it names, which holds 2 lines as SOURCE_ROOT holds it"),
         ):
             with self.subTest(why=why):
