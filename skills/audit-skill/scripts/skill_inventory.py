@@ -661,6 +661,14 @@ LANGUAGE_READER_ALLOWED = {
         "pairs each span with the sentence it starts in by its column, on each line prose_lines reads outside "
         "every code block"
     ),
+    "SUBAGENT_PREDICATE": (
+        'lets a predicate\'s word stand in a code span, as "is the `general-purpose` subagent", on a prose line '
+        "starts_subagent reads outside every code block; it places a mention and reads no span's content"
+    ),
+    "STATUS_DESCRIPTION": (
+        "reads the status line a list item opens with, a span on a prose line starts_subagent reads outside every code "
+        "block, to place a mention; it reads no span's content"
+    ),
     "PROSE_CUES": "the hand-drafted cue's candidate, which the agent judges in context, never a code span acted on",
     "DECOMPOSED_VALUE": "a decomposed-value cue's candidate, judged by the agent in context, never a span acted on",
     "VALUE_PART": "a part of a decomposed-value cue's candidate, judged by the agent, never a span acted on",
