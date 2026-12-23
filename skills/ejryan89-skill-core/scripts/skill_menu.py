@@ -19,9 +19,9 @@ a file, the folder's entries, a source ID, a list of names, and bundles, which t
 a well-formed source says, and fails on what names no skill or cannot be read at all, a list of names of another kind
 included. A null list of names or null bundles is none to both, as an absent one is, a byte-order mark before a file's
 JSON is passed over, and an entry of deploy-meta/ that is no file, such as a folder named like a skill's metadata, is
-passed over. A link at source.json, at deploy-meta/, or at a file in it is refused as the loader refuses one, and a
-file is read only when it is a regular file within `dotnet_solution.READ_LIMIT_BYTES`, since read_menu and audit-skill's
-read_metadata read a repository the skill examines, whose authors choose what a link reaches and how much a file holds.
+passed over. Links are the stated exception: the loader refuses a link for source.json, at deploy-meta/, or anywhere in
+it before it reads through one, while read_menu, like audit-skill's read_metadata through read_source_file, follows
+one, since both write a report and deploy nothing.
 """
 
 from __future__ import annotations
@@ -33,10 +33,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-import dotnet_solution
 import file_presence
 import json_reader
-import link_probe
 
 # What each template value becomes in a plugin, which has no deployer to render it. A plugin is one tree for every
 # platform, so the interpreter is the command the deployer renders on Windows, and the plugin's README states that it
@@ -269,45 +267,28 @@ def carriers(menu: Menu, skill: str) -> tuple[list[str], dict[str, str]]:
     return [], reasons or {skill: NO_ITEM}
 
 
-def _refuse_links(path: Path) -> None:
-    """Refuse a link or junction at a source file or, for a metadata file, at the deploy-meta/ folder holding it, as
-    dotnet_solution.FileRefused, an OSError: the places the deployer's loader refuses one."""
-    places = (path, path.parent) if path.parent.name == METADATA_FOLDER else (path,)
-    for place in places:
-        if link_probe.is_link_or_junction(place):
-            raise dotnet_solution.FileRefused(place, "a link, which the source's loader refuses, so it is not followed")
-
-
 def read_source_file(path: Path) -> object:
     """The JSON value source.json or a deploy-meta/ file holds, as the deployer's loader, read_menu, and audit-skill's
     read_metadata all read one: UTF-8 with or without a leading byte-order mark, since a person edits these files and
-    an editor may save one with it. A link at the file or at its deploy-meta/ folder raises dotnet_solution.FileRefused,
-    and so does a file larger than dotnet_solution.READ_LIMIT_BYTES; something other than a regular file raises
-    file_presence.NotAFile before anything opens it, other content as json_reader.loads does, and text that is not
-    UTF-8 a UnicodeDecodeError."""
-    _refuse_links(path)
-    file_presence.is_present(path)  # NotAFile for a FIFO, socket, device, or folder, before anything opens it
-    return json_reader.loads(dotnet_solution.read_bounded(path).decode("utf-8-sig"))
+    an editor may save one with it. It raises as json_reader.read_file does, and follows a link: the deployer's loader
+    refuses a link before it calls this, and read_menu and read_metadata, which deploy nothing, follow one."""
+    return json_reader.read_file(path, byte_order_mark=True)
 
 
 def is_metadata_file(entry: Path) -> bool:
     """Whether an entry of deploy-meta/ that a listing found is a metadata file, as the deployer's loader and read_menu
-    both choose them: a regular file. Anything else, such as a folder named like a skill's metadata, is passed over; a
-    link at the entry or at deploy-meta/ raises dotnet_solution.FileRefused, and a stat that fails raises its OSError,
-    so a metadata file is never dropped unread."""
-    _refuse_links(entry)
+    both choose them: a regular file, followed through a link. Anything else, such as a folder named like a skill's
+    metadata, is passed over, and a stat that fails raises its OSError, so a metadata file is never dropped unread.
+    The deployer refuses a link at deploy-meta/ or anywhere in it before it asks, so a link is followed only by
+    audit-skill's readers, read_menu here and read_metadata through read_source_file, which write a report and deploy
+    nothing."""
     return file_presence.is_present(entry, other_is_absent=True)
 
 
 def _json_object(path: Path) -> dict[str, object]:
     try:
         document = read_source_file(path)
-    except dotnet_solution.FileRefused as exc:
-        raise MenuError(f"{path.as_posix()} cannot be read: {exc.reason}") from exc
-    except OSError as exc:
-        raise MenuError(f"{path.as_posix()} cannot be read: {exc.strerror or exc}") from exc
-    # ValueError covers a decode error, UnicodeError, and what json_reader refuses
-    except ValueError as exc:
+    except (OSError, UnicodeError, ValueError) as exc:
         raise MenuError(f"{path.as_posix()} cannot be read: {exc}") from exc
     if not isinstance(document, dict):
         raise MenuError(f"{path.as_posix()} is not a JSON object")
@@ -395,15 +376,13 @@ def _metadata_files(folder: Path) -> list[Path]:
     try:
         found = file_presence.matching(folder, "*.json")
     except OSError as exc:
-        raise MenuError(f"{folder.as_posix()} cannot be listed: {exc.strerror or exc}") from exc
+        raise MenuError(f"{folder.as_posix()} cannot be listed: {exc}") from exc
     files = []
     for path in found:
         try:
             chosen = is_metadata_file(path)
-        except dotnet_solution.FileRefused as exc:
-            raise MenuError(f"{path.as_posix()} cannot be read: {exc.reason}") from exc
         except OSError as exc:
-            raise MenuError(f"{path.as_posix()} cannot be read: {exc.strerror or exc}") from exc
+            raise MenuError(f"{path.as_posix()} cannot be read: {exc}") from exc
         if chosen:
             files.append(path)
     return files
