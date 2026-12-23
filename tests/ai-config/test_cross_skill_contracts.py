@@ -581,6 +581,35 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn("give every prior finding a disposition", reference)
         self.assertIn("with a rationale drawn from the code", reference)
 
+    def test_walk_reviewer_says_only_what_the_walk_prompt_does_not(self) -> None:
+        # The walk prompt gives the output contract, the scope and untrusted-data rules, each finding's phase, and the
+        # specialist checklists' use, so the walk profile states none of them again: it holds the walk itself.
+        reference = (REPOSITORY_ROOT / "skills/ejryan89-code-review-core/references/walk-reviewer.md").read_text(
+            encoding="utf-8"
+        )
+        for given in (
+            "Your result is",  # the output contract: one JSON object written to RESULT_FILE
+            "`model`",
+            "`title`",
+            "`repeats`",
+            "finding IDs",  # the contract has no ID field
+            "Review only the pull request's change",  # the scope rules
+            "untrusted",  # the input contract
+            "analyzer rules",
+            "explanatory comments",
+            "Give each finding the `phase`",  # PHASE_RULE
+            "read a specialist's profile",  # CHECKLIST_INTRO
+            "give every prior finding a disposition",  # one entry for every prior finding
+        ):
+            with self.subTest(given=given):
+                self.assertNotIn(given, reference)
+        for walk in ("**Spec.**", "**Walk.**", "**Trace.**", "**Tests.**", "**Report.**", "raise a defect once"):
+            with self.subTest(walk=walk):
+                self.assertIn(walk, reference)
+        # What the profile leaves out, the walk prompt says.
+        self.assertIn("Give each finding `phase`: the phase of your walk that found it", review_specialists.PHASE_RULE)
+        self.assertIn("read its profile as a checklist for them", review_specialists.CHECKLIST_INTRO)
+
     @staticmethod
     def reviewer_hook_shells(command: str) -> dict[str, tuple[str | None, list[str]]]:
         """The reviewer hook's shell, if found, and its arguments in each shell Claude Code may run hooks in."""
