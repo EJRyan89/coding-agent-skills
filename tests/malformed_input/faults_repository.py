@@ -9,7 +9,10 @@ import os
 import time
 from pathlib import Path
 
-from fault_table import MISSING, OPENED_ONLY, STAT_RAISES, UNREADABLE, Driver, Fixture
+from fault_table import LINK_TO_NOTHING, MISSING, OPENED_ONLY, STAT_RAISES, UNREADABLE, Driver, Fixture
+from faults_tools import MANIFEST, MANIFEST_MISSING
+
+from deployer.manifest import MANIFEST_VERSION
 
 AUDIT = ".claude/skills/audit-repository/scripts/audit_repository.py"
 CHANGE_SKILL = ".claude/skills/change-skill/scripts/change_skill.py"
@@ -24,6 +27,12 @@ SHEPHERD = ".claude/skills/shepherd-pull-requests/scripts/shepherd_pull_requests
 # The configuration deploy.py reads for this repository's source ID, under the fixture's home.
 SOURCE_ID = "ejryan89/coding-agent-skills"
 CONFIG = f"{{home}}/.claude/deployer/config/{hashlib.sha256(SOURCE_ID.encode()).hexdigest()[:12]}.config"
+# check reads the manifest before it starts a program; a link to nothing there reads as the manifest missing, so
+# neither fault is one check refuses.
+CHECK_ABSENT_MANIFEST = (
+    "an absent manifest is a home with nothing deployed yet, which check reads as such before it starts each "
+    "prerequisite program, which the harness stops; tests/deployer/test_check.py checks such a home"
+)
 # The rotation and guidance records audit_repository.py reads from the checkout it audits.
 ROTATION = "{checkout}/.claude/skills/audit-repository/references/rotation.json"
 GUIDANCE = "{checkout}/.claude/skills/audit-repository/references/guidance.json"
@@ -67,6 +76,11 @@ def configured_home(fixture: Fixture) -> None:
     repositories = fixture.home / "repos"
     repositories.mkdir()
     write(formatted(fixture, CONFIG), f"_source_id={SOURCE_ID}\nREPOS_ROOT={repositories.as_posix()}\n")
+
+
+def checked_home(fixture: Fixture) -> None:
+    """A home whose manifest records nothing deployed, which check and verify read before they start a program."""
+    write(formatted(fixture, MANIFEST), json.dumps({"manifest_version": MANIFEST_VERSION, "sources": {}}))
 
 
 def two_commits(fixture: Fixture) -> None:
@@ -188,6 +202,27 @@ DRIVERS: list[Driver] = [
             "each value, not a file it fails to read; tests/deployer/test_configure.py drives its prompts and the "
             "end of input"
         },
+    ),
+    # check reads the manifest before it starts each prerequisite program to report its version, which the harness
+    # stops, so only the faults it refuses there are run.
+    Driver(
+        "deploy.py",
+        "check",
+        ("check",),
+        checked_home,
+        (MANIFEST,),
+        from_checkout=True,
+        not_run=dict.fromkeys((MISSING, LINK_TO_NOTHING), CHECK_ABSENT_MANIFEST),
+    ),
+    # verify reads the manifest before it starts Codex and Copilot CLI to list their skills, which the harness stops.
+    Driver(
+        "deploy.py",
+        "verify",
+        ("verify",),
+        checked_home,
+        (MANIFEST,),
+        from_checkout=True,
+        not_run={MISSING: MANIFEST_MISSING},
     ),
     # A dry run at a commit reads the configuration, then asks git for the commit before it renders anything.
     Driver(
@@ -352,9 +387,4 @@ DRIVERS: list[Driver] = [
         },
     ),
 ]
-NOT_RUN: dict[str, str] = {
-    "deploy.py check": "it starts each prerequisite program to report its version, which the harness stops, before "
-    "it reads anything a fault could reach; tests/deployer/test_check.py drives its refusals",
-    "deploy.py verify": "it starts Codex and Copilot CLI to list their skills, which the harness stops, before it "
-    "reads the manifest; tests/deployer/test_verify.py drives its refusals",
-}
+NOT_RUN: dict[str, str] = {}

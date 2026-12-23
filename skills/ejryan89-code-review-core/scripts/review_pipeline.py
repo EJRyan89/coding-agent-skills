@@ -62,7 +62,7 @@ import whole_number
 from console import INTERRUPTED_EXIT, INTERRUPTED_LINE, failed_line, run_main
 from flat_text import single_line
 from github_client import GitHubError
-from path_containment import resolved_path, within
+from path_containment import overlaps, resolved_path
 from review_archive import archive_head, commit_record, pull_records
 from review_batches import (
     MAX_PREPARE_PULLS,
@@ -589,7 +589,7 @@ def _guidance_root(config: dict[str, Any], run: Path) -> Path | None:
         places.append(("the archive's mirror", Path(config["local_mirror_root"])))
     for what, other in places:
         held = resolved_path(other)
-        if within(root, held) or within(held, root):
+        if overlaps(configured, other):
             raise PipelineError(
                 f"language_guidance_root {configured} overlaps {what}, {held}; keep the guidance in a folder outside it"
             )

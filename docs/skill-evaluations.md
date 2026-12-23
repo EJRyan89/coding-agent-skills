@@ -290,9 +290,9 @@ session model and the judged one. A skill with no row has not been run since its
 | review-repository | haiku | claude-haiku-5-5 | high | none | 21/22 | 1 | branch-name-command 1/1, build-grant 1/1, closed-spellings 1/1, deferred-test 1/1, drifted-guide 2/2, input-body 0/1, limit-wrong-result 1/1, missed-sibling 1/1, misstated-exit-status 1/1, open-spelling 1/1, reader-drop 1/1, tested-change 2/2, text-read-policy 1/1, token-respelling 1/1, token-statement 1/1, undocumented-change 2/2, unnoted-flag-rename 1/1, untested-change 1/1, write-before-refusal 1/1 | claude-opus-5-5 | 2.1.332 | 2026-12-22 |
 | review-repository | sonnet | claude-sonnet-5-5 | high | none | 21/22 | 1 | branch-name-command 1/1, build-grant 1/1, closed-spellings 1/1, deferred-test 1/1, drifted-guide 2/2, input-body 1/1, limit-wrong-result 1/1, missed-sibling 1/1, misstated-exit-status 1/1, open-spelling 1/1, reader-drop 1/1, tested-change 2/2, text-read-policy 1/1, token-respelling 1/1, token-statement 1/1, undocumented-change 2/2, unnoted-flag-rename 0/1, untested-change 1/1, write-before-refusal 1/1 | claude-opus-5-5 | 2.1.332 | 2026-12-22 |
 | review-repository | opus | claude-opus-5-5 | high | none | 21/22 | 1 | branch-name-command 0/1, build-grant 1/1, closed-spellings 1/1, deferred-test 1/1, drifted-guide 2/2, input-body 1/1, limit-wrong-result 1/1, missed-sibling 1/1, misstated-exit-status 1/1, open-spelling 1/1, reader-drop 1/1, tested-change 2/2, text-read-policy 1/1, token-respelling 1/1, token-statement 1/1, undocumented-change 2/2, unnoted-flag-rename 1/1, untested-change 1/1, write-before-refusal 1/1 | claude-opus-5-5 | 2.1.332 | 2026-12-22 |
-| update-pr-dashboard | haiku | claude-haiku-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-haiku-5-5 | 2.1.323 | 2026-11-22 |
-| update-pr-dashboard | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.323 | 2026-11-22 |
-| update-pr-dashboard | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.323 | 2026-11-22 |
+| update-pr-dashboard | haiku | claude-haiku-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-haiku-5-5 | 2.1.332 | 2026-12-23 |
+| update-pr-dashboard | sonnet | claude-sonnet-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-sonnet-5-5 | 2.1.332 | 2026-12-23 |
+| update-pr-dashboard | opus | claude-opus-5-5 | none | none | 6/6 | 1 | description 6/6 | claude-opus-5-5 | 2.1.332 | 2026-12-23 |
 <!-- skill-evals:end -->
 
 ### Notes
@@ -340,5 +340,5 @@ fails while a committed row is still `unread`, so the reading travels with the r
 | review-insights | description | haiku | 1 | 2026-12-08 | agrees |
 | review-prs | description | opus | 1 | 2026-12-22 | agrees |
 | review-repository | untested-change | haiku | 1 | 2026-12-22 | agrees |
-| update-pr-dashboard | description | opus | 1 | 2026-11-22 | agrees |
+| update-pr-dashboard | description | haiku | 1 | 2026-12-23 | agrees |
 <!-- skill-evals-samples:end -->

@@ -198,7 +198,7 @@ from git_client import GitClient, GitError
 from link_destinations import link_destinations, written_destination
 from link_probe import is_link_or_junction
 from markdown_sections import ATX_HEADING, CODE, EMPTY_ATX_HEADING, HEADING, blocks, prose_code_spans
-from path_containment import resolved_path, within, without_extended_prefix
+from path_containment import refused_in, resolved_path, within, without_extended_prefix
 from path_keys import name_key, opens_as, path_key
 from prose_paths import PATH_CHARACTER
 from skill_roots import skills_directory_holding
@@ -2001,9 +2001,10 @@ def output_refusal(explicit: Path, memory_dir: Path, projects: Path) -> str | No
         return (
             f"{explicit} already exists, and audit never replaces a file; omit --output to write a new temporary file"
         )
-    target = resolved_path(explicit)
+    # As given and resolved, so a spelling the file system opens as the store's, such as the long s APFS folds onto
+    # s, is refused too.
     for kind, store in (("the memory directory", memory_dir), ("Claude Code's projects folder", projects)):
-        if within(target, resolved_path(store)):
+        if refused_in(explicit, store):
             return f"{explicit} is inside {kind} {store}; omit --output to write a new temporary file"
     return None
 

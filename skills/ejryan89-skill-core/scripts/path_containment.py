@@ -21,6 +21,11 @@ folding maps it, by composition, or by those trailing characters on Windows, lie
 tree's directories, keeps apart a spelling it cannot show to be the tree's, which a check that admits by `within`
 needs.
 
+`refused_in` and `overlaps` are the form a check where inside means refuse takes: `refused_in` refuses a path that
+`may_lie_in` the tree as given or as `resolved_path` resolves both, so neither a link nor a spelling a file system
+merges takes it out, and `overlaps` refuses two trees that must stay apart when either is `refused_in` the other.
+Neither raises: each caller refuses in its own words.
+
 `refusal` judges an entry taken from input, such as a repository path a record or a list names, inside the tree it
 must stay in, before anything opens it. It runs three tests in turn and names the first that fails, or gives None:
 the entry as written, which must be a relative path with no NUL character, no empty or `..` segment, no segment
@@ -109,6 +114,18 @@ def may_lie_in(path: StrPath, tree: StrPath, *, strict: bool = False) -> bool:
     if len(candidate) < len(root) + strict:
         return False
     return candidate[: len(root)] == root
+
+
+def refused_in(path: StrPath, tree: StrPath) -> bool:
+    """Whether a check where inside means refuse refuses `path` for `tree`: `may_lie_in` of the two as given, or of the
+    two resolved by `resolved_path`, so a link that leads in, or a spelling a file system opens as the tree's, such as
+    the long s APFS folds onto `s`, a case, a composition, or Windows' trailing dots, is refused."""
+    return may_lie_in(path, tree) or may_lie_in(resolved_path(path), resolved_path(tree))
+
+
+def overlaps(one: StrPath, other: StrPath) -> bool:
+    """Whether two trees that must stay apart may share a folder: either is `refused_in` the other."""
+    return refused_in(one, other) or refused_in(other, one)
 
 
 def _loose_parts(path: StrPath) -> tuple[str, ...]:
