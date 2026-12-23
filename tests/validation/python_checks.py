@@ -977,8 +977,9 @@ def resolve_problems(root: Path, files: list[Path]) -> list[str]:
 # predicate is a method of that name on any receiver, or a path module's function or os.access through the module's
 # imports.
 #
-# tree_reader.TreeReader's present, folder, there, and occupied, on any receiver, are read as the file_presence tests
-# they wrap, is_present, is_directory, is_there, and is_occupied, in each rule below.
+# tree_reader.TreeReader's present, folder, there, and occupied, on any receiver, and atomic_file's
+# present_when_replaced, through the module's imports, are read as the file_presence tests they wrap, is_present,
+# is_directory, is_there, is_occupied, and is_present, in each rule below.
 #
 # file_presence's is_present and is_directory given other_is_absent=True, or given it through a `**` that may hold it,
 # read something of another kind as nothing there, which a reader that passes over other kinds asks for, and a refusal
@@ -1080,6 +1081,10 @@ READER_PRESENCE_TESTS = {
     "there": "file_presence.is_there",
     "occupied": "file_presence.is_occupied",
 }
+# atomic_file's present_when_replaced is file_presence.is_present, other_is_absent included, of a path another process
+# replaces, which waits out only a name the replace hides for a moment and raises as is_present raises, so it is read as
+# that test in each rule below.
+WRAPPED_PRESENCE_TESTS = {"atomic_file.present_when_replaced": "file_presence.is_present"}
 PRESENCE_HOMES = frozenset({"skills/ejryan89-skill-core/scripts/file_presence.py", LINK_PROBE})
 PRESENCE_ALLOWANCE = "PRESENCE_ALLOWED"
 # The listings that match nothing in a folder they cannot list: a path's glob and rglob, and the glob module's.
@@ -1119,10 +1124,12 @@ SCOPE_NODES = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, 
 
 def presence_test_name(function: ast.expr, aliases: dict[str, str]) -> str:
     """The name the presence policy reads a called function by: a TreeReader presence test's method, on any receiver,
-    as the file_presence test it wraps, and any other function by its qualified name."""
+    and a function of WRAPPED_PRESENCE_TESTS through the module's imports, as the file_presence test it wraps, and any
+    other function by its qualified name."""
     if isinstance(function, ast.Attribute) and function.attr in READER_PRESENCE_TESTS:
         return READER_PRESENCE_TESTS[function.attr]
-    return qualified_name(function, aliases)
+    named = qualified_name(function, aliases)
+    return WRAPPED_PRESENCE_TESTS.get(named, named)
 
 
 def _presence_predicate(node: ast.expr, aliases: dict[str, str]) -> str | None:

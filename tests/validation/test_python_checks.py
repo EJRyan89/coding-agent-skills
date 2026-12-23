@@ -7503,6 +7503,9 @@ PRESENCE_STAT_CALLS = {
     "a reader's opens_as": "reader.opens_as(p, 'a')",
     "a reader's judged": "reader.judged(p)",
     "a reader's climb": "list(reader.climb(p))",
+    # atomic_file's present_when_replaced, file_presence.is_present of a path another process replaces.
+    "atomic_file.present_when_replaced": "atomic_file.present_when_replaced(p)",
+    "an imported present_when_replaced": "present_when_replaced(p)",
     # Its search, read only on a receiver the module binds to a TreeReader, since a pattern's search shares the name.
     "a TreeReader's search": "TreeReader(p).search(p, fail)",
 }
@@ -7552,7 +7555,8 @@ READER_ATTRIBUTES = {
 PRESENCE_HANDLED = {
     **{
         f"{handler} around {call}": (
-            "import io\nimport os\nimport file_presence\nfrom tree_reader import TreeReader\n\n"
+            "import atomic_file\nimport io\nimport os\nimport file_presence\n"
+            "from atomic_file import present_when_replaced\nfrom tree_reader import TreeReader\n\n"
             "ERRORS = (ValueError, OSError)\n\n\ndef f(p, fail):\n"
             f"    try:\n        x = {expression}\n    {clause}\n        return []\n    return x\n"
         )
@@ -8310,10 +8314,13 @@ PRESENCE_ABSENT_OTHERS = {
     "other_is_absent given through an unpacking": "file_presence.is_present(p, **{'other_is_absent': flag})",
     "a reader's present": "reader.present(p, other_is_absent=True)",
     "a reader's folder": "self.reader.folder(p, other_is_absent=True)",
+    "atomic_file.present_when_replaced": "atomic_file.present_when_replaced(p, other_is_absent=True)",
+    "an imported present_when_replaced": "present_when_replaced(p, other_is_absent=True)",
 }
 # The imports and names each refusal shape is read with.
 PRESENCE_REFUSAL_HEADER = (
-    "import builtins\nimport os\nimport file_presence\nfrom file_presence import is_directory\n\nflag = True\n\n\n"
+    "import atomic_file\nimport builtins\nimport os\nimport file_presence\n"
+    "from atomic_file import present_when_replaced\nfrom file_presence import is_directory\n\nflag = True\n\n\n"
 )
 PRESENCE_REFUSED = {
     **{
@@ -8501,6 +8508,21 @@ PRESENCE_PASSED = {
             ("a name bound to no TreeReader", "reader"),
         )
     },
+    # A handler around present_when_replaced that lets the error through, or reports the path, reads no path as nothing
+    # there, and a refusal on its False without other_is_absent names nothing of another kind as missing.
+    "an OSError handler that re-raises around present_when_replaced": (
+        "import atomic_file\n\n\ndef f(p):\n    try:\n        return atomic_file.present_when_replaced(p)\n"
+        "    except OSError:\n        raise\n"
+    ),
+    "an OSError handler that reports the path around present_when_replaced": (
+        "from atomic_file import present_when_replaced\n\n\ndef f(p):\n    try:\n"
+        "        return present_when_replaced(p)\n    except OSError as error:\n"
+        "        raise ValueError(f'{p} cannot be examined: {error}') from error\n"
+    ),
+    "a refusal on present_when_replaced, its other kinds not absent": (
+        "import atomic_file\n\n\ndef f(p):\n    if not atomic_file.present_when_replaced(p):\n"
+        "        raise OSError(p)\n    return 1\n"
+    ),
     # A reader's missing_reason and require name each cause, as file_presence.refusal_reason and require do.
     "an OSError handler around a reader's missing_reason": (
         "def f(reader, p):\n    try:\n        return reader.missing_reason(p)\n    except OSError:\n"
@@ -9027,9 +9049,15 @@ PRESENCE_PASSED = {
 }
 
 
-def test_presence_policy_names_the_test_a_refusal_turns_on_and_the_helper_that_names_each_cause() -> None:
+@pytest.mark.parametrize(
+    "test",
+    ["file_presence.is_present", "atomic_file.present_when_replaced"],
+    ids=["file_presence.is_present", "present_when_replaced, as the file_presence test it wraps"],
+)
+def test_presence_policy_names_the_test_a_refusal_turns_on_and_the_helper_that_names_each_cause(test: str) -> None:
+    module = test.partition(".")[0]
     source = (
-        "import file_presence\n\n\ndef f(p):\n    if not file_presence.is_present(p, other_is_absent=True):\n"
+        f"import {module}\n\n\ndef f(p):\n    if not {test}(p, other_is_absent=True):\n"
         "        raise OSError(p)\n    return 1\n"
     )
     with tempfile.TemporaryDirectory() as temporary:
