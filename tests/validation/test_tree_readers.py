@@ -322,6 +322,27 @@ class TreeReaderFixtures(TreeReaderCase):
             "'show', '--textconv', blob": CHECKOUT,
             "'grep', '-z', '-e', 'x', blob": COMMITTED,
             "'grep', '--textconv', '-e', 'x', blob": CHECKOUT,
+            # Nothing short of an option the policy knows by its whole spelling gives committed bytes or entries.
+            "'cat-file', '--textc', blob": CHECKOUT,
+            "'cat-file', '--frobnicate', blob": CHECKOUT,
+            "'cat-file', '-s', '--frobnicate', blob": CHECKOUT,
+            "'cat-file', f'--{blob}', blob": CHECKOUT,
+            "'cat-file', '--batch'": COMMITTED,
+            "'ls-tree', '--frobnicate', blob": CHECKOUT,
+            "'ls-tree', '--full-t', blob": CHECKOUT,
+            "'ls-tree', f'--{blob}', blob": CHECKOUT,
+            "'ls-tree', '-r', '-t', '-z', '-l', '--name-only', '--full-tree', blob": ENTRIES,
+            "'show', '--textc', f'HEAD:{blob}'": CHECKOUT,
+            "'show', '--frobnicate', f'HEAD:{blob}'": CHECKOUT,
+            "'show', '--no-textconv', f'HEAD:{blob}'": COMMITTED,
+            "'grep', '--textc', '-e', 'x', blob, '--'": CHECKOUT,
+            "'grep', '--frobnicate', '-e', 'x', blob, '--'": CHECKOUT,
+            "'grep', '-Y', '-e', 'x', blob, '--'": CHECKOUT,
+            "'grep', '-nY', '-e', 'x', blob, '--'": CHECKOUT,
+            "'grep', f'--{blob}', '-e', 'x', 'HEAD', '--'": CHECKOUT,
+            "'grep', '-nA3', '--null', '--full-name', '-e', 'x', blob, '--'": COMMITTED,
+            "'grep', '-e', 'x', '-', 'HEAD', '--'": CHECKOUT,
+            "'archive', '--frobnicate', blob": CHECKOUT,
         }
         for words, given in rows.items():
             module = {"tool.py": f"def read(git, blob):\n    return git.output([{words}])\n"}
@@ -364,10 +385,11 @@ class TreeReaderFixtures(TreeReaderCase):
             "'grep', '-n', '--after-context', '2', 'pattern', '--'": CHECKOUT,
             "'grep', '-n', '--before-context', '2', 'pattern', '--'": CHECKOUT,
             "'grep', '-e', 'x', 'HEAD', '--'": COMMITTED,
-            # A starred value is read as one word, as any other value is: here the revision.
-            "'grep', '-e', 'x', *revisions, '--'": COMMITTED,
+            # A starred value before `--` may hold any option, --no-index among them.
+            "'grep', '-e', 'x', *revisions, '--'": CHECKOUT,
             "'grep', '--max-depth', '2', 'pattern', 'HEAD', '--'": COMMITTED,
-            "'grep', '-Oless', 'pattern', 'HEAD', '--'": COMMITTED,
+            # -O opens the files it matches in a program, so it is no option the policy knows.
+            "'grep', '-Oless', 'pattern', 'HEAD', '--'": CHECKOUT,
             "'grep', '-n', 'pattern', 'HEAD', '--'": COMMITTED,
             "'grep', 'pattern', 'HEAD', '--'": COMMITTED,
             "'grep', 'pattern', commit, '--'": COMMITTED,
@@ -408,8 +430,8 @@ class TreeReaderFixtures(TreeReaderCase):
                 self.assertEqual([f"tool.py:2: cannot read the git it runs: {reason}"], problems)
 
     def test_each_stated_limit_reads_as_its_docstring_says(self) -> None:
-        # Each passes unread, or, for the cat-file mode only a value names and a script's git read by its subcommand
-        # alone, passes with the committed bytes its entry names.
+        # Each passes unread, or with the bytes its entry names: the committed bytes for a cat-file mode only a value
+        # names, and a checkout's for a script's git, read by its subcommand alone, as followed by unread words.
         python = "import shlex\nimport subprocess\n\n\ndef limit(git, client, verb, mode, commit):\n    {}\n"
         rows = {
             "a subcommand only a value names": ("py", "git.output([verb, commit])", None),
@@ -422,8 +444,9 @@ class TreeReaderFixtures(TreeReaderCase):
             "a string split by shlex.split": ("py", "subprocess.run(shlex.split('git archive HEAD'))", None),
             "a formatted shell command": ("py", "subprocess.run(f'git archive {commit}', shell=True)", None),
             "a shell's -c script in a list": ("py", "subprocess.run(['bash', '-c', 'git archive HEAD'])", None),
-            "a shell command's mode": ("py", "subprocess.run('git cat-file -s HEAD:a', shell=True)", COMMITTED),
-            "a script's mode": ("sh", "git cat-file --filters HEAD:a", COMMITTED),
+            "a shell command's mode": ("py", "subprocess.run('git cat-file -s HEAD:a', shell=True)", CHECKOUT),
+            "a script's mode": ("sh", "git cat-file --filters HEAD:a", CHECKOUT),
+            "a script's listing": ("sh", "git ls-tree -r HEAD", CHECKOUT),
             "a shell function": ("sh", 'g() { git -C x "$@"; }\ng archive HEAD', None),
             "a shell array": ("sh", 'cmd=(git archive HEAD)\n"${cmd[@]}"', None),
             "a program a variable names": ("sh", '"$GIT" archive HEAD', None),
@@ -435,8 +458,9 @@ class TreeReaderFixtures(TreeReaderCase):
             "a value standing for options": (
                 "py",
                 "git.output(['grep', *verb, '-e', 'x', '--'])",
-                COMMITTED,
+                CHECKOUT,
             ),
+            "a value standing for an option": ("py", "git.output(['grep', verb, '-e', 'x', '--'])", COMMITTED),
             "a value standing for options in the pattern's place": (
                 "py",
                 "git.output(['grep', '-n', *verb, '--'])",
@@ -444,7 +468,7 @@ class TreeReaderFixtures(TreeReaderCase):
             ),
             "a lone - pattern": ("py", "git.output(['grep', '-n', '-', 'HEAD', '--'])", CHECKOUT),
             "--end-of-options": ("py", "git.output(['grep', '--end-of-options', '-x', 'HEAD', '--'])", CHECKOUT),
-            "a script's grep": ("sh", "git grep -e x --", COMMITTED),
+            "a script's grep": ("sh", "git grep -e x --", CHECKOUT),
             # A script's git that may write a patch reads as a checkout's bytes, whatever words follow it.
             "a script's diff": ("sh", "git diff main topic", CHECKOUT),
             "a script's diff-tree patch": ("sh", "git diff-tree -p main topic", CHECKOUT),
@@ -469,8 +493,18 @@ class TreeReaderFixtures(TreeReaderCase):
             "a script's subcommands that read no tree": ("sh", "git status --short\ngit rev-parse HEAD", None),
             "a git client's subcommand that reads no tree": ("py", "git.output(['rev-parse', commit])", None),
             "a git client's method that names its own subcommand": ("py", "git.commit_of('main')", None),
-            # A stated limit: a list no git call is given is read only for a subcommand READER_SUBCOMMANDS names.
+            # A stated limit: a list no git call is given that does not open with git is read only for a subcommand
+            # READER_SUBCOMMANDS names.
             "a list no git call is given": ("py", "words = ['blame', commit]", None),
+            "a list that opens with git, given to a runner": (
+                "py",
+                "subprocess.run(['git', 'blame', commit])",
+                CHECKOUT,
+            ),
+            "a list that opens with git, given to no call": ("py", "words = ('git', 'range-diff', commit)", CHECKOUT),
+            "a runner's arguments that open with git": ("py", "runner('git', 'blame', commit)", None),
+            "a subscript that opens with git": ("py", "kind = Literal['git', 'blame']", None),
+            "a program's name before its command": ("py", "programs = [('Git', 'git'), ('GitHub CLI', 'gh')]", None),
             "a shell command's diff-index patch": (
                 "py",
                 "subprocess.run('git diff-index -p --cached main', shell=True)",
@@ -785,6 +819,17 @@ LOG_SHAPES = {
     "show's names given an option an f-string formats": ("['show', '--name-only', f'--{path}', 'HEAD']", CHECKOUT),
     "show of a blob and a commit": ("['show', 'HEAD:a.py', 'HEAD']", CHECKOUT),
     "show of the index's blob": ("['show', ':a.py']", CHECKOUT),
+    "show of the index's blob with no textconv or external driver": (f"['show', {OFF}':a.py']", CHECKOUT),
+    "show of an index stage's blob": ("['show', ':0:a.py']", CHECKOUT),
+    "show of the commit a search of messages names": ("['show', ':/fix: a typo']", CHECKOUT),
+    "show of the commit a search of messages names, with no textconv or external driver": (
+        f"['show', {OFF}':/fix: a typo']",
+        COMMITTED,
+    ),
+    # F002: --end-of-options leaves each word after it an object.
+    "show of a blob after the end of options": ("['show', '--end-of-options', 'HEAD:a.py']", COMMITTED),
+    "show of a commit after the end of options": ("['show', '--end-of-options', 'HEAD']", CHECKOUT),
+    "show of a blob given an abbreviated option": ("['show', '--textc', 'HEAD:a.py']", CHECKOUT),
     "log's listing": ("['log', '--format=%H', f'{base}..{head}']", ENTRIES),
     "log with no option": ("['log']", ENTRIES),
     "log's names": ("['log', '--name-only', 'main']", ENTRIES),
@@ -828,6 +873,18 @@ DIFF_SHAPES = {
     "the index, staged": (f"['diff', {OFF}'--staged', 'main', '--']", CHECKOUT),
     "a merge base against the working tree": (f"['diff', {OFF}'--merge-base', 'main', '--']", CHECKOUT),
     "two files": (f"['diff', {OFF}'--no-index', 'a', 'b', '--']", CHECKOUT),
+    "the index's blob against a commit's": (f"['diff', {OFF}':a.py', 'HEAD:a.py', '--']", CHECKOUT),
+    "an index stage's blob against a commit's": (f"['diff', {OFF}':2:a.py', 'HEAD:a.py', '--']", CHECKOUT),
+    "the commits searches of messages name": (f"['diff', {OFF}':/fix', ':/feat', '--']", COMMITTED),
+    "a listing beside an option the policy does not know": (
+        "['diff', '--name-only', '--frobnicate', 'main', 'topic', '--']",
+        CHECKOUT,
+    ),
+    "a listing beside an abbreviated option": ("['diff', '--name-status', '--textc', 'main', 'topic', '--']", CHECKOUT),
+    "diff-tree's listing beside an option the policy does not know": (
+        "['diff-tree', '--name-only', '--frobnicate', 'main', 'topic']",
+        CHECKOUT,
+    ),
     "two revisions with no -- after them": (f"['diff', {OFF}'main', 'topic']", CHECKOUT),
     "textconv left on": ("['diff', '--no-ext-diff', 'main', 'topic', '--']", CHECKOUT),
     "the external driver left on": ("['diff', '--no-textconv', 'main', 'topic', '--']", CHECKOUT),

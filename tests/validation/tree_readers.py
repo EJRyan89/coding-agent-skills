@@ -8,31 +8,35 @@ cat-file, show, grep, diff, diff-tree, diff-index, log, format-patch, or whatcha
 any subcommand NON_READER_SUBCOMMANDS does not name, which gives a checkout's bytes, or names a GitHub endpoint that
 reads a commit's tree, by its module and its scope, with the bytes it promises, and fails on a reader the catalogue does
 not name, on one whose reads no longer give the bytes its entry promises, and on an entry that names no reader, so a
-change to one reader is made with the others in view. archive gives a checkout's bytes, and so does cat-file, a show of
-blobs, or grep given --filters or --textconv, and a grep that reads the working tree, given --no-index or no revision
-before `--`, as git reads its options, its pattern, and its revisions, and not --cached, the last of each option and its
-negation deciding; ls-tree gives entries, and so does cat-file given -e, -s, -t, or --batch-check; any other cat-file,
-show of blobs, or grep gives the committed bytes. A diff's listing gives entries where git writes no patch beside it,
---name-only or --name-status, or --raw or the plumbing's default beside only options DIFF_NO_PATCH names; a diff's patch
-gives the committed bytes only where it compares two commits' trees with no textconv or external driver, as
-DIFF_PLUMBING's comment says, never diff-index's, which compares a tree with the index or the working tree, and a
+change to one reader is made with the others in view. archive gives a checkout's bytes, and so does a grep that reads
+the working tree, given --no-index or no revision before `--`, as git reads its options, its pattern, and its revisions,
+and not --cached, the last of each option and its negation deciding; ls-tree gives entries, and so does cat-file given
+-e, -s, -t, or --batch-check; any other cat-file, show of blobs, or grep gives the committed bytes. Each of ls-tree,
+cat-file, a show of blobs, and grep gives entries or the committed bytes only given options its catalogue names,
+LS_TREE_OPTIONS, CAT_FILE_OPTIONS, SHOW_BLOB_OPTIONS, or GREP_LONG and GREP_SHORT, each spelled whole, none of them
+--filters or --textconv, which apply what a checkout applies; any other option, an abbreviation of a known one included,
+gives a checkout's bytes. A diff's listing gives entries where git writes no patch beside it and every option is one the
+policy knows, --name-only or --name-status, or --raw or the plumbing's default beside only options DIFF_NO_PATCH names;
+a diff's patch gives the committed bytes only where it compares two commits' trees with no textconv or external driver,
+as DIFF_PLUMBING's comment says, never diff-index's, which compares a tree with the index or the working tree, and a
 checkout's bytes in every other shape, one the policy cannot place included: a revision is placed only before `--`, as a
 literal, an f-string that opens with text, or any value between --end-of-options and `--`, where git reads no option and
 no path, and an option word only where DIFF_FLAGS or DIFF_TAKES_NEXT names it, so any other, an abbreviation of a known
-one included, leaves the shape unplaced. Before a diff, show, or log gives entries or the committed bytes, no word
-before --end-of-options may be an unread starred value or a word whose text opens with `-` after an unread part, either
-of which may be any option. A show is of blobs only where each object it names is a path after its revision's `:`
-outside any `{...}` group, so `HEAD@{10:00}` names a commit; of a commit, or of no object, it writes the commit's patch,
-so it gives entries given only options LOG_NO_PATCH names and one of SHOW_FORMATS, which replaces the patch with a
-listing, the committed bytes given --no-textconv and --no-ext-diff last and only options the policy knows, and a
-checkout's bytes otherwise. log and whatchanged give entries given only options LOG_NO_PATCH names and a checkout's
-bytes given any other, a patch's among them, and format-patch, which always writes a patch, a checkout's bytes. GitHub's
-tarball and zipball endpoints and github.com's archive downloads give a checkout's bytes, since GitHub builds them as
-git archive does; its contents, readme, and blobs endpoints and its raw files give the committed bytes; its trees
-endpoint gives entries. An archive gives the committed bytes only in a scope that calls the check CHECKED_READERS names
-for it, a function its module defines, such as verify_github_tarball, which refuses a tarball whose members are not
-exactly the blobs of the commit's tree; the policy fails an entry there whose scope no longer calls its check, or reads
-no archive.
+one included, leaves the shape unplaced. Before any reader gives entries or the committed bytes, no word before
+--end-of-options, or a grep's `--`, may be an unread starred value or a word whose text opens with `-` after an unread
+part, either of which may be any option. A show is of blobs only where each object it names is a path after its
+revision's `:` outside any `{...}` group, so `HEAD@{10:00}` names a commit; an object that opens with `:` names the
+index's blob, of which a show or a diff gives a checkout's bytes, unless it opens with `:/`, a search of messages, which
+names a commit; of a commit, or of no object, it writes the commit's patch, so it gives entries given only options
+LOG_NO_PATCH names and one of SHOW_FORMATS, which replaces the patch with a listing, the committed bytes given
+--no-textconv and --no-ext-diff last and only options the policy knows, and a checkout's bytes otherwise. log and
+whatchanged give entries given only options LOG_NO_PATCH names and a checkout's bytes given any other, a patch's among
+them, and format-patch, which always writes a patch, a checkout's bytes. GitHub's tarball and zipball endpoints and
+github.com's archive downloads give a checkout's bytes, since GitHub builds them as git archive does; its contents,
+readme, and blobs endpoints and its raw files give the committed bytes; its trees endpoint gives entries. An archive
+gives the committed bytes only in a scope that calls the check CHECKED_READERS names for it, a function its module
+defines, such as verify_github_tarball, which refuses a tarball whose members are not exactly the blobs of the commit's
+tree; the policy fails an entry there whose scope no longer calls its check, or reads no archive.
 
 What counts as a reader's git words, in every Python file outside the suites, the root conftest.py, and tests/fixtures/:
 the items of each list or tuple literal, and the positional arguments of each call whose name says git, as
@@ -46,19 +50,20 @@ list's, whose items may change, and any name in a module that imports every name
 of words; and such a tuple the module splices into words it reads, a list, a tuple, or a call that names git, is read as
 a diff where it is spliced, not at its binding; and each call of a method named file_at, GitClient's reader of a file's
 committed bytes. Words known to be git's are a call's named for git itself or for a method of runtime_support's
-GIT_ARGUMENT_METHODS, as `git.output`, the first list or tuple such a method is given, a shell's command, and a
-script's; another method of a git client, as `commit_of`, names its own subcommand. A first word that names the git
-program itself, as in `["git", "archive", ...]`, is passed over, and git_client.subcommand reads past git's own options
-to the subcommand. The command string of each call_tables PROCESS_STARTS runner that runs it through a shell, and each
-Bash or PowerShell script outside the suites, are read by ejryan89-skill-core's git_subcommands, through skill_layout's
+GIT_ARGUMENT_METHODS, as `git.output`, the first list or tuple such a method is given, a list or tuple whose first item
+is the string literal `git`, other than a subscript's, a shell's command, and a script's; another method of a git
+client, as `commit_of`, names its own subcommand. A first word that names the git program itself, as in
+`["git", "archive", ...]`, is passed over, and git_client.subcommand reads past git's own options to the subcommand. The
+command string of each call_tables PROCESS_STARTS runner that runs it through a shell, and each Bash or PowerShell
+script outside the suites, are read by ejryan89-skill-core's git_subcommands, through skill_layout's
 script_git_subcommands for a script. A GitHub endpoint is read from the text each string expression in a Python file
 renders, as python_checks reads one: a string literal, an f-string, or a `%`, `+`, or `.format` of one, each part it
 formats read as one word, so `f"...{repository}/tarball/{commit}"` after the API's repository path is read in the scope
 that writes it, whatever call then hands it to GitHubClient or gh api.
 
 Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows:
-- A subcommand that only a value names, as `verb` in `git.output([verb, commit])`, is not read, and a list or tuple
-  no git call is given is read only for a subcommand READER_SUBCOMMANDS names.
+- A subcommand that only a value names, as `verb` in `git.output([verb, commit])`, is not read, and a list or tuple no
+  git call is given that does not open with `git` is read only for a subcommand READER_SUBCOMMANDS names.
 - A value that stands for one word, or an f-string that opens with one, is read as a revision or a path, since git
   refuses a ref or object name that opens with `-`: a caller that passes an option's text as a value in a revision's or
   path's place is read as that revision or path.
@@ -70,10 +75,9 @@ Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows
 - A command given as one string to a runner without a shell, or split from one string by str.split or shlex.split, is
   not read, and a command a runner runs through a shell is read only where it is one string literal.
 - A shell's -c script inside a list, and a command in a Markdown fence, are not read.
-- A Bash or PowerShell script's git, and a command a runner runs through a shell, are read by their subcommand alone, so
-  cat-file or grep there given --filters, --textconv, -e, -s, -t, or --batch-check is read as giving the committed
-  bytes, and a subcommand there that may write a patch, of PATCH_SUBCOMMANDS, as a checkout's bytes, which fails closed,
-  a show of a blob and a log's listing among them.
+- A Bash or PowerShell script's git, and a command a runner runs through a shell, are read by their subcommand alone, as
+  followed by an unread run of words, so every reader there gives a checkout's bytes, which fails closed, a cat-file
+  that answers with an object's size and a log's listing among them.
 - A git a shell function or array runs with the words it is given, as `g() { git -C x "$@"; }`,
   `cmd=(git archive HEAD); "${cmd[@]}"`, `"$GIT" archive`, or `& git @args`, is not read at its callers.
 - A grep whose words one list or tuple literal ends before `--` is read as one over a commit, since a revision may
@@ -81,11 +85,9 @@ Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows
   another list. The one place repository code reads files that way is search_source's snapshot search, which adds
   --no-index in a list of its own; its committed bytes hold there, since the snapshot it searches is written from
   git cat-file, the committed bytes.
-- In a grep, a value is read as one word and no option, so one standing for options or several words, as
-  `[GREP, *options, "-e", pattern, "--"]`, is read as the pattern, and the grep as one over the working tree when
-  nothing follows it before `--`, else as one over a commit; and a lone `-` pattern or `--end-of-options` is read as
-  an option, so the word after it is read as the pattern, and the grep as one over the working tree. These are forms
-  no repository code writes.
+- In a grep, a value is read as one word and no option, so one standing for an option, as
+  `[GREP, option, "-e", pattern, "--"]`, is read as the pattern, and the grep as one over the working tree when nothing
+  follows it before `--`, else as one over a commit, a form no repository code writes.
 - A grep given a long option that abbreviates one deciding which files it reads or one taking a value, as `--cach`,
   `--no-ind`, or `--max-c 2`, is refused, since which option an abbreviation means depends on the git that reads it; no
   repository code writes one.
@@ -188,11 +190,42 @@ READER_SUBCOMMANDS = frozenset(
         "whatchanged",
     }
 )
-# The cat-file options that answer with an object's kind, size, or presence rather than its bytes, and the options of
-# cat-file, show, and grep that apply the attributes and filters a checkout applies; an option counts alone or with a
-# value after =, as --batch-check=%(objectsize) does.
+# The cat-file options that answer with an object's kind, size, or presence rather than its bytes; an option counts
+# alone or with a value after =, as --batch-check=%(objectsize) does.
 CAT_FILE_ENTRIES = frozenset({"-e", "-s", "-t", "--batch-check"})
-CONVERTING_OPTIONS = frozenset({"--filters", "--textconv"})
+# The options ls-tree and cat-file are known to read the committed bytes or entries with, each spelled whole: an option
+# word these do not name, an abbreviation of one included, or --filters or --textconv, which apply the attributes and
+# filters a checkout applies, leaves the read a checkout's bytes, as SHOW_BLOB_OPTIONS and grep's GREP_LONG and
+# GREP_SHORT do for theirs.
+LS_TREE_OPTIONS = frozenset(
+    {
+        "-r",
+        "-t",
+        "-d",
+        "-z",
+        "-l",
+        "--long",
+        "--name-only",
+        "--name-status",
+        "--object-only",
+        "--full-name",
+        "--full-tree",
+        "--abbrev",
+        "--format",
+    }
+)
+CAT_FILE_OPTIONS = CAT_FILE_ENTRIES | {
+    "-p",
+    "-z",
+    "-Z",
+    "--batch",
+    "--batch-command",
+    "--buffer",
+    "--follow-symlinks",
+    "--allow-unknown-type",
+    "--batch-all-objects",
+    "--unordered",
+}
 CAT_FILE = "cat-file"
 GIT = "git"
 # git grep's option grammar, which options take a value and how, is git_client's GREP_VALUED_LONG, GREP_VALUED_SHORT,
@@ -212,6 +245,49 @@ GREP_SPELLED = frozenset(
     | GREP_VALUED_LONG
     | {f"--no-{option[2:]}" for option in GREP_VALUED_LONG}
 )
+# The grep options the policy knows, each spelled whole, and the short ones, bundled as `-nA3` is: none converts a blob
+# as a checkout would, as --textconv does, or opens a program, as -O does. Any other option word leaves the grep a
+# checkout's bytes.
+GREP_LONG = frozenset(
+    {GREP_FILES, *GREP_NOT_FILES, GREP_INDEX, GREP_NOT_INDEX}
+    | GREP_VALUED_LONG
+    | {
+        "--line-number",
+        "--null",
+        "--text",
+        "--fixed-strings",
+        "--extended-regexp",
+        "--basic-regexp",
+        "--perl-regexp",
+        "--ignore-case",
+        "--word-regexp",
+        "--invert-match",
+        "--files-with-matches",
+        "--name-only",
+        "--files-without-match",
+        "--count",
+        "--full-name",
+        "--heading",
+        "--break",
+        "--column",
+        "--no-column",
+        "--color",
+        "--no-color",
+        "--only-matching",
+        "--quiet",
+        "--all-match",
+        "--and",
+        "--or",
+        "--not",
+        "--recursive",
+        "--no-recursive",
+        "--no-recurse-submodules",
+        "--no-textconv",
+        "--exclude-standard",
+        "--no-exclude-standard",
+    }
+)
+GREP_SHORT = frozenset("nzIaFEGPiwvlLchHoqr") | GREP_VALUED_SHORT
 # git diff, diff-tree, and diff-index's words. A listing of the files a diff changes gives entries whatever it compares,
 # where git writes no patch beside it: DIFF_DROPS_PATCH always drop the patch, and --raw, or the plumbing, which lists
 # entries by default, writes none only beside options DIFF_NO_PATCH names, so any other known option is read as one that
@@ -323,8 +399,14 @@ SHOW = "show"
 FORMAT_PATCH = "format-patch"
 LOG_READERS = frozenset({SHOW, "log", FORMAT_PATCH, "whatchanged"})
 SHOW_FORMATS = frozenset({"-s", "--no-patch", "--name-only", "--name-status", "--raw"})
-# The subcommands that may write a patch, whose words a shell's command leaves unread.
-PATCH_SUBCOMMANDS = frozenset({DIFF, *DIFF_PLUMBING, *LOG_READERS})
+# The options a show of blobs is known to write them unconverted with; --textconv converts each, as a checkout would.
+SHOW_BLOB_OPTIONS = frozenset({"--no-textconv", "--no-ext-diff", "--no-color"})
+# The options each reader of blobs or entries other than grep, a diff, a log, or archive is known to read them with.
+BLOB_READER_OPTIONS = {"ls-tree": LS_TREE_OPTIONS, CAT_FILE: CAT_FILE_OPTIONS, SHOW: SHOW_BLOB_OPTIONS}
+# The prefix of an object that names the index's blob, `:<path>` or `:<stage>:<path>`, and of one that names the commit
+# whose message a search finds, `:/<text>`.
+INDEX_OBJECT = ":"
+MESSAGE_SEARCH = ":/"
 # The known options that never ask a raw listing for a patch: they choose which entries it lists, and how it names
 # them, or compare the index or the working tree, which DIFF_FILES read.
 DIFF_NO_PATCH = (
@@ -601,8 +683,9 @@ def _words(values: Sequence[ast.expr], spliced: Mapping[str, tuple[str, ...]] | 
 def _reads(words: Sequence[str], line: int = 0, *, git: bool = False) -> tuple[str, str] | None:
     """The tree-reading subcommand git words run, as `git <subcommand>`, and the bytes it gives, or None for words that
     run none. Words known to be git's, `git`, read any subcommand NON_READER_SUBCOMMANDS does not name as a checkout's
-    bytes; other words, a list no git call is given, only one of READER_SUBCOMMANDS. Raises UnreadCommand, naming
-    `line`, for a grep given an abbreviated long option."""
+    bytes; other words, a list no git call is given, only one of READER_SUBCOMMANDS. A reader of blobs or entries
+    gives either only given options its catalogue names, each spelled whole, and none unread. Raises UnreadCommand,
+    naming `line`, for a grep given an abbreviated long option."""
     index = git_client.subcommand_index(words)
     if index is None:
         return None
@@ -613,14 +696,19 @@ def _reads(words: Sequence[str], line: int = 0, *, git: bool = False) -> tuple[s
             None if subcommand in NON_READER_SUBCOMMANDS else runtime_support.SUBCOMMAND_NAME.fullmatch(subcommand)
         )
         return (reader, CHECKOUT) if git and unlisted is not None else None
+    rest = words[index + 1 :]
     if subcommand == DIFF or subcommand in DIFF_PLUMBING:
-        return reader, _diff_gives(subcommand, words[index + 1 :])
-    if subcommand in LOG_READERS and (given := _log_gives(subcommand, words[index + 1 :])) is not None:
+        return reader, _diff_gives(subcommand, rest)
+    if subcommand in LOG_READERS and (given := _log_gives(subcommand, rest)) is not None:
         return reader, given
-    options = {word.partition("=")[0] for word in words[index + 1 :]}
-    if subcommand == "archive" or CONVERTING_OPTIONS & options:
+    if subcommand == "archive":
         return reader, CHECKOUT
-    if subcommand == GREP and _greps_working_tree(words[index + 1 :], line):
+    if subcommand == GREP:
+        return reader, _grep_gives(rest, line)
+    before = list(rest[: rest.index(PATHS)]) if PATHS in rest else list(rest)
+    ended = before.index(DIFF_ENDS) if DIFF_ENDS in before else len(before)
+    options = {word.partition("=")[0] for word in before[:ended] if word.startswith("-")}
+    if _unread_options(before[:ended]) or not options <= BLOB_READER_OPTIONS[subcommand]:
         return reader, CHECKOUT
     if subcommand == "ls-tree" or (subcommand == CAT_FILE and CAT_FILE_ENTRIES & options):
         return reader, ENTRIES
@@ -630,17 +718,17 @@ def _reads(words: Sequence[str], line: int = 0, *, git: bool = False) -> tuple[s
 def _diff_gives(subcommand: str, words: Sequence[str]) -> str:
     """The bytes a diff's words after its subcommand give: entries for a listing, the committed bytes for a patch that
     compares two commits' trees with no textconv or external driver, and a checkout's bytes for any other patch, a
-    shape this cannot place included."""
+    shape this cannot place included, an option this does not know or an object of the index's among them."""
     before = list(words[: words.index(PATHS)]) if PATHS in words else list(words)
     ended = before.index(DIFF_ENDS) if DIFF_ENDS in before else len(before)
     if _unread_options(before[:ended]) or UNREAD_SPREAD in before:
         return CHECKOUT
     given = [word for word in before[:ended] if word.startswith("-")]
     options = [_option_name(word) for word in given]
-    if DIFF_DROPS_PATCH & set(options):
-        return ENTRIES
     if any(_diff_option(word) is None for word in given):
         return CHECKOUT
+    if DIFF_DROPS_PATCH & set(options):
+        return ENTRIES
     listing = RAW in options or subcommand in DIFF_PLUMBING
     if listing and all(option in DIFF_NO_PATCH for option in options if option != RAW):
         return ENTRIES
@@ -648,7 +736,7 @@ def _diff_gives(subcommand: str, words: Sequence[str]) -> str:
         return CHECKOUT
     drivers_off = _drivers_off(subcommand == DIFF, options)
     revisions = _diff_revisions(before, ended, PATHS in words)
-    if not drivers_off or revisions is None:
+    if not drivers_off or revisions is None or any(_names_index(revision) for revision in revisions):
         return CHECKOUT
     if subcommand == "diff-tree":
         trees = 1 <= len(revisions) <= 2
@@ -669,14 +757,16 @@ def _drivers_off(porcelain: bool, options: Sequence[str]) -> bool:
 
 def _log_gives(subcommand: str, words: Sequence[str]) -> str | None:
     """The bytes a show, log, whatchanged, or format-patch's words after its subcommand give, as LOG_READERS' comment
-    says, or None for a show of blobs, which cat-file's rules read: each object a word that names a path after a
-    revision's `:`, `:<path>` naming the index's blob, not a commit's."""
+    says, or None for a show of blobs, which `_reads` reads by SHOW_BLOB_OPTIONS: each object a word that names a path
+    after a revision's `:`. A show of the index's blob gives a checkout's bytes."""
     before = list(words[: words.index(PATHS)]) if PATHS in words else list(words)
     ended = before.index(DIFF_ENDS) if DIFF_ENDS in before else len(before)
     if subcommand == FORMAT_PATCH or _unread_options(before[:ended]) or UNREAD_SPREAD in before:
         return CHECKOUT
     given = [word for word in before[:ended] if word.startswith("-")]
     objects = [word for word in before[:ended] if not word.startswith("-")] + before[ended + 1 :]
+    if subcommand == SHOW and any(_names_index(word) for word in objects):
+        return CHECKOUT
     if subcommand == SHOW and objects and all(_names_blob(word) for word in objects):
         return None
     options = [_option_name(word) for word in given]
@@ -702,10 +792,18 @@ def _unread_options(words: Sequence[str]) -> bool:
     )
 
 
+def _names_index(word: str) -> bool:
+    """Whether an object names the index's blob, as `:<path>` and `:<stage>:<path>` do, and not the commit a search of
+    messages finds, as `:/<text>` does."""
+    return word.startswith(INDEX_OBJECT) and not word.startswith(MESSAGE_SEARCH)
+
+
 def _names_blob(word: str) -> bool:
-    """Whether a show's object names a blob: a `:` after its first character outside any `{...}` group, so a revision
-    such as `HEAD@{10:00}` or `main^{/fix: a typo}`, whose `:` its group holds, names a commit, and `:<path>`, the
-    index's blob, is none."""
+    """Whether a show's object names a commit's blob: a `:` after its first character outside any `{...}` group, so a
+    revision such as `HEAD@{10:00}` or `main^{/fix: a typo}`, whose `:` its group holds, names a commit, and an object
+    that opens with `:`, the index's blob or `:/<text>`, a search of messages, is none."""
+    if word.startswith(INDEX_OBJECT):
+        return False
     depth = 0
     for index, character in enumerate(word):
         if character == "{":
@@ -789,13 +887,19 @@ def _abbreviates(name: str) -> bool:
     )
 
 
-def _greps_working_tree(words: Sequence[str], line: int) -> bool:
-    """Whether the words after `grep` read the files of the working tree rather than a commit: given --no-index, or
-    reaching `--` with no word where git takes a revision, as git reads them, its options up to the first other word,
-    then the pattern unless -e or -f gave one, then each revision; --cached reads the index instead, and the last of an
-    option and its negation decides. A value is read as one word and no option, and a list that ends before `--` as one
-    a revision may follow. Raises UnreadCommand, naming `line`, for a long option abbreviating a GREP_SPELLED one."""
-    index, pattern, positionals, files, cached = 0, False, 0, False, False
+def _grep_gives(words: Sequence[str], line: int) -> str:
+    """The bytes the words after `grep` give: a checkout's where it reads the files of the working tree rather than a
+    commit, given --no-index, or reaching `--` with no word where git takes a revision, as git reads them, its options
+    up to the first other word, then the pattern unless -e or -f gave one, then each revision, --cached reading the
+    index instead, and the last of an option and its negation deciding; where an option word is one GREP_LONG or
+    GREP_SHORT does not name; and where a word before `--` is unread, as `_unread_options` reads one, or an unread
+    starred value. The committed bytes otherwise. A value is read as one word and no option, and a list that ends
+    before `--` as one a revision may follow. Raises UnreadCommand, naming `line`, for a long option abbreviating a
+    GREP_SPELLED one."""
+    before = list(words[: words.index(PATHS)]) if PATHS in words else list(words)
+    if _unread_options(before):
+        return CHECKOUT
+    index, pattern, positionals, files, cached, known = 0, False, 0, False, False, True
     while index < len(words) and words[index] != "--":
         word = words[index]
         name = word.partition("=")[0]
@@ -810,13 +914,28 @@ def _greps_working_tree(words: Sequence[str], line: int) -> bool:
             cached = word == GREP_INDEX
         elif word in GREP_VALUED_LONG:
             index += 1
-        elif not word.startswith("--") and word not in GREP_GROUPS:
+        elif word.startswith("--"):
+            known = known and name in GREP_LONG
+        elif word not in GREP_GROUPS:
             gives, takes_next = _short_options(word)
+            known = known and _short_known(word)
             pattern = pattern or gives
             index += takes_next
         index += 1
     revisions = positionals - (0 if pattern else 1)
-    return files or (index < len(words) and revisions <= 0 and not cached)
+    working_tree = files or (index < len(words) and revisions <= 0 and not cached)
+    return CHECKOUT if working_tree or not known else COMMITTED
+
+
+def _short_known(word: str) -> bool:
+    """Whether each letter of a word of grep's short options is one GREP_SHORT names, up to the first that takes a
+    value, which takes the rest of the word."""
+    for letter in word[1:]:
+        if letter not in GREP_SHORT:
+            return False
+        if letter in GREP_VALUED_SHORT:
+            return True
+    return len(word) > 1
 
 
 def _github_reads(node: ast.AST) -> list[tuple[str, str]]:
@@ -984,12 +1103,14 @@ def python_tree_reads(
     splicing = spliced if spliced is not None else literal_tuples(tree)
     splices = _splices(tree, splicing)
     given = _git_lists(tree)
+    subscripts = {id(node.slice) for node in ast.walk(tree) if isinstance(node, ast.Subscript)}
     found: list[tuple[int, str, str, str]] = []
     for node, scope in scoped_nodes(tree.body):
         readings: list[tuple[str, str] | None] = []
         if isinstance(node, ast.List | ast.Tuple):
             if not _excused(node.elts, not_readers, excusing):
-                reading = _reads(_words(node.elts, splicing), node.lineno, git=id(node) in given)
+                git = id(node) in given or (id(node) not in subscripts and _opens_with_git(node.elts))
+                reading = _reads(_words(node.elts, splicing), node.lineno, git=git)
                 if not (id(node) in splices and reading is not None and reading[0] in DIFF_READERS):
                     readings.append(reading)
         elif isinstance(node, ast.Call):
@@ -1005,6 +1126,14 @@ def python_tree_reads(
         readings += _github_reads(node)
         found += [(getattr(node, "lineno", 0), scope, *reading) for reading in readings if reading is not None]
     return found
+
+
+def _opens_with_git(values: Sequence[ast.expr]) -> bool:
+    """Whether a list's or tuple's first item is the string literal `git`, as in
+    `subprocess.run(["git", "blame", path])`, whose words are git's wherever the list is passed; a subscript's, as
+    `Literal["git", ...]`, is a type or an index, never a command, and python_tree_reads passes it over."""
+    first = values[0] if values else None
+    return isinstance(first, ast.Constant) and first.value == GIT
 
 
 def _runs_git_words(function: ast.expr) -> bool:
@@ -1033,9 +1162,9 @@ def _git_lists(tree: ast.Module) -> set[int]:
 
 
 def _subcommand_reads(subcommand: str) -> tuple[str, str] | None:
-    """The reading of a git a shell runs, read by its subcommand alone: one that may write a patch, of
-    PATCH_SUBCOMMANDS, as followed by an unread run of words, which gives a checkout's bytes, and any other alone."""
-    return _reads([subcommand, UNREAD_SPREAD] if subcommand in PATCH_SUBCOMMANDS else [subcommand], git=True)
+    """The reading of a git a shell runs, read by its subcommand alone, as followed by an unread run of words, so a
+    reader there gives a checkout's bytes."""
+    return _reads([subcommand, UNREAD_SPREAD], git=True)
 
 
 def _script_reads(path: Path) -> list[tuple[int, str, str, str]]:
