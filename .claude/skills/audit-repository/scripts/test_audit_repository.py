@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1062,6 +1063,16 @@ class DuplicateTests(Fixture):
             (code, lines[-1]),
         )
 
+    def test_a_boolean_issue_number_is_refused_never_read_as_issue_one(self) -> None:
+        # JSON true is a bool, which Python counts as an int, so it would have printed as issue #True, equal to 1.
+        code, lines = self.run_main(
+            "duplicates", "flag", github=StubGitHub(searches={"flag": [{"number": True, "title": "x"}]})
+        )
+        self.assertEqual(
+            (1, "FAILED gh issue list printed for query 1 that is not a list of issues with a number and a title"),
+            (code, lines[-1]),
+        )
+
     def test_a_search_that_finds_exactly_what_it_lists_is_not_cut(self) -> None:
         found = [{"number": number, "title": f"Issue {number}"} for number in range(1, 31)]
         code, lines = self.run_main("duplicates", "full", github=StubGitHub(searches={"full": found}))
@@ -1230,6 +1241,36 @@ class RemoveBriefsTests(Fixture, BriefsRemoval):
         # The marker goes last, so the directory a failed removal leaves can be removed again.
         self.assertEqual(0, self.remove(directory)[0])
         self.assertFalse(directory.exists())
+
+    def test_a_folder_that_cannot_be_removed_keeps_its_marker_so_the_removal_runs_again(self) -> None:
+        # On Windows a folder another process holds open is not removed though it is empty, so the marker the rerun
+        # needs to recognize the folder is put back.
+        _, lines = self.run_main("release", "--since", "v0.1.0")
+        directory = Path(next(line for line in lines if line.startswith("BRIEFS ")).split(" ", 1)[1].strip('"'))
+        with mock.patch("pathlib.Path.rmdir", side_effect=OSError("in use")):
+            code, lines = self.remove(directory)
+        self.assertEqual(1, code)
+        self.assertTrue(lines[0].startswith("FAILED cannot remove ") and lines[0].endswith(": in use"), lines)
+        self.assertEqual([".audit-repository-briefs.json"], [entry.name for entry in directory.iterdir()])
+        self.assertEqual((0, [f'REMOVED "{directory.resolve().as_posix()}"']), self.remove(directory))
+        self.assertFalse(directory.exists())
+
+    def test_a_file_written_after_the_listing_stops_the_removal_with_the_marker_in_place(self) -> None:
+        _, lines = self.run_main("release", "--since", "v0.1.0")
+        directory = Path(next(line for line in lines if line.startswith("BRIEFS ")).split(" ", 1)[1].strip('"'))
+        real_unlink = Path.unlink
+
+        def unlink(path: Path, missing_ok: bool = False) -> None:
+            real_unlink(path, missing_ok=missing_ok)
+            if path.suffix == ".md":
+                (directory / "late.txt").write_text("x", encoding="utf-8")
+
+        with mock.patch.object(Path, "unlink", unlink):
+            code, lines = self.remove(directory)
+        self.assertEqual(1, code)
+        self.assertTrue(lines[0].startswith("FAILED ") and "holds more than briefs, such as late.txt" in lines[0])
+        self.assertTrue((directory / ".audit-repository-briefs.json").is_file())
+        self.assertTrue((directory / "late.txt").is_file())
 
 
 class ScriptRun(AuditTestCase):
@@ -1999,6 +2040,36 @@ class RepositoryGuidanceTests(unittest.TestCase):
                 self.assertEqual(len(facts), len({path for path, _ in facts}))
                 self.assertTrue(all(where.strip() for _, where in facts))
 
+    def test_each_name_a_python_file_s_description_gives_is_one_that_file_defines(self) -> None:
+        # A brief sends its reader to a name in a module, so each name a description gives in a code span is one the
+        # module defines or imports at its top level, and no name shaped like an identifier is left out of a span,
+        # where a rename would go unchecked.
+        identifier = re.compile(r"\b(?:[a-z][a-z0-9]*_[a-z0-9_]+|[A-Z][A-Z0-9]*_[A-Z0-9_]+)\b")
+        facts = {
+            (path, where)
+            for subject in audit.RUNTIME_FACTS
+            for path, where in audit.RUNTIME_FACTS[subject]
+            if path.endswith(".py")
+        } | {(path, where) for path, where in audit.PYTHON_FACTS if path.endswith(".py")}
+        self.assertIn(
+            ("deployer/verify.py", "how each runtime's listing is judged: `adapter_line` and `catalogued`"), facts
+        )
+        for path, where in sorted(facts):
+            with self.subTest(path=path, where=where):
+                tree = ast.parse((REPOSITORY / path).read_text(encoding="utf-8"))
+                defined: set[str] = set()
+                for node in tree.body:
+                    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                        defined.add(node.name)
+                    elif isinstance(node, ast.Assign | ast.AnnAssign):
+                        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                        defined |= {target.id for target in targets if isinstance(target, ast.Name)}
+                    elif isinstance(node, ast.Import | ast.ImportFrom):
+                        defined |= {alias.asname or alias.name for alias in node.names}
+                spans = re.findall(r"`([^`]+)`", where)
+                self.assertEqual([], [name for name in spans if name not in defined])
+                self.assertEqual([], identifier.findall(re.sub(r"`[^`]+`", "", where)))
+
     def test_each_adapted_runtime_brief_names_its_support_document_and_the_files_its_audit_corrected(self) -> None:
         corrected = [
             "CLAUDE.md",
@@ -2159,6 +2230,19 @@ class TwinTests(Fixture):
         self.assertIn(f'merged between `"v0.2.0"` ({base}) and {head}.', brief)
         self.assertNotIn("This brief is part", brief)
         self.assertNotIn("feat: add the readers", brief)
+
+    def test_a_fix_with_no_construct_is_briefed_with_why(self) -> None:
+        # The second fix removed only a short line; one that changes only a suite removed no line the sweep reads.
+        (self.root / "tools" / "checks" / "test_reader.py").write_text("assert True\n", encoding="utf-8")
+        self.commit("fix: tighten the suite")
+        suite_only = git(self.root, "rev-parse", "HEAD")
+        code, lines = self.run_main("twins")
+        self.assertEqual(0, code, lines)
+        brief = self.briefs(lines)["twins"]
+        short = brief.split(f"### {self.second_fix[:7]} ", 1)[1].split("### ", 1)[0]
+        self.assertIn("Every line it removed outside its regression suites was too short to search for", short)
+        suite = brief.split(f"### {suite_only[:7]} ", 1)[1].split("### ", 1)[0]
+        self.assertIn("It removed no line outside its regression suites:", suite)
 
     def test_a_repository_s_settings_that_shape_git_s_output_change_no_fix_or_hit(self) -> None:
         # The audit runs git with the repository's configuration, so each setting that would colour, add a column,
@@ -2495,7 +2579,16 @@ TWIN_BRIEF = "\n".join(
         "",
         "Read it whole with `git show bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb`.",
         "",
-        "No removed line was long enough to search for: name the construct from its diff and search.",
+        "It removed no line outside its regression suites: name the construct from its diff and search.",
+        "",
+        "### fffffff (#8)",
+        "",
+        'Title: `"fix: short lines (#8)"`',
+        "",
+        "Read it whole with `git show ffffffffffffffffffffffffffffffffffffffff`.",
+        "",
+        "Every line it removed outside its regression suites was too short to search for, punctuation, a Python "
+        "import, or one it added back elsewhere: name the construct from its diff and search.",
         "",
         "### ccccccc (#9)",
         "",
@@ -2744,8 +2837,10 @@ def test_a_twin_brief_is_written_whole() -> None:
             ("line one is long enough", "line two is long enough"),
             (audit.Hit("x/y.py", 3, "line one is long enough here"),),
             True,
+            removed=True,
         ),
-        audit.Fix("b" * 40, "fix: nothing to search", None, (), (), False),
+        audit.Fix("b" * 40, "fix: nothing to search", None, (), (), False, removed=False),
+        audit.Fix("f" * 40, "fix: short lines (#8)", 8, (), (), False, removed=True),
         audit.Fix(
             "c" * 40,
             "fix: three lines (#9)",
@@ -2753,6 +2848,7 @@ def test_a_twin_brief_is_written_whole() -> None:
             ("first removed line here", "second removed line here", "third removed line here"),
             (),
             False,
+            removed=True,
         ),
     ]
     # Two lines listed of the first fix's two, so the limit itself is no cut.
