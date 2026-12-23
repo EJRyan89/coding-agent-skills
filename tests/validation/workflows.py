@@ -253,7 +253,7 @@ EXPRESSION_TOKEN = re.compile(
 READ_ONLY_SCOPES = frozenset({"read", "none"})
 # The one form in which a sanctioned step is given the token, for gh, and the permissions of a job that holds one:
 # reading the checkout and the issues, so the known-failure check can ask whether each entry's issue is open. A pinned
-# contract value of the 2026-10-29 decision in docs/design.md on what validation may reach.
+# contract value of docs/design.md's decision on what validation may reach.
 CREDENTIAL_VARIABLE = "GH_TOKEN"
 CREDENTIAL_VALUE = "${{ github.token }}"
 TOKEN_JOB_PERMISSIONS = {"contents": "read", "issues": "read"}
