@@ -96,6 +96,45 @@ class TreeReaderCase(unittest.TestCase):
             return tree_reader_problems(root, [root / name for name in files], readers, not_readers or {}, checks or {})
 
 
+_TUPLE = "OPTIONS = ('--no-color', '--no-ext-diff', '--no-textconv')\n"
+_LIST = "OPTIONS = ['--no-color', '--no-ext-diff', '--no-textconv']\n"
+# The forms that bind OPTIONS again, or let its items change, after the module binds it to one literal: each makes a
+# splice of it an unread run of words.
+STARRED_REBINDINGS = {
+    "a list": _LIST,
+    "a list an item is removed from": _LIST + "OPTIONS.remove('--no-textconv')\n",
+    "a list an item is added to": _LIST + "OPTIONS.append('--textconv')\n",
+    "a list whose items are replaced": _LIST + "OPTIONS[:] = ['--textconv']\n",
+    "rebound under an if": _TUPLE + "if ready:\n    OPTIONS = ('--textconv',)\n",
+    "rebound in a try": _TUPLE + "try:\n    OPTIONS = ('--textconv',)\nexcept ImportError:\n    pass\n",
+    "rebound in a for loop's body": _TUPLE + "for _ in range(1):\n    OPTIONS = ('--textconv',)\n",
+    "rebound by a function that declares it global": (
+        _TUPLE + "\n\ndef widen():\n    global OPTIONS\n    OPTIONS = ('--textconv',)\n"
+    ),
+    "rebound through a global declaration": (
+        _TUPLE + "\n\ndef widen():\n    global OPTIONS\n    exec(\"OPTIONS = ('--textconv',)\")\n"
+    ),
+    "rebound by unpacking": _TUPLE + "OPTIONS, OTHER = ('--textconv',), ()\n",
+    "rebound as a for loop's target": _TUPLE + "for OPTIONS in [('--textconv',)]:\n    pass\n",
+    "rebound as a with statement's target": _TUPLE + "with opened() as OPTIONS:\n    pass\n",
+    "rebound by a def": _TUPLE + "\n\ndef OPTIONS():\n    pass\n",
+    "rebound by a class": _TUPLE + "\n\nclass OPTIONS:\n    pass\n",
+    "rebound by an import": _TUPLE + "from flags import OPTIONS\n",
+    "rebound by an import of every name": _TUPLE + "from flags import *\n",
+    "deleted": _TUPLE + "del OPTIONS\n",
+    "rebound by an assignment expression": _TUPLE + "if (OPTIONS := ('--textconv',)):\n    pass\n",
+    "rebound by an except clause": _TUPLE + "try:\n    pass\nexcept OSError as OPTIONS:\n    pass\n",
+}
+# The splicing scope's own bindings of OPTIONS, each a change to the call that splices it.
+STARRED_SHADOWS = {
+    "shadowed by a local of the splicing scope": (
+        "def compare(base, head):\n",
+        "def compare(base, head):\n    OPTIONS = ('--textconv',)\n",
+    ),
+    "shadowed by a parameter of the splicing scope": ("def compare(base, head):", "def compare(base, head, OPTIONS):"),
+}
+
+
 class TreeReaderFixtures(TreeReaderCase):
     def test_a_catalogue_naming_each_reader_with_the_bytes_it_gives_passes(self) -> None:
         self.assertEqual([], self.problems({"tool.py": READERS}, CATALOGUE))
@@ -253,7 +292,7 @@ class TreeReaderFixtures(TreeReaderCase):
                 "\n"
                 "def folders(root, commit, git):\n"
                 "    git.output(['rev-parse', commit])\n"  # another subcommand
-                "    git.output(['-C', root, 'log', 'archive'])\n"  # a reader's name as a later word
+                "    git.output(['-C', root, 'rev-list', 'archive'])\n"  # a reader's name as a later word
                 "    return Path(root, 'archive'), print('ls-tree', commit)\n"  # calls that name no git
             ),
         }
@@ -268,7 +307,7 @@ class TreeReaderFixtures(TreeReaderCase):
             "'cat-file', '-t', blob": ENTRIES,
             "'cat-file', '--batch-check=%(objectsize)'": ENTRIES,
             "'cat-file', '-p', blob": COMMITTED,
-            "'show', blob": COMMITTED,
+            "'show', f'HEAD:{blob}'": COMMITTED,
             "'show', '--textconv', blob": CHECKOUT,
             "'grep', '-z', '-e', 'x', blob": COMMITTED,
             "'grep', '--textconv', '-e', 'x', blob": CHECKOUT,
@@ -395,6 +434,8 @@ class TreeReaderFixtures(TreeReaderCase):
             "a lone - pattern": ("py", "git.output(['grep', '-n', '-', 'HEAD', '--'])", CHECKOUT),
             "--end-of-options": ("py", "git.output(['grep', '--end-of-options', '-x', 'HEAD', '--'])", CHECKOUT),
             "a script's grep": ("sh", "git grep -e x --", COMMITTED),
+            "a script's show of a blob": ("sh", "git show HEAD:a", CHECKOUT),
+            "a script's log given a patch": ("sh", "git log -p", ENTRIES),
         }
         for label, (kind, code, given) in rows.items():
             name = f"limit.{kind}"
@@ -661,6 +702,65 @@ class GrepGrammarTests(unittest.TestCase):
 # diff driver, and a checkout's bytes in every other shape, one the policy cannot place included; a listing gives
 # entries whatever it compares.
 OFF = "'--no-textconv', '--no-ext-diff', "
+# git show of a commit writes its patch, through textconv unless given --no-textconv; of `<revision>:<path>`, the
+# blob's bytes. log and whatchanged list commits unless asked for a patch, and format-patch always writes one.
+LOG_SHAPES = {
+    "show of a commit": ("['show', 'HEAD']", CHECKOUT),
+    "show of a commit a value names": ("['show', commit]", CHECKOUT),
+    "show with no object, of HEAD": ("['show']", CHECKOUT),
+    "show of a commit with no textconv or external driver": (
+        "['show', '--no-textconv', '--no-ext-diff', 'HEAD']",
+        COMMITTED,
+    ),
+    "show of a commit given --textconv last": (
+        "['show', '--no-textconv', '--textconv', '--no-ext-diff', 'HEAD']",
+        CHECKOUT,
+    ),
+    "show of a commit given an option the policy does not know": (
+        "['show', '--no-textconv', '--no-ext-diff', '--frobnicate', 'HEAD']",
+        CHECKOUT,
+    ),
+    "show of a commit given an unread starred value": (
+        "['show', '--no-textconv', '--no-ext-diff', *options, 'HEAD']",
+        CHECKOUT,
+    ),
+    "show of a commit with no patch": ("['show', '-s', '--format=%H', 'HEAD']", ENTRIES),
+    "show of a commit's names": ("['show', '--name-only', 'HEAD']", ENTRIES),
+    "show of a commit's names given a patch": ("['show', '--name-only', '-p', 'HEAD']", CHECKOUT),
+    "show of a blob": ("['show', 'HEAD:a.py']", COMMITTED),
+    "show of a blob an f-string names": ("['show', f'{commit}:{path}']", COMMITTED),
+    "show of a blob and a commit": ("['show', 'HEAD:a.py', 'HEAD']", CHECKOUT),
+    "show of the index's blob": ("['show', ':a.py']", CHECKOUT),
+    "log's listing": ("['log', '--format=%H', f'{base}..{head}']", ENTRIES),
+    "log with no option": ("['log']", ENTRIES),
+    "log's names": ("['log', '--name-only', 'main']", ENTRIES),
+    "log of the commits that delete a path": (
+        "['log', '--format=%H', '--diff-filter=D', '--no-renames', f'{base}..{head}', '--', path]",
+        ENTRIES,
+    ),
+    "log's fields": ("['log', '-z', '--no-merges', '--format=%H%x00%s%x00%B', f'{base}..{head}']", ENTRIES),
+    "log of the first parents, oldest first": (
+        "['log', '--first-parent', '--reverse', '-z', '--no-show-signature', '--format=%H%x00%s', f'{base}..{head}']",
+        ENTRIES,
+    ),
+    "log's patch": ("['log', '-p', 'main']", CHECKOUT),
+    "log's patch, spelled out": ("['log', '--patch', 'main']", CHECKOUT),
+    "log's patch with no textconv or external driver": (
+        "['log', '-p', '--no-textconv', '--no-ext-diff', 'main']",
+        CHECKOUT,
+    ),
+    "log's patch with three lines of context": ("['log', '-U3', 'main']", CHECKOUT),
+    "log given an option the policy does not know": ("['log', '--frobnicate', 'main']", CHECKOUT),
+    "log given an unread starred value": ("['log', *options, 'main']", CHECKOUT),
+    "whatchanged's listing": ("['whatchanged', 'main']", ENTRIES),
+    "whatchanged's patch": ("['whatchanged', '-p', 'main']", CHECKOUT),
+    "format-patch with no option": ("['format-patch', 'main..topic']", CHECKOUT),
+    "format-patch": ("['format-patch', '--stdout', 'main..topic']", CHECKOUT),
+    "format-patch with no textconv or external driver": (
+        "['format-patch', '--no-textconv', '--no-ext-diff', '--stdout', 'main..topic']",
+        CHECKOUT,
+    ),
+}
 DIFF_SHAPES = {
     "two revisions": (f"['diff', {OFF}'main', 'topic', '--']", COMMITTED),
     "a two-dot range": (f"['diff', {OFF}'main..topic', '--']", COMMITTED),
@@ -753,6 +853,13 @@ DIFF_SHAPES = {
 class DiffShapeTests(TreeReaderCase):
     """git diff, diff-tree, and diff-index read a commit's tree, with the bytes the shape of their words gives."""
 
+    def test_each_shape_of_a_log_or_show_s_words_gives_its_bytes(self) -> None:
+        for label, (words, given) in LOG_SHAPES.items():
+            with self.subTest(label):
+                module = f"def read(base, head, commit, path, options):\n    return {words}\n"
+                problems = self.problems({"tool.py": module}, {"tool.py": {"read": given}})
+                self.assertEqual([], problems)
+
     def test_each_shape_of_a_diff_s_words_gives_its_bytes(self) -> None:
         for label, (words, given) in DIFF_SHAPES.items():
             with self.subTest(label):
@@ -795,8 +902,35 @@ class DiffShapeTests(TreeReaderCase):
                 },
                 COMMITTED,
             ),
+            # A stated limit: a binding no syntax of the module shows is not read.
+            "rebound through globals()": (
+                {"scripts/tool.py": options + "globals()['OPTIONS'] = ('--textconv',)\n\n\n" + call},
+                COMMITTED,
+            ),
             "bound to anything but a literal of strings": (
                 {"scripts/tool.py": "OPTIONS = ('--no-ext-diff', TEXTCONV)\n\n\n" + call},
+                CHECKOUT,
+            ),
+            **{
+                label: ({"scripts/tool.py": text + "\n\n" + call}, CHECKOUT)
+                for label, text in STARRED_REBINDINGS.items()
+            },
+            **{
+                label: ({"scripts/tool.py": options + "\n\n" + call.replace(*change)}, CHECKOUT)
+                for label, change in STARRED_SHADOWS.items()
+            },
+            "imported, then rebound in the importing module": (
+                {
+                    "scripts/options.py": options,
+                    "scripts/tool.py": "from options import OPTIONS\n\nif ready:\n    OPTIONS = ()\n\n\n" + call,
+                },
+                CHECKOUT,
+            ),
+            "imported from a module that rebinds it": (
+                {
+                    "scripts/options.py": options + "\n\ndef widen():\n    global OPTIONS\n    OPTIONS = ()\n",
+                    "scripts/tool.py": imported["scripts/tool.py"],
+                },
                 CHECKOUT,
             ),
         }

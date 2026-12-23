@@ -4,43 +4,51 @@ The code-review snapshot and deploy.py --at write a commit's tree to disk with d
 lists the tree with git ls-tree and reads each blob with git cat-file, so it holds the committed bytes, while --at runs
 git archive, which writes each file as a checkout would. The row on readers of a commit's tree in docs/design.md's
 Decisions records why both stay. This policy names every place in the repository that runs git archive, ls-tree,
-cat-file, show, grep, diff, diff-tree, or diff-index, or names a GitHub endpoint that reads a commit's tree, by its
-module and its scope, with the bytes it promises, and fails on a reader the catalogue does not name, on one whose reads
-no longer give the bytes its entry promises, and on an entry that names no reader, so a change to one reader is made
-with the others in view. archive gives a checkout's bytes, and so does cat-file, show, or grep given --filters or
---textconv, and a grep that reads the working tree, given --no-index or no revision before `--`, as git reads its
-options, its pattern, and its revisions, and not --cached, the last of each option and its negation deciding; ls-tree
-gives entries, and so does cat-file given -e, -s, -t, or --batch-check; any other cat-file, show, or grep gives the
-committed bytes. A diff's listing gives entries where git writes no patch beside it, --name-only or --name-status, or
---raw or the plumbing's default beside only options DIFF_NO_PATCH names; a diff's patch gives the committed bytes only
-where it compares two commits' trees with no textconv or external driver, as DIFF_PLUMBING's comment says, never
-diff-index's, which compares a tree with the index or the working tree, and a checkout's bytes in every other shape, one
-the policy cannot place included: a revision is placed only before `--`, as a literal, an f-string that opens with text,
-or any value between --end-of-options and `--`, where git reads no option and no path, and an option word only where
-DIFF_FLAGS or DIFF_TAKES_NEXT names it, so any other, an abbreviation of a known one included, leaves the shape
-unplaced. GitHub's tarball and zipball endpoints and github.com's archive downloads give a checkout's bytes, since
-GitHub builds them as git archive does; its contents, readme, and blobs endpoints and its raw files give the committed
-bytes; its trees endpoint gives entries. An archive gives the committed bytes only in a scope that calls the check
-CHECKED_READERS names for it, a function its module defines, such as verify_github_tarball, which refuses a tarball
-whose members are not exactly the blobs of the commit's tree; the policy fails an entry there whose scope no longer
-calls its check, or reads no archive.
+cat-file, show, grep, diff, diff-tree, diff-index, log, format-patch, or whatchanged, or names a GitHub endpoint that
+reads a commit's tree, by its module and its scope, with the bytes it promises, and fails on a reader the catalogue does
+not name, on one whose reads no longer give the bytes its entry promises, and on an entry that names no reader, so a
+change to one reader is made with the others in view. archive gives a checkout's bytes, and so does cat-file, a show of
+blobs, or grep given --filters or --textconv, and a grep that reads the working tree, given --no-index or no revision
+before `--`, as git reads its options, its pattern, and its revisions, and not --cached, the last of each option and its
+negation deciding; ls-tree gives entries, and so does cat-file given -e, -s, -t, or --batch-check; any other cat-file,
+show of blobs, or grep gives the committed bytes. A diff's listing gives entries where git writes no patch beside it,
+--name-only or --name-status, or --raw or the plumbing's default beside only options DIFF_NO_PATCH names; a diff's patch
+gives the committed bytes only where it compares two commits' trees with no textconv or external driver, as
+DIFF_PLUMBING's comment says, never diff-index's, which compares a tree with the index or the working tree, and a
+checkout's bytes in every other shape, one the policy cannot place included: a revision is placed only before `--`, as a
+literal, an f-string that opens with text, or any value between --end-of-options and `--`, where git reads no option and
+no path, and an option word only where DIFF_FLAGS or DIFF_TAKES_NEXT names it, so any other, an abbreviation of a known
+one included, leaves the shape unplaced. A show is of blobs only where each object it names is a path after its
+revision's `:`; of a commit, or of no object, it writes the commit's patch, so it gives entries given only options
+LOG_NO_PATCH names and one of SHOW_FORMATS, which replaces the patch with a listing, the committed bytes given
+--no-textconv and --no-ext-diff last and only options the policy knows, and a checkout's bytes otherwise. log and
+whatchanged give entries given only options LOG_NO_PATCH names and a checkout's bytes given any other, a patch's among
+them, and format-patch, which always writes a patch, a checkout's bytes. GitHub's tarball and zipball endpoints and
+github.com's archive downloads give a checkout's bytes, since GitHub builds them as git archive does; its contents,
+readme, and blobs endpoints and its raw files give the committed bytes; its trees endpoint gives entries. An archive
+gives the committed bytes only in a scope that calls the check CHECKED_READERS names for it, a function its module
+defines, such as verify_github_tarball, which refuses a tarball whose members are not exactly the blobs of the commit's
+tree; the policy fails an entry there whose scope no longer calls its check, or reads no archive.
 
 What counts as a reader's git words, in every Python file outside the suites, the root conftest.py, and tests/fixtures/:
 the items of each list or tuple literal, and the positional arguments of each call whose name says git, as
 ejryan89-skill-core's runtime_support.names_git reads it (`_git(source, "archive", ...)`, `GitClient().stream([...])`),
 in order from the first string literal or a starred name read as below, with each other value standing for an unread
 word, a starred one for an unread run of words, and an f-string for the text it renders, unread when it opens with a
-formatted value or a `-`; a starred name a module binds once at its top level to a literal tuple or list of strings, or
-imports by `from <module> import <name>` from a module beside it that does, is read as its words, and such a tuple the
-module splices into words it reads, a list, a tuple, or a call that names git, is read as a diff where it is spliced,
-not at its binding; and each call of a method named file_at, GitClient's reader of a file's committed bytes; a first
-word that names the git program itself, as in `["git", "archive", ...]`, is passed over, and git_client.subcommand reads
-past git's own options to the subcommand. The command string of each call_tables PROCESS_STARTS runner that runs it
-through a shell, and each Bash or PowerShell script outside the suites, are read by ejryan89-skill-core's
-git_subcommands, through skill_layout's script_git_subcommands for a script. A GitHub endpoint is read from the text
-each string expression in a Python file renders, as python_checks reads one: a string literal, an f-string, or a `%`,
-`+`, or `.format` of one, each part it formats read as one word, so `f"...{repository}/tarball/{commit}"` after the
-API's repository path is read in the scope that writes it, whatever call then hands it to GitHubClient or gh api.
+formatted value or a `-`; a starred name a module binds at its top level to a tuple display of string literals, that
+binding the name's only one anywhere in the module, in any scope, or imports by `from <module> import <name>` from a
+module beside it that does, that import the name's only binding, is read as its words, and any other starred name, a
+list's, whose items may change, and any name in a module that imports every name of another included, as an unread run
+of words; and such a tuple the module splices into words it reads, a list, a tuple, or a call that names git, is read as
+a diff where it is spliced, not at its binding; and each call of a method named file_at, GitClient's reader of a file's
+committed bytes; a first word that names the git program itself, as in `["git", "archive", ...]`, is passed over, and
+git_client.subcommand reads past git's own options to the subcommand. The command string of each call_tables
+PROCESS_STARTS runner that runs it through a shell, and each Bash or PowerShell script outside the suites, are read by
+ejryan89-skill-core's git_subcommands, through skill_layout's script_git_subcommands for a script. A GitHub endpoint is
+read from the text each string expression in a Python file renders, as python_checks reads one: a string literal, an
+f-string, or a `%`, `+`, or `.format` of one, each part it formats read as one word, so
+`f"...{repository}/tarball/{commit}"` after the API's repository path is read in the scope that writes it, whatever call
+then hands it to GitHubClient or gh api.
 
 Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows:
 - A subcommand that only a value names, as `verb` in `git.output([verb, commit])`, is not read.
@@ -53,8 +61,9 @@ Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows
   not read, and a command a runner runs through a shell is read only where it is one string literal.
 - A shell's -c script inside a list, and a command in a Markdown fence, are not read.
 - A Bash or PowerShell script's git, and a command a runner runs through a shell, are read by their subcommand alone, so
-  cat-file, show, or grep there given --filters, --textconv, -e, -s, -t, or --batch-check is read as giving the
-  committed bytes.
+  cat-file or grep there given --filters, --textconv, -e, -s, -t, or --batch-check is read as giving the committed
+  bytes, a show there as a commit's patch, a checkout's bytes, and a log or whatchanged there given -p as a listing,
+  entries.
 - A git a shell function or array runs with the words it is given, as `g() { git -C x "$@"; }`,
   `cmd=(git archive HEAD); "${cmd[@]}"`, `"$GIT" archive`, or `& git @args`, is not read at its callers.
 - A grep whose words one list or tuple literal ends before `--` is read as one over a commit, since a revision may
@@ -75,6 +84,8 @@ Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows
   files, not git.
 - A starred name imported from another folder, or reached through an attribute of a module, is an unread run of
   words, which leaves its diff a checkout's bytes.
+- A name rebound where no syntax of its module shows it, as through `globals()`, `setattr` on the module, or another
+  module's assignment to it, is read as its one binding's words.
 - A list, a tuple, or a call's arguments whose words are exactly a NOT_READERS entry is passed over wherever it sits,
   except in the catalogue's own NOT_READERS assignment, which is never read, for git words or endpoints,
   so a literal `("archive", "checkout")` meant as `git archive checkout` would be excused anywhere.
@@ -152,7 +163,21 @@ PROMISES = {
     ENTRIES: "the tree's entries, their paths, modes, object names, kinds, or sizes, and never a file's bytes",
 }
 # The git subcommands that read a commit's tree.
-READER_SUBCOMMANDS = frozenset({"archive", "ls-tree", "cat-file", "show", "grep", "diff", "diff-tree", "diff-index"})
+READER_SUBCOMMANDS = frozenset(
+    {
+        "archive",
+        "ls-tree",
+        "cat-file",
+        "show",
+        "grep",
+        "diff",
+        "diff-tree",
+        "diff-index",
+        "log",
+        "format-patch",
+        "whatchanged",
+    }
+)
 # The cat-file options that answer with an object's kind, size, or presence rather than its bytes, and the options of
 # cat-file, show, and grep that apply the attributes and filters a checkout applies; an option counts alone or with a
 # value after =, as --batch-check=%(objectsize) does.
@@ -279,6 +304,15 @@ DIFF_FLAGS = (
     }
 )
 DIFF_JOINED = frozenset({"-U", "-S", "-G", "-O", "-I", "-l", "-M", "-C", "-B"})
+# git show, log, whatchanged, and format-patch's words. show writes a commit's patch, applying textconv and an external
+# driver as diff does, unless given only options LOG_NO_PATCH names and one of SHOW_FORMATS, which replaces the patch
+# with a listing; of objects that are each `<revision>:<path>`, it writes the blobs, as cat-file does. log and
+# whatchanged list commits, and give entries given only options LOG_NO_PATCH names; any other option, a patch's
+# among them, gives a checkout's bytes, and so does format-patch, which always writes a patch.
+SHOW = "show"
+FORMAT_PATCH = "format-patch"
+LOG_READERS = frozenset({SHOW, "log", FORMAT_PATCH, "whatchanged"})
+SHOW_FORMATS = frozenset({"-s", "--no-patch", "--name-only", "--name-status", "--raw"})
 # The known options that never ask a raw listing for a patch: they choose which entries it lists, and how it names
 # them, or compare the index or the working tree, which DIFF_FILES read.
 DIFF_NO_PATCH = (
@@ -309,12 +343,31 @@ DIFF_NO_PATCH = (
 # How an option word reads: one that takes no word after it, and one that takes the next word as its value.
 FLAG = "flag"
 TAKES_NEXT = "takes next"
+LOG_NO_PATCH = (
+    DIFF_NO_PATCH
+    | SHOW_FORMATS
+    | {
+        "--format",
+        "--pretty",
+        "--oneline",
+        "--no-merges",
+        "--merges",
+        "--first-parent",
+        "--reverse",
+        "--no-show-signature",
+    }
+)
 # The word after which git reads every word up to `--` as a revision, never an option, and `--`, after which it reads
 # every word as a path.
 DIFF_ENDS = "--end-of-options"
 PATHS = "--"
 # A starred value whose items the policy cannot read, which may stand for any number of words, options among them.
 UNREAD_SPREAD = "%unread spread%"
+# The name binding_counts counts an import of every name of another module under.
+STAR_IMPORT = "*"
+# The nodes that bind the name they hold as `name`: an except clause's, a match pattern's capture, and a type
+# parameter.
+BINDING_NAMED = (ast.ExceptHandler, ast.MatchAs, ast.MatchStar, ast.TypeVar, ast.ParamSpec, ast.TypeVarTuple)
 # GitClient's method that reads a file's committed bytes at a commit, whose every call is a reader of them.
 FILE_AT = "file_at"
 # The GitHub endpoints that read a commit's tree, found in the text a string expression renders, as python_checks reads
@@ -346,12 +399,14 @@ SHELL_SCRIPTS = frozenset({".sh", ".bash", ".ps1"})
 # Each reader of a commit's tree, by its module's path from the repository root and its scope, as scoped_nodes names
 # it, with the bytes it promises: one of PROMISES.
 TREE_READERS: dict[str, dict[str, str]] = {
-    # The files a range changes, by status; and a fix's removed lines, a diff of its commit against its parent.
+    # The files a range changes, by status; a fix's removed lines, a diff of its commit against its parent; and the
+    # names and subjects of a range's commits, a log's listing.
     ".claude/skills/audit-repository/scripts/audit_repository.py": {
         "tracked_files": ENTRIES,
         "search_construct": COMMITTED,
         "changes": ENTRIES,
         "construct_of": COMMITTED,
+        "merged_fixes": ENTRIES,
     },
     ".claude/skills/change-skill/scripts/change_skill.py": {"Tree.base": COMMITTED, "print_gates": ENTRIES},
     # The pre-push statement sweep, which asks git grep, with no revision, which files of the working tree hold an old
@@ -365,6 +420,8 @@ TREE_READERS: dict[str, dict[str, str]] = {
     "skills/dotnet-format/scripts/dotnet_format_targets.py": {"changed_files": ENTRIES},
     # A fixture pull request's diff of its base commit against its head, as GitHub's diff endpoint gives one.
     "skills/ejryan89-code-review-core/scripts/review_canary.py": {"fixture_change": COMMITTED},
+    # The commits of a range that delete a path, a log's listing of their names.
+    "skills/ejryan89-code-review-core/scripts/review_binaries.py": {"checkout_deletions": ENTRIES},
     # A pull request's modes, read from GitHub's trees endpoint at a commit: the entries.
     "skills/ejryan89-code-review-core/scripts/pr_change.py": {"ChangeDetector._read_modes": ENTRIES},
     # A file at a commit read through GitHub's contents and blobs endpoints: the bytes as committed.
@@ -393,7 +450,14 @@ TREE_READERS: dict[str, dict[str, str]] = {
     "skills/update-coding-agent-skills/scripts/update.sh": {"<module>": CHECKOUT},
     "tests/validation/job_selection.py": {"changed_paths": ENTRIES},
     "tests/validation/pull_request_body.py": {"changed_records": ENTRIES},
-    "tests/validation/silent_reverts.py": {"current_blobs": ENTRIES, "changed_blobs": ENTRIES},
+    # Each path's earlier blobs, a log's raw listing given --diff-merges, an option the policy does not read, so it
+    # stands for a checkout's bytes; and a branch's commit messages, a log's listing.
+    "tests/validation/silent_reverts.py": {
+        "current_blobs": ENTRIES,
+        "changed_blobs": ENTRIES,
+        "earlier_states": CHECKOUT,
+        "silent_revert_problems": ENTRIES,
+    },
     "tests/validation/upgrade_notes.py": {"revision_snapshot": COMMITTED},
     # The issue forms' configuration on the default branch, read through GitHub's contents endpoint.
     "tools/branch_protection.py": {"ISSUE_CONFIG_ENDPOINT": COMMITTED},
@@ -407,7 +471,8 @@ TREE_READERS: dict[str, dict[str, str]] = {
     # that commit's tree, every path and link in it; and its read of each symbolic link's blob in that commit, the
     # target git holds, which git grep never reads.
     "tools/private_scan.py": {"GREP": COMMITTED, "LS_TREE": ENTRIES, "link_target": COMMITTED},
-    "tools/release_notes.py": {"_notes_at": COMMITTED},
+    # The notes file at a revision, and the names, subjects, and messages of a range's commits, a log's listing.
+    "tools/release_notes.py": {"_notes_at": COMMITTED, "commits": ENTRIES, "notes_commits": ENTRIES},
     "tools/runtime_canary.py": {"changed_paths": ENTRIES},
 }
 # Each reader whose promise rests on a check, by its module's path and its scope, with the check: a function its module
@@ -481,6 +546,8 @@ def _reads(words: Sequence[str], line: int = 0) -> tuple[str, str] | None:
     reader = f"{GIT} {subcommand}"
     if subcommand == DIFF or subcommand in DIFF_PLUMBING:
         return reader, _diff_gives(subcommand, words[index + 1 :])
+    if subcommand in LOG_READERS and (given := _log_gives(subcommand, words[index + 1 :])) is not None:
+        return reader, given
     options = {word.partition("=")[0] for word in words[index + 1 :]}
     if subcommand == "archive" or CONVERTING_OPTIONS & options:
         return reader, CHECKOUT
@@ -508,11 +575,7 @@ def _diff_gives(subcommand: str, words: Sequence[str]) -> str:
         return ENTRIES
     if subcommand == "diff-index":
         return CHECKOUT
-    # diff applies each driver unless its negation is given last; the plumbing applies it only when it is.
-    drivers_off = all(
-        _last_of(options, on, off) == off if subcommand == DIFF else _last_of(options, on, off) != on
-        for on, off in DIFF_DRIVERS.items()
-    )
+    drivers_off = _drivers_off(subcommand == DIFF, options)
     revisions = _diff_revisions(before, ended, PATHS in words)
     if not drivers_off or revisions is None:
         return CHECKOUT
@@ -522,6 +585,37 @@ def _diff_gives(subcommand: str, words: Sequence[str]) -> str:
         ranges = [revision for revision in revisions if ".." in revision]
         trees = (len(revisions) == 2 and not ranges) or (len(revisions) == 1 and len(ranges) == 1)
     return COMMITTED if trees else CHECKOUT
+
+
+def _drivers_off(porcelain: bool, options: Sequence[str]) -> bool:
+    """Whether a diff's options leave out textconv and an external driver: diff and show apply each unless its negation
+    is given last; the plumbing applies it only when it is."""
+    return all(
+        _last_of(options, on, off) == off if porcelain else _last_of(options, on, off) != on
+        for on, off in DIFF_DRIVERS.items()
+    )
+
+
+def _log_gives(subcommand: str, words: Sequence[str]) -> str | None:
+    """The bytes a show, log, whatchanged, or format-patch's words after its subcommand give, as LOG_READERS' comment
+    says, or None for a show of blobs, which cat-file's rules read: each object a word that names a path after a
+    revision's `:`, `:<path>` naming the index's blob, not a commit's."""
+    before = list(words[: words.index(PATHS)]) if PATHS in words else list(words)
+    ended = before.index(DIFF_ENDS) if DIFF_ENDS in before else len(before)
+    given = [word for word in before[:ended] if word.startswith("-")]
+    objects = [word for word in before[:ended] if not word.startswith("-")] + before[ended + 1 :]
+    if subcommand == SHOW and objects and all(":" in word[1:] for word in objects):
+        return None
+    if subcommand == FORMAT_PATCH or UNREAD_SPREAD in before:
+        return CHECKOUT
+    options = [_option_name(word) for word in given]
+    listed = all(option in LOG_NO_PATCH for option in options)
+    if listed and (subcommand != SHOW or SHOW_FORMATS & set(options)):
+        return ENTRIES
+    known = all(_diff_option(word) is not None for word in given)
+    if subcommand == SHOW and known and _drivers_off(True, options):
+        return COMMITTED
+    return CHECKOUT
 
 
 def _option_name(word: str) -> str:
@@ -675,44 +769,70 @@ def _unread_command(line: int, error: BashSyntaxError) -> UnreadCommand:
 
 
 def literal_tuples(tree: ast.Module) -> dict[str, tuple[str, ...]]:
-    """The names a module binds once at its top level, to a literal tuple or list of string literals, with their
-    words: a starred name `_words` reads in place of its items."""
-    counts: dict[str, int] = defaultdict(int)
-    values: dict[str, ast.expr] = {}
+    """The names a module binds at its top level to a tuple display of string literals, with their words, each the
+    name's one binding anywhere in the module's tree (`binding_counts`): a starred name `_words` reads in place of its
+    items. A list is never read, since its items may change after it is bound, and no name is read in a module that
+    imports every name of another, which may bind any."""
+    counts = binding_counts(tree)
+    if STAR_IMPORT in counts:
+        return {}
+    found: dict[str, tuple[str, ...]] = {}
     for statement in tree.body:
-        targets = (
-            statement.targets
-            if isinstance(statement, ast.Assign)
-            else [statement.target]
-            if isinstance(statement, ast.AnnAssign | ast.AugAssign)
-            else []
-        )
-        for target in targets:
-            if isinstance(target, ast.Name):
-                counts[target.id] += 1
-                if isinstance(statement, ast.Assign | ast.AnnAssign) and statement.value is not None:
-                    values[target.id] = statement.value
-    return {
-        name: tuple(item.value for item in value.elts if isinstance(item, ast.Constant) and isinstance(item.value, str))
-        for name, value in values.items()
-        if counts[name] == 1
-        and isinstance(value, ast.Tuple | ast.List)
-        and all(isinstance(item, ast.Constant) and isinstance(item.value, str) for item in value.elts)
-    }
+        if not isinstance(statement, ast.Assign | ast.AnnAssign) or not isinstance(statement.value, ast.Tuple):
+            continue
+        items = statement.value.elts
+        if not all(isinstance(item, ast.Constant) and isinstance(item.value, str) for item in items):
+            continue
+        for target in _targets(statement):
+            if isinstance(target, ast.Name) and counts[target.id] == 1:
+                found[target.id] = tuple(str(item.value) for item in items if isinstance(item, ast.Constant))
+    return found
+
+
+def binding_counts(tree: ast.Module) -> dict[str, int]:
+    """How many times each name is bound anywhere in a module's tree, in any scope: a store or a deletion of it, a
+    parameter, a type parameter, an import, a `global` or `nonlocal` declaration, a def or class of its name, an
+    except clause's name, and a match pattern's capture; an import of every name counts under STAR_IMPORT."""
+    counts: dict[str, int] = defaultdict(int)
+    for node in ast.walk(tree):
+        names: list[str | None] = []
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            names = [node.id]
+        elif isinstance(node, ast.arg):
+            names = [node.arg]
+        elif isinstance(node, ast.alias):
+            names = [node.asname or node.name.split(".")[0]]
+        elif isinstance(node, ast.Global | ast.Nonlocal):
+            names = list(node.names)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.TypeAlias):
+            names = [node.name.id if isinstance(node, ast.TypeAlias) else node.name]
+        elif isinstance(node, BINDING_NAMED):
+            names = [node.name]
+        elif isinstance(node, ast.MatchMapping):
+            names = [node.rest]
+        for name in names:
+            if name is not None:
+                counts[name] += 1
+    return counts
 
 
 def spliced_words(
     tree: ast.Module, path: Path, tables: Mapping[Path, Mapping[str, tuple[str, ...]]]
 ) -> dict[str, tuple[str, ...]]:
     """The starred names a module's words may splice, with their words: its own literal tuples, and each one a
-    `from <module> import <name>` takes from a module beside it that `tables` holds, under the name it binds."""
+    `from <module> import <name>` takes from a module beside it that `tables` holds, under the name it binds, where
+    that import is the name's one binding in the module (`binding_counts`)."""
     spliced = dict(tables.get(path, {}))
+    counts = binding_counts(tree)
+    if STAR_IMPORT in counts:
+        return spliced
     for statement in tree.body:
         if isinstance(statement, ast.ImportFrom) and statement.level == 0 and statement.module is not None:
             beside = tables.get(path.parent / f"{statement.module}.py", {})
             for alias in statement.names:
-                if alias.name in beside:
-                    spliced[alias.asname or alias.name] = beside[alias.name]
+                bound = alias.asname or alias.name
+                if alias.name in beside and counts[bound] == 1:
+                    spliced[bound] = beside[alias.name]
     return spliced
 
 
