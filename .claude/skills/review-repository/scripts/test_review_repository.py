@@ -198,6 +198,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/markdown_literal.py",
     f"{SKILL_CORE}/module_assignments.py",
     f"{SKILL_CORE}/msbuild_xml.py",
+    f"{SKILL_CORE}/name_lists.py",
     f"{SKILL_CORE}/nesting_depth.py",
     f"{SKILL_CORE}/option_reader.py",
     f"{SKILL_CORE}/ordinal_case.py",

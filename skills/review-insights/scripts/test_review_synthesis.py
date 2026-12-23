@@ -2581,3 +2581,12 @@ class PiSessionTests(SynthesisFixture):
 
     def test_the_services_read_the_process_environment_by_default(self) -> None:
         self.assertIs(os.environ, ri.Services().environ)
+
+
+def test_a_target_outside_the_guidance_set_names_each_guidance_file_as_one() -> None:
+    # A guidance file whose path holds ", " is quoted, so it never reads as two guidance files to choose from.
+    checker = rs._Checker({"refs": [], "open_flags": [], "guidance": {"owner/repo": ["docs/a, b.md", "CLAUDE.md"]}})
+    checker.target("recommendations[0].target", "edit", {"repository": "owner/repo", "path": "README.md"})
+    assert checker.problems == [
+        "recommendations[0].target path 'README.md' is not a guidance file of owner/repo (\"docs/a, b.md\", CLAUDE.md)"
+    ]
