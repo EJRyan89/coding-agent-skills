@@ -206,7 +206,17 @@ def checkout_deletions(
     for path in paths:
         try:
             found = client.output(
-                ["log", "--format=%H", "--diff-filter=D", "--no-renames", f"{base}..{head}", "--", path],
+                # log.showSignature would print a signature check's lines before the commit's name.
+                [
+                    "log",
+                    "--no-show-signature",
+                    "--format=%H",
+                    "--diff-filter=D",
+                    "--no-renames",
+                    f"{base}..{head}",
+                    "--",
+                    path,
+                ],
                 directory=checkout,
             ).split("\n")
         except GitError as exc:

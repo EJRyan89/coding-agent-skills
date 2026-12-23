@@ -424,6 +424,42 @@ class RangeEntriesTests(FixtureRepository):
                 self.assertEqual(["A skill is added"], [item.entry.heading for item in entries])
                 self.assertEqual(0, self.run_main("v0.2.0", "--from", "HEAD~1")[0])
 
+    def signed_commit(self, subject: str, notes: str) -> str:
+        """Commit `notes` as the upgrade notes in a commit object carrying an SSH signature header, which git cannot
+        verify, so a log that shows signatures prints a line about it before the commit, and return the commit."""
+        (self.root / "docs").mkdir(exist_ok=True)
+        (self.root / NOTES).write_bytes(notes.encode("utf-8"))
+        self.git("add", ".")
+        tree = self.git("write-tree").strip()
+        parent = self.git("rev-parse", "HEAD").strip()
+        body = (
+            f"tree {tree}\nparent {parent}\nauthor a <a@example.com> 1700000000 +0000\n"
+            "committer a <a@example.com> 1700000000 +0000\n"
+            "gpgsig -----BEGIN SSH SIGNATURE-----\n U1NIU0lH\n -----END SSH SIGNATURE-----\n\n"
+            f"{subject}\n"
+        )
+        written = subprocess.run(
+            ["git", "-C", str(self.root), "hash-object", "-t", "commit", "-w", "--stdin"],
+            input=body,
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+        )
+        commit = written.stdout.strip()
+        self.git("reset", "-q", "--hard", commit)
+        return commit
+
+    def test_a_signed_commit_is_read_by_its_own_name_where_the_log_shows_signatures(self) -> None:
+        # The repository's own configuration, never the user's: log.showSignature makes git print the signature
+        # check's lines before each commit of a log, and the SSH program named here does not exist, so none runs.
+        self.git("config", "log.showSignature", "true")
+        self.git("config", "gpg.ssh.program", str(self.root.parent / "no program here"))
+        start = self.git("rev-parse", "HEAD").strip()
+        signed = self.signed_commit("Fix a thing (#2)", f"{INTRO}\n## Unreleased\n\n{HAND_ENTRY}\n{RELEASED}")
+        self.assertIn("No signature", self.git("log", "-1", "--format=%H", signed), "the setting shows signatures")
+        self.assertEqual([signed], [commit.sha for commit in release_notes.commits(self.root, start, "HEAD")])
+        self.assertEqual({signed}, release_notes.notes_commits(self.root, start, "HEAD"))
+
     def test_a_listing_that_is_not_whole_commits_is_a_release_notes_error(self) -> None:
         for listed in (f"{'a' * 40}\0subject\0", f"{'a' * 40}\0subject\0message", "\0"):
             runner = mock.Mock(return_value=git_client.GitResult(0, listed, ""))

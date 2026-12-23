@@ -23,7 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import versions
-from git_client import GitClient, GitError
+from flat_text import reason_line
+from git_client import GitClient, GitError, nul_fields
 
 # Reads without the index refresh a status otherwise writes back, so reading a checkout never takes its index lock.
 NO_OPTIONAL_LOCKS = "--no-optional-locks"
@@ -72,7 +73,7 @@ def list_worktrees(client: GitClient, directory: str | Path) -> list[Worktree]:
                 returncode=exc.returncode,
             ) from exc
         raise
-    for field in listing.split("\0"):
+    for field in nul_fields(listing, "git worktree"):
         key, _, value = field.partition(" ")
         if key == "worktree":
             records.append({"path": value})
@@ -99,14 +100,20 @@ def git_version(client: GitClient, directory: str | Path) -> versions.Version | 
 
 def changes(client: GitClient, directory: str | Path, *options: str) -> list[Change]:
     """Each path `git status` lists for the checkout at `directory`, given `options` after `STATUS_ARGUMENTS`, such
-    as `--ignored=matching`, which adds each ignored path with the code `!!`."""
+    as `--ignored=matching`, which adds each ignored path with the code `!!`; a GitError when git's listing is cut
+    short, a field with no NUL after it or a rename or copy with no path it came from."""
     found: list[Change] = []
-    fields = iter(client.output([NO_OPTIONAL_LOCKS, *STATUS_ARGUMENTS, *options], directory=directory).split("\0"))
+    listing = client.output([NO_OPTIONAL_LOCKS, *STATUS_ARGUMENTS, *options], directory=directory)
+    fields = iter(nul_fields(listing, "git status"))
     for field in fields:
         if not field:
             continue
         code, path = field[:2], field[3:]
-        found.append(Change(code, path, next(fields, "") if "R" in code or "C" in code else None))
+        moved = "R" in code or "C" in code
+        original = next(fields, None) if moved else None
+        if moved and original is None:
+            raise GitError(f"git status printed a listing this cannot read: {reason_line(listing, end=True)}")
+        found.append(Change(code, path, original))
     return found
 
 

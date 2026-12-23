@@ -96,7 +96,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan8
 import file_presence
 from console import run_main
 from flat_text import flat_text
-from git_client import GitClient, GitError, GitResult, output_lines
+from git_client import GitClient, GitError, GitResult, nul_records, output_lines
 from github_client import GitHubClient, GitHubError, subprocess_runner
 from hidden_comments import without_hidden_comments
 from markdown_sections import (
@@ -135,9 +135,8 @@ LEVEL_LINE = "Level: "
 # The blocks whose lines a hard wrap may split, which unwrapped joins back into one line.
 JOINED_BLOCKS = frozenset({PARAGRAPH, LIST_ITEM_BLOCK})
 SQUASH_TITLE_NUMBER = re.compile(r"\(#([0-9]+)\)[ \t]*$")
-# What git log -z writes after each of a commit's name, subject, and message: NUL, which git refuses in a commit message
-# and cuts a message at, so no message text can end a field early.
-FIELD_END = "\0"
+# The fields git log -z writes for each commit, its name, subject, and message, each ended by NUL, which git refuses in
+# a commit message and cuts a message at, so no message text can end a field early.
 COMMIT_FIELDS = 3
 # The labels --counts reads. Each issue template applies its kind label; a bug's origin label is the one the bug
 # template's `## Introduced` comment asks the filer to apply, and an auditor gap is the issue an outside review's
@@ -312,11 +311,15 @@ def commits(root: Path, start: str, end: str) -> list[Commit]:
 
     Raises ReleaseNotesError when git's listing is not whole commits of a name, a subject, and a message.
     """
-    listed = git_output(root, "log", "-z", "--no-merges", "--format=%H%x00%s%x00%B", f"{start}..{end}")
-    fields = listed.split(FIELD_END)
-    if fields.pop() != "" or len(fields) % COMMIT_FIELDS:
-        raise ReleaseNotesError(f"git log {start}..{end} printed a listing that is not whole commits")
-    return [Commit(*fields[index : index + COMMIT_FIELDS]) for index in range(0, len(fields), COMMIT_FIELDS)]
+    # log.showSignature would print a signature check's lines before each commit, inside its name's field.
+    listed = git_output(
+        root, "log", "-z", "--no-show-signature", "--no-merges", "--format=%H%x00%s%x00%B", f"{start}..{end}"
+    )
+    try:
+        records = nul_records(listed, COMMIT_FIELDS, "git log")
+    except GitError as error:
+        raise ReleaseNotesError(f"git log {start}..{end} printed a listing that is not whole commits") from error
+    return [Commit(*record) for record in records]
 
 
 def _notes_at(root: Path, revision: str) -> str | None:
@@ -337,7 +340,11 @@ def added_unreleased_entries(root: Path, sha: str) -> list[NotesEntry]:
 def notes_commits(root: Path, start: str, end: str) -> set[str]:
     """The commits reachable from end and not from start that change the notes file, merge commits left out."""
     return set(
-        output_lines(git_output(root, "log", "--no-merges", "--format=%H", f"{start}..{end}", "--", UPGRADE_NOTES))
+        output_lines(
+            git_output(
+                root, "log", "--no-show-signature", "--no-merges", "--format=%H", f"{start}..{end}", "--", UPGRADE_NOTES
+            )
+        )
     )
 
 

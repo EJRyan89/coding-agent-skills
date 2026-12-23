@@ -4691,6 +4691,10 @@ GIT_OPTIONS_END_AT_ARGUMENT = frozenset({"grep"})
 # beside an error does, is no such command.
 GIT_ARGUMENT_LISTINGS = frozenset({"check-attr", "check-ignore", "grep"})
 GIT_FORMAT_COMMANDS = frozenset({"for-each-ref", "log"})
+# The commands that print a commit's signature check before it where log.showSignature is set, and the option that
+# turns that off; a format given to one is read as fields, so the check's lines would land inside the first.
+GIT_SIGNATURE_COMMANDS = frozenset({"log", "show"})
+GIT_NO_SIGNATURE = "--no-show-signature"
 # The str methods that, given no separator or characters, or None for them, drop or split on any whitespace,
 # U+00A0 and U+2028 among it, with the keyword each takes its separator or characters by.
 GIT_WHITESPACE_TRIMS = {"lstrip": "chars", "rstrip": "chars", "strip": "chars", "split": "sep", "rsplit": "sep"}
@@ -4968,7 +4972,21 @@ def _separator_refusal(elements: Sequence[ast.expr]) -> str | None:
                     f"join them with NUL, %00 for for-each-ref or %x00 for log, or state why in "
                     f"{GIT_SEPARATOR_ALLOWANCE}"
                 )
-    return None
+    return _signature_refusal(command, options, read.formats)
+
+
+def _signature_refusal(command: str, options: list[str], formats: list[str | None]) -> str | None:
+    """Why a git command given a format reads a signature check's lines as a field, or None when it passes
+    --no-show-signature before any `--` or is given no format."""
+    if command not in GIT_SIGNATURE_COMMANDS or not formats:
+        return None
+    if GIT_NO_SIGNATURE in options[: options.index("--") if "--" in options else len(options)]:
+        return None
+    return (
+        f"formats a git {command} without {GIT_NO_SIGNATURE}, so where log.showSignature is set git prints a "
+        f"signature check's lines before each commit, inside its first field; pass {GIT_NO_SIGNATURE} before any --, "
+        f"or state why in {GIT_SEPARATOR_ALLOWANCE}"
+    )
 
 
 def _items(node: ast.expr) -> list[ast.expr]:

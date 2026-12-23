@@ -662,6 +662,42 @@ def awkward_history(root: Path) -> tuple[str, str]:
     return commits[0], commits[1]
 
 
+class NulListingTests(unittest.TestCase):
+    def test_nul_fields_reads_a_listing_that_ends_every_field_with_nul(self) -> None:
+        self.assertEqual([], git_client.nul_fields("", "git diff"))
+        self.assertEqual([""], git_client.nul_fields("\0", "git diff"))
+        self.assertEqual(["M", "a b", "?? c\n"], git_client.nul_fields("M\0a b\0?? c\n\0", "git diff"))
+
+    def test_nul_fields_refuses_a_last_field_no_nul_ends(self) -> None:
+        for listing in ("M\0a", "a", "M\0a b\0c\n"):
+            with self.subTest(listing=listing), self.assertRaises(GitError) as context:
+                git_client.nul_fields(listing, "git diff")
+            self.assertTrue(context.exception.answered)
+            self.assertTrue(str(context.exception).startswith("git diff printed a listing this cannot read: "))
+
+    def test_nul_records_reads_whole_records_of_their_width(self) -> None:
+        self.assertEqual([], git_client.nul_records("", 3, "git log"))
+        self.assertEqual(
+            [("a", "one", "body\n"), ("b", "", "")], git_client.nul_records("a\0one\0body\n\0b\0\0\0", 3, "git log")
+        )
+        self.assertEqual([("x",), ("y",)], git_client.nul_records("x\0y\0", 1, "git ls-files"))
+
+    def test_nul_records_refuses_a_record_cut_short_or_a_field_no_nul_ends(self) -> None:
+        for listing in ("a\0one\0", "a\0one\0body\0b\0", "a\0one\0body", "a\0one\0body\0b"):
+            with self.subTest(listing=listing), self.assertRaises(GitError) as context:
+                git_client.nul_records(listing, 3, "git log")
+            self.assertTrue(str(context.exception).startswith("git log printed a listing this cannot read: "))
+
+    def test_a_refused_listing_is_named_by_its_end_on_one_bounded_line(self) -> None:
+        listing = "a\0" * 400 + "line one\nline two"
+        with self.assertRaises(GitError) as context:
+            git_client.nul_fields(listing, "git diff")
+        reason = str(context.exception).removeprefix("git diff printed a listing this cannot read: ")
+        self.assertNotIn("\n", str(context.exception))
+        self.assertTrue(reason.startswith("...") and reason.endswith("line one line two"), reason)
+        self.assertLess(len(reason), 600)
+
+
 class NamesTests(unittest.TestCase):
     def test_names_runs_the_listing_with_z_after_its_subcommand_and_splits_on_nul(self) -> None:
         runner, calls = scripted(
@@ -693,6 +729,12 @@ class NamesTests(unittest.TestCase):
             self.assertEqual(
                 ["R  renamed.md", "README.md"], GitClient().names(["status", "--porcelain"], directory=root)
             )
+
+    def test_names_refuses_a_listing_whose_last_name_no_nul_ends(self) -> None:
+        runner, _calls = scripted(GitResult(0, "a\0b", ""))
+        with self.assertRaises(GitError) as context:
+            GitClient(runner).names(["ls-files"])
+        self.assertTrue(str(context.exception).startswith("git ls-files printed a listing this cannot read: "))
 
     def test_names_raises_a_failed_listing_as_output_does(self) -> None:
         runner, _calls = scripted(GitResult(128, "", NOT_A_REPOSITORY))

@@ -141,6 +141,15 @@ class WorktreeListingTests(RepositoryTestCase):
         self.assertEqual(1, len(calls))
 
 
+class WorktreeListingCutShortTests(unittest.TestCase):
+    def test_a_worktree_listing_whose_last_field_no_nul_ends_is_refused(self) -> None:
+        listing = "worktree /a\0HEAD " + "1" * 40 + "\0branch refs/heads/main\0\0worktree /b"
+        client, _calls = answering(listing)
+        with self.assertRaises(GitError) as raised:
+            list_worktrees(client, "/a")
+        self.assertTrue(str(raised.exception).startswith("git worktree printed a listing this cannot read: "))
+
+
 class ChangeTests(RepositoryTestCase):
     def test_an_untracked_file_counts_whatever_status_show_untracked_files_says(self) -> None:
         self.git(self.repository, "config", "status.showUntrackedFiles", "no")
@@ -189,6 +198,15 @@ class ChangeTests(RepositoryTestCase):
         with self.assertRaises(GitError) as raised:
             changed_paths(GitClient(), broken)
         self.assertIsNotNone(raised.exception.returncode)
+
+    def test_a_status_listing_cut_short_is_refused_never_read_as_fewer_changes(self) -> None:
+        # A rename's entry is followed by the path it came from; a listing that ends before it, or whose last field
+        # no NUL ends, is not git's whole answer.
+        for listing in ("R  new.md\0", "?? a.txt\0?? b.txt", "R  new.md\0old.md"):
+            client, _calls = answering(listing)
+            with self.subTest(listing=listing), self.assertRaises(GitError) as raised:
+                changes(client, "/checkout")
+            self.assertTrue(str(raised.exception).startswith("git status printed a listing this cannot read: "))
 
     def test_status_runs_with_its_named_untracked_mode_and_no_optional_locks(self) -> None:
         client, calls = answering("")

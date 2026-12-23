@@ -534,7 +534,8 @@ or removed fails validation until its pattern follows it.
   which refuses a records line that is JSON but no record object the same way, and `review_dispatch:_log_entries`,
   which refuses a read log line that is JSON but none of the guard's three entries, a snapshot path, a search, or a
   read of the role's diff, by its line, and `review_batches:load_batch`, which reads a batch file whole before the
-  advance or prepare command uses any field of it.
+  advance or prepare command uses any field of it, and `git_client:nul_records`, which refuses a git listing whose
+  last field no NUL ends or whose fields make no whole records, so a record cut short is never paired with the next.
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_typed_fields.py::FieldReaderTests::test_an_object_holds_its_required_fields_and_no_unknown_one`,
   `tests/malformed_input/test_malformed_input.py::test_each_reader_refuses_or_documents_accepting_each_case`, which
   fails a reader that answers on a field or a list item of another type it does not document taking,
@@ -551,6 +552,7 @@ or removed fails validation until its pattern follows it.
   which gives every key of each journal entry the deployer writes a list, an object, and a number, and
   `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::BatchTests::test_advance_refuses_each_batch_field_of_another_kind_naming_it_with_the_state_unchanged`,
   `skills/ejryan89-code-review-core/scripts/test_review_guard.py::ReadLogTests::test_counting_refuses_a_log_line_that_is_json_of_another_shape_by_its_line`, and
+  `skills/ejryan89-skill-core/scripts/test_git_client.py::NulListingTests::test_nul_records_refuses_a_record_cut_short_or_a_field_no_nul_ends`,
   `tests/malformed_input/test_malformed_input.py::test_every_function_that_calls_a_shared_reader_is_held_reached_pending_or_named_no_reader`,
   which fails a function calling a shared reader that no table holds, no held reader of its own module reaches, and
   neither the pending list nor NOT_READERS, the functions named as no reader with the reason, names, passes a helper
@@ -561,7 +563,8 @@ or removed fails validation until its pattern follows it.
   `member(` or `.get(` followed by `or "<default>"`, `is not None`, or `is None` where the member decides a write,
   such as arming, holding, or a rerun, and an absent member would read as the answer that allows it;
   `rg -n "\.get\([^)]*\)\)? (not )?in [A-Z_{(]"`, a field read from a file tested against a set, a frozenset, or a
-  dictionary before its type is checked, which a list or an object fails with `TypeError` rather than as malformed.
+  dictionary before its type is checked, which a list or an object fails with `TypeError` rather than as malformed;
+  `zip(` with `strict=False`, or `next(` with a default, over the fields of a git listing split on NUL.
 - **Examples:** #1890, #1892, #2054, #2227, #2235, #2292, #2564, #2589, #2701, #2705
 
 ### A reader of another program's language reads it as that program does
