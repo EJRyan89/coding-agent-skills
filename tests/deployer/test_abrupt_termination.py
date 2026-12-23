@@ -37,6 +37,7 @@ from harness import (
     assert_recovery_previewed,
     deployer,
     forward,
+    lock_file_released,
     previewed_recovery,
     tree_state,
 )
@@ -400,7 +401,7 @@ def assert_consistent(deployed: Deployment) -> None:
         assert not left, f"{root} still holds {left}"
     assert not list(deployed.paths.staging_root.iterdir()), "a staging run remains"
     assert not deployed.lock_dir.exists(), "the lock record remains"
-    assert not deployed.paths.lock_file.exists(), "the lock file remains"
+    assert lock_file_released(deployed.paths.lock_file), "the lock file remains as no release leaves it"
 
 
 def assert_deployed(deployed: Deployment, before: Before) -> None:

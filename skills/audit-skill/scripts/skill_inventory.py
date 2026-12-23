@@ -382,6 +382,7 @@ from markdown_sections import (
     session_commands,
 )
 from module_assignments import assigned_names, sole_assignment
+from name_lists import listed_names
 from path_containment import relative_within, resolved_path, within, written_refusal
 from path_keys import path_key
 from powershell_startup import POWERSHELL_PROGRAMS, StartupCommand, startup_command
@@ -2181,7 +2182,7 @@ def locate(name: str, home: Path, repo: Path | None, folder: Path | None = None)
     if len(hits) == 1:
         return [*lines, *found_lines(*hits[0])]
     if hits:
-        paths = ", ".join(posix(path) for _, path in hits)
+        paths = listed_names((posix(path) for _, path in hits), line=str)
         plugins = all(scope == PLUGIN_SCOPE for scope, _ in hits)
         advice = (
             "Name the plugin, as <plugin>:<skill>, or its folder." if plugins else "Rename one or delete the duplicate."
@@ -3077,9 +3078,9 @@ def scanned_texts(given: list[Path]) -> list[tuple[Path, str]]:
     # Something other than a file is named so, never as not found, a link to nothing is not found, as file_presence
     # reads it, and a stat that fails raises.
     if wrong := [posix(path) for path in named if not_a_file(path)]:
-        raise InputError("not a file: " + ", ".join(wrong))
+        raise InputError("not a file: " + listed_names(wrong, line=str))
     if missing := [posix(path) for path in named if not is_given_file(path)]:
-        raise InputError("file not found: " + ", ".join(missing))
+        raise InputError("file not found: " + listed_names(missing, line=str))
     return [
         (file, require_text(file, folders[path]) if path in folders else required_text(file, outside_bytes))
         for path in given

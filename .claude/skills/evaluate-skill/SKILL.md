@@ -16,7 +16,7 @@ It is a manual gate, never part of `tests/run_validation.py`. A full run is one 
 
 ## 1. Choose the run
 
-Run `python -B tools/skill_evals.py --help` for the accepted model names and the concurrency and timeout defaults. The script's `MODELS` constant is the authoritative list of reviewer models.
+Run `python -B tools/skill_evals.py --help` for the accepted model names and the concurrency and timeout defaults. The `MODELS` constant in `tools/skill_evals_records.py` is the authoritative list of reviewer models.
 
 For a pull request, run every scenario on every model: only that run may record its result. One run is one sample, so for a change to a reviewer's model, effort, or guidance, where the comparison decides, add `--runs 3`. Add `--scenario <name>` or `--model <model>` (each repeatable) only to rerun a failure, and leave out `--write`, which a narrowed run refuses. A skill without a folder under `tests/fixtures/skill-evals/` has no scenarios, and the run says so with `FAILED`.
 

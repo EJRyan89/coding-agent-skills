@@ -21,14 +21,17 @@ new name, changed. A PowerShell file's removed lines are read where they stood, 
 the diff, so a header inside a comment or a string the lines around them open removes no definition.
 
 A test is a suite by validation's rule, at the head: a file under tests/ (outside tests/fixtures/) or a skill's
-scripts/ whose name or stem matches SUITE_NAMES in conditions.py, with a SCRIPT_SUFFIXES extension, so a test the
-pull request deletes names nothing. A test names a Python definition only through the module it imports:
+scripts/ whose name or stem matches SUITE_NAME_PATTERNS in ejryan89-skill-core's suite_names.py, with a
+conditions.SCRIPT_SUFFIXES extension, so a test the pull request deletes names nothing. A test names a Python
+definition only through the module it imports:
 `module.name`, or `from module import name`; a method as an attribute in a test that names its class, and a dunder
 method by naming its class.
 A string or a comment never counts, so neither a patch target nor a note does, and neither does `run` in
 `subprocess.run`, nor a common name in a test of another module. A Python test `ast` or `tokenize` cannot read names
-nothing, its comments included, and gets an `UNREADABLE <test>: <reason>` line on stdout, as does a Bash test whose
-words the Bash grammar cannot read. A script's `main` also
+nothing, its comments included, and gets an `UNREADABLE <test>: <reason>` line, as does a Bash test whose words the
+Bash grammar cannot read. A test that names nothing can only leave a definition listed, never close the route over
+one, so the lines go first in the file the reviewer reads whenever it is written, with the REFUSED lines below, at
+most conditions.UNREAD_BYTES of them with an `OMITTED <n> more files not read` line for the rest. A script's `main` also
 counts as named when a test names the script's file name outside a comment, since that test runs it. A test names a
 PowerShell or Bash function when it names the script's file name and, outside a comment, the function as a whole word
 (a PowerShell one ignoring case), since a test calls a shell function from a string. A PowerShell comment is read as
@@ -60,7 +63,12 @@ a test pins the site's output. A call is found by its text, so a call inside a s
 each one.
 
 It reads the diff through conditions.read_files, so a changed file whose path could name a file outside the snapshot
-is neither read nor listed, and gets a `REFUSED <path>: ...` line on stdout instead.
+is neither read nor listed, and gets a `REFUSED <path>: a path that could name a file outside the snapshot, so no
+definition in it was read; judge it from the diff` line instead, which opens the route, so a route never closes over
+a file whose definitions no one read.
+
+A hunk header whose line number is not a whole number whole_number reads ends it with `FAILED ValueError: the hunk
+header ... gives no line number`.
 
 A file the change copies from another, which GitHub's files API lists as copied and a review writes as git's copy block,
 holds in its hunks only its changes against its source, or no hunk when GitHub gives no patch; the checkout's diff gives
@@ -94,9 +102,9 @@ a changed script the diff leaves at the head with no exclusion recorded for it, 
 Prints `UNTESTED <found> given=<n>`, counting every entry.
 
 Exit status:
-  0  it wrote entries, which opens the route
-  1  every changed definition is named by a test and converts no call site, or none changed, which closes the
-     route
+  0  it wrote entries or REFUSED lines, which opens the route
+  1  every changed file was read, and every changed definition is named by a test and converts no call site, or
+     none changed, which closes the route
   2  a usage error or a last line FAILED <reason>, which fails the review
 """
 
@@ -135,12 +143,14 @@ from conditions import (
     run_condition,
     snapshot_exclusions,
     snapshot_held,
+    unread_lines,
     unset_variables_line,
 )
 from console import failed_line, run_main
 from diff_paths import HUNK_HEADER
 from suite_names import SUITE_NAME_PATTERNS
 from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts, program_lines
+from whole_number import read
 
 DUPLICATION_ALLOWED = {
     "EXIT_CONTRACT_EXEMPT": (
@@ -248,11 +258,6 @@ class Definition:
     owner: str | None = None  # a method's class
 
 
-INT_PARSE_ALLOWED = {
-    "_hunks": "git writes a hunk header's numbers, and a diff prefixes each line of a file's text",
-}
-
-
 def _hunks(lines: list[str]) -> Iterator[tuple[int, list[str]]]:
     """Each hunk of one file's part of a diff: its first head line and its lines, the header first."""
     start: int | None = None
@@ -261,7 +266,8 @@ def _hunks(lines: list[str]) -> Iterator[tuple[int, list[str]]]:
         if match := HUNK_HEADER.match(line):
             if start is not None:
                 yield first, lines[start:index]
-            start, first = index, int(match.group(1))
+            number = ValueError(f"the hunk header {line[:80]!r} gives no line number")
+            start, first = index, read(match.group(1), number)
     if start is not None:
         yield first, lines[start:]
 
@@ -1000,9 +1006,11 @@ def entries(root: Path, files: list[FileChange], unreadable: dict[str, str] | No
     return blocks
 
 
-def render(blocks: list[str]) -> str:
-    """The file the route's reviewer reads: each entry given, then how many past the bound were not."""
-    given = list(blocks[:MAX_ENTRIES])
+def render(blocks: list[str], unread: list[str] | None = None) -> str:
+    """The file the route's reviewer reads: the lines of `unread` naming the files it refused or could not read,
+    within their own bound, then each entry given, then how many past the bound were not."""
+    given = [unread_lines(unread)] if unread else []
+    given.extend(blocks[:MAX_ENTRIES])
     if len(blocks) > MAX_ENTRIES:
         given.append(f"OMITTED {len(blocks) - MAX_ENTRIES} more entries past the first {MAX_ENTRIES}\n")
     return "\n".join(given)
@@ -1019,16 +1027,14 @@ def _run() -> int:
     require_snapshot(arguments.source_root)
     diff = Path(os.environ[DIFF_VARIABLE]).read_bytes().decode("utf-8", errors="replace")
     changes, refused = read_diff(diff, arguments.source_root)
-    for path in refused:
-        print(refusal_line(path))
     unreadable: dict[str, str] = {}
     found = entries(arguments.source_root, changes, unreadable)
-    for path, reason in sorted(unreadable.items()):
-        print(f"UNREADABLE {json_writer.dumps(path)}: {reason}")
+    unread = [f"UNREADABLE {json_writer.dumps(path)}: {reason}" for path, reason in sorted(unreadable.items())]
+    unread.extend(refusal_line(path, "no definition in it was read") for path in refused)
     print(f"UNTESTED {len(found)} given={min(len(found), MAX_ENTRIES)}")
-    if not found:
+    if not found and not refused:
         return 1
-    Path(os.environ[OUTPUT_VARIABLE]).write_bytes(render(found).encode("utf-8"))
+    Path(os.environ[OUTPUT_VARIABLE]).write_bytes(render(found, unread).encode("utf-8"))
     return 0
 
 
