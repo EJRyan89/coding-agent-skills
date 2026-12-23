@@ -3888,13 +3888,19 @@ REPOSITORY_RUNNERS: dict[str, tuple[int, str]] = {
     **COMMAND_RUNNERS,
     **{f"{prefix}platform_support.run_tool": (0, "arguments") for prefix in ("", "deployer.", "<local>.")},
     "job_pool.run_process": (0, "arguments"),
+    "job_pool.program_output": (0, "arguments"),
 }
 # The one runner of each checker whose findings could be turned off by a setting outside the repository, by its file
 # and function: it alone starts the checker, with the options and the environment that keep those settings out. The
-# deployer's runners start it through platform_support.run_tool, and validation's as jobs, through run_process.
+# deployer's runners start it through platform_support.run_tool, and validation's as jobs, through run_process, or
+# through program_output for a check that reads its findings.
 CHECKER_RUNNERS = {
     "shellcheck": frozenset(
-        {("deployer/render.py", "run_shellcheck"), ("tests/validation/toolchain.py", "shellcheck_job")}
+        {
+            ("deployer/render.py", "run_shellcheck"),
+            ("tests/validation/toolchain.py", "shellcheck_job"),
+            ("tests/validation/toolchain.py", "shellcheck_output"),
+        }
     ),
     "bash -n": frozenset(
         {("deployer/render.py", "run_bash_syntax_check"), ("tests/validation/toolchain.py", "bash_syntax_job")}

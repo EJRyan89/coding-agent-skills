@@ -4049,10 +4049,14 @@ def ctypes_declaration_problems(root: Path, files: list[Path]) -> list[str]:
 
 # A process runner returns a result whose exit status its caller must judge, so a call of one is never a bare
 # expression statement, which would read a failure as success. The runners are ejryan89-skill-core's run_bounded, the
-# deployer's run_tool, and GitClient.run; GitClient.output and every GitHubClient method raise on a failure, so they are
-# not among them. A call that is deliberately fire-and-forget states why in a module-level
-# RESULT_DISCARD_ALLOWED = {scope: reason}.
-RESULT_RUNNERS = ("bounded_process.run_bounded", "platform_support.run_tool")
+# deployer's run_tool, validation's program_output, and GitClient.run; GitClient.output and every GitHubClient
+# method raise on a failure, so they are not among them. A call that is deliberately fire-and-forget states why in a
+# module-level RESULT_DISCARD_ALLOWED = {scope: reason}.
+RESULT_RUNNERS = (
+    "bounded_process.run_bounded",
+    "platform_support.run_tool",
+    "job_pool.program_output",
+)
 RESULT_CLIENT = "git_client.GitClient"
 RESULT_CLIENT_METHOD = "run"
 RESULT_DISCARD_ALLOWANCE = "RESULT_DISCARD_ALLOWED"

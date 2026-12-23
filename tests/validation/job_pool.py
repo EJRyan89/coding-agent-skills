@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -14,13 +15,14 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import NamedTuple
+from typing import IO, NamedTuple
 
 # ejryan89-skill-core's bounded runner is imported before validation_support, which puts ejryan89-skill-core on sys.path
 # too, so this module states the path itself.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
-from bounded_process import run_bounded
+import whole_number
+from bounded_process import Finished, run_bounded
 from credentials import without_credentials
 from text_lines import program_lines
 from validation_notes import NOTE_MARKER
@@ -127,17 +129,8 @@ def run_process(arguments: list[str], environment: dict[str, str] | None = None,
     What a program that passes writes after NOTE_MARKER on a line, on either stream, is kept as a note of the job the
     pool runs on this thread; the rest of its output is dropped.
     """
-    merged = without_credentials({**os.environ, **(environment or {})})
     command = " ".join(arguments)
-    try:
-        finished = run_bounded(
-            arguments, COMMAND_TIMEOUT_SECONDS, cwd=cwd, env=merged, tree=platform_support.process_tree()
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise TimedOut(
-            f"Command timed out after {COMMAND_TIMEOUT_SECONDS}s and was ended with every process it started: "
-            f"{command}\n{_text(exc.stdout)}\n{_text(exc.stderr)}"
-        ) from None
+    finished = _run_job_program(arguments, environment, cwd)
     if finished.returncode == 0:
         _keep_notes(_text(finished.stdout), _text(finished.stderr))
         return
@@ -148,6 +141,46 @@ def run_process(arguments: list[str], environment: dict[str, str] | None = None,
         f"Command failed with exit code {finished.returncode}{ended}: {command}\n"
         f"{_text(finished.stdout)}\n{_text(finished.stderr)}"
     )
+
+
+def program_output(
+    arguments: Sequence[str], environment: Mapping[str, str] | None = None, cwd: Path = REPOSITORY_ROOT
+) -> platform_support.ToolResult:
+    """Run a job's program as run_process runs one, for a caller that reads what it wrote: its exit status, and both
+    streams in the order it wrote them, as text. Raises TimedOut as run_process does; whether the program failed, or
+    was ended, is the caller's to judge."""
+    with tempfile.TemporaryFile() as written:
+        finished = _run_job_program(arguments, environment, cwd, written)
+        written.seek(0)
+        return platform_support.ToolResult(finished.returncode, _text(written.read()))
+
+
+def _run_job_program(
+    arguments: Sequence[str], environment: Mapping[str, str] | None, cwd: Path, written: IO[bytes] | None = None
+) -> Finished:
+    """Run a job's program within COMMAND_TIMEOUT_SECONDS, from this process's environment with `environment` over it,
+    less every credential variable, in this platform's process tree, both its streams written to `written` when it is
+    given. Raises TimedOut, naming the whole command and what the program wrote, when the limit runs out."""
+    merged = without_credentials({**os.environ, **(environment or {})})
+    try:
+        return run_bounded(
+            list(arguments),
+            COMMAND_TIMEOUT_SECONDS,
+            stdout=written,
+            stderr=written,
+            cwd=cwd,
+            env=merged,
+            tree=platform_support.process_tree(),
+        )
+    except subprocess.TimeoutExpired as exc:
+        output = f"{_text(exc.stdout)}\n{_text(exc.stderr)}"
+        if written is not None:
+            written.seek(0)
+            output = _text(written.read())
+        raise TimedOut(
+            f"Command timed out after {COMMAND_TIMEOUT_SECONDS}s and was ended with every process it started: "
+            f"{' '.join(arguments)}\n{output}"
+        ) from None
 
 
 # The notes of the job each pool thread runs: _attempt starts the list afresh for each attempt, run_process, which a job
@@ -188,10 +221,8 @@ def worker_count(environment: Mapping[str, str] = os.environ, cpus: int | None =
     ValueError, naming the variable, when VALIDATION_JOBS is set to anything but a whole number."""
     configured = environment.get("VALIDATION_JOBS")
     if configured:
-        try:
-            return max(1, int(configured))
-        except ValueError:
-            raise ValueError(f"VALIDATION_JOBS must be a whole number of workers, not {configured!r}") from None
+        refused = ValueError(f"VALIDATION_JOBS must be a whole number of workers, not {configured!r}")
+        return max(1, whole_number.read(configured, refused))
     return max(1, min(MAXIMUM_WORKERS, cpus or os.cpu_count() or 1))
 
 
