@@ -331,7 +331,7 @@ fails while a committed row is still `unread`, so the reading travels with the r
 <!-- skill-evals-samples:begin -->
 | Skill | Scenario | Model | Run | Date | Transcript |
 | --- | --- | --- | --- | --- | --- |
-| audit-ai-config | description | haiku | 1 | 2026-12-22 | agrees |
+| audit-ai-config | description | sonnet | 1 | 2026-12-22 | agrees |
 | audit-skill | description | sonnet | 1 | 2026-12-18 | agrees |
 | curate-agent-memory | description | sonnet | 1 | 2026-11-21 | agrees |
 | dotnet-dependencies | description | sonnet | 1 | 2026-12-12 | agrees |
