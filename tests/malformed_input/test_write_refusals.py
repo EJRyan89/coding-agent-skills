@@ -27,7 +27,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, cast
 from unittest import mock
 
@@ -127,9 +127,12 @@ def ended(call: Callable[[], int]) -> tuple[int, str, str]:
     return code, out.getvalue(), err.getvalue()
 
 
-def forward(text: str, folder: Path) -> str:
-    """Text with the row's folder, as a path is printed with either slash, written <tmp>."""
-    return text.replace(str(folder), "<tmp>").replace(folder.as_posix(), "<tmp>").replace("\\", "/")
+def forward(text: str, folder: PurePath) -> str:
+    """Text with the row's folder, as a path is printed with either slash or as an OSError quotes it, doubling each
+    backslash, written <tmp>, and each separator after it written as one slash."""
+    for form in (str(folder).replace("\\", "\\\\"), str(folder), folder.as_posix()):
+        text = text.replace(form, "<tmp>")
+    return text.replace("\\\\", "/").replace("\\", "/")
 
 
 @contextlib.contextmanager
@@ -704,6 +707,14 @@ def test_each_place_ends_a_refused_write_as_its_contract_says(row: Row, tmp_path
         outcome = row.drive(tmp_path)
     assert step.called, f"{row.place} never reached {row.step}"
     assert outcome == row.outcome
+
+
+@pytest.mark.parametrize("folder", [PurePosixPath("/home/base"), PureWindowsPath("C:/Users/base")], ids=str)
+def test_a_folder_is_written_tmp_as_printed_and_as_an_os_error_quotes_it(folder: PurePath) -> None:
+    printed = f"Cannot write {folder / 'journal.jsonl'}"
+    quoted = f"OSError: {OSError(22, REASON, str(folder / 'journal.jsonl'))}"
+    assert forward(printed, folder) == "Cannot write <tmp>/journal.jsonl"
+    assert forward(quoted, folder) == f"OSError: [Errno 22] {REASON}: '<tmp>/journal.jsonl'"
 
 
 def test_a_once_step_refuses_its_first_call_and_runs_the_step_it_wraps_on_every_later_call() -> None:

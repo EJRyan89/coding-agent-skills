@@ -572,7 +572,8 @@ class PreviewIOTests(unittest.TestCase):
             listed_empty = recovery_io.listing(deletion)
             recovery_io.relocate(self.alpha / "SKILL.md", deletion / "SKILL.md")
             recovery_io.relocate(self.root / "late.md", deletion / "late.md")
-            listed = sorted(recovery_io.listing(deletion))
+            # By name, a string, so the order is one platform-wide: a Windows path sorts ignoring case.
+            listed = sorted(recovery_io.listing(deletion), key=lambda path: path.name)
             journal._finish_deletion(recovery_io, deleting)
             recovery_io.remove(self.alpha)
             refused = []
