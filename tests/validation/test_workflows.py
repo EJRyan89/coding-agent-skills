@@ -3996,6 +3996,19 @@ STEP_LIMITS = (
             "ci.yml: the record job's step 'Deploy' sets no timeout-minutes",
             id="a condition that names failure() among others",
         ),
+        # The runner looks a function's name up with StringComparer.OrdinalIgnoreCase, so any case of the name runs.
+        pytest.param(
+            STEP_LIMITS.replace("if: ${{ !cancelled() }}", "if: Always()").replace("        timeout-minutes: 36\n", ""),
+            "ci.yml: the record job's step 'Deploy' sets no timeout-minutes",
+            id="Always()",
+        ),
+        pytest.param(
+            STEP_LIMITS.replace("if: ${{ !cancelled() }}", "if: ${{ !Cancelled() }}").replace(
+                "        timeout-minutes: 36\n", ""
+            ),
+            "ci.yml: the record job's step 'Deploy' sets no timeout-minutes",
+            id="!Cancelled()",
+        ),
     ],
 )
 def test_a_job_with_a_step_run_after_a_failure_bounds_every_step_within_its_own_limit(
@@ -4014,6 +4027,11 @@ def test_limits_that_add_up_to_the_budget_exactly_fit_and_a_job_with_no_step_aft
         "        timeout-minutes: 36\n", ""
     )
     assert step_limit_problems({"ci.yml": unbounded}, {}) == []
+    # OrdinalIgnoreCase folds no letter outside ASCII onto one inside it, so a long s or a dotless i names no function.
+    for lookalike in ("alway\u017f()", "fa\u0131lure()"):
+        named = unbounded.replace("      - name: Upload", f"      - if: {lookalike}\n        name: Upload")
+        assert lookalike in named
+        assert step_limit_problems({"ci.yml": named}, {}) == [], lookalike
 
 
 def test_a_job_named_with_its_reason_is_not_held_and_a_name_that_matches_no_such_job_is_refused() -> None:

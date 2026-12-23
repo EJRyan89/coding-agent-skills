@@ -2239,8 +2239,10 @@ def uninstall_check_problems(workflow: str) -> list[str]:
 
 
 # A step's `if` that runs it once an earlier step failed, or whatever the earlier steps did: a status function's call in
-# a GitHub Actions expression, whose parentheses an expression may write with blanks inside.
-AFTER_FAILURE = re.compile(r"\b(?:always|cancelled|failure)\(\s*\)")
+# a GitHub Actions expression, whose parentheses an expression may write with blanks inside. The runner's expression
+# parser finds a function by its name with StringComparer.OrdinalIgnoreCase, which takes the name in any case and
+# folds no letter outside ASCII onto it, as a long s or a dotless i, so the pattern ignores case in ASCII alone.
+AFTER_FAILURE = re.compile(r"\b(?:always|cancelled|failure)\(\s*\)", re.IGNORECASE | re.ASCII)
 LANGUAGE_READER_ALLOWED = {
     "AFTER_FAILURE": "reads a status function's call in a GitHub Actions expression, such as always(), not a Bash "
     "function header",
@@ -2284,7 +2286,9 @@ def step_limit_problems(
     step, so a step that hangs with no limit of its own, or after earlier steps took the rest of the job's time,
     leaves the steps after a failure, such as a run record's upload, unrun. A job's own `if` is not read: a job the
     limit stops ends as failed, and a later job that runs after a failure still runs. An `unbounded` entry that names
-    no such job is refused, so none outlives its job."""
+    no such job is refused, so none outlives its job. Not held, a stated limit no workflow here writes: a job that
+    calls a reusable workflow, which has no steps of its own to read, and work after a failure that only an action's
+    own post step does, which no step's `if` names."""
     problems: list[str] = []
     held: set[tuple[str, str]] = set()
     for workflow, text in workflows.items():
