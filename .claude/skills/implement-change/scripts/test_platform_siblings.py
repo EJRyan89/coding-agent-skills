@@ -15,6 +15,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
 import platform_siblings
 from git_client import GitError
 
@@ -338,11 +339,11 @@ def test_a_path_that_cannot_be_examined_or_read_ends_with_failed_and_exit_1(
         raise error
 
     with monkeypatch.context() as patch:
-        patch.setattr(platform_siblings.file_presence, "is_present", refuse)
+        patch.setattr(file_presence, "is_present", refuse)
         assert platform_siblings.main(["tool.py"], tmp_path, lambda: ["tool.py"]) == 1
     assert capsys.readouterr().out == f"FAILED\ttool.py cannot be examined: {error.strerror}\n"
     with monkeypatch.context() as patch:
-        patch.setattr(platform_siblings.Path, "read_text", refuse)
+        patch.setattr(Path, "read_text", refuse)
         assert platform_siblings.main(["tool.py"], tmp_path, lambda: ["tool.py"]) == 1
     assert capsys.readouterr().out == f"FAILED\ttool.py cannot be read: {error.strerror}\n"
 
