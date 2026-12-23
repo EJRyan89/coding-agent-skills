@@ -53,9 +53,9 @@ MAIN = "refs/heads/main"
 ORIGIN_MAIN = "refs/remotes/origin/main"
 # Tags git would resolve before the branches the update names by their short names, main and origin/main.
 SHADOWING_TAGS = ("refs/tags/main", "refs/tags/origin/main")
-# The ways a disk may compare two names: macOS folds case, and Windows compares upper case, which also takes U+0131, a
-# dotless i, for i. A name equal to a shadowing tag in any of them is read as that tag, whatever the disk it is on.
-FOLDS = (str.casefold, str.upper)
+# A disk that compares names without case takes one for the other: Windows compares their upper case, which also takes
+# U+0131, a dotless i, for i, and for the letters these tags hold every pair macOS's case folding makes one has one
+# upper case too. A name equal to a shadowing tag in upper case is read as that tag, whatever the disk it is on.
 FETCH_HELP = "fetch origin's main and its tags but those named like main or origin/main"
 
 
@@ -65,7 +65,7 @@ class CloneTagsUnreadable(Exception):
 
 def shadows_branch(name: str) -> bool:
     """Whether a tag's full name would be taken for one of `SHADOWING_TAGS` on some disk."""
-    return any(fold(name) == fold(tag) for tag in SHADOWING_TAGS for fold in FOLDS)
+    return any(name.upper() == tag.upper() for tag in SHADOWING_TAGS)
 
 
 def shadowing_tags(git: GitClient, clone: Path, seconds: float) -> list[str]:
