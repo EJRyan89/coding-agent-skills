@@ -2441,6 +2441,24 @@ def test_core_reads_marks_the_helpers_the_reader_stands_in_for_in_the_real_core(
     assert not (TREE_JUDGES.keys() | OTHER_PLACE_READS.keys()) & found
 
 
+def test_core_reads_leaves_out_the_untracked_sidecar_judge_and_the_git_listings_built_on_it() -> None:
+    # Named as literals: file_presence.untracked_sidecars opens only a regular file's header, by its own metadata,
+    # among the names git lists as untracked, so it judges those names and reads no tree; git_worktrees' listings,
+    # which audit-skill and the .NET skills read a checkout's changes through, read nothing by calling it.
+    found = core_reads(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts")
+    assert "file_presence.untracked_sidecars" in TREE_JUDGES
+    assert (
+        not {
+            "file_presence.untracked_sidecars",
+            "git_worktrees.changed_paths",
+            "git_worktrees.changes",
+            "git_worktrees.untracked_files",
+            "git_worktrees._sidecars",
+        }
+        & found
+    )
+
+
 def test_core_reads_derives_a_sibling_skills_readers_through_the_core_and_its_own_modules() -> None:
     # A sibling's function reads through a core reader it imports and through another of its own modules, and one
     # calling neither reads nothing; the derivation runs across both folders.

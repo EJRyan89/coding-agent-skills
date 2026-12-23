@@ -56,6 +56,7 @@ from double_quotes import QUOTE_BREAKS
 from executable_locator import PYTHON
 from flat_text import flat_text
 from markdown_literal import markdown_line
+from name_lists import listed_names
 from path_containment import resolved_path
 from review_config import safe_repository_path
 from review_guard import (
@@ -1223,7 +1224,7 @@ class _Checker:
             return
         for item in named:
             if item is not None and item not in files:
-                listed = ", ".join(files) or "none"
+                listed = listed_names(files) or "none"
                 self.problem(where, f"path {item!r} is not a guidance file of {value['repository']} ({listed})")
 
     def recommendation(self, where: str, item: Any, titles: set[str]) -> None:

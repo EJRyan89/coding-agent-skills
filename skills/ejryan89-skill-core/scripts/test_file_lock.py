@@ -21,6 +21,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import atomic_file
+import ctypes_bindings
 import file_lock
 import file_presence
 
@@ -77,6 +78,21 @@ def make_socket(path: Path) -> None:
         bound.rename(path)
 
 
+@contextlib.contextmanager
+def attributes_open(path: Path) -> Iterator[None]:
+    """While the block runs, hold a Windows handle on `path` that may only read its attributes and shares everything,
+    as a stat, an antivirus, or an indexer opens one."""
+    file_read_attributes, share_all, open_existing, normal = 0x80, 0x1 | 0x2 | 0x4, 3, 0x80
+    kernel32 = ctypes_bindings.kernel32()
+    handle = kernel32.CreateFileW(str(path), file_read_attributes, share_all, None, open_existing, normal, None)
+    if handle is None or handle == ctypes_bindings.INVALID_HANDLE_VALUE:
+        raise ctypes_bindings.failure("CreateFileW")
+    try:
+        yield
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 # How long the kernel may take to release a killed holder's lock: Windows releases it once the process's handles are
 # closed, which may come a little after the process ends.
 RELEASE_SECONDS = 30.0
@@ -94,15 +110,16 @@ class FileLockTests(unittest.TestCase):
         assert handle is not None
         return handle
 
-    def test_a_held_lock_refuses_every_other_open_in_this_process_until_its_release_deletes_the_file(self) -> None:
+    def test_a_held_lock_refuses_every_other_open_in_this_process_until_its_release(self) -> None:
         handle = self.take()
         self.assertIsNone(file_lock.take(self.path))
         self.assertTrue(file_lock.held_elsewhere(self.path))
         self.assertEqual(b"", self.path.read_bytes(), "a holder's file stays readable")
         file_lock.release(handle, self.path)
-        self.assertFalse(self.path.exists())
+        kept = not file_lock.DELETES_AT_RELEASE
+        self.assertEqual(kept, self.path.exists(), "a release deletes the file only where DELETES_AT_RELEASE says")
         self.assertFalse(file_lock.held_elsewhere(self.path))
-        self.assertFalse(self.path.exists(), "asking whether a lock is held creates nothing")
+        self.assertEqual(kept, self.path.exists(), "asking whether a lock is held creates nothing")
         file_lock.release(self.take(), self.path)
 
     def test_a_free_lock_is_answered_free_and_left_in_place(self) -> None:
@@ -672,7 +689,7 @@ class FileLockTests(unittest.TestCase):
         with self.assertRaises(OSError):
             os.fstat(handle)
         file_lock.release(self.take(), self.path)
-        self.assertFalse(self.path.exists())
+        self.assertEqual(not file_lock.DELETES_AT_RELEASE, self.path.exists())
 
     @unittest.skipIf(sys.platform == "win32", "Windows deletes no file another handle holds open")
     def test_a_waiter_that_locks_the_file_a_release_deleted_does_not_hold_the_lock(self) -> None:
@@ -692,7 +709,7 @@ class FileLockTests(unittest.TestCase):
 
         def open_then_release(path: Path) -> int:
             descriptor = file_lock.open_for_lock(path)
-            file_lock.release(holder, path)  # cannot delete the file this waiter holds open
+            file_lock.release(holder, path)  # leaves the file this waiter holds open
             return descriptor
 
         handle = file_lock.take(self.path, open_then_release)
@@ -700,4 +717,44 @@ class FileLockTests(unittest.TestCase):
         assert handle is not None
         self.assertTrue(self.path.exists())
         file_lock.release(handle, self.path)
-        self.assertFalse(self.path.exists())
+        self.assertTrue(self.path.exists(), "a release on Windows keeps the file for the next taker")
+
+    def test_a_release_that_deletes_nothing_still_lets_the_lock_go_and_never_calls_remove(self) -> None:
+        holder = self.take()
+        remove = mock.Mock()
+        with mock.patch.object(file_lock, "DELETES_AT_RELEASE", False):
+            file_lock.release(holder, self.path, remove)
+        remove.assert_not_called()
+        self.assertTrue(self.path.is_file(), "the lock file stays for the next taker")
+        with self.assertRaises(OSError):
+            os.fstat(holder)
+        self.assertFalse(file_lock.held_elsewhere(self.path))
+        handle = file_lock.take(self.path)
+        self.assertIsNotNone(handle, "the next taker takes the file as it is")
+        assert handle is not None
+        file_lock.release(handle, self.path)
+
+    def test_a_release_that_deletes_removes_the_file_through_remove_and_lets_the_lock_go(self) -> None:
+        holder = self.take()
+        remove = mock.Mock()
+        with mock.patch.object(file_lock, "DELETES_AT_RELEASE", True):
+            file_lock.release(holder, self.path, remove)
+        remove.assert_called_once_with(self.path)
+        with self.assertRaises(OSError):
+            os.fstat(holder)
+        self.assertFalse(file_lock.held_elsewhere(self.path))
+
+    def test_only_windows_keeps_the_lock_file_at_release(self) -> None:
+        self.assertEqual(sys.platform != "win32", file_lock.DELETES_AT_RELEASE)
+
+    @unittest.skipIf(sys.platform != "win32", "only Windows leaves a deleted name another handle holds open in place")
+    def test_a_release_while_another_handle_reads_the_file_s_attributes_leaves_the_lock_free_to_take(self) -> None:
+        # A stat, an antivirus, or an indexer holds such a handle. A release that deleted the file then left its name
+        # delete-pending until that handle closed, and every open of it failed with ERROR_ACCESS_DENIED meanwhile.
+        holder = self.take()
+        with attributes_open(self.path):
+            file_lock.release(holder, self.path)
+            handle = file_lock.take(self.path)
+        self.assertIsNotNone(handle)
+        assert handle is not None
+        file_lock.release(handle, self.path)

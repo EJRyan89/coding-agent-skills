@@ -61,7 +61,7 @@ Keep `SKILL.md` to orchestration: the commands to run, what their output means, 
 
 ## 4. Document in the same change
 
-Once the change is in place, name what it owes. This reads the files changed since `origin/main`, committed, uncommitted, or untracked, and prints `BASE <base> <commit>` and `CHANGED <count>`, the merge base it compared with and the files it read, then a `REGENERATE` or `GATE` line for each regeneration and manual gate they owe, then `OWED` and their count, or a last line `FAILED <reason>` to report; run it again whenever the change grows:
+Once the change is in place, name what it owes. This reads the files changed since `origin/main`, committed, uncommitted, or untracked but the `._` sidecars macOS writes, and prints `BASE <base> <commit>` and `CHANGED <count>`, the merge base it compared with and the files it read, then a `REGENERATE` or `GATE` line for each regeneration and manual gate they owe, then `OWED` and their count, or a last line `FAILED <reason>` to report; run it again whenever the change grows:
 
 ```bash
 python -B .claude/skills/change-skill/scripts/change_skill.py gates
@@ -101,4 +101,4 @@ From the worktree, run `audit-skill <name>` for each `GATE audit-skill` line, an
 
 ## 7. Open the pull request
 
-Open it as `implement-change` does, with the rebase, the typed title, and the body from the template, opening the pull request with its `pull_request.py open` command, and name each issue the change resolves in its own `Closes #<number>` line, which its `draft --closes` writes. Put the `runtime-canary` result, the `evaluate-skill` run with its table, and any SUGGESTION left from the audit in the body. A change to a shipped skill's arguments or status lines is a contract change that no check compares, so state it under `## Upgrade note` as "Contract files" in `docs/implementing-changes.md` says; a repository skill's are no contract item, and its entry says `Contract: none` (`docs/upgrade-notes.md`).
+Open it as `implement-change` does, with the rebase, the typed title, and the body from the template, opening the pull request with its `pull_request.py open` command, and name each issue the change resolves in its own `Closes #<number>` line, which its `draft --closes` writes. Put the `runtime-canary` result, the `evaluate-skill` run with its table, and any SUGGESTION left from the audit in the body. A change to a shipped skill's arguments, status lines, or exit codes is a contract change that no check compares, so state it under `## Upgrade note` as "Contract files" in `docs/implementing-changes.md` says; a repository skill's are no contract item, and its entry says `Contract: none` (`docs/upgrade-notes.md`).
