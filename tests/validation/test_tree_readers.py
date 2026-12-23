@@ -686,6 +686,27 @@ DIFF_SHAPES = {
     "an option that takes the next word, before one revision": (f"['diff', {OFF}'-S', 'word', 'main', '--']", CHECKOUT),
     "a long option that takes the next word": (f"['diff', {OFF}'--output', 'out.txt', 'main', '--']", CHECKOUT),
     "an abbreviation of --cached": (f"['diff', {OFF}'--cach', 'main', '--']", CHECKOUT),
+    # The policy reads only the options it knows, so any other option word, a prefix of a known one included, leaves
+    # the shape unplaced.
+    "an abbreviated --textconv after the negations": (f"['diff', {OFF}'--textc', 'main', 'topic', '--']", CHECKOUT),
+    "an abbreviated --ext-diff after the negations": (f"['diff', {OFF}'--ext-d', 'main', 'topic', '--']", CHECKOUT),
+    "--ws-error-highlight and the value it takes": (
+        f"['diff', {OFF}'--ws-error-highlight', 'all', 'main', '--']",
+        CHECKOUT,
+    ),
+    "a --stat-width and the value it takes": (f"['diff', {OFF}'--stat-width', '80', 'main', '--']", CHECKOUT),
+    "an option the policy does not know": (f"['diff', {OFF}'--frobnicate', 'main', 'topic', '--']", CHECKOUT),
+    "an option it does not know, given its value by =": (
+        f"['diff', {OFF}'--ws-error-highlight=all', 'main', 'topic', '--']",
+        CHECKOUT,
+    ),
+    "a short option it does not know": (f"['diff', {OFF}'-Q', 'main', 'topic', '--']", CHECKOUT),
+    "diff-tree given an abbreviated --patch": ("['diff-tree', '--pat', 'main', 'topic', '--']", CHECKOUT),
+    "the options the repository's own patches pass, between two revisions": (
+        "['diff', '-U0', '--text', '--inter-hunk-context=0', '--no-renames', '--no-color', '--find-renames', "
+        f"'--src-prefix=a/', '--dst-prefix=b/', '--submodule=short', '--unified=3', '-z', {OFF}'main', 'topic', '--']",
+        COMMITTED,
+    ),
     "the options after --end-of-options are revisions": (
         f"['diff', {OFF}'--end-of-options', '--cached', 'main', '--']",
         COMMITTED,
@@ -748,3 +769,11 @@ class DiffShapeTests(TreeReaderCase):
         self.assertEqual([], self.problems({"tool.py": module}, {"tool.py": {"removed": COMMITTED}}))
         alone = "DIFF = ('diff', '-U0', '--no-ext-diff', '--no-textconv')\n"
         self.assertEqual([], self.problems({"tool.py": alone}, {"tool.py": {"DIFF": CHECKOUT}}))
+
+    def test_a_diff_tuple_starred_only_where_the_policy_reads_no_words_is_a_reader_of_its_own(self) -> None:
+        # A call that names no git is no splice the policy reads, so the tuple's own words are what it reads.
+        module = (
+            "DIFF = ('diff', '-U0', '--no-ext-diff', '--no-textconv')\n\n\n"
+            "def removed(helper, commit):\n    return helper(*DIFF, commit)\n"
+        )
+        self.assertEqual([], self.problems({"tool.py": module}, {"tool.py": {"DIFF": CHECKOUT}}))

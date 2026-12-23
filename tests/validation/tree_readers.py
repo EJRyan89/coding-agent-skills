@@ -15,12 +15,14 @@ committed bytes. A diff's listing, --name-only, --name-status, or --raw, and a d
 give entries; a diff's patch gives the committed bytes only where it compares two commits' trees with no textconv or
 external driver, as DIFF_PLUMBING's comment says, and a checkout's bytes in every other shape, one the policy cannot
 place included: a revision is placed only before `--`, as a literal, an f-string that opens with text, or any value
-between --end-of-options and `--`, where git reads no option and no path. GitHub's tarball and zipball endpoints and
-github.com's archive downloads give a checkout's bytes, since GitHub builds them as git archive does; its contents,
-readme, and blobs endpoints and its raw files give the committed bytes; its trees endpoint gives entries. An archive
-gives the committed bytes only in a scope that calls the check CHECKED_READERS names for it, a function its module
-defines, such as verify_github_tarball, which refuses a tarball whose members are not exactly the blobs of the commit's
-tree; the policy fails an entry there whose scope no longer calls its check, or reads no archive.
+between --end-of-options and `--`, where git reads no option and no path, and an option word only where DIFF_FLAGS or
+DIFF_TAKES_NEXT names it, so any other, an abbreviation of a known one included, leaves the shape unplaced. GitHub's
+tarball and zipball endpoints and github.com's archive downloads give a checkout's bytes, since GitHub builds them as
+git archive does; its contents, readme, and blobs endpoints and its raw files give the committed bytes; its trees
+endpoint gives entries. An archive gives the committed bytes only in a scope that calls the check CHECKED_READERS names
+for it, a function its module defines, such as verify_github_tarball, which refuses a tarball whose members are not
+exactly the blobs of the commit's tree; the policy fails an entry there whose scope no longer calls its check, or reads
+no archive.
 
 What counts as a reader's git words, in every Python file outside the suites, the root conftest.py, and tests/fixtures/:
 the items of each list or tuple literal, and the positional arguments of each call whose name says git, as
@@ -29,15 +31,15 @@ in order from the first string literal or a starred name read as below, with eac
 word, a starred one for an unread run of words, and an f-string for the text it renders, unread when it opens with a
 formatted value or a `-`; a starred name a module binds once at its top level to a literal tuple or list of strings, or
 imports by `from <module> import <name>` from a module beside it that does, is read as its words, and such a tuple the
-module splices into its own words is read as a diff where it is spliced, not at its binding; and each call of a method
-named file_at, GitClient's reader of a file's committed bytes; a first word that names the git program itself, as in
-`["git", "archive", ...]`, is passed over, and git_client.subcommand reads past git's own options to the subcommand. The
-command string of each call_tables PROCESS_STARTS runner that runs it through a shell, and each Bash or PowerShell
-script outside the suites, are read by ejryan89-skill-core's git_subcommands, through skill_layout's
-script_git_subcommands for a script. A GitHub endpoint is read from the text each string expression in a Python file
-renders, as python_checks reads one: a string literal, an f-string, or a `%`, `+`, or `.format` of one, each part it
-formats read as one word, so `f"...{repository}/tarball/{commit}"` after the API's repository path is read in the scope
-that writes it, whatever call then hands it to GitHubClient or gh api.
+module splices into words it reads, a list, a tuple, or a call that names git, is read as a diff where it is spliced,
+not at its binding; and each call of a method named file_at, GitClient's reader of a file's committed bytes; a first
+word that names the git program itself, as in `["git", "archive", ...]`, is passed over, and git_client.subcommand reads
+past git's own options to the subcommand. The command string of each call_tables PROCESS_STARTS runner that runs it
+through a shell, and each Bash or PowerShell script outside the suites, are read by ejryan89-skill-core's
+git_subcommands, through skill_layout's script_git_subcommands for a script. A GitHub endpoint is read from the text
+each string expression in a Python file renders, as python_checks reads one: a string literal, an f-string, or a `%`,
+`+`, or `.format` of one, each part it formats read as one word, so `f"...{repository}/tarball/{commit}"` after the
+API's repository path is read in the scope that writes it, whatever call then hands it to GitHubClient or gh api.
 
 Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows:
 - A subcommand that only a value names, as `verb` in `git.output([verb, commit])`, is not read.
@@ -70,9 +72,8 @@ Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows
 - A command that writes a commit's tree into a working tree, worktree add, checkout, switch, or restore, is not read: it
   writes what a checkout writes and hands its caller no bytes of its own, and a later read of that working tree reads
   files, not git.
-- A diff's option that takes the next word as its value is read only by the names DIFF_TAKES_NEXT gives, so another,
-  were git to add one, would read its value as a revision; a starred name imported from another folder, or reached
-  through an attribute of a module, is an unread run of words, which leaves its diff a checkout's bytes.
+- A starred name imported from another folder, or reached through an attribute of a module, is an unread run of
+  words, which leaves its diff a checkout's bytes.
 - A list, a tuple, or a call's arguments whose words are exactly a NOT_READERS entry is passed over wherever it sits,
   except in the catalogue's own NOT_READERS assignment, which is never read, for git words or endpoints,
   so a literal `("archive", "checkout")` meant as `git archive checkout` would be excused anywhere.
@@ -211,6 +212,69 @@ DIFF_TAKES_NEXT = frozenset(
         "--unified",
     }
 )
+# The diff options the policy knows that take no word after them: their value, where they take one, is given after
+# `=`, or joined to a short option, as -U0 and -M50% are. DIFF_JOINED are the short options a value may be joined to.
+# An option word neither these nor DIFF_TAKES_NEXT name, a prefix of a known one included, which git may take as its
+# abbreviation, leaves a diff's shape unplaced, so it gives a checkout's bytes: git's options grow, and one the policy
+# does not know may take the next word as its value, as --ws-error-highlight does, or turn a driver back on, as an
+# abbreviated --textc does.
+DIFF_FLAGS = (
+    DIFF_LISTINGS
+    | (DIFF_PATCHES - DIFF_TAKES_NEXT)
+    | DIFF_FILES
+    | set(DIFF_DRIVERS)
+    | set(DIFF_DRIVERS.values())
+    | {"-a", "-b", "-w", "-W", "-R", "-D", "-z", "-r", "-t", "-s", "-M", "-C", "-B"}
+    | {
+        "--text",
+        "--no-patch",
+        "--no-renames",
+        "--no-color",
+        "--color",
+        "--no-abbrev",
+        "--abbrev",
+        "--full-index",
+        "--binary",
+        "--find-renames",
+        "--find-copies",
+        "--find-copies-harder",
+        "--break-rewrites",
+        "--irreversible-delete",
+        "--submodule",
+        "--ignore-submodules",
+        "--relative",
+        "--no-relative",
+        "--color-moved",
+        "--no-color-moved",
+        "--word-diff",
+        "--minimal",
+        "--patience",
+        "--histogram",
+        "--ignore-all-space",
+        "--ignore-space-change",
+        "--ignore-space-at-eol",
+        "--ignore-cr-at-eol",
+        "--ignore-blank-lines",
+        "--function-context",
+        "--indent-heuristic",
+        "--no-indent-heuristic",
+        "--stat",
+        "--numstat",
+        "--shortstat",
+        "--summary",
+        "--check",
+        "--exit-code",
+        "--quiet",
+        "--no-prefix",
+        "--default-prefix",
+        "--root",
+        "--no-commit-id",
+    }
+)
+DIFF_JOINED = frozenset({"-U", "-S", "-G", "-O", "-I", "-l", "-M", "-C", "-B"})
+# How an option word reads: one that takes no word after it, and one that takes the next word as its value.
+FLAG = "flag"
+TAKES_NEXT = "takes next"
 # The word after which git reads every word up to `--` as a revision, never an option, and `--`, after which it reads
 # every word as a path.
 DIFF_ENDS = "--end-of-options"
@@ -400,9 +464,14 @@ def _diff_gives(subcommand: str, words: Sequence[str]) -> str:
     shape this cannot place included."""
     before = list(words[: words.index(PATHS)]) if PATHS in words else list(words)
     ended = before.index(DIFF_ENDS) if DIFF_ENDS in before else len(before)
-    options = [word.partition("=")[0] for word in before[:ended] if word.startswith("-")]
+    given = [word for word in before[:ended] if word.startswith("-")]
+    options = [word.partition("=")[0] for word in given]
+    if DIFF_LISTINGS & set(options):
+        return ENTRIES
+    if any(_diff_option(word) is None for word in given):
+        return CHECKOUT
     patch = any(option in DIFF_PATCHES or option.startswith("-U") for option in options)
-    if DIFF_LISTINGS & set(options) or (subcommand in DIFF_PLUMBING and not patch):
+    if subcommand in DIFF_PLUMBING and not patch:
         return ENTRIES
     # diff applies each driver unless its negation is given last; the plumbing applies it only when it is.
     drivers_off = all(
@@ -430,12 +499,28 @@ def _last_of(options: Sequence[str], on: str, off: str) -> str | None:
     return given[-1] if given else None
 
 
+def _diff_option(word: str) -> str | None:
+    """How a diff reads an option word: FLAG for one DIFF_FLAGS names, given its value after `=` or joined to a short
+    option of DIFF_JOINED, or one DIFF_TAKES_NEXT names given its value after `=`; TAKES_NEXT for one DIFF_TAKES_NEXT
+    names given alone; and None for any other, which the policy does not know."""
+    name, equals, _ = word.partition("=")
+    if word.startswith("--"):
+        if name in DIFF_TAKES_NEXT:
+            return FLAG if equals else TAKES_NEXT
+        return FLAG if name in DIFF_FLAGS else None
+    if word in DIFF_TAKES_NEXT:
+        return TAKES_NEXT
+    if word in DIFF_FLAGS or (word[:2] in DIFF_JOINED and len(word) > 2):
+        return FLAG
+    return None
+
+
 def _diff_revisions(before: Sequence[str], ended: int, paths: bool, files: frozenset[str]) -> list[str] | None:
     """The revisions a diff's words before `--` name, or None when this cannot place them: with no `--` after them,
     where a word may name a path; past an option of `files`, those of DIFF_FILES that compare the index or the
-    working tree for this subcommand, one DIFF_TAKES_NEXT names given alone, or an abbreviation of either; or where a
-    word before DIFF_ENDS is a value, which may be an option, or a run of unread words. Each word between DIFF_ENDS
-    and `--` is a revision, whatever a value holds."""
+    working tree for this subcommand, or one that takes the next word as its value; or where a word before DIFF_ENDS
+    is a value, which may be an option, or a run of unread words. Each word between DIFF_ENDS and `--` is a revision,
+    whatever a value holds. Its options are known ones, as `_diff_gives` holds them."""
     if not paths or UNREAD_SPREAD in before:
         return None
     revisions: list[str] = []
@@ -447,19 +532,11 @@ def _diff_revisions(before: Sequence[str], ended: int, paths: bool, files: froze
         elif word.startswith(UNREAD_PART):
             return None
         elif word.startswith("-"):
-            name = word.partition("=")[0]
-            if name in files or word in DIFF_TAKES_NEXT or _abbreviates_diff(name):
+            if word.partition("=")[0] in files or _diff_option(word) == TAKES_NEXT:
                 return None
         else:
             revisions.append(word)
     return revisions
-
-
-def _abbreviates_diff(name: str) -> bool:
-    """Whether a long option's name is a proper prefix of one DIFF_FILES or DIFF_TAKES_NEXT names, which a git may take
-    for an abbreviation of it."""
-    spelled = {option for option in DIFF_FILES | DIFF_TAKES_NEXT if option.startswith("--")}
-    return name.startswith("--") and name not in spelled and any(option.startswith(name) for option in spelled)
 
 
 def _short_options(word: str) -> tuple[bool, bool]:
@@ -606,7 +683,10 @@ def _splices(tree: ast.Module, spliced: Mapping[str, tuple[str, ...]]) -> set[in
     """The module-level literals of the tuples a module splices into its own words, by the id of each literal: a diff
     such a literal holds is read where it is spliced, with its revisions, not as a reader of its own."""
     starred = {
-        node.value.id for node in ast.walk(tree) if isinstance(node, ast.Starred) and isinstance(node.value, ast.Name)
+        value.value.id
+        for node in ast.walk(tree)
+        for value in _read_values(node)
+        if isinstance(value, ast.Starred) and isinstance(value.value, ast.Name)
     }
     return {
         id(statement.value)
@@ -615,6 +695,16 @@ def _splices(tree: ast.Module, spliced: Mapping[str, tuple[str, ...]]) -> set[in
         and statement.value is not None
         and any(isinstance(target, ast.Name) and target.id in starred & set(spliced) for target in _targets(statement))
     }
+
+
+def _read_values(node: ast.AST) -> Sequence[ast.expr]:
+    """The values the policy reads as git's words at a node: a list's or a tuple's items, and the arguments of a call
+    that names git. A starred name anywhere else, as a helper's argument, is no splice of its words."""
+    if isinstance(node, ast.List | ast.Tuple):
+        return node.elts
+    if isinstance(node, ast.Call) and runtime_support.names_git(node.func):
+        return node.args
+    return ()
 
 
 def _targets(statement: ast.Assign | ast.AnnAssign) -> list[ast.expr]:
