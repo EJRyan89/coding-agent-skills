@@ -359,7 +359,8 @@ def change_of(arguments: Sequence[str]) -> str | None:
 
 
 def graphql_failure(payload: Any) -> GitHubError | None:
-    """The error a GraphQL response body reports, classified by its error types, or None when it reports none."""
+    """The error a GraphQL response body reports, classified by its error types, on one bounded line, or None when it
+    reports none."""
     errors = payload.get("errors") if isinstance(payload, dict) else None
     if not errors:
         return None
@@ -370,7 +371,7 @@ def graphql_failure(payload: Any) -> GitHubError | None:
     )
     kind: GitHubErrorKind = next((GRAPHQL_KINDS[name] for name in GRAPHQL_KINDS if name in types), "api")
     return GitHubError(
-        f"GraphQL request failed ({', '.join(types) or 'unknown'}): {messages}",
+        reason_line(f"GraphQL request failed ({', '.join(types) or 'unknown'}): {messages}"),
         kind=kind,
         retryable=kind in RETRYABLE_KINDS,
     )
@@ -704,7 +705,7 @@ class GitHubClient:
             message = reason_line(result.stderr) or f"gh {command[1]} failed with exit code {result.returncode}"
             if command[1] == "api":
                 reasons = [reason for reason in body_reasons(result.stdout) if reason not in message]
-                message = f"{message}: {'; '.join(reasons)}" if reasons else message
+                message = reason_line(f"{message}: {'; '.join(reasons)}") if reasons else message
             raise GitHubError(
                 message,
                 kind=kind,

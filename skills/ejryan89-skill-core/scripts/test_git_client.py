@@ -343,6 +343,7 @@ class ClientTests(unittest.TestCase):
             GitClient(runner).file_at("HEAD", "a file", directory="d")
         self.assertEqual("HEAD:a file: fatal: not a git repository: '.git'", str(context.exception))
         self.assertEqual(("not_repository", 128), (context.exception.kind, context.exception.returncode))
+        self.assertEqual("fatal: not a git repository: '.git'\n", context.exception.stderr)
         self.assertEqual(["git", "-C", "d", "cat-file", "blob", name], calls[1][0])
 
     def test_a_blob_failure_with_nothing_on_stderr_names_cat_file_and_its_exit_code(self) -> None:
@@ -452,6 +453,7 @@ class ClientTests(unittest.TestCase):
                 message, (kind, returncode) = refusal
                 self.assertEqual(message, str(context.exception))
                 self.assertEqual((kind, returncode), (context.exception.kind, context.exception.returncode))
+                self.assertEqual(listed.stderr if returncode else None, context.exception.stderr)
         runner, calls = scripted(GitResult(1, "", ""), GitResult(1, "", ""))
         self.assertIsNone(GitClient(runner).ref_commit("refs/heads/main", directory="d"), "absent")
         self.assertEqual(
@@ -464,6 +466,7 @@ class ClientTests(unittest.TestCase):
             GitClient(runner).ref_commit("refs/heads/main", directory="d")
         self.assertEqual("git show-ref: fatal: bad config line 1", str(context.exception))
         self.assertEqual(("git", 128), (context.exception.kind, context.exception.returncode))
+        self.assertEqual("fatal: bad config line 1\n", context.exception.stderr)
 
     def test_classifier_reads_literal_git_stderr(self) -> None:
         self.assertEqual("not_repository", classify_failure(NOT_A_REPOSITORY))

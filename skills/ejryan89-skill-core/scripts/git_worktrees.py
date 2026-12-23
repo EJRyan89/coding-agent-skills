@@ -70,6 +70,7 @@ def list_worktrees(client: GitClient, directory: str | Path) -> list[Worktree]:
                 f"git worktree list -z needs Git {versions.text(LIST_Z_GIT)} or newer; found {versions.text(found)}",
                 kind=exc.kind,
                 returncode=exc.returncode,
+                stderr=exc.stderr,
             ) from exc
         raise
     for field in listing.split("\0"):

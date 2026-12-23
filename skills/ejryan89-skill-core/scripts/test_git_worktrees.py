@@ -111,6 +111,7 @@ class WorktreeListingTests(RepositoryTestCase):
                 error, calls = self.listing_on(GitResult(0, printed, ""))
                 self.assertEqual(f"git worktree list -z needs Git 2.36 or newer; found {found}", str(error))
                 self.assertEqual((129, "git"), (error.returncode, error.kind))
+                self.assertEqual("error: unknown switch `z'\nusage: git worktree list [<options>]\n", error.stderr)
                 self.assertEqual(["git", "-C", "/hub", "--no-optional-locks", "version"], calls[1])
                 self.assertEqual(2, len(calls), "nothing read the listing in another form")
 
