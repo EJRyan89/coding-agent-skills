@@ -384,7 +384,11 @@ def table_assignment(tree: ast.Module, table: str = NOT_READ_TABLE) -> ast.stmt 
 
 def binds_table_name(scope: ast.AST, table: str = NOT_READ_TABLE) -> bool:
     """Whether a function's or a class's own body binds the name, making it a local one there rather than the table: a
-    parameter of any kind, a type parameter, or a name stored or deleted."""
+    parameter of any kind, a type parameter, or a name stored or deleted.
+
+    Limit: a name the body binds in any other way, by an except clause's `as`, an import, a nested function or class
+    of that name, or a match pattern, is not read as binding it, so a write to that local reads as one to the table
+    and is refused. No repository code binds NOT_READ so in a function or a class."""
     if table in type_parameter_names(scope):
         return True
     pending = list(ast.iter_child_nodes(scope))

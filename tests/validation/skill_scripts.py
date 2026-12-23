@@ -2122,7 +2122,9 @@ def _contract_exemption(tree: ast.Module) -> str | None:
     """A module's EXIT_CONTRACT_EXEMPT reason, "" when it has none, or None when it is not a non-empty string: the
     first top-level statement that binds the name, read through module_assignments, gives it alone where it assigns
     the name and nothing else, plainly or annotated, and any other binding of it, such as a chained or unpacking
-    assignment, reads as no reason."""
+    assignment, reads as no reason. One that a module-level if, try, or with binds is not read, on purpose: an
+    exemption is the module's whole answer to the contract, never one a branch may leave unbound, so such a module is
+    held to the contract as one with none."""
     for node in tree.body:
         if CONTRACT_EXEMPTION not in assigned_names(node):
             continue

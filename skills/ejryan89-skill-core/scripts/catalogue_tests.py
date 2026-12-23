@@ -130,7 +130,8 @@ def refusal(tree: ast.Module, name: str) -> str | None:
     functions = (ast.FunctionDef, ast.AsyncFunctionDef)
     if not owner:
         return None if any(isinstance(node, functions) and node.name == method for node in tree.body) else NO_TEST
-    node = next((node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == owner), None)
+    # The later of two classes of one name is the one Python binds it to, as class_refusal reads the class.
+    node = next((node for node in reversed(tree.body) if isinstance(node, ast.ClassDef) and node.name == owner), None)
     if node is None or not any(isinstance(child, functions) and child.name == method for child in node.body):
         return NO_TEST
     return class_refusal(tree, owner)

@@ -851,6 +851,46 @@ def test_a_class_is_refused_as_its_methods_are_and_a_class_the_suite_does_not_de
         }
 
 
+# A suite that defines a class of one name twice: Python binds the name to the later class, so pytest collects that one
+# alone, with its own methods.
+REDEFINED_SUITE = """
+import unittest
+
+
+class Plain(unittest.TestCase):
+    def test_first(self):
+        pass
+
+
+class Plain:
+    def test_second(self):
+        pass
+
+
+class Case:
+    def test_first(self):
+        pass
+
+
+class Case(unittest.TestCase):
+    def test_second(self):
+        pass
+"""
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Plain.test_first", catalogue_tests.NO_TEST),
+        ("Plain.test_second", catalogue_tests.UNCOLLECTED),
+        ("Case.test_first", catalogue_tests.NO_TEST),
+        ("Case.test_second", None),
+    ],
+)
+def test_a_class_defined_twice_is_read_as_its_later_definition_alone(name: str, expected: str | None) -> None:
+    assert catalogue_tests.refusal(python_reader.parse(REDEFINED_SUITE), name) == expected
+
+
 def test_each_refusal_names_its_cause() -> None:
     assert catalogue_tests.NO_TEST == "defines no test of that name"
     assert catalogue_tests.UNCOLLECTED == (

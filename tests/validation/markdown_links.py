@@ -606,8 +606,10 @@ def moved_path_problems(root: Path) -> list[str]:
     """Report each place a document, which is Markdown or any file under .github/, names a file of MOVED_OFF_ROOT
     from the repository root, where it no longer is, rather than by its path in its new folder.
 
-    A Markdown link's destination, in every form link_destinations reads one, is left to markdown_link_problems, which
-    reports one that names the old path missing, and a line that compiles a lock names the pins from their folder.
+    A Markdown file's link destination, in every form link_destinations reads one, is left to markdown_link_problems,
+    which reports one that names the old path missing; a link in a file under .github/ that is not Markdown, which
+    that policy does not read, is read here as any other text. A line that compiles a lock names the pins from their
+    folder.
 
     Limits: a path written from the root with `./`, as `./SECURITY.md`, is not read as the root path, and a URL to
     the repository's file, as `https://github.com/<owner>/<repo>/blob/main/SECURITY.md`, is not read, and
@@ -621,10 +623,11 @@ def moved_path_problems(root: Path) -> list[str]:
         if path.suffix.casefold() != ".md" and not name.startswith(".github/"):
             continue
         lines = text_lines(path.read_text(encoding="utf-8"))
-        # A Markdown link's destination, in every form CommonMark reads one, as link_destinations reads it, in a file
-        # under .github/ too, such as an issue form, whose values GitHub renders as Markdown.
+        # A Markdown link's destination, in every form CommonMark reads one, as link_destinations reads it, and only in
+        # Markdown, the files markdown_link_problems checks the destination of; in any other file a link's path is
+        # read here as any other.
         destinations: dict[int, list[tuple[int, int]]] = {}
-        for link in link_destinations(lines):
+        for link in link_destinations(lines) if path.suffix.casefold() == ".md" else []:
             destinations.setdefault(link.line, []).append((link.start, link.end))
         for number, line in enumerate(lines, start=1):
             if LOCK_COMPILE in line:

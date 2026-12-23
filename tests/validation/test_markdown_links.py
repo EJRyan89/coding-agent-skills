@@ -86,6 +86,19 @@ class MarkdownLinkPolicy(unittest.TestCase):
                 markdown_link_problems(root),
             )
 
+    def test_a_link_to_the_repository_root_itself_is_reported_with_one_that_climbs_out_as_the_policy_states(
+        self,
+    ) -> None:
+        # The policy's stated limit: link_target leaves the root itself unresolved, so a link to it is refused, never
+        # read as the root folder GitHub shows.
+        self.assertEqual(
+            [
+                "docs/guide.md:1 links to /, which leads out of the repository or to its root",
+                "docs/guide.md:2 links to .., which leads out of the repository or to its root",
+            ],
+            self.problems({"docs/guide.md": "See [the top](/).\nSee [up](..).\n"}),
+        )
+
     def test_fragments_follow_githubs_heading_slugs(self) -> None:
         # Backticks and punctuation go, underscores and hyphens stay, and a repeated heading is numbered.
         index = (
@@ -933,11 +946,15 @@ class MovedPathPolicy(unittest.TestCase):
             "docs/guide.md": "Climb to ../CODE_OF_CONDUCT.md for it.\n",
             ".github/workflows/validate.yml": "run: python -m pip install -r requirements-dev.txt\n",
             ".claude/skills/demo/SKILL.md": "Pinned in 'requirements-mutation.in'.\n",
+            # A link in a file that is not Markdown is no destination markdown_link_problems reads, so its path is
+            # read here as any other.
+            ".github/ISSUE_TEMPLATE/config.yml": "about: See [policy](<SECURITY.md>).\n",
         }
         self.assertEqual(
             [
                 ".claude/skills/demo/SKILL.md:1 names requirements-mutation.in, which moved to "
                 "requirements/requirements-mutation.in",
+                ".github/ISSUE_TEMPLATE/config.yml:1 names SECURITY.md, which moved to .github/SECURITY.md",
                 ".github/workflows/validate.yml:1 names requirements-dev.txt, which moved to "
                 "requirements/requirements-dev.txt",
                 "README.md:1 names CONTRIBUTING.md, which moved to .github/CONTRIBUTING.md",
