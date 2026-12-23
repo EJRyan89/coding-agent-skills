@@ -17,11 +17,13 @@ import file_presence
 import lessons_catalogue
 from evaluation_results import TableError, measured_scenarios
 from link_destinations import link_destinations
+from link_targets import link_target
 from markdown_sections import ATX_HEADING, code_spans, outside_fences
 from text_lines import text_lines
 from validation_support import (
     OPERATIONS_CONTRACT,
     REPOSITORY_ROOT,
+    collected_classes,
     listed,
     markdown_section,
     python_trees,
@@ -75,12 +77,13 @@ def markdown_link_problems(root: Path) -> list[str]:
 
     Links are read through ejryan89-skill-core's `link_destinations`, as every reader of a link destination reads them,
     so code blocks and spans are not links, and a destination is percent-decoded; URLs with a scheme are not checked.
-    Files Git ignores, and the session worktrees under .claude/worktrees/, are not read.
+    Each destination is resolved within the repository as GitHub resolves it, through `link_targets.link_target`: from
+    the linking file's folder, or from the repository root for one that opens with `/`, and one that climbs out of the
+    repository with `..` is reported as leading out of it. Files Git ignores, and the session worktrees under
+    .claude/worktrees/, are not read.
 
-    Limit: a destination is resolved on the file system, not within the repository as GitHub resolves it. One that
-    opens with `/` is read from the file system's root, so a link to `/docs/x.md` is reported missing however the
-    repository holds that file, and a `..` that climbs past the repository root leaves it, so a link to a file beside
-    the checkout passes. No document in the repository writes either.
+    Limit: a link to the repository's root folder itself, which `link_target` leaves unresolved, is reported with one
+    that climbs out. No document in the repository writes one.
     """
     problems: list[str] = []
     for path in sorted(repository_files(root), key=lambda path: path.relative_to(root).as_posix()):
@@ -91,7 +94,11 @@ def markdown_link_problems(root: Path) -> list[str]:
             if link.is_url:
                 continue
             number, target, fragment = link.line, link.url, link.fragment
-            destination = path.parent / link.path if link.path else path
+            resolved = link_target(name, link.posix_path)
+            if resolved is None:
+                problems.append(f"{name}:{number} links to {target}, which leads out of the repository or to its root")
+                continue
+            destination = root / resolved
             # A destination whose stat fails raises, never reads as one that does not exist or holds no heading.
             is_file = file_presence.is_present(destination, other_is_absent=True)
             if not is_file and not file_presence.is_directory(destination, other_is_absent=True):
@@ -155,9 +162,10 @@ def _test_names(body: list[ast.stmt]) -> set[str]:
 
 @dataclass
 class SuiteTests:
-    """The tests one Python file defines: each test function, a module-level function or a class's method named
-    `test...`, and each test class, a module-level class whose tests, its own or those of a base class the file
-    defines, are listed by its name. A helper is neither."""
+    """The tests one Python file defines: each test function, a module-level function or a method named `test...` of a
+    class pytest collects, as validation_support's collected_classes reads one, and each test class, such a class whose
+    tests, its own or those of a base class the file defines, are listed by its name. A helper is neither, and nor is
+    a method of a class pytest does not collect."""
 
     functions: set[str] = field(default_factory=set)
     classes: dict[str, set[str]] = field(default_factory=dict)
@@ -178,7 +186,7 @@ def _suite_tests(tree: ast.Module) -> SuiteTests:
         return _test_names(node.body).union(*(tests_of(base, seen) for base in inherited if base not in seen))
 
     suite = SuiteTests(functions=_test_names(tree.body))
-    for name in classes:
+    for name in sorted(collected_classes(tree)):
         methods = tests_of(name, set())
         if methods:
             suite.functions |= methods
@@ -598,8 +606,10 @@ def moved_path_problems(root: Path) -> list[str]:
     """Report each place a document, which is Markdown or any file under .github/, names a file of MOVED_OFF_ROOT
     from the repository root, where it no longer is, rather than by its path in its new folder.
 
-    A Markdown link's destination is left to markdown_link_problems, which reports one that names the old path
-    missing, and a line that compiles a lock names the pins from their folder.
+    A Markdown file's link destination, in every form link_destinations reads one, is left to markdown_link_problems,
+    which reports one that names the old path missing; a link in a file under .github/ that is not Markdown, which
+    that policy does not read, is read here as any other text. A line that compiles a lock names the pins from their
+    folder.
 
     Limits: a path written from the root with `./`, as `./SECURITY.md`, is not read as the root path, and a URL to
     the repository's file, as `https://github.com/<owner>/<repo>/blob/main/SECURITY.md`, is not read, and
@@ -612,11 +622,18 @@ def moved_path_problems(root: Path) -> list[str]:
             continue
         if path.suffix.casefold() != ".md" and not name.startswith(".github/"):
             continue
-        for number, line in enumerate(text_lines(path.read_text(encoding="utf-8")), start=1):
+        lines = text_lines(path.read_text(encoding="utf-8"))
+        # A Markdown link's destination, in every form CommonMark reads one, as link_destinations reads it, and only in
+        # Markdown, the files markdown_link_problems checks the destination of; in any other file a link's path is
+        # read here as any other.
+        destinations: dict[int, list[tuple[int, int]]] = {}
+        for link in link_destinations(lines) if path.suffix.casefold() == ".md" else []:
+            destinations.setdefault(link.line, []).append((link.start, link.end))
+        for number, line in enumerate(lines, start=1):
             if LOCK_COMPILE in line:
                 continue
             for found in ROOT_NAMED.finditer(line):
-                if line[: found.start()].endswith("]("):
+                if any(start <= found.start() and found.end() <= end for start, end in destinations.get(number, [])):
                     continue
                 moved = found.group(1)
                 problems.append(

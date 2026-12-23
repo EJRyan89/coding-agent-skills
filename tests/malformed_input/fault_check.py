@@ -2,8 +2,8 @@
 fault in a throwaway fixture, and judged.
 
 fault_runner.py runs the command under the fault and stops it, past any handler, if it starts a program other than
-git or the process probe fault_runner's PROBE_PROGRAMS names, macOS's /bin/ps, opens a network connection, or writes
-outside the temporary folder and the runtime folder private_folder keeps a script's state in,
+git or the process probe fault_runner's PROBE_PROGRAMS names, macOS's /bin/ps, forks, opens a network connection, or
+writes outside the temporary folder and the runtime folder private_folder keeps a script's state in,
 `private_folder.base()`, or inside this checkout, even where the temporary folder holds it. A run
 must reach its fault and end with a nonzero exit its docstring's exit table names, a line that names what failed and
 is its refusal, FAILED, led by a word its docstring names, or argparse's usage error at exit 2, which a remedy line may
@@ -431,14 +431,19 @@ def written_through(fault: str, target: Path | None) -> list[str]:
 
 
 def refuses(line: str, docstring: str, code: int) -> bool:
-    """Whether a line is a refusal's form: a FAILED line, one led by an upper-case word its docstring names, such as
-    ERROR or a finding's, or, for a run that exits 2, argparse's usage error, `<program>: error: <message>`, which
-    run_main passes through and every exit table names as a usage error. A remedy line may follow it, as the
-    deployer's does, so it need not be the last."""
+    """Whether a line is a refusal's form: a FAILED line, one led by an upper-case word of two letters or more its
+    docstring names, such as ERROR or a finding's, never a capital alone, such as the "A" or "I" that opens a prose
+    line and that nearly every docstring holds, or, for a run that exits 2, argparse's usage error,
+    `<program>: error: <message>`, which run_main passes through and every exit table names as a usage error. A remedy
+    line may follow it, as the deployer's does, so it need not be the last."""
     first = line.split()[0].rstrip(":")
     return (
         first == "FAILED"
-        or (first.isupper() and re.search(rf"(?<![\w-]){re.escape(first)}(?![\w-])", docstring) is not None)
+        or (
+            sum(map(str.isalpha, first)) > 1
+            and first.isupper()
+            and re.search(rf"(?<![\w-]){re.escape(first)}(?![\w-])", docstring) is not None
+        )
         or (code == exit_tables.USAGE and USAGE_ERROR.match(line) is not None)
     )
 

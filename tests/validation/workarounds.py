@@ -104,6 +104,7 @@ from duplication import DUPLICATION_ROOTS
 from memoized_walk import MemoizedWalk
 from path_containment import posix_within
 from python_checks import FORMAT_ROOTS, ISSUE_REFERENCE_EXCLUDED, file_comments
+from python_names import type_parameter_names
 from suite_names import is_suite_name
 from validation_support import (
     MODULE_SCOPE,
@@ -254,10 +255,13 @@ def checked(root: Path, path: Path) -> bool:
 
 
 def skip_problems(root: Path, files: list[Path]) -> list[str]:
-    """Each skip or expected-failure marker no SKIP_ALLOWED entry sanctions, each entry that sanctions nothing, and
-    each SKIP_ALLOWED that is not a dictionary of reasons."""
-    problems: list[str] = []
+    """Each skip or expected-failure marker no SKIP_ALLOWED entry sanctions, each entry that sanctions nothing, each
+    SKIP_ALLOWED that is not a dictionary of reasons, and that no Python file was read when none was, since a policy
+    that read nothing found nothing."""
     paths = sorted((path for path in files if checked(root, path)), key=lambda path: path.relative_to(root).as_posix())
+    if not paths:
+        return ["no Python file was read, so the SKIP_ALLOWED policy could not judge anything"]
+    problems: list[str] = []
     for _, name, tree in python_trees(paths, root, problems):
         allowance = module_allowance(tree, ALLOWANCE)
         if allowance is None:
@@ -294,9 +298,13 @@ def table_modules(root: Path, files: list[Path]) -> list[Path]:
 
 
 def not_read_problems(root: Path, files: list[Path]) -> list[str]:
-    """Each module-level NOT_READ of a reader or a policy that does not map each catalogue entry to its reason."""
+    """Each module-level NOT_READ of a reader or a policy that does not map each catalogue entry to its reason, and
+    that no module was read when none was, since a policy that read nothing found nothing."""
+    modules = table_modules(root, files)
+    if not modules:
+        return ["no module was read, so the NOT_READ policy could not judge anything"]
     problems: list[str] = []
-    for _, name, tree in python_trees(table_modules(root, files), root, problems):
+    for _, name, tree in python_trees(modules, root, problems):
         if module_allowance(tree, NOT_READ_TABLE) is None:
             problems.append(
                 f"{name} {NOT_READ_TABLE} must map each catalogue entry the module leaves unread to its reason, as a "
@@ -329,10 +337,14 @@ def suite_defines(root: Path, suites: set[str], path: str, test: str) -> str | N
 
 def catalogue_test_problems(root: Path, files: list[Path]) -> list[str]:
     """Each module-level CATALOGUE_TESTS that is no literal dictionary of texts, names a test its tracked suite does not
-    define, or is written after its assignment, and each module that binds NOT_READ but names no catalogue test."""
+    define, or is written after its assignment, each module that binds NOT_READ but names no catalogue test, and that
+    no module was read when none was, since a policy that read nothing found nothing."""
+    modules = table_modules(root, files)
+    if not modules:
+        return ["no module was read, so the CATALOGUE_TESTS policy could not judge anything"]
     problems: list[str] = []
     suites = {path.relative_to(root).as_posix() for path in files if path.suffix == ".py" and is_suite_name(path.name)}
-    for _, name, tree in python_trees(table_modules(root, files), root, problems):
+    for _, name, tree in python_trees(modules, root, problems):
         declared = catalogue_tests.declared(tree)
         if declared is None:
             problems.append(
@@ -383,7 +395,13 @@ def table_assignment(tree: ast.Module, table: str = NOT_READ_TABLE) -> ast.stmt 
 
 def binds_table_name(scope: ast.AST, table: str = NOT_READ_TABLE) -> bool:
     """Whether a function's or a class's own body binds the name, making it a local one there rather than the table: a
-    parameter of any kind, or a name stored or deleted."""
+    parameter of any kind, a type parameter, or a name stored or deleted.
+
+    Limit: a name the body binds in any other way, by an except clause's `as`, an import, a nested function or class
+    of that name, or a match pattern, is not read as binding it, so a write to that local reads as one to the table
+    and is refused. No repository code binds NOT_READ so in a function or a class."""
+    if table in type_parameter_names(scope):
+        return True
     pending = list(ast.iter_child_nodes(scope))
     while pending:
         node = pending.pop()
@@ -436,8 +454,10 @@ def table_writes(tree: ast.Module, name: str = NOT_READ_TABLE) -> list[int]:
             return
         if isinstance(node, ast.ClassDef):
             inner = declares_table_global(node, name) or (table_here and not binds_table_name(node, name))
+            # A class's type parameter is seen from the functions it defines, as its other names are not.
+            inherit = functions_inherit and name not in type_parameter_names(node)
             for child in ast.iter_child_nodes(node):
-                visit(child, inner, functions_inherit)
+                visit(child, inner, inherit)
             return
         written = written_expression(node)
         if id(node) not in held and written is not None and table(written, table_here):
@@ -450,11 +470,13 @@ def table_writes(tree: ast.Module, name: str = NOT_READ_TABLE) -> list[int]:
 
 
 def later_comment_problems(root: Path, files: list[Path]) -> list[str]:
-    """Each comment that leaves work for later, as path:line and the word."""
+    """Each comment that leaves work for later, as path:line and the word, and that no file was read when none was,
+    since a policy that read nothing found nothing."""
+    paths = sorted((path for path in files if checked(root, path)), key=lambda path: path.relative_to(root).as_posix())
+    if not paths:
+        return ["no Python file was read, so the later-comment policy could not judge anything"]
     problems: list[str] = []
-    for path in sorted(files, key=lambda path: path.relative_to(root).as_posix()):
-        if not checked(root, path):
-            continue
+    for path in paths:
         name = path.relative_to(root).as_posix()
         problems += [
             f"{name}:{token.start[0]} leaves {match.group(0)} in a comment; finish the work in this change, or file "
@@ -794,9 +816,12 @@ def duration_assertions(tree: ast.Module) -> list[int]:
 
 
 def clock_problems(root: Path, files: list[Path]) -> list[str]:
-    """Each assertion in a suite, or a helper module under tests/, that holds a clock duration."""
-    problems: list[str] = []
+    """Each assertion in a suite, or a helper module under tests/, that holds a clock duration, and that no such file
+    was read when none was."""
     paths = [path for path, _ in runner_files(root, files)]
+    if not paths:
+        return ["no suite or helper module was read, so the clock policy could not judge anything"]
+    problems: list[str] = []
     for _, name, tree in python_trees(paths, root, problems):
         problems += [
             f"{name}:{line} holds a clock duration in an assertion, a verdict a loaded runner skews; count the "
@@ -1033,11 +1058,14 @@ def mode_denials(tree: ast.Module, resolver: CallableResolver) -> list[tuple[int
 
 def user_problems(root: Path, files: list[Path]) -> list[str]:
     """Each read of the user in a suite or a helper module under tests/, and each mode a suite sets that refuses only
-    a user other than root outside a skip on the probe, but in the probe's own home."""
-    problems: list[str] = []
+    a user other than root outside a skip on the probe, but in the probe's own home, and that no such file was read
+    when none was."""
     read = [
         (path, suite) for path, suite in runner_files(root, files) if path.relative_to(root).as_posix() != PROBE_HOME
     ]
+    if not read:
+        return ["no suite or helper module was read, so the user policy could not judge anything"]
+    problems: list[str] = []
     suites = {path for path, suite in read if suite}
     for path, name, tree in python_trees([path for path, _ in read], root, problems):
         resolver = CallableResolver(tree)

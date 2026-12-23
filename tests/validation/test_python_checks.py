@@ -1683,6 +1683,7 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
             python_checks.resolve_problems,
             "from pathlib import Path\nimport source_ref\nfrom . import pins\n\n\n"
             f"def f(self, p):\n    return {call}\n",
+            "deployer/alpha.py",
             refused=False,
         )
         for form, call in (
@@ -1694,6 +1695,16 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
             ("path_containment's resolution", "path_containment.resolved_path(p)"),
         )
     },
+    # A relative import binds a module only as Python resolves it: not in a module of no package, and not past the top
+    # of the module's package, both of which Python refuses with an ImportError.
+    "a resolve of a name a relative import binds in a module of no package": _form(
+        python_checks.resolve_problems, "from . import pins\n\n\ndef f():\n    return pins.resolve()\n"
+    ),
+    "a resolve of a name a relative import climbing past its package's top binds": _form(
+        python_checks.resolve_problems,
+        "from ...up import helper\n\n\ndef f():\n    return helper.resolve()\n",
+        "tools/alpha.py",
+    ),
     "a resolve RESOLVE_ALLOWED sanctions": _form(
         python_checks.resolve_problems,
         "RESOLVE_ALLOWED = {'f': 'the path is a folder this run made'}\n\n\ndef f(p):\n    return p.resolve()\n",
@@ -1785,13 +1796,14 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
         "def f():\n    return LIB.Probe()\n",
         refused=False,
     ),
-    # "an expression statement that discards the result of ... `run_bounded`, ... `run_tool`, or `GitClient.run`, on a
-    # `GitClient` the module constructs or binds by assignment or annotation".
+    # "an expression statement that discards the result of ... `run_bounded`, ... `run_tool`, ... `program_output`, or
+    # `GitClient.run`, on a `GitClient` the module constructs or binds by assignment or annotation".
     **{
         f"a discarded {runner}": _form(discarded_result_problems, f"{imports}\n\n\ndef f(client):\n    {call}\n")
         for runner, imports, call in (
             ("run_bounded", "from bounded_process import run_bounded", "run_bounded(['x'], 60)"),
             ("run_tool", "from deployer import platform_support", "platform_support.run_tool(['x'])"),
+            ("program_output", "from job_pool import program_output", "program_output(['x'])"),
             (
                 "GitClient.run on a constructed client",
                 "from git_client import GitClient",
@@ -6056,6 +6068,75 @@ def test_git_separator_policy_reads_every_name_listing_its_catalogue_names(call:
         write_fixture_tree(root, {"skills/alpha/scripts/alpha.py": source})
         found = python_checks.git_separator_problems(root, sorted(root.rglob("*.py")))
     assert [problem.split(" ", 1)[0] for problem in found] == (["skills/alpha/scripts/alpha.py:2"] if refused else [])
+
+
+# Each listing of a checkout's untracked files, which names the AppleDouble sidecars macOS writes as files, refused
+# outside the two readings that leave them out; and the listings of none, which pass.
+@pytest.mark.parametrize(
+    ("call", "refused"),
+    [
+        pytest.param('client.output(["ls-files", "--others", "--exclude-standard", "-z"])', True, id="--others"),
+        pytest.param('client.output(["ls-files", "-z", "--oth"])', True, id="--others abbreviated"),
+        pytest.param('subprocess.run(["git", "ls-files", "-oz"])', True, id="-o in a bundle"),
+        pytest.param('git.output(["status", "--porcelain", "-z"])', True, id="status --porcelain"),
+        pytest.param('git.output(["status", "--porcelain=v2", "-z"])', True, id="status --porcelain=v2"),
+        pytest.param('git.output(["status", "-sz"])', True, id="status -sz"),
+        pytest.param('git.output(["status", "-sb", "-z"])', True, id="status -sb"),
+        pytest.param('git.output(["status", "--short", "-uall", "-z"])', True, id="status -uall"),
+        pytest.param('git.output(["status", "-z", "-uno", "-s", "-unormal"])', True, id="a later mode shows them"),
+        pytest.param('git.output(["status", "-z"])', True, id="status -z implies porcelain"),
+        pytest.param('git.output(["status", "-bz"])', True, id="status -bz"),
+        pytest.param('git.output(["status", "-zb"])', True, id="status -zb"),
+        pytest.param('git.output(["status", "--null"])', True, id="status --null"),
+        pytest.param('git.output(["status", "--nul"])', True, id="status --null abbreviated"),
+        pytest.param('git.output(["status", "-Msz"])', False, id="-M takes sz as its value"),
+        pytest.param('git.output(["status", "-zuno"])', False, id="-z with no untracked files"),
+        pytest.param('git.output(["status", "--porcelain", "--untracked-files=no", "-z"])', False, id="no mode"),
+        pytest.param('git.output(["status", "--porcelain", "-uno", "-z"])', False, id="-uno"),
+        pytest.param('git.output(["status", "-szuno"])', False, id="-uno ending a bundle"),
+        pytest.param('git.output(["status"])', False, id="status lists no names"),
+        pytest.param('client.output(["ls-files", "--cached", "-z"])', False, id="ls-files --cached"),
+        pytest.param('client.output(["ls-files", "-xo", "-z"])', False, id="-x takes o as its value"),
+        pytest.param('client.output(["ls-files", "-z", "--", "--others"])', False, id="a path after --"),
+    ],
+)
+def test_untracked_listing_policy_refuses_each_listing_of_untracked_names(call: str, refused: bool) -> None:
+    source = f"import subprocess\n\n\ndef listing(client, git):\n    {call}\n"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"tools/alpha.py": source})
+        found = python_checks.untracked_listing_problems(root, [root / "tools" / "alpha.py"])
+    assert [problem.split(" ", 1)[0] for problem in found] == (["tools/alpha.py:5"] if refused else [])
+
+
+def test_untracked_listing_policy_passes_the_homes_a_filtering_function_and_a_sanctioned_listing() -> None:
+    listing = 'client.output(["ls-files", "--others", "--exclude-standard", "-z"])'
+    files = {
+        "skills/ejryan89-skill-core/scripts/git_worktrees.py": f"def untracked_files(client):\n    return {listing}\n",
+        "tests/validation/validation_support.py": f"def untracked_paths(client):\n    return {listing}\n",
+        "skills/alpha/scripts/filtered.py": (
+            "import file_presence\n\n\ndef names(client, root):\n"
+            f'    listed = {listing}.split("\\0")\n'
+            "    return set(listed) - file_presence.untracked_sidecars(root, listed)\n"
+        ),
+        "skills/alpha/scripts/renamed.py": (
+            "from file_presence import untracked_sidecars as sidecars\n\n\ndef names(client, root):\n"
+            f'    listed = {listing}.split("\\0")\n    return set(listed) - sidecars(root, listed)\n'
+        ),
+        "tools/allowed.py": (
+            'UNTRACKED_ALLOWED = {"seen": "reads untracked files that are never a change", "stale": "nothing"}\n\n\n'
+            f"def seen(client):\n    return {listing}\n\n\ndef other(client):\n    return {listing}\n"
+        ),
+    }
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, files)
+        found = python_checks.untracked_listing_problems(root, sorted(root / name for name in files))
+    assert [problem.split(" ", 1)[0] for problem in found] == ["tools/allowed.py:9", "tools/allowed.py:"]
+    assert (
+        found[1]
+        == "tools/allowed.py: UNTRACKED_ALLOWED allows stale, which holds nothing it sanctions; remove the entry"
+    )
 
 
 # A name listing's words read as git reads them: an option's value is never read as -z, --null, -q, or

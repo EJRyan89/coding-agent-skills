@@ -44,9 +44,10 @@ import errno
 import fnmatch
 import os
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path, PureWindowsPath
 
+import apple_double
 import folder_walk
 from device_names import is_reserved_device_name
 from path_containment import resolved_path
@@ -275,6 +276,31 @@ def listed(folder: Path) -> list[Path]:
     cannot list, a missing one included, but the AppleDouble sidecars the module names, which are the system's, not
     the folder's. An entry is examined only when its name starts with `._` and its sibling is listed."""
     return sorted(Path(entry.path) for entry in _without_sidecars(_entries(folder)))
+
+
+def untracked_sidecars(root: Path, names: Iterable[str]) -> frozenset[str]:
+    """The names among `names`, each a path git lists as untracked, from `root` and in forward slashes, that `listed`
+    leaves out as AppleDouble sidecars: what every reader of a checkout's untracked files drops, so a sidecar macOS
+    writes on a FAT, exFAT, or SMB volume, which no ignore rule names, is no change. A tracked name is never passed,
+    so a sidecar committed by mistake stays a change. Only a name whose last part starts with `._` is examined, each
+    folder is listed once, and a name whose folder cannot be listed, or that its folder no longer holds, is kept, so
+    its own reader reports what it meets."""
+    folders: dict[str, frozenset[str]] = {}
+    found: set[str] = set()
+    for name in names:
+        folder, _, last = name.rpartition("/")
+        if not last.startswith(apple_double.PREFIX):
+            continue
+        if folder not in folders:
+            try:
+                entries = _entries(root / folder)
+            except OSError:
+                entries = []
+            kept = {entry.name for entry in _without_sidecars(entries)}
+            folders[folder] = frozenset(entry.name for entry in entries if entry.name not in kept)
+        if last in folders[folder]:
+            found.add(name)
+    return frozenset(found)
 
 
 def _without_sidecars(entries: list[os.DirEntry[str]]) -> list[os.DirEntry[str]]:

@@ -57,13 +57,15 @@ DISTRIBUTION_POPPLER = (
     "pdftotext version 24.02.0\nCopyright 2005-2024 The Poppler Developers - http://poppler.freedesktop.org\n"
     "Copyright 1996-2011, 2022 Glyph & Cog, LLC\n"
 )
-# What check and each refusal add to the providers' floors: nothing on Windows, and on Linux, where a distribution's
-# Poppler keeps a version below its floor as it backports fixes, the Xpdf command-line tools.
+# What check and each refusal add to the providers' floors: nothing on Windows; on macOS, Homebrew's Poppler, which
+# meets its floor; and on Linux, where a distribution's Poppler keeps a version below its floor as it backports fixes,
+# the Xpdf command-line tools.
 LINUX_HINT = (
     "a distribution's Poppler keeps a version below its floor as it backports fixes, so install the Xpdf command-line "
     "tools from https://www.xpdfreader.com/download.html"
 )
-HINT = "" if sys.platform == "win32" else f"; {LINUX_HINT}"
+MACOS_HINT = "Homebrew's Poppler meets its floor, so run brew install poppler"
+HINT = {"win32": "", "darwin": f"; {MACOS_HINT}"}.get(sys.platform, f"; {LINUX_HINT}")
 INSTALL = f"install Xpdf 4.06 or newer or Poppler 26.10.0 or newer{HINT}"
 BUNDLE = {"operations": {"members": ["reviewer"]}}
 INSTALLED = {
@@ -1629,9 +1631,18 @@ class CodexSandboxProbeTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 found, calls = self.mode(platform_support.ToolResult(0, prompt_input(mode)))
                 self.assertEqual(tools.CodexSandbox(mode), found)
-                self.assertEqual(
-                    [["C:/tools/codex.exe", "debug", "prompt-input", "-c", "sandbox_mode=workspace-write"]], calls
-                )
+                # Codex's own --sandbox flag, before the subcommand, which takes none, in place of the -c
+                # sandbox_mode override Codex deprecated.
+                probe = ["C:/tools/codex.exe", "--sandbox", "workspace-write", "debug", "prompt-input"]
+                self.assertEqual([probe], calls)
+
+    def test_the_deployable_workflow_runs_the_probe_check_runs(self) -> None:
+        # The workflow's Windows job spells the probe in PowerShell; it is held to the command check builds, so a
+        # change to one is a change to both.
+        workflow = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "deployable.yml"
+        probes = [line.strip() for line in workflow.read_text(encoding="utf-8").splitlines() if "prompt-input" in line]
+        probe = " ".join(tools.codex_sandbox_command("codex"))
+        self.assertEqual([f"$probe = ({probe} 2>&1 | Out-String)"], [line for line in probes if "$probe" in line])
 
     def test_a_failed_or_silent_probe_names_no_mode_and_says_why_on_one_line_or_by_its_exit_code(self) -> None:
         failed = "codex debug prompt-input failed with exit code"

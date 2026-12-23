@@ -511,6 +511,31 @@ def disposition_expectation(spec: Mapping[str, object]) -> Expectation:
     return Expectation(f"disposition {spec['entry']} {disposition}", check)
 
 
+# A review comment's id, as a run numbers a fixture's threads: C1, C2, and so on, in pull.json's order.
+COMMENT_ID = re.compile(r"C[1-9][0-9]*")
+
+
+def _comment(value: object) -> str:
+    if not isinstance(value, str) or COMMENT_ID.fullmatch(value) is None:
+        raise ScenarioError(f"comment must look like C1, not {quote(str(value))}")
+    return value
+
+
+def comment_disposition_expectation(spec: Mapping[str, object]) -> Expectation:
+    """The review's disposition of one review comment, a thread of the fixture's pull request, is `disposition`."""
+    _fields(spec, {"kind", "comment", "disposition"})
+    comment = _comment(spec["comment"])
+    disposition = _choice(spec["disposition"], DISPOSITIONS, "disposition")
+
+    def check(record: Record) -> str | None:
+        given = {item["comment_id"]: item["disposition"] for item in record.get("comment_dispositions", [])}
+        if comment not in given:
+            return f"this review gave {comment} no disposition"
+        return None if given[comment] == disposition else f"{comment} is {given[comment]}"
+
+    return Expectation(f"comment_disposition {comment} {disposition}", check)
+
+
 def repeats_expectation(spec: Mapping[str, object]) -> Expectation:
     _fields(spec, {"kind", "path", "lines", "entry"})
     path, lines = _path(spec["path"]), _lines(spec["lines"])
@@ -699,6 +724,7 @@ KINDS: dict[str, Callable[[Mapping[str, Any]], Expectation]] = {
     "not_run": not_run_expectation,
     "ledger": ledger_expectation,
     "disposition": disposition_expectation,
+    "comment_disposition": comment_disposition_expectation,
     "repeats": repeats_expectation,
 }
 
@@ -1660,6 +1686,7 @@ def review_scenario(skill: str, directory: Path, spec: Mapping[str, object], mod
     _clean_verdict(spec["expectations"], mode)
     _listed_categories(spec["expectations"], finding_categories(spec, directory, checkout))
     _listed_sources(spec["expectations"], finding_sources(spec, directory, checkout))
+    _commented(spec["expectations"], directory, document)
     scenario = Scenario(
         skill=str(spec["skill"]),
         name=directory.name,
@@ -1681,6 +1708,30 @@ def review_scenario(skill: str, directory: Path, spec: Mapping[str, object], mod
     _quotable(scenario, spec, checkout)
     _judged(scenario, spec, checkout)
     return scenario
+
+
+def _commented(expectations: Sequence[Mapping[str, Any]], directory: Path, document: Path | None) -> None:
+    """Refuse a `comment_disposition` no review could judge: one in a document scenario, whose review answers no
+    review comment, and one naming a comment past the fixture's threads, which a run numbers C1, C2, and so on in
+    pull.json's order. The load has already read pull.json for its manifest_path, which refused one it cannot read or
+    that is not an object, so the read here meets neither."""
+    comments = [str(item["comment"]) for item in expectations if item["kind"] == "comment_disposition"]
+    if not comments:
+        return
+    if document is not None:
+        raise ScenarioError(
+            f"comment_disposition {comments[0]} judges no comment: a document scenario's review answers no review "
+            "comment"
+        )
+    threads = json_reader.read_file(directory / "pull.json").get("threads")
+    count = len(threads) if isinstance(threads, list) else 0
+    holds = "no thread" if not count else "1 thread, C1" if count == 1 else f"{count} threads, C1-C{count}"
+    for comment in comments:
+        if int(comment[1:]) > count:
+            raise ScenarioError(
+                f"comment_disposition {comment} judges no comment: the fixture's pull.json holds {holds}, and a run "
+                "numbers its threads C1, C2, and so on in order"
+            )
 
 
 def prepare_arguments(scenario: Scenario, fixture: Path | None = None) -> list[str]:

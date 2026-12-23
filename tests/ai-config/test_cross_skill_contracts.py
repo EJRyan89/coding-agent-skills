@@ -353,7 +353,7 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn("`docs/skill-evaluations.md`", change_skill)
         self.assertIn("python tools/runtime_prompts.py --write", change_skill)
         self.assertIn("`runtime_support`", change_skill)
-        self.assertIn("arguments or status lines", change_skill)
+        self.assertIn("arguments, status lines, or exit codes", change_skill)
         self.assertTrue((REPOSITORY_ROOT / "tools/skill_evals.py").is_file())
         # Each run calls a model, so neither the runner nor a policy check may start it.
         runner = [

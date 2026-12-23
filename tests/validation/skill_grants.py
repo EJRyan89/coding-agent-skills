@@ -73,7 +73,21 @@ CHECKOUT_PARSER = "tools.checkout.checkout_root"
 # The option a repository tool grants a Claude Code session tools with, and the text of one whole grant: a tool's
 # name, and the pattern its parentheses hold.
 ALLOWED_TOOLS_OPTION = "--allowedTools"
+# Each spelling claude --help lists for an option that takes a list of tools, by what its one value holds: the grants a
+# session runs unasked, the tools it may not use, and the built-in tools it has. Each takes its list the same way, so
+# each takes one value; only the grants are held to the pattern rules, since naming a tool to deny or to have approves
+# nothing.
+TOOL_OPTIONS = {
+    ALLOWED_TOOLS_OPTION: "grants",
+    "--allowed-tools": "grants",
+    "--disallowedTools": "tools",
+    "--disallowed-tools": "tools",
+    "--tools": "tools",
+}
 GRANT_TEXT = re.compile(r"[A-Za-z_][\w-]*(?:\(.*\))?", re.DOTALL)
+# The one function that joins a session's grants into the one --allowedTools value Claude Code advises, since it stops
+# a launch on some lists given as several values.
+GRANT_LIST = "tools.claude_grants.grant_list"
 
 
 def shipped_skill_files(root: Path) -> list[Path]:
@@ -337,37 +351,105 @@ def _passed_grants(values: list[ast.expr], functions: dict[str, ast.FunctionDef]
     return grants, unreadable
 
 
+def _option_values(values: list[ast.expr]) -> list[ast.expr]:
+    """The values a command line gives an option: those before the next option."""
+    taken: list[ast.expr] = []
+    for value in values:
+        text = _text(value)
+        if text is not None and text.startswith("--"):
+            break
+        taken.append(value)
+    return taken
+
+
+def _joined_grants(argument: ast.expr, functions: dict[str, ast.FunctionDef]) -> tuple[list[str], list[str]]:
+    """The grants grant_list joins: a list or a tuple of them, each read as a value after --allowedTools is, or a call
+    of a module function each string of which is one, with the source of what this policy cannot read as grants."""
+    if isinstance(argument, ast.List | ast.Tuple):
+        return _passed_grants(argument.elts, functions)
+    if isinstance(argument, ast.Call) and isinstance(argument.func, ast.Name) and argument.func.id in functions:
+        built = _function_grants(functions[argument.func.id])
+        if built is not None:
+            return built, []
+    return [], [ast.unparse(argument)]
+
+
 def tool_grant_problems(root: Path) -> list[str]:
     """Report each grant a tools/ module passes to a Claude Code session with --allowedTools that the skill grant
-    rules refuse, and each value after the option this policy cannot read as grants.
+    rules refuse, each value after the option this policy cannot read as grants, and each of TOOL_OPTIONS given other
+    than one value.
 
     A session started with these grants runs them without asking, as a skill's allowed-tools do, so they are held to
-    the same rules: each script by its path, never a * that continues one, in both shells. Each value is a string or
-    an f-string that is one whole grant, or a starred call of a function the module defines, each string of which,
-    but its docstring, is one; a value an f-string fills in is read as its name, so the module fills in no text that
-    holds a *.
+    the same rules: each script by its path, never a * that continues one, in both shells. Each option of TOOL_OPTIONS
+    takes one value, since Claude Code stops a launch on some lists given as several, so none, more than one, a
+    starred call that spreads into several, or the option fused to its value by =, which this does not read, is
+    refused. A grant option's value is one whole grant, a string or an f-string, or a call of GRANT_LIST, through the
+    module's imports, on a list or a tuple of such strings or on a call of a function the module defines, each string
+    of which, but its docstring, is one; a value an f-string fills in is read as its name, so the module fills in no
+    text that holds a *. Not read, a stated limit no module here writes: a command built by appending or extending,
+    as `command.append("--allowedTools")`, since the option and its value are then no list or tuple's items.
     """
     problems: list[str] = []
     for _, name, tree in python_trees(file_presence.matching(root / "tools", "**/*.py"), root, problems):
         functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+        aliases = import_aliases(tree)
         for display in ast.walk(tree):
             if not isinstance(display, ast.List | ast.Tuple):
                 continue
             for index, item in enumerate(display.elts):
-                if _text(item) != ALLOWED_TOOLS_OPTION:
-                    continue
-                grants, unreadable = _passed_grants(display.elts[index + 1 :], functions)
-                problems += [
-                    f"{name}:{item.lineno} passes {source} to {ALLOWED_TOOLS_OPTION}, which this policy cannot read "
-                    f"as grants; write each grant as a string or an f-string, or return them from a function of the "
-                    f"module; see {GRANTS_DOC}"
-                    for source in unreadable
-                ]
-                for line in skill_inventory.grant_findings(skill_inventory.allowed_entries(grants), []):
-                    kind, _, detail = line.partition(" ")
-                    problem = pattern_problem(f"{name}:{item.lineno}", kind, detail)
-                    if problem is not None:
-                        problems.append(problem)
+                text = _text(item)
+                where = f"{name}:{item.lineno}"
+                fused = next((option for option in TOOL_OPTIONS if text and text.startswith(f"{option}=")), None)
+                if fused is not None:
+                    problems.append(
+                        f"{where} passes {text!r} to Claude Code, {fused} fused to its value by =, which this policy "
+                        f"cannot read; give {fused} its one value as the item after it; see {GRANTS_DOC}"
+                    )
+                elif text in TOOL_OPTIONS:
+                    problems += _tool_option_problems(where, text, display.elts[index + 1 :], functions, aliases)
+    return problems
+
+
+def _tool_option_problems(
+    where: str, option: str, after: list[ast.expr], functions: dict[str, ast.FunctionDef], aliases: dict[str, str]
+) -> list[str]:
+    """What tool_grant_problems refuses in the one value `option`, at `where`, takes from the items `after` it."""
+    noun = TOOL_OPTIONS[option]
+    values = _option_values(after)
+    if not values:
+        return [
+            f"{where} passes no value to {option}; give it the {noun} as one value with {GRANT_LIST}; see {GRANTS_DOC}"
+        ]
+    if len(values) > 1 or isinstance(values[0], ast.Starred):
+        sources = ", ".join(ast.unparse(value) for value in values)
+        return [
+            f"{where} passes {sources} to {option} as separate values, which Claude Code stops a launch on for some "
+            f"lists; join the {noun} into one value with {GRANT_LIST}; see {GRANTS_DOC}"
+        ]
+    if noun != "grants":
+        return []
+    value = values[0]
+    joined = (
+        isinstance(value, ast.Call)
+        and qualified_name(value.func, aliases) == GRANT_LIST
+        and len(value.args) == 1
+        and not value.keywords
+    )
+    grants, unreadable = (
+        _joined_grants(value.args[0], functions)
+        if joined and isinstance(value, ast.Call)
+        else _passed_grants([value], functions)
+    )
+    problems = [
+        f"{where} passes {source} to {option}, which this policy cannot read as grants; write each grant as a string "
+        f"or an f-string, in a list grant_list joins or returned from a function of the module; see {GRANTS_DOC}"
+        for source in unreadable
+    ]
+    for line in skill_inventory.grant_findings(skill_inventory.allowed_entries(grants), []):
+        kind, _, detail = line.partition(" ")
+        problem = pattern_problem(where, kind, detail)
+        if problem is not None:
+            problems.append(problem)
     return problems
 
 

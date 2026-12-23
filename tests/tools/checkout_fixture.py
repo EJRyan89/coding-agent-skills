@@ -22,16 +22,34 @@ def another_remote(branch: str, remote: str) -> str:
     )
 
 
+# The step each refusal of tools/checkout_trust.py ends with, after its cause.
+PULL_REQUEST_STEP = "check out a branch of your own, one that follows origin or nothing, and run it from there"
+DETACHED_STEP = (
+    "if the commit is your own, run git switch -c <branch> to put it on a branch of your own, or push it to a branch"
+    " of origin"
+)
+NOT_A_BRANCH_STEP = "check out a branch with git switch <branch>, then run it again"
+UPSTREAM_STEP = "if the branch is your own, run git branch --unset-upstream"
+UNREADABLE_STEP = "check that git can read the checkout, then run it again"
+
+
+def repeated_setting_step(branch: str, key: str) -> str:
+    """The step a branch that sets `key` more than once is refused with."""
+    return f"keep one value: run git config --unset-all branch.{branch}.{key}, then set the one you mean"
+
+
 # Each way a checkout follows another repository's pull request, or cannot be told from one, with the reason
 # tools/checkout_trust.py gives. A branch pushed to the user's own fork with -u follows that fork's branch, as
 # gh pr checkout tracks another author's pull request from a fork, so it is refused too.
 FOREIGN = {
-    "pull-request-ref": "its branch main follows refs/pull/7/head, a pull request's ref",
-    "pull-request-ref-on-another-remote": "its branch main follows refs/pull/7/head, a pull request's ref",
+    "pull-request-ref": f"its branch main follows refs/pull/7/head, a pull request's ref; {PULL_REQUEST_STEP}",
+    "pull-request-ref-on-another-remote": (
+        f"its branch main follows refs/pull/7/head, a pull request's ref; {PULL_REQUEST_STEP}"
+    ),
     "another-remote": another_remote("main", "someone"),
     "own-fork": another_remote("main", "fork"),
-    "detached-unheld": "its HEAD is detached at a commit no branch of origin holds",
-    "detached-mirrored-pull-request": "its HEAD is detached at a commit no branch of origin holds",
+    "detached-unheld": f"its HEAD is detached at a commit no branch of origin holds; {DETACHED_STEP}",
+    "detached-mirrored-pull-request": f"its HEAD is detached at a commit no branch of origin holds; {DETACHED_STEP}",
 }
 
 # The fetch refspec git clone gives origin, and the one that mirrors its pull requests' heads beside its branches.

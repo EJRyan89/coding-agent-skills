@@ -78,6 +78,7 @@ from test_review_documents import (
 from test_review_pipeline import checked_run_list, claim
 from test_review_post import NODE, OVER_LIMIT, FakeGitHub, PostFixture
 from test_review_source import short_alias, short_name
+from test_review_state import kept_out
 
 REPOSITORY = "example/one"
 NUMBER = 12
@@ -3847,7 +3848,7 @@ class ConcurrentReviewTests(AdversarialFixture):
         failed = [name for name, error in outcomes.items() if error is not None]
         self.assertEqual(1, len(failed), outcomes)
         self.assertRegex(str(outcomes[failed[0]]), "^Review version changed concurrently", "it took the lock")
-        self.assertEqual([], list((self.archive / ".locks").iterdir()), "no lock is left behind")
+        self.assertEqual([], kept_out((self.archive / ".locks").iterdir()), "no lock is left behind")
         self.assertEqual([1], list_versions(pull_directory(self.archive, REPOSITORY, NUMBER)))
         loser = (first if failed == ["first"] else second)["run"]
         code, out, err = self.main("unfinalized", "--run", str(loser))

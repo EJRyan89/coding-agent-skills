@@ -20,9 +20,11 @@ import argparse
 import contextlib
 import io
 import itertools
+import json
 import pkgutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -383,6 +385,24 @@ def _write_briefs(folder: Path) -> object:
         )
 
 
+def _remove_briefs(folder: Path) -> object:
+    """A briefs folder that cannot itself be removed once its marker is gone, whose marker cannot be put back: the
+    removal ends with the rmdir's reason, and the folder is left empty."""
+    del folder  # remove_briefs takes only a folder directly in the temporary directory
+    directory = Path(tempfile.mkdtemp(prefix=audit_repository.BRIEFS_PREFIX, dir=tempfile.gettempdir()))
+    resolved = audit_repository.resolved_path(directory)
+    try:
+        marker = {"directory": resolved.as_posix()}
+        (resolved / audit_repository.BRIEFS_MARKER).write_text(json.dumps(marker), encoding="utf-8")
+        with mock.patch("pathlib.Path.rmdir", side_effect=OSError("in use")):
+            outcome = raised(audit_repository.AuditError, lambda: audit_repository.remove_briefs(directory))
+        return outcome.replace(resolved.as_posix(), "<briefs>"), sorted(entry.name for entry in resolved.iterdir())
+    finally:
+        for entry in resolved.iterdir():
+            entry.unlink()
+        resolved.rmdir()
+
+
 def _write_json(folder: Path) -> object:
     path = folder / "record.json"
     return raised(OSError, lambda: audit_repository.write_json(path, {})), path.exists()
@@ -395,7 +415,8 @@ REFUSALS: tuple[Row, ...] = (
         lambda folder: forward(
             raised(DeployError, lambda: deployable_report._write_results(folder / "results.json", [])), folder
         ),
-        f"DeployError: ERROR: Cannot write the results file: <tmp>/results.json: {REASON}",
+        f"DeployError: ERROR: Cannot write the results file: <tmp>/results.json: {REASON}\n"
+        "Check that you can write --results and the folder that holds it, then run the command again.",
     ),
     Row("tools.context_probe.main", DUMPS, _context_probe, (1, "FAILED JsonWriteRefused\n", "")),
     Row("tools.new_skill.main", "tools.new_skill.scaffold", _new_skill(), (2, "", f"FAILED {REASON}\n")),
@@ -493,7 +514,7 @@ REFUSALS: tuple[Row, ...] = (
             printed(
                 FOUND,
                 ("Selected 1 item (1 skill):", "  alpha"),
-                ("Rendered and validated in memory (dry run).",),
+                # The dry run's success line follows its last read of the home, so a refusal there comes first.
                 (f"ERROR: Could not finish the dry run: {REASON}", DEBUG_HINT),
             ),
         ),
@@ -642,6 +663,7 @@ REFUSALS: tuple[Row, ...] = (
         _write_briefs,
         f"AuditError: cannot write the briefs marker <tmp>/briefs/{audit_repository.BRIEFS_MARKER}: {REASON}",
     ),
+    Row("audit_repository.remove_briefs", DUMPS, _remove_briefs, ("AuditError: cannot remove <briefs>: in use", [])),
 )
 
 

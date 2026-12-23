@@ -1,4 +1,5 @@
-"""Every deploy.py command exits 130 when cancelled by Ctrl+C or by the end of input at a prompt, changing nothing."""
+"""Every deploy.py command exits 130 when cancelled by Ctrl+C or by the end of input at a prompt, changing nothing but
+a recovery that keeps its journal and a stale lock it reclaimed."""
 
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from harness import (
     install_entry,
     interrupting,
     journal_line,
+    lock_entries,
 )
 
 from deployer import fsops, hashing, platform_support
@@ -128,7 +130,7 @@ class CancellationTests(DeployerTestCase):
                     self.assert_cancelled(
                         self.deploy_with_dead_holder("--all", changes_home=TAKES_THE_LOCK if stale else ""), CANCELLED
                     )
-                self.assertEqual([], sorted(path.name for path in self.lock_dir.parent.glob(".deploy.lock*")))
+                self.assertEqual([], lock_entries(self.paths))
                 self.assertFalse(self.manifest_file.exists())
                 result = self.deploy_with_dead_holder("--all")
                 self.assertEqual(0, result.code, result.output)

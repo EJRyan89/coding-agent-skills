@@ -39,6 +39,13 @@ from deployer import platform_support
 from tools.checkout import ROOT_HELP, checkout_root
 from tools.stale_lines import report
 
+DUPLICATION_ALLOWED = {
+    "WRITE_COMMAND": (
+        ".claude/skills/change-skill/scripts/change_skill.py names it among what a change owes, and runs without "
+        "the deployer, which this module imports"
+    ),
+}
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 WRITE_COMMAND = "python tools/audit_rules.py --write"
 # Each of audit-skill's rule files, and where core keeps its copy: beside each other, so the rules' "beside this file"

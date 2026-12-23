@@ -327,6 +327,15 @@ class SkillsDirectoryHoldingTests(unittest.TestCase):
         self.assertEqual(self.source, skills_directory_holding(inside / ".." / "other" / "x"))
         self.assertIsNone(skills_directory_holding(inside / ".." / ".." / "beside skills"))
 
+    def test_a_spelling_a_file_system_merges_with_a_skills_directory_s_names_it(self) -> None:
+        # The long s, U+017F, which APFS opens as `s`, so `.claude/<long s>kills` is the real `.claude/skills` there.
+        long_s = "\N{LATIN SMALL LETTER LONG S}"
+        for root in (self.home / ".claude" / "skills", self.home / ".agents" / "skills", self.source):
+            for name in (f"{long_s}kills", "SKILLS"):
+                path = root.parent / name / "review-prs" / "config.json"
+                with self.subTest(path=path):
+                    self.assertEqual(root, skills_directory_holding(path))
+
     def test_a_path_outside_every_skills_directory_is_none(self) -> None:
         for path in (self.root / "elsewhere" / "out.json", self.home / ".claude" / "skills-old" / "x", self.home):
             with self.subTest(path=path):

@@ -74,6 +74,40 @@ def test_the_needs_follow_from_grants_start_hooks_tools_and_git() -> None:
     assert runtime_support.frontmatter_needs([], False, git_subcommands=frozenset({"fetch"})) == {"sandbox-network"}
 
 
+@pytest.mark.parametrize(
+    ("grant", "needs"),
+    [
+        ('Bash(bash "${CLAUDE_SKILL_DIR}/scripts/update.sh" *)', {"git-bash"}),
+        ('PowerShell(bash "${CLAUDE_SKILL_DIR}/scripts/update.sh" *)', {"git-bash"}),
+        ("Bash(bash:*)", {"git-bash"}),
+        ("Bash(bash)", {"git-bash"}),
+        ("PowerShell(BASH.exe ./x.sh *)", {"git-bash"}),
+        ("Bash(bashful *)", set()),
+        ('Bash(python -B "${CLAUDE_SKILL_DIR}/scripts/x.py" *)', set()),
+        ("Bash(/usr/bin/bash x.sh)", set()),
+        ("Bash", set()),
+        ("Read", set()),
+    ],
+)
+def test_a_grant_that_starts_bash_by_its_bare_name_needs_git_bash(grant: str, needs: set[str]) -> None:
+    # On Windows a bare `bash` is Git Bash only in Claude Code's Bash tool; PowerShell, where Codex and Copilot CLI run
+    # commands there, may find WSL's bash or none.
+    assert runtime_support.frontmatter_needs([grant], False) == needs
+
+
+def test_only_claude_code_offers_git_bash_and_the_declaration_follows() -> None:
+    assert "git-bash" in runtime_support.CAPABILITIES
+    offered = {runtime for runtime, offers in runtime_support.RUNTIME_CAPABILITIES.items() if "git-bash" in offers}
+    assert offered == {"claude-code"}
+    declared = runtime_support.declaration({"git-bash"})
+    assert declared["claude-code"] == "full"
+    for runtime in ("codex", "copilot-cli"):
+        value = declared[runtime]
+        assert isinstance(value, dict)
+        assert value["level"] == "partial"
+        assert value["needs"] == ["git-bash"]
+
+
 # A subcommand no literal names, recorded as the word that stands for it, may be any subcommand, one that reaches a
 # remote included; a subcommand a literal names reaches one only when it is one of NETWORK_GIT_SUBCOMMANDS.
 @pytest.mark.parametrize(

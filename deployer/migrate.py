@@ -6,7 +6,7 @@ from pathlib import Path
 
 import file_presence
 
-from . import hashing, journal, platform_support, source, state_files
+from . import hashing, journal, manifest, platform_support, source, state_files
 from .context import Context
 from .errors import DeployError, see_recovery
 from .kinds import AGENT_KIND, KINDS, SHARED, SKILL, ItemKind
@@ -40,7 +40,7 @@ def _migration_candidates(context: Context, old_entry: SourceEntry, kind: ItemKi
                 raise DeployError(
                     f"ERROR: Cannot migrate shared asset '{name}': source owner file is missing.", put_back
                 )
-            if old_entry[kind.key][name].get("role") != "owner":
+            if manifest.shared_role(old_entry[kind.key][name]) != "owner":
                 continue
         elif kind is AGENT_KIND:
             if not name.endswith(kind.suffix) or kind.item_name(name) not in context.source.agents:

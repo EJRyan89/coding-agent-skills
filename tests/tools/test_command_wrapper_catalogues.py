@@ -9,6 +9,8 @@ option-catalogues-bsd.json. Where installed, env, nice, nohup, stdbuf, timeout, 
 options their programs list, using Git Bash on Windows and the system's programs elsewhere. The suite also checks
 installed BSD builds of chroot and time on macOS. For GNU and uutils builds it reads --help and selects the catalogue
 from --version. For BSD builds it checks the usage synopsis printed for an invalid option against the BSD catalogue.
+Either output the suite reads no option in fails for a wrapper whose catalogue lists options, so no catalogue is held
+to nothing.
 Other wrappers and GNU and uutils builds of chroot and time are held to their checked-in catalogues alone.
 
 The suite lives under tests/ rather than beside command_wrappers.py, since finding the system's Bash and naming its
@@ -89,6 +91,75 @@ USAGE_OPTION = re.compile(rf"\[\s*({USAGE_ALTERNATIVE}(?:\s*\|\s*{USAGE_ALTERNAT
 # A synopsis's placeholder for a value, capitals and a number, as sort's POS1.
 PLACEHOLDER = re.compile(r"[A-Z]{2,}\d+")
 WORKSPACE = tempfile.TemporaryDirectory(prefix="wrapper-catalogues.")
+# The --help of GNU coreutils 9.12's env and timeout, the release option-catalogues.json was last read from, as each
+# usage() in src/env.c and src/timeout.c prints it with no markup.
+COREUTILS_9_12_HELP = {
+    "env": """Usage: env [OPTION]... [-] [NAME=VALUE]... [COMMAND [ARG]...]
+Set each NAME to VALUE in the environment and run COMMAND.
+
+Mandatory arguments to long options are mandatory for short options too.
+  -a, --argv0=ARG
+         pass ARG as the zeroth argument of COMMAND
+  -i, --ignore-environment
+         start with an empty environment
+      --env0-from=FILE
+         read NUL-delimited environment entries from FILE
+  -0, --null
+         end each output line with NUL, not newline
+  -u, --unset=NAME
+         remove variable from the environment
+  -C, --chdir=DIR
+         change working directory to DIR
+  -S, --split-string=S
+         process and split S into separate arguments;
+         used to pass multiple arguments on shebang lines
+      --block-signal[=SIG]
+         block delivery of SIG signal(s) to COMMAND
+      --default-signal[=SIG]
+         reset handling of SIG signal(s) to the default
+      --ignore-signal[=SIG]
+         set handling of SIG signal(s) to do nothing
+      --list-signal-handling
+         list non default signal handling to standard error
+  -v, --debug
+         print verbose information for each processing step
+      --help
+         display this help and exit
+      --version
+         output version information and exit
+
+A mere - implies -i.  If no COMMAND, print the resulting environment.
+""",
+    "timeout": """Usage: timeout [OPTION]... DURATION COMMAND [ARG]...
+Start COMMAND, and kill it if still running after DURATION.
+
+Mandatory arguments to long options are mandatory for short options too.
+  -f, --foreground
+         when not running timeout directly from a shell prompt,
+         allow COMMAND to read from the TTY and get TTY signals;
+         in this mode, children of COMMAND will not be timed out
+  -k, --kill-after=DURATION
+         also send a KILL signal if COMMAND is still running
+         this long after the initial signal was sent
+  -p, --preserve-status
+         exit with the same status as COMMAND,
+         even when the command times out
+  -s, --signal=SIGNAL
+         specify the signal to be sent on timeout;
+         SIGNAL may be a name like 'HUP' or a number;
+         see 'kill -l' for a list of signals
+  -v, --verbose
+         diagnose to standard error any signal sent upon timeout
+      --help
+         display this help and exit
+      --version
+         output version information and exit
+
+Exit status:
+  124  if COMMAND times out, and --preserve-status is not specified
+  -    the exit status of COMMAND otherwise
+""",
+}
 
 
 @dataclass(frozen=True)
@@ -361,9 +432,10 @@ class CatalogueTests(unittest.TestCase):
         listed = names(listed_options(path, name))
         bsd = path is BSD_CATALOGUES
         options = usage_options(usage, name) if bsd else help_options(text)
-        if bsd and catalogue(path)[name]["options"]:
-            # A synopsis the reader finds nothing in would hold the catalogue to nothing.
-            self.assertTrue(options, f"{name} printed no options this suite reads: {usage.strip()[:400]!r}")
+        if catalogue(path)[name]["options"]:
+            # A synopsis or a --help the reader finds nothing in would hold the catalogue to nothing.
+            printed = usage if bsd else text
+            self.assertTrue(options, f"{name} printed no options this suite reads: {printed.strip()[:400]!r}")
         for option in options:
             for each in (option.short, option.long):
                 if each is not None:
@@ -374,6 +446,19 @@ class CatalogueTests(unittest.TestCase):
         for name in CHECKED:
             with self.subTest(program=name):
                 self.lists_every_option(name)
+
+    def test_a_help_this_suite_reads_no_option_in_holds_the_catalogue_to_nothing_and_fails(self) -> None:
+        # A --help that is empty, or laid out in a form the reader misses, would leave no option to check, so a GNU or
+        # uutils build fails as a BSD synopsis does, never passes having checked none.
+        for version in ("timeout (GNU coreutils) 9.4\n", "timeout (uutils coreutils) 0.0.30\n"):
+            for text in ("", "Usage: timeout DURATION COMMAND\nNo option is listed here.\n"):
+                helps = {"timeout": (text, version, "")}
+                with (
+                    self.subTest(version=version, text=text),
+                    mock.patch.object(sys.modules[__name__], "installed_help", return_value=helps),
+                    self.assertRaisesRegex(AssertionError, "printed no options this suite reads"),
+                ):
+                    self.lists_every_option("timeout")
 
     def test_the_wrappers_macos_builds_of_its_own_list_no_option_the_fixture_leaves_out(self) -> None:
         for name in MACOS_CHECKED:
@@ -418,6 +503,16 @@ class MacosBuildTests(unittest.TestCase):
 
 
 class ReaderTests(unittest.TestCase):
+    def test_the_gnu_catalogue_lists_every_option_coreutils_9_12_s_help_lists_as_it_takes_it(self) -> None:
+        # A machine whose coreutils is newer than the one catalogued fails the installed check above, so the catalogue
+        # is held here, on every platform, to the --help of the release it was last read from.
+        for name, text in COREUTILS_9_12_HELP.items():
+            with self.subTest(program=name):
+                listed = set(listed_options(CATALOGUES, name))
+                printed = help_options(text)
+                self.assertIn(Option(None, "--help", "none"), printed)
+                self.assertEqual(set(), set(printed) - listed)
+
     def test_the_implementation_is_the_one_the_program_s_version_names(self) -> None:
         for version, expected in (
             ("env (GNU coreutils) 8.32\nCopyright (C) 2020 Free Software Foundation, Inc.\n", "GNU"),
