@@ -314,6 +314,8 @@ class TreeReaderFixtures(TreeReaderCase):
             "'grep', '-n', '--after-context', '2', 'pattern', '--'": CHECKOUT,
             "'grep', '-n', '--before-context', '2', 'pattern', '--'": CHECKOUT,
             "'grep', '-e', 'x', 'HEAD', '--'": COMMITTED,
+            # A starred value is read as one word, as any other value is: here the revision.
+            "'grep', '-e', 'x', *revisions, '--'": COMMITTED,
             "'grep', '--max-depth', '2', 'pattern', 'HEAD', '--'": COMMITTED,
             "'grep', '-Oless', 'pattern', 'HEAD', '--'": COMMITTED,
             "'grep', '-n', 'pattern', 'HEAD', '--'": COMMITTED,
@@ -721,7 +723,29 @@ DIFF_SHAPES = {
     "diff-tree's patch with no tree-ish": ("['diff-tree', '-p', '--']", CHECKOUT),
     "diff-tree's patch through textconv": ("['diff-tree', '-p', '--textconv', 'main', 'topic', '--']", CHECKOUT),
     "diff-tree's patch from its standard input": ("['diff-tree', '-p', '--stdin']", CHECKOUT),
-    "diff-index's patch against the index": ("['diff-index', '-p', '--cached', 'main', '--']", COMMITTED),
+    # diff-index compares a tree with the index or the working tree, never two commits' trees.
+    "diff-index's patch against the index": ("['diff-index', '-p', '--cached', 'main', '--']", CHECKOUT),
+    "diff-index --cached given two revisions": ("['diff-index', '-p', '--cached', 'main', 'topic', '--']", CHECKOUT),
+    "diff-index given two words and no --cached": ("['diff-index', '-p', 'main', 'topic', '--']", CHECKOUT),
+    # A listing gives entries only where git drops the patch: --name-only and --name-status always, and --raw, or the
+    # plumbing's default, only beside options that never ask for one.
+    "a raw listing with a patch": (f"['diff', '--raw', '-p', {OFF}'main', 'topic', '--']", COMMITTED),
+    "diff-tree's raw listing with a patch": ("['diff-tree', '--raw', '-p', 'main', 'topic', '--']", COMMITTED),
+    "diff-tree's binary patch": ("['diff-tree', '--binary', 'main', 'topic', '--']", COMMITTED),
+    "diff-tree's word diff": ("['diff-tree', '--word-diff', 'main', 'topic', '--']", COMMITTED),
+    "a raw listing beside an option that never asks for a patch": (
+        "['diff', '--raw', '--no-renames', 'main', 'topic']",
+        ENTRIES,
+    ),
+    "the names of the files beside a patch": ("['diff', '--name-only', '-p', 'main', 'topic']", ENTRIES),
+    # The revision-count edges.
+    "diff-tree given three tree-ish words": ("['diff-tree', '-p', 'main', 'topic', 'next', '--']", CHECKOUT),
+    "a range beside a revision": (f"['diff', {OFF}'main..topic', 'next', '--']", CHECKOUT),
+    # An f-string that opens with a `-` may render any option, so it is never read as the one its text spells.
+    "an f-string whose text opens with a -": (
+        "['diff', f'--no-textconv', '--no-ext-diff', 'main', 'topic', '--']",
+        CHECKOUT,
+    ),
     "diff-index's patch against the working tree": ("['diff-index', '-p', 'main', '--']", CHECKOUT),
 }
 
@@ -752,6 +776,25 @@ class DiffShapeTests(TreeReaderCase):
                 CHECKOUT,
             ),
             "bound twice": ({"scripts/tool.py": options + options + "\n\n" + call}, CHECKOUT),
+            "bound with an annotation": (
+                {"scripts/tool.py": "OPTIONS: tuple[str, ...] = " + options.partition(" = ")[2] + "\n\n" + call},
+                COMMITTED,
+            ),
+            "added to after its binding": (
+                {"scripts/tool.py": options + "OPTIONS += ('--textconv',)\n\n\n" + call},
+                CHECKOUT,
+            ),
+            "imported by a relative import": (
+                {"scripts/options.py": options, "scripts/tool.py": "from .options import OPTIONS\n\n\n" + call},
+                CHECKOUT,
+            ),
+            "imported under another name": (
+                {
+                    "scripts/options.py": options,
+                    "scripts/tool.py": "from options import OPTIONS as FLAGS\n\n\n" + call.replace("OPTIONS", "FLAGS"),
+                },
+                COMMITTED,
+            ),
             "bound to anything but a literal of strings": (
                 {"scripts/tool.py": "OPTIONS = ('--no-ext-diff', TEXTCONV)\n\n\n" + call},
                 CHECKOUT,
@@ -769,6 +812,13 @@ class DiffShapeTests(TreeReaderCase):
         self.assertEqual([], self.problems({"tool.py": module}, {"tool.py": {"removed": COMMITTED}}))
         alone = "DIFF = ('diff', '-U0', '--no-ext-diff', '--no-textconv')\n"
         self.assertEqual([], self.problems({"tool.py": alone}, {"tool.py": {"DIFF": CHECKOUT}}))
+
+    def test_a_diff_tuple_spliced_into_a_call_that_names_git_is_read_at_the_call(self) -> None:
+        module = (
+            "DIFF = ('diff', '-U0', '--no-ext-diff', '--no-textconv')\n\n\n"
+            "def removed(git, base, head):\n    return git(*DIFF, '--end-of-options', base, head, '--')\n"
+        )
+        self.assertEqual([], self.problems({"tool.py": module}, {"tool.py": {"removed": COMMITTED}}))
 
     def test_a_diff_tuple_starred_only_where_the_policy_reads_no_words_is_a_reader_of_its_own(self) -> None:
         # A call that names no git is no splice the policy reads, so the tuple's own words are what it reads.

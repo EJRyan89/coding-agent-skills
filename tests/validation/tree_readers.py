@@ -11,18 +11,19 @@ with the others in view. archive gives a checkout's bytes, and so does cat-file,
 --textconv, and a grep that reads the working tree, given --no-index or no revision before `--`, as git reads its
 options, its pattern, and its revisions, and not --cached, the last of each option and its negation deciding; ls-tree
 gives entries, and so does cat-file given -e, -s, -t, or --batch-check; any other cat-file, show, or grep gives the
-committed bytes. A diff's listing, --name-only, --name-status, or --raw, and a diff-tree or diff-index with no patch,
-give entries; a diff's patch gives the committed bytes only where it compares two commits' trees with no textconv or
-external driver, as DIFF_PLUMBING's comment says, and a checkout's bytes in every other shape, one the policy cannot
-place included: a revision is placed only before `--`, as a literal, an f-string that opens with text, or any value
-between --end-of-options and `--`, where git reads no option and no path, and an option word only where DIFF_FLAGS or
-DIFF_TAKES_NEXT names it, so any other, an abbreviation of a known one included, leaves the shape unplaced. GitHub's
-tarball and zipball endpoints and github.com's archive downloads give a checkout's bytes, since GitHub builds them as
-git archive does; its contents, readme, and blobs endpoints and its raw files give the committed bytes; its trees
-endpoint gives entries. An archive gives the committed bytes only in a scope that calls the check CHECKED_READERS names
-for it, a function its module defines, such as verify_github_tarball, which refuses a tarball whose members are not
-exactly the blobs of the commit's tree; the policy fails an entry there whose scope no longer calls its check, or reads
-no archive.
+committed bytes. A diff's listing gives entries where git writes no patch beside it, --name-only or --name-status, or
+--raw or the plumbing's default beside only options DIFF_NO_PATCH names; a diff's patch gives the committed bytes only
+where it compares two commits' trees with no textconv or external driver, as DIFF_PLUMBING's comment says, never
+diff-index's, which compares a tree with the index or the working tree, and a checkout's bytes in every other shape, one
+the policy cannot place included: a revision is placed only before `--`, as a literal, an f-string that opens with text,
+or any value between --end-of-options and `--`, where git reads no option and no path, and an option word only where
+DIFF_FLAGS or DIFF_TAKES_NEXT names it, so any other, an abbreviation of a known one included, leaves the shape
+unplaced. GitHub's tarball and zipball endpoints and github.com's archive downloads give a checkout's bytes, since
+GitHub builds them as git archive does; its contents, readme, and blobs endpoints and its raw files give the committed
+bytes; its trees endpoint gives entries. An archive gives the committed bytes only in a scope that calls the check
+CHECKED_READERS names for it, a function its module defines, such as verify_github_tarball, which refuses a tarball
+whose members are not exactly the blobs of the commit's tree; the policy fails an entry there whose scope no longer
+calls its check, or reads no archive.
 
 What counts as a reader's git words, in every Python file outside the suites, the root conftest.py, and tests/fixtures/:
 the items of each list or tuple literal, and the positional arguments of each call whose name says git, as
@@ -176,16 +177,22 @@ GREP_SPELLED = frozenset(
     | GREP_VALUED_LONG
     | {f"--no-{option[2:]}" for option in GREP_VALUED_LONG}
 )
-# git diff, diff-tree, and diff-index's words. A listing of the files a diff changes gives entries whatever it compares;
-# diff-tree and diff-index list entries unless asked for a patch. A patch gives the committed bytes only where it
-# compares two commits' trees, its revisions placed between DIFF_ENDS and `--`, and with no textconv or external
-# driver: diff applies both unless given their negations, the last of each pair deciding, and the plumbing applies
-# neither unless asked. DIFF_FILES compare the index or the working tree's files instead, and DIFF_TAKES_NEXT, given
-# alone, take the next word as their value, which would read as a revision, so any of them leaves a checkout's bytes.
+# git diff, diff-tree, and diff-index's words. A listing of the files a diff changes gives entries whatever it compares,
+# where git writes no patch beside it: DIFF_DROPS_PATCH always drop the patch, and --raw, or the plumbing, which lists
+# entries by default, writes none only beside options DIFF_NO_PATCH names, so any other known option is read as one that
+# may ask for a patch, as -p, --binary, and --word-diff do. A patch gives the committed bytes only where it compares two
+# commits' trees, its revisions placed between DIFF_ENDS and `--`, and with no textconv or external driver: diff
+# applies both unless given their negations, the last of each pair deciding, and diff-tree applies neither unless
+# asked. diff-index compares a tree with the index or the working tree, never two commits' trees, so its patch gives a
+# checkout's bytes, as diff --cached does. DIFF_FILES compare the index or the working tree's files instead, and
+# DIFF_TAKES_NEXT, given alone, take the next word as their value, which would read as a revision, so any of them
+# leaves a checkout's bytes.
 DIFF = "diff"
 DIFF_PLUMBING = frozenset({"diff-tree", "diff-index"})
 DIFF_READERS = frozenset(f"git {subcommand}" for subcommand in {DIFF, *DIFF_PLUMBING})
 DIFF_LISTINGS = frozenset({"--name-only", "--name-status", "--raw"})
+DIFF_DROPS_PATCH = frozenset({"--name-only", "--name-status"})
+RAW = "--raw"
 DIFF_PATCHES = frozenset({"-p", "--patch", "-u", "-U", "--unified"})
 DIFF_FILES = frozenset({"--cached", "--staged", "--merge-base", "--no-index", "--stdin"})
 DIFF_DRIVERS = {"--textconv": "--no-textconv", "--ext-diff": "--no-ext-diff"}
@@ -272,6 +279,33 @@ DIFF_FLAGS = (
     }
 )
 DIFF_JOINED = frozenset({"-U", "-S", "-G", "-O", "-I", "-l", "-M", "-C", "-B"})
+# The known options that never ask a raw listing for a patch: they choose which entries it lists, and how it names
+# them, or compare the index or the working tree, which DIFF_FILES read.
+DIFF_NO_PATCH = (
+    DIFF_FILES
+    | set(DIFF_DRIVERS)
+    | set(DIFF_DRIVERS.values())
+    | {"-z", "-r", "-t", "-R", "-M", "-C", "-B", "-s"}
+    | {
+        "--no-patch",
+        "--no-renames",
+        "--no-abbrev",
+        "--abbrev",
+        "--full-index",
+        "--ignore-submodules",
+        "--diff-filter",
+        "--no-commit-id",
+        "--root",
+        "--relative",
+        "--no-relative",
+        "--find-renames",
+        "--find-copies",
+        "--find-copies-harder",
+        "--break-rewrites",
+        "--no-color",
+        "--color",
+    }
+)
 # How an option word reads: one that takes no word after it, and one that takes the next word as its value.
 FLAG = "flag"
 TAKES_NEXT = "takes next"
@@ -447,7 +481,6 @@ def _reads(words: Sequence[str], line: int = 0) -> tuple[str, str] | None:
     reader = f"{GIT} {subcommand}"
     if subcommand == DIFF or subcommand in DIFF_PLUMBING:
         return reader, _diff_gives(subcommand, words[index + 1 :])
-    words = [UNREAD_PART if word == UNREAD_SPREAD else word for word in words]
     options = {word.partition("=")[0] for word in words[index + 1 :]}
     if subcommand == "archive" or CONVERTING_OPTIONS & options:
         return reader, CHECKOUT
@@ -465,32 +498,36 @@ def _diff_gives(subcommand: str, words: Sequence[str]) -> str:
     before = list(words[: words.index(PATHS)]) if PATHS in words else list(words)
     ended = before.index(DIFF_ENDS) if DIFF_ENDS in before else len(before)
     given = [word for word in before[:ended] if word.startswith("-")]
-    options = [word.partition("=")[0] for word in given]
-    if DIFF_LISTINGS & set(options):
+    options = [_option_name(word) for word in given]
+    if DIFF_DROPS_PATCH & set(options):
         return ENTRIES
     if any(_diff_option(word) is None for word in given):
         return CHECKOUT
-    patch = any(option in DIFF_PATCHES or option.startswith("-U") for option in options)
-    if subcommand in DIFF_PLUMBING and not patch:
+    listing = RAW in options or subcommand in DIFF_PLUMBING
+    if listing and all(option in DIFF_NO_PATCH for option in options if option != RAW):
         return ENTRIES
+    if subcommand == "diff-index":
+        return CHECKOUT
     # diff applies each driver unless its negation is given last; the plumbing applies it only when it is.
     drivers_off = all(
         _last_of(options, on, off) == off if subcommand == DIFF else _last_of(options, on, off) != on
         for on, off in DIFF_DRIVERS.items()
     )
-    files = DIFF_FILES - {"--cached"} if subcommand == "diff-index" else DIFF_FILES
-    revisions = _diff_revisions(before, ended, PATHS in words, files)
+    revisions = _diff_revisions(before, ended, PATHS in words)
     if not drivers_off or revisions is None:
         return CHECKOUT
-    cached = "--cached" in options
-    if subcommand == "diff-index":
-        trees = cached and len(revisions) == 1
-    elif subcommand == "diff-tree":
+    if subcommand == "diff-tree":
         trees = 1 <= len(revisions) <= 2
     else:
         ranges = [revision for revision in revisions if ".." in revision]
         trees = (len(revisions) == 2 and not ranges) or (len(revisions) == 1 and len(ranges) == 1)
     return COMMITTED if trees else CHECKOUT
+
+
+def _option_name(word: str) -> str:
+    """An option word's name: the part before `=`, or a short option of DIFF_JOINED a value is joined to."""
+    name = word.partition("=")[0]
+    return name[:2] if not name.startswith("--") and name[:2] in DIFF_JOINED else name
 
 
 def _last_of(options: Sequence[str], on: str, off: str) -> str | None:
@@ -515,10 +552,10 @@ def _diff_option(word: str) -> str | None:
     return None
 
 
-def _diff_revisions(before: Sequence[str], ended: int, paths: bool, files: frozenset[str]) -> list[str] | None:
+def _diff_revisions(before: Sequence[str], ended: int, paths: bool) -> list[str] | None:
     """The revisions a diff's words before `--` name, or None when this cannot place them: with no `--` after them,
-    where a word may name a path; past an option of `files`, those of DIFF_FILES that compare the index or the
-    working tree for this subcommand, or one that takes the next word as its value; or where a word before DIFF_ENDS
+    where a word may name a path; past an option of DIFF_FILES, which compare the index or the working tree, or one
+    that takes the next word as its value; or where a word before DIFF_ENDS
     is a value, which may be an option, or a run of unread words. Each word between DIFF_ENDS and `--` is a revision,
     whatever a value holds. Its options are known ones, as `_diff_gives` holds them."""
     if not paths or UNREAD_SPREAD in before:
@@ -532,7 +569,7 @@ def _diff_revisions(before: Sequence[str], ended: int, paths: bool, files: froze
         elif word.startswith(UNREAD_PART):
             return None
         elif word.startswith("-"):
-            if word.partition("=")[0] in files or _diff_option(word) == TAKES_NEXT:
+            if word.partition("=")[0] in DIFF_FILES or _diff_option(word) == TAKES_NEXT:
                 return None
         else:
             revisions.append(word)
