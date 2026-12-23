@@ -253,11 +253,12 @@ class SkillGrantsFixtures(unittest.TestCase):
             found,
         )
 
-    def test_tool_grant_policy_reads_each_spelling_of_both_tool_options_and_refuses_a_value_fused_to_one(self) -> None:
-        # claude --help lists --allowedTools and --allowed-tools for the grants, and --disallowedTools and
-        # --disallowed-tools for the tools a session may not use, each taking its value the same way, so each spelling
-        # takes one value; only the grants are held to the pattern rules, since denying a tool approves nothing. An
-        # option fused to its value by = is a form this does not read, so it is refused rather than passed.
+    def test_tool_grant_policy_reads_each_spelling_of_each_tool_option_and_refuses_a_value_fused_to_one(self) -> None:
+        # claude --help lists --allowedTools and --allowed-tools for the grants, --disallowedTools and
+        # --disallowed-tools for the tools a session may not use, and --tools for the built-in tools it has, each
+        # taking its list the same way, so each spelling takes one value; only the grants are held to the pattern
+        # rules, since naming a tool to deny or to have approves nothing. An option fused to its value by = is a form
+        # this does not read, so it is refused rather than passed.
         wildcard = 'python -B "*review_pipeline.py" validate-result --run *'
         imported = "from tools.claude_grants import grant_list\n"
 
@@ -273,6 +274,8 @@ class SkillGrantsFixtures(unittest.TestCase):
             "denied_several": command("'--disallowedTools'", "'Workflow'", "'Agent'"),
             "denied_last": command("'--disallowed-tools'"),
             "denied_fused": command("'--disallowedTools=Workflow'"),
+            # --tools, the built-in tools a session has, takes its list the same way.
+            "tools_several": command("'--tools'", "'Bash'", "'Read'"),
         }
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -300,6 +303,9 @@ class SkillGrantsFixtures(unittest.TestCase):
                     f"every skill's scripts through ..; grant each script by name; see {GRANTS_DOC}"
                     for shell in ("Bash", "PowerShell")
                 ),
+                f"tools/tools_several.py:3 passes 'Bash', 'Read' to --tools as separate values, which Claude Code "
+                f"stops a launch on for some lists; join the tools into one value with tools.claude_grants.grant_list; "
+                f"see {GRANTS_DOC}",
             ],
             found,
         )

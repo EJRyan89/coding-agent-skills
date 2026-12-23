@@ -73,14 +73,16 @@ CHECKOUT_PARSER = "tools.checkout.checkout_root"
 # The option a repository tool grants a Claude Code session tools with, and the text of one whole grant: a tool's
 # name, and the pattern its parentheses hold.
 ALLOWED_TOOLS_OPTION = "--allowedTools"
-# Each spelling claude --help lists for the grants a session runs unasked, and for the tools it may not use, by what the
-# one value each takes holds. Both take their value the same way, so both take one; only the grants are held to the
-# pattern rules, since a denied tool approves nothing.
+# Each spelling claude --help lists for an option that takes a list of tools, by what its one value holds: the grants a
+# session runs unasked, the tools it may not use, and the built-in tools it has. Each takes its list the same way, so
+# each takes one value; only the grants are held to the pattern rules, since naming a tool to deny or to have approves
+# nothing.
 TOOL_OPTIONS = {
     ALLOWED_TOOLS_OPTION: "grants",
     "--allowed-tools": "grants",
     "--disallowedTools": "tools",
     "--disallowed-tools": "tools",
+    "--tools": "tools",
 }
 GRANT_TEXT = re.compile(r"[A-Za-z_][\w-]*(?:\(.*\))?", re.DOTALL)
 # The one function that joins a session's grants into the one --allowedTools value Claude Code advises, since it stops
@@ -384,7 +386,8 @@ def tool_grant_problems(root: Path) -> list[str]:
     refused. A grant option's value is one whole grant, a string or an f-string, or a call of GRANT_LIST, through the
     module's imports, on a list or a tuple of such strings or on a call of a function the module defines, each string
     of which, but its docstring, is one; a value an f-string fills in is read as its name, so the module fills in no
-    text that holds a *.
+    text that holds a *. Not read, a stated limit no module here writes: a command built by appending or extending,
+    as `command.append("--allowedTools")`, since the option and its value are then no list or tuple's items.
     """
     problems: list[str] = []
     for _, name, tree in python_trees(file_presence.matching(root / "tools", "**/*.py"), root, problems):
