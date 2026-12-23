@@ -45,7 +45,7 @@ from deployer import source as deploy_source
 from deployer.errors import DEBUG_HINT, DeployError
 from deployer.paths import Paths
 from tools import checkout_trust, claude_stream, runtime_canary
-from tools.runtime_canary import Completed, Outcome
+from tools.runtime_canary import Carried, Completed, Listed, Outcome
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 # The real runner, kept before setUp replaces it, for the cases that start a stub program through it.
@@ -494,12 +494,13 @@ class RuntimeCanaryTestCase(unittest.TestCase):
         )
         # A deployment that stops exits 1 too, but it prints none of these lines, so it fails here.
         # A runtime is checked by a listing that found or missed the canary's copy, or by a run the canary started,
-        # read from the outcomes the run carried beside its RUNTIME lines, never from the printed lines.
-        checked = runtime_canary.checks(lines, self.outcomes)
-        failed = not checked or any(
-            line.startswith(("UNDISCOVERED ", "DISCOVERY_FAILED "))
-            or (line.startswith("MATRIX ") and " DISAGREES " in line)
-            for line in lines
+        # and a run fails on a listing that missed it or could not be read and on a MATRIX line that disagrees, each
+        # read from the value the run carried beside its line, never from the printed lines.
+        checked = runtime_canary.checks(self.listings, self.outcomes)
+        failed = (
+            not checked
+            or not all(listing.found for listing in self.listings)
+            or not all(matrix_line.agrees for matrix_line in self.matrix)
         )
         self.assertEqual(1 if failed else 0, code, "\n".join(lines))
         return lines
@@ -517,17 +518,30 @@ class RuntimeCanaryTestCase(unittest.TestCase):
         **options: Any,
     ) -> tuple[int, list[str]]:
         """The canary's exit code and printed lines, for a test that states the code it expects; the outcomes the run
-        carried beside its RUNTIME lines are left in self.outcomes."""
+        carried beside its RUNTIME lines are left in self.outcomes, the listings beside its DISCOVERED, UNDISCOVERED,
+        and DISCOVERY_FAILED lines in self.listings, and the MATRIX lines compare made in self.matrix."""
         output = io.StringIO()
         self.outcomes: list[Outcome] = []
+        self.listings: list[Listed] = []
+        self.matrix: list[runtime_canary.MatrixLine] = []
         real = runtime_canary.check_runtime
+        compared = runtime_canary.compare
 
-        def recorded(*arguments: Any, **keywords: Any) -> Iterator[tuple[str, Outcome | None]]:
-            for line, outcome in real(*arguments, **keywords):
-                self.outcomes += [outcome] if outcome is not None else []
-                yield line, outcome
+        def recorded(*arguments: Any, **keywords: Any) -> Iterator[tuple[str, Carried]]:
+            for line, carried in real(*arguments, **keywords):
+                self.outcomes += [carried] if isinstance(carried, Outcome) else []
+                self.listings += [carried] if isinstance(carried, Listed) else []
+                yield line, carried
 
-        with contextlib.redirect_stdout(output), mock.patch.object(runtime_canary, "check_runtime", recorded):
+        def matrix(*arguments: Any, **keywords: Any) -> list[runtime_canary.MatrixLine]:
+            self.matrix = compared(*arguments, **keywords)
+            return self.matrix
+
+        with (
+            contextlib.redirect_stdout(output),
+            mock.patch.object(runtime_canary, "check_runtime", recorded),
+            mock.patch.object(runtime_canary, "compare", matrix),
+        ):
             code = runtime_canary.canary(
                 list(skills),
                 list(runtimes),
@@ -2049,7 +2063,7 @@ class MatrixTests(RuntimeCanaryTestCase):
         }
         for word, (level, code, line) in cases.items():
 
-            def checks(*_: object, shown: str = line, word: str = word) -> Iterator[tuple[str, Outcome | None]]:
+            def checks(*_: object, shown: str = line, word: str = word) -> Iterator[tuple[str, Carried]]:
                 yield shown, Outcome("codex", "two words", word)
 
             declared = {"two words": {"codex": runtime_support.Support(level)}}
@@ -2089,7 +2103,7 @@ class MatrixTests(RuntimeCanaryTestCase):
     def test_the_canary_s_status_is_the_verdict_each_matrix_line_carries_never_a_word_in_its_text(self) -> None:
         # compare decides whether each run agrees with its skill's declared support and carries that verdict beside
         # the line, so the status reads the verdict, whatever words the line's text holds.
-        def ran(*_: object) -> Iterator[tuple[str, Outcome | None]]:
+        def ran(*_: object) -> Iterator[tuple[str, Carried]]:
             yield 'RUNTIME codex alpha RAN "s" "c" KEPT "k"', Outcome("codex", "alpha", "RAN")
 
         def run(matrix: list[runtime_canary.MatrixLine]) -> tuple[int, list[str]]:
@@ -2117,6 +2131,28 @@ class MatrixTests(RuntimeCanaryTestCase):
                 *runtime_canary.compare([Outcome("codex", "alpha", "FAILED")], declared),
             ],
         )
+
+    def test_whether_a_listing_checked_a_runtime_and_found_its_copy_is_the_verdict_carried_beside_its_line(
+        self,
+    ) -> None:
+        # Each DISCOVERED, UNDISCOVERED, or DISCOVERY_FAILED line carries what the listing showed beside it, so the
+        # status and the NOTHING_CHECKED reason read that, whatever words the line's text holds.
+        unread = 'NOTHING_CHECKED "no runtime was checked for discovery: codex\'s skill list could not be read"'
+        cases = [
+            ("UNDISCOVERED codex alpha", Listed("codex", read=True, found=True), 0, []),
+            ("DISCOVERED codex alpha", Listed("codex", read=True, found=False), 1, []),
+            ("DISCOVERED codex alpha", Listed("codex", read=False, found=False), 1, [unread]),
+        ]
+        for shown, listing, code, nothing in cases:
+
+            def listed(*_: object, line: str = shown, carried: Listed = listing) -> Iterator[tuple[str, Carried]]:
+                yield line, carried
+
+            with self.subTest(line=shown, listing=listing), mock.patch.object(runtime_canary, "check_runtime", listed):
+                status, lines = self.outcome(FakeRuntimes(), ["alpha"], discovery_only=True)
+                self.assertEqual(code, status, lines)
+                self.assertIn(shown, lines)
+                self.assertEqual(nothing, [line for line in lines if line.startswith("NOTHING_CHECKED ")])
 
     def test_every_shipped_skill_and_the_fixture_declare_what_the_canary_compares(self) -> None:
         declared = runtime_canary.declarations([REPOSITORY_ROOT, runtime_canary.FIXTURE_SOURCE])
@@ -2344,7 +2380,7 @@ class DiscoveryAndSkipTests(RuntimeCanaryTestCase):
                 self.assertEqual(1, code, lines)
                 self.assertIn('DISCOVERY_FAILED codex "cannot read its skill list: stub listing unavailable"', lines)
                 self.assertIn(f'DISCOVERED copilot {FIXTURE} "{adapters}/{FIXTURE}"', lines)
-                self.assertFalse([line for line in lines if " DISAGREES " in line], lines)
+                self.assertTrue(all(matrix_line.agrees for matrix_line in self.matrix), lines)
                 if not discovery_only:
                     for runtime in ("codex", "copilot"):
                         self.assertIn(f"MATRIX {runtime} {FIXTURE} AGREES full", lines)
