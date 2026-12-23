@@ -2,7 +2,8 @@
 
 readers.py lists each reader with its format, the refusals its contract names, and the cases it documents accepting;
 corpus.py builds the cases. Each case placed where the reader expects its file must end in one of the reader's named
-refusals or in a documented acceptance, never an escaped traceback or another exception type. A field case that
+refusals or in a documented acceptance, never an escaped traceback or another exception type, and a case the reader
+documents accepting must end in that acceptance, so a reason the reader no longer holds to fails. A field case that
 removes a field or empties an object may also end in an acceptance, since whether a field is required is the reader's
 own contract, which its suite holds; one that gives a field a value of another type may not, unless the reader
 documents taking it, since a reader that answers past a shape it does not know answers on evidence it never read. A
@@ -42,7 +43,7 @@ from known_failures import KNOWN_FAILURES, read_known_failures
 from test_permission_denial import can_deny_access
 from text_lines import program_lines
 
-from deployer import discovery
+from deployer import discovery, manifest
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 KNOWN = {(entry.reader, entry.case): entry.issue for entry in read_known_failures(REPOSITORY / KNOWN_FAILURES)}
@@ -67,7 +68,8 @@ def tree(folder: Path) -> dict[str, bytes | None]:
 
 def failure(reader: readers.Reader, case: corpus.Case, folder: Path) -> str | None:
     """What is wrong with the reader's outcome on the case, or None when it refuses as named, having written nothing
-    below the case's folder, or accepts as documented, or accepts a field case."""
+    below the case's folder, or accepts as documented, or accepts a field case. A refusal of a case the reader
+    documents accepting fails too, since the reason the table gives for it is then stale."""
     path = folder / reader.filename
     refusals: tuple[type[BaseException], ...] = (*reader.refusals, readers.NotText)
     with corpus.placed(case, path, reader.valid):
@@ -83,7 +85,11 @@ def failure(reader: readers.Reader, case: corpus.Case, folder: Path) -> str | No
                 for name in before.keys() | after.keys()
                 if name not in before or name not in after or before[name] != after[name]
             )
-            return f"refused the case after writing {written}" if written else None
+            if written:
+                return f"refused the case after writing {written}"
+            if case.name in reader.accepts:
+                return f"refused a case it documents accepting, so its reason is stale: {reader.accepts[case.name]}"
+            return None
         except ESCAPES as error:
             return f"raised {type(error).__name__}: {str(error)[:300]}"
     if case.name in reader.accepts:
@@ -273,6 +279,26 @@ def test_failure_names_a_write_before_a_refusal_an_escape_and_an_undocumented_ac
         assert found.startswith(expected), found
 
 
+@pytest.mark.parametrize("case_name", ["empty", "wrong_type:value"])
+def test_a_refusal_of_a_case_the_reader_documents_accepting_names_the_stale_reason(case_name: str) -> None:
+    reason = "the reader takes it as written"
+    reader = readers.Reader(
+        "example.read", "json", b'{"value": 1}', _refuse, (ValueError,), accepts={case_name: reason}
+    )
+    case = next(case for case in readers.applicable_cases(reader) if case.name == case_name)
+    with tempfile.TemporaryDirectory() as temporary:
+        found = failure(reader, case, Path(temporary))
+    assert found == f"refused a case it documents accepting, so its reason is stale: {reason}", found
+
+
+def test_each_manifest_reader_reads_a_document_of_the_version_the_deployer_writes() -> None:
+    # A document of an older version would hold the reader to the older-version path once the version moves.
+    held = [reader for reader in readers.READERS if reader.name.startswith("deployer.manifest.load")]
+    assert held
+    for reader in held:
+        assert json.loads(reader.valid)["manifest_version"] == manifest.MANIFEST_VERSION, reader.name
+
+
 def test_a_field_of_another_type_passes_where_the_reader_documents_taking_it_or_leaves_fields_to_its_caller() -> None:
     documented = readers.Reader(
         "example.read", "json", b'{"value": 1}', _open, (ValueError,), accepts={"wrong_type:value": "unread"}
@@ -400,3 +426,15 @@ def test_a_snapshot_refuses_a_folder_it_cannot_list_rather_than_read_it_as_empty
     assert tree(tmp_path) == {"kept": None, "kept/a": b"1", "shut": None, "shut/b": b"2"}
     with corpus.unlistable(tmp_path / "shut"), pytest.raises(PermissionError):
         tree(tmp_path)
+
+
+def test_code_files_leaves_out_every_suite_suite_names_names(tmp_path: Path) -> None:
+    # A suite is told from a module by suite_names' rule, in every form it allows and any case, not by a test_ prefix.
+    scripts = tmp_path / "skills" / "fixture" / "scripts"
+    scripts.mkdir(parents=True)
+    for name in (
+        "module.py",
+        *("Test_reader.py", "reader_test.py", "reader-test.py", "reader.test.py", "test-reader.py"),
+    ):
+        (scripts / name).write_text("VALUE = 1\n", encoding="utf-8")
+    assert [path.name for _, path in reader_scan.code_files(tmp_path)] == ["module.py"]
