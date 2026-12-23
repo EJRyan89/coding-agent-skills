@@ -14,6 +14,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import file_presence
+import path_containment
 import python_reader
 from call_tables import OTHER_OPENS, PLAIN_FILE_OPENERS, TEXT_METHODS, TEXT_OPENERS
 from module_assignments import assigned_names, sole_assignment
@@ -213,8 +214,10 @@ PLATFORM_TOKENS: dict[str, tuple[str, ...]] = {
 # The string methods and the path method through which code strips, finds, or sets an extension.
 EXTENSION_METHODS = frozenset({"endswith", "removesuffix", "rstrip", "replace", "with_suffix"})
 # An extension at the start of the text joined after a program name, as in name + ".exe" or f"{name}.exe".
+# The extension alone ignores case: its boundary is the class as written, since under IGNORECASE an ASCII letter class
+# also takes the letters that fold to one, such as the Kelvin sign.
 APPENDED_EXTENSION = re.compile(
-    r"(" + "|".join(map(re.escape, PLATFORM_TOKENS["extension"])) + r")(?![A-Za-z0-9_])", re.IGNORECASE
+    r"(" + "|".join(map(re.escape, PLATFORM_TOKENS["extension"])) + r")(?!(?-i:[A-Za-z0-9_]))", re.IGNORECASE
 )
 # A platform path where one starts in a literal: at its start, or after whitespace, a quote, an equals sign, an
 # opening parenthesis, a comma, or a shell separator, as in "/proc", f"/proc/{pid}/stat", or "cat /proc/1/stat".
@@ -230,19 +233,62 @@ PLATFORM_PATH = re.compile(
 PLATFORM_ALLOWANCE = "PLATFORM_ALLOWED"
 # The module that defines PLATFORM_TOKENS, which names every token on purpose.
 PLATFORM_POLICY_MODULE = "tests/validation/fsops_platform.py"
+# ejryan89-skill-core's seam modules, which hold the operating-system-specific behavior a skill's script needs too, as
+# "One platform seam" in docs/design.md says: the policy leaves each whole, as it leaves platform_support, and reports
+# one that names no platform token, which no longer needs the seam. Every other module of ejryan89-skill-core is held to
+# its own PLATFORM_ALLOWED; its suites are not read, as tools/' suites under tests/tools/ are not.
+SKILL_CORE_SEAM = frozenset(
+    f"{SKILL_CORE_SCRIPTS}/{module}"
+    for module in (
+        "ctypes_bindings.py",
+        "executable_locator.py",
+        "file_lock.py",
+        "job_tree.py",
+        "link_probe.py",
+        "pdf_tool.py",
+        "process_identity.py",
+    )
+)
+PLATFORM_SUPPORT = "deployer/platform_support.py"
 
 
 def _platform_scanned_files(root: Path) -> list[Path]:
-    """The code that runs on a user's machine or runs validation, other than platform_support itself."""
+    """The code that runs on a user's machine or runs validation, other than platform_support itself, ejryan89-skill-
+    core's seam modules, and ejryan89-skill-core's suites."""
     files = [root / "deploy.py", root / "tests" / "run_validation.py", root / "conftest.py"]
     files += [*file_presence.matching(root / "tests" / "validation", "*.py")]
     files += [*file_presence.matching(root / "deployer", "**/*.py"), *file_presence.matching(root / "tools", "**/*.py")]
+    files += [
+        path for path in file_presence.matching(root / SKILL_CORE_SCRIPTS, "*.py") if not is_suite_name(path.name)
+    ]
     return [
         path
         for path in files
         if file_presence.is_present(path, other_is_absent=True)
-        and path.relative_to(root).as_posix() != "deployer/platform_support.py"
+        and path.relative_to(root).as_posix() not in {PLATFORM_SUPPORT, *SKILL_CORE_SEAM}
     ]
+
+
+def _platform_remedy(name: str) -> str:
+    """Where a module the policy holds moves a platform token: an ejryan89-skill-core module, which a skill's script
+    imports without the deployer, into one of its own seam modules; any other behind platform_support."""
+    if path_containment.posix_within(name, SKILL_CORE_SCRIPTS, strict=True):
+        return "move it into one of ejryan89-skill-core's seam modules, or state why in its PLATFORM_ALLOWED"
+    return f"move it behind {PLATFORM_SUPPORT}"
+
+
+def _seam_problems(root: Path) -> list[str]:
+    """Each seam module of ejryan89-skill-core that names no platform token, so it no longer needs the seam."""
+    problems: list[str] = []
+    seam = sorted(root / module for module in SKILL_CORE_SEAM)
+    present = [path for path in seam if file_presence.is_present(path, other_is_absent=True)]
+    for _, name, tree in python_trees(present, root, problems):
+        if not _platform_names(tree, {PLATFORM_ALLOWANCE}):
+            problems.append(
+                f"{name}: a seam module the platform policy leaves whole names no platform token, so it goes from "
+                "SKILL_CORE_SEAM"
+            )
+    return problems
 
 
 def _platform_names(tree: ast.Module, skipped_tables: set[str]) -> list[tuple[int, str]]:
@@ -436,10 +482,10 @@ def platform_code_problems(root: Path) -> list[str]:
             f"{name}: {PLATFORM_ALLOWANCE} allows {token}, which it no longer names"
             for token in sorted(set(allowed) - {token for _, token in names})
         ]
-    return [
-        f"{name}:{line} names {token}; move it behind deployer/platform_support.py"
-        for name, line, token in sorted(found)
-    ] + problems
+    return [f"{name}:{line} names {token}; {_platform_remedy(name)}" for name, line, token in sorted(found)] + [
+        *problems,
+        *_seam_problems(root),
+    ]
 
 
 # Calls that change the filesystem. CLAUDE.md routes every one the deployer makes through deployer/fsops.py, whose

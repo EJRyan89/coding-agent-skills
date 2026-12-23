@@ -43,7 +43,12 @@ PLATFORM_ALLOWED = {
     "sys.platform": "present_when_replaced waits out an absent name on Windows alone: Windows may hide a file's name "
     "for a moment while another process replaces it, while POSIX rename(2) promises that a process looking for the "
     "new path never finds it missing during the replace, so on macOS and Linux a wait would only delay the answer for "
-    "a file missing throughout"
+    "a file missing throughout",
+    "os.O_BINARY": "a file is created through a descriptor opened in binary, a flag only Windows defines, which would "
+    "otherwise translate its line ends; it is zero elsewhere, where nothing is translated",
+    "chmod": "a replace's copy takes the mode its caller asks for before it is renamed into place, which macOS and "
+    "Linux keep whole and Windows reads for its read-only bit alone, and a copy that cannot be placed is made writable "
+    "before it is removed, since Windows refuses to remove a read-only file",
 }
 
 # Whether a replace may hide the target's name for a moment, as Windows' may, which present_when_replaced waits out.

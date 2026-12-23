@@ -951,6 +951,37 @@ def test_an_agents_hooks_are_read_where_yaml_ends_a_line_and_each_kept_line_keep
     assert hooks == {"Stop": [{"hooks": [{"type": "command", "command": "echo two"}]}]}
 
 
+@pytest.mark.parametrize(
+    ("event", "item"),
+    [
+        ("  PreToolUse:", "    \u00a0- matcher: Bash"),
+        ("  \u00a0PreToolUse:", "    - matcher: Bash"),
+        ("  PreToolUse:", "   \u2003- matcher: Bash"),
+        ("  PreToolUse:", "    \t- matcher: Bash"),
+    ],
+)
+def test_an_agents_hooks_line_indented_with_anything_but_spaces_is_refused(event: str, item: str) -> None:
+    # YAML indents with spaces alone: a no-break space or another Unicode space is text to it, and a tab is no
+    # indentation, so the line is neither the sequence item nor the key it reads as once stripped.
+    text = (
+        f"---\nname: probe\ndescription: probe\nhooks:\n{event}\n{item}\n      hooks:\n        - type: command\n"
+        "          command: echo hi\n---\n\nBody.\n"
+    )
+    with pytest.raises(plugin_agents.AgentError) as raised:
+        plugin_agents.plugin_agent(text)
+    assert str(raised.value).startswith("hooks: a line is indented with a character other than a space:"), raised
+
+
+def test_an_agents_hook_value_keeps_a_trailing_no_break_space_as_yaml_does() -> None:
+    # YAML strips only spaces and tabs after a plain scalar, so a no-break space at its end is the value's own.
+    text = (
+        "---\nname: probe\nhooks:\n  PreToolUse:\n    - matcher: Bash\u00a0\n      hooks:\n        - type: command\n"
+        "          command: echo hi\t\n---\n\nBody.\n"
+    )
+    _, hooks = plugin_agents.plugin_agent(text)
+    assert hooks == {"PreToolUse": [{"matcher": "Bash\u00a0", "hooks": [{"type": "command", "command": "echo hi"}]}]}
+
+
 @pytest.mark.parametrize("key", ["hooks :", "hooks\t:", "hooks  \t:"])
 def test_an_agents_hooks_key_written_with_blanks_before_its_colon_is_read_from_the_line_the_frontmatter_reader_reads(
     key: str,
