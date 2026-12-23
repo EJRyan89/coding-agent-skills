@@ -134,6 +134,7 @@ class ExecuteTests(unittest.TestCase):
             (journal, "check_manifest_beside_runs"): None,
             # The one return, a list of pending runs, is wrapped as journaled_runs' is.
             (journal, "pending_runs"): [[]],
+            (journal, "dry_run_baseline"): "baseline",
             (journal, "recover_incomplete"): True,
             # A list outcome is a sequence of returns, so the one return, a list of runs, is wrapped.
             (journal, "journaled_runs"): [[]],
@@ -173,8 +174,8 @@ class ExecuteTests(unittest.TestCase):
         return [
             "check_holder(paths(home), probe)",
             f"_reject_other_checkout(paths(home), '{SOURCE_ID}', False, dry_run=True)",
-            "check_manifest_beside_runs(paths(home))",
-            "pending_runs(paths(home))",
+            "check_manifest_beside_runs(paths(home), replaced=True)",
+            "pending_runs(paths(home), replaced=True)",
             "check_holder(paths(home), probe)",
         ]
 
@@ -238,11 +239,13 @@ class ExecuteTests(unittest.TestCase):
                     "reject_linked_worktree(paths(home))",
                     "check_holder(paths(home), probe)",
                     f"_reject_other_checkout(paths(home), '{SOURCE_ID}', True, dry_run=True)",
-                    "check_manifest_beside_runs(paths(home))",
-                    "pending_runs(paths(home))",
+                    "check_manifest_beside_runs(paths(home), replaced=True)",
+                    "pending_runs(paths(home), replaced=True)",
                     "check_holder(paths(home), probe)",
                     "stop_for_pending_recovery([])",
-                    "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None)",
+                    "dry_run_baseline(paths(home))",
+                    "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None, "
+                    "baseline='baseline')",
                 ],
                 [],
             ),
@@ -368,7 +371,9 @@ class ExecuteTests(unittest.TestCase):
                     *self.prepared(),
                     *self.dry_run_checks(),
                     "stop_for_pending_recovery([])",
-                    "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None)",
+                    "dry_run_baseline(paths(home))",
+                    "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None, "
+                    "baseline='baseline')",
                 ],
                 [],
             ),
@@ -383,18 +388,19 @@ class ExecuteTests(unittest.TestCase):
 
     def test_a_dry_run_that_fails_names_the_dry_run(self) -> None:
         stopped = [*self.prepared(), *self.dry_run_checks(), "stop_for_pending_recovery([])"]
-        deploy = "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None)"
+        baseline = "dry_run_baseline(paths(home))"
+        deploy = "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None, baseline='baseline')"
         cases: list[tuple[dict[str, Any], int, list[str], list[str]]] = [
             (
                 {"_deploy": DeployError("ERROR: refused", exit_code=3)},
                 3,
-                [*stopped, deploy],
+                [*stopped, baseline, deploy],
                 ["", "ERROR: refused", ""],
             ),
             (
                 {"_deploy": OSError(13, "Access is denied", "C:/x/y")},
                 1,
-                [*stopped, deploy],
+                [*stopped, baseline, deploy],
                 ["", "ERROR: Could not finish the dry run: C:/x/y: Access is denied", CHECK, HINT, ""],
             ),
             (

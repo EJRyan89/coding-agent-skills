@@ -1037,6 +1037,49 @@ class DashboardReadRefusedForAMomentTests(unittest.TestCase):
         self.assertEqual(self.DASHBOARD, written)
 
 
+class DashboardNotAFileTests(unittest.TestCase):
+    """A configured dashboard that is not a regular file is refused by its kind before it is opened, since opening a
+    FIFO with no writer, or reading it, blocks the run forever."""
+
+    def refused(self, make: Callable[[Path], None]) -> tuple[TrackerError, list[Path], list[int]]:
+        """What update_dashboard_rows raises over a dashboard `make` puts in place, the dashboards it tried to read,
+        and the pull requests it asked GitHub about. A read of the dashboard is refused here rather than made, so the
+        unfixed reader fails this test instead of blocking on a FIFO."""
+        real_read_bytes = Path.read_bytes
+        opened: list[Path] = []
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, dashboard = dashboard_files(root, b"")
+            dashboard.unlink()
+            make(dashboard)
+
+            def read_bytes(self: Path) -> bytes:
+                if self == dashboard:
+                    opened.append(self)
+                    raise AssertionError("the dashboard was opened before its kind was checked")
+                return real_read_bytes(self)
+
+            detector = RecordingDetector()
+            with mock.patch.object(Path, "read_bytes", read_bytes), self.assertRaises(TrackerError) as caught:
+                update_dashboard_rows(source, dashboard, "reviewer", detector=detector)
+            return caught.exception, opened, detector.calls
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a path names")
+    def test_a_fifo_is_refused_as_not_a_file_before_it_is_opened(self) -> None:
+        def make_fifo(path: Path) -> None:
+            os.mkfifo(path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+
+        error, opened, calls = self.refused(make_fifo)
+        self.assertEqual(([], []), (opened, calls))
+        self.assertRegex(str(error), r"^Dashboard .*dashboard\.md is not a file; ")
+
+    def test_a_folder_is_refused_as_not_a_file_before_it_is_opened(self) -> None:
+        # Holds on every platform: a folder at the dashboard's path is named by its kind, as a FIFO is.
+        error, opened, calls = self.refused(lambda path: path.mkdir())
+        self.assertEqual(([], []), (opened, calls))
+        self.assertRegex(str(error), r"^Dashboard .*dashboard\.md is not a file; ")
+
+
 class RecordingDetector(FakeDetector):
     """Records each comparison and runs an action during the first, as a user saving the dashboard mid-run would."""
 

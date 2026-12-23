@@ -19,8 +19,10 @@ import path_containment
 import path_keys
 from path_containment import (
     may_lie_in,
+    overlaps,
     posix_within,
     refusal,
+    refused_in,
     resolved_path,
     strictly_resolved_path,
     within,
@@ -220,6 +222,53 @@ class WithinTests(unittest.TestCase):
         self.assertFalse(within("D:/tree/x", "C:/tree"))
         self.assertTrue(within("c:/Tree/x", "C:/tree"))
         self.assertFalse(within("//host/share/tree/x", "C:/tree"))
+
+
+class RefusedInTests(unittest.TestCase):
+    """`refused_in` refuses a path that may lie in the tree as given or as resolved, and `overlaps` two trees either of
+    which may lie in the other, so neither a link nor a spelling a file system merges takes a path out."""
+
+    LONG_S = "\N{LATIN SMALL LETTER LONG S}"
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.tree = self.root / ".claude" / "skills"
+        self.tree.mkdir(parents=True)
+
+    def test_a_spelling_a_file_system_merges_with_the_tree_s_is_refused(self) -> None:
+        for spelled in (f"{self.LONG_S}kills", "SKILLS", f"{self.LONG_S}KILLS"):
+            with self.subTest(spelled=spelled):
+                self.assertTrue(refused_in(self.root / ".claude" / spelled / "review-prs" / "config.json", self.tree))
+                self.assertTrue(refused_in(self.root / ".claude" / spelled, self.tree))
+
+    def test_a_path_outside_the_tree_or_beside_it_is_not_refused(self) -> None:
+        for path in (self.root / ".claude" / "skills-old" / "x", self.root / ".claude", self.root / "elsewhere"):
+            with self.subTest(path=path):
+                self.assertFalse(refused_in(path, self.tree))
+        self.assertFalse(refused_in(self.tree / ".." / "other" / "x", self.tree))
+
+    def test_a_link_that_leads_into_the_tree_is_refused_as_resolved(self) -> None:
+        link = self.root / "link"
+        link_folder(self.tree, link)
+        self.assertFalse(may_lie_in(link / "x", self.tree), "only resolving shows it inside")
+        self.assertTrue(refused_in(link / "x", self.tree))
+
+    def test_a_tree_named_through_a_link_refuses_the_path_its_target_spells(self) -> None:
+        link = self.root / "link"
+        link_folder(self.tree, link)
+        self.assertTrue(refused_in(self.tree / "x", link))
+
+    def test_two_trees_overlap_when_either_may_lie_in_the_other(self) -> None:
+        inside = self.tree / "a"
+        self.assertTrue(overlaps(inside, self.tree))
+        self.assertTrue(overlaps(self.tree, inside))
+        self.assertTrue(overlaps(self.root / ".claude" / f"{self.LONG_S}kills", self.tree))
+        self.assertTrue(overlaps(self.tree, self.tree))
+        self.assertFalse(overlaps(self.root / ".claude" / "skills-old", self.tree))
+        self.assertFalse(overlaps(self.root / "elsewhere", self.tree))
 
 
 class MayLieInTests(unittest.TestCase):
