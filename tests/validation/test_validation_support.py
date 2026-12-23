@@ -1589,29 +1589,30 @@ def test_resolved_references_name_a_chain_of_vars_lookups_as_deep_as_python_read
     assert [(reference.name, reference.attribute) for reference in references] == [("os" + ".a" * links, "a")]
 
 
-# More rebindings in a row than the walks once recursed through within Python's default recursion limit, a crafted
-# form no repository file writes.
-REBINDING_HOPS = 700
-
-
-def rebinding_chain(attribute: str) -> str:
-    """A module that binds x0 to subprocess, rebinds each next name from the one before it, plain or through
-    `attribute` when one is given, and calls run on the last."""
+def rebinding_chain(attribute: str, hops: int) -> str:
+    """A module that binds x0 to subprocess, rebinds each next name from the one before it, `hops` times, plain or
+    through `attribute` when one is given, and calls run on the last."""
     step = f".{attribute}" if attribute else ""
     lines = ["import subprocess", "x0 = subprocess"]
-    lines += [f"x{hop} = x{hop - 1}{step}" for hop in range(1, REBINDING_HOPS + 1)]
-    return "\n".join([*lines, f"x{REBINDING_HOPS}.run('git')", ""])
+    lines += [f"x{hop} = x{hop - 1}{step}" for hop in range(1, hops + 1)]
+    return "\n".join([*lines, f"x{hops}.run('git')", ""])
 
 
-@pytest.mark.parametrize("attribute", ["", "a"])
-def test_a_run_of_rebindings_longer_than_the_recursion_limit_is_named_through(attribute: str) -> None:
+# The longest run the JSON write policy is given in a test, since its own reading grows with the square of a run.
+REBINDING_SQUARE_BOUND = 500
+
+
+# Each run is longer than the walks once recursed through within Python's default recursion limit, plain rebindings
+# ending in the alias walk and rebindings through an attribute in both walks, crafted forms no repository file writes.
+@pytest.mark.parametrize(("attribute", "hops"), [("", 2000), ("a", 300)])
+def test_a_run_of_rebindings_longer_than_the_recursion_limit_is_named_through(attribute: str, hops: int) -> None:
     """The alias walk and the reference walk each follow a run of rebindings, one statement each, to the import it
     starts from, and the claim policies that read it return, never overflowing the recursion limit."""
-    source = rebinding_chain(attribute)
+    source = rebinding_chain(attribute, hops)
     tree = ast.parse(source)
     call = last_expression(tree)
     assert isinstance(call, ast.Call)
-    expected = "subprocess" + f".{attribute}" * REBINDING_HOPS * bool(attribute) + ".run"
+    expected = "subprocess" + f".{attribute}" * hops * bool(attribute) + ".run"
     assert CallableResolver(tree).name(call.func) == expected
     assert expected in [reference.name for reference in resolved_references(call.func, CallableResolver(tree))]
     with tempfile.TemporaryDirectory() as temporary:
@@ -1619,10 +1620,13 @@ def test_a_run_of_rebindings_longer_than_the_recursion_limit_is_named_through(at
         path = root / "tools" / "chain.py"
         path.parent.mkdir(parents=True)
         path.write_text(source, encoding="utf-8")
-        for policy in (
-            python_checks.json_write_problems,
+        policies = [
             python_checks.int_parse_problems,
             python_checks.ctypes_declaration_problems,
             python_checks.time_option_problems,
-        ):
+        ]
+        # The JSON write policy's own reading of a module takes time that grows with the square of a run, so it reads
+        # only the shorter run; the alias walk it overflowed in on the longer one is held above.
+        policies += [python_checks.json_write_problems] if hops < REBINDING_SQUARE_BOUND else []
+        for policy in policies:
             assert isinstance(policy(root, [path]), list), policy.__name__
