@@ -5906,6 +5906,9 @@ def listings(client, git_output, root):
     client.output(["log", "--format=%H", "--no-show-signature", "main"])
     client.output(["log", "--format=%H", "--", "--no-show-signature"])
     client.output(["log", "--oneline"])
+    client.output(["log", "--no-show-signature", "--format=%H", "--show-signature"])
+    client.output(["log", "--grep", "--no-show-signature", "--format=%H"])
+    client.output(["log", "--show-signature", "--no-show-signature", "--format=%H"])
 
 
 def sanctioned(client):
@@ -5977,9 +5980,10 @@ def test_git_separator_policy_refuses_a_listing_without_z_and_fields_joined_by_a
 
     def signed(command: str) -> str:
         return (
-            f"formats a git {command} without --no-show-signature, so where log.showSignature is set git prints a "
-            "signature check's lines before each commit, inside its first field; pass --no-show-signature before "
-            "any --, or state why in GIT_SEPARATOR_ALLOWED"
+            f"formats a git {command} that git may read without --no-show-signature, so where log.showSignature is set "
+            "git prints a signature check's lines before each commit, inside its first field; pass "
+            "--no-show-signature as an option git reads, after any --show-signature and before any --, or state why "
+            "in GIT_SEPARATOR_ALLOWED"
         )
 
     assert found == [
@@ -5995,6 +5999,8 @@ def test_git_separator_policy_refuses_a_listing_without_z_and_fields_joined_by_a
         f"{alpha}:16 {signed('log')}",
         f"{alpha}:19 {signed('show')}",
         f"{alpha}:21 {signed('log')}",
+        f"{alpha}:23 {signed('log')}",
+        f"{alpha}:24 {signed('log')}",
         f"{alpha}: GIT_SEPARATOR_ALLOWED allows stale, which holds nothing it sanctions; remove the entry",
         "tools/broken.py: GIT_SEPARATOR_ALLOWED must map each function, class, or assignment to its reason",
     ]

@@ -457,10 +457,11 @@ releases_naming() {
 # The commits git log lists for a range, one a line; when git cannot list them, an UNLISTED line naming the range and
 # git's error in their place, and status 1, so a failure never reads as a range holding no commits. Each end of a range
 # is a full object id or a ref's full name known to exist, never a short id, which git resolves as a ref of that name
-# first. The commits are git's stdout alone, so a warning on stderr is never listed as one.
+# first. The commits are git's stdout alone, so a warning on stderr is never listed as one, and --no-show-signature keeps
+# the signature check log.showSignature would print out of each commit's line.
 log_lines() {
   local listed code=0 reason
-  listed=$(git -C "$CLONE" log --oneline --no-decorate "$1" 2>"$GIT_ERRORS") || code=$?
+  listed=$(git -C "$CLONE" log --oneline --no-decorate --no-show-signature "$1" 2>"$GIT_ERRORS") || code=$?
   if [ "$code" -ne 0 ]; then
     reason=$(one_line "$(cat -- "$GIT_ERRORS")")
     echo "UNLISTED $1 ${reason:-git log exited $code and printed nothing}"
