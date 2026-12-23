@@ -960,6 +960,22 @@ or removed fails validation until its pattern follows it.
   preview newly accepts, such as `--take-over-source`, whose run makes a check the preview skips, such as `_claim`'s.
 - **Examples:** #2293, #2313, #3377
 
+### A re-check compares with the first read its answer rests on
+
+- **Rule:** A run that holds no lock and looks again for a change made while it read takes what it compares from the
+  first read its answer rests on, never from a later read of the same state.
+- **Why:** A change that lands between the first read and a later one leaves the later read, and every look after it,
+  agreeing, so the run answers from a decision the first read made on a state that is gone.
+- **Use:** `deployer.journal:dry_run_baseline`, which takes the manifest's digest from
+  `deployer.pipeline:_reject_other_checkout`'s read, the dry run's first, the one that decides which checkout owns the
+  source, and `deployer.journal:refuse_a_deployment_meanwhile`, which compares the manifest there at the end with it.
+- **Guard:** `tests/deployer/test_dry_run_race.py::DryRunOwnershipRaceTests`, a takeover from a second checkout, and a
+  rewrite of the manifest, each committed right after the ownership read, each refusing the dry run.
+- **Search for:** a digest, a listing, or a stamp a run without the lock compares at its end, taken from a read other
+  than its first of that state; a second `manifest.load(` in the dry run whose result the re-check compares; a
+  baseline taken after a check that already decided from the same state.
+- **Examples:** #4424
+
 ### A folder whose contents a later step trusts is one no other account can swap
 
 - **Rule:** A folder a script makes and later reads back, such as a run's prompts, results, or snapshot, lies below
