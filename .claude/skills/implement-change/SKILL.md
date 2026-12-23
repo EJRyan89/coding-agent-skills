@@ -25,10 +25,10 @@ Start from an issue the user hands over or a need they describe; an open issue a
 
 For a defect, find its class before planning the fix: the same pattern elsewhere, the other callers of the same reader or writer, and its twin in another shell or runtime. Fix each sibling in the same change, or file a follow-up issue for it and name that issue in the pull request. Fixing only the named instance leaves the rest to be found again.
 
-For a defect in platform-specific code or prose, list the branches and sentences that cover every platform but Windows and name Linux alone, over the change's files and then, for the class, with no path, over every tracked Python and Markdown file:
+For a defect in platform-specific code or prose, list the branches and sentences that cover every platform but Windows and name Linux alone. With no path it reads every tracked Python and Markdown file, the change's own included, so one run finds the class; name a file the change adds, which git does not track yet, as `'<path>'` in a run of its own:
 
 ```bash
-python -B .claude/skills/implement-change/scripts/platform_siblings.py '<path>'
+python -B .claude/skills/implement-change/scripts/platform_siblings.py
 ```
 
 It prints a `LINUX_ONLY <path>:<lines> branch <test> <terms>` line for each Python branch, a `LINUX_ONLY <path>:<line> sentence <terms> <sentence>` line for each Markdown sentence, `UNREAD <path> <reason>` for a file it could not read, and `NOTHING_PAIRED` when it lists nothing; a last line `FAILED <reason>` is a stop to report. A Linux-only fact is often right, so judge each line: give macOS its own branch or words where it differs, and name each sibling in the pull request's `Siblings:` line.
