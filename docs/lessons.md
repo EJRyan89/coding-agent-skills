@@ -342,9 +342,12 @@ or removed fails validation until its pattern follows it.
   `guidance_record:CONTENT_ERRORS`, `check_provenance:CONTENT_ERRORS`, and `diff_paths:CONTENT_ERRORS`, named whole in
   the handler, and the readers each module names, such as `json_reader:CONTENT_READERS`; `review_json:CONTENT_ERRORS`
   and `file_presence:NotAFile`; `review_io:PersistenceError`, the family of `review_io:read_json`, which the
-  content-errors policy's `tests.validation.python_checks:core_reader_families` names for that reader; and
-  `deployer.journal:RECOVERY_FAILURES`, every failure a recovery step meets that a rerun would meet again.
+  content-errors policy's `tests.validation.python_checks:core_reader_families` names for that reader;
+  `deployer.journal:RECOVERY_FAILURES`, every failure a recovery step meets that a rerun would meet again; and
+  `link_probe:link_text`, which reads a link's text and raises `link_probe:UnreadableLink`, an OSError, where
+  Windows' os.readlink raises ValueError for a reparse point it cannot read.
 - **Guard:** `tests/validation/python_checks.py::PythonChecksPolicies::test_each_handler_around_a_reader_catches_its_whole_content_family`,
+  `tests/validation/test_repository_hygiene.py::PrivateReferenceLinkTests::test_a_link_whose_target_windows_cannot_read_is_named_rather_than_raising`,
   `tests/malformed_input/test_malformed_input.py::test_each_reader_refuses_or_documents_accepting_each_case`,
   `tests/validation/python_checks.py::PythonChecksPolicies::test_json_reader_is_the_one_parse_of_json`,
   `tests/validation/test_python_checks.py::test_content_errors_policy_reads_read_json_as_raising_persistence_error`,
@@ -1637,7 +1640,9 @@ or removed fails validation until its pattern follows it.
   `file_presence:refusal_reason`, which answer a link to nothing as missing; `file_presence:is_occupied`, the writer's
   question, which counts it as occupying its place and which no reader asks; `file_presence:link_to_nothing_on`,
   which a writer asks of a path as given before it resolves it; `atomic_file:replace_bytes`, which replaces the
-  link itself; and `atomic_file:create_exclusive`, the one exclusive create of a new file, which looks for any entry
+  link itself; `atomic_file:replace_tracked`, the one write of a file a checkout tracks by the repository's tools and
+  scripts, which also refuses, through `atomic_file:refuse_linked_folders`, a link at a folder on the way that would
+  put the file wherever it leads; and `atomic_file:create_exclusive`, the one exclusive create of a new file, which looks for any entry
   first and checks after that the file it made is the path's own, since Windows' exclusive create follows a link to
   nothing and creates the file it leads to (golang/go#73702).
 - **Guard:** `tests/malformed_input/test_faults_link.py::test_each_command_reads_a_link_to_nothing_as_the_file_missing_and_never_writes_through_it`,
@@ -1647,12 +1652,13 @@ or removed fails validation until its pattern follows it.
   `tests/deployer/test_presence_reads.py::DeployerPresenceTests::test_a_link_to_nothing_reads_as_missing_and_no_write_creates_its_target`,
   which drives each deployer write,
   `skills/ejryan89-skill-core/scripts/test_file_lock.py::FileLockTests::test_a_link_to_nothing_in_the_files_place_is_refused_and_its_target_never_created`,
+  `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplaceTrackedTests::test_a_link_at_a_folder_on_the_way_is_refused_before_anything_is_written`,
   and `skills/ejryan89-skill-core/scripts/test_atomic_file.py::LinkAtTheTargetTests::test_the_platforms_own_exclusive_create_follows_a_link_to_nothing_on_windows_alone`,
   which pins on Windows that its exclusive create follows such a link
 - **Search for:** `is_occupied(path) and not is_present(path, other_is_absent=True)`, which names a link to nothing as
   of another kind; `not path.is_file()` or `other_is_absent=True` worded as `is not a file`, which names a missing path
   so too; `.write_text(` or `open(path, "w")` after a reading of absence, or with no reading at all, which follows the
-  link; `open(path, "a")` or `os.open(` with `O_CREAT` and without `O_EXCL`, which create through it too; an
+  link; a write of a tracked file under `tools/` or a repository skill's `scripts/` by anything but `replace_tracked`; `open(path, "a")` or `os.open(` with `O_CREAT` and without `O_EXCL`, which create through it too; an
   exclusive create anywhere but `create_exclusive`, `os.open(` with `O_CREAT | O_EXCL` or `open(path, "x")` or
   `"xb"`, which creates through it on Windows;
   `path.resolve()` or `resolved_path(` before a write or a `mkdir` that creates a missing target; a missing path handed

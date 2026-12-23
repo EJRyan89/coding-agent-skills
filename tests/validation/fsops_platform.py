@@ -542,6 +542,7 @@ FILESYSTEM_WRITES: dict[str, frozenset[str]] = {
             "atomic_file.create_bytes",
             "atomic_file.replace_bytes",
             "atomic_file.replace_text",
+            "atomic_file.replace_tracked",
             # ejryan89-skill-core's rename that refuses an existing destination, which fsops.move and the review
             # lock's move-back share: the deployer reaches it only through fsops.move.
             "refusing_rename.rename_refusing_existing",
