@@ -438,7 +438,7 @@ class RenderedExecutableTests(DeployerTestCase):
         entry_points = sorted(
             path.relative_to(REPOSITORY_ROOT / "skills")
             for path in (REPOSITORY_ROOT / "skills").glob("*/scripts/*.py")
-            if not path.name.startswith("test_")
+            if not is_suite_name(path.name)
             and re.search(r'^if __name__ == "__main__":', path.read_text(encoding="utf-8"), re.MULTILINE)
         )
         self.assertEqual(25, len(entry_points), entry_points)
@@ -555,14 +555,16 @@ class RenderedExecutableTests(DeployerTestCase):
         checked: list[tuple[str, str]] = []
         real = platform_support.run_tool
 
-        def record(arguments: list[str], environment: dict[str, str] | None = None) -> platform_support.ToolResult:
+        def record(
+            arguments: list[str], environment: dict[str, str] | None = None, *, cwd: Path | None = None
+        ) -> platform_support.ToolResult:
             tool = Path(arguments[0]).stem.casefold()
             checked.extend(
-                (tool, Path(argument).read_text(encoding="utf-8"))
+                (tool, (cwd or Path()).joinpath(argument).read_text(encoding="utf-8"))
                 for argument in arguments[1:]
                 if argument.endswith(".sh") and "blocks" in argument
             )
-            return real(arguments, environment)
+            return real(arguments, environment, cwd=cwd)
 
         with mock.patch("deployer.platform_support.run_tool", side_effect=record):
             self.deploy_ok("--all")
@@ -652,13 +654,15 @@ class RenderedExecutableTests(DeployerTestCase):
         checked: list[str] = []
         real = platform_support.run_tool
 
-        def record(arguments: list[str], environment: dict[str, str] | None = None) -> platform_support.ToolResult:
+        def record(
+            arguments: list[str], environment: dict[str, str] | None = None, *, cwd: Path | None = None
+        ) -> platform_support.ToolResult:
             checked.extend(
-                Path(argument).read_text(encoding="utf-8")
+                (cwd or Path()).joinpath(argument).read_text(encoding="utf-8")
                 for argument in arguments[1:]
                 if argument.endswith(".sh") and "blocks" in argument
             )
-            return real(arguments, environment)
+            return real(arguments, environment, cwd=cwd)
 
         with mock.patch("deployer.platform_support.run_tool", side_effect=record):
             self.deploy_ok("--all")
