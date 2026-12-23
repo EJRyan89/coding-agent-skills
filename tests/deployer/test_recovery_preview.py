@@ -374,9 +374,9 @@ class PendingRunPreviewTests(RecoveryTestCase):
                 raise DeployError("ERROR: synthetic holder took the lock", "Synthetic step.")
             real_check(paths, probe)  # type: ignore[arg-type]  # passed through as the dry run passed them
 
-        def pending(paths: object) -> list[journal.PendingRun]:
+        def pending(paths: object, **keywords: bool) -> list[journal.PendingRun]:
             order.append("preview")
-            return real_pending(paths)  # type: ignore[arg-type]  # passed through as the dry run passed it
+            return real_pending(paths, **keywords)  # type: ignore[arg-type]  # passed through as the dry run passed it
 
         with (
             mock.patch.object(lock, "check_holder", side_effect=check),

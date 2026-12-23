@@ -23,7 +23,8 @@ What it names is read from its inline code spans, through markdown_sections' `pr
 Each `--path` is a file the change edits or adds, written from the top of the repository, added to the issue's, and
 read as the lister reads it, through lessons_patterns' `target_name`: refused as written, then read by `posix_name`, so
 `./tools/x.py` and `tools\\x.py` are `tools/x.py`, and its separators and `.` parts never make it a second file or its
-own twin.
+own twin; one git does not track that names a tracked file in another Unicode form, or in another case where the
+file system folds case, as `path_keys.path_key` compares names, is refused, so it is never a second file either.
 
 The brief, a Markdown file written to a new private folder under the temporary directory, holds:
 
@@ -61,9 +62,7 @@ repository, not there, or not UTF-8 holds no caller; a symbol is the issue's ide
 words, or written inside an HTML comment, reaches the brief as a symbol, inside the brief's issue-data framing; the
 catalogues listed are the ones a file declares, so one it decides without declaring is listed by hand; a
 tracked file whose name holds a `\\`, which a POSIX file system allows and Windows does not, is never named by a span
-or a `--path`, since a path is read with each `\\` as `/`, as the lister reads one; a `--path` in another case than
-the name git tracks, which a file system that folds case opens as the tracked file, is a second file, not there yet,
-with the tracked file as its twin.
+or a `--path`, since a path is read with each `\\` as `/`, as the lister reads one.
 
 Every line is one fact, its fields tab-separated:
 
@@ -584,7 +583,7 @@ def write_brief(
     `posix_name`, so its separators and `.` parts never make it a second file or its own twin."""
     tracked = git.names(["ls-files"], directory=root)
     rules = RULES.read_text(encoding="utf-8")
-    given = list(dict.fromkeys(lessons_patterns.target_name(root, name) for name in given))
+    given = list(dict.fromkeys(lessons_patterns.target_name(root, name, lambda: tracked) for name in given))
     issue = read_issue(github, number)
     tracked_set = frozenset(tracked)
     names = by_name(tracked)
