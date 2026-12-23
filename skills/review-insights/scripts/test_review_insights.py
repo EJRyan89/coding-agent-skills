@@ -2262,6 +2262,48 @@ class RecordingTests(InsightFixture):
             self.flags.parent.chmod(stat.S_IRWXU)
         self.assertEqual(before, self.written(*paths))
 
+    def assertLockRefusedBeforeRecording(self, deny: Callable[[Path], None]) -> None:
+        """Deny the flag store's lock with `deny`, given the lock folder, and show an accepted decision is refused with
+        nothing written, then recorded once the lock is allowed again."""
+        self.commit("owner/repo", 7, ["Correctness"])
+        flag = self.flag("guideline")
+        json_path, _ = self.report()
+        locks = self.flags.parent / ".locks"
+        locks.mkdir(exist_ok=True)
+        paths = (json_path, json_path.with_suffix(".md"), self.flags)
+        before = self.written(*paths)
+        deny(locks)
+        try:
+            self.assertFailed(self.decide(json_path, "REC-001", "Correctness", flag), ".locks")
+        finally:
+            locks.chmod(stat.S_IRWXU)
+            for held in locks.iterdir():
+                held.chmod(stat.S_IREAD | stat.S_IWRITE)
+                held.unlink()
+        self.assertEqual(before, self.written(*paths), "nothing is written")
+        self.assertEqual({"open"}, {item["status"] for item in load_store(self.flags)["flags"]})
+        code, out, err = self.decide(json_path, "REC-001", "Correctness", flag)
+        self.assertEqual((0, [f"FLAG_RESOLVED {flag}", "DECIDED REC-001 accepted"]), (code, out.splitlines()), err)
+
+    @DENIABLE
+    @unittest.skipIf(sys.platform == "win32", "Windows gives a folder no permission that refuses a new file in it")
+    def test_a_flag_lock_folder_that_takes_no_new_file_is_refused_before_the_decision_is_recorded(self) -> None:
+        # Linux and macOS: the store's lock is taken only when a flag is resolved, after the decision is written, so a
+        # lock folder that takes no new file would leave the decision recorded and its flag open.
+        self.assertLockRefusedBeforeRecording(lambda locks: locks.chmod(stat.S_IRUSR | stat.S_IXUSR))
+
+    @DENIABLE
+    def test_a_flag_lock_whose_held_file_does_not_open_for_writing_is_refused_before_the_decision_is_recorded(
+        self,
+    ) -> None:
+        # The lock opens its held file for writing; a read-only one refuses it only once the decision is written.
+        def read_only_held(locks: Path) -> None:
+            held = locks / "flags.lock.held"
+            held.write_bytes(b"")
+            held.chmod(stat.S_IREAD)
+
+        self.assertLockRefusedBeforeRecording(read_only_held)
+
     def test_a_markdown_it_cannot_replace_is_refused_before_the_report_is(self) -> None:
         # The report is written first, so a Markdown refused only when its turn came would leave the report replaced.
         self.commit("owner/repo", 7, ["Correctness"])
@@ -2336,7 +2378,7 @@ class RecordingTests(InsightFixture):
                 finally:
                     path.chmod(stat.S_IREAD | stat.S_IWRITE)
                 self.assertFalse(locks.exists())
-                locks.mkdir()
+                locks.mkdir(exist_ok=True)
 
     def test_a_read_only_store_is_left_alone_when_every_flag_it_names_is_resolved_already(self) -> None:
         # A decision that resolves no flag changes no store, so a read-only one is no refusal.
