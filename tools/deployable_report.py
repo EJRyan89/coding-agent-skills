@@ -132,6 +132,9 @@ COMMANDS_ALLOWED = {
 
 # The presence reads and removals here that read a path they cannot stat, list, or remove as nothing there,
 # each with why that is the answer it should give.
+TRACKED_WRITES_ALLOWED = {
+    "atomic_file.TRACKED_FILE_MODE": "writes the --results file the caller names, which the checkout does not track",
+}
 PRESENCE_ALLOWED = {
     "check_runtimes": "removes its throwaway work folder under the temporary directory once the runtimes are judged; "
     "nothing reads it after",

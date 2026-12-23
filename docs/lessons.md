@@ -1653,6 +1653,8 @@ or removed fails validation until its pattern follows it.
   which drives each deployer write,
   `skills/ejryan89-skill-core/scripts/test_file_lock.py::FileLockTests::test_a_link_to_nothing_in_the_files_place_is_refused_and_its_target_never_created`,
   `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplaceTrackedTests::test_a_link_at_a_folder_on_the_way_is_refused_before_anything_is_written`,
+  the tracked-write policy,
+  `tests/validation/fsops_platform.py::FsopsPlatformPolicies::test_tools_write_tracked_files_only_through_replace_tracked`,
   and `skills/ejryan89-skill-core/scripts/test_atomic_file.py::LinkAtTheTargetTests::test_the_platforms_own_exclusive_create_follows_a_link_to_nothing_on_windows_alone`,
   which pins on Windows that its exclusive create follows such a link
 - **Search for:** `is_occupied(path) and not is_present(path, other_is_absent=True)`, which names a link to nothing as

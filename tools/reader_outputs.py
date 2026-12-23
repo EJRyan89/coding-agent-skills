@@ -65,6 +65,9 @@ from tools.checkout import checkout_root
 from tools.stale_lines import report
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+TRACKED_WRITES_ALLOWED = {
+    "unlink": "removes a record no reader writes any more, after refuse_linked_folders refuses a link on the way to it",
+}
 RECORDS = Path("tests") / "fixtures" / "reader-outputs"
 FORMS = RECORDS / "forms"
 RECORD_SUFFIX = ".txt"

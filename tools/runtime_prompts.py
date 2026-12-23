@@ -89,6 +89,18 @@ WRITE_HINT = "run python tools/runtime_prompts.py --write"
 PLACEHOLDER_PATH = re.compile(r"(<temp>|<source>)([\\/][^\s`'\"<>]*)")
 
 
+TRACKED_WRITES_ALLOWED = {
+    "tempfile.mkdtemp": "makes the folder the samples are rendered in, under the temporary directory",
+    "shutil.copytree": "copies the pull request fixture into the folder tempfile.mkdtemp made",
+    "shutil.copyfile": "copies the design document fixture into the folder tempfile.mkdtemp made",
+    "json_writer.write": "writes a fixture's configuration or pull record in the folder tempfile.mkdtemp made",
+    "mkdir": "makes a fixture's folder in the folder tempfile.mkdtemp made",
+    "write_text": "writes a fixture's staged result in the folder tempfile.mkdtemp made",
+    "shutil.rmtree": "removes the folder tempfile.mkdtemp made once the samples are rendered",
+    "unlink": "removes a sample no role renders any more, after refuse_linked_folders refuses a link on the way to it",
+    "rmdir": "removes a role's folder no sample is left in, after refuse_linked_folders refuses a link on the "
+    "way to it",
+}
 PRESENCE_ALLOWED = {
     "_prepared_prompts": (
         "a throwaway folder's cleanup in a finally, which an error of the stat must not replace; the folder's own "

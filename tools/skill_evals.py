@@ -492,6 +492,9 @@ from tools.skill_evals_runs import (
 )
 from tools.skill_evals_scenarios import REPOSITORY_ROOT, SCENARIO_ROOT, Scenario, ScenarioError, load_scenarios, quote
 
+TRACKED_WRITES_ALLOWED = {
+    "tempfile.mkdtemp": "makes the throwaway homes the scenarios run in, under the temporary directory",
+}
 RESULTS_PATH = Path("docs/skill-evaluations.md")
 RESULTS = REPOSITORY_ROOT / RESULTS_PATH
 DEFAULT_TIMEOUT = 1800

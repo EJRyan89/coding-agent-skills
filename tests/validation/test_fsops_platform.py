@@ -27,6 +27,7 @@ from fsops_platform import (
     filesystem_write_problems,
     platform_code_problems,
     sibling_folders,
+    tracked_write_problems,
     tree_read_problems,
 )
 from python_checks import indirection_problems
@@ -1445,13 +1446,14 @@ class FsopsPlatformFixtures(unittest.TestCase):
                 {
                     "deployer/replaced.py": "import atomic_file\n"
                     "from atomic_file import replace_text\n"  # 2
-                    "\n"
+                    "import json_writer\n"
                     "\n"
                     "def run(path):\n"
                     '    atomic_file.replace_bytes(path, b"")\n'  # 6
                     '    replace_text(path, "")\n'  # 7
                     '    atomic_file.create_bytes(path, b"")\n'  # 8
                     '    atomic_file.replace_tracked(path, NAME, "")\n'  # 9
+                    "    json_writer.write(path, {})\n"  # 10
                     "    return atomic_file.UnfinishedCopyError\n",
                     "deployer/writer.py": "import atomic_file\n\n\ndef run(work):\n    work(atomic_file)\n",  # 5
                     "tools/elsewhere.py": 'from atomic_file import replace_text\nreplace_text(PATH, "")\n',
@@ -1465,9 +1467,66 @@ class FsopsPlatformFixtures(unittest.TestCase):
                     f"deployer/replaced.py:7 writes with atomic_file.replace_text{route}",
                     f"deployer/replaced.py:8 writes with atomic_file.create_bytes{route}",
                     f"deployer/replaced.py:9 writes with atomic_file.replace_tracked{route}",
+                    f"deployer/replaced.py:10 writes with json_writer.write{route}",
                     f"deployer/writer.py:5 writes with atomic_file{route}",
                 ],
                 filesystem_write_problems(root),
+            )
+
+    def test_tracked_write_policy_holds_each_tracked_write_of_a_tool_or_a_repository_script_to_replace_tracked(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tracked = "import atomic_file\n"
+            write_fixture_tree(
+                root,
+                {
+                    # The stated limit: a module that neither calls replace_tracked nor names its mode is not read.
+                    "tools/plain.py": 'from pathlib import Path\nPath("x").write_text("")\n',
+                    "tools/moded.py": "import atomic_file\n"
+                    "import json_writer\n"
+                    "from atomic_file import TRACKED_FILE_MODE as MODE\n"
+                    "json_writer.write(PATH, {}, mode=atomic_file.TRACKED_FILE_MODE)\n"  # 4
+                    "LATER = MODE\n",  # 5
+                    "tools/sanctioned.py": "import atomic_file\n"
+                    'TRACKED_WRITES_ALLOWED = {"atomic_file.TRACKED_FILE_MODE": "a path the caller names"}\n'
+                    "MODE = atomic_file.TRACKED_FILE_MODE\n",
+                    "tools/nested/tracked.py": tracked + "import json_writer\n"
+                    "import shutil\n"
+                    'TRACKED_WRITES_ALLOWED = {"unlink": "a stale record", "shutil.rmtree": "a folder it made"}\n'
+                    "def run(root, path):\n"
+                    '    atomic_file.replace_tracked(root, NAME, "")\n'
+                    '    path.write_text("")\n'  # 7
+                    "    json_writer.write(path, {})\n"  # 8
+                    "    path.unlink()\n",
+                    ".claude/skills/x/scripts/script.py": tracked + "import shutil\n"
+                    "def run(root, path):\n"
+                    '    atomic_file.replace_tracked(root, NAME, "")\n'
+                    '    shutil.copyfile(path, "y")\n',  # 5
+                    ".claude/skills/x/scripts/test_script.py": tracked + 'atomic_file.replace_tracked(ROOT, NAME, "")\n'
+                    'PATH.write_text("")\n',
+                    "tools/malformed.py": 'TRACKED_WRITES_ALLOWED = {"unlink": ""}\n',
+                },
+            )
+            fix = (
+                "; write a tracked file through atomic_file.replace_tracked, or state why this is no tracked write in "
+                "TRACKED_WRITES_ALLOWED"
+            )
+            beside = "in a module that writes a tracked file"
+            self.assertEqual(
+                [
+                    f".claude/skills/x/scripts/script.py:5 writes with shutil.copyfile {beside}{fix}",
+                    "tools/malformed.py: TRACKED_WRITES_ALLOWED must map each token to the reason it is allowed",
+                    f"tools/moded.py:4 names atomic_file.TRACKED_FILE_MODE, which only atomic_file.replace_tracked "
+                    f"gives{fix}",
+                    f"tools/moded.py:5 names atomic_file.TRACKED_FILE_MODE, which only atomic_file.replace_tracked "
+                    f"gives{fix}",
+                    f"tools/nested/tracked.py:7 writes with write_text {beside}{fix}",
+                    f"tools/nested/tracked.py:8 writes with json_writer.write {beside}{fix}",
+                    "tools/nested/tracked.py: TRACKED_WRITES_ALLOWED allows shutil.rmtree, which it no longer needs",
+                ],
+                tracked_write_problems(root),
             )
 
     def test_filesystem_write_policy_counts_skill_cores_refusing_rename_outside_fsops(self) -> None:

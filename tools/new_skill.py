@@ -77,6 +77,11 @@ OWN_SCRIPTS = '{{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/'
 
 # The presence reads and removals here that read a path they cannot stat, list, or remove as nothing there,
 # each with why that is the answer it should give.
+TRACKED_WRITES_ALLOWED = {
+    "unlink": "undoes a failed scaffold: the two files replace_tracked wrote, through folders it refused links at",
+    "rmdir": "undoes a failed scaffold: the skill folder replace_tracked made, once it is empty",
+    "shutil.rmtree": "undoes a failed repository scaffold: the two folders that did not exist before it began",
+}
 PRESENCE_ALLOWED = {
     "_remove_scaffold": "undoes a scaffold that failed; a folder it cannot look at is left in place, since an error "
     "here would replace the failure being undone",

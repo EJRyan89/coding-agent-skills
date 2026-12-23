@@ -59,6 +59,10 @@ from tools import plugin_build
 from tools.checkout import ROOT_HELP, checkout_root
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+TRACKED_WRITES_ALLOWED = {
+    "atomic_file.TRACKED_FILE_MODE": "writes the marketplace through json_writer.write after read_marketplace refuses "
+    "a link at the marketplace or at its folder",
+}
 # A release asset's URL: the repository's, its tag, and the archive's file name.
 ASSET = re.compile(r"^(?P<repository>https://\S+?)/releases/download/(?P<tag>[^/]+)/(?P<file>[^/]+)\.zip$")
 

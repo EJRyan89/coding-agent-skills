@@ -4843,7 +4843,9 @@ class EvaluateTests(unittest.TestCase):
         status, _ = self.evaluate(["--write", "--jobs", "1"], seams, only=["clean-change"])
         refusal = f"{self.root / 'docs'} is a link, which a write of a tracked file never goes through"
         self.assertEqual(1, status)
-        self.assertIn(f"FAILED {skill_evals_scenarios.quote(f'the results file cannot be written: {refusal}')}", self.output)
+        self.assertIn(
+            f"FAILED {skill_evals_scenarios.quote(f'the results file cannot be written: {refusal}')}", self.output
+        )
         self.assertEqual(RESULTS_TEXT, (elsewhere / self.results.name).read_text(encoding="utf-8"))
 
     def test_every_session_starts_in_its_model_s_home_made_its_own_git_root_after_the_deployment(self) -> None:
@@ -5537,9 +5539,9 @@ class EvaluateTests(unittest.TestCase):
         undecodable.write_bytes(RESULTS_TEXT.encode("utf-8") + b"\xff\n")
         cases: dict[str, tuple[list[str], dict[str, Any]]] = {
             "Claude Code (claude) is not installed": ([], {"which": lambda _: None}),
-            "needs one": (["--write"], {"results": no_table}),
-            "is not a row": (["--write"], {"results": stray}),
-            "codec can't decode byte 0xff": (["--write"], {"results": undecodable}),
+            "needs one": (["--write"], {"results_path": Path(no_table.name)}),
+            "is not a row": (["--write"], {"results_path": Path(stray.name)}),
+            "codec can't decode byte 0xff": (["--write"], {"results_path": Path(undecodable.name)}),
             "may follow another repository's pull request: its branch x follows refs/pull/7/head": (
                 [],
                 {"checkout": lambda: "its branch x follows refs/pull/7/head, a pull request's ref"},

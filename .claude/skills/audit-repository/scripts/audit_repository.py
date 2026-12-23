@@ -135,6 +135,14 @@ from path_keys import path_key
 from release_tags import is_release_tag, last_release, release_order
 from suite_names import is_suite_name
 
+TRACKED_WRITES_ALLOWED = {
+    "tempfile.mkdtemp": "makes the briefs directory under the temporary directory",
+    "json_writer.write": "writes the briefs marker in the briefs directory tempfile.mkdtemp made",
+    "write_text": "writes a brief in the briefs directory tempfile.mkdtemp made",
+    "unlink": "remove-briefs deletes a brief and the marker from a briefs directory holding the marker a run wrote",
+    "rmdir": "remove-briefs deletes a briefs directory once it holds nothing a run did not write",
+}
+
 # The rotation record, relative to the top of the repository it describes.
 RECORD_PATH = ".claude/skills/audit-repository/references/rotation.json"
 # The most files one reader is given; a larger area is split between readers by directory.

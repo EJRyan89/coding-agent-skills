@@ -27,6 +27,7 @@ from python_checks import (
 )
 from python_names import TYPE_PARAMETERS
 from skill_roots import SKILL_CORE
+from suite_names import is_suite_name
 from validation_support import (
     COMPUTED_NAME,
     MODULE_LOADERS,
@@ -543,6 +544,8 @@ FILESYSTEM_WRITES: dict[str, frozenset[str]] = {
             "atomic_file.replace_bytes",
             "atomic_file.replace_text",
             "atomic_file.replace_tracked",
+            # ejryan89-skill-core's JSON writer, which replaces the file it is given through atomic_file.
+            "json_writer.write",
             # ejryan89-skill-core's rename that refuses an existing destination, which fsops.move and the review
             # lock's move-back share: the deployer reaches it only through fsops.move.
             "refusing_rename.rename_refusing_existing",
@@ -1786,6 +1789,77 @@ def tree_read_problems(root: Path) -> list[str]:
     return problems
 
 
+# The repository's tools and its own skills' scripts write a file the checkout tracks only through ejryan89-skill-core's
+# atomic_file.replace_tracked, which refuses a link at a folder on the way and puts the file in the place of a link at
+# its own path, so no committed link carries a write out of the checkout ("A link to nothing is missing to a reader and
+# taken to a writer" in docs/lessons.md). A reader of the code cannot tell a tracked destination from a throwaway one,
+# so the policy holds the two forms a tracked write takes in the non-test modules under tools/ and
+# .claude/skills/<name>/scripts/: naming TRACKED_FILE_MODE, the mode a tracked file is written with, which only
+# replace_tracked may give; and, in a module that calls replace_tracked and so writes the checkout, any other write
+# write_nodes finds. A write that must stay, such as one under the temporary directory or to a path its caller names,
+# states why beside the code as a module-level TRACKED_WRITES_ALLOWED = {token: reason}, and an entry the module no
+# longer needs is refused. Stated limit: a module that writes a tracked file by another write, and neither calls
+# replace_tracked nor names TRACKED_FILE_MODE, is not seen; no module under those folders does.
+TRACKED_WRITE_ALLOWANCE = "TRACKED_WRITES_ALLOWED"
+TRACKED_WRITE = "atomic_file.replace_tracked"
+TRACKED_MODE = "atomic_file.TRACKED_FILE_MODE"
+
+
+def _tracked_write_scanned_files(root: Path) -> list[Path]:
+    """The non-test Python modules of the repository's tools and of its own skills' scripts."""
+    files = [
+        *file_presence.matching(root / "tools", "**/*.py"),
+        *file_presence.matching(root / ".claude" / "skills", "*/scripts/**/*.py"),
+    ]
+    return [
+        path for path in files if file_presence.is_present(path, other_is_absent=True) and not is_suite_name(path.name)
+    ]
+
+
+def _tracked_mode_names(tree: ast.Module) -> list[int]:
+    """The line of each name or attribute that resolves to TRACKED_FILE_MODE through the module's imports."""
+    resolver = CallableResolver(tree)
+    return sorted(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Name, ast.Attribute))
+        and isinstance(node.ctx, ast.Load)
+        and resolver.name(node) == TRACKED_MODE
+    )
+
+
+def tracked_write_problems(root: Path) -> list[str]:
+    """Report each tracked-file write of a tool or a repository skill's script that bypasses replace_tracked, and each
+    TRACKED_WRITES_ALLOWED entry no longer needed."""
+    problems: list[str] = []
+    ordered = sorted(_tracked_write_scanned_files(root), key=lambda path: path.relative_to(root).as_posix())
+    for _, name, tree in python_trees(ordered, root, problems):
+        allowed = module_allowance(tree, TRACKED_WRITE_ALLOWANCE)
+        if allowed is None:
+            problems.append(f"{name}: {TRACKED_WRITE_ALLOWANCE} must map each token to the reason it is allowed")
+            allowed = {}
+        found = [(line, TRACKED_MODE) for line in _tracked_mode_names(tree)]
+        writes = [(node.lineno, token) for node, token in write_nodes(tree) if not isinstance(node, ast.ImportFrom)]
+        if any(token == TRACKED_WRITE for _, token in writes):
+            found += [(line, token) for line, token in writes if token != TRACKED_WRITE]
+        problems += [
+            (
+                f"{name}:{line} names {token}, which only {TRACKED_WRITE} gives"
+                if token == TRACKED_MODE
+                else f"{name}:{line} writes with {token} in a module that writes a tracked file"
+            )
+            + f"; write a tracked file through {TRACKED_WRITE}, or state why this is no tracked write in "
+            f"{TRACKED_WRITE_ALLOWANCE}"
+            for line, token in found
+            if token not in allowed
+        ]
+        problems += [
+            f"{name}: {TRACKED_WRITE_ALLOWANCE} allows {token}, which it no longer needs"
+            for token in sorted(set(allowed) - {token for _, token in found})
+        ]
+    return problems
+
+
 class FsopsPlatformPolicies(unittest.TestCase):
     def test_os_specific_code_stays_in_platform_support(self) -> None:
         # The macOS and Linux port then changes one module: deployer/platform_support.py.
@@ -1794,6 +1868,10 @@ class FsopsPlatformPolicies(unittest.TestCase):
     def test_deployer_filesystem_writes_go_through_fsops(self) -> None:
         # Tests inject failures by replacing deployer/fsops.py's functions, which reach only writes made through it.
         self.assertEqual([], filesystem_write_problems(REPOSITORY_ROOT))
+
+    def test_tools_write_tracked_files_only_through_replace_tracked(self) -> None:
+        # A committed link at a folder on the way to a tracked file would carry any other write out of the checkout.
+        self.assertEqual([], tracked_write_problems(REPOSITORY_ROOT))
 
     def test_dotnet_skills_read_paths_only_through_the_tree_reader(self) -> None:
         # The skills promise to read only inside the tree they examine; a read that bypasses the reader breaks it.

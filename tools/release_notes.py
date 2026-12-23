@@ -118,6 +118,9 @@ from text_lines import LINE_BREAK, lines_and_breaks
 
 # Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
 # markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
+TRACKED_WRITES_ALLOWED = {
+    "open": "reads an issue's open attribute, its state, which write_nodes takes for the open method passed as a value",
+}
 LANGUAGE_READER_ALLOWED = {
     "NotesEntry.contract_items": "reads one upgrade-note entry's Contract field",
 }
