@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, override
 from unittest import mock
 
+import file_lock
 import pytest
 from harness import (
     FAILS_PARTWAY,
@@ -157,6 +158,48 @@ class RefusalBeforeMutationGuardTests(DeployerTestCase):
         with failing_after_applying():
             self.deploy_fails("--all", pattern=REFUSAL, changes_home="the run fails after it installed alpha")
         self.assertTrue((self.skills_dir / "alpha" / "SKILL.md").is_file())
+
+    def test_a_refusal_that_leaves_only_the_empty_lock_file_a_release_keeps_passes(self) -> None:
+        # On Windows a release keeps its lock file, since deleting it races any handle another process holds on it.
+        self.assertFalse(self.paths.lock_file.exists())
+        with (
+            mock.patch.object(file_lock, "DELETES_AT_RELEASE", False),
+            mock.patch("deployer.pipeline._apply", side_effect=DeployError(REFUSAL)),
+        ):
+            self.deploy_fails("--all", pattern=REFUSAL)
+        self.assertTrue(self.paths.lock_file.is_file())
+        self.assertEqual(b"", self.paths.lock_file.read_bytes())
+
+    def test_a_lock_file_a_refusal_leaves_is_a_change_unless_it_is_the_empty_one_a_release_keeps(self) -> None:
+        # Each run starts with no lock file and leaves one: kept by a release that should have deleted it, written with
+        # content, or an empty file beside the lock file's path.
+        def leaving(path: Path, content: bytes) -> Callable[..., None]:
+            def refuse(*_arguments: object, **_keywords: object) -> None:
+                path.write_bytes(content)
+                raise DeployError(REFUSAL)
+
+            return refuse
+
+        def letting_go_only(descriptor: int, _path: Path, _remove: object = None) -> None:
+            os.close(descriptor)
+
+        other = self.paths.deployer_dir / ".deploy.lock.kept"
+        for name, deletes, refuse, release in (
+            ("a release that deletes", True, DeployError(REFUSAL), letting_go_only),
+            ("content in the lock file", False, leaving(self.paths.lock_file, b"held"), file_lock.release),
+            ("an empty file beside it", False, leaving(other, b""), file_lock.release),
+        ):
+            with self.subTest(name):
+                for each in (self.paths.lock_file, other):
+                    each.unlink(missing_ok=True)
+                with (
+                    mock.patch.object(file_lock, "DELETES_AT_RELEASE", deletes),
+                    mock.patch.object(file_lock, "release", release),
+                    mock.patch("deployer.pipeline._apply", side_effect=refuse),
+                    self.assertRaises(AssertionError) as caught,
+                ):
+                    self.deploy_fails("--all", pattern=REFUSAL)
+                self.assertIn("the refusal changed the home", str(caught.exception))
 
     def test_a_refusal_into_another_home_is_held_to_that_home(self) -> None:
         other = self.root / "canary home"

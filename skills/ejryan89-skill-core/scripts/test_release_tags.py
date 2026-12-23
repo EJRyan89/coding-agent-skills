@@ -299,6 +299,7 @@ class LastReleaseTests(unittest.TestCase):
                 with self.assertRaises(release_tags.CommandFailed) as raised:
                     releases_naming(refusing(failing, nested), self.root, "HEAD")
                 self.assertEqual((command, 128), (raised.exception.command, raised.exception.returncode))
+                self.assertEqual("fatal: refused\n", raised.exception.stderr, "git's whole stderr carried on")
                 self.assertFalse(str(raised.exception).startswith("git "), str(raised.exception))
                 code, output = self.run_main("--naming", str(self.root), "HEAD", client=refusing(failing, nested))
                 self.assertEqual(1, code)

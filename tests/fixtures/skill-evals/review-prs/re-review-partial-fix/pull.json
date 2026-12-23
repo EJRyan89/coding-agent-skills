@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "repository": "example/lending",
+  "number": 10,
+  "title": "Retire an item with a reason",
+  "base_ref": "main",
+  "head_ref": "item-retirement",
+  "threads": [
+    {
+      "author": "desk-lead",
+      "path": "src/Lending/Application/LoanService.cs",
+      "line": 17,
+      "outdated": false,
+      "body": "Please log each retirement with the item and the reason, so the desk can answer questions about it later.",
+      "url": "https://github.com/example/lending/pull/10#discussion_r1"
+    }
+  ],
+  "manifest_path": "review/specialists.json"
+}
