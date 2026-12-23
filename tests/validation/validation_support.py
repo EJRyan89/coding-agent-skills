@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import builtins
 import codecs
+import functools
 import re
 import sys
 import unittest
@@ -1495,7 +1496,7 @@ class _ReferenceWalk:
             receivers = [
                 lookup.receiver
                 for readers in LOOKUP_READER_KINDS
-                for lookup in attribute_lookups(link, lambda _, readers=readers: readers)
+                for lookup in attribute_lookups(link, functools.partial(_readers_of_kind, readers))
             ]
             links += [inner for inner in (_function_link(link), *receivers) if inner is not None]
         return bases
@@ -1607,6 +1608,12 @@ class _ReferenceWalk:
         if isinstance(value, ast.Name) and id(value) in self.resolver.scopes:
             return [Reference(self.resolver.name(value).removeprefix(BUILTINS_PREFIX), "", None)]
         return [_UNNAMED]
+
+
+def _readers_of_kind(readers: frozenset[str], _: ast.expr) -> frozenset[str]:
+    """The names of one kind of lookup reader, which _ReferenceWalk._bases gives attribute_lookups for any function, so
+    a value is read by its shape as that kind."""
+    return readers
 
 
 def _function_link(value: ast.expr) -> ast.expr | None:
