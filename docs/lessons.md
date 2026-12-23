@@ -882,7 +882,7 @@ or removed fails validation until its pattern follows it.
 - **Use:** `path_containment:refusal`, which judges an entry from input as written, as resolved, and through the link
   probe, and names why; `path_containment:within`, the one comparison of a path with its tree, which every other
   containment test calls on paths it has made absolute or resolved; `path_containment:relative_within`, the path
-  relative to its tree from the forms `path_containment:within` compares, never a relative_to of the paths as given; `path_containment:may_lie_in`, for a check where inside means refuse, which takes a spelling that differs from the tree's by case, as NTFS's letter table or Unicode's case folding maps it, or by composition for it; `path_containment:posix_within` for a repository
+  relative to its tree from the forms `path_containment:within` compares, never a relative_to of the paths as given; `path_containment:may_lie_in`, for a check where inside means refuse, which takes a spelling that differs from the tree's by case, as NTFS's letter table or Unicode's case folding maps it, or by composition for it; `path_containment:refused_in` and `path_containment:overlaps`, the form such a check takes, which judge a path as given and as resolved, so a refusal by containment calls one of them, never the spelling comparison `path_containment:within`; `path_containment:posix_within` for a repository
   path a listing gives; `diff_paths:snapshot_path` and `diff_paths:unsafe_snapshot_name`, which hold a snapshot's
   readers and its writer to the same written rules; `dotnet_solution:refusal` and
   `dotnet_format_targets:listed_refusal`, which compare through it a
@@ -890,6 +890,7 @@ or removed fails validation until its pattern follows it.
   `memory_audit:bare_name`.
 - **Guard:** `tests/validation/duplication.py::DuplicationPolicies::test_path_containment_is_the_one_containment_test`,
   `skills/ejryan89-skill-core/scripts/test_path_containment.py::RefusalTests`,
+  `skills/ejryan89-skill-core/scripts/test_path_containment.py::RefusedInTests`,
   `skills/ejryan89-skill-core/scripts/test_path_containment.py::ExtendedPrefixTests`,
   `skills/ejryan89-skill-core/scripts/test_diff_paths.py::SnapshotPathTests`,
   `skills/ejryan89-code-review-core/scripts/test_adversarial_inputs.py::test_the_writer_leaves_out_exactly_the_names_a_snapshot_reader_refuses`,
@@ -898,7 +899,7 @@ or removed fails validation until its pattern follows it.
   `tests/tools/test_plugin_canary.py::test_an_installed_plugin_the_canary_cannot_place_in_the_home_is_refused_by_name`,
   `tests/tools/test_checkout.py::test_every_tool_that_takes_root_parses_it_with_checkout_root_and_the_module_names_it`
 - **Search for:** `root / name` or `joinpath(*` where the operand comes from input and no `refusal` judged it first;
-  `within(` on a path from input with no lexical check before it; `is_relative_to(`, `commonpath(`, `in` a path's
+  `within(` on a path from input with no lexical check before it; `within(` in a check where inside means refuse; `is_relative_to(`, `commonpath(`, `in` a path's
   `.parents`, a `startswith(`, `find(`, `removeprefix(`, slice, regular expression, or glob of a folder built to end
   in a separator, a `relpath(` or a `relative_to(..., walk_up=True)` checked for `..`, or a `relative_to(` inside a
   `try` or a `contextlib.suppress` that turns its `ValueError` into an answer, outside `path_containment.py`, which
@@ -1316,7 +1317,10 @@ or removed fails validation until its pattern follows it.
   `skills/audit-ai-config/scripts/test_mcp_handshake.py::test_a_request_the_server_never_reads_fails_within_the_timeout_and_the_server_is_stopped`,
   and `skills/update-coding-agent-skills/scripts/test_remote_refs.py::test_the_git_directory_lookup_after_an_answered_failure_keeps_the_callers_time_limit`
   with `skills/update-coding-agent-skills/scripts/test_remote_refs.py::test_a_failure_git_did_not_answer_makes_no_further_git_call`,
-  which hold the lookup made while a failure is classified to the caller's limit, and to the failures it can change
+  which hold the lookup made while a failure is classified to the caller's limit, and to the failures it can change;
+  and, for a workflow job whose later steps run after a failure, such as a run record's upload,
+  `tests/validation/test_workflows.py::test_a_job_with_a_step_run_after_a_failure_bounds_every_step_within_its_own_limit`,
+  which holds every step to a limit of its own, the limits together inside the job's
 - **Search for:** `deadline` or `time_left` in a module whose functions start a process with a fixed `timeout=` while a
   caller holds a deadline; a loop that looks at the clock once per item while
   each item's work starts processes; a deadline set after work it promises to bound has begun; a loop that gathers

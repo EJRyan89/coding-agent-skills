@@ -2946,7 +2946,9 @@ def tools(path: Path) -> list[str]:
     output = [f"MODEL {model or 'none'}"]
     if is_main_name(path):
         output += setting_lines(path.parent)
-    output += [*listed, *scenario_and_runtime_lines(path.parent, allowed or [], invoked)]
+    # The runtime derivation reads each grant whole, as validation does, since a pattern can show a need.
+    grants = [entry_text(name, pattern) for name, pattern in entries]
+    output += [*listed, *scenario_and_runtime_lines(path.parent, grants, invoked)]
     output += [f"ALLOWED {name}" for name in allowed] if allowed is not None else ["NO_ALLOWED_TOOLS"]
     used = sorted(first_use.items(), key=lambda item: (item[1], item[0]))
     output += [f"USED {name} {line}" for name, line in used]
@@ -6449,7 +6451,7 @@ def own_needs(folder: Path) -> set[str]:
         if found is None:
             raise frontmatter.FrontmatterError("no frontmatter")
         document = frontmatter.Frontmatter(found[0])
-        granted = parse_allowed_tools(document.value("allowed-tools")) or []
+        granted = [entry_text(name, pattern) for name, pattern in allowed_entries(document.value("allowed-tools"))]
         listed = listing(document)
     except frontmatter.FrontmatterError as exc:
         raise InputError(f"cannot read {posix(path)}: {exc}") from exc

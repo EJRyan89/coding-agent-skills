@@ -15,7 +15,6 @@ from flat_text import reason_line
 from github_client import GitHubError
 from review_github import READ, GitHubClient, read_merge_base_commit
 from review_io import NETWORK_WORKERS, map_in_order
-from typed_fields import FieldError
 
 UNCHANGED = "unchanged"
 CHANGED = "changed"
@@ -63,8 +62,8 @@ class Query(NamedTuple):
 
 class ComparisonError(RuntimeError):
     """A GitHub call that comparing one pull request's commits needed failed for a reason other than a missing
-    commit, so the comparison has no answer, not even unknown: `pull` is its `owner/repo#number` and `reason` the
-    call's error."""
+    commit, or answered with a field of the wrong kind, so the comparison has no answer, not even unknown: `pull` is
+    its `owner/repo#number` and `reason` the call's error."""
 
     def __init__(self, pull: str, error: GitHubError) -> None:
         reason = reason_line(str(error))
@@ -74,34 +73,34 @@ class ComparisonError(RuntimeError):
 
 
 def tree_modes(tree: object) -> dict[str, str] | None:
-    """Map every path in a recursive Git tree to its mode; None when the tree may be incomplete."""
-    try:
-        listing = READ.json_object(tree, "tree")
-        entries = READ.array(listing.get("tree"), "tree.tree", READ.json_object)
-        modes = {
-            READ.repository_path(entry.get("path"), f"tree.tree[{index}].path"): READ.string(
-                entry.get("mode"), f"tree.tree[{index}].mode", empty=True
-            )
-            for index, entry in enumerate(entries)
-        }
-    except FieldError:
+    """Map every path in a recursive Git tree to its mode; None when GitHub has no such commit (`tree` is None) or
+    says the tree is truncated, so it may be incomplete. A field of the wrong kind is a malformed response, not
+    evidence, and raises `GitHubFieldError`."""
+    if tree is None:
         return None
-    return modes if listing.get("truncated") is False else None
+    listing = READ.json_object(tree, "tree")
+    entries = READ.array(listing.get("tree"), "tree.tree", READ.json_object)
+    modes = {
+        READ.repository_path(entry.get("path"), f"tree.tree[{index}].path"): READ.string(
+            entry.get("mode"), f"tree.tree[{index}].mode", empty=True
+        )
+        for index, entry in enumerate(entries)
+    }
+    return None if READ.boolean(listing.get("truncated"), "tree.truncated") else modes
 
 
 def changed_files(comparison: object) -> ChangedFiles | None:
     """Every file a comparison changes, as its path, status, previous path, and blob ID, sorted.
 
-    Returns None when the comparison is malformed or may be truncated.
+    Returns None when GitHub has no such commit (`comparison` is None) or the listing may be truncated. A field of the
+    wrong kind is a malformed response, not evidence, and raises `GitHubFieldError`.
     """
-    try:
-        files = READ.array(READ.json_object(comparison, "comparison").get("files"), "comparison.files")
-        if len(files) >= COMPARE_FILE_LIMIT:
-            return None
-        entries = [_changed_file(entry, f"comparison.files[{index}]") for index, entry in enumerate(files)]
-    except FieldError:
+    if comparison is None:
         return None
-    return tuple(sorted(entries))
+    files = READ.array(READ.json_object(comparison, "comparison").get("files"), "comparison.files")
+    if len(files) >= COMPARE_FILE_LIMIT:
+        return None
+    return tuple(sorted(_changed_file(entry, f"comparison.files[{index}]") for index, entry in enumerate(files)))
 
 
 def _changed_file(value: object, path: str) -> tuple[str, str, str, str]:
@@ -145,21 +144,22 @@ def needs_modes(before: ChangedFiles, after: ChangedFiles) -> bool:
 
 
 def merge_base(comparison: object) -> str | None:
-    """The merge base a comparison names, or None when it is malformed or names none."""
-    try:
-        return read_merge_base_commit(comparison)
-    except FieldError:
+    """The merge base a comparison names, or None when GitHub has no such commit (`comparison` is None) or names no
+    merge base (`merge_base_commit` is null). Any other answer `read_merge_base_commit` refuses is a malformed
+    response, not evidence, and raises its `GitHubFieldError`."""
+    if comparison is None or (isinstance(comparison, dict) and comparison.get("merge_base_commit", ...) is None):
         return None
+    return read_merge_base_commit(comparison)
 
 
 def at_or_before(client: GitHubClient, repository: str, earlier: str, later: str) -> bool | None:
     """Whether commit `earlier` is `later` or one of its ancestors; None when GitHub cannot say, such as for a commit
-    a force-push removed. Any other failure is raised."""
+    a force-push removed or a status it has not documented. Any other failure is raised, a status of the wrong kind
+    as the `GitHubFieldError` of a malformed response."""
     comparison = client.api_json(f"repos/{repository}/compare/{earlier}...{later}?per_page=1", allow_absent=True)
-    try:
-        status = READ.string(READ.json_object(comparison, "comparison").get("status"), "comparison.status")
-    except FieldError:
+    if comparison is None:
         return None
+    status = READ.string(READ.json_object(comparison, "comparison").get("status"), "comparison.status")
     return {"identical": True, "ahead": True, "behind": False, "diverged": False}.get(status)
 
 

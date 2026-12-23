@@ -335,7 +335,10 @@ DRIVERS: list[Driver] = [
         "tools/runtime_changelogs.py",
         "",
         ("--summary", "{work}/summary.md"),
-        inputs=("{checkout}/.claude/skills/audit-repository/references/guidance.json",),
+        inputs=(
+            "{checkout}/.claude/skills/audit-repository/references/guidance.json",
+            "{checkout}/tests/fixtures/captured-output/provenance.json",
+        ),
         not_run={STAT_RAISES: OPENED_ONLY},
         from_checkout=True,
     ),
