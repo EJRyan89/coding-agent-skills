@@ -791,6 +791,113 @@ class RealSidecarEntryTests(WalkTestCase):
         self.assertEqual([], opened)
 
 
+# The first eight bytes Finder writes in a .DS_Store, an alignment word and its magic number, written out here rather
+# than taken from ds_store, so the walk is held to the bytes Finder writes.
+FINDER_STORE_BYTES = b"\x00\x00\x00\x01Bud1" + b"\x00\x00\x10\x00" + b"\x00" * 16
+
+
+class FinderStoreTests(WalkTestCase):
+    """A walk leaves out the `.DS_Store` macOS Finder writes into each folder it opens, recognized by its name and its
+    header, planted here with the bytes Finder writes, so these hold on every platform; any other file of that name is
+    the caller's."""
+
+    def plant(self, relative: str, content: bytes = FINDER_STORE_BYTES) -> Path:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        return path
+
+    def test_a_ds_store_finder_wrote_is_left_out_unreported_with_or_without_a_tree(self) -> None:
+        self.write("doc.md", "agents/reviewer.agent.md")
+        for store in (".DS_Store", "agents/.DS_Store", "empty/.DS_Store"):
+            self.plant(store)
+        for tree in (None, self.root):
+            with self.subTest(tree=tree):
+                walk = walk_files(self.root, every_file, tree=tree)
+                self.assertEqual(["doc.md", "agents/reviewer.agent.md"], self.files(walk))
+                self.assertEqual([], walk.not_entered)
+
+    def test_any_other_ds_store_is_the_callers(self) -> None:
+        kept = {
+            "plain/.DS_Store": b"my own notes, long enough to hold a header\n",
+            "short/.DS_Store": FINDER_STORE_BYTES[:7],
+            "empty/.DS_Store": b"",
+            "other/.DS_Store": b"\x00\x00\x00\x02Bud1",
+            "named/notes.DS_Store": FINDER_STORE_BYTES,
+            "named/.DS_Store.bak": FINDER_STORE_BYTES,
+        }
+        for name, content in kept.items():
+            self.plant(name, content)
+        walk = walk_files(self.root, every_file)
+        self.assertEqual(sorted(kept), sorted(self.files(walk)))
+        self.assertEqual([], walk.not_entered)
+
+    def test_a_ds_store_whose_header_cannot_be_read_is_the_callers(self) -> None:
+        self.write("doc.md")
+        self.plant(".DS_Store")
+        with mock.patch.object(Path, "open", side_effect=PermissionError(13, "Permission denied")):
+            walk = walk_files(self.root, every_file)
+        self.assertEqual([".DS_Store", "doc.md"], self.files(walk))
+        self.assertEqual([], walk.not_entered)
+
+    def test_only_a_wanted_regular_file_named_ds_store_is_opened(self) -> None:
+        self.write("doc.md", "App.csproj")
+        self.plant(".DS_Store")
+        self.plant("notes.DS_Store")
+        opened: list[str] = []
+        with recording_opens(opened):
+            projects = walk_files(self.root, lambda name: name.endswith(".csproj"))
+        self.assertEqual(["App.csproj"], self.files(projects))
+        self.assertEqual([], opened, "a name the caller does not want is never opened")
+        with recording_opens(opened):
+            walk = walk_files(self.root, every_file)
+        self.assertEqual(["App.csproj", "doc.md", "notes.DS_Store"], self.files(walk))
+        self.assertEqual([".DS_Store"], opened)
+
+    def test_an_entry_that_is_not_a_regular_file_by_its_own_metadata_is_never_opened(self) -> None:
+        # A link, a reparse point of any kind, a pipe, and a device are kept unopened, judged from the entry's own
+        # metadata, as link_probe judges a link, so these hold on every platform.
+        reparse = stat.FILE_ATTRIBUTE_REPARSE_POINT
+        cases = (
+            ("a symbolic link", stat.S_IFLNK, 0, False),
+            ("a file that is a reparse point", stat.S_IFREG, reparse, False),
+            ("a pipe", stat.S_IFIFO, 0, False),
+            ("a character device", stat.S_IFCHR, 0, False),
+            ("a regular file", stat.S_IFREG, 0, True),
+        )
+        path = self.plant(".DS_Store")
+        for case, mode, attributes, finders in cases:
+            with self.subTest(case=case):
+                entry = mock.Mock(spec=os.DirEntry, path=str(path))
+                entry.name = path.name
+                entry.stat.return_value = mock.Mock(st_mode=mode, st_file_attributes=attributes)
+                opened: list[str] = []
+                with recording_opens(opened):
+                    self.assertEqual(finders, folder_walk.is_ds_store_entry(entry))
+                self.assertEqual([".DS_Store"] if finders else [], opened)
+                entry.stat.assert_called_once_with(follow_symlinks=False)
+        other = mock.Mock(spec=os.DirEntry, path=str(self.root / "doc.md"))
+        other.name = "doc.md"
+        self.assertFalse(folder_walk.is_ds_store_entry(other))
+        other.stat.assert_not_called()
+
+
+@unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+class RealFinderStoreEntryTests(WalkTestCase):
+    """A real link named `.DS_Store` to a file holding Finder's header is given unopened, on Linux and macOS."""
+
+    def test_a_link_named_ds_store_is_given_and_never_opened(self) -> None:
+        header = self.base / "header"
+        header.write_bytes(FINDER_STORE_BYTES)
+        (self.root / ".DS_Store").symlink_to(header)
+        opened: list[str] = []
+        for tree in (None, self.root):
+            with self.subTest(tree=tree), recording_opens(opened):
+                walk = walk_files(self.root, every_file, tree=tree)
+                self.assertEqual([".DS_Store"], self.files(walk))
+        self.assertEqual([], opened)
+
+
 class FailureTests(WalkTestCase):
     def test_a_folder_that_cannot_be_listed_is_reported_and_the_walk_goes_on(self) -> None:
         self.write("a/locked/hidden.txt", "a/open.txt", "b/open.txt")

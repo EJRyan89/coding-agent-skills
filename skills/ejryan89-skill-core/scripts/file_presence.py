@@ -29,7 +29,9 @@ Windows opens.
 AppleDouble `._<name>` sidecars macOS writes beside a file or folder on a FAT, exFAT, or SMB volume, each recognized as
 `folder_walk.is_sidecar_entry` recognizes one: by its sibling in the same listing and its header, read only from a
 regular file, never through a link, a pipe, or a device. Any other `._` entry is the caller's, one whose metadata or
-header cannot be read included, so a `._` file can hide only itself.
+header cannot be read included, so a `._` file can hide only itself. Both leave out the `.DS_Store` Finder writes
+into each folder it opens too, recognized as `folder_walk.is_ds_store_entry` recognizes it, by its exact name and its
+header, read only from a regular file; any other `.DS_Store` is the caller's.
 
 A stat it cannot make is a fourth answer, that it could not tell, and reaches the caller as the `OSError` the stat
 raised: `Path.is_file`, `os.path.exists`, and `os.path.lexists` return False on every `OSError` from Python 3.14 on,
@@ -218,8 +220,8 @@ def matching(folder: Path, pattern: str, *, skip: Callable[[Path], bool] = _neve
     one elsewhere still raises. A skipped folder is still a match of a final part, as an entry of the folder above
     it.
 
-    A final part never matches an AppleDouble sidecar, as `listed` leaves one out, so `*.md` gives no `._note.md`
-    that sits beside `note.md` and opens with the AppleDouble header.
+    A final part never matches an AppleDouble sidecar or Finder's `.DS_Store`, as `listed` leaves each out, so `*.md`
+    gives no `._note.md` that sits beside `note.md` and opens with the AppleDouble header.
 
     Each path is kept once by its spelling as the listing gave it, never by `Path` equality, which on Windows lowers
     each name with `str.lower` and so takes two names the file system keeps apart, such as the Kelvin sign and K, for
@@ -243,7 +245,7 @@ def matching(folder: Path, pattern: str, *, skip: Callable[[Path], bool] = _neve
         found = [
             Path(entry.path)
             for base in found
-            for entry in (_without_sidecars(_entries(base)) if last else _entries(base))
+            for entry in (_without_system_files(_entries(base)) if last else _entries(base))
             if fnmatch.fnmatch(entry.name, part) and (last or (entry.is_dir() and not skip(Path(entry.path))))
         ]
     return sorted({os.fspath(path): path for path in found}.values())
@@ -273,9 +275,10 @@ def _is_one_name(part: str) -> bool:
 
 def listed(folder: Path) -> list[Path]:
     """The entries of `folder`, in path order, as `Path.iterdir` lists them, raising its `OSError` for a folder it
-    cannot list, a missing one included, but the AppleDouble sidecars the module names, which are the system's, not
-    the folder's. An entry is examined only when its name starts with `._` and its sibling is listed."""
-    return sorted(Path(entry.path) for entry in _without_sidecars(_entries(folder)))
+    cannot list, a missing one included, but the AppleDouble sidecars and Finder's `.DS_Store` the module names, which
+    are the system's, not the folder's. An entry is examined only when its name starts with `._` and its sibling is
+    listed, or it is named exactly `.DS_Store`."""
+    return sorted(Path(entry.path) for entry in _without_system_files(_entries(folder)))
 
 
 def untracked_sidecars(root: Path, names: Iterable[str]) -> frozenset[str]:
@@ -296,25 +299,26 @@ def untracked_sidecars(root: Path, names: Iterable[str]) -> frozenset[str]:
                 entries = _entries(root / folder)
             except OSError:
                 entries = []
-            kept = {entry.name for entry in _without_sidecars(entries)}
+            kept = {entry.name for entry in _without_system_files(entries)}
             folders[folder] = frozenset(entry.name for entry in entries if entry.name not in kept)
         if last in folders[folder]:
             found.add(name)
     return frozenset(found)
 
 
-def _without_sidecars(entries: list[os.DirEntry[str]]) -> list[os.DirEntry[str]]:
+def _without_system_files(entries: list[os.DirEntry[str]]) -> list[os.DirEntry[str]]:
     """`entries`, one folder's listing, but each that `folder_walk.is_sidecar_entry` takes for an AppleDouble sidecar
-    given the listing's names."""
+    given the listing's names, and each that `folder_walk.is_ds_store_entry` takes for Finder's store."""
     names = frozenset(entry.name for entry in entries)
-    return [entry for entry in entries if not _is_sidecar(entry, names)]
+    return [entry for entry in entries if not _is_system_file(entry, names)]
 
 
-def _is_sidecar(entry: os.DirEntry[str], names: frozenset[str]) -> bool:
-    """`folder_walk.is_sidecar_entry`, but False for an entry whose own metadata cannot be read, which stays the
-    caller's to examine and report, so a `._` entry hides only itself, and only as a sidecar."""
+def _is_system_file(entry: os.DirEntry[str], names: frozenset[str]) -> bool:
+    """`folder_walk.is_sidecar_entry` or `folder_walk.is_ds_store_entry`, but False for an entry whose own metadata
+    cannot be read, which stays the caller's to examine and report, so such an entry hides only itself, and only as
+    the system's file."""
     try:
-        return folder_walk.is_sidecar_entry(entry, names)
+        return folder_walk.is_sidecar_entry(entry, names) or folder_walk.is_ds_store_entry(entry)
     except OSError:
         return False
 

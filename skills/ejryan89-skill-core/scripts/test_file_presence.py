@@ -822,6 +822,23 @@ class SidecarTests(unittest.TestCase):
             self.assertEqual(["._alone.md", "note.md"], self.names(file_presence.listed(self.root)))
         self.assertEqual(["._note.md"], opened)
 
+    def test_a_ds_store_finder_wrote_is_neither_listed_nor_matched_and_any_other_is(self) -> None:
+        # Finder's header, written out rather than taken from ds_store, so the listing is held to the bytes Finder
+        # writes.
+        finders = b"\x00\x00\x00\x01Bud1" + b"\x00" * 16
+        for name in ("note.md", "agents/reviewer.agent.md"):
+            self.plant(name, b"text\n")
+        for store in (".DS_Store", "agents/.DS_Store"):
+            self.plant(store, finders)
+        self.assertEqual(["agents", "note.md"], self.names(file_presence.listed(self.root)))
+        self.assertEqual(["agents", "note.md"], self.names(matching(self.root, "*")))
+        self.assertEqual(["agents/reviewer.agent.md"], self.names(matching(self.root, "agents/*")))
+        self.assertEqual(["agents/reviewer.agent.md", "note.md"], self.names(matching(self.root, "**/*.md")))
+        self.assertEqual([], self.names(matching(self.root, "**/.DS_Store")))
+        self.plant("own/.DS_Store", b"my own notes, long enough to hold a header\n")
+        self.assertEqual(["own/.DS_Store"], self.names(file_presence.listed(self.root / "own")))
+        self.assertEqual(["own/.DS_Store"], self.names(matching(self.root, "**/.DS_Store")))
+
     def test_untracked_sidecars_are_the_untracked_names_listed_leaves_out(self) -> None:
         for name in ("note.md", "docs/inner.md", "plain.md"):
             self.plant(name, b"text\n")
