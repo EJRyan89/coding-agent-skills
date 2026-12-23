@@ -369,6 +369,7 @@ class RuntimePromptsTestCase(unittest.TestCase):
                 "review-prs/generic-review-shared-path.txt",
                 "review-prs/generic-review.txt",
                 "review-prs/skill-audit.txt",
+                "review-prs/walk-review.txt",
                 "review-repository/reader-change.txt",
                 "review-repository/sibling-spellings.txt",
             ],
@@ -378,6 +379,10 @@ class RuntimePromptsTestCase(unittest.TestCase):
             text = (self.root / "docs" / "runtime-prompts" / sample).read_text(encoding="utf-8")
             self.assertRegex(text, r"reply with (?:exactly|only)\W+WROTE <temp>", sample)
             self.assertNotIn(str(runtime_prompts.REPOSITORY_ROOT), text, sample)
+        # The walk role follows the suite's walk profile and gives each finding the phase that found it.
+        walk = (self.root / "docs" / "runtime-prompts" / "review-prs" / "walk-review.txt").read_text(encoding="utf-8")
+        self.assertIn("references/walk-reviewer.md", walk)
+        self.assertIn('"phase": "spec | walk | trace | tests"', walk)
         # The role held to reading each file it reviews is told which, at the path the snapshot holds it.
         reader = (self.root / "docs" / "runtime-prompts" / "review-repository" / "reader-change.txt").read_text(
             encoding="utf-8"
