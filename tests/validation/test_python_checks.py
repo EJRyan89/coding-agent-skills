@@ -1683,6 +1683,7 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
             python_checks.resolve_problems,
             "from pathlib import Path\nimport source_ref\nfrom . import pins\n\n\n"
             f"def f(self, p):\n    return {call}\n",
+            "deployer/alpha.py",
             refused=False,
         )
         for form, call in (
@@ -1694,6 +1695,16 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
             ("path_containment's resolution", "path_containment.resolved_path(p)"),
         )
     },
+    # A relative import binds a module only as Python resolves it: not in a module of no package, and not past the top
+    # of the module's package, both of which Python refuses with an ImportError.
+    "a resolve of a name a relative import binds in a module of no package": _form(
+        python_checks.resolve_problems, "from . import pins\n\n\ndef f():\n    return pins.resolve()\n"
+    ),
+    "a resolve of a name a relative import climbing past its package's top binds": _form(
+        python_checks.resolve_problems,
+        "from ...up import helper\n\n\ndef f():\n    return helper.resolve()\n",
+        "tools/alpha.py",
+    ),
     "a resolve RESOLVE_ALLOWED sanctions": _form(
         python_checks.resolve_problems,
         "RESOLVE_ALLOWED = {'f': 'the path is a folder this run made'}\n\n\ndef f(p):\n    return p.resolve()\n",
@@ -1785,13 +1796,14 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
         "def f():\n    return LIB.Probe()\n",
         refused=False,
     ),
-    # "an expression statement that discards the result of ... `run_bounded`, ... `run_tool`, or `GitClient.run`, on a
-    # `GitClient` the module constructs or binds by assignment or annotation".
+    # "an expression statement that discards the result of ... `run_bounded`, ... `run_tool`, ... `program_output`, or
+    # `GitClient.run`, on a `GitClient` the module constructs or binds by assignment or annotation".
     **{
         f"a discarded {runner}": _form(discarded_result_problems, f"{imports}\n\n\ndef f(client):\n    {call}\n")
         for runner, imports, call in (
             ("run_bounded", "from bounded_process import run_bounded", "run_bounded(['x'], 60)"),
             ("run_tool", "from deployer import platform_support", "platform_support.run_tool(['x'])"),
+            ("program_output", "from job_pool import program_output", "program_output(['x'])"),
             (
                 "GitClient.run on a constructed client",
                 "from git_client import GitClient",

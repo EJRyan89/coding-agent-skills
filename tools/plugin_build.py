@@ -71,7 +71,7 @@ import json_writer
 import private_folder
 from console import run_main
 from flat_text import flat_text
-from path_containment import resolved_path, within
+from path_containment import refused_in, resolved_path
 from skill_menu import (
     PLUGIN_FRONTMATTER_VALUES,
     PLUGIN_HOOKS,
@@ -362,7 +362,7 @@ def output_directory(requested: Path | None, source_dir: Path) -> Path:
     if linked is not None:
         raise BuildError(f"--output {requested} goes through {linked}, a link to nothing; remove it or name another")
     target = resolved_path(requested)
-    if within(target, resolved_path(source_dir)):
+    if refused_in(requested, source_dir):
         raise BuildError(f"--output {requested} lies inside the source tree {source_dir}, which is never written")
     holder = skills_directory_holding(target)
     if holder is not None:

@@ -23,6 +23,7 @@ from typing import override
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import apple_double
+import catalogue_tests
 import file_presence
 import json_reader
 import python_reader
@@ -533,6 +534,19 @@ def module_statements(body: list[ast.stmt]) -> Iterator[ast.stmt]:
         yield node
         for block in _blocks(node):
             yield from module_statements(block)
+
+
+def collected_classes(tree: ast.Module) -> set[str]:
+    """The classes of a suite pytest, at its defaults, may collect tests from, as ejryan89-skill-core's catalogue_tests
+    decides a class, each module-level class read as though at the top of the module, one in a module-level if, try,
+    or with block included: the one reading of which classes hold a suite's tests for every policy that counts or names
+    them. Each class catalogue_tests finds pytest does not collect is left out. A class whose collection the suite
+    alone does not settle, such as a TestCase subclass of a base another module defines or one a `unittest.skipIf`
+    decorates, is kept, as the suites write many; a helper class a decorator or an imported base hides is a limit."""
+    flat = ast.Module(body=list(module_statements(tree.body)), type_ignores=[])
+    return {
+        name for name, refusal in catalogue_tests.class_refusals(flat).items() if refusal != catalogue_tests.UNCOLLECTED
+    }
 
 
 def is_main_guard(test: ast.expr) -> bool:

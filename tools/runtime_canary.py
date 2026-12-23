@@ -103,8 +103,9 @@ to write. A records file holding a whole line the canary will not read, such as 
 or JSON nested past the recursion limit, fails that run naming the file and the line. A run ends at --timeout, or on
 Ctrl+C, with every process the runtime started, and a runtime the canary cannot start for a skill, as when its own
 update has moved its program away, is FAILED with why; each line prints as it is made, so none before it is lost.
-The expansion probe reproduces the rule audit-skill's EXPANDS and the skill_grants policy rest on: its one grant covers
-its script with any arguments, and its fence runs the script once with the word literal and once with "$PWD". Under
+The expansion probe reproduces the rule audit-skill's EXPANDS and the skill_grants policy rest on: its grants, one for
+each shell, cover its script with any arguments, and its fence runs the script once with the word literal and once
+with "$PWD". Under
 Claude Code its RUNTIME line is RAN, naming the literal run, only when the recorder saw the literal run and the
 session's result denied the expanding command, as a non-interactive run denies a command it would ask about; denied then
 names that command. A denial counts only by its tool and text: the literal command's text as it ran unprompted, which
@@ -218,11 +219,11 @@ PARTIAL_OUTCOME = {"user-only-start": "UNSUPPORTED"}
 UNSTARTED = ("NOT_ATTEMPTED", "UNSUPPORTED")
 FIXTURE_SOURCE = REPOSITORY_ROOT / "tests" / "fixtures" / "runtime-canary"
 FIXTURE_SKILL = "runtime-canary-probe"
-# The fixture whose one grant covers its script with any arguments, and whose fence runs the script once with
-# EXPANSION_LITERAL and once with EXPANSION_VARIABLE. It reproduces the rule audit-skill's EXPANDS and validation's
-# skill_grants policy rest on: Claude Code runs the literal command unprompted and asks before the one that expands a
-# shell variable, which a non-interactive run denies. Only Claude Code applies the rule, so the skill declares none
-# for the others.
+# The fixture whose grants, one for each shell, cover its script with any arguments, and whose fence runs the script
+# once with EXPANSION_LITERAL and once with EXPANSION_VARIABLE. It reproduces the rule audit-skill's EXPANDS and
+# validation's skill_grants policy rest on: Claude Code runs the literal command unprompted and asks before the one that
+# expands a shell variable, which a non-interactive run denies. Only Claude Code applies the rule, so the skill declares
+# none for the others.
 EXPANSION_SKILL = "runtime-canary-expansion"
 EXPANSION_SCRIPT = "expansion_probe.py"
 EXPANSION_LITERAL = "literal"
@@ -268,7 +269,8 @@ UNBOUNDED = (
 )
 RUNTIME_CANARY_MARKER = "RUNTIME-CANARY-RUN"
 # What each runtime still loads from the user's real configuration once the canary's flags have switched off all they
-# can. Claude Code: checked with a local stand-in for its API under --setting-sources project,local and
+# can. Claude Code: its settings page says managed settings always apply, whatever --setting-sources says; the rest was
+# checked with a local stand-in for its API under --setting-sources project,local and
 # search_boundary.CLAUDE_INSTRUCTIONS_AND_MEMORY_OFF_VARIABLES, with which no CLAUDE.md, rules file, or auto memory
 # reaches the request, the user's own included, and no session writes auto memory. Codex and Copilot: their skill
 # listings and the flags each offers. Codex's AGENTS.md page: every run reads the Codex home's AGENTS.override.md or
@@ -276,20 +278,23 @@ RUNTIME_CANARY_MARKER = "RUNTIME-CANARY-RUN"
 # managed hooks, from the system hooks.json, requirements.toml, and MDM or cloud configuration, are trusted by policy
 # and run without review. Copilot's hooks reference: policy, user, and installed plugins' hooks all load and combine,
 # user hooks without admission, and policy hooks machine-wide, which nothing the user sets turns off. Copilot's command
-# reference: its "Skill locations" table lists installed plugins' directories, "Custom agent locations" lists
-# ~/.copilot/agents and installed plugins, and "MCP server loading priority" lists plugin-provided servers, while
-# --disable-builtin-mcps leaves the bundled computer-use plugin's server alone. Codex's pages leave two sources open, so
-# KEPT does not name them: whether a user hooks.json the user trusted, or a plugin its marketplace or the account
-# enables, still loads when config.toml is not read.
+# reference: its "Skill locations" table lists installed plugins' directories, the directories COPILOT_SKILLS_DIRS
+# names, which the canary passes through from the user's environment, and the skills an organization or enterprise
+# hosts, "Custom agent locations" lists ~/.copilot/agents, installed plugins, and organization or enterprise agents, and
+# "MCP server loading priority" lists plugin-provided servers, while --disable-builtin-mcps leaves the bundled
+# computer-use plugin's server alone. Codex's pages leave two sources open, so KEPT does not name them: whether a user
+# hooks.json the user trusted, or a plugin its marketplace or the account enables, still loads when config.toml is not
+# read.
 KEPT = {
-    "claude": "sign-in only",
+    "claude": "sign-in; managed settings, which always apply",
     "codex": "global AGENTS.override.md or AGENTS.md in ~/.codex; personal skills in ~/.agents/skills and "
     "~/.codex/skills; managed hooks from the system hooks.json, requirements.toml, and MDM or cloud configuration",
     "copilot": "personal skills in ~/.agents/skills and ~/.copilot/skills; custom agents in ~/.copilot/agents; "
     "MCP servers in ~/.copilot/mcp-config.json; user hooks in ~/.copilot/hooks and the hooks key of "
     "~/.copilot/settings.json; machine-wide policy hooks from /etc/github-copilot/policy.d or, on Windows, ProgramData "
     "and the registry; installed plugins' skills, agents, hooks, and MCP servers, and the bundled computer-use "
-    "plugin's MCP server once it is turned on; session history",
+    "plugin's MCP server once it is turned on; session history; skills in each directory COPILOT_SKILLS_DIRS names; "
+    "skills and agents hosted by an organization or enterprise",
 }
 # How many times a skill is run on a runtime while each run starts the real profile's installed copy, which no flag
 # keeps out of a model's reach, so that no such run counts.
@@ -678,7 +683,31 @@ class Outcome:
     word: str
 
 
-def compare(outcomes: Sequence[Outcome], declared: Declarations) -> list[str]:
+@dataclass(frozen=True)
+class Listed:
+    """What a runtime's skill list showed, carried beside the DISCOVERED, UNDISCOVERED, or DISCOVERY_FAILED line that
+    says so, never read back from its text: whether the list was read, and whether it held the canary's copy enabled."""
+
+    runtime: str
+    read: bool
+    found: bool
+
+
+# What a line of a runtime's checks carries beside it: a RUNTIME line its outcome, a listing's line what the listing
+# showed, and any other line nothing.
+type Carried = Outcome | Listed | None
+
+
+@dataclass(frozen=True)
+class MatrixLine:
+    """A MATRIX line and whether its run agrees with the skill's declared support, carried beside the line from the
+    comparison that chose it, never read back from its text."""
+
+    text: str
+    agrees: bool
+
+
+def compare(outcomes: Sequence[Outcome], declared: Declarations) -> list[MatrixLine]:
     """One MATRIX line per runtime and skill, from its last outcome, since an UNCOUNTED run is followed by another:
     whether what ran is what the skill's declared support expects."""
     last = {(item.runtime, item.skill): item.word for item in outcomes}
@@ -686,28 +715,29 @@ def compare(outcomes: Sequence[Outcome], declared: Declarations) -> list[str]:
     for (runtime, skill), outcome in last.items():
         support = (declared.get(skill) or {}).get(DECLARED_RUNTIME[runtime])
         if support is None:
-            result.append(f"MATRIX {runtime} {skill} DISAGREES undeclared {quote('it declares no runtime_support')}")
+            undeclared = quote("it declares no runtime_support")
+            result.append(MatrixLine(f"MATRIX {runtime} {skill} DISAGREES undeclared {undeclared}", agrees=False))
             continue
         want = expected(support)
         if outcome == want:
-            result.append(f"MATRIX {runtime} {skill} AGREES {support.level}")
+            result.append(MatrixLine(f"MATRIX {runtime} {skill} AGREES {support.level}", agrees=True))
         else:
             reason = f"{support.level} expects {want}, but the run was {outcome}"
-            result.append(f"MATRIX {runtime} {skill} DISAGREES {support.level} {quote(reason)}")
+            line = f"MATRIX {runtime} {skill} DISAGREES {support.level} {quote(reason)}"
+            result.append(MatrixLine(line, agrees=False))
     return result
 
 
-def checks(lines: Sequence[str], outcomes: Sequence[Outcome]) -> bool:
-    """Whether the lines and outcomes show a runtime checked: a listing that found the canary's copy or missed it, or
-    a run the canary started. DISCOVERY_FAILED read nothing, and NOT_ATTEMPTED and UNSUPPORTED started nothing."""
-    return any(item.word not in UNSTARTED for item in outcomes) or any(
-        line.startswith(("DISCOVERED ", "UNDISCOVERED ")) for line in lines
-    )
+def checks(listings: Sequence[Listed], outcomes: Sequence[Outcome]) -> bool:
+    """Whether the listings and outcomes show a runtime checked: a listing read, which found the canary's copy or
+    missed it, or a run the canary started. DISCOVERY_FAILED read nothing, and NOT_ATTEMPTED and UNSUPPORTED started
+    nothing."""
+    return any(item.word not in UNSTARTED for item in outcomes) or any(listing.read for listing in listings)
 
 
-def unchecked(runtime: str, lines: Sequence[str], discovery_only: bool) -> str:
-    """Why a runtime whose lines include none that checks was not checked."""
-    if any(line.startswith(f"DISCOVERY_FAILED {runtime} ") for line in lines):
+def unchecked(runtime: str, listings: Sequence[Listed], discovery_only: bool) -> str:
+    """Why a runtime whose listings and outcomes include none that checks was not checked."""
+    if any(not listing.read for listing in listings):
         return f"{runtime}'s skill list could not be read"
     if runtime not in discovery.RUNTIMES and discovery_only:
         return (
@@ -938,30 +968,32 @@ def blocked_cause(runtime: str, codex_sandbox: str) -> str:
 
 def discovery_lines(
     runtime: str, skills: list[str], found: discovery.Listing, home: Path, unadapted: Mapping[str, str] | None = None
-) -> list[str]:
+) -> list[tuple[str, Listed | None]]:
     """DISCOVERED for the canary's copy listed enabled, as `deploy.py verify` requires for FOUND, SHADOWED for each
     other enabled copy, PROJECT_COPY for the home's own deployed copy listed as a project skill, DISABLED for each copy
     the runtime lists turned off, and UNDISCOVERED without the first, or DISCOVERY_NOT_ATTEMPTED for a skill unadapted
-    names, which the deployer gave no adapter."""
+    names, which the deployer gave no adapter; what the listing showed is carried beside each DISCOVERED and
+    UNDISCOVERED line, and None beside any other."""
     adapters = home / ".agents" / "skills"
     deployed = home / ".claude" / "skills"
     unadapted = unadapted or {}
-    lines = []
+    lines: list[tuple[str, Listed | None]] = []
     for skill in skills:
         copies = found.get(skill, [])
         canary = [copy.directory for copy in copies if copy.enabled and inside(copy.directory, adapters)]
-        lines += [f"DISCOVERED {runtime} {skill} {quote(forward(path))}" for path in canary]
+        shown = Listed(runtime, read=True, found=True)
+        lines += [(f"DISCOVERED {runtime} {skill} {quote(forward(path))}", shown) for path in canary]
         for copy in copies:
             if not copy.enabled:
-                lines.append(f"DISABLED {runtime} {skill} {quote(forward(copy.directory))}")
+                lines.append((f"DISABLED {runtime} {skill} {quote(forward(copy.directory))}", None))
             elif inside(copy.directory, deployed):
-                lines.append(f"PROJECT_COPY {runtime} {skill} {quote(forward(copy.directory))}")
+                lines.append((f"PROJECT_COPY {runtime} {skill} {quote(forward(copy.directory))}", None))
             elif copy.directory not in canary:
-                lines.append(f"SHADOWED {runtime} {skill} {quote(forward(copy.directory))}")
+                lines.append((f"SHADOWED {runtime} {skill} {quote(forward(copy.directory))}", None))
         if skill in unadapted:
-            lines.append(f"DISCOVERY_NOT_ATTEMPTED {runtime} {skill} {quote(unadapted[skill])}")
+            lines.append((f"DISCOVERY_NOT_ATTEMPTED {runtime} {skill} {quote(unadapted[skill])}", None))
         elif not canary:
-            lines.append(f"UNDISCOVERED {runtime} {skill}")
+            lines.append((f"UNDISCOVERED {runtime} {skill}", Listed(runtime, read=True, found=False)))
     return lines
 
 
@@ -1281,9 +1313,10 @@ def run_skill(
     codex_sandbox: str = DEFAULT_CODEX_SANDBOX,
     version: tuple[int, ...] | None = None,
     attempt: int = 1,
-) -> list[tuple[str, Outcome | None]]:
-    """The lines of one run of the skill, the RUNTIME line with the outcome it reports beside it and None beside each
-    other line; a run after the first names its files with its number."""
+) -> list[tuple[str, Carried]]:
+    """The lines of one run of the skill, the RUNTIME line with the outcome it reports beside it, a DISCOVERED or
+    UNDISCOVERED line with what Claude Code's stream showed, and None beside each other line; a run after the first
+    names its files with its number."""
     state = home / STATE
     probe_log = state / "probe.jsonl"
     name = f"{runtime}-{skill}" if attempt == 1 else f"{runtime}-{skill}-run{attempt}"
@@ -1305,14 +1338,16 @@ def run_skill(
     transcript.write_text(completed.stdout, encoding="utf-8")
     if completed.stderr:
         transcript.with_suffix(".stderr.txt").write_text(completed.stderr, encoding="utf-8")
-    lines = []
+    lines: list[tuple[str, Listed]] = []
     denials: list[str] = []
     if runtime == "claude":
         # A stream this does not read discovers and denies nothing here: discovery_failure below fails the run with it.
         with contextlib.suppress(StreamError):
             listed, denials = claude_stream(completed.stdout)
             if listed is not None:
-                lines.append(f"DISCOVERED claude {skill}" if skill in listed else f"UNDISCOVERED claude {skill}")
+                known = skill in listed
+                word = "DISCOVERED" if known else "UNDISCOVERED"
+                lines.append((f"{word} claude {skill}", Listed("claude", read=True, found=known)))
     try:
         probes, started = marked(read_records(probe_log), run), read_records(script_log)
     except (OSError, RecordRefused) as exc:
@@ -1336,7 +1371,7 @@ def run_skill(
     if runtime == "claude" and (nothing := discovery_failure(completed.stdout)):
         outcome = Verdict("FAILED", quote(nothing))
     return [
-        *((line, None) for line in lines),
+        *lines,
         (
             f"RUNTIME {runtime} {skill} {outcome.text} KEPT {quote(KEPT[runtime])}",
             Outcome(runtime, skill, outcome.word),
@@ -1366,19 +1401,20 @@ class RuntimeChecks:
 
 def check_runtime(
     runtime: str, executable: str, run: RuntimeChecks, version: tuple[int, ...] | None = None
-) -> Iterator[tuple[str, Outcome | None]]:
+) -> Iterator[tuple[str, Carried]]:
     """Each line of the checks of the runtime whose `--version` named `version`, given as soon as it is known, so a run
-    that fails later loses none, with the outcome a RUNTIME line reports carried beside it, and None beside any other
-    line."""
+    that fails later loses none, with the outcome a RUNTIME line reports carried beside it, what the listing showed
+    beside a DISCOVERED, UNDISCOVERED, or DISCOVERY_FAILED line, and None beside any other line."""
     # Claude Code has no listing; its run reports the skills it found.
     if runtime in discovery.RUNTIMES:
         listing_environment = environment(run.base, run.home / STATE / "scripts" / "listing.jsonl", run.home)
         try:
             found = discovery.list_skills(runtime, executable, run.home, listing_environment, run.timeout, run.talk)
         except discovery.ListingError as exc:
-            yield f"DISCOVERY_FAILED {runtime} {quote(f'cannot read its skill list: {exc}')}", None
+            failed = f"DISCOVERY_FAILED {runtime} {quote(f'cannot read its skill list: {exc}')}"
+            yield failed, Listed(runtime, read=False, found=False)
         else:
-            yield from ((line, None) for line in discovery_lines(runtime, run.skills, found, run.home, run.unadapted))
+            yield from discovery_lines(runtime, run.skills, found, run.home, run.unadapted)
     if run.discovery_only:
         return
     yield from ((f"SUPPLIED {runtime} {quote(setting)}", None) for setting in supplied(runtime, run.codex_sandbox))
@@ -1412,7 +1448,7 @@ def check_runtime(
                 attempt,
             )
             yield from lines
-            if not any(outcome is not None and outcome.word == "UNCOUNTED" for _, outcome in lines):
+            if not any(isinstance(carried, Outcome) and carried.word == "UNCOUNTED" for _, carried in lines):
                 break
 
 
@@ -1519,7 +1555,7 @@ def checked(
         unadapted=without_adapter(home),
         attempts=attempts,
     )
-    printed = []
+    listings: list[Listed] = []
     outcomes: list[Outcome] = []
     reasons = []
     for runtime in runtimes:
@@ -1530,27 +1566,27 @@ def checked(
             continue
         version = read_version(executable, runner, base, home)
         versions[runtime] = version_text(version)
-        lines = []
+        shown: list[Listed] = []
         found: list[Outcome] = []
-        for line, outcome in check_runtime(runtime, executable, run, version):
+        for line, carried in check_runtime(runtime, executable, run, version):
             say(line)
-            lines.append(line)
-            found += [outcome] if outcome is not None else []
-        printed += lines
+            shown += [carried] if isinstance(carried, Listed) else []
+            found += [carried] if isinstance(carried, Outcome) else []
+        listings += shown
         outcomes += found
-        if not checks(lines, found):
-            reasons.append(unchecked(runtime, lines, discovery_only))
+        if not checks(shown, found):
+            reasons.append(unchecked(runtime, shown, discovery_only))
     matrix = compare(outcomes, declared)
-    for line in matrix:
-        say(line)
+    for matrix_line in matrix:
+        say(matrix_line.text)
     # A runtime whose skill list could not be read proves nothing about it, so it fails the run as a miss does, and
     # so does a run that checked no runtime, as `deploy.py verify` fails when it finds none to verify.
-    nothing = not checks(printed, outcomes)
+    nothing = not checks(listings, outcomes)
     if nothing:
         what = "discovery" if discovery_only else "discovery or run"
         say(f"NOTHING_CHECKED {quote(f'no runtime was checked for {what}: ' + '; '.join(reasons))}")
-    unestablished = nothing or any(line.startswith(("UNDISCOVERED ", "DISCOVERY_FAILED ")) for line in printed)
-    return 1 if unestablished or any(" DISAGREES " in line for line in matrix) else 0
+    unestablished = nothing or not all(listing.found for listing in listings)
+    return 1 if unestablished or not all(matrix_line.agrees for matrix_line in matrix) else 0
 
 
 def read_version(executable: str, runner: Runner, base: Mapping[str, str], home: Path) -> tuple[int, ...] | None:
