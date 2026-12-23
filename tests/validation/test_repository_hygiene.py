@@ -5,6 +5,7 @@ Each policy fails on a violating input and passes on a conforming one.
 
 from __future__ import annotations
 
+import re
 import sys
 import tempfile
 import unittest
@@ -403,3 +404,10 @@ def test_a_missing_design_document_or_upgrade_notes_fails_the_version_scan(tmp_p
     assert release_versions(tmp_path) == ["docs/design.md is missing, so the version scan read nothing"]
     (tmp_path / "docs" / "upgrade-notes.md").unlink()
     assert release_versions(tmp_path) == ["docs/upgrade-notes.md is missing, so the version scan read nothing"]
+
+
+def test_a_release_heading_whose_major_is_past_the_digit_limit_is_refused_naming_the_notes(tmp_path: Path) -> None:
+    write_release_documents(tmp_path, "removed in v0.2.0", ["v" + "1" * 4301 + ".0.0", "v0.2.0"])
+    refusal = "docs/upgrade-notes.md: a release heading's major is no whole number"
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        release_versions(tmp_path)

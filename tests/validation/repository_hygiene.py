@@ -177,8 +177,9 @@ def release_versions(root: Path) -> list[str]:
         if not is_present(document):
             return [f"{document.relative_to(root).as_posix()} is missing, so the version scan read nothing"]
     note_lines = text_lines(notes.read_text(encoding="utf-8", errors="replace"))
+    refused = ValueError("docs/upgrade-notes.md: a release heading's major is no whole number")
     majors = [
-        whole_number.read(match.group(1), ValueError(f"{notes}: a release heading's major is no whole number"))
+        whole_number.read(match.group(1), refused)
         for _, heading, _ in top_level_sections(note_lines, 2)
         if (match := RELEASE_HEADING.fullmatch(heading.group("text")))
     ]
