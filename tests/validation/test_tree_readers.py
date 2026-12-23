@@ -118,11 +118,22 @@ STARRED_REBINDINGS = {
     "rebound as a for loop's target": _TUPLE + "for OPTIONS in [('--textconv',)]:\n    pass\n",
     "rebound as a with statement's target": _TUPLE + "with opened() as OPTIONS:\n    pass\n",
     "rebound by a def": _TUPLE + "\n\ndef OPTIONS():\n    pass\n",
+    "rebound by an async def": _TUPLE + "\n\nasync def OPTIONS():\n    pass\n",
     "rebound by a class": _TUPLE + "\n\nclass OPTIONS:\n    pass\n",
     "rebound by an import": _TUPLE + "from flags import OPTIONS\n",
     "rebound by an import of every name": _TUPLE + "from flags import *\n",
     "deleted": _TUPLE + "del OPTIONS\n",
     "rebound by an assignment expression": _TUPLE + "if (OPTIONS := ('--textconv',)):\n    pass\n",
+    "rebound by a nonlocal declaration's function": (
+        _TUPLE + "\n\ndef outer():\n    OPTIONS = ()\n\n    def inner():\n        nonlocal OPTIONS\n"
+    ),
+    "rebound by a type alias": _TUPLE + "type OPTIONS = tuple[str, ...]\n",
+    "rebound by a match pattern's capture": _TUPLE + "match ready:\n    case OPTIONS:\n        pass\n",
+    "rebound by a match pattern's starred capture": _TUPLE + "match ready:\n    case [*OPTIONS]:\n        pass\n",
+    "rebound by a match mapping's rest": _TUPLE + "match ready:\n    case {**OPTIONS}:\n        pass\n",
+    "bound by a type parameter": _TUPLE + "\n\ndef widen[OPTIONS]():\n    pass\n",
+    "bound by a parameter specification": _TUPLE + "\n\ndef widen[**OPTIONS]():\n    pass\n",
+    "bound by a type variable tuple": _TUPLE + "\n\ndef widen[*OPTIONS]():\n    pass\n",
     "rebound by an except clause": _TUPLE + "try:\n    pass\nexcept OSError as OPTIONS:\n    pass\n",
 }
 # The splicing scope's own bindings of OPTIONS, each a change to the call that splices it.
@@ -434,8 +445,20 @@ class TreeReaderFixtures(TreeReaderCase):
             "a lone - pattern": ("py", "git.output(['grep', '-n', '-', 'HEAD', '--'])", CHECKOUT),
             "--end-of-options": ("py", "git.output(['grep', '--end-of-options', '-x', 'HEAD', '--'])", CHECKOUT),
             "a script's grep": ("sh", "git grep -e x --", COMMITTED),
+            # A script's git that may write a patch reads as a checkout's bytes, whatever words follow it.
+            "a script's diff": ("sh", "git diff main topic", CHECKOUT),
+            "a script's diff-tree patch": ("sh", "git diff-tree -p main topic", CHECKOUT),
+            "a script's diff-index patch": ("sh", "git diff-index -p --cached main", CHECKOUT),
             "a script's show of a blob": ("sh", "git show HEAD:a", CHECKOUT),
-            "a script's log given a patch": ("sh", "git log -p", ENTRIES),
+            "a script's log given a patch": ("sh", "git log -p", CHECKOUT),
+            "a script's whatchanged given a patch": ("sh", "git whatchanged -p", CHECKOUT),
+            "a script's format-patch": ("sh", "git format-patch main", CHECKOUT),
+            "a PowerShell script's diff-tree patch": ("ps1", "git diff-tree -p main topic", CHECKOUT),
+            "a shell command's diff-index patch": (
+                "py",
+                "subprocess.run('git diff-index -p --cached main', shell=True)",
+                CHECKOUT,
+            ),
         }
         for label, (kind, code, given) in rows.items():
             name = f"limit.{kind}"
@@ -785,6 +808,12 @@ DIFF_SHAPES = {
     ),
     "names after --end-of-options with no -- after them": (f"['diff', {OFF}'--end-of-options', base, head]", CHECKOUT),
     "a revision behind an unread starred value": (f"['diff', {OFF}*options, 'main', 'topic', '--']", CHECKOUT),
+    "diff-tree given an unread starred value": ("['diff-tree', *options, 'main', 'topic', '--']", CHECKOUT),
+    "diff-index given an unread starred value": ("['diff-index', *options, 'main', '--']", CHECKOUT),
+    "the names of the files beside an unread starred value": (
+        "['diff', '--name-only', *options, 'main', 'topic']",
+        ENTRIES,
+    ),
     "an option that takes the next word, before one revision": (f"['diff', {OFF}'-S', 'word', 'main', '--']", CHECKOUT),
     "a long option that takes the next word": (f"['diff', {OFF}'--output', 'out.txt', 'main', '--']", CHECKOUT),
     "an abbreviation of --cached": (f"['diff', {OFF}'--cach', 'main', '--']", CHECKOUT),

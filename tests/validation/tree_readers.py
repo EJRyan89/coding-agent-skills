@@ -62,8 +62,8 @@ Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows
 - A shell's -c script inside a list, and a command in a Markdown fence, are not read.
 - A Bash or PowerShell script's git, and a command a runner runs through a shell, are read by their subcommand alone, so
   cat-file or grep there given --filters, --textconv, -e, -s, -t, or --batch-check is read as giving the committed
-  bytes, a show there as a commit's patch, a checkout's bytes, and a log or whatchanged there given -p as a listing,
-  entries.
+  bytes, and a subcommand there that may write a patch, of PATCH_SUBCOMMANDS, as a checkout's bytes, which fails closed,
+  a show of a blob and a log's listing among them.
 - A git a shell function or array runs with the words it is given, as `g() { git -C x "$@"; }`,
   `cmd=(git archive HEAD); "${cmd[@]}"`, `"$GIT" archive`, or `& git @args`, is not read at its callers.
 - A grep whose words one list or tuple literal ends before `--` is read as one over a commit, since a revision may
@@ -313,6 +313,8 @@ SHOW = "show"
 FORMAT_PATCH = "format-patch"
 LOG_READERS = frozenset({SHOW, "log", FORMAT_PATCH, "whatchanged"})
 SHOW_FORMATS = frozenset({"-s", "--no-patch", "--name-only", "--name-status", "--raw"})
+# The subcommands that may write a patch, whose words a shell's command leaves unread.
+PATCH_SUBCOMMANDS = frozenset({DIFF, *DIFF_PLUMBING, *LOG_READERS})
 # The known options that never ask a raw listing for a patch: they choose which entries it lists, and how it names
 # them, or compare the index or the working tree, which DIFF_FILES read.
 DIFF_NO_PATCH = (
@@ -365,9 +367,19 @@ PATHS = "--"
 UNREAD_SPREAD = "%unread spread%"
 # The name binding_counts counts an import of every name of another module under.
 STAR_IMPORT = "*"
-# The nodes that bind the name they hold as `name`: an except clause's, a match pattern's capture, and a type
-# parameter.
-BINDING_NAMED = (ast.ExceptHandler, ast.MatchAs, ast.MatchStar, ast.TypeVar, ast.ParamSpec, ast.TypeVarTuple)
+# The nodes that bind the name they hold as `name`: a def's or a class's, an except clause's, a match pattern's capture,
+# and a type parameter.
+BINDING_NAMED = (
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+    ast.ClassDef,
+    ast.ExceptHandler,
+    ast.MatchAs,
+    ast.MatchStar,
+    ast.TypeVar,
+    ast.ParamSpec,
+    ast.TypeVarTuple,
+)
 # GitClient's method that reads a file's committed bytes at a commit, whose every call is a reader of them.
 FILE_AT = "file_at"
 # The GitHub endpoints that read a commit's tree, found in the text a string expression renders, as python_checks reads
@@ -568,6 +580,8 @@ def _diff_gives(subcommand: str, words: Sequence[str]) -> str:
     options = [_option_name(word) for word in given]
     if DIFF_DROPS_PATCH & set(options):
         return ENTRIES
+    if UNREAD_SPREAD in before:
+        return CHECKOUT
     if any(_diff_option(word) is None for word in given):
         return CHECKOUT
     listing = RAW in options or subcommand in DIFF_PLUMBING
@@ -791,8 +805,10 @@ def literal_tuples(tree: ast.Module) -> dict[str, tuple[str, ...]]:
 
 def binding_counts(tree: ast.Module) -> dict[str, int]:
     """How many times each name is bound anywhere in a module's tree, in any scope: a store or a deletion of it, a
-    parameter, a type parameter, an import, a `global` or `nonlocal` declaration, a def or class of its name, an
-    except clause's name, and a match pattern's capture; an import of every name counts under STAR_IMPORT."""
+    parameter, a type parameter, an import, a `global` declaration, which `exec` may rebind it through, a def or class
+    of its name, an except clause's name, and a match pattern's capture; an import of every name counts under
+    STAR_IMPORT. A type alias's name is a store, and a `nonlocal` declaration compiles only beside a binding of its
+    name in a function around it, so neither needs a count of its own."""
     counts: dict[str, int] = defaultdict(int)
     for node in ast.walk(tree):
         names: list[str | None] = []
@@ -802,10 +818,8 @@ def binding_counts(tree: ast.Module) -> dict[str, int]:
             names = [node.arg]
         elif isinstance(node, ast.alias):
             names = [node.asname or node.name.split(".")[0]]
-        elif isinstance(node, ast.Global | ast.Nonlocal):
+        elif isinstance(node, ast.Global):
             names = list(node.names)
-        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.TypeAlias):
-            names = [node.name.id if isinstance(node, ast.TypeAlias) else node.name]
         elif isinstance(node, BINDING_NAMED):
             names = [node.name]
         elif isinstance(node, ast.MatchMapping):
@@ -901,15 +915,21 @@ def python_tree_reads(
             if command is not None:
                 with refusing(functools.partial(_unread_command, node.lineno)):
                     subcommands = bash_git_subcommands(command, powershell_script_commands)
-                readings += [_reads([subcommand]) for subcommand in subcommands]
+                readings += [_subcommand_reads(subcommand) for subcommand in subcommands]
         readings += _github_reads(node)
         found += [(getattr(node, "lineno", 0), scope, *reading) for reading in readings if reading is not None]
     return found
 
 
+def _subcommand_reads(subcommand: str) -> tuple[str, str] | None:
+    """The reading of a git a shell runs, read by its subcommand alone: one that may write a patch, of
+    PATCH_SUBCOMMANDS, as followed by an unread run of words, which gives a checkout's bytes, and any other alone."""
+    return _reads([subcommand, UNREAD_SPREAD] if subcommand in PATCH_SUBCOMMANDS else [subcommand])
+
+
 def _script_reads(path: Path) -> list[tuple[int, str, str, str]]:
     """Each read of a commit's tree a Bash or PowerShell script makes, with the script itself as its scope."""
-    readings = [_reads([subcommand]) for subcommand in sorted(script_git_subcommands(path))]
+    readings = [_subcommand_reads(subcommand) for subcommand in sorted(script_git_subcommands(path))]
     return [(1, MODULE_SCOPE, *reading) for reading in readings if reading is not None]
 
 
