@@ -10,6 +10,8 @@ from __future__ import annotations
 import errno
 import json
 import os
+import sys
+import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -19,7 +21,7 @@ import atomic_file
 import file_lock
 from harness import NO_WAITS, DeployerTestCase, meeting_a_replace
 
-from deployer import plan
+from deployer import plan, platform_support
 
 RACE_REFUSAL = (
     "ERROR: A deployment ran while this dry run read the home, so this dry run cannot say what the next deployment "
@@ -75,9 +77,8 @@ class DryRunReadsTests(DeployerTestCase):
                 self.assertEqual(["absent"] * hidden, events[:hidden])
 
 
-class DryRunRaceTests(DeployerTestCase):
-    """A deployment that ran while the dry run read the home refuses the dry run, which prints no success line and
-    no plan before the refusal."""
+class RaceCase(DeployerTestCase):
+    """A deployed home, and a change made between the dry run's last read of it and its re-check."""
 
     def deployed(self) -> None:
         self.make_source_json()
@@ -96,6 +97,11 @@ class DryRunRaceTests(DeployerTestCase):
             return entries
 
         return mock.patch.object(plan, "build", build)
+
+
+class DryRunRaceTests(RaceCase):
+    """A deployment that ran while the dry run read the home refuses the dry run, which prints no success line and
+    no plan before the refusal."""
 
     def assert_refused(self, result_output: str) -> None:
         self.assertIn(RACE_REFUSAL, result_output)
@@ -208,3 +214,131 @@ class DryRunRaceTests(DeployerTestCase):
             result = self.deploy_fails("--all", "--dry-run", pattern="Could not read the manifest")
         self.assertNotIn(RENDERED, result.output)
         self.assertNotIn("=== DRY RUN ===", result.output)
+
+    def test_a_manifest_that_is_not_utf_8_at_the_re_check_refuses_the_dry_run(self) -> None:
+        # The re-check reads no text from a manifest swapped for bytes that are not UTF-8, so it digests none: that is
+        # never the digest the dry run read, and the dry run refuses rather than reading the swap as no change.
+        self.deployed()
+
+        def swap() -> None:
+            self.paths.manifest_file.write_bytes(b'{"manifest_version": \xff}\n')
+
+        with self.during_the_plan(swap):
+            result = self.deploy_fails(
+                "--all",
+                "--dry-run",
+                pattern="A deployment ran while this dry run read the home",
+                changes_home="the test swaps the manifest for bytes that are not UTF-8 during the dry run",
+            )
+        self.assert_refused(result.output)
+
+
+class DryRunReCheckLockTests(RaceCase):
+    """What stands in the lock file's place at the re-check, and a stat, open, or lock the re-check's one try of the
+    lock cannot make, refuse the dry run with the lines a deployment's own check of the lock gives."""
+
+    def refused(self, meanwhile: Callable[[], None], why: str, *lines: str) -> None:
+        self.deployed()
+        with self.during_the_plan(meanwhile):
+            result = self.deploy_fails("--all", "--dry-run", pattern=lines[0], changes_home=why)
+        self.assert_refusal(result.output, *lines)
+        self.assertNotIn(RENDERED, result.output)
+        self.assertNotIn("=== DRY RUN ===", result.output)
+
+    def kind_refusal(self, found: str) -> tuple[str, ...]:
+        shown = platform_support.normalize(self.paths.lock_file)
+        return (
+            f"ERROR: The deployment lock's file {shown} is {found}.",
+            "Move it out of the way once you know what it is, then retry.",
+            'See "The deployment lock" in docs/recovery.md.',
+        )
+
+    def replaced_by(self, make: Callable[[Path], None]) -> Callable[[], None]:
+        def replace() -> None:
+            self.paths.lock_file.unlink(missing_ok=True)
+            make(self.paths.lock_file)
+
+        return replace
+
+    def test_a_folder_at_the_lock_file_refuses_the_dry_run(self) -> None:
+        self.refused(
+            self.replaced_by(Path.mkdir),
+            "the test puts a folder in the lock file's place during the dry run",
+            *self.kind_refusal("not a regular file"),
+        )
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO")
+    def test_a_fifo_at_the_lock_file_refuses_the_dry_run_unopened(self) -> None:
+        self.refused(
+            self.replaced_by(lambda path: os.mkfifo(path)),
+            "the test puts a FIFO in the lock file's place during the dry run",
+            *self.kind_refusal("not a regular file"),
+        )
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_link_at_the_lock_file_refuses_the_dry_run(self) -> None:
+        target = self.home / "elsewhere"
+        target.write_text("", encoding="utf-8")
+        self.refused(
+            self.replaced_by(lambda path: path.symlink_to(target)),
+            "the test puts a link in the lock file's place during the dry run",
+            *self.kind_refusal("a link, not the regular file the deployer makes"),
+        )
+
+    def test_a_lock_the_file_system_refuses_at_the_re_check_refuses_the_dry_run(self) -> None:
+        shown = platform_support.normalize(self.paths.lock_file)
+        refusal = file_lock.FileLockError(errno.ENOLCK, os.strerror(errno.ENOLCK), str(self.paths.lock_file))
+        armed: list[bool] = []
+        real = file_lock.held_elsewhere
+
+        def held_elsewhere(path: Path) -> bool:
+            if armed:
+                raise refusal
+            return real(path)
+
+        with mock.patch.object(file_lock, "held_elsewhere", held_elsewhere):
+            self.refused(
+                lambda: armed.append(True),
+                "the test refuses the re-check's lock, as a file system's lock service may",
+                f"ERROR: Could not lock {shown}: {refusal.strerror}.",
+            )
+
+    def denied(self) -> PermissionError:
+        return PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self.paths.lock_file))
+
+    def open_or_stat_refused(self) -> str:
+        return f"ERROR: Could not open the deployment lock: {platform_support.normalize(self.paths.lock_file)}: " + (
+            os.strerror(errno.EACCES)
+        )
+
+    def test_a_lock_file_the_re_check_cannot_open_refuses_the_dry_run(self) -> None:
+        armed: list[bool] = []
+        real = file_lock.held_elsewhere
+
+        def held_elsewhere(path: Path) -> bool:
+            if armed:
+                raise self.denied()
+            return real(path)
+
+        with mock.patch.object(file_lock, "held_elsewhere", held_elsewhere):
+            self.refused(
+                lambda: armed.append(True),
+                "the test refuses the re-check's open of the lock file",
+                self.open_or_stat_refused(),
+            )
+
+    def test_a_lock_file_the_re_check_cannot_stat_refuses_the_dry_run(self) -> None:
+        armed: list[bool] = []
+        real = Path.stat
+
+        def lock_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+            if armed and path == self.paths.lock_file:
+                raise self.denied()
+            return real(path, follow_symlinks=follow_symlinks)
+
+        with mock.patch.object(Path, "stat", lock_stat):
+            self.refused(
+                lambda: armed.append(True),
+                "the test refuses the re-check's look at the lock file",
+                self.open_or_stat_refused(),
+            )
