@@ -125,6 +125,7 @@ from type_check_roots import (
     strict_type_check_areas,
 )
 from typed_text import read_typed
+from working_tree_changes import changed_since
 
 TEMPLATE_NAME = "pull_request_template.md"
 # The folders GitHub reads a pull request template from, relative to the top of the repository.
@@ -421,19 +422,13 @@ def check(
 def changed_files(git: GitClient, top: Path, commit: str) -> list[str]:
     """Each file changed since the merge base with `commit`, committed, uncommitted, or untracked, as a path from `top`
     with `/` between its parts, read NUL-separated so a name git would quote is read as itself. A rename counts as
-    the deletion and the addition, so a module moved out of a root still reaches that root's jobs. An untracked
-    AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `git_worktrees.untracked_files`
-    reads them."""
-    names: set[str] = set()
-    for arguments in (
-        ["diff", "-z", "--name-only", "--no-renames", f"{commit}...HEAD"],
-        ["diff", "-z", "--name-only", "--no-renames", "HEAD"],
-    ):
-        names.update(name for name in git_output(git, top, arguments).split("\0") if name)
+    the deletion and the addition, so a module moved out of a root still reaches that root's jobs."""
+    committed = git_output(git, top, ["diff", "-z", "--name-only", "--no-renames", f"{commit}...HEAD"])
+    names = {name for name in committed.split("\0") if name}
     try:
-        names.update(git_worktrees.untracked_files(git, top))
+        names.update(change.path for change in changed_since(git, top, "HEAD"))
     except GitError as exc:
-        raise PullRequestError(f"{command_name(git_worktrees.UNTRACKED_ARGUMENTS)}: {flat_text(str(exc))}") from exc
+        raise PullRequestError(f"listing the working tree's changes: {flat_text(str(exc))}") from exc
     return sorted(names)
 
 

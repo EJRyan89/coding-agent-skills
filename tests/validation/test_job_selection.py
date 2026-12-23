@@ -583,6 +583,23 @@ class JobSelectionFixtures(unittest.TestCase):
                 with self.subTest(base=base), self.assertRaisesRegex(ReleaseNotesError, re.escape(command)):
                     changed_paths(directory, base)
 
+    def test_a_touched_unchanged_file_is_no_change_and_the_listing_leaves_the_index_as_it_was(self) -> None:
+        # changed: the listing ran a working-tree git diff, which refreshes each entry whose stat data moved and
+        # writes the index back under its lock, so a commit made in the checkout during the listing failed on it.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository with spaces"
+            (root / "docs").mkdir(parents=True)
+            kept = root / "docs" / "kept.md"
+            kept.write_text("kept\n", encoding="utf-8")
+            for arguments in (("init", "-q", "-b", "main"), ("add", "."), ("commit", "-q", "-m", "base")):
+                subprocess.run(["git", "-C", str(root), *arguments], check=True, capture_output=True)
+            moved = kept.stat().st_mtime + 7
+            os.utime(kept, (moved, moved))
+            index = root / ".git" / "index"
+            before = index.read_bytes()
+            self.assertEqual([], changed_paths(root, "main"))
+            self.assertEqual(before, index.read_bytes(), "the listing wrote the index")
+
     def test_changed_files_are_the_checkouts_whatever_repository_git_dir_names(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             checkout, other = Path(temporary) / "checkout", Path(temporary) / "another repository"

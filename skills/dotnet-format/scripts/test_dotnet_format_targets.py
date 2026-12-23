@@ -304,6 +304,22 @@ class ResolveTests(unittest.TestCase):
     def values(self, lines: list[list[str]], kind: str) -> list[list[str]]:
         return [fields[1:] for fields in lines if fields[0] == kind]
 
+    def test_a_touched_unchanged_file_is_no_change_and_the_listing_leaves_the_index_as_it_was(self) -> None:
+        # changed: the listing ran a working-tree git diff, which refreshes each entry whose stat data moved and
+        # writes the index back under its lock, so a commit made in the checkout during the listing failed on it.
+        repo = self.repository
+        kept = repo.write("App/Kept.cs")
+        repo.commit("kept")
+        repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        moved = kept.stat().st_mtime + 7
+        os.utime(kept, (moved, moved))
+        index = repo.root / ".git" / "index"
+        before = index.read_bytes()
+        printed: list[str] = []
+        self.assertEqual([], targets.changed_files(Services(), repo.root, "origin/main", printed.append))
+        self.assertEqual(before, index.read_bytes(), "the listing wrote the index")
+        self.assertEqual([], printed)
+
     def test_collects_committed_uncommitted_and_untracked_files_and_skips_aspnet_projects(self) -> None:
         repo = self.repository
         repo.write("App/App.csproj", SDK_PROJECT)
@@ -741,11 +757,11 @@ class ResolveTests(unittest.TestCase):
     def test_a_failed_git_command_fails_with_the_reason_git_gave(self) -> None:
         self.repository.write("Code.cs")
         self.repository.commit("code")
-        command = "git ls-files -z --others --exclude-standard -- *.cs failed"
-        # git's stderr on one line, or the exit code when git printed none: never the command alone.
+        command = "listing the C# files changed in the working tree failed"
+        # git's stderr on one line, or the command and its exit code when git printed none: never the command alone.
         for stderr, reason in (
             ("fatal: index file corrupt\nfatal: unable to read\n", "fatal: index file corrupt fatal: unable to read"),
-            ("", "exit code 128"),
+            ("", "git ls-files failed with exit code 128"),
         ):
             with self.subTest(stderr=stderr):
                 services = Services()
@@ -782,7 +798,10 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(["REPO_ROOT", "FETCH_FAILED", "BASE"], [fields[0] for fields in lines[:3]])
         self.assertEqual([["origin/main"]], self.values(lines, "BASE"))
         stalled.add("ls-files")
-        self.assertEqual("git ls-files did not finish within 300 seconds", self.failed(services=services))
+        self.assertEqual(
+            "listing the C# files changed in the working tree failed: git ls-files did not finish within 300 seconds",
+            self.failed(services=services),
+        )
 
     def test_a_failed_fetch_is_reported_on_one_line_and_the_last_fetched_refs_serve(self) -> None:
         services = Services()

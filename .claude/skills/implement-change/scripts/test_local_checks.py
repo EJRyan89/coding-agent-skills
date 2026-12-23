@@ -491,6 +491,23 @@ SKILL = "# Alpha\n\nIt calls `run_check` from `tools/sweep.py`.\n"
 SKILL_CHANGED = "# Alpha\n\nIt calls `run_checks` from `tools/sweep.py`.\n"
 
 
+class ChangeDiffTests(ClonedRepository):
+    def test_the_change_s_diff_leaves_the_index_as_it_was_and_holds_no_touched_unchanged_file(self) -> None:
+        # changed: the diff ran against the working tree with the index's refresh on, which writes the index back
+        # under its lock, so a commit made in the checkout during the read failed on it.
+        self.write("docs/new.md", "new\n")
+        git(self.root, "add", "docs/new.md")
+        module = self.root.joinpath(*FILES[0].split("/"))
+        moved = module.stat().st_mtime + 7
+        os.utime(module, (moved, moved))
+        index = self.root / ".git" / "index"
+        before = index.read_bytes()
+        diff = local_checks.change_diff(GitClient(), self.root, "origin/main")
+        self.assertEqual(before, index.read_bytes(), "the diff wrote the index")
+        self.assertIn("+++ b/docs/new.md", diff)
+        self.assertNotIn(FILES[0], diff)
+
+
 class StatementSweepTests(ClonedRepository):
     """The sweep, from a base that holds a script, a guide stating its option, its printed word, its exit code, and a
     function, and a skill naming the function."""

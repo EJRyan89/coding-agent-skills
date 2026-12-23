@@ -111,6 +111,7 @@ from type_check_roots import (
     strict_type_check_areas,
 )
 from unified_diff import FileDiff, read_files
+from working_tree_changes import NO_REFRESH
 
 # The messages that name a command's exit status without its output, with the reason.
 REASON_ALLOWED = {
@@ -286,6 +287,7 @@ def change_diff(git: GitClient, top: Path, commit: str) -> str:
     """The change since the merge base with `commit`, committed and uncommitted, but the fixtures, as a unified diff
     with renames found and git's own `a/` and `b/` prefixes whatever the configuration sets."""
     arguments = [
+        *NO_REFRESH,
         "diff",
         "--no-color",
         "--no-ext-diff",

@@ -97,7 +97,8 @@ def _records(listing: str) -> list[_Record]:
         matched = RAW_RECORD.fullmatch(header)
         if matched is None or not path:
             raise GitError(f"unreadable diff record: {header!r}")
-        records.append(_Record(*matched.group("old", "new", "before", "after", "status"), path))
+        old, new, before, after, status = matched.group("old", "new", "before", "after", "status")
+        records.append(_Record(old, new, before, after, status, path))
     return records
 
 

@@ -16,16 +16,19 @@ from pathlib import Path, PurePosixPath
 
 import json_reader
 from dealing import deal
+from flat_text import flat_text
+from git_client import GitError
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job
 from path_containment import posix_within
 from python_checks import static_format_check, static_lint_check, type_check_jobs
 from shell_targets import static_markdown_shell_check, static_powershell_check, static_shell_check
 from suite_discovery import FIXTURE_ROOT, policy_module_files, regression_suites, suite_jobs
 from type_check_roots import DEVELOPMENT_DEPENDENCIES, PYTHON_CHECK_FILES, REPOSITORY_SKILLS
-from validation_support import REPOSITORY_ROOT, UnreadablePython, parse_python, repository_files, untracked_paths
+from validation_support import REPOSITORY_ROOT, UnreadablePython, parse_python, repository_files
+from working_tree_changes import changed_since
 
 from deployer import platform_support
-from tools.release_notes import git_output
+from tools.release_notes import CLIENT, ReleaseNotesError, git_output
 
 POWERSHELL_JOB = "static PowerShell checks (PSScriptAnalyzer on .ps1 files and PowerShell fences)"
 MARKDOWN_SHELL_JOB = "static Markdown shell checks (ShellCheck on Bash fences outside skills/ and tests/)"
@@ -463,13 +466,12 @@ def changed_paths(root: Path, base: str) -> list[str]:
     untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `untracked_paths` reads
     them. Raises ReleaseNotesError naming why when git cannot run or cannot tell.
     """
-    paths: set[str] = set()
-    for command in (
-        ["diff", "-z", "--name-only", "--no-renames", f"{base}...HEAD"],
-        ["diff", "-z", "--name-only", "--no-renames", "HEAD"],
-    ):
-        paths.update(name for name in git_output(root, *command).split("\0") if name)
-    paths.update(untracked_paths(root))
+    committed = git_output(root, "diff", "-z", "--name-only", "--no-renames", f"{base}...HEAD")
+    paths = {name for name in committed.split("\0") if name}
+    try:
+        paths.update(change.path for change in changed_since(CLIENT, root, "HEAD"))
+    except GitError as exc:
+        raise ReleaseNotesError(f"listing the working tree's changes failed: {flat_text(str(exc))}") from exc
     return sorted(paths)
 
 

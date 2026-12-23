@@ -82,7 +82,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
-import file_presence
 import json_reader
 import msbuild_xml
 import private_folder
@@ -107,6 +106,7 @@ from name_lists import listed_names
 from ordinal_case import has_suffix, ordinal_fold
 from path_containment import resolved_path, within
 from tree_reader import TreeReader
+from working_tree_changes import changed_since
 from xml_reader import XmlRefused, read_xml
 
 # An ASP.NET project, whose files the dotnet-format global tool is not run on. The skill has skipped them since its
@@ -468,10 +468,10 @@ def changed_files(services: Services, root: Path, base: str, emit: Callable[[str
     names = set(
         git_paths(services, root, "diff", "-z", "--name-only", "--diff-filter=AMR", f"{base}...HEAD", "--", "*.cs")
     )
-    names |= set(git_paths(services, root, "diff", "-z", "--name-only", "HEAD", "--", "*.cs"))
-    untracked = git_paths(services, root, "ls-files", "-z", "--others", "--exclude-standard", "--", "*.cs")
-    # An untracked AppleDouble sidecar macOS writes beside a file on a FAT, exFAT, or SMB volume is no changed file.
-    names |= set(untracked) - file_presence.untracked_sidecars(root, untracked)
+    try:
+        names |= {change.path for change in changed_since(services.git, root, "HEAD", "*.cs")}
+    except GitError as exc:
+        raise Failed(f"listing the C# files changed in the working tree failed: {flat_text(str(exc))}") from exc
     kept: list[str] = []
     refused_any = False
     for name in sorted(names):
