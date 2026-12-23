@@ -501,6 +501,34 @@ class SuiteDiscoveryFixtures(unittest.TestCase):
                 recorded_cost_problems(root, {"tests/test_platforms.py": {"Case::test_on_windows": 4}}),
             )
 
+    def test_a_test_of_a_class_a_module_level_block_holds_is_never_recorded(self) -> None:
+        # A whole class under a platform's `if`, as a platform's tests are written, is collected on that platform only,
+        # as a method under an `if` of its class body is.
+        source = (
+            "import sys\nimport unittest\n\n\nclass Everywhere(unittest.TestCase):\n"
+            "    def test_runs(self): pass\n\n\n"
+            "if sys.platform == 'win32':\n\n    class OnWindows(unittest.TestCase):\n"
+            "        def test_held(self): pass\n"
+            "else:\n\n    class Elsewhere(unittest.TestCase):\n        def test_held(self): pass\n"
+        )
+        self.assertEqual(
+            ["Elsewhere::test_held", "Everywhere::test_runs", "OnWindows::test_held"], defined_tests(ast.parse(source))
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(root, {"tests/test_blocks.py": source})
+            self.assertEqual([], recorded_cost_problems(root, {"tests/test_blocks.py": {"Everywhere::test_runs": 4}}))
+            self.assertEqual(
+                [
+                    f"tests/test_blocks.py records {test}, which a block of its suite holds, so pytest collects it on "
+                    "some platforms only; record only a test every platform runs"
+                    for test in ("OnWindows::test_held", "Elsewhere::test_held")
+                ],
+                recorded_cost_problems(
+                    root, {"tests/test_blocks.py": {"OnWindows::test_held": 4, "Elsewhere::test_held": 4}}
+                ),
+            )
+
     def test_a_parametrized_test_is_never_recorded_since_the_sharded_run_collects_only_its_cases(self) -> None:
         source = (
             "import pytest\n\n\n@pytest.mark.parametrize('case', [1, 2])\ndef test_cases(case): pass\n\n\n"
