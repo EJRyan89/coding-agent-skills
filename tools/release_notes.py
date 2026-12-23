@@ -1,7 +1,7 @@
 """Write a release's section of docs/upgrade-notes.md from the upgrade notes its merged commits carry.
 
 Usage:
-  python tools/release_notes.py VERSION [--from REF] [--to REF] [--write | --check --notes FILE]
+  python tools/release_notes.py VERSION [--from REF] [--to REF] [--write | --check --notes FILE [--attached FILE]]
   python tools/release_notes.py VERSION --counts
 
 Each pull request states what it asks of a user who updates under a `## Upgrade note` heading in its body, and the
@@ -37,10 +37,15 @@ byte order mark: they must open with the `## VERSION` heading, and their `## VER
 section's `Level:` line as it is written, each entry the committed section holds, by heading, and the line --counts
 prints at that moment, whatever its numbers, each line read without the blanks around it. It prints a
 `NOTES_INCOMPLETE <what>` line for each that fails, and `CURRENT` only when the section holds every entry and the notes
-hold all four. Each line is read as a line of the section's text, so a Level or counts line inside an HTML comment,
-which GitHub hides, is read as present; and the section runs, as markdown_section reads it, to the next heading of
-level 1 or 2, indented by up to three spaces or not, so a `# ` heading ends it too. A held Level line indented by a
-blank is not read as the section's level, so the notes are not held to it.
+hold all four, and, since GitHub refuses a release body past RELEASE_BODY_LIMIT characters, only when the notes hold
+no more, counting each character of the file as gh sends it, a carriage return among them, never its bytes. Notes
+past the limit are published as an asset, the file --attached names, which --check reads as it reads --notes and holds
+to all four and to no length; the --notes file is then the release's body, which must open with the heading, hold the
+Level and counts lines, hold a line linking the section at the tag (`/blob/VERSION/docs/upgrade-notes.md#`), and stay
+within the limit, and is not held to the entries. Each line is read as a line of the section's text, so a Level or
+counts line inside an HTML comment, which GitHub hides, is read as present; and the section runs, as markdown_section
+reads it, to the next heading of level 1 or 2, indented by up to three spaces or not, so a `# ` heading ends it too. A
+held Level line indented by a blank is not read as the section's level, so the notes are not held to it.
 
 --counts reads, through ejryan89-skill-core's GitHubClient and the gh that serves this checkout's repository, the
 milestone titled VERSION and every issue on it, through GitHub's REST API, since `gh issue list` searches and answers an
@@ -66,10 +71,10 @@ reads' pages. It takes no range and writes nothing.
 the range, when git cannot read it or, without --from, no release reaches --to's parent; docs/releasing.md, its
 documented levels, or an entry's Level; with --write, docs/upgrade-notes.md, when it cannot be read as UTF-8 text or
 written; or with --check, a `## VERSION` section --to does not hold, release notes that cannot be read as UTF-8
-text, or anything --counts cannot read or count. Git runs through ejryan89-skill-core's
-GitClient, which starts it without the repository-selecting variables that would read another repository. The
-release procedure in docs/releasing.md runs it before tagging and again at the tag, and the upgrade-notes check in
-tests/validation reads the same entries through the same git.
+text, attached release notes that cannot be read so either, or anything --counts cannot read or count. Git runs
+through ejryan89-skill-core's GitClient, which starts it without the repository-selecting variables that would read
+another repository. The release procedure in docs/releasing.md runs it before tagging and again at the tag, and the
+upgrade-notes check in tests/validation reads the same entries through the same git.
 
 Exit status:
   0  the section was printed or written, --check found it CURRENT, or --counts printed its line
@@ -132,6 +137,15 @@ ENTRY_LEVEL = 3
 ENTRY_MARKS = "#" * ENTRY_LEVEL
 # What a section's summary line opens with, just below its version heading, before the entries.
 LEVEL_LINE = "Level: "
+# GitHub refuses a release whose body holds more characters than this, as its refusal says: "body is too long
+# (maximum is 125000 characters)". Notes past it are attached to the release beside a short body.
+RELEASE_BODY_LIMIT = 125000
+RELEASE_NOTES = "the release notes"
+ATTACHED_NOTES = "the attached release notes"
+ATTACH_STEP = "publish the full notes as an asset and check a short body with --attached"
+SHORT_BODY_STEP = (
+    "keep the heading, the Level and counts lines, and the link in them, and leave the entries to the attached notes"
+)
 # The blocks whose lines a hard wrap may split, which unwrapped joins back into one line.
 JOINED_BLOCKS = frozenset({PARAGRAPH, LIST_ITEM_BLOCK})
 SQUASH_TITLE_NUMBER = re.compile(r"\(#([0-9]+)\)[ \t]*$")
@@ -451,57 +465,96 @@ def missing_entries(root: Path, version: str, start: str, end: str) -> list[Sour
     return [item for item in range_entries(root, start, end) if item.entry.heading not in held]
 
 
-def notes_problems(notes: str, version: str, held: str, counts: str, end: str) -> list[str]:
-    """What the release notes lack: the version's heading as their first line that is not blank, and, in their own
-    section of the version, the held section's Level line, each entry it holds, by heading, and the counts line, each
-    line read without the blanks around it."""
+def notes_problems(
+    notes: str, version: str, held: str, counts: str, end: str, *, what: str = RELEASE_NOTES, entries: bool = True
+) -> list[str]:
+    """What the release notes, or the notes `what` names, lack: the version's heading as their first line that is
+    not blank, and, in their own section of the version, the held section's Level line, each entry it holds, by
+    heading, unless entries is false, and the counts line, each line read without the blanks around it."""
     heading = f"## {version}"
     opening = next((line for line in LINE_BREAK.split(notes) if line.strip(" \t")), "")
-    problems = [] if opening.rstrip(" \t") == heading else [f"the release notes do not open with {heading}"]
+    problems = [] if opening.rstrip(" \t") == heading else [f"{what} do not open with {heading}"]
     section = markdown_section(notes, heading) or ""
     lines = {line.strip(" \t") for line in section.split("\n")}
     level = next((line.strip(" \t") for line in held.split("\n") if line.startswith(LEVEL_LINE)), None)
     if level is not None and level not in lines:
         problems.append(
-            f"the release notes' {heading} section lacks the line {flat_text(level)} that {heading} in "
+            f"{what}' {heading} section lacks the line {flat_text(level)} that {heading} in "
             f"{UPGRADE_NOTES} at {end} holds"
         )
     published = {entry.heading for entry in notes_entries(section)}
     problems.extend(
-        f"the release notes' {heading} section lacks the entry {ENTRY_MARKS} {flat_text(entry.heading)} that "
+        f"{what}' {heading} section lacks the entry {ENTRY_MARKS} {flat_text(entry.heading)} that "
         f"{heading} in {UPGRADE_NOTES} at {end} holds"
-        for entry in notes_entries(held)
+        for entry in (notes_entries(held) if entries else [])
         if entry.heading not in published
     )
     if counts not in lines:
-        problems.append(f"the release notes' {heading} section lacks the line --counts prints: {counts}")
+        problems.append(f"{what}' {heading} section lacks the line --counts prints: {counts}")
     return problems
 
 
-def _read_notes(path: Path) -> str:
-    """The release notes at `path`. Anything but a regular file there, such as a folder or a FIFO, whose read would
-    block until a writer came, is refused by its kind before anything opens it."""
+def length_problems(notes: ReleaseNotes, step: str) -> list[str]:
+    """The release body's one problem when it holds more characters than GitHub takes, with the step to take."""
+    if notes.characters <= RELEASE_BODY_LIMIT:
+        return []
+    return [
+        f"{RELEASE_NOTES} hold {notes.characters} characters, past the {RELEASE_BODY_LIMIT} GitHub takes as a release "
+        f"body; {step}"
+    ]
+
+
+def body_problems(body: ReleaseNotes, version: str, held: str, counts: str, end: str) -> list[str]:
+    """What a release body published beside attached notes lacks: the heading, the Level and counts lines, a line
+    linking the section at the tag, and a length GitHub takes; the attached notes carry the entries."""
+    problems = notes_problems(body.text, version, held, counts, end, entries=False)
+    link = f"/blob/{version}/{UPGRADE_NOTES}#"
+    if not any(link in line for line in LINE_BREAK.split(body.text)):
+        problems.append(f"{RELEASE_NOTES} do not link the ## {version} section at the tag: no line holds {link}")
+    return problems + length_problems(body, SHORT_BODY_STEP)
+
+
+@dataclass(frozen=True)
+class ReleaseNotes:
+    """A release notes file: its text with each line end read as a newline, and how many characters the file holds as
+    gh sends it, each carriage return counted."""
+
+    text: str
+    characters: int
+
+
+def _read_notes(path: Path, what: str = RELEASE_NOTES) -> ReleaseNotes:
+    """The release notes at `path`, or the notes `what` names. Anything but a regular file there, such as a folder or a
+    FIFO, whose read would block until a writer came, is refused by its kind before anything opens it."""
     try:
         if not file_presence.is_present(path):
             raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
         # utf-8-sig: a notes file Windows PowerShell 5's Set-Content -Encoding UTF8 writes opens with a byte order mark.
-        return path.read_text(encoding="utf-8-sig")
+        sent = path.read_bytes().decode("utf-8-sig")
     except file_presence.NotAFile:
-        raise ReleaseNotesError(f'cannot read the release notes "{flat_text(str(path))}": not a file') from None
+        raise ReleaseNotesError(f'cannot read {what} "{flat_text(str(path))}": not a file') from None
     except (OSError, UnicodeError) as error:
-        raise ReleaseNotesError(
-            f'cannot read the release notes "{flat_text(str(path))}": {flat_text(str(error))}'
-        ) from error
+        raise ReleaseNotesError(f'cannot read {what} "{flat_text(str(path))}": {flat_text(str(error))}') from error
+    # Every line end read as a newline, as reading the file as text does.
+    return ReleaseNotes(sent.replace("\r\n", "\n").replace("\r", "\n"), len(sent))
 
 
-def _check(root: Path, version: str, start: str, end: str, notes: Path, client: GitHubClient) -> int:
+def _check(
+    root: Path, version: str, start: str, end: str, notes: Path, attached: Path | None, client: GitHubClient
+) -> int:
     problems: list[str] = []
     try:
         missing = missing_entries(root, version, start, end)
         if not missing:
-            problems = notes_problems(
-                _read_notes(notes), version, held_section(root, version, end), milestone_counts(client, version), end
-            )
+            body = _read_notes(notes)
+            full = None if attached is None else _read_notes(attached, ATTACHED_NOTES)
+            held = held_section(root, version, end)
+            counts = milestone_counts(client, version)
+            if full is None:
+                problems = notes_problems(body.text, version, held, counts, end) + length_problems(body, ATTACH_STEP)
+            else:
+                problems = notes_problems(full.text, version, held, counts, end, what=ATTACHED_NOTES)
+                problems += body_problems(body, version, held, counts, end)
     except ReleaseNotesError as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
@@ -518,9 +571,16 @@ def _check(root: Path, version: str, start: str, end: str, notes: Path, client: 
         print(f"NOTES_INCOMPLETE {problem}")
     if problems:
         return 1
+    carried = (
+        "and the release notes open with it and carry the line --counts prints."
+        if attached is None
+        else (
+            "the attached release notes open with it and carry the line --counts prints, and the release notes link it."
+        )
+    )
     print(
-        f"CURRENT ## {version} in {UPGRADE_NOTES} at {end} holds every upgrade-note entry from {start} to {end}, and "
-        "the release notes open with it and carry the line --counts prints."
+        f"CURRENT ## {version} in {UPGRADE_NOTES} at {end} holds every upgrade-note entry from {start} to {end}, "
+        + carried
     )
     return 0
 
@@ -707,7 +767,7 @@ def _read_releasing(root: Path) -> str:
         raise ReleaseNotesError(f"cannot read {RELEASING_DOC}: {error}") from error
 
 
-def main(argv: list[str] | None = None, root: Path = REPOSITORY_ROOT, client: GitHubClient | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Write a release's upgrade-notes section from its merged commits.")
     parser.add_argument("version", help="the version being released, such as v0.5.0")
     parser.add_argument("--from", dest="start", help="the previous release's ref; defaults to the last tag before --to")
@@ -732,6 +792,17 @@ def main(argv: list[str] | None = None, root: Path = REPOSITORY_ROOT, client: Gi
         metavar="FILE",
         help="with --check, the release notes to publish, which must hold the section and the line --counts prints",
     )
+    parser.add_argument(
+        "--attached",
+        type=Path,
+        metavar="FILE",
+        help="with --check and --notes, the full release notes the release attaches when they pass GitHub's limit",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None, root: Path = REPOSITORY_ROOT, client: GitHubClient | None = None) -> int:
+    parser = _parser()
     options = parser.parse_args(argv)
     if not is_release_tag(options.version):
         parser.error(f"the version must be a release tag such as v1.2.3, not {options.version!r}")
@@ -739,6 +810,8 @@ def main(argv: list[str] | None = None, root: Path = REPOSITORY_ROOT, client: Gi
         parser.error("--check reads the release notes too: give --notes FILE")
     if options.notes is not None and not options.check:
         parser.error("--notes is read only with --check")
+    if options.attached is not None and not options.check:
+        parser.error("--attached is read only with --check and --notes")
     if options.counts:
         if options.start is not None or options.end is not None:
             parser.error("--counts reads the milestone, not a range: drop --from and --to")
@@ -750,7 +823,7 @@ def main(argv: list[str] | None = None, root: Path = REPOSITORY_ROOT, client: Gi
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
     if options.check:
-        return _check(root, options.version, start, options.end, options.notes, _client(root, client))
+        return _check(root, options.version, start, options.end, options.notes, options.attached, _client(root, client))
     try:
         levels = versioning_levels(_read_releasing(root))
         entries = range_entries(root, start, options.end)

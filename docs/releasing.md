@@ -127,6 +127,13 @@ gh release create vX.Y.Z --target '<commit>' --prerelease --title "vX.Y.Z" --not
 
 Drop `--prerelease` at `1.0.0`.
 
+GitHub takes a release body of a limited length, and `--check` names the notes' length with `NOTES_INCOMPLETE` when they pass it, before any tag exists. Then write the full notes to `vX.Y.Z-notes.md`, and a short body that opens with the version heading, holds the `Level:` and counts lines, and links the section at the tag, a line holding `/blob/vX.Y.Z/docs/upgrade-notes.md#` and the section's anchor. Check both, expect `CURRENT`, and create the release with the body and the full notes attached as its asset:
+
+```bash
+python tools/release_notes.py vX.Y.Z --check --notes '<body>' --attached vX.Y.Z-notes.md
+gh release create vX.Y.Z --target '<commit>' --prerelease --title "vX.Y.Z" --notes-file '<body>' vX.Y.Z-notes.md
+```
+
 ### Release notes
 
 The GitHub release notes are the record of what changed between tags; the repository keeps no `CHANGELOG.md`. Since an installation follows releases unless its user opts into `main`, each update brings a release, and its notes are where a user reads what the update brought and what it asks of them, and `MAJOR_UPDATE` points the user at them.

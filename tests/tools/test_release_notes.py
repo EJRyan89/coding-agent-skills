@@ -870,6 +870,8 @@ class CheckTests(FixtureRepository):
             (["v0.2.0", "--notes", "notes.md"], "--notes is read only with --check"),
             (["v0.2.0", "--write", "--notes", "notes.md"], "--notes is read only with --check"),
             (["v0.2.0", "--counts", "--notes", "notes.md"], "--notes is read only with --check"),
+            (["v0.2.0", "--attached", "full.md"], "--attached is read only with --check and --notes"),
+            (["v0.2.0", "--write", "--attached", "full.md"], "--attached is read only with --check and --notes"),
         ):
             err = io.StringIO()
             with (
@@ -920,6 +922,109 @@ class CheckTests(FixtureRepository):
                 self.assertEqual((1, expected, ""), self.check(notes=notes))
         # Blank lines before the heading open nothing else.
         self.assertEqual(0, self.check(notes=f"\n\n{held}")[0])
+
+    def attached_file(self, text: str | bytes) -> Path:
+        """A file of the full release notes the release attaches, beside none of the check's own."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "full notes.md"
+        path.write_bytes(text if isinstance(text, bytes) else text.encode())
+        return path
+
+    def short_body(self, version: str = "v0.2.0", counts: str = COUNTS_LINE) -> str:
+        """A release body as Tagging writes it for notes past GitHub's limit: the heading, the Level and counts lines,
+        and a link to the section at the tag."""
+        link = f"https://github.com/owner/repository/blob/{version}/{NOTES}#v020"
+        return f"## v0.2.0\n\nLevel: minor.\n\n{counts}\n\nThe full notes are attached; the section is at {link}.\n"
+
+    def test_notes_past_githubs_release_body_limit_are_incomplete_and_name_the_way_through(self) -> None:
+        # GitHub refuses a release body past this many characters: "body is too long (maximum is 125000 characters)".
+        self.assertEqual(125000, release_notes.RELEASE_BODY_LIMIT)
+        self.released_section()
+        held = self.held_notes()
+        # Characters, as GitHub counts them, never bytes: each é is two bytes and one character.
+        whole = held + "é" * (125000 - len(held))
+        self.assertEqual(0, self.check(notes=whole)[0])
+        over = (
+            "NOTES_INCOMPLETE the release notes hold 125001 characters, past the 125000 GitHub takes as a release "
+            "body; publish the full notes as an asset and check a short body with --attached\n"
+        )
+        self.assertEqual((1, over, ""), self.check(notes=whole + "é"))
+        # A carriage return is a character of the body gh sends, so Windows line ends count.
+        crlf = whole.replace("\n", "\r\n")
+        self.assertIn("NOTES_INCOMPLETE the release notes hold ", self.check(notes=crlf)[1])
+
+    def test_a_short_body_that_links_the_section_and_whole_attached_notes_are_current(self) -> None:
+        self.released_section()
+        held = self.held_notes()
+        attached = self.attached_file(held + "é" * 125000)
+        self.assertEqual(
+            (
+                0,
+                f"CURRENT ## v0.2.0 in {NOTES} at origin/main holds every upgrade-note entry from v0.1.0 to "
+                "origin/main, the attached release notes open with it and carry the line --counts prints, and the "
+                "release notes link it.\n",
+                "",
+            ),
+            self.check("--attached", str(attached), notes=self.short_body()),
+        )
+
+    def test_a_body_or_attached_notes_that_lack_what_each_must_hold_are_incomplete(self) -> None:
+        self.released_section()
+        held = self.held_notes()
+        body = self.short_body()
+        link = f"/blob/v0.2.0/{NOTES}#"
+        unlinked = (
+            f"NOTES_INCOMPLETE the release notes do not link the ## v0.2.0 section at the tag: no line holds {link}\n"
+        )
+        long_body = (
+            f"NOTES_INCOMPLETE the release notes hold {len(body) + 125000} characters, past the 125000 GitHub takes "
+            "as a release body; keep the heading, the Level and counts lines, and the link in them, and leave the "
+            "entries to the attached notes\n"
+        )
+        lacking_entry = (
+            "NOTES_INCOMPLETE the attached release notes' ## v0.2.0 section lacks the entry ### A skill is added "
+            f"that ## v0.2.0 in {NOTES} at origin/main holds\n"
+        )
+        lacking_level = (
+            "NOTES_INCOMPLETE the release notes' ## v0.2.0 section lacks the line Level: minor. that ## v0.2.0 in "
+            f"{NOTES} at origin/main holds\n"
+        )
+        lacking_counts = (
+            f"NOTES_INCOMPLETE the release notes' ## v0.2.0 section lacks the line --counts prints: {COUNTS_LINE}\n"
+        )
+        for notes, full, expected in (
+            (self.short_body(version="v0.1.0"), held, unlinked),
+            (body.replace(link, "/tree/v0.2.0/docs/"), held, unlinked),
+            (body + "é" * 125000, held, long_body),
+            (body.replace("Level: minor.\n", ""), held, lacking_level),
+            (self.short_body(counts=""), held, lacking_counts),
+            (f"Words first.\n\n{body}", held, "NOTES_INCOMPLETE the release notes do not open with ## v0.2.0\n"),
+            (body, held.replace("### A skill is added", "### Another heading"), lacking_entry),
+            (
+                body,
+                f"Words first.\n\n{held}",
+                "NOTES_INCOMPLETE the attached release notes do not open with ## v0.2.0\n",
+            ),
+        ):
+            with self.subTest(notes=notes[:60], full=full[:60]):
+                self.assertEqual(
+                    (1, expected, ""), self.check("--attached", str(self.attached_file(full)), notes=notes)
+                )
+        # The body is not held to the entries: the attached notes carry them.
+        self.assertEqual(0, self.check("--attached", str(self.attached_file(held)), notes=body)[0])
+
+    def test_attached_notes_that_are_not_a_readable_file_exit_2_naming_them(self) -> None:
+        self.released_section()
+        folder = self.attached_file("").parent / "a folder"
+        folder.mkdir()
+        code, printed, errors = self.check("--attached", str(folder), notes=self.short_body())
+        self.assertEqual(
+            (2, "", f'ERROR: cannot read the attached release notes "{folder}": not a file\n'), (code, printed, errors)
+        )
+        code, printed, errors = self.check("--attached", str(self.attached_file(b"\xff\xfe")), notes=self.short_body())
+        self.assertEqual((2, ""), (code, printed))
+        self.assertTrue(errors.startswith("ERROR: cannot read the attached release notes "), errors)
 
     def test_notes_without_the_level_line_the_section_holds_are_incomplete(self) -> None:
         self.released_section()
