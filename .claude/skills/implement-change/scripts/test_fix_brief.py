@@ -24,7 +24,7 @@ from git_client import GitClient, GitResult
 from github_client import CommandResult, GitHubClient
 from implementation_profile import CONTRACT_FILES_HEADING
 from markdown_sections import markdown_section
-from path_keys import folds_case
+from path_keys import fold
 
 REPOSITORY = Path(__file__).resolve().parents[4]
 # A catalogue of one pattern, whose heading stands at line 5 and whose one form a fixture file holds.
@@ -811,25 +811,44 @@ def test_a_given_path_names_the_tracked_file_however_it_is_spelled_as_the_lister
         assert "`tools/reader.py:5 holds os.walk(`" in result.section("Lessons patterns")
 
 
-def test_a_given_path_in_another_case_than_git_s_is_refused_where_the_file_system_folds_case(
+def test_a_given_path_in_another_case_or_unicode_form_is_refused_as_path_key_compares_it_on_any_host(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # changed: a --path naming a tracked file in another case was a second file, not there yet, with the tracked file
-    # as its twin, where a file system that folds case opens it as the tracked file.
-    contract = {"docs/implementing-changes.md": "## Contract files\n\n- `tools/reader.py`;\n"}
+    # as its twin, where a file system that folds case opens it as the tracked file. The refusal follows path_key,
+    # which composes every name to NFC and folds case only where the file system does, so each half is held here by
+    # standing in for path_key on either kind of file system.
+    composed = "tools/caf\u00e9.py"
+    decomposed = "tools/cafe\u0301.py"
+    contract = {"docs/implementing-changes.md": "## Contract files\n\n- `tools/reader.py`;\n", composed: "x = 1\n"}
     root = repository(tmp_path, contract)
-    result = run(root, tmp_path, monkeypatch, capsys, issue("Read the config."), "7", "--path", "TOOLS/reader.py")
-    if folds_case(root / "tools"):
-        assert (result.code, result.lines) == (
-            1,
-            [
-                "FAILED\tTOOLS/reader.py is refused: it names the tracked file tools/reader.py in another case"
-                " or Unicode form; give that"
-            ],
-        )
-        assert result.calls == []
-    else:
-        assert result.section("Files") == "- `TOOLS/reader.py`: given with `--path`, not there yet"
+
+    def folding(path: str | os.PathLike[str], **_: bool) -> str:
+        return fold(os.fspath(path), folds=True)
+
+    def keeping_case(path: str | os.PathLike[str], **_: bool) -> str:
+        return fold(os.fspath(path), folds=False)
+
+    def given(path: str) -> Run:
+        return run(root, tmp_path, monkeypatch, capsys, issue("Read the config."), "7", "--path", path)
+
+    def refused(path: str, tracked: str) -> list[str]:
+        return [
+            f"FAILED\t{path} is refused: it names the tracked file {tracked} in another case or Unicode form; give that"
+        ]
+
+    monkeypatch.setattr(lessons_patterns, "path_key", folding)
+    result = given("TOOLS/reader.py")
+    assert (result.code, result.lines) == (1, refused("TOOLS/reader.py", "tools/reader.py"))
+    assert result.calls == []
+    monkeypatch.setattr(lessons_patterns, "path_key", keeping_case)
+    result = given("TOOLS/reader.py")
+    assert result.code == 0, result.lines
+    for key in (folding, keeping_case):
+        monkeypatch.setattr(lessons_patterns, "path_key", key)
+        result = given(decomposed)
+        assert (result.code, result.lines) == (1, refused(decomposed, composed)), key.__name__
+        assert result.calls == [], key.__name__
 
 
 @pytest.mark.parametrize("span", ["`tools\\reader.py`", "`.\\tools\\reader.py:4`", "`.//tools/./reader.py`"])
