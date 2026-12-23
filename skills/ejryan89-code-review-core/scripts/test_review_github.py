@@ -1169,6 +1169,15 @@ class GitHubDocumentTests(unittest.TestCase):
         client, _ = self._client([listed[:100], listed[100:200], listed[200:]])
         self.assertFalse(client.list_pull_commit_ids("example/one", 7)[1])
 
+    def test_a_pull_request_s_commit_list_with_no_page_or_an_empty_page_is_never_whole(self) -> None:
+        # A pull request holds at least one commit, so an answer listing none, or a page listing none, is not all of
+        # them: read as whole, it would answer every binary's earlier deletion no.
+        commit = {"sha": "a" * 40}
+        for name, pages in (("no page", []), ("an empty page", [[]]), ("an empty page after one", [[commit], []])):
+            with self.subTest(answer=name):
+                client, _ = self._client(pages)
+                self.assertFalse(client.list_pull_commit_ids("example/one", 7)[1])
+
     def test_a_path_s_commits_are_read_newest_first_from_the_head(self) -> None:
         head = "a" * 40
         client, calls = self._client([{"sha": "b" * 40}, {"sha": "c" * 40}])

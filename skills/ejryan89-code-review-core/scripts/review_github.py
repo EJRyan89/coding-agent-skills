@@ -555,7 +555,8 @@ class GitHubClient:
 
     def list_pull_commit_ids(self, repository: str, number: int) -> tuple[set[str], bool]:
         """The pull request's own commits, and whether GitHub listed them all: it lists at most PULL_COMMITS_LISTED,
-        so a list that long may be cut."""
+        so a list that long may be cut, and a pull request holds at least one commit, so an answer with no page, or
+        with a page that lists none, is not whole either."""
         repository = validate_repository_identity(repository)
         ARGUMENTS.integer(number, "pull number", minimum=1)
         pages = self.api_json(f"repos/{repository}/pulls/{number}/commits?per_page={PULL_PAGE_SIZE}", paginate=True)
@@ -565,7 +566,8 @@ class GitHubClient:
             for index, page in enumerate(listed)
             for place, commit in enumerate(page)
         }
-        return commits, sum(len(page) for page in listed) < PULL_COMMITS_LISTED
+        whole = bool(listed) and all(listed) and sum(len(page) for page in listed) < PULL_COMMITS_LISTED
+        return commits, whole
 
     def list_path_commit_ids(self, repository: str, head: str, path: str) -> tuple[list[str], bool]:
         """The commits the head reaches that touched `path`, newest first, from GitHub's first page of them, and whether

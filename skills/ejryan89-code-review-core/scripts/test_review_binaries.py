@@ -284,6 +284,22 @@ def test_the_github_route_reads_a_rename_as_a_deletion_and_an_incomplete_file_li
     assert deleted(many).state == "unknown"
 
 
+def test_the_github_route_answers_unknown_when_github_lists_none_of_the_pull_request_s_commits() -> None:
+    import json
+
+    from github_client import CommandResult
+    from review_github import GitHubClient
+
+    client = GitHubClient(lambda arguments: CommandResult(0, json.dumps([]), ""))
+    answers = review_binaries.github_deletions(
+        ["a.dll"],
+        pull_commits=lambda: client.list_pull_commit_ids("o/r", 7),
+        path_commits=lambda path: (["a" * 40], True),
+        removed_in=lambda commit: set(),
+    )
+    assert answers["a.dll"] == Deletion("unknown", "GitHub lists only part of the pull request's commits")
+
+
 def test_the_github_route_answers_unknown_when_github_lists_only_part_of_a_path_s_commits() -> None:
     answers = review_binaries.github_deletions(
         ["native/Foo.dll", "native/Bar.dll"],
