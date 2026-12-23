@@ -130,6 +130,23 @@ class InspectionTests(unittest.TestCase):
         result = inspect("---\nname: x\n---\nSee ``x`` review ``y``.\n", ".claude/skills/x/SKILL.md")
         self.assertEqual(("no", []), (result.delegates, result.evidence))
 
+    def test_a_fenced_or_indented_examples_backticks_name_no_agent_and_no_path(self) -> None:
+        # CommonMark reads a code block's backticks as text, never a span, so an example's `review` names no agent and
+        # its `NOTES` no file; the same words in prose do.
+        files = {".claude/agents/review.md", ".claude/skills/x/SKILL.md", "NOTES"}
+        front = "---\nname: x\n---\n"
+        for body in (
+            "```text\nHand it to `review`, then read `NOTES`.\n```\n",
+            "Steps:\n\n    Hand it to `review`, then read `NOTES`.\n",
+        ):
+            with self.subTest(body=body):
+                result = inspect_skill(".claude/skills/x/SKILL.md", front + body, COMMIT, files)
+                self.assertEqual(("no", [], []), (result.delegates, result.evidence, result.references))
+        prose = inspect_skill(
+            ".claude/skills/x/SKILL.md", front + "Hand it to `review`, then read `NOTES`.\n", COMMIT, files
+        )
+        self.assertEqual([".claude/agents/review.md", "NOTES"], prose.references)
+
     def test_a_code_path_is_a_code_span_read_whole_and_a_bare_path_is_read_outside_one(self) -> None:
         files = {"README.md", "docs/rules.md", "src/A.cs"}
         for line, expected in [
