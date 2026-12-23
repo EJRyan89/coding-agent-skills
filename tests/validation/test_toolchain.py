@@ -118,7 +118,7 @@ class ToolchainFixtures(unittest.TestCase):
             listed = platform_support.ToolResult(0, f"WARNING: unrelated\n{manifest}\n")
             with (
                 mock.patch.object(toolchain, "find_powershell", return_value="C:/tools/pwsh.exe"),
-                mock.patch.object(platform_support, "run_tool", return_value=listed),
+                mock.patch.object(toolchain, "program_output", return_value=listed),
             ):
                 self.assertEqual(str(manifest), find_psscriptanalyzer())
             body = "@{\n    RootModule = 'PSScriptAnalyzer.psm1'\n    ModuleVersion = '1.25.0'\n"
@@ -132,6 +132,12 @@ class ToolchainFixtures(unittest.TestCase):
             # PowerShell ends a line at a lone CR, so ModuleVersion after one starts a line.
             manifest.write_bytes(b"@{\r    RootModule = 'PSScriptAnalyzer.psm1'\r    ModuleVersion = '1.25.0'\r}\r")
             self.assertEqual((1, 25, 0), read_tool_version(str(manifest)))
+            # UTF-16 text cut by a byte reads as far as it goes, its last character a replacement, and never raises.
+            whole = body.encode("utf-16")
+            manifest.write_bytes(whole[:-1])
+            self.assertEqual((1, 25, 0), read_tool_version(str(manifest)))
+            manifest.write_bytes(whole[: whole.index("ModuleVersion".encode("utf-16-le")) + 1])
+            self.assertIsNone(read_tool_version(str(manifest)))
 
     def test_the_probe_looks_for_the_analyzer_in_the_shell_homes_data_folder(self) -> None:
         shell_home = Path(tempfile.gettempdir()).resolve() / "shell home"
@@ -139,7 +145,7 @@ class ToolchainFixtures(unittest.TestCase):
         with (
             mock.patch.dict(os.environ, {"VALIDATION_SHELL_HOME": str(shell_home)}),
             mock.patch.object(toolchain, "find_powershell", return_value="C:/tools/pwsh.exe"),
-            mock.patch.object(platform_support, "run_tool", return_value=listed) as run_tool,
+            mock.patch.object(toolchain, "program_output", return_value=listed) as run_tool,
         ):
             os.environ.pop("XDG_DATA_HOME", None)
             self.assertIsNone(find_psscriptanalyzer())
@@ -221,9 +227,7 @@ class ToolchainFixtures(unittest.TestCase):
     def test_a_probe_ended_before_output_is_named_rather_than_read_as_a_missing_module(self) -> None:
         with (
             mock.patch.object(toolchain, "find_powershell", return_value="C:/tools/pwsh.exe"),
-            mock.patch.object(
-                platform_support, "run_tool", return_value=platform_support.ToolResult(2_147_483_652, "")
-            ),
+            mock.patch.object(toolchain, "program_output", return_value=platform_support.ToolResult(2_147_483_652, "")),
         ):
             with self.assertRaises(Terminated) as raised:
                 find_psscriptanalyzer()
@@ -572,7 +576,7 @@ def run_script(result: platform_support.ToolResult) -> tuple[list[object], list[
 
     with (
         mock.patch.object(toolchain, "find_powershell", return_value="C:/tools/pwsh.exe"),
-        mock.patch.object(platform_support, "run_tool", side_effect=fake),
+        mock.patch.object(toolchain, "program_output", side_effect=fake),
     ):
         return powershell_json("Get-Thing", ["a", 1], "INPUTS", "Could not run", {"FLOOR": "1.0"}), seen
 

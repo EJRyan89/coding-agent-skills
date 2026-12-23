@@ -781,6 +781,7 @@ def run_tool(
     timeout: float | None = None,
     separate_errors: bool = False,
     index_file: Path | None = None,
+    cwd: Path | None = None,
 ) -> ToolResult:
     """Run a tool with stdout and stderr captured through files, never inherited pipes, within a deadline.
 
@@ -793,7 +794,8 @@ def run_tool(
     such as the source commit's, reads the checkout it names, with `environment` added, and, as for every command
     bounded_process's `run_bounded` starts, without git's trace and stream-moving variables and with trace2's targets
     set to 0 (`command_environment`), so a trace never turns git's quiet no into a failure; with `index_file`, a git it
-    runs reads and writes that index, as bounded_process's `run_bounded` sets it, and no `environment` can.
+    runs reads and writes that index, as bounded_process's `run_bounded` sets it, and no `environment` can. With
+    `cwd`, the tool runs in that directory.
     Raises ToolTimedOut when it has not finished within `timeout` seconds, TOOL_DEADLINE_SECONDS unless given, and
     DeployError when it cannot be held with the processes it starts.
     """
@@ -816,6 +818,7 @@ def run_tool(
                 env=merged,
                 tree=process_tree(),
                 index_file=index_file,
+                cwd=cwd,
             )
         except subprocess.TimeoutExpired:
             raise ToolTimedOut(arguments[0], seconds) from None

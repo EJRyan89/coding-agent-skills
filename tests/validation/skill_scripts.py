@@ -63,6 +63,7 @@ from gh_shorthands import GH_VALUE_SHORTHANDS, shorthands
 from git_subcommands import UNREAD_PART, powershell_program
 from kinds_table import LOOKUP_METHODS
 from markdown_sections import SHELL_FENCES
+from module_assignments import assigned_names, sole_assignment
 from module_closure import MODULE_LOADERS
 from path_containment import posix_within
 from powershell_commands import COMMANDS_RUN, SOURCES_VARIABLE, UNREAD_WORD
@@ -2118,15 +2119,20 @@ SHELL_EXIT = re.compile(r"(?:^|[\s;&|(])exit\s+(\d+)\b")
 
 
 def _contract_exemption(tree: ast.Module) -> str | None:
-    """A module's EXIT_CONTRACT_EXEMPT reason, "" when it has none, or None when it is not a non-empty string."""
+    """A module's EXIT_CONTRACT_EXEMPT reason, "" when it has none, or None when it is not a non-empty string: the
+    first top-level statement that binds the name, read through module_assignments, gives it alone where it assigns
+    the name and nothing else, plainly or annotated, and any other binding of it, such as a chained or unpacking
+    assignment, reads as no reason. One that a module-level if, try, or with binds is not read, on purpose: an
+    exemption is the module's whole answer to the contract, never one a branch may leave unbound, so such a module is
+    held to the contract as one with none."""
     for node in tree.body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == CONTRACT_EXEMPTION for target in node.targets
-        ):
-            value = node.value
-            if isinstance(value, ast.Constant) and isinstance(value.value, str) and value.value.strip():
-                return value.value
-            return None
+        if CONTRACT_EXEMPTION not in assigned_names(node):
+            continue
+        assigned = sole_assignment(node)
+        value = assigned[1] if assigned else None
+        if isinstance(value, ast.Constant) and isinstance(value.value, str) and value.value.strip():
+            return value.value
+        return None
     return ""
 
 
@@ -3888,13 +3894,19 @@ REPOSITORY_RUNNERS: dict[str, tuple[int, str]] = {
     **COMMAND_RUNNERS,
     **{f"{prefix}platform_support.run_tool": (0, "arguments") for prefix in ("", "deployer.", "<local>.")},
     "job_pool.run_process": (0, "arguments"),
+    "job_pool.program_output": (0, "arguments"),
 }
 # The one runner of each checker whose findings could be turned off by a setting outside the repository, by its file
 # and function: it alone starts the checker, with the options and the environment that keep those settings out. The
-# deployer's runners start it through platform_support.run_tool, and validation's as jobs, through run_process.
+# deployer's runners start it through platform_support.run_tool, and validation's as jobs, through run_process, or
+# through program_output for a check that reads its findings.
 CHECKER_RUNNERS = {
     "shellcheck": frozenset(
-        {("deployer/render.py", "run_shellcheck"), ("tests/validation/toolchain.py", "shellcheck_job")}
+        {
+            ("deployer/render.py", "run_shellcheck"),
+            ("tests/validation/toolchain.py", "shellcheck_job"),
+            ("tests/validation/toolchain.py", "shellcheck_output"),
+        }
     ),
     "bash -n": frozenset(
         {("deployer/render.py", "run_bash_syntax_check"), ("tests/validation/toolchain.py", "bash_syntax_job")}

@@ -14,7 +14,8 @@ strict = true
 
 [tool.ruff]
 # Empty, so ruff's default exclusions, such as dist/, venv/, site-packages/, node_modules/, and _build/, skip no file
-# under the roots validation names; a gitignored file is still skipped, since nothing can commit one.
+# under the roots validation names; validation also passes --no-respect-gitignore (RUFF_OPTIONS in
+# tests/validation/toolchain.py), so a gitignored file is checked too.
 exclude = []
 line-length = 120
 target-version = "py312"
