@@ -1362,6 +1362,7 @@ class PrepareTests(RunListCase):
             (RUNS_ALONE, ["prepare", "--runs", "runs.json", "--host", "codex"]),
             (RUNS_ALONE, ["prepare", "--runs", "runs.json", "--inline"]),
             (RUNS_ALONE, ["prepare", "--runs", "runs.json", "--force"]),
+            (RUNS_ALONE, ["prepare", "--runs", "runs.json", "--walk"]),
             (RUNS_ALONE, ["prepare", "--runs", "runs.json", "--canary", "--fixture", "fixture"]),
             (
                 "--scope is required with --re-review and taken only with it",
@@ -1952,6 +1953,16 @@ class RunListCommandTests(RunListCase):
                 code, out, _ = self.run_main("unfinalized", "--runs", str(self.run_list))
                 self.assertEqual(1, code)
                 self.assertTrue(out.startswith(f"FAILED {reason}"), out)
+
+    def test_a_run_list_s_walk_option_is_a_boolean(self) -> None:
+        for value, found in (("yes", 'string "yes"'), (1, "integer 1"), (None, "null")):
+            with self.subTest(value=value):
+                self.write_list([("run a", "published")])
+                listed = self.listed()
+                listed["options"]["walk"] = value
+                self.run_list.write_text(json.dumps(listed), encoding="utf-8")
+                code, out, _ = self.run_main("unfinalized", "--runs", str(self.run_list))
+                self.assertEqual((1, f"FAILED run list.options.walk must be a boolean, found {found}\n"), (code, out))
 
     def test_unfinalized_names_every_listed_run_and_every_pull_request_never_prepared(self) -> None:
         self.write_list(
