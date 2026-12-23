@@ -454,6 +454,23 @@ class TreeReaderFixtures(TreeReaderCase):
             "a script's whatchanged given a patch": ("sh", "git whatchanged -p", CHECKOUT),
             "a script's format-patch": ("sh", "git format-patch main", CHECKOUT),
             "a PowerShell script's diff-tree patch": ("ps1", "git diff-tree -p main topic", CHECKOUT),
+            # Words known to be git's read any subcommand NON_READER_SUBCOMMANDS does not name as a checkout's bytes.
+            "a script's blame": ("sh", "git blame a", CHECKOUT),
+            "a script's range-diff": ("sh", "git range-diff main...topic", CHECKOUT),
+            "a script's stash shown as a patch": ("sh", "git stash show -p", CHECKOUT),
+            "a script's reflog given a patch": ("sh", "git reflog -p", CHECKOUT),
+            "a script's diff-files": ("sh", "git diff-files -p", CHECKOUT),
+            "a PowerShell script's blame": ("ps1", "git blame a", CHECKOUT),
+            "a git call's blame": ("py", "git_output('blame', commit)", CHECKOUT),
+            "a git client's range-diff": ("py", "git.output(['range-diff', 'main...topic'])", CHECKOUT),
+            "a git client's stash shown as a patch": ("py", "git.run(('stash', 'show', '-p'))", CHECKOUT),
+            "a shell command's reflog given a patch": ("py", "subprocess.run('git reflog -p', shell=True)", CHECKOUT),
+            "a git call's diff-files": ("py", "run_git('diff-files', '-p')", CHECKOUT),
+            "a script's subcommands that read no tree": ("sh", "git status --short\ngit rev-parse HEAD", None),
+            "a git client's subcommand that reads no tree": ("py", "git.output(['rev-parse', commit])", None),
+            "a git client's method that names its own subcommand": ("py", "git.commit_of('main')", None),
+            # A stated limit: a list no git call is given is read only for a subcommand READER_SUBCOMMANDS names.
+            "a list no git call is given": ("py", "words = ['blame', commit]", None),
             "a shell command's diff-index patch": (
                 "py",
                 "subprocess.run('git diff-index -p --cached main', shell=True)",
@@ -751,12 +768,28 @@ LOG_SHAPES = {
     "show of a commit's names": ("['show', '--name-only', 'HEAD']", ENTRIES),
     "show of a commit's names given a patch": ("['show', '--name-only', '-p', 'HEAD']", CHECKOUT),
     "show of a blob": ("['show', 'HEAD:a.py']", COMMITTED),
-    "show of a blob an f-string names": ("['show', f'{commit}:{path}']", COMMITTED),
+    "show of a blob an f-string that opens with text names": ("['show', f'HEAD:{path}']", COMMITTED),
+    "show of a blob an f-string that opens with a value names": ("['show', f'{commit}:{path}']", COMMITTED),
+    "show of a blob after a reflog entry": ("['show', 'HEAD@{1}:a.py']", COMMITTED),
+    # A colon inside a `{...}` group is part of the revision, so the object is a commit.
+    "show of a reflog entry at a time": ("['show', 'HEAD@{yesterday 10:00}']", CHECKOUT),
+    "show of the commit a message search names": ("['show', 'main^{/fix: a typo}']", CHECKOUT),
+    "show of the commit a message search names, with no textconv or external driver": (
+        "['show', '--no-textconv', '--no-ext-diff', 'main^{/fix: a typo}']",
+        COMMITTED,
+    ),
+    "show given an option an f-string formats": (
+        "['show', '--no-textconv', '--no-ext-diff', f'--{path}', 'HEAD']",
+        CHECKOUT,
+    ),
+    "show's names given an option an f-string formats": ("['show', '--name-only', f'--{path}', 'HEAD']", CHECKOUT),
     "show of a blob and a commit": ("['show', 'HEAD:a.py', 'HEAD']", CHECKOUT),
     "show of the index's blob": ("['show', ':a.py']", CHECKOUT),
     "log's listing": ("['log', '--format=%H', f'{base}..{head}']", ENTRIES),
     "log with no option": ("['log']", ENTRIES),
     "log's names": ("['log', '--name-only', 'main']", ENTRIES),
+    "log given an option an f-string formats": ("['log', f'--{path}', 'main']", CHECKOUT),
+    "log's listing given an unread starred value": ("['log', '--format=%H', *options, 'main']", CHECKOUT),
     "log of the commits that delete a path": (
         "['log', '--format=%H', '--diff-filter=D', '--no-renames', f'{base}..{head}', '--', path]",
         ENTRIES,
@@ -810,9 +843,26 @@ DIFF_SHAPES = {
     "a revision behind an unread starred value": (f"['diff', {OFF}*options, 'main', 'topic', '--']", CHECKOUT),
     "diff-tree given an unread starred value": ("['diff-tree', *options, 'main', 'topic', '--']", CHECKOUT),
     "diff-index given an unread starred value": ("['diff-index', *options, 'main', '--']", CHECKOUT),
+    # A word the policy cannot read before the end of options may be any option, so the bytes are a checkout's.
     "the names of the files beside an unread starred value": (
         "['diff', '--name-only', *options, 'main', 'topic']",
+        CHECKOUT,
+    ),
+    "diff-tree given an option an f-string formats": ("['diff-tree', f'--{n}', 'main', 'topic']", CHECKOUT),
+    # A stated limit: a caller that passes an option's text as a value in a revision's or path's place is read as that
+    # revision or path, since git refuses a ref or object name that opens with `-`.
+    "the names of the files between two values in the revisions' places": (
+        "['diff', '--name-only', base, head, '--']",
         ENTRIES,
+    ),
+    "the names of the files from a range an f-string that opens with a value formats": (
+        "['diff', '--name-only', f'{base}...{head}', '--']",
+        ENTRIES,
+    ),
+    "diff-index given an option an f-string formats": ("['diff-index', f'--{n}', 'main']", CHECKOUT),
+    "the names of the files beside an option an f-string formats": (
+        "['diff', '--name-only', f'--{n}', 'main', 'topic', '--']",
+        CHECKOUT,
     ),
     "an option that takes the next word, before one revision": (f"['diff', {OFF}'-S', 'word', 'main', '--']", CHECKOUT),
     "a long option that takes the next word": (f"['diff', {OFF}'--output', 'out.txt', 'main', '--']", CHECKOUT),
@@ -952,6 +1002,13 @@ class DiffShapeTests(TreeReaderCase):
                 {
                     "scripts/options.py": options,
                     "scripts/tool.py": "from options import OPTIONS\n\nif ready:\n    OPTIONS = ()\n\n\n" + call,
+                },
+                CHECKOUT,
+            ),
+            "imported beside an import of every name of another module": (
+                {
+                    "scripts/options.py": options,
+                    "scripts/tool.py": "from options import OPTIONS\nfrom flags import *\n\n\n" + call,
                 },
                 CHECKOUT,
             ),
