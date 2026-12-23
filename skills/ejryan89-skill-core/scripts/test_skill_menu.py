@@ -327,20 +327,27 @@ def test_read_menu_refuses_a_link_at_source_json_wherever_it_leads(tmp_path: Pat
         skill_menu.read_menu(root)
 
 
+LINK_REFUSED = "a link, which the source's loader refuses, so it is not followed"
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
 def test_read_menu_refuses_a_link_at_a_metadata_file_or_at_deploy_meta(tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "alpha.json").write_text("{}", encoding="utf-8")
     root = write_source(tmp_path / "source", {"id": "owner/repo"}, {})
+    # The listing's refusal names the entry once, with the reader's reason, as a refused metadata file's read does.
+    refused = f"{(root / 'deploy-meta' / 'alpha.json').as_posix()} cannot be read: {LINK_REFUSED}"
     (root / "deploy-meta" / "alpha.json").symlink_to(outside / "alpha.json")
-    with pytest.raises(skill_menu.MenuError, match=r"deploy-meta/alpha\.json cannot be read: .*a link"):
+    with pytest.raises(skill_menu.MenuError) as caught:
         skill_menu.read_menu(root)
+    assert str(caught.value) == refused
     (root / "deploy-meta" / "alpha.json").unlink()
     (root / "deploy-meta").rmdir()
     (root / "deploy-meta").symlink_to(outside)
-    with pytest.raises(skill_menu.MenuError, match=r"deploy-meta/alpha\.json cannot be read: .*a link"):
+    with pytest.raises(skill_menu.MenuError) as caught:
         skill_menu.read_menu(root)
+    assert str(caught.value) == refused
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")

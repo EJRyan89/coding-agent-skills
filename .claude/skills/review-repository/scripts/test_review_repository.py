@@ -118,6 +118,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     "skills/audit-skill/scripts/audit_findings.py",
     "skills/audit-skill/scripts/review_input.py",
     "skills/audit-skill/scripts/skill_inventory.py",
+    "skills/audit-skill/scripts/test_skill_inventory.py",
     # The review-insights synthesis: its prompt and run.json, and the finding text, guidance passages, and signals
     # it carries into that prompt's input.
     f"{INSIGHTS_SCRIPTS}/review_guidance.py",

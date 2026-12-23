@@ -397,6 +397,8 @@ def _metadata_files(folder: Path) -> list[Path]:
     for path in found:
         try:
             chosen = is_metadata_file(path)
+        except dotnet_solution.FileRefused as exc:
+            raise MenuError(f"{path.as_posix()} cannot be read: {exc.reason}") from exc
         except OSError as exc:
             raise MenuError(f"{path.as_posix()} cannot be read: {exc}") from exc
         if chosen:
