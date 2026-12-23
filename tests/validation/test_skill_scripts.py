@@ -1941,6 +1941,13 @@ class SkillScriptsFixtures(unittest.TestCase):
             'x=SH; read "BA$x"',
             ". ./settings.sh",
             "source ./settings.sh",
+            "exec {BASH}>/dev/null",
+            "MYBASH=x",
+            "# BASH named in a comment",
+            'echo "$BASH"',
+            'export "$name"',
+            'readonly "$name"',
+            'printf -v "$name" %s ./planted',
         ]
         for binder in binders:
             with self.subTest(binder):
@@ -1959,8 +1966,10 @@ class SkillScriptsFixtures(unittest.TestCase):
         # only running names, which leaves "$BASH" empty at most, so it runs no other program.
         kept = (
             "BASHFUL=x",
-            'echo "$BASH"',
+            "# BASH_SOURCE in a comment",
+            'echo "$BASH_VERSION"',
             "read -r line",
+            "printf -v out %s x",
             'printf "%s" "$text"',
             'local mode=${entry%% *} kind="$other"',
             'unset "$name"',
@@ -1980,8 +1989,10 @@ class SkillScriptsFixtures(unittest.TestCase):
         self.assertEqual([], skill_scripts._bash_temporary_problems("s.sh", "BASH=./x\n\"$BASH\" -c 'mktemp'"))
 
     def test_the_running_bash_s_own_variable_as_an_argument_stays_unread(self) -> None:
-        # Only a word read as a program names Bash; the same word as an argument is recorded as the script writes it.
-        for script, programs in (('rm -f "$BASH"', {"rm"}), ('exec "$BASH" "$BASH"', {"exec", "bash"})):
+        # Only a word read as a program names Bash; the same word as an argument is recorded as the script writes it,
+        # and leaves the program word unread too, as any other occurrence of BASH does.
+        unread = f"{UNREAD_PROGRAM}$BASH"
+        for script, programs in (('rm -f "$BASH"', {"rm"}), ('exec "$BASH" "$BASH"', {"exec", unread})):
             with self.subTest(script):
                 commands: list[list[str]] = []
                 self.assertEqual(programs, shell_commands(script, commands))

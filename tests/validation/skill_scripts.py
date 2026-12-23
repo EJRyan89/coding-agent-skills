@@ -27,7 +27,6 @@ from bash_syntax import (
     Command,
     CommandList,
     FunctionDefinition,
-    Loop,
     Part,
     Simple,
     Word,
@@ -379,7 +378,7 @@ def shell_commands(script: str, commands: list[list[str]] | None = None) -> set[
         functions = {command.name for command in read if isinstance(command, FunctionDefinition) and command.name}
         found: set[str] = set()
         # A script eval or a trap runs is read in the shell that runs it, which may have bound BASH.
-        bound = bool(_BASH_BOUND and _BASH_BOUND[-1]) or binds_running_bash(read)
+        bound = bool(_BASH_BOUND and _BASH_BOUND[-1]) or binds_running_bash(script, read)
         _BASH_BOUND.append(bound)
         try:
             _shell_programs(read, functions, found, commands, running_bash=not bound)
@@ -427,10 +426,9 @@ PLACED_PART = re.compile(re.escape(UNREAD_PART) + r"(?:[0-9]+%)?")
 # bash that runs the script, whatever the environment it inherits holds, so "$BASH" runs Bash, a standard command, in
 # a script that never binds it (binds_running_bash).
 RUNNING_BASH = [("parameter", "BASH")]
-RUNNING_BASH_NAME = "BASH"
-# The whole word BASH, not a longer name such as BASH_SOURCE, alone or as the value a short option bundle holds, as
-# `-vBASH`.
-NAMES_RUNNING_BASH = re.compile(r"(?:^|\W)(?:-[A-Za-z]*)?BASH(?!\w)")
+# BASH wherever a script's text holds it, but not as the start of a longer name such as BASH_SOURCE: whatever stands
+# before it, so the value an option bundle holds, as `-vBASH`, counts too, failing closed for a name ending in BASH.
+NAMES_RUNNING_BASH = re.compile(r"BASH(?![A-Za-z0-9_])")
 # Indirection, which may read or assign the variable whatever name a value gives it, BASH's included.
 INDIRECTION = "${!"
 # The declarations that may make a nameref, whose later assignment binds whatever variable it names.
@@ -449,34 +447,29 @@ def is_running_bash(word: Word) -> bool:
     return [(part.kind, part.text) for part in word.parts if part.kind != "text" or part.text] == RUNNING_BASH
 
 
-def binds_running_bash(read: list[Command]) -> bool:
-    """Whether a script, as every_command reads it, wherever Bash runs a command, a function's body, a subshell, and a
-    substitution included, may bind BASH, so that its value is no longer the running bash. It may unless the whole
-    word BASH stands in it only as a word that is BASH alone (is_running_bash): any other occurrence in a word Bash
-    reads, outside the substitutions it holds, which are read as their own commands, binds it, whether an assignment's
-    name, an argument, an option's value, the text of an eval or a trap, or a here-document's body, and so does a for
-    or select loop over it, any indirection (INDIRECTION), any nameref a NAMEREF_BUILTINS command declares, a
-    declaration or a NAMING_BUILTINS command given a name only running settles, a printf -v whose name only running
-    settles, and a sourced file, behind builtin or command too. A comment is not read."""
-    for command in read:
-        if isinstance(command, Loop) and command.name == RUNNING_BASH_NAME:
-            return True
-        texts = [
-            _own_text(word.raw, word.substitutions) for word in expanded_words(command) if not is_running_bash(word)
-        ]
-        texts += [_own_text(document.body, document.substitutions) for document in here_documents(command)]
-        if any(NAMES_RUNNING_BASH.search(text) or INDIRECTION in text for text in texts):
-            return True
-        if isinstance(command, Simple) and _simple_binds_running_bash(command):
-            return True
-    return False
+def binds_running_bash(text: str, read: list[Command]) -> bool:
+    """Whether a script may bind BASH, so that its value is no longer the running bash, given its text and its
+    commands as every_command reads them. Failing closed, it may unless every whole word BASH its text holds, a
+    comment, a here-document, a redirection's descriptor, and an eval's or a trap's text included, is a word that is
+    BASH alone (is_running_bash) read as a command's program (_running_bash_programs), and unless the text holds no
+    indirection (INDIRECTION) and no command binds a name the text cannot show (_simple_binds_running_bash)."""
+    if INDIRECTION in text:
+        return True
+    programs = sum(_running_bash_programs(command) for command in read if isinstance(command, Simple))
+    if len(NAMES_RUNNING_BASH.findall(text)) != programs:
+        return True
+    return any(isinstance(command, Simple) and _simple_binds_running_bash(command) for command in read)
 
 
-def _own_text(text: str, substitutions: Sequence[str]) -> str:
-    """A word's or a here-document's text without the substitutions it holds, which every_command reads apart."""
-    for source in substitutions:
-        text = text.replace(source, "", 1)
-    return text
+def _running_bash_programs(command: Simple) -> int:
+    """1 for a simple command whose program, or the program a wrapper of it runs as unwrapped reads one, is a word
+    that is BASH alone, and 0 for any other."""
+    words, _ = reading_words(command, running_bash=True)
+    while words:
+        if words[0] == RUNNING_BASH_TEXT:
+            return 1
+        words = unwrapped([bash_program(words[0]), *words[1:]])
+    return 0
 
 
 def _simple_binds_running_bash(command: Simple) -> bool:
@@ -3650,7 +3643,7 @@ class _TemporaryBash:
         self.assigned: dict[str, list[str]] = {}
         read = every_command(text)
         # Whether a word that is BASH alone names the running bash here, as shell_commands reads it.
-        self.running_bash = not binds_running_bash(read)
+        self.running_bash = not binds_running_bash(text, read)
         for command in read:
             if isinstance(command, Simple):
                 for word in _assigned_words(command):
