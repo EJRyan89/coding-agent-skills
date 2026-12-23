@@ -147,28 +147,39 @@ class ChangeDetectorTests(unittest.TestCase):
         cases: dict[str, dict[str, object]] = {
             "truncated": {REVIEWED: tree(files), HEAD: tree(files, truncated=True)},
             "missing entry": {REVIEWED: tree(files), HEAD: {"truncated": False, "tree": []}},
-            "malformed": {REVIEWED: tree(files), HEAD: {"tree": "x"}},
             "unavailable": {REVIEWED: tree(files), HEAD: GitHubError("gone", kind="not_found")},
         }
         for name, trees in cases.items():
             with self.subTest(case=name):
                 self.assertEqual(UNKNOWN, detect(files, files, trees))
 
-    def test_malformed_comparisons_are_unknown(self) -> None:
-        for malformed in ({}, {"files": "x"}, comparison({"filename": "a.py", "status": "modified"}), comparison("x")):
-            with self.subTest(malformed=malformed):
-                self.assertEqual(UNKNOWN, detect(malformed, comparison(changed("a.py", "b"))))
+    def test_a_malformed_comparison_or_tree_fails_its_pull_requests_comparison_instead_of_being_unknown(self) -> None:
+        # A field of the wrong kind is a malformed response, which is not evidence, as a call that fails is not.
+        files = comparison(changed("a.py", "b"))
+        cases: list[tuple[object, object, Mapping[str, object] | None, str]] = [
+            ({}, files, None, "comparison.files"),
+            ({"files": "x"}, files, None, "comparison.files"),
+            (comparison({"filename": "a.py", "status": "modified"}), files, None, r"comparison.files\[0\].sha"),
+            (comparison("x"), files, None, r"comparison.files\[0\]"),
+            (files, files, {REVIEWED: tree(files), HEAD: {"tree": "x"}}, "tree.tree"),
+            (files, files, {REVIEWED: tree(files), HEAD: {"tree": [], "truncated": "no"}}, "tree.truncated"),
+        ]
+        for before, after, trees, field in cases:
+            with self.subTest(before=before, trees=trees), self.assertRaises(ComparisonError) as raised:
+                detect(before, after, trees)
+            self.assertEqual("owner/repo#7", raised.exception.pull)
+            self.assertRegex(raised.exception.reason, f"^{field} ")
 
-    def test_a_comparison_of_the_wrong_kind_anywhere_is_none(self) -> None:
+    def test_a_comparison_of_the_wrong_kind_anywhere_is_malformed_and_a_missing_one_is_none(self) -> None:
         good = changed("a.py", "blob1")
         self.assertEqual((("a.py", "modified", "", "blob1"),), changed_files(comparison(good)))
         self.assertEqual(
             (("b.py", "renamed", "a.py", "blob1"),),
             changed_files(comparison(changed("b.py", "blob1", "renamed", previous_filename="a.py"))),
         )
+        self.assertIsNone(changed_files(None), "a commit GitHub no longer has is unknown")
         cases: list[Any] = [
             # The comparison, its files, and each file.
-            None,
             [],
             "ahead",
             {"files": None},
@@ -195,18 +206,20 @@ class ChangeDetectorTests(unittest.TestCase):
             ),
         ]
         for value in cases:
-            with self.subTest(value=value):
-                self.assertIsNone(changed_files(value))
+            with self.subTest(value=value), self.assertRaises(GitHubFieldError) as raised:
+                changed_files(value)
+            self.assertEqual("malformed", raised.exception.kind)
         blank = changed("\u00a0", "blob1", "renamed", previous_filename=" ")
         self.assertEqual((("\u00a0", "renamed", " ", "blob1"),), changed_files(comparison(blank)))
 
-    def test_a_tree_of_the_wrong_kind_anywhere_is_none(self) -> None:
+    def test_a_tree_of_the_wrong_kind_anywhere_is_malformed_and_a_missing_or_truncated_one_is_none(self) -> None:
         good = {"path": "a.py", "mode": "100644", "type": "blob"}
         self.assertEqual({"a.py": "100644"}, tree_modes({"truncated": False, "tree": [good]}))
-        incomplete: tuple[Any, ...] = (True, None, 0, "false", [], {})
+        self.assertIsNone(tree_modes(None), "a commit GitHub no longer has is unknown")
+        self.assertIsNone(tree_modes({"truncated": True, "tree": [good]}), "a truncated tree may be incomplete")
+        not_boolean: tuple[Any, ...] = (None, 0, "false", [], {})
         cases: list[Any] = [
             # The tree, its listing, and each entry.
-            None,
             [],
             "tree",
             {"truncated": False},
@@ -224,13 +237,14 @@ class ChangeDetectorTests(unittest.TestCase):
             {"truncated": False, "tree": [{"mode": "100644"}]},
             # A path that names nothing.
             {"truncated": False, "tree": [good | {"path": ""}]},
-            # Whether it is complete: only the boolean false says so.
-            *({"truncated": value, "tree": [good]} for value in incomplete),
+            # Whether it is complete: a boolean says so, and nothing else does.
+            *({"truncated": value, "tree": [good]} for value in not_boolean),
             {"tree": [good]},
         ]
         for value in cases:
-            with self.subTest(value=value):
-                self.assertIsNone(tree_modes(value))
+            with self.subTest(value=value), self.assertRaises(GitHubFieldError) as raised:
+                tree_modes(value)
+            self.assertEqual("malformed", raised.exception.kind)
 
     def test_a_blank_tree_path_is_read_as_a_path(self) -> None:
         """Only an empty path names nothing: Git allows a name of whitespace, so one is a path like any other."""
@@ -418,14 +432,13 @@ class ReviewedBaseTests(unittest.TestCase):
         self.assertEqual([], client.calls)
 
     def test_a_merge_base_github_cannot_name_is_unknown_and_any_other_failure_fails_the_comparison(self) -> None:
-        unknown: tuple[object, ...] = (
-            GitHubError("gone", kind="not_found"),
-            {"status": "ahead"},
-            {"merge_base_commit": {"sha": "not a commit"}},
-        )
+        unknown: tuple[object, ...] = (GitHubError("gone", kind="not_found"), {"merge_base_commit": None})
         for answer in unknown:
             with self.subTest(answer=answer):
                 self.assertEqual(UNKNOWN, self.detect_retargeted(self.merge_bases(answer, "2" * 40)))
+        for answer in ({"status": "ahead"}, {"merge_base_commit": {"sha": "not a commit"}}):
+            with self.subTest(answer=answer), self.assertRaisesRegex(ComparisonError, "^owner/repo#7 compare"):
+                self.detect_retargeted(self.merge_bases(answer, "2" * 40))
         with self.assertRaisesRegex(ComparisonError, "^owner/repo#7 HTTP 403$"):
             self.detect_retargeted(self.merge_bases(GitHubError("HTTP 403", kind="forbidden"), "2" * 40))
         with self.assertRaises(GitHubError):
@@ -447,8 +460,14 @@ class ReviewedBaseTests(unittest.TestCase):
         )
         for answer, expected in answers:
             with self.subTest(answer=answer):
-                retargeted = self.detect_retargeted(self.merge_bases(answer, expected or sha))
-                self.assertEqual(UNKNOWN if expected is None else UNCHANGED, retargeted)
+                client = self.merge_bases(answer, expected or sha)
+                if expected is not None:
+                    self.assertEqual(UNCHANGED, self.detect_retargeted(client))
+                elif answer == {"merge_base_commit": None}:
+                    self.assertEqual(UNKNOWN, self.detect_retargeted(client), "GitHub names no merge base")
+                else:
+                    with self.assertRaises(ComparisonError, msg="a malformed answer is not evidence"):
+                        self.detect_retargeted(client)
                 client = FakeClient({f"{REVIEWED_BASE}...{HEAD}": answer})
                 if expected is None:
                     with self.assertRaises(GitHubFieldError) as read:
@@ -653,7 +672,6 @@ class AncestryTests(unittest.TestCase):
             ({"status": "behind"}, False),
             ({"status": "diverged"}, False),
             ({"status": "unexpected"}, None),
-            ([], None),
             (GitHubError("HTTP 404: Not Found", kind="not_found"), None),
         ):
             client = self.Client(answer)
@@ -661,16 +679,18 @@ class AncestryTests(unittest.TestCase):
                 self.assertIs(expected, at_or_before(client, "owner/repo", REVIEWED, HEAD))
                 self.assertEqual([f"repos/owner/repo/compare/{REVIEWED}...{HEAD}?per_page=1"], client.calls)
 
-    def test_an_answer_of_the_wrong_kind_is_none(self) -> None:
+    def test_an_answer_of_the_wrong_kind_is_malformed_and_a_missing_one_is_none(self) -> None:
+        self.assertIsNone(at_or_before(self.Client(None), "owner/repo", REVIEWED, HEAD))
         for answer in (
-            None,
+            [],
             "ahead",
             ["ahead"],
             {},
             *({"status": value} for value in (None, "", " ", 1, True, ["ahead"], {"status": "ahead"})),
         ):
-            with self.subTest(answer=answer):
-                self.assertIsNone(at_or_before(self.Client(answer), "owner/repo", REVIEWED, HEAD))
+            with self.subTest(answer=answer), self.assertRaises(GitHubFieldError) as raised:
+                at_or_before(self.Client(answer), "owner/repo", REVIEWED, HEAD)
+            self.assertEqual("malformed", raised.exception.kind)
 
     def test_any_failure_but_a_missing_commit_is_raised(self) -> None:
         for kind in (*RUN_LEVEL_KINDS, *CALL_LEVEL_KINDS):
