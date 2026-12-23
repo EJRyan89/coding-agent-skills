@@ -1587,3 +1587,88 @@ def test_resolved_references_name_a_chain_of_vars_lookups_as_deep_as_python_read
     tree = python_reader.parse("import os\n" + "vars(" * links + "os" + ")['a']" * links + "\n")
     references = resolved_references(last_expression(tree), CallableResolver(tree))
     assert [(reference.name, reference.attribute) for reference in references] == [("os" + ".a" * links, "a")]
+
+
+def rebinding_chain(attribute: str, hops: int) -> str:
+    """A module that binds x0 to subprocess, rebinds each next name from the one before it, `hops` times, plain or
+    through `attribute` when one is given, and calls run on the last."""
+    step = f".{attribute}" if attribute else ""
+    lines = ["import subprocess", "x0 = subprocess"]
+    lines += [f"x{hop} = x{hop - 1}{step}" for hop in range(1, hops + 1)]
+    return "\n".join([*lines, f"x{hops}.run('git')", ""])
+
+
+# The longest run the JSON write policy is given in a test, since its own reading grows with the square of a run.
+REBINDING_SQUARE_BOUND = 500
+
+
+# Each run is longer than the walks once recursed through within Python's default recursion limit, plain rebindings
+# ending in the alias walk and rebindings through an attribute in both walks, crafted forms no repository file writes.
+@pytest.mark.parametrize(("attribute", "hops"), [("", 2000), ("a", 300)])
+def test_a_run_of_rebindings_longer_than_the_recursion_limit_is_named_through(attribute: str, hops: int) -> None:
+    """The alias walk and the reference walk each follow a run of rebindings, one statement each, to the import it
+    starts from, and the claim policies that read it return, never overflowing the recursion limit."""
+    source = rebinding_chain(attribute, hops)
+    tree = ast.parse(source)
+    call = last_expression(tree)
+    assert isinstance(call, ast.Call)
+    expected = "subprocess" + f".{attribute}" * hops * bool(attribute) + ".run"
+    assert CallableResolver(tree).name(call.func) == expected
+    assert expected in [reference.name for reference in resolved_references(call.func, CallableResolver(tree))]
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary) / "repository with spaces"
+        path = root / "tools" / "chain.py"
+        path.parent.mkdir(parents=True)
+        path.write_text(source, encoding="utf-8")
+        policies = [
+            python_checks.int_parse_problems,
+            python_checks.ctypes_declaration_problems,
+            python_checks.time_option_problems,
+        ]
+        # The JSON write policy's own reading of a module takes time that grows with the square of a run, so it reads
+        # only the shorter run; the alias walk it overflowed in on the longer one is held above.
+        policies += [python_checks.json_write_problems] if hops < REBINDING_SQUARE_BOUND else []
+        for policy in policies:
+            assert isinstance(policy(root, [path]), list), policy.__name__
+
+
+# Each receiver form the reference walk reads a constant attribute through, one hop of a run, as attribute_lookups
+# reads them: an attribute, a getattr call, the object's own lookup method, an attrgetter applied to it, and a lookup in
+# the namespace vars or __dict__ gives.
+LOOKUP_STEPS = {
+    "an attribute": "x{previous}.a",
+    "a getattr call": "getattr(x{previous}, 'a')",
+    "the object's lookup method": "x{previous}.__getattribute__('a')",
+    "an attrgetter": "operator.attrgetter('a')(x{previous})",
+    "a lookup in vars": "vars(x{previous})['a']",
+    "a lookup in __dict__": "x{previous}.__dict__['a']",
+}
+
+
+@pytest.mark.parametrize("step", list(LOOKUP_STEPS))
+def test_a_run_of_lookups_longer_than_the_recursion_limit_is_named_through(step: str) -> None:
+    """The reference walk enters, deepest first, each receiver it reads a constant attribute through, whatever form the
+    lookup takes, so a run of lookups, one statement each, names its call and never overflows the recursion limit."""
+    hops = 300
+    lines = ["import operator", "import subprocess", "x0 = subprocess"]
+    lines += [f"x{hop} = " + LOOKUP_STEPS[step].format(previous=hop - 1) for hop in range(1, hops + 1)]
+    tree = ast.parse("\n".join([*lines, f"x{hops}.run('git')", ""]))
+    call = last_expression(tree)
+    assert isinstance(call, ast.Call)
+    expected = "subprocess" + ".a" * hops + ".run"
+    assert expected in [reference.name for reference in resolved_references(call.func, CallableResolver(tree))]
+
+
+def test_a_run_of_rebindings_that_rebinds_a_name_partway_is_judged_unresolved() -> None:
+    """A run of rebindings that binds one name twice partway leaves its call unnamed, so unresolved asks whether the
+    run reaches an import through every name it is bound from, which it reads without recursing once per binding."""
+    hops = 2000
+    lines = ["import subprocess", "x0 = subprocess"]
+    lines += [f"x{hop} = x{hop - 1}" for hop in range(1, hops + 1)]
+    lines.insert(hops // 2 + 2, f"x{hops // 2} = x{hops // 2 - 1}")
+    tree = ast.parse("\n".join([*lines, f"x{hops}.run('git')", ""]))
+    call = last_expression(tree)
+    assert isinstance(call, ast.Call)
+    resolver = CallableResolver(tree)
+    assert resolver.name(call.func) == ""
+    assert resolver.unresolved(call)
