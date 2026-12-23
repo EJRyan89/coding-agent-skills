@@ -11,6 +11,7 @@ from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 
 import file_presence
+import whole_number
 from flat_text import invisible
 from markdown_sections import blocks, find_fences
 from python_checks import MYPY_CACHE_VARIABLE
@@ -2237,8 +2238,13 @@ def uninstall_check_problems(workflow: str) -> list[str]:
     return problems
 
 
-# A step's `if` that runs it once an earlier step failed, or whatever the earlier steps did.
+# A step's `if` that runs it once an earlier step failed, or whatever the earlier steps did: a status function's call in
+# a GitHub Actions expression, whose parentheses an expression may write with blanks inside.
 AFTER_FAILURE = re.compile(r"\b(?:always|cancelled|failure)\(\s*\)")
+LANGUAGE_READER_ALLOWED = {
+    "AFTER_FAILURE": "reads a status function's call in a GitHub Actions expression, such as always(), not a Bash "
+    "function header",
+}
 # Minutes of a job's limit that no step's own limit may take: the runner's job setup and post steps run inside the
 # job's limit and under no step's.
 RUNNER_MARGIN_MINUTES = 5
@@ -2295,9 +2301,17 @@ def step_limit_problems(
     return problems
 
 
+def _whole_minutes(value: Node) -> int | None:
+    """The minutes a `timeout-minutes` value sets, a whole number from one up, or None for any other value."""
+    if not isinstance(value, str) or not WHOLE_MINUTES.fullmatch(value):
+        return None
+    return whole_number.parse(value)
+
+
 def _step_limit_problems(where: str, job: dict[str, Node]) -> list[str]:
     limit = job.get("timeout-minutes")
-    if not isinstance(limit, str) or not WHOLE_MINUTES.fullmatch(limit):
+    job_minutes = _whole_minutes(limit)
+    if job_minutes is None:
         return [f"{where} sets no whole-number timeout-minutes, so its steps' limits have no budget to fit"]
     problems: list[str] = []
     total = 0
@@ -2309,11 +2323,11 @@ def _step_limit_problems(where: str, job: dict[str, Node]) -> list[str]:
                 f"{where}'s step {name!r} sets no timeout-minutes of its own, so a step that hangs there runs the "
                 "job past its limit and the steps after a failure never run"
             )
-        elif not isinstance(minutes, str) or not WHOLE_MINUTES.fullmatch(minutes):
+        elif (step_minutes := _whole_minutes(minutes)) is None:
             problems.append(f"{where}'s step {name!r} has timeout-minutes {minutes!r}, not a whole number of minutes")
         else:
-            total += int(minutes)
-    budget = int(limit) - RUNNER_MARGIN_MINUTES
+            total += step_minutes
+    budget = job_minutes - RUNNER_MARGIN_MINUTES
     if not problems and total > budget:
         problems.append(
             f"{where}'s steps' limits add up to {total} minutes, more than its {limit} less {RUNNER_MARGIN_MINUTES} "
