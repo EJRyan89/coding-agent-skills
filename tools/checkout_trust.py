@@ -10,7 +10,8 @@ A branch that follows a branch of a remote other than origin is refused even whe
 under its remote's name when the fork is a configured remote and under its URL when maintainers may edit the pull
 request (cli/cli pkg/cmd/pr/checkout/checkout.go, cmdsForExistingRemote and cmdsForMissingRemote), so the upstream
 cannot tell the two apart. A branch with no upstream is the user's own, so the refusal names the way out: unset the
-upstream, which a later push without -u leaves unset, since a push without -u never clears one.
+upstream, which a later push without -u leaves unset, since a push without -u never clears one. Every other refusal
+ends with its step too, after a semicolon: a detached HEAD's names putting the commit on a branch of the user's own.
 
 Each setting is read as every value git holds for it, each whole: git takes a branch's upstream from the first value of
 `branch.<name>.merge` and reads the last of `branch.<name>.remote`, while `git config --get` answers the last, so a
@@ -35,6 +36,16 @@ OWN_REMOTES = frozenset({"", ".", "origin"})
 OWN_FORK_STEP = (
     "if the branch is your own, run git branch --unset-upstream, and push it to your fork without -u from then on"
 )
+
+# The step each other refusal ends with, after its cause, so a contributor whose own checkout is refused has a way out.
+PULL_REQUEST_STEP = "check out a branch of your own, one that follows origin or nothing, and run it from there"
+DETACHED_STEP = (
+    "if the commit is your own, run git switch -c <branch> to put it on a branch of your own, or push it to a branch"
+    " of origin"
+)
+NOT_A_BRANCH_STEP = "check out a branch with git switch <branch>, then run it again"
+UPSTREAM_STEP = "if the branch is your own, run git branch --unset-upstream"
+UNREADABLE_STEP = "check that git can read the checkout, then run it again"
 
 
 # A branch's name on a remote: the source a fetch refspec maps a branch of origin from.
@@ -110,18 +121,21 @@ def foreign_checkout(git: GitClient, directory: Path) -> str | None:
     if head is None:
         if origin_branches_holding_head(git, directory):
             return None
-        return "its HEAD is detached at a commit no branch of origin holds"
+        return f"its HEAD is detached at a commit no branch of origin holds; {DETACHED_STEP}"
     ref = output_line(head)
     if not ref.startswith(BRANCH_PREFIX):
-        return f"its HEAD names {ref}, not a branch"
+        return f"its HEAD names {ref}, not a branch; {NOT_A_BRANCH_STEP}"
     name = ref.removeprefix(BRANCH_PREFIX)
     settings = {key: config_values(git, directory, f"branch.{name}.{key}") for key in ("remote", "merge")}
     pull_request = next((merge for merge in settings["merge"] if merge.startswith("refs/pull/")), None)
     if pull_request is not None:
-        return f"its branch {name} follows {pull_request}, a pull request's ref"
+        return f"its branch {name} follows {pull_request}, a pull request's ref; {PULL_REQUEST_STEP}"
     for key, values in settings.items():
         if len(values) > 1:
-            return f"its branch {name} sets branch.{name}.{key} more than once: {', '.join(values)}"
+            return (
+                f"its branch {name} sets branch.{name}.{key} more than once: {', '.join(values)}; keep one value: run"
+                f" git config --unset-all branch.{name}.{key}, then set the one you mean"
+            )
     remote = next(iter(settings["remote"]), "")
     merge = next(iter(settings["merge"]), None)
     if remote not in OWN_REMOTES:
@@ -130,7 +144,7 @@ def foreign_checkout(git: GitClient, directory: Path) -> str | None:
             f" request; {OWN_FORK_STEP}"
         )
     if merge is not None and not merge.startswith(BRANCH_PREFIX):
-        return f"its branch {name} follows {merge or 'an empty name'}, not a branch"
+        return f"its branch {name} follows {merge or 'an empty name'}, not a branch; {UPSTREAM_STEP}"
     return None
 
 
@@ -146,5 +160,5 @@ def refusal(checkout: Callable[[], str | None]) -> str | None:
     try:
         foreign = checkout()
     except GitError as exc:
-        return f"cannot read the checkout's branch: {exc}"
+        return f"cannot read the checkout's branch: {exc}; {UNREADABLE_STEP}"
     return None if foreign is None else f"the checkout may follow another repository's pull request: {foreign}"
