@@ -304,7 +304,10 @@ def _json_object(path: Path) -> dict[str, object]:
         document = read_source_file(path)
     except dotnet_solution.FileRefused as exc:
         raise MenuError(f"{path.as_posix()} cannot be read: {exc.reason}") from exc
-    except (OSError, UnicodeError, ValueError) as exc:
+    except OSError as exc:
+        raise MenuError(f"{path.as_posix()} cannot be read: {exc.strerror or exc}") from exc
+    # ValueError covers a decode error, UnicodeError, and what json_reader refuses
+    except ValueError as exc:
         raise MenuError(f"{path.as_posix()} cannot be read: {exc}") from exc
     if not isinstance(document, dict):
         raise MenuError(f"{path.as_posix()} is not a JSON object")
@@ -392,7 +395,7 @@ def _metadata_files(folder: Path) -> list[Path]:
     try:
         found = file_presence.matching(folder, "*.json")
     except OSError as exc:
-        raise MenuError(f"{folder.as_posix()} cannot be listed: {exc}") from exc
+        raise MenuError(f"{folder.as_posix()} cannot be listed: {exc.strerror or exc}") from exc
     files = []
     for path in found:
         try:
@@ -400,7 +403,7 @@ def _metadata_files(folder: Path) -> list[Path]:
         except dotnet_solution.FileRefused as exc:
             raise MenuError(f"{path.as_posix()} cannot be read: {exc.reason}") from exc
         except OSError as exc:
-            raise MenuError(f"{path.as_posix()} cannot be read: {exc}") from exc
+            raise MenuError(f"{path.as_posix()} cannot be read: {exc.strerror or exc}") from exc
         if chosen:
             files.append(path)
     return files

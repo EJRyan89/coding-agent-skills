@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -214,9 +216,10 @@ def test_read_menu_refuses_an_entry_whose_stat_fails_on_every_platform(tmp_path:
     denied = PermissionError(13, "Permission denied", str(root / "deploy-meta" / "alpha.json"))
     with (
         mock.patch.object(skill_menu, "is_metadata_file", side_effect=denied),
-        pytest.raises(skill_menu.MenuError, match=r"deploy-meta/alpha\.json cannot be read: .*Permission denied"),
+        pytest.raises(skill_menu.MenuError) as caught,
     ):
         skill_menu.read_menu(root)
+    assert str(caught.value) == f"{(root / 'deploy-meta' / 'alpha.json').as_posix()} cannot be read: {denied.strerror}"
 
 
 def test_read_menu_refuses_a_metadata_folder_it_cannot_list_with_its_own_error(tmp_path: Path) -> None:
@@ -231,9 +234,10 @@ def test_read_menu_refuses_a_metadata_folder_it_cannot_list_with_its_own_error(t
     denied = PermissionError(13, "Permission denied", str(root / "deploy-meta"))
     with (
         mock.patch.object(file_presence, "matching", side_effect=denied),
-        pytest.raises(skill_menu.MenuError, match=r"deploy-meta cannot be listed: .*Permission denied"),
+        pytest.raises(skill_menu.MenuError) as caught,
     ):
         skill_menu.read_menu(root)
+    assert str(caught.value) == f"{(root / 'deploy-meta').as_posix()} cannot be listed: {denied.strerror}"
 
 
 def test_read_menu_reads_null_names_and_null_bundles_as_none(tmp_path: Path) -> None:
@@ -327,6 +331,7 @@ def test_read_menu_refuses_a_link_at_source_json_wherever_it_leads(tmp_path: Pat
         skill_menu.read_menu(root)
 
 
+NOT_A_FILE = "not a file"
 LINK_REFUSED = "a link, which the source's loader refuses, so it is not followed"
 
 
@@ -361,6 +366,43 @@ def test_read_source_file_refuses_a_link_at_the_file_or_at_deploy_meta(tmp_path:
     (tmp_path / "deploy-meta").symlink_to(tmp_path)
     with pytest.raises(OSError, match="a link"):
         skill_menu.read_source_file(tmp_path / "deploy-meta" / "target.json")
+
+
+def opening_refused(pipe: Path) -> Any:
+    """Path.open with an open of `pipe` failing the test, so a refusal is seen to come before anything opens it."""
+    real = Path.open
+
+    def opened(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == pipe:
+            raise AssertionError(f"{path} was opened")
+        return real(path, *args, **kwargs)
+
+    return mock.patch.object(Path, "open", opened)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a named pipe is a POSIX file")
+def test_read_menu_refuses_a_pipe_at_source_json_before_anything_opens_it(tmp_path: Path) -> None:
+    # Opening a pipe waits for a writer, so the audit would hang on a source.json the authors made one.
+    root = write_source(tmp_path / "source", {"id": "owner/repo"}, {})
+    (root / "source.json").unlink()
+    os.mkfifo(root / "source.json")  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+    with opening_refused(root / "source.json"), pytest.raises(skill_menu.MenuError) as caught:
+        skill_menu.read_menu(root)
+    assert str(caught.value) == f"{(root / 'source.json').as_posix()} cannot be read: {NOT_A_FILE}"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a named pipe is a POSIX file")
+def test_a_pipe_at_a_metadata_file_is_never_opened(tmp_path: Path) -> None:
+    # read_menu's listing passes it over, as the deployer's loader does, and audit-skill's read_metadata, which reads
+    # the file by its name with no listing, is refused before anything opens it.
+    root = write_source(tmp_path / "source", {"id": "owner/repo"}, {})
+    metadata = root / "deploy-meta" / "alpha.json"
+    os.mkfifo(metadata)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+    with opening_refused(metadata):
+        assert "alpha" not in skill_menu.read_menu(root).skills
+        with pytest.raises(file_presence.NotAFile) as caught:
+            skill_menu.read_source_file(metadata)
+    assert caught.value.strerror == NOT_A_FILE
 
 
 def test_read_menu_refuses_a_source_file_larger_than_the_read_bound(tmp_path: Path) -> None:
