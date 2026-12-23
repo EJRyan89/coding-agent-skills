@@ -17,7 +17,7 @@ import file_presence
 import json_writer
 from path_containment import posix_within
 
-from . import fsops, hashing, manifest, platform_support, state_files
+from . import fsops, hashing, lock, manifest, platform_support, state_files
 from .errors import DEBUG_HINT, DeployError, see_recovery
 from .kinds import KINDS
 from .names import (
@@ -1063,17 +1063,20 @@ def _print_manual_steps(run_dir: Path, run_id: str, committed_run: str | None) -
     )
 
 
-def _committed_run_id(paths: Paths) -> str | None:
+def _committed_run_id(paths: Paths, *, replaced: bool = False) -> str | None:
     """The run the manifest records as committed, "" when none, or None when the manifest cannot be trusted.
 
     It is read through the validated loader: a manifest the deployment would refuse decides no recovery either. A
     missing manifest decides none too: a run saves the manifest before it writes its journal, so a journal beside no
-    manifest means the manifest was moved or lost, and whether its run was committed cannot be told.
+    manifest means the manifest was moved or lost, and whether its run was committed cannot be told. The dry run,
+    which holds no lock, passes `replaced`, so a replace's moment is waited out rather than read as no manifest.
     """
     try:
-        if not state_files.is_present(paths.manifest_file, "The manifest", *manifest.MANIFEST_REMEDY):
+        if not state_files.is_present(
+            paths.manifest_file, "The manifest", *manifest.MANIFEST_REMEDY, replaced=replaced
+        ):
             return None
-        return manifest.load(paths.manifest_file).last_run_id()
+        return manifest.load(paths.manifest_file, replaced=replaced).last_run_id()
     except DeployError:
         return None
 
@@ -1103,11 +1106,12 @@ def _run_id_left(paths: Paths, run_id: str) -> bool:
     return any(file_presence.is_occupied(folder / run_id) for folder in folders)
 
 
-def check_manifest_beside_runs(paths: Paths) -> None:
+def check_manifest_beside_runs(paths: Paths, *, replaced: bool = False) -> None:
     """Refuse, before recovery and changing nothing, a run's journal beside no manifest, by the deployment and the dry
     run alike: recovery could only guess whether the run was committed, and rolling back a committed run, or
-    completing one that was not, leaves the items and the manifest disagreeing."""
-    if state_files.is_present(paths.manifest_file, "The manifest", *manifest.MANIFEST_REMEDY):
+    completing one that was not, leaves the items and the manifest disagreeing. The dry run, which holds no lock,
+    passes `replaced`, so a replace's moment is waited out rather than read as no manifest."""
+    if state_files.is_present(paths.manifest_file, "The manifest", *manifest.MANIFEST_REMEDY, replaced=replaced):
         return
     pending = parsed_runs(paths)
     if not pending:
@@ -1274,6 +1278,57 @@ def _run_folders(paths: Paths) -> list[Path]:
     ]
 
 
+def _listed_run_folders(paths: Paths) -> list[Path]:
+    """The run folders, none when the staging root is absent, refusing a listing that fails by name."""
+    try:
+        if not file_presence.is_directory(paths.staging_root):
+            return []
+        return _run_folders(paths)
+    except OSError as error:
+        raise DeployError(
+            f"ERROR: Cannot list the staging runs in {platform_support.normalize(paths.staging_root)}: "
+            f"{error.strerror or error}",
+            see_recovery("When recovery fails"),
+        ) from error
+
+
+def run_folder_names(paths: Paths) -> frozenset[str]:
+    """The names of the run folders, as pending_runs lists them before it leaves out a run with no journal entries:
+    none when the staging root is absent, and a listing that fails refused by name. The dry run compares the names
+    before and after it reads the home, since a deployment starting or finishing meanwhile adds or removes one."""
+    return frozenset(path.name for path in _listed_run_folders(paths))
+
+
+@dataclass(frozen=True)
+class DryRunBaseline:
+    """What the dry run found before its preview, which a deployment that runs meanwhile changes: the run folders."""
+
+    run_folders: frozenset[str]
+
+
+def dry_run_baseline(paths: Paths) -> DryRunBaseline:
+    """The run folders the dry run found, taken once its lock checks and its preview of pending runs have passed."""
+    return DryRunBaseline(run_folder_names(paths))
+
+
+def refuse_a_deployment_meanwhile(paths: Paths, read: manifest.Manifest, baseline: DryRunBaseline) -> None:
+    """Refuse the dry run when a deployment ran while it read the home, once its last read is done: one holding the
+    lock now, tried once with no wait; a manifest other than the one the preview read, as a deployment that committed
+    meanwhile leaves; or run folders other than the ones it found, as one that started or finished leaves. A deployment
+    replaces the manifest only under the lock, so a replace in flight is refused by the lock first."""
+    if (
+        lock.held_now(paths)
+        or manifest.current_digest(paths.manifest_file) != read.digest
+        or run_folder_names(paths) != baseline.run_folders
+    ):
+        raise DeployError(
+            "ERROR: A deployment ran while this dry run read the home, so this dry run cannot say what the next "
+            "deployment does.",
+            "Rerun the dry run once no deployment is running.",
+            see_recovery("The deployment lock"),
+        )
+
+
 def _read_journals(paths: Paths, decided: bool) -> list[tuple[str, list[JournalEntry] | None]]:
     """Each interrupted run the next deployment's recovery will meet, with the entries it will replay, or None where it
     stops at the run's journal and the user must reconcile the run by hand.
@@ -1281,16 +1336,7 @@ def _read_journals(paths: Paths, decided: bool) -> list[tuple[str, list[JournalE
     Changes nothing. A run without journal entries is not listed, since recovery only deletes it, unless the manifest
     cannot decide whether a run was committed (decided is false), when recovery stops at any run whose journal remains.
     """
-    try:
-        if not file_presence.is_directory(paths.staging_root):
-            return []
-        run_dirs = _run_folders(paths)
-    except OSError as error:
-        raise DeployError(
-            f"ERROR: Cannot list the staging runs in {platform_support.normalize(paths.staging_root)}: "
-            f"{error.strerror or error}",
-            see_recovery("When recovery fails"),
-        ) from error
+    run_dirs = _listed_run_folders(paths)
     journals: list[tuple[str, list[JournalEntry] | None]] = []
     for run_dir in run_dirs:
         if platform_support.is_link_or_junction(run_dir):
@@ -1342,7 +1388,7 @@ class PendingRun:
     cannot_tell: str | None = None
 
 
-def pending_runs(paths: Paths) -> list[PendingRun]:
+def pending_runs(paths: Paths, *, replaced: bool = False) -> list[PendingRun]:
     """Each interrupted run the next deployment will reconcile, with whether it can do so without the user.
 
     Changes nothing, for --dry-run. A run whose journal recovery can replay is judged by recovery's own steps, in
@@ -1352,9 +1398,9 @@ def pending_runs(paths: Paths) -> list[PendingRun]:
     reconciles. What the preview cannot see is a write that fails while recovery acts, such as of a file another
     program holds open. A run whose steps meet a read the preview cannot answer as the disk would is one the dry run
     cannot tell about, and so is every run after it whose journal recovery can replay, since each is judged on the
-    tree that run's recovery leaves.
+    tree that run's recovery leaves. The dry run passes `replaced`, as for check_manifest_beside_runs.
     """
-    committed = _committed_run_id(paths)
+    committed = _committed_run_id(paths, replaced=replaced)
     preview = PreviewIO()
     pending: list[PendingRun] = []
     untold: str | None = None  # the first run the dry run cannot tell about

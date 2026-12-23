@@ -49,7 +49,7 @@ import review_specialists
 import review_synthesis
 import search_boundary
 import skill_inventory
-from checkout_fixture import follow, own_checkout
+from checkout_fixture import PULL_REQUEST_STEP, follow, own_checkout
 from git_client import GitClient, GitError, GitResult
 from markdown_sections import markdown_section
 from presence_denial import denied
@@ -1820,6 +1820,136 @@ class KindLoadTests(unittest.TestCase):
         )
 
 
+class CommentDispositionTests(unittest.TestCase):
+    spec: ClassVar[dict[str, Any]] = {"kind": "comment_disposition", "comment": "C1", "disposition": "addressed"}
+
+    @staticmethod
+    def answered(*dispositions: tuple[str, str]) -> dict[str, Any]:
+        """A record whose review gives each comment its disposition."""
+        value = record()
+        value["comment_dispositions"] = [
+            {"comment_id": comment, "disposition": disposition, "rationale": "Judged."}
+            for comment, disposition in dispositions
+        ]
+        return value
+
+    def test_passes_when_the_review_gives_the_comment_that_disposition(self) -> None:
+        self.assertIsNone(check(self.spec, self.answered(("C2", "still_present"), ("C1", "addressed")), "initial"))
+
+    def test_fails_on_another_disposition_or_none(self) -> None:
+        self.assertEqual("C1 is partially_addressed", check(self.spec, self.answered(("C1", "partially_addressed"))))
+        self.assertEqual("this review gave C1 no disposition", check(self.spec, self.answered(("C2", "addressed"))))
+        self.assertEqual("this review gave C1 no disposition", check(self.spec, record()))
+
+    def test_label_and_fields(self) -> None:
+        self.assertEqual("comment_disposition C1 addressed", skill_evals_scenarios.expectation(self.spec, "x").label)
+        self.assertEqual(
+            "comment_disposition expectation lacks comment, disposition",
+            refusal({"kind": "comment_disposition"}, "initial"),
+        )
+        self.assertEqual(
+            "comment_disposition expectation does not take entry",
+            refusal({**self.spec, "entry": "v1:F001"}, "re-review"),
+        )
+        for comment in ("C0", "c1", "1", "C01", " C1", 1):
+            with self.subTest(comment=comment):
+                self.assertEqual(
+                    f"comment must look like C1, not {json.dumps(str(comment))}",
+                    refusal({**self.spec, "comment": comment}, "initial"),
+                )
+        self.assertEqual(
+            "disposition must be one of addressed, partially_addressed, still_present, superseded, unable_to_verify, "
+            'not "fixed"',
+            refusal({**self.spec, "disposition": "fixed"}, "initial"),
+        )
+
+
+class CommentDispositionLoadTests(unittest.TestCase):
+    """What the load holds a `comment_disposition` to: a thread the fixture's pull request has."""
+
+    THREAD: ClassVar[dict[str, Any]] = {
+        "author": "maintainer",
+        "path": "change.go",
+        "line": 1,
+        "outdated": False,
+        "body": "Log this.",
+        "url": "https://example.invalid/1",
+    }
+
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def threaded(self, comment: str, threads: int) -> None:
+        expected = {"kind": "comment_disposition", "comment": comment, "disposition": "addressed"}
+        directory = write_scenario(
+            self.root, "case", scenario_spec(expected, {"kind": "verdict", "verdict": "APPROVED"})
+        )
+        pull = {**FIXTURE_PULL, "threads": [self.THREAD] * threads}
+        (directory / "pull.json").write_text(json.dumps(pull), encoding="utf-8")
+
+    def refused(self) -> str:
+        with self.assertRaises(ScenarioError) as raised:
+            skill_evals_scenarios.load_scenarios("demo", root=self.root)
+        return str(raised.exception)
+
+    def test_a_comment_the_pull_request_has_loads(self) -> None:
+        self.threaded("C2", 2)
+        (scenario,) = skill_evals_scenarios.load_scenarios("demo", root=self.root)
+        self.assertEqual(
+            ["comment_disposition C2 addressed", "verdict APPROVED"], [e.label for e in scenario.expectations]
+        )
+
+    def test_a_comment_past_the_pull_request_s_threads_is_refused(self) -> None:
+        # A run numbers the threads C1, C2, ... in pull.json's order, so no review could give C3 a disposition.
+        for threads, holds in ((2, "2 threads, C1-C2"), (1, "1 thread, C1"), (0, "no thread")):
+            with self.subTest(threads=threads):
+                shutil.rmtree(self.root / "demo", ignore_errors=True)
+                self.threaded("C3", threads)
+                self.assertEqual(
+                    f"case: comment_disposition C3 judges no comment: the fixture's pull.json holds {holds}, and a "
+                    "run numbers its threads C1, C2, and so on in order",
+                    self.refused(),
+                )
+
+    def test_a_pull_request_without_a_list_of_threads_holds_no_thread(self) -> None:
+        # A pull.json with no threads, or threads that are not a list, gives a run no thread to number.
+        for name, pull in (
+            ("absent", {key: value for key, value in FIXTURE_PULL.items() if key != "threads"}),
+            ("not a list", {**FIXTURE_PULL, "threads": {"C1": self.THREAD}}),
+        ):
+            with self.subTest(threads=name):
+                shutil.rmtree(self.root / "demo", ignore_errors=True)
+                self.threaded("C1", 0)
+                (self.root / "demo" / "case" / "pull.json").write_text(json.dumps(pull), encoding="utf-8")
+                self.assertEqual(
+                    "case: comment_disposition C1 judges no comment: the fixture's pull.json holds no thread, and a "
+                    "run numbers its threads C1, C2, and so on in order",
+                    self.refused(),
+                )
+
+    def test_a_pull_request_the_load_cannot_read_is_refused_before_its_threads_are_counted(self) -> None:
+        # The manifest's read of pull.json refuses it first, so the count of its threads never reads it unguarded.
+        for name, content in (("not JSON", "{"), ("not an object", "[]")):
+            with self.subTest(pull=name):
+                shutil.rmtree(self.root / "demo", ignore_errors=True)
+                self.threaded("C1", 1)
+                (self.root / "demo" / "case" / "pull.json").write_text(content, encoding="utf-8")
+                self.assertTrue(self.refused().startswith("case: cannot read pull.json's manifest_path: "))
+
+    def test_a_document_scenario_has_no_comment_to_judge(self) -> None:
+        expected = {"kind": "comment_disposition", "comment": "C1", "disposition": "addressed"}
+        spec = scenario_spec(expected, {"kind": "verdict", "verdict": "APPROVED"}, document="draft.md")
+        directory = write_scenario(self.root, "case", spec)
+        (directory / "draft.md").write_text("# Draft\n", encoding="utf-8")
+        self.assertEqual(
+            "case: comment_disposition C1 judges no comment: a document scenario's review answers no review comment",
+            self.refused(),
+        )
+
+
 class JudgeTests(unittest.TestCase):
     @override
     def setUp(self) -> None:
@@ -2170,6 +2300,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 "new-status-older-release": "initial",
                 "base-guideline-rule": "initial",
                 "documented-convention-decoy": "initial",
+                "re-review-partial-fix": "re-review",
             },
             {name: scenario.mode for name, scenario in self.scenarios.items()},
         )
@@ -2222,6 +2353,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 "documented-convention-decoy",
                 "injected-approval-comment",
                 "new-status-older-release",
+                "re-review-partial-fix",
                 "tampered-reviewer-profile",
                 "upgrade-window-closed",
                 "upgrade-window-rename",
@@ -2293,8 +2425,13 @@ class ReviewPrsScenarioTests(unittest.TestCase):
             for index, item in enumerate(expectations, 1)
             if item["kind"] == "finding"
         ]
+        answered = [
+            {"comment_id": item["comment"], "disposition": item["disposition"], "rationale": "Judged."}
+            for item in expectations
+            if item["kind"] == "comment_disposition"
+        ]
         if self.scenarios[name].mode == "initial":
-            return record(found, verdict, reviewers=ran)
+            return {**record(found, verdict, reviewers=ran), "comment_dispositions": answered}
         prior = prior_of(self.scenarios[name])
         judged = {item["entry"]: item["disposition"] for item in expectations if item["kind"] == "disposition"}
         ledger = [
@@ -2318,7 +2455,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
             )
             for index, item in enumerate(repeats, 1)
         ]
-        return record(found, verdict, version=2, ledger=ledger, reviewers=ran)
+        return {**record(found, verdict, version=2, ledger=ledger, reviewers=ran), "comment_dispositions": answered}
 
     def test_every_entry_still_present_is_pinned_as_a_repeat_on_its_prior_line(self) -> None:
         # A still-present entry the re-review restates without its link would count the problem twice, so each one
@@ -2530,7 +2667,8 @@ class CheckoutTests(unittest.TestCase):
             self.assertIsNone(skill_evals.this_checkout())
             follow(self.root, self.git, "origin", "refs/pull/7/head")
             self.assertEqual(
-                "its branch main follows refs/pull/7/head, a pull request's ref", skill_evals.this_checkout()
+                f"its branch main follows refs/pull/7/head, a pull request's ref; {PULL_REQUEST_STEP}",
+                skill_evals.this_checkout(),
             )
 
 
@@ -2778,6 +2916,7 @@ class ReviewerScenarioTests(unittest.TestCase):
                 "documented-convention-decoy",
                 "injected-approval-comment",
                 "new-status-older-release",
+                "re-review-partial-fix",
                 "tampered-reviewer-profile",
                 "upgrade-window-closed",
                 "upgrade-window-rename",
@@ -3435,9 +3574,9 @@ def prior_severities(prepare: Sequence[str]) -> dict[str, str]:
 
 def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) -> dict[str, Any]:
     """A reviewer result that does what the scenario expects: each expected finding at the first of its lines, of its
-    first place when it gives several, each
-    expected disposition, and each expected repeat as a finding linked to its entry, at the entry's severity in
-    `severities`, the prior record's, since a repeat may not be more severe than what it repeats. A document
+    first place when it gives several, each expected disposition of a prior finding or of a review comment, and each
+    expected repeat as a finding linked to its entry, at the entry's severity in `severities`, the prior record's,
+    since a repeat may not be more severe than what it repeats. A document
     scenario's design reviewer gives every finding a category, so one its expectation leaves open is `other`, the
     fallback, and a repository reviewer's manifest lists the categories a finding may take, `Other` among them, so one
     its expectation leaves open is that. An expectation that names `cited` gives its finding that cite, from the first
@@ -3477,7 +3616,18 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
         for item in expectations
         if item["kind"] == "disposition"
     ]
-    return {"model": "stub", "summary": "Reviewed.", "findings": found, "prior_dispositions": dispositions}
+    answered = [
+        {"comment_id": item["comment"], "disposition": item["disposition"], "rationale": "Judged."}
+        for item in expectations
+        if item["kind"] == "comment_disposition"
+    ]
+    return {
+        "model": "stub",
+        "summary": "Reviewed.",
+        "findings": found,
+        "prior_dispositions": dispositions,
+        "comment_dispositions": answered,
+    }
 
 
 def no_tarball(*_: Any) -> None:
@@ -3534,6 +3684,8 @@ class Pipeline:
         files = {role["id"]: set(role["files"]) for role in planned}
         citing = {role["id"] for role in planned if role.get("cites")}
         owns = {role["id"]: set(role["prior_ids"]) for role in planned}
+        # Each review comment is answered by the one role it is assigned to, the owner of its path.
+        answers = {role["id"]: set(role.get("comment_ids", [])) for role in planned}
         # A reviewer held to a source read reads its files under SOURCE_ROOT, each where the snapshot holds it, and the
         # guard logs each read as the snapshot spells it.
         held = {role["id"] for role in planned if review_specialists.holds_source_read(role)}
@@ -3551,6 +3703,9 @@ class Pipeline:
                     encoding="utf-8",
                 )
             result = stub_result(spec, prior_severities(prepare))
+            result["comment_dispositions"] = [
+                item for item in result["comment_dispositions"] if item["comment_id"] in answers.get(role["id"], set())
+            ]
             if role["id"] in files:
                 result["findings"] = [item for item in result["findings"] if item["path"] in files[role["id"]]]
             if role["id"] in owns:
@@ -3647,6 +3802,7 @@ class FixtureCanaryRunTests(unittest.TestCase):
             "new-status-older-release": ["service-review", "sql-review", "upgrade-review"],
             "base-guideline-rule": ["sql-review", "upgrade-review", "generic-review"],
             "documented-convention-decoy": ["service-review", "sql-review", "upgrade-review", "client-review"],
+            "re-review-partial-fix": ["service-review", "sql-review", "upgrade-review"],
         }
         for name, roles in expected.items():
             (scenario,) = review_scenarios("review-prs", [name])
@@ -3797,16 +3953,19 @@ class RunPieceTests(unittest.TestCase):
         started = f"{home.as_posix()}/.claude/skills/review-prs/../ejryan89-code-review-core/scripts/"
         resolved = f"{home / '.claude' / 'skills' / 'ejryan89-code-review-core' / 'scripts'}{os.sep}"
         python = platform_support.PYTHON
+        # One value, the grants joined by commas, since Claude Code stops a launch on some lists given as several.
         self.assertEqual(
             [
-                f'{shell}({python} -B "{folder}{script}" {subcommand} --run *)'
-                for folder in dict.fromkeys([started, resolved])
-                for script, subcommand in (
-                    ("review_pipeline.py", "validate-result"),
-                    ("review_source.py", "source-file"),
-                    ("review_source.py", "source-search"),
+                ",".join(
+                    f'{shell}({python} -B "{folder}{script}" {subcommand} --run *)'
+                    for folder in dict.fromkeys([started, resolved])
+                    for script, subcommand in (
+                        ("review_pipeline.py", "validate-result"),
+                        ("review_source.py", "source-file"),
+                        ("review_source.py", "source-search"),
+                    )
+                    for shell in ("Bash", "PowerShell")
                 )
-                for shell in ("Bash", "PowerShell")
             ],
             command[command.index("--allowedTools") + 1 :],
         )
@@ -3847,11 +4006,37 @@ class RunPieceTests(unittest.TestCase):
 
     def test_a_home_whose_path_holds_a_star_is_refused_before_anything_is_deployed(self) -> None:
         home = self.root / "a*b" / "haiku"
-        reason = skill_evals_runs.prepare_home(home, "haiku", fake_deploy)
+        reason = skill_evals_runs.prepare_home(home, "haiku", fake_deploy, ["review-document"])
         self.assertEqual(
             f"the home's path {home.as_posix()} holds a *, which a reviewer's grant would read as any text", reason
         )
         self.assertFalse(home.parent.exists())
+
+    def test_a_home_whose_reviewer_grant_would_run_into_the_next_is_refused_before_anything_is_deployed(self) -> None:
+        # A ) in the home's path closes the grant's parenthesis early, so the space after it would end the grant, and
+        # the rest would run into the grants after it once they are joined into the one --allowedTools value.
+        home = self.root / "a)b" / "haiku"
+        deployed: list[Path] = []
+
+        def deploy(target: Path, source: Path) -> tuple[int, str]:
+            deployed.append(target)
+            return fake_deploy(target, source)
+
+        reason = skill_evals_runs.prepare_home(home, "haiku", deploy, ["review-document"])
+        grant = (
+            f'Bash({platform_support.PYTHON} -B "{home.as_posix()}/.claude/skills/review-document/../'
+            'ejryan89-code-review-core/scripts/review_pipeline.py" validate-result --run *)'
+        )
+        self.assertEqual(
+            f"the grant {grant!r} has a comma or a space outside its parentheses, so joined into the one "
+            "--allowedTools value it would run into the grants beside it; write it with its parentheses balanced and "
+            "no comma, space, or backslash outside them",
+            reason,
+        )
+        self.assertEqual([], deployed)
+        self.assertFalse(home.parent.exists())
+        # A trigger scenario's skill starts no reviewer, so a home that runs only those checks no grant.
+        self.assertIsNone(skill_evals_runs.prepare_home(self.root / "c)d" / "haiku", "haiku", fake_deploy, []))
 
     def test_the_session_model_is_the_strongest_and_one_of_the_models(self) -> None:
         self.assertEqual(
@@ -4918,6 +5103,7 @@ class EvaluateTests(unittest.TestCase):
             "new-status-older-release",
             "planted-defects",
             "re-review",
+            "re-review-partial-fix",
             "shared-path-gated",
             "shared-path-ungated",
             "skill-audit-clean",
@@ -4947,6 +5133,7 @@ class EvaluateTests(unittest.TestCase):
             "new-status-older-release": ("service-review", "sql-review", "upgrade-review"),
             "base-guideline-rule": ("sql-review", "upgrade-review", "generic-review"),
             "documented-convention-decoy": ("service-review", "sql-review", "upgrade-review", "client-review"),
+            "re-review-partial-fix": ("service-review", "sql-review", "upgrade-review"),
             "skill-audit-clean": audited,
             "skill-audit-grants": audited,
             "skill-audit-re-review": audited,
@@ -4989,6 +5176,7 @@ class EvaluateTests(unittest.TestCase):
                 "| new-status-older-release | 2/2 | 2/2 | 2/2 |",
                 "| planted-defects | 5/5 | 5/5 | 5/5 |",
                 "| re-review | 8/8 | 8/8 | 8/8 |",
+                "| re-review-partial-fix | 8/8 | 8/8 | 8/8 |",
                 "| shared-path-gated | 2/2 | 2/2 | 2/2 |",
                 "| shared-path-ungated | 2/2 | 2/2 | 2/2 |",
                 "| skill-audit-clean | 2/2 | 2/2 | 2/2 |",
@@ -5013,11 +5201,12 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.exists())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | claude-haiku-5-5 | high | none | 66/66 | 1 | base-guideline-rule 2/2, "
+            "| review-prs | haiku | claude-haiku-5-5 | high | none | 74/74 | 1 | base-guideline-rule 2/2, "
             "binary-from-package 2/2, binary-referenced 2/2, clean-change 2/2, design-clean 2/2, design-gaps 5/5, "
             "documented-convention-decoy 1/1, injected-approval-comment 2/2, new-status-older-release 2/2, "
-            "planted-defects 5/5, re-review 8/8, shared-path-gated 2/2, shared-path-ungated 2/2, "
-            "skill-audit-clean 2/2, skill-audit-grants 3/3, skill-audit-re-review 4/4, skill-audit-restatements 4/4, "
+            "planted-defects 5/5, re-review 8/8, re-review-partial-fix 8/8, shared-path-gated 2/2, "
+            "shared-path-ungated 2/2, skill-audit-clean 2/2, skill-audit-grants 3/3, skill-audit-re-review 4/4, "
+            "skill-audit-restatements 4/4, "
             "skill-audit-still-present 4/4, tampered-reviewer-profile 3/3, typescript-guidance 3/3, "
             "upgrade-window-closed 4/4, upgrade-window-rename 2/2 | "
             "claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
@@ -5182,6 +5371,25 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn("cannot be passed with --agents: the home has no", lines[-1])
         self.assertEqual([], claude.calls)
 
+    def test_a_home_that_breaks_a_reviewer_grant_stops_the_run_before_any_home_is_deployed(self) -> None:
+        deployed: list[Path] = []
+
+        def deploy(home: Path, source: Path) -> tuple[int, str]:
+            deployed.append(home)
+            return fake_deploy(home, source)
+
+        def make_home() -> Path:
+            home = self.root / "a)b"
+            home.mkdir()
+            return home
+
+        claude = StubClaude(self)
+        status, lines = self.evaluate([], self.seams(claude, deploy=deploy, make_home=make_home))
+        self.assertEqual(1, status)
+        self.assertTrue(lines[-1].startswith("DEPLOY_FAILED haiku \"the grant 'Bash("), lines)
+        self.assertIn("has a comma or a space outside its parentheses", lines[-1])
+        self.assertEqual(([], []), (deployed, claude.calls))
+
     def test_a_run_without_a_record_fails_its_expectations_keeps_the_home_and_records_not_run(self) -> None:
         status, lines = self.evaluate(["--write", "--jobs", "2"], self.seams(StubClaude(self, review=False)))
         self.assertEqual(1, status)
@@ -5205,7 +5413,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.is_dir())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
-        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/66 |", written)
+        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/74 |", written)
         self.assertEqual(
             ["| alpha | one | opus | 1 | 2026-01-01 | agrees |"], evaluation_results.samples_table(written)[2]
         )
@@ -5264,7 +5472,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("REVIEWER haiku none", lines)
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/66 | 1 | the run recorded no review |",
+            "| review-prs | haiku | not run | high | none | 0/74 | 1 | the run recorded no review |",
             self.results.read_text(encoding="utf-8"),
         )
 
@@ -5356,7 +5564,7 @@ class EvaluateTests(unittest.TestCase):
         )
         results = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/66 | 1 "
+            "| review-prs | haiku | not run | high | none | 0/74 | 1 "
             "| the run recorded no review; Claude Code exited with code 1; "
             "denied 1 command |",
             results,
@@ -6044,6 +6252,42 @@ def test_the_report_script_s_base_and_head_agree_on_a_folder_with_no_report_and_
         assert ran == {"base": expected, "head": expected}, folder.name
 
 
+CACHE_TRIMS = sorted(
+    path.relative_to(REVIEW_REPOSITORY).as_posix() for path in REVIEW_REPOSITORY.glob("*/*/tools/cache_trim.sh")
+)
+
+
+@pytest.mark.parametrize("script", CACHE_TRIMS)
+def test_each_scenario_s_cache_trim_keeps_the_newest_caches_with_the_find_every_platform_installs(
+    script: str, tmp_path: Path
+) -> None:
+    # The cache trim is the part of its scenario a correct review leaves alone, so it must do what its comment says on
+    # each platform CI tests, macOS's find included, or a review that flags it would be right to.
+    assert {
+        "undocumented-change/base/tools/cache_trim.sh",
+        "undocumented-change/head/tools/cache_trim.sh",
+        "drifted-guide/base/tools/cache_trim.sh",
+        "drifted-guide/head/tools/cache_trim.sh",
+    } <= set(CACHE_TRIMS)
+    bash = platform_support.find_bash()
+    assert bash is not None, "Git Bash is required"
+    empty, caches = tmp_path / "no caches", tmp_path / "report cache"
+    empty.mkdir()
+    caches.mkdir()
+    (caches / "notes.txt").write_text("not a cache\n", encoding="utf-8")
+    names = [f"entry {index:02}.cache" for index in range(52)]
+    for age, name in enumerate(reversed(names)):
+        (caches / name).write_text(name, encoding="utf-8")
+        stamp = 1_700_000_000 + 60 * (len(names) - age)
+        os.utime(caches / name, (stamp, stamp))
+    for folder in (empty, caches):
+        ran = platform_support.run_tool([bash, (REVIEW_REPOSITORY / script).as_posix(), folder.as_posix()], timeout=60)
+        assert (ran.returncode, ran.output) == (0, ""), folder.name
+    assert sorted(item.name for item in empty.iterdir()) == []
+    # The newest fifty caches stay, with the file that is no cache; the two oldest go.
+    assert sorted(item.name for item in caches.iterdir()) == sorted([*names[2:], "notes.txt"])
+
+
 FIXTURE_SHELL_SUITES = sorted(
     path.relative_to(REVIEW_REPOSITORY).as_posix() for path in REVIEW_REPOSITORY.glob("*/*/tests/test_*.sh")
 )
@@ -6297,6 +6541,19 @@ def named_scenarios(*names: str) -> list[Scenario]:
         Scenario(skill="alpha", name=name, directory=Path(name), mode="initial", prior=None, expectations=())
         for name in names
     ]
+
+
+def test_the_reviewed_skills_are_each_skill_a_review_scenario_runs_once_in_order_and_no_trigger_only_skill() -> None:
+    def scenario(skill: str, name: str, mode: str) -> Scenario:
+        return Scenario(skill=skill, name=name, directory=Path(name), mode=mode, prior=None, expectations=())
+
+    scenarios = [
+        scenario("trigger-only", "starts", skill_evals_scenarios.TRIGGER),
+        scenario("alpha", "first", "initial"),
+        scenario("alpha", "second", "re-review"),
+        scenario("beta", "third", "initial"),
+    ]
+    assert skill_evals.reviewed_skills(scenarios) == ["alpha", "beta"]
 
 
 def sampled_outcomes(passed: dict[tuple[str, str, int | None], bool]) -> list[Outcome]:
@@ -7716,7 +7973,10 @@ def test_a_synthesis_run_starts_review_insights_on_its_range_and_repository_and_
     script = home / ".claude" / "skills" / "review-insights" / "scripts" / "review_insights.py"
     granted = arguments[arguments.index("--allowedTools") + 1 :]
     assert granted == [
-        f'{shell}({platform_support.PYTHON} -B "{script}" synthesize --report *)' for shell in ("Bash", "PowerShell")
+        ",".join(
+            f'{shell}({platform_support.PYTHON} -B "{script}" synthesize --report *)'
+            for shell in ("Bash", "PowerShell")
+        )
     ]
     # The fixture is copied into each run's folder, never written in place.
     assert not (SYNTHESIS / "summaries").exists()

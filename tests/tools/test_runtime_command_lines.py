@@ -616,7 +616,7 @@ class BuilderTests(RuntimeCommandLinesTestCase):
             discovery.listing_command("claude", "claude")
         self.assertEqual(["codex", "debug", "prompt-input"], discovery.catalog_command("codex"))
         self.assertEqual(
-            ["codex", "debug", "prompt-input", "-c", "sandbox_mode=workspace-write"],
+            ["codex", "--sandbox", "workspace-write", "debug", "prompt-input"],
             deployer_tools.codex_sandbox_command("codex"),
         )
         found = {line.name: line.arguments for line in lines.command_lines("codex", "codex", self.root / "c", {}, None)}

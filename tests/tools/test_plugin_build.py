@@ -809,6 +809,17 @@ def test_an_output_inside_the_source_tree_is_refused(source: Source, inside: str
         plugin_build.output_directory(source.root / inside, source.root)
 
 
+@pytest.mark.parametrize("inside", [".", "skills/alpha"])
+def test_an_output_spelled_so_a_file_system_merges_it_with_the_source_tree_is_refused(
+    source: Source, inside: str
+) -> None:
+    # The long s, U+017F, which APFS opens as `s`, for the source tree's `S`: there it is the source tree itself.
+    source.skill("alpha")
+    spelled = source.root.parent / source.root.name.replace("Source", "\N{LATIN SMALL LETTER LONG S}ource") / inside
+    with pytest.raises(plugin_build.BuildError, match="inside the source tree"):
+        plugin_build.output_directory(spelled, source.root)
+
+
 def test_an_output_inside_a_skills_directory_is_refused(source: Source) -> None:
     target = SKILLS_ROOT / "never-written"
     with pytest.raises(plugin_build.BuildError, match="inside the skills directory"):

@@ -382,6 +382,7 @@ from markdown_sections import (
     session_commands,
 )
 from module_assignments import assigned_names, sole_assignment
+from name_lists import listed_names
 from path_containment import relative_within, resolved_path, within, written_refusal
 from path_keys import path_key
 from powershell_startup import POWERSHELL_PROGRAMS, StartupCommand, startup_command
@@ -2181,7 +2182,7 @@ def locate(name: str, home: Path, repo: Path | None, folder: Path | None = None)
     if len(hits) == 1:
         return [*lines, *found_lines(*hits[0])]
     if hits:
-        paths = ", ".join(posix(path) for _, path in hits)
+        paths = listed_names((posix(path) for _, path in hits), line=str)
         plugins = all(scope == PLUGIN_SCOPE for scope, _ in hits)
         advice = (
             "Name the plugin, as <plugin>:<skill>, or its folder." if plugins else "Rename one or delete the duplicate."
@@ -2878,7 +2879,9 @@ def tools(path: Path) -> list[str]:
     output = [f"MODEL {model or 'none'}"]
     if is_main_name(path):
         output += setting_lines(path.parent)
-    output += [*listed, *scenario_and_runtime_lines(path.parent, allowed or [], invoked)]
+    # The runtime derivation reads each grant whole, as validation does, since a pattern can show a need.
+    grants = [entry_text(name, pattern) for name, pattern in entries]
+    output += [*listed, *scenario_and_runtime_lines(path.parent, grants, invoked)]
     output += [f"ALLOWED {name}" for name in allowed] if allowed is not None else ["NO_ALLOWED_TOOLS"]
     used = sorted(first_use.items(), key=lambda item: (item[1], item[0]))
     output += [f"USED {name} {line}" for name, line in used]
@@ -3075,9 +3078,9 @@ def scanned_texts(given: list[Path]) -> list[tuple[Path, str]]:
     # Something other than a file is named so, never as not found, a link to nothing is not found, as file_presence
     # reads it, and a stat that fails raises.
     if wrong := [posix(path) for path in named if not_a_file(path)]:
-        raise InputError("not a file: " + ", ".join(wrong))
+        raise InputError("not a file: " + listed_names(wrong, line=str))
     if missing := [posix(path) for path in named if not is_given_file(path)]:
-        raise InputError("file not found: " + ", ".join(missing))
+        raise InputError("file not found: " + listed_names(missing, line=str))
     return [
         (file, require_text(file, folders[path]) if path in folders else required_text(file, outside_bytes))
         for path in given
@@ -6310,7 +6313,7 @@ def own_needs(folder: Path) -> set[str]:
         if found is None:
             raise frontmatter.FrontmatterError("no frontmatter")
         document = frontmatter.Frontmatter(found[0])
-        granted = parse_allowed_tools(document.value("allowed-tools")) or []
+        granted = [entry_text(name, pattern) for name, pattern in allowed_entries(document.value("allowed-tools"))]
         listed = listing(document)
     except frontmatter.FrontmatterError as exc:
         raise InputError(f"cannot read {posix(path)}: {exc}") from exc

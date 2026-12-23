@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from harness import DeployerTestCase, Result, forward, tree_state
+from harness import DeployerTestCase, Result, forward, tree_state, without_kept_lock_file
 
 from deployer import fsops, hashing, journal
 from deployer.names import transient_name
@@ -410,7 +410,7 @@ class CoreLifecycleTests(DeployerTestCase):
         result = self.deploy("--all")
         self.assertNotEqual(0, result.code)
         self.assertIn("Backup path is not a directory", result.stderr)
-        self.assertEqual(before, tree_state(self.home))
+        self.assertEqual(before, without_kept_lock_file(self.home, before, tree_state(self.home)))
 
     def test_differing_unmanaged_skill_is_skipped_with_diff(self) -> None:
         self.make_source_json()

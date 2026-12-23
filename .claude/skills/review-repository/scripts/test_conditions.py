@@ -87,9 +87,26 @@ class ReadFilesTests(unittest.TestCase):
         self.assertEqual(["tools\\..\\..\\outside.py", "../outside.py", "C:/outside.py", "/outside.py"], refused)
         self.assertEqual(["kept.py"], [file.path for file in files])
         self.assertEqual(
-            'REFUSED "tools\\\\..\\\\..\\\\outside.py": a path that could name a file outside the snapshot',
-            conditions.refusal_line(refused[0]),
+            'REFUSED "tools\\\\..\\\\..\\\\outside.py": a path that could name a file outside the snapshot, so no '
+            "line of it was read; judge it from the diff",
+            conditions.refusal_line(refused[0], "no line of it was read"),
         )
+
+    def test_the_lines_naming_what_went_unread_stay_within_their_bound_and_count_the_rest(self) -> None:
+        # An author writes the paths a condition refuses, so the lines naming them are bounded, and a reviewer still
+        # learns how many more there were, however long one path is.
+        line = conditions.refusal_line("a" * 100, "nothing")
+        fitting = conditions.UNREAD_BYTES // (len(line) + 1)
+        written = conditions.unread_lines([line] * (fitting + 3))
+        self.assertEqual(f"{line}\n" * fitting + "OMITTED 3 more files not read\n", written)
+        self.assertLessEqual(len(written.encode("utf-8")) - len("OMITTED 3 more files not read\n"), 4096)
+        self.assertEqual("OMITTED 1 more files not read\n", conditions.unread_lines(["x" * 5000]))
+        # A line that fills the bound exactly, with its line break, is kept; one byte more is not.
+        exact = "x" * (conditions.UNREAD_BYTES - 1)
+        self.assertEqual(f"{exact}\n", conditions.unread_lines([exact]))
+        self.assertEqual("OMITTED 1 more files not read\n", conditions.unread_lines([exact + "x"]))
+        self.assertEqual(f"{line}\n", conditions.unread_lines([line]))
+        self.assertEqual("", conditions.unread_lines([]))
 
     def test_a_held_code_file_s_head_is_where_the_snapshot_holds_it_and_every_other_file_s_its_own_path(self) -> None:
         held = "source-snapshot-text/dot-claude/skills/demo/scripts/tool.py"

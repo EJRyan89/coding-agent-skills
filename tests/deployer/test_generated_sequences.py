@@ -30,7 +30,7 @@ import json
 import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, override
+from typing import Any, overload, override
 from unittest import mock
 
 import pytest
@@ -71,7 +71,11 @@ KILLED = "the run is killed partway through writing its journal and leaves its r
 
 
 def dead(pid: int) -> platform_support.ProcessStatus:
-    """The owner a killed run left on the lock is not running, as after a real kill."""
+    """The process probe every run is given, which answers that the process is not running and has no start time.
+    A run asks it only about its own process, for the start time it records on the lock. No run meets an owner a
+    killed run left on the lock: the suite's kill is a SystemExit, which unwinds the deployment's `with` of its lock,
+    and the lock releases its record on the way out. A stale owner, which only a real kill leaves, is not one of the
+    generated sequences."""
     return platform_support.ProcessStatus(False, None)
 
 
@@ -176,8 +180,14 @@ class DeploymentSequences(RuleBasedStateMachine):
 
     # Runs.
 
+    @overload
+    def run(self, *arguments: str) -> Result: ...
+
+    @overload
+    def run(self, *arguments: str, kill_at: int | None) -> Result | None: ...
+
     def run(self, *arguments: str, kill_at: int | None = None) -> Result | None:
-        """Run a deployment; None when it was killed partway."""
+        """Run a deployment; None when it was killed partway, which only a run given `kill_at` can be."""
         d = self.deployed
         journaled = self.journaled()
         if kill_at is None:
@@ -265,16 +275,14 @@ class DeploymentSequences(RuleBasedStateMachine):
         if self.uninstalled:
             self.chosen = False
         selected = self.selected() | {OPT_IN}
-        if self.run("--all", "--include", OPT_IN) is None:
-            return
+        self.run("--all", "--include", OPT_IN)
         self.uninstalled = False
         self.chosen = True
         self.completed(selected, set())
 
     @rule()
     def uninstall(self) -> None:
-        if self.run("--uninstall") is None:
-            return
+        self.run("--uninstall")
         self.uninstalled = True
         self.completed(set(), set())
 
