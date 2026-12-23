@@ -757,6 +757,8 @@ class ResolveTests(unittest.TestCase):
     def test_a_failed_git_command_fails_with_the_reason_git_gave(self) -> None:
         self.repository.write("Code.cs")
         self.repository.commit("code")
+        # changed on purpose: the uncommitted and untracked legs are one listing that writes no index, whose failure
+        # names what it was listing, then git's reason, where it named the git command of the leg that failed.
         command = "listing the C# files changed in the working tree failed"
         # git's stderr on one line, or the command and its exit code when git printed none: never the command alone.
         for stderr, reason in (
@@ -798,6 +800,7 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(["REPO_ROOT", "FETCH_FAILED", "BASE"], [fields[0] for fields in lines[:3]])
         self.assertEqual([["origin/main"]], self.values(lines, "BASE"))
         stalled.add("ls-files")
+        # changed on purpose: as a failed listing's reason, a stalled one names what it was listing first.
         self.assertEqual(
             "listing the C# files changed in the working tree failed: git ls-files did not finish within 300 seconds",
             self.failed(services=services),
