@@ -89,9 +89,10 @@ def run_with_deadline(stub: str, seconds: float) -> Any:
         *,
         timeout: float | None = None,
         separate_errors: bool = False,
+        cwd: Path | None = None,
     ) -> platform_support.ToolResult:
         deadline = seconds if arguments[0] == stub else timeout
-        return real(arguments, environment, timeout=deadline, separate_errors=separate_errors)
+        return real(arguments, environment, timeout=deadline, separate_errors=separate_errors, cwd=cwd)
 
     return mock.patch.object(platform_support, "run_tool", side_effect=run)
 
