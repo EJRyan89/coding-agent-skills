@@ -3850,11 +3850,37 @@ class RunPieceTests(unittest.TestCase):
 
     def test_a_home_whose_path_holds_a_star_is_refused_before_anything_is_deployed(self) -> None:
         home = self.root / "a*b" / "haiku"
-        reason = skill_evals_runs.prepare_home(home, "haiku", fake_deploy)
+        reason = skill_evals_runs.prepare_home(home, "haiku", fake_deploy, ["review-document"])
         self.assertEqual(
             f"the home's path {home.as_posix()} holds a *, which a reviewer's grant would read as any text", reason
         )
         self.assertFalse(home.parent.exists())
+
+    def test_a_home_whose_reviewer_grant_would_run_into_the_next_is_refused_before_anything_is_deployed(self) -> None:
+        # A ) in the home's path closes the grant's parenthesis early, so the space after it would end the grant, and
+        # the rest would run into the grants after it once they are joined into the one --allowedTools value.
+        home = self.root / "a)b" / "haiku"
+        deployed: list[Path] = []
+
+        def deploy(target: Path, source: Path) -> tuple[int, str]:
+            deployed.append(target)
+            return fake_deploy(target, source)
+
+        reason = skill_evals_runs.prepare_home(home, "haiku", deploy, ["review-document"])
+        grant = (
+            f'Bash({platform_support.PYTHON} -B "{home.as_posix()}/.claude/skills/review-document/../'
+            'ejryan89-code-review-core/scripts/review_pipeline.py" validate-result --run *)'
+        )
+        self.assertEqual(
+            f"the grant {grant!r} has a comma or a space outside its parentheses, so joined into the one "
+            "--allowedTools value it would run into the grants beside it; write it with its parentheses balanced and "
+            "no comma, space, or backslash outside them",
+            reason,
+        )
+        self.assertEqual([], deployed)
+        self.assertFalse(home.parent.exists())
+        # A trigger scenario's skill starts no reviewer, so a home that runs only those checks no grant.
+        self.assertIsNone(skill_evals_runs.prepare_home(self.root / "c)d" / "haiku", "haiku", fake_deploy, []))
 
     def test_the_session_model_is_the_strongest_and_one_of_the_models(self) -> None:
         self.assertEqual(
@@ -5184,6 +5210,25 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(lines[-1].startswith('DEPLOY_FAILED haiku "'), lines)
         self.assertIn("cannot be passed with --agents: the home has no", lines[-1])
         self.assertEqual([], claude.calls)
+
+    def test_a_home_that_breaks_a_reviewer_grant_stops_the_run_before_any_home_is_deployed(self) -> None:
+        deployed: list[Path] = []
+
+        def deploy(home: Path, source: Path) -> tuple[int, str]:
+            deployed.append(home)
+            return fake_deploy(home, source)
+
+        def make_home() -> Path:
+            home = self.root / "a)b"
+            home.mkdir()
+            return home
+
+        claude = StubClaude(self)
+        status, lines = self.evaluate([], self.seams(claude, deploy=deploy, make_home=make_home))
+        self.assertEqual(1, status)
+        self.assertTrue(lines[-1].startswith("DEPLOY_FAILED haiku \"the grant 'Bash("), lines)
+        self.assertIn("has a comma or a space outside its parentheses", lines[-1])
+        self.assertEqual(([], []), (deployed, claude.calls))
 
     def test_a_run_without_a_record_fails_its_expectations_keeps_the_home_and_records_not_run(self) -> None:
         status, lines = self.evaluate(["--write", "--jobs", "2"], self.seams(StubClaude(self, review=False)))

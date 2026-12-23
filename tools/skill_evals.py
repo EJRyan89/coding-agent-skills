@@ -338,7 +338,9 @@ otherwise as they are for one run:
   HOME "<dir>"                                    the throwaway directory, one home per model inside it
   DEPLOYED <model> <source id>                    or DEPLOY_FAILED <model> "<reason>", which stops the run, also
                                                   when the home's reviewer agent cannot be passed with --agents, or
-                                                  the home's path holds a *, which a grant would read as any text
+                                                  the home's path holds a *, which a grant would read as any text,
+                                                  or makes a reviewer's grant run into the grants beside it once
+                                                  they are joined into its one --allowedTools value
   RUNTIME claude <version>
   TRANSCRIPT <scenario> <model> "<path>"          a run finished; its stream-json output, in the order runs end, one
                                                   line for each session of a trigger scenario's run
@@ -492,6 +494,7 @@ from tools.skill_evals_runs import (
 from tools.skill_evals_scenarios import (
     REPOSITORY_ROOT,
     SCENARIO_ROOT,
+    TRIGGER,
     VARYING_RUNS,
     Scenario,
     ScenarioError,
@@ -625,6 +628,11 @@ def preflight(write: bool, seams: Seams) -> tuple[str, str | None]:
     return executable, text
 
 
+def reviewed_skills(scenarios: Sequence[Scenario]) -> list[str]:
+    """The skills the scenarios start a reviewer session on, each once: every scenario's but a trigger scenario's."""
+    return list(dict.fromkeys(scenario.skill for scenario in scenarios if scenario.mode != TRIGGER))
+
+
 def evaluate(skill: str, scenarios: Sequence[Scenario], options: Options, seams: Seams) -> int:
     """Run every scenario on every model from throwaway homes, judge the records, and print the result."""
     models = options.judged_models()
@@ -644,7 +652,7 @@ def evaluate(skill: str, scenarios: Sequence[Scenario], options: Options, seams:
     print(f"HOME {quote(runtime_canary.forward(root))}", flush=True)
     homes = {model: root / model for model in models}
     for model, home in homes.items():
-        reason = prepare_home(home, model, seams.deploy)
+        reason = prepare_home(home, model, seams.deploy, reviewed_skills(scenarios))
         if reason:
             print(f"DEPLOY_FAILED {model} {quote(reason)}")
             return 1
