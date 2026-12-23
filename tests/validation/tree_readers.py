@@ -55,18 +55,21 @@ committed bytes. Words known to be git's are a call's named for git itself or fo
 GIT_ARGUMENT_METHODS, as `git.output`, every list or tuple such a call is given, in any position or by keyword, as in
 `git_output(git, repository, ["blame", path])`, a list or tuple whose first item is a string literal that names the git
 program, as `git` or `/usr/bin/git`, other than a subscript's, a shell's command, and a script's; another method of a
-git client, as `commit_of`, names its own subcommand. A first word that names the git program itself, as in
-`["git", "archive", ...]`, is passed over, and git_client.subcommand reads past git's own options to the subcommand. The
-command string of each call_tables PROCESS_STARTS runner that runs it through a shell, and each Bash or PowerShell
-script outside the suites, are read by ejryan89-skill-core's git_subcommands, through skill_layout's
-script_git_subcommands for a script. A GitHub endpoint is read from the text each string expression in a Python file
-renders, as python_checks reads one: a string literal, an f-string, or a `%`, `+`, or `.format` of one, each part it
-formats read as one word, so `f"...{repository}/tarball/{commit}"` after the API's repository path is read in the scope
-that writes it, whatever call then hands it to GitHubClient or gh api.
+git client, as `commit_of`, names its own subcommand. Each operand of a `+` such a call is given is git's too, and a
+list or tuple that is an operand of `+`, as `["diff-tree"] + options`, is read as followed by an unread run of words,
+which fails closed. A first word that names the git program itself, as in `["git", "archive", ...]`, is passed over, and
+git_client.subcommand reads past git's own options to the subcommand. The command string of each call_tables
+PROCESS_STARTS runner that runs it through a shell, and each Bash or PowerShell script outside the suites, are read by
+ejryan89-skill-core's git_subcommands, through skill_layout's script_git_subcommands for a script. A GitHub endpoint is
+read from the text each string expression in a Python file renders, as python_checks reads one: a string literal, an
+f-string, or a `%`, `+`, or `.format` of one, each part it formats read as one word, so
+`f"...{repository}/tarball/{commit}"` after the API's repository path is read in the scope that writes it, whatever call
+then hands it to GitHubClient or gh api.
 
 Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows:
 - A subcommand that only a value names, as `verb` in `git.output([verb, commit])`, is not read, and a list or tuple no
-  git call is given that does not open with `git` is read only for a subcommand READER_SUBCOMMANDS names.
+  git call is given that does not open with `git`, as one a client held in a name that does not say git is given,
+  `client.output(["range-diff", ...])`, is read only for a subcommand READER_SUBCOMMANDS names.
 - A value that stands for one word, or an f-string that opens with one, is read as a revision or a path, since git
   refuses a ref or object name that opens with `-`: a caller that passes an option's text as a value in a revision's or
   path's place is read as that revision or path.
@@ -1151,6 +1154,7 @@ def python_tree_reads(
     splicing = spliced if spliced is not None else literal_tuples(tree)
     splices = _splices(tree, splicing)
     given = _git_lists(tree)
+    joined = _joined_lists(tree)
     subscripts = {id(node.slice) for node in ast.walk(tree) if isinstance(node, ast.Subscript)}
     found: list[tuple[int, str, str, str]] = []
     for node, scope in scoped_nodes(tree.body):
@@ -1158,7 +1162,8 @@ def python_tree_reads(
         if isinstance(node, ast.List | ast.Tuple):
             if not _excused(node.elts, not_readers, excusing):
                 git = id(node) in given or (id(node) not in subscripts and _opens_with_git(node.elts))
-                reading = _reads(_words(node.elts, splicing), node.lineno, git=git)
+                words = _words(node.elts, splicing)
+                reading = _reads([*words, UNREAD_SPREAD] if id(node) in joined else words, node.lineno, git=git)
                 if not (id(node) in splices and reading is not None and reading[0] in DIFF_READERS):
                     readings.append(reading)
         elif isinstance(node, ast.Call):
@@ -1199,13 +1204,33 @@ def _git_lists(tree: ast.Module) -> set[int]:
     """The lists and tuples a module gives a call as the words git runs: every list or tuple argument, in any position
     or by keyword, of a call named for git that runs the words it is given (`_runs_git_words`), as
     `git_output(git, repository, ["blame", path])`, or of a method of GIT_ARGUMENT_METHODS on a receiver names_git reads
-    as a git client, as `git.output(["rev-parse", "HEAD"])`."""
+    as a git client, as `git.output(["rev-parse", "HEAD"])`, each operand of a `+` such an argument is among them."""
     return {
-        id(argument)
+        id(part)
         for node in ast.walk(tree)
         if isinstance(node, ast.Call) and _gives_git_words(node.func)
         for argument in [*node.args, *(keyword.value for keyword in node.keywords)]
-        if isinstance(argument, ast.List | ast.Tuple)
+        for part in _joined_parts(argument)
+        if isinstance(part, ast.List | ast.Tuple)
+    }
+
+
+def _joined_parts(value: ast.expr) -> list[ast.expr]:
+    """A value's operands, read through every `+`, as `["rev-list"] + options` gives both; any other value alone."""
+    if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
+        return [*_joined_parts(value.left), *_joined_parts(value.right)]
+    return [value]
+
+
+def _joined_lists(tree: ast.Module) -> set[int]:
+    """The lists and tuples that are an operand of `+`, as `["diff-tree"] + options`, whose words the other operand
+    continues or precedes, so each is read as followed by an unread run of words, which fails closed."""
+    return {
+        id(operand)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)
+        for operand in (node.left, node.right)
+        if isinstance(operand, ast.List | ast.Tuple)
     }
 
 

@@ -499,6 +499,33 @@ class TreeReaderFixtures(TreeReaderCase):
                 None,
             ),
             "a git client's list that opens with a revision": ("py", "git.output(['HEAD~1'])", None),
+            # A list that is an operand of + is read as followed by unread words.
+            "a diff-tree list joined to a patch's options": (
+                "py",
+                "git.output(['diff-tree'] + ['-p', '--textconv', commit])",
+                CHECKOUT,
+            ),
+            "a diff-tree list joined to unread words": (
+                "py",
+                "git.output(['diff-tree', '-r', commit] + verb)",
+                CHECKOUT,
+            ),
+            "a diff-tree list joined after unread words": ("py", "git.output(verb + ['diff-tree', commit])", CHECKOUT),
+            "a log list joined to options": ("py", "git.output(['log'] + ['-p'])", CHECKOUT),
+            "a cat-file list joined to options": ("py", "git.output(['cat-file'] + ['blob', commit])", CHECKOUT),
+            "a rev-list list joined to options": ("py", "git.output(['rev-list'] + ['--objects', commit])", CHECKOUT),
+            "a joined list given to no call": ("py", "words = ['diff-tree'] + verb", CHECKOUT),
+            "a rev-list list joined after unread words": (
+                "py",
+                "git.output(verb + ['rev-list', '--objects'])",
+                CHECKOUT,
+            ),
+            "a push list joined to options": ("py", "git.output(['push'] + verb)", None),
+            "a list a client held in another name is given": (
+                "py",
+                "client.output(['range-diff', commit, commit])",
+                None,
+            ),
             "a list a git client's own reader is given": ("py", "git.commit_of(('range-diff', commit))", None),
             "a git call's list that opens with a revision": ("py", "git_output(git, ['HEAD~1', commit])", None),
             "a git client's range-diff": ("py", "git.output(['range-diff', 'main...topic'])", CHECKOUT),
