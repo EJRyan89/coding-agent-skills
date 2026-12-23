@@ -671,6 +671,10 @@ def static_markdown_shell_check(root: Path = REPOSITORY_ROOT) -> None:
     markdown_shell_check(root, repository_files(root))
 
 
+LANGUAGE_READER_ALLOWED = {
+    "SHELLCHECK_DISABLE": "finds a ShellCheck directive's `#` wherever it stands in a Bash line, which fails closed, "
+    "not a Markdown ATX heading",
+}
 # A ShellCheck directive that disables a check, wherever it stands on its line, since ShellCheck reads one after `{`,
 # `then`, or `(` as the next command's; a `#` that opens no comment, as inside a quoted word, is refused alike, which
 # fails closed. The header deployer/render.py adds to the command examples it extracts is the one sanctioned
