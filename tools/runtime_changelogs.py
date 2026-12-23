@@ -58,8 +58,8 @@ It prints one fact per line:
   FAILED <reason>                                        the watch could not run: the record cannot be read, names no
                                                          changelog for a runtime the deployer supports, the code its
                                                          terms come from cannot be read, or the samples' provenance
-                                                         cannot be read; or, last, after the findings, the --summary
-                                                         file cannot be appended to
+                                                         cannot be read, each before any request; or, last, after
+                                                         the findings, the --summary file cannot be appended to
 
 GitHub's releases API is read thirty releases a page, its default: a hundred of Codex's long release bodies no longer
 fit in the API's response time, and that page answers 504.
@@ -406,16 +406,21 @@ def frontmatter_terms(top: Path) -> list[Term]:
     return [Term("frontmatter", key) for key in sorted(keys)]
 
 
+def checkout_terms(top: Path) -> list[Term]:
+    """The terms the checkout's own files name, which no changelog's versions change, so a watch reads them before
+    any request: the variables, the home's paths, and the frontmatter keys."""
+    return [*variable_terms(top), *path_terms(top), *frontmatter_terms(top)]
+
+
+def ordered_terms(command_lines: Sequence[Term], checkout: Sequence[Term]) -> list[Term]:
+    """The command lines' terms and the checkout's, each once, in KINDS order."""
+    unique = list(dict.fromkeys([*command_lines, *checkout]))
+    return sorted(unique, key=lambda term: KINDS.index(term.kind))
+
+
 def terms(top: Path, versions: Mapping[str, Sequence[tuple[int, ...]]] | None = None) -> list[Term]:
     """Every term, each once, in KINDS order, the flags built at `versions`, each subject's runtime versions."""
-    found = [
-        *command_line_terms(versions or {}),
-        *variable_terms(top),
-        *path_terms(top),
-        *frontmatter_terms(top),
-    ]
-    unique = list(dict.fromkeys(found))
-    return sorted(unique, key=lambda term: KINDS.index(term.kind))
+    return ordered_terms(command_line_terms(versions or {}), checkout_terms(top))
 
 
 # --- the changelogs -----------------------------------------------------------------------------------------------
@@ -657,6 +662,7 @@ def watch(top: Path, fetcher: Fetcher, timeout: float, watched: Sequence[Term] |
         samples = captured_samples.read(top, SUBJECTS)
     except captured_samples.SampleError as exc:
         raise WatchError(str(exc)) from exc
+    checkout = checkout_terms(top) if watched is None else []
     read: list[tuple[Changelog, list[Release]]] = []
     unreadable: list[Fact] = []
     for changelog in record.changelogs:
@@ -668,7 +674,7 @@ def watch(top: Path, fetcher: Fetcher, timeout: float, watched: Sequence[Term] |
     if watched is None:
         versions = {changelog.subject: [release_number(changelog.read_through)] for changelog in record.changelogs}
         versions.update({changelog.subject: versions_read(changelog, releases) for changelog, releases in read})
-        watched = terms(top, versions)
+        watched = ordered_terms(command_line_terms(versions), checkout)
     facts = [Fact("TERMS", (kind, str(sum(1 for term in watched if term.kind == kind)))) for kind in KINDS]
     facts += unreadable
     for changelog, releases in read:
