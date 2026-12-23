@@ -175,11 +175,11 @@ class SkillGrantsFixtures(unittest.TestCase):
     def test_tool_grant_policy_holds_a_sessions_grants_to_the_skill_grant_rules(self) -> None:
         # A grant a tool passes with --allowedTools pre-approves its commands for the whole session, so a * that
         # continues a script's path matches any file named like it there too; a quoted path ends before the *. The
-        # grants pass as one value, tools.runtime_canary.grant_list's, which joins a list of them or a module
+        # grants pass as one value, tools.claude_grants.grant_list's, which joins a list of them or a module
         # function's.
         wildcard = 'python -B "*review_pipeline.py" validate-result --run *'
         exact = '{PYTHON} -B "{folder}review_pipeline.py" validate-result --run *'
-        imported = "from tools.runtime_canary import grant_list\n"
+        imported = "from tools.claude_grants import grant_list\n"
         start = 'command = [\n    "claude",\n    "--allowedTools",\n'
         tools = {
             "wildcard": (
@@ -187,11 +187,11 @@ class SkillGrantsFixtures(unittest.TestCase):
                 '    "--model",\n]\n'
             ),
             "exact": (
-                "from tools import runtime_canary\n"
+                "from tools import claude_grants\n"
                 "def grants(folder):\n"
                 '    """The grants, each script by its quoted path."""\n'
                 f"    return [f'Bash({exact})', f'PowerShell({exact})']\n"
-                f"{start}    runtime_canary.grant_list(grants('C:/home/')),\n]\n"
+                f"{start}    claude_grants.grant_list(grants('C:/home/')),\n]\n"
             ),
             "one_shell": f"PYTHON = 'python'\n{start}    f'Bash({exact})',\n]\n",
             "built": (
@@ -207,7 +207,7 @@ class SkillGrantsFixtures(unittest.TestCase):
             # Several values, or a starred call that spreads into several, are the form Claude Code stops a launch on.
             "several": f"{start}    'Read',\n    'Agent',\n    '--model',\n]\n",
             "spread": f"def grants():\n    return ['Read', 'Agent']\n{start}    *grants(),\n]\n",
-            # A grant_list the module defines itself is not tools.runtime_canary's, so it joins nothing this reads.
+            # A grant_list the module defines itself is not tools.claude_grants', so it joins nothing this reads.
             "lookalike": f"def grant_list(grants):\n    return ' '.join(grants)\n{start}    grant_list(['Read']),\n]\n",
         }
         with tempfile.TemporaryDirectory() as temporary:
@@ -226,7 +226,7 @@ class SkillGrantsFixtures(unittest.TestCase):
             return (
                 f"tools/{tool}.py:{line} passes {sources} to --allowedTools as separate values, which Claude Code "
                 f"stops a launch on for some lists; join the grants into one value with "
-                f"tools.runtime_canary.grant_list; see {GRANTS_DOC}"
+                f"tools.claude_grants.grant_list; see {GRANTS_DOC}"
             )
 
         self.assertEqual(
@@ -252,7 +252,7 @@ class SkillGrantsFixtures(unittest.TestCase):
             "broken": "def broken(:\n",
             # A tool after the one that does not parse is still read.
             "wildcard": (
-                "from tools.runtime_canary import grant_list\n"
+                "from tools.claude_grants import grant_list\n"
                 f"command = [\n    'claude',\n    '--allowedTools',\n    grant_list(['Bash({wildcard})',"
                 f" 'PowerShell({wildcard})']),\n]\n"
             ),

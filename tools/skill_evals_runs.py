@@ -35,7 +35,7 @@ from text_lines import LINE_BREAK, text_lines
 
 from deployer import fsops, tools
 from deployer.platform_support import PYTHON
-from tools import claude_stream, runtime_canary
+from tools import claude_grants, claude_stream, runtime_canary
 from tools.runtime_canary import Completed, Runner
 from tools.skill_evals_records import (
     FAILED_CALL,
@@ -401,7 +401,7 @@ def claude_command(executable: str, request: str, home: Path, skill: str) -> lis
         "--permission-mode",
         "acceptEdits",
         "--allowedTools",
-        runtime_canary.grant_list(reviewer_grants(home, skill)),
+        claude_grants.grant_list(reviewer_grants(home, skill)),
     ]
 
 
@@ -1055,8 +1055,8 @@ def prepare_home(
         )
     for skill in skills:
         try:
-            runtime_canary.grant_list(reviewer_grants(home, skill))
-        except runtime_canary.GrantError as exc:
+            claude_grants.grant_list(reviewer_grants(home, skill))
+        except claude_grants.GrantError as exc:
             return str(exc)
     home.mkdir(parents=True)
     code, log = deploy(home, REPOSITORY_ROOT)

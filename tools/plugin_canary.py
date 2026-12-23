@@ -97,6 +97,7 @@ from review_run import RunState
 
 from deployer import platform_support
 from tools import checkout_trust, plugin_build
+from tools.claude_grants import grant_list
 from tools.claude_stream import StreamError
 from tools.claude_stream import events as claude_events
 from tools.runtime_canary import (
@@ -117,7 +118,6 @@ from tools.runtime_canary import (
     environment,
     finish,
     forward,
-    grant_list,
     inside,
     marked,
     placeholders,

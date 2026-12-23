@@ -21,6 +21,7 @@ from pdf_tool import (
 )
 
 from . import platform_support
+from .discovery import CODEX_CATALOG
 
 # 3.12.0 is the first 3.12 release; every 3.12 release's tarfile has the extraction filters --at extracts a commit's
 # tree with, and typing has override. The filters' known bypasses were fixed only in later 3.12 security releases,
@@ -216,10 +217,10 @@ CODEX = Tool(
 CODEX_WRITABLE_SANDBOX = "workspace-write"
 # The documented probe of the sandbox Codex CLI would run a skill's scripts in, which starts no model: the
 # instructions it would send name the sandbox_mode in effect, workspace-write once the Windows sandbox setting is read.
-CODEX_SANDBOX_SUBCOMMAND = ("debug", "prompt-input")
-# Codex's own --sandbox flag asks for the mode, given before the subcommand, which takes no --sandbox of its own, in
-# place of the `-c sandbox_mode=` override Codex deprecated for any key that has a flag (docs/codex-support.md).
-CODEX_SANDBOX_PROBE = ("--sandbox", CODEX_WRITABLE_SANDBOX, *CODEX_SANDBOX_SUBCOMMAND)
+# It is the subcommand whose output the skill catalog reads, so it is that one copy. Codex's own --sandbox flag asks
+# for the mode, given before the subcommand, which takes no --sandbox of its own, in place of the `-c sandbox_mode=`
+# override Codex deprecated for any key that has a flag (docs/codex-support.md).
+CODEX_SANDBOX_PROBE = ("--sandbox", CODEX_WRITABLE_SANDBOX, *CODEX_CATALOG)
 # Codex's instructions are Codex's own output, whose backticks quote a value in a sentence Codex writes, not Markdown's
 # code spans, so markdown_sections is not their reader.
 LANGUAGE_READER_ALLOWED = {
@@ -251,7 +252,7 @@ def codex_sandbox_mode(codex: str) -> CodexSandbox:
     system cannot start names the system's reason.
     """
     command = codex_sandbox_command(codex)
-    probe = " ".join(["codex", *CODEX_SANDBOX_SUBCOMMAND])
+    probe = " ".join(["codex", *CODEX_CATALOG])
     try:
         result = platform_support.run_tool(command)
     except OSError as exc:

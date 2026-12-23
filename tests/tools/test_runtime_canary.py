@@ -2075,43 +2075,6 @@ class MatrixTests(RuntimeCanaryTestCase):
             output.getvalue().splitlines(),
         )
 
-    def test_a_sessions_grants_are_one_value_joined_by_commas_each_grant_whole(self) -> None:
-        # Claude Code splits an --allowedTools value at a comma or a space outside parentheses only, so a grant's own
-        # spaces, quotes, and commas, inside its parentheses, stay in it.
-        grants = ['Bash(python -B "C:/a, b/review_pipeline.py" validate-result --run *)', "Read", "Agent"]
-        self.assertEqual(
-            'Bash(python -B "C:/a, b/review_pipeline.py" validate-result --run *),Read,Agent',
-            runtime_canary.grant_list(grants),
-        )
-        self.assertEqual("Read", runtime_canary.grant_list(["Read"]))
-        # A backslash or a parenthesis inside a grant's parentheses that its splitter reads back whole stays.
-        self.assertEqual(r"Bash(echo \) done),Read", runtime_canary.grant_list([r"Bash(echo \) done)", "Read"]))
-        windows = r'Bash(python -B "C:\a b\scripts\review_pipeline.py" validate-result --run *)'
-        self.assertEqual(f"{windows},Agent", runtime_canary.grant_list([windows, "Agent"]))
-
-    def test_a_grant_the_one_value_would_run_into_the_next_is_refused_by_name_before_any_join(self) -> None:
-        # As a value of its own, each of these damaged only itself; joined, it would swallow or split what follows.
-        cases = {
-            "Bash(python -B script.py": "leaves a parenthesis open",
-            "Bash(echo done))": "closes a parenthesis it never opened",
-            "Read)": "closes a parenthesis it never opened",
-            "Bash(echo done\\": "ends in a backslash",
-            "Bash(echo \\)": "leaves a parenthesis open",
-            "Re\\ad": "has a backslash outside its parentheses",
-            "Read Write": "has a comma or a space outside its parentheses",
-            "Read,Write": "has a comma or a space outside its parentheses",
-        }
-        for grant, problem in cases.items():
-            with self.subTest(grant=grant):
-                with self.assertRaises(runtime_canary.GrantError) as raised:
-                    runtime_canary.grant_list(["Agent", grant, "Read"])
-                self.assertEqual(
-                    f"the grant {grant!r} {problem}, so joined into the one --allowedTools value it would run into "
-                    "the grants beside it; write it with its parentheses balanced and no comma, space, or backslash "
-                    "outside them",
-                    str(raised.exception),
-                )
-
     def test_every_shipped_skill_and_the_fixture_declare_what_the_canary_compares(self) -> None:
         declared = runtime_canary.declarations([REPOSITORY_ROOT, runtime_canary.FIXTURE_SOURCE])
         self.assertEqual([], sorted(name for name, support in declared.items() if support is None))

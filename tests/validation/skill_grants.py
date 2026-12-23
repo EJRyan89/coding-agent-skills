@@ -76,7 +76,7 @@ ALLOWED_TOOLS_OPTION = "--allowedTools"
 GRANT_TEXT = re.compile(r"[A-Za-z_][\w-]*(?:\(.*\))?", re.DOTALL)
 # The one function that joins a session's grants into the one --allowedTools value Claude Code advises, since it stops
 # a launch on some lists given as several values.
-GRANT_LIST = "tools.runtime_canary.grant_list"
+GRANT_LIST = "tools.claude_grants.grant_list"
 
 
 def shipped_skill_files(root: Path) -> list[Path]:
