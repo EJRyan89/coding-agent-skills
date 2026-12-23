@@ -100,7 +100,7 @@ from typing import IO, Literal, Protocol, TypeVar
 
 from bounded_process import Streaming, isolated_git_environment, run_bounded, streaming
 from executable_locator import Found, located_command
-from flat_text import flat_text
+from flat_text import flat_text, reason_line
 from job_tree import TreeNotEnded, process_tree
 from text_lines import output_lines as output_lines
 from text_lines import text_lines
@@ -563,13 +563,17 @@ class GitError(RuntimeError):
     """A git command that could not run, did not finish, or failed, with its class in `kind`.
 
     `prerequisite` (git is not installed), `execution` (it could not start), `timeout`, `not_repository`, or `git`
-    for any other failure.
+    for any other failure. `stderr` is everything git wrote on stderr when it ran and failed, which the message gives
+    as one bounded line (`failure_message`), so a reader of git's own lines reads them there.
     """
 
-    def __init__(self, message: str, *, kind: GitErrorKind = "git", returncode: int | None = None) -> None:
+    def __init__(
+        self, message: str, *, kind: GitErrorKind = "git", returncode: int | None = None, stderr: str | None = None
+    ) -> None:
         super().__init__(message)
         self.kind: GitErrorKind = kind
         self.returncode = returncode  # git's exit code, when git ran and failed
+        self.stderr = stderr
 
     @property
     def answered(self) -> bool:
@@ -587,7 +591,9 @@ class GitError(RuntimeError):
         reads no answered failure, or cannot learn the directory, passes None."""
         if self.kind == "timeout":
             return True
-        return self.kind == "git" and not local_failure(str(self), git_directory)
+        return self.kind == "git" and not local_failure(
+            str(self) if self.stderr is None else self.stderr, git_directory
+        )
 
 
 @dataclass(frozen=True)
@@ -714,9 +720,20 @@ def command_name(arguments: Sequence[str]) -> str:
 
 
 def failure_message(arguments: Sequence[str], result: GitResult) -> str:
-    """What a failed `git <arguments>` says: git's stderr, or, when it printed none, the subcommand and the exit
-    code."""
-    return result.stderr.strip() or f"{command_name(arguments)} failed with exit code {result.returncode}"
+    """What a failed `git <arguments>` says, on one bounded line: git's stderr as `reason_line` gives it, or, when it
+    printed none, the subcommand and the exit code. A caller that reads git's own lines reads `result.stderr`."""
+    return reason_line(result.stderr) or f"{command_name(arguments)} failed with exit code {result.returncode}"
+
+
+def failure(arguments: Sequence[str], result: GitResult, message: str | None = None) -> GitError:
+    """The classified GitError a failed `git <arguments>` raises, with git's whole stderr kept on it; `message` in
+    place of `failure_message`'s when the caller words it."""
+    return GitError(
+        failure_message(arguments, result) if message is None else message,
+        kind=classify_failure(result.stderr),
+        returncode=result.returncode,
+        stderr=result.stderr,
+    )
 
 
 def transient_failure(result: GitResult) -> bool:
@@ -1199,9 +1216,7 @@ class GitClient:
         """Run `git <arguments>` as `run` does and return its stdout; a nonzero exit raises a classified GitError."""
         result = self.run(arguments, directory=directory, timeout=timeout, input_bytes=input_bytes, pattern=pattern)
         if result.returncode != 0:
-            raise GitError(
-                failure_message(arguments, result), kind=classify_failure(result.stderr), returncode=result.returncode
-            )
+            raise failure(arguments, result)
         return result.stdout
 
     def names(
@@ -1285,9 +1300,7 @@ class GitClient:
             return result.stdout
         if result.returncode == 1 and not result.stderr.strip():
             return None
-        raise GitError(
-            failure_message(arguments, result), kind=classify_failure(result.stderr), returncode=result.returncode
-        )
+        raise failure(arguments, result)
 
     def commit_of(self, reference: str, *, directory: str | Path) -> str | None:
         """The full name of the commit `reference` names in `directory`'s repository, or None when git answers that it
@@ -1318,16 +1331,15 @@ class GitClient:
         try:
             exact = self.quiet_output(arguments, directory=directory)
         except GitError as exc:
-            raise GitError(f"git show-ref: {exc}", kind=exc.kind, returncode=exc.returncode) from exc
+            raise GitError(f"git show-ref: {exc}", kind=exc.kind, returncode=exc.returncode, stderr=exc.stderr) from exc
         if exact is not None:
             return commit
         listing = ["for-each-ref", "--format=%(refname)", "--end-of-options", ref]
         result = self.run(listing, directory=directory)
         if result.returncode != 0:
-            message = f"git for-each-ref: {failure_message(listing, result)}"
-            raise GitError(message, kind=classify_failure(result.stderr), returncode=result.returncode)
+            raise failure(listing, result, f"git for-each-ref: {failure_message(listing, result)}")
         if result.stderr.strip() or ref in output_lines(result.stdout):
-            found = result.stderr.strip() or f"it lists {ref}, which show-ref --verify did not find"
+            found = reason_line(result.stderr) or f"it lists {ref}, which show-ref --verify did not find"
             raise GitError(f"git for-each-ref: {found}")
         return None
 
@@ -1343,8 +1355,7 @@ class GitClient:
         arguments = ["cat-file", "blob", name]
         result = self.run(arguments, directory=directory)
         if result.returncode != 0:
-            message = f"{commit}:{path}: {failure_message(arguments, result)}"
-            raise GitError(message, kind=classify_failure(result.stderr), returncode=result.returncode)
+            raise failure(arguments, result, f"{commit}:{path}: {failure_message(arguments, result)}")
         return result.output_bytes()
 
     def _refuse_missing(self, reference: str, directory: str | Path) -> None:

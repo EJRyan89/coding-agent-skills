@@ -836,10 +836,9 @@ class ResolveTests(unittest.TestCase):
         services.git = GitClient(lambda command, timeout: GitResult(128, "", message))
         with mock.patch.object(targets, "flat_text", wraps=flat_text) as flatten:
             self.assertEqual("Cannot read café 設計 repository.", self.failed(services=services))
-        # The FAILED line flattens the reason once more, which leaves the flattened text as it is.
-        self.assertEqual(
-            [mock.call(message.strip()), mock.call("Cannot read café 設計 repository.")], flatten.call_args_list
-        )
+        # The git client gives git's stderr already flattened to one bounded line, and each flattening here leaves it as
+        # it is.
+        self.assertEqual([mock.call("Cannot read café 設計 repository.")] * 2, flatten.call_args_list)
 
     def test_a_git_that_could_not_fetch_fails_by_name_never_as_a_failed_fetch(self) -> None:
         # A git that is missing, could not start, or could not end what it started said nothing of origin: reading it
