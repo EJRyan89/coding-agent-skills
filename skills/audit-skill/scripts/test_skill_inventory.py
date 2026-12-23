@@ -5376,7 +5376,7 @@ def test_a_plugin_manifest_that_is_a_link_or_at_a_linked_folder_names_no_plugin(
 def test_a_plugin_manifest_that_is_a_pipe_names_no_plugin_and_is_never_opened(tmp_path: Path) -> None:
     # Opening a pipe waits for a writer, so the audit would hang on a manifest the authors made one.
     (tmp_path / ".claude-plugin").mkdir()
-    os.mkfifo(tmp_path / ".claude-plugin" / "plugin.json")
+    os.mkfifo(tmp_path / ".claude-plugin" / "plugin.json")  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
     assert skill_inventory.manifest_name(tmp_path) is None
 
 
@@ -5404,7 +5404,7 @@ def test_a_trigger_scenario_that_is_a_pipe_is_unreadable_and_never_opened(tmp_pa
     root = examined_source(tmp_path)
     spec = root / skill_inventory.TRIGGER_SCENARIOS / "example" / "description" / "scenario.json"
     spec.parent.mkdir(parents=True)
-    os.mkfifo(spec)
+    os.mkfifo(spec)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
     assert skill_inventory.trigger_scenario_lines(root / "skills" / "example", "model") == [
         f"TRIGGER_SCENARIO_UNREADABLE {spec.as_posix()} {KIND_REASON}"
     ]

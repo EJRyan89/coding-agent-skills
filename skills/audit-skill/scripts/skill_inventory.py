@@ -1132,9 +1132,11 @@ TREE_READ_ALLOWED = {
         "locate's search of the plugin folder the user names, or of Claude Code's plugin cache in the home",
         ("plugin_skill_roots",),
     ),
-    "manifest_name": (
-        "a plugin's manifest, at the plugin root beside a skill folder or one locate searches",
-        ("plugin_of", "plugin_skill_roots"),
+    "examined_json": (
+        "a plugin's manifest, at the plugin root beside a skill folder or one locate searches, or one of the source "
+        "tree's trigger scenarios for the skill, each read refusing a link on its way, anything but a regular file, "
+        "and a file past the read bound",
+        ("manifest_name", "trigger_scenario_lines"),
     ),
     "available_lines": (
         "locate's listing of each skill root, in the home and the repository, when no skill matches",
