@@ -2814,6 +2814,18 @@ class MigrationTests(DeployerTestCase):
                 )
         self.write_manifest(original)
 
+    def test_a_shared_entry_that_records_no_role_reads_as_its_owner_s(self) -> None:
+        # One reading of a missing role, wherever the deployer reads it: load accepts it, ownership reads it, and
+        # shared_role, which the plan and migration read, gives it.
+        recorded = {"hash": "sha256:" + "0" * 64}
+        self.write_manifest(
+            {"manifest_version": manifest.MANIFEST_VERSION, "sources": {"test/old": {"shared": {"d.md": recorded}}}}
+        )
+        loaded = manifest.load(self.paths.manifest_file)
+        self.assertEqual({"d.md": "owner"}, loaded.ownership("test/old").shared_roles)
+        self.assertEqual("owner", manifest.shared_role(recorded))
+        self.assertEqual("dependency", manifest.shared_role({**recorded, "role": "dependency"}))
+
     def test_a_fully_migrated_source_that_requested_a_bundle_leaves_the_manifest(self) -> None:
         self.old_source_with_agent(bundles={"pack": {"members": ["alpha"]}})
         self.assertEqual(["pack"], self.manifest()["sources"]["test/old"]["requested_bundles"])
@@ -3237,6 +3249,14 @@ class MigrationTests(DeployerTestCase):
         )
 
     def test_migration_transfers_the_skill_and_shared_intersection(self) -> None:
+        self.migrates_the_skill_and_shared_intersection({"role": "owner"})
+
+    def test_migration_moves_a_shared_asset_whose_entry_records_no_role_as_the_owner_it_reads_as(self) -> None:
+        # The manifest reads a shared entry with no role as its owner's, so migration moves it as an owned asset
+        # rather than leave behind an asset the old source still owns.
+        self.migrates_the_skill_and_shared_intersection({})
+
+    def migrates_the_skill_and_shared_intersection(self, role: dict[str, str]) -> None:
         self.make_source_json("new/source", shared_assets={"shared-doc.md": "owner"})
         alpha = self.make_skill("alpha", "Alpha content")
         self.make_skill("beta", "Beta content")
@@ -3257,10 +3277,7 @@ class MigrationTests(DeployerTestCase):
                             "old-only": {"hash": hashing.hash_path(self.skills_dir / "old-only")},
                         },
                         "shared": {
-                            "shared-doc.md": {
-                                "hash": hashing.hash_path(self.skills_dir / "shared-doc.md"),
-                                "role": "owner",
-                            }
+                            "shared-doc.md": {"hash": hashing.hash_path(self.skills_dir / "shared-doc.md"), **role}
                         },
                     }
                 },
@@ -3277,7 +3294,8 @@ class MigrationTests(DeployerTestCase):
         self.assertNotIn("beta", sources["new/source"]["skills"])
         self.assertIn("old-only", sources["old/source"]["skills"])
         self.assertNotIn("selected_skills", sources["new/source"])
-        self.assertEqual("owner", sources["new/source"]["shared"]["shared-doc.md"]["role"])
+        # The entry moves as recorded, and reads as the new source's owned asset.
+        self.assertEqual("owner", manifest.shared_role(sources["new/source"]["shared"]["shared-doc.md"]))
         self.assertNotIn("shared-doc.md", sources["old/source"]["shared"])
 
     def test_migration_hash_mismatch_leaves_the_manifest_unchanged(self) -> None:

@@ -400,3 +400,15 @@ def test_a_snapshot_refuses_a_folder_it_cannot_list_rather_than_read_it_as_empty
     assert tree(tmp_path) == {"kept": None, "kept/a": b"1", "shut": None, "shut/b": b"2"}
     with corpus.unlistable(tmp_path / "shut"), pytest.raises(PermissionError):
         tree(tmp_path)
+
+
+def test_code_files_leaves_out_every_suite_suite_names_names(tmp_path: Path) -> None:
+    # A suite is told from a module by suite_names' rule, in every form it allows and any case, not by a test_ prefix.
+    scripts = tmp_path / "skills" / "fixture" / "scripts"
+    scripts.mkdir(parents=True)
+    for name in (
+        "module.py",
+        *("Test_reader.py", "reader_test.py", "reader-test.py", "reader.test.py", "test-reader.py"),
+    ):
+        (scripts / name).write_text("VALUE = 1\n", encoding="utf-8")
+    assert [path.name for _, path in reader_scan.code_files(tmp_path)] == ["module.py"]

@@ -734,10 +734,6 @@ class ValidateSharedAssetsTests(unittest.TestCase):
                 f"ERROR: Dependency 'd.md' owner '{OTHER_SOURCE}' does not have role 'owner' (has '')",
             ),
             (
-                self.owned_by_other({"hash": DEPENDENCY_HASH}),
-                f"ERROR: Dependency 'd.md' owner '{OTHER_SOURCE}' does not have role 'owner' (has '')",
-            ),
-            (
                 self.owned_by_other({"role": "dependency", "hash": DEPENDENCY_HASH}),
                 f"ERROR: Dependency 'd.md' owner '{OTHER_SOURCE}' does not have role 'owner' (has 'dependency')",
             ),
@@ -757,8 +753,11 @@ class ValidateSharedAssetsTests(unittest.TestCase):
             with self.subTest(message=message, recorded=recorded):
                 context = self.context({"d.md": "dependency"}, {"alpha": ["d.md"]}, **recorded)
                 self.assertEqual(message, self.refusal(context, ["alpha"]))
-        context = self.context({"d.md": "dependency"}, {"alpha": ["d.md"]}, **self.owned_by_other(good))
-        self.assertEqual({"d.md": "dependency"}, plan.validate_shared_assets(context, ["alpha"]))
+        # An entry that records no role reads as its owner's, as the manifest reads it.
+        for recorded in (good, {"hash": DEPENDENCY_HASH}):
+            with self.subTest(recorded=recorded):
+                context = self.context({"d.md": "dependency"}, {"alpha": ["d.md"]}, **self.owned_by_other(recorded))
+                self.assertEqual({"d.md": "dependency"}, plan.validate_shared_assets(context, ["alpha"]))
 
     def test_assets_are_checked_one_at_a_time_in_name_order(self) -> None:
         context = self.context({"b.md": "owner", "a.md": "dependency"}, {"alpha": ["a.md"]})

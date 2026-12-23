@@ -346,7 +346,7 @@ def test_a_suite_names_a_sample_by_its_path_or_its_unique_file_name(source: str,
 
 def test_the_module_imports_on_its_own_from_any_folder(tmp_path: Path) -> None:
     # Isolated, so nothing but what the module puts on sys.path finds the checkout: ejryan89-skill-core's scripts,
-    # whose versions and json_reader are all it imports.
+    # whose versions, json_reader, and calendar_date are all it imports.
     module = REPOSITORY / "tools" / "captured_samples.py"
     program = f"import json, runpy, sys; runpy.run_path({str(module)!r}); print(json.dumps(sys.path[:1]))"
     done = subprocess.run(

@@ -243,7 +243,7 @@ class Manifest:
                     for dependency in DEPENDENCY_KINDS:
                         owned.deps_of(dependency)[name] = list(value.get(dependency.dependency_key, []))
                 elif kind is SHARED:
-                    owned.shared_roles[name] = value.get("role", "owner")
+                    owned.shared_roles[name] = str(shared_role(value))
         owned.requested_skills = set(entry.get("requested_skills", []))
         owned.requested_bundles = set(entry.get("requested_bundles", []))
         owned.requested_bundle_members = {
@@ -388,7 +388,7 @@ def _validate(data: dict[object, object], sources: dict[object, object], version
                     or not isinstance(value, dict)
                     or not isinstance(value.get("hash"), str)
                     or not HASH_PATTERN.fullmatch(value["hash"])
-                    or (kind is SHARED and value.get("role", "owner") not in ("owner", "dependency"))
+                    or (kind is SHARED and shared_role(value) not in ("owner", "dependency"))
                     or (
                         kind is SKILL
                         and not all(
@@ -410,6 +410,15 @@ def _validate(data: dict[object, object], sources: dict[object, object], version
     # Every field the shape gives a type was checked above; deployed_at, which it types as object, and a field it does
     # not name are kept as they are.
     return cast(ManifestData, data)
+
+
+def shared_role(entry: Mapping[str, object]) -> object:
+    """The role a shared asset's manifest entry records, reading an entry that records none as its owner's.
+
+    Every deployer has written the role, but a hand-edited or foreign manifest may leave it out. This is the one
+    reading of that: load's validation, the ownership read, the plan's check of a dependency's owner, and migration all
+    read the role through it, so none of them takes the entry for another role."""
+    return entry.get("role", "owner")
 
 
 def _record_owners(data: ManifestData, kind: KindKey, label: str, owners: dict[str, str]) -> None:
