@@ -3,6 +3,7 @@ each with the test that holds every entry of it."""
 
 from __future__ import annotations
 
+import ast
 import sys
 from pathlib import Path
 
@@ -857,6 +858,69 @@ def test_a_test_bound_by_assignment_inherited_or_switched_on_by_another_true_val
     name: str, refused: str
 ) -> None:
     assert catalogue_tests.refusal(python_reader.parse(SUITE), name) == refused
+
+
+def test_a_class_is_refused_as_its_methods_are_and_a_class_the_suite_does_not_define_is_no_test() -> None:
+    # class_refusal answers for a class what refusal answers for each method its body defines, past whether the
+    # method is a test, so a reader of every test a class holds, inherited ones included, decides the class here.
+    cases = [
+        *((SUITE, name, expected) for name, expected in DECIDED),
+        *((SUITE, name, refused) for name, refused in STRICTER_REFUSALS.items()),
+        *((UNSETTLED_SUITE, name, catalogue_tests.UNSETTLED) for name in UNSETTLED),
+        *((UNORDERED_SUITE, name, catalogue_tests.UNCOLLECTED) for name in ("TestUnordered.test_guard",)),
+    ]
+    held = [(source, name, expected) for source, name, expected in cases if "." in name and expected != NO_TEST]
+    assert held
+    for source, name, expected in held:
+        owner = name.rpartition(".")[0]
+        assert catalogue_tests.class_refusal(python_reader.parse(source), owner) == expected, name
+    assert catalogue_tests.class_refusal(python_reader.parse(SUITE), "Gone") == catalogue_tests.NO_TEST
+    for source in (SUITE, UNSETTLED_SUITE, UNORDERED_SUITE):
+        tree = python_reader.parse(source)
+        defined = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
+        assert catalogue_tests.class_refusals(tree) == {
+            name: catalogue_tests.class_refusal(tree, name) for name in defined
+        }
+
+
+# A suite that defines a class of one name twice: Python binds the name to the later class, so pytest collects that one
+# alone, with its own methods.
+REDEFINED_SUITE = """
+import unittest
+
+
+class Plain(unittest.TestCase):
+    def test_first(self):
+        pass
+
+
+class Plain:
+    def test_second(self):
+        pass
+
+
+class Case:
+    def test_first(self):
+        pass
+
+
+class Case(unittest.TestCase):
+    def test_second(self):
+        pass
+"""
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Plain.test_first", catalogue_tests.NO_TEST),
+        ("Plain.test_second", catalogue_tests.UNCOLLECTED),
+        ("Case.test_first", catalogue_tests.NO_TEST),
+        ("Case.test_second", None),
+    ],
+)
+def test_a_class_defined_twice_is_read_as_its_later_definition_alone(name: str, expected: str | None) -> None:
+    assert catalogue_tests.refusal(python_reader.parse(REDEFINED_SUITE), name) == expected
 
 
 def test_each_refusal_names_its_cause() -> None:

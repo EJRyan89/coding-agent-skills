@@ -65,6 +65,9 @@ def test_the_catalogue_names_each_wrapper_and_find_s_actions() -> None:
         (["env", "--file=vars", "git", "status"], ["git", "status"]),
         (["env", "--file", "vars", "git", "status"], ["git", "status"]),
         (["env", "-ifvars", "git"], ["git"]),
+        # GNU's env, from coreutils 9.12, sets variables from the file --env0-from names, and runs the program after it.
+        (["env", "--env0-from", "vars", "git", "status"], ["git", "status"]),
+        (["env", "--env0-from=vars", "-i", "git"], ["git"]),
         # Their -h and -V run nothing, so the word after them is read as a program that never runs.
         (["nice", "-h", "git"], ["git"]),
         (["timeout", "-V", "5", "git"], ["git"]),

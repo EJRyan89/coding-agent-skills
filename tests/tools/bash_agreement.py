@@ -2,8 +2,7 @@
 goes through `bash -n`, Git Bash on Windows and the system Bash elsewhere, and the two must agree on whether Bash
 reads it.
 
-tests/tools/test_bash_syntax.py imports it from beside it, and tests/deployer/test_rendering_locking.py from here; it
-holds no test.
+Suites under tests/tools/ import it from beside it, and other suites from here; it holds no test.
 """
 
 from __future__ import annotations

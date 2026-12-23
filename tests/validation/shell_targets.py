@@ -45,6 +45,7 @@ from toolchain import (
     find_shellcheck,
     powershell_json,
     shellcheck_job,
+    shellcheck_output,
 )
 from validation_support import (
     REPOSITORY_ROOT,
@@ -638,7 +639,7 @@ def markdown_shell_check(root: Path, files: list[Path]) -> None:
             fragments[platform_support.normalize(path)] = target
         options = ("--format=gcc", "--severity=warning", *fragments)
         check = render.shellcheck_command(shellcheck, *options)
-        result = render.run_shellcheck(shellcheck, *options)
+        result = shellcheck_output(shellcheck, *options)
     refuse_termination(check, result.returncode, result.output)
     if result.returncode == 0:
         return

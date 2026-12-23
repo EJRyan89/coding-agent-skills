@@ -139,13 +139,33 @@ def refusal(tree: ast.Module, name: str) -> str | None:
     functions = (ast.FunctionDef, ast.AsyncFunctionDef)
     if not owner:
         return None if any(isinstance(node, functions) and node.name == method for node in tree.body) else NO_TEST
+    # The later of two classes of one name is the one Python binds it to, as class_refusal reads the class.
+    node = next((node for node in reversed(tree.body) if isinstance(node, ast.ClassDef) and node.name == owner), None)
+    if node is None or not any(isinstance(child, functions) and child.name == method for child in node.body):
+        return NO_TEST
+    return class_refusal(tree, owner)
+
+
+def class_refusal(tree: ast.Module, name: str) -> str | None:
+    """Why pytest, at its defaults, collects no test from a suite's top-level class of a name, as refusal reads a
+    class: NO_TEST when the suite's top level defines no class of that name, UNCOLLECTED, or UNSETTLED; None when it
+    collects the class, and with it each test method the class defines or inherits."""
     classes = {node.name: (index, node) for index, node in enumerate(tree.body) if isinstance(node, ast.ClassDef)}
-    if owner not in classes:
+    if name not in classes:
         return NO_TEST
-    index, node = classes[owner]
-    if not any(isinstance(child, functions) and child.name == method for child in node.body):
-        return NO_TEST
-    lineage = _lineage(classes, python_names.import_aliases(tree), index, node)
+    return _class_decision(classes, python_names.import_aliases(tree), name)
+
+
+def class_refusals(tree: ast.Module) -> dict[str, str | None]:
+    """What class_refusal answers for each top-level class of a suite, by its name, the suite read once."""
+    classes = {node.name: (index, node) for index, node in enumerate(tree.body) if isinstance(node, ast.ClassDef)}
+    aliases = python_names.import_aliases(tree)
+    return {name: _class_decision(classes, aliases, name) for name in classes}
+
+
+def _class_decision(classes: Classes, aliases: dict[str, str], name: str) -> str | None:
+    index, node = classes[name]
+    lineage = _lineage(classes, aliases, index, node)
     if lineage is None:
         return UNSETTLED
     order, test_case = lineage

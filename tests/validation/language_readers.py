@@ -38,9 +38,10 @@ match a candidate its agent judges, and its literal model and effort, a word quo
   or a NUL, which a PowerShell reader may take before a function's name, reads as `\s`, so a reader that
   spells another program's own blanks is read; a class matching any other character, as `[^#]`, `[\s\S]`, `[\w ]`,
   or `[^\n]` does, is not a blank. Not read are: a
-  function header's `function` followed by a literal space; heading marks as `#+` inside a group, as `#{2,}`, or
-  followed by `\s`; a comment test with anything after its `#`, or indented by ` *`; a prompt after `\s+`, `(?m)^`,
-  or ` *`; a prose path with no lookbehind, folders counted `{1,}`, or a backslash in its separator; a code span whose
+  function header's `function` followed by a literal space; heading marks as `#+`, inside a group or not, as `#{2,}`,
+  or followed by `\s`; a comment test with anything after its `#`, or indented by ` *`; a prompt after `\s+`,
+  `(?m)^`, or ` *`, or followed by `\s`, as `^\$\s`; a prose path with no lookbehind, folders counted `{1,}`, or a
+  backslash in its separator; a code span whose
   body starts with literal text, as `` `--[\w-]+ ``, or a literal word quoted by optional backticks, as
   `` `?haiku`? ``, which reads the word, not a span; a span whose class comes behind two lookarounds, nested groups,
   or a group and then a lookahead, as `` `(?!-)(?!\s)[^`]+` ``, `` `((?:[^`]+))` ``, or `` `(?:(?!`).)+` ``, behind a

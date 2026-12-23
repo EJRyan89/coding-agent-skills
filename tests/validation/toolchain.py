@@ -16,7 +16,7 @@ from typing import Any
 import file_presence
 import json_reader
 import json_writer
-from job_pool import Terminated, refuse_termination, run_process
+from job_pool import Terminated, program_output, refuse_termination, run_process
 from shell_home import user_modules_environment
 from text_lines import program_lines, text_lines
 from validation_support import REPOSITORY_ROOT, continued_lines, find_fences, markdown_section, repository_files
@@ -26,6 +26,8 @@ from deployer import platform_support, render, tools
 # Commands whose program the commands reader cannot read, by the scope that starts them, and why.
 COMMANDS_ALLOWED = {
     "shellcheck_job": "the ShellCheck runner starts the program its caller located",
+    "shellcheck_output": "the ShellCheck runner for a check that reads its findings starts the program its caller "
+    "located",
     "bash_syntax_job": "the Bash syntax runner starts the Bash its caller located",
     "ruff_job": "the ruff runner starts the program find_ruff located",
     "mypy_job": "the mypy runner starts the program find_mypy located",
@@ -91,7 +93,7 @@ def find_psscriptanalyzer() -> str | None:
     wrote anything, which says nothing about the module.
     """
     probe = [find_powershell(), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", NEWEST_SCRIPT_ANALYZER]
-    result = platform_support.run_tool(probe, user_modules_environment(os.environ))
+    result = program_output(probe, user_modules_environment(os.environ))
     refuse_termination(probe, result.returncode, result.output)
     lines = [line.strip() for line in program_lines(result.output) if line.strip()]
     found = lines[-1] if result.returncode == 0 and lines else ""
@@ -108,7 +110,10 @@ def read_module_version(manifest: str) -> tuple[int, ...] | None:
         data = Path(manifest).read_bytes()
     except OSError:
         return None
-    text = data.decode("utf-16") if data[:2] in (b"\xff\xfe", b"\xfe\xff") else data.decode("utf-8-sig", "replace")
+    # Either encoding reads a byte it cannot decode, such as the half of a character a truncated file ends with, as a
+    # replacement character, so a manifest cut short reads as far as it goes.
+    utf16 = data[:2] in (b"\xff\xfe", b"\xfe\xff")
+    text = data.decode("utf-16" if utf16 else "utf-8-sig", "replace")
     # PowerShell ends a line at CR, LF, and CRLF, so each is read where it does.
     match = next((found for line in text_lines(text) if (found := MODULE_VERSION.match(line))), None)
     return tools.parse_version(match.group(1)) if match else None
@@ -135,7 +140,7 @@ def powershell_json(
     with tempfile.TemporaryDirectory(prefix="powershell-json-") as directory:
         request = Path(directory) / "inputs.json"
         json_writer.write(request, inputs)
-        result = platform_support.run_tool(command, {**(environment or {}), variable: str(request)})
+        result = program_output(command, {**(environment or {}), variable: str(request)})
     refuse_termination(command, result.returncode, result.output)
     lines = [line for line in program_lines(result.output) if line.strip()]
     try:
@@ -160,6 +165,12 @@ def shellcheck_job(shellcheck: str, *arguments: str) -> None:
     """Run ShellCheck on `arguments` as a job, reading no rc file and no SHELLCHECK_OPTS; run_process says how a
     failure is raised."""
     run_process(render.shellcheck_command(shellcheck, *arguments), render.SHELLCHECK_ENVIRONMENT)
+
+
+def shellcheck_output(shellcheck: str, *arguments: str) -> platform_support.ToolResult:
+    """Run ShellCheck on `arguments` as a job does, reading no rc file and no SHELLCHECK_OPTS, for a caller that reads
+    its findings; program_output says what it gives."""
+    return program_output(render.shellcheck_command(shellcheck, *arguments), render.SHELLCHECK_ENVIRONMENT)
 
 
 def bash_syntax_job(bash: str, path: str) -> None:
@@ -521,7 +532,7 @@ def floor_copy_problems(text: str, pattern: str, floor: str) -> list[str]:
 def read_tool_version(path: str) -> tuple[int, ...] | None:
     if path.casefold().endswith(".psd1"):
         return read_module_version(path)
-    result = platform_support.run_tool([path, "--version"])
+    result = program_output([path, "--version"])
     return tools.parse_version(result.output) if result.returncode == 0 else None
 
 
@@ -923,8 +934,8 @@ class ToolchainPolicies(unittest.TestCase):
             dependabot,
             r"(?m)^  - package-ecosystem: pip\n    directory: /requirements\n    schedule:\n      interval: weekly$",
         )
-        # The aggregate job keeps the single required status check context that branch protection names, over the
-        # Windows legs, the Linux job, the macOS job, and the known-failure issues' job alike.
+        # The aggregate job keeps the one required status check context of this workflow that branch protection names,
+        # over the Windows legs, the Linux job, the macOS job, and the known-failure issues' job alike.
         self.assertRegex(
             workflow, r"(?m)^  validate:\n(?:    .*\n)*?    needs: \[suite, linux, macos, known-failures\]$"
         )

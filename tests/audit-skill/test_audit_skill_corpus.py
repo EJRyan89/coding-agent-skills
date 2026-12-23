@@ -6,8 +6,9 @@ the pull request, its merge commit, and the cues the text before it shows. Exact
 cues fire on the text before, and none fires on the text after.
 
 status-lines holds a SKILL.md before and after a documentation fix that explained lines its script printed, with that
-script as the fix left it, which the fix did not change. Each line the fix explained is UNEXPLAINED before it and not
-after it.
+script as the fix left it, which the fix did not change. Each line corpus.json names as unexplained, of those the fix
+explained, is UNEXPLAINED before it and not after it; a line the SKILL.md already named before the fix is not among
+them.
 
 runtime-prompt-shape holds a runtime prompt sample as it stood before the pull request that put its untrusted data
 first and dropped its capitalised emphasis; corpus.json names the cues and lines the sample shows before it, and the
