@@ -3141,3 +3141,12 @@ def test_the_filing_step_labels_each_bug_by_origin_as_the_bug_template_asks() ->
     assert "adding `--label '<origin>'` for a bug with one" in filing
     assert "is an auditor gap" in filing
     assert "add `--label auditor-gap`" in filing
+
+
+def test_the_failed_line_is_said_to_name_its_own_reason_without_a_list_of_reasons() -> None:
+    # Every FAILED reason leads to the same step, diagnose and then remove the folder, so a list of them in SKILL.md
+    # only restates what the line already says, and goes stale as the script gains a reason.
+    skill = (REPOSITORY / ".claude" / "skills" / "audit-repository" / "SKILL.md").read_text(encoding="utf-8")
+    [paragraph] = [line for line in skill.splitlines() if line.startswith("A `FAILED` line is the last line")]
+    assert "names its own reason" in paragraph
+    assert "such as" not in paragraph
