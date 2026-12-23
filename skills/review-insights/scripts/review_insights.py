@@ -1475,6 +1475,10 @@ def synthesize(
             context = synthesis_stage.load_context(synthesis)
         except PersistenceError as exc:
             raise InsightError(f"Cannot read the synthesis result: {exc}") from exc
+        # The agent read the prompt and input copy in its run, so a result is refused, before any claim is spent, once
+        # either differs from what report staged.
+        if (changed := synthesis_stage.staged_run_changed(synthesis)) is not None:
+            raise InsightError(changed)
         if guarded and not check:
             # The attempt the guard claimed is judged once: spent before the result is read, so a refusal from here on,
             # whatever its cause, leaves a rerun to claim the next attempt as a fresh agent.
