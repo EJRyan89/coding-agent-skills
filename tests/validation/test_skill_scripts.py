@@ -1948,6 +1948,15 @@ class SkillScriptsFixtures(unittest.TestCase):
             'export "$name"',
             'readonly "$name"',
             'printf -v "$name" %s ./planted',
+            'printf -v"$name" %s ./planted',
+            'printf "-v$name" %s ./planted',
+            'let "BA$x=./planted"',
+            "(( BA$x = 1 ))",
+            ': "$(( BA$x = 1 ))"',
+            ": $[ BA$x = 1 ]",
+            "for (( i = BA$x = 1; i < 1; i++ )); do :; done",
+            'wait -p "BA$x"',
+            'wait -np"$name"',
         ]
         for binder in binders:
             with self.subTest(binder):
@@ -1970,6 +1979,10 @@ class SkillScriptsFixtures(unittest.TestCase):
             'echo "$BASH_VERSION"',
             "read -r line",
             "printf -v out %s x",
+            "let i=1",
+            "(( i = 1 ))",
+            ": $(( 1 + 2 ))",
+            'wait -p job "$pid"',
             'printf "%s" "$text"',
             'local mode=${entry%% *} kind="$other"',
             'unset "$name"',

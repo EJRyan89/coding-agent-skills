@@ -434,9 +434,13 @@ INDIRECTION = "${!"
 # The declarations that may make a nameref, whose later assignment binds whatever variable it names.
 NAMEREF_BUILTINS = frozenset({"declare", "local", "typeset"})
 DECLARATION_NAMES = NAMEREF_BUILTINS | {"export", "readonly"}
-# The builtins that bind the variable an argument names, or run an argument's text as a script, so one given a word
-# only running settles may bind BASH by a name the script computes, as `read "BA$x"`; printf binds only with -v.
-NAMING_BUILTINS = frozenset({"getopts", "mapfile", "read", "readarray", "eval", "trap"})
+# The builtins that bind the variable an argument names, evaluate it as arithmetic, as let does, or run its text as a
+# script, so one given a word only running settles may bind BASH by a name the script computes, as `read "BA$x"`.
+NAMING_BUILTINS = frozenset({"getopts", "let", "mapfile", "read", "readarray", "eval", "trap"})
+# The builtins that bind only the name an option gives: printf's -v and wait's -p.
+NAMING_OPTIONS = {"printf": "v", "wait": "p"}
+# What opens arithmetic in a word, (( )), $(( )), and $[ ], whose expression Bash evaluates, assignments included.
+ARITHMETIC_OPENERS = ("$((", "$[", "((")
 SOURCE_BUILTINS = frozenset({".", "source"})
 # Whether the script each shell_commands call reads, or one that runs it as eval or a trap does, binds BASH.
 _BASH_BOUND: list[bool] = []
@@ -452,13 +456,37 @@ def binds_running_bash(text: str, read: list[Command]) -> bool:
     commands as every_command reads them. Failing closed, it may unless every whole word BASH its text holds, a
     comment, a here-document, a redirection's descriptor, and an eval's or a trap's text included, is a word that is
     BASH alone (is_running_bash) read as a command's program (_running_bash_programs), and unless the text holds no
-    indirection (INDIRECTION) and no command binds a name the text cannot show (_simple_binds_running_bash)."""
+    indirection (INDIRECTION), no arithmetic holds a name only running settles (_computes_in_arithmetic), and no
+    command binds a name the text cannot show (_simple_binds_running_bash).
+
+    Limits: Bash can still assign BASH where this reading evaluates nothing, so a script that does is read as the
+    program the word names, as bash; no repository script writes any of them: arithmetic that evaluates a variable's
+    value as an expression, as `y=BA$s=1; : $((y))`, or a value assigned to a variable declared integer; the operands
+    of `[[ ]]`'s arithmetic tests, as -eq; an array subscript, and a substring's offset or length, holding a name
+    only running settles; and a printf or wait option word only running settles wholly, as `printf "$format"`."""
     if INDIRECTION in text:
         return True
     programs = sum(_running_bash_programs(command) for command in read if isinstance(command, Simple))
     if len(NAMES_RUNNING_BASH.findall(text)) != programs:
         return True
-    return any(isinstance(command, Simple) and _simple_binds_running_bash(command) for command in read)
+    for command in read:
+        if any(_computes_in_arithmetic(word.raw) for word in expanded_words(command)):
+            return True
+        if any(_computes_in_arithmetic(document.body) for document in here_documents(command)):
+            return True
+        if isinstance(command, Simple) and _simple_binds_running_bash(command):
+            return True
+    return False
+
+
+def _computes_in_arithmetic(text: str) -> bool:
+    """Whether a word's or a here-document's text opens arithmetic (ARITHMETIC_OPENERS) and holds, past its openers, a
+    `$` or a backquote, which may make the name an assignment in it binds, as `(( BA$x = 1 ))`; failing closed, one
+    outside the arithmetic counts too."""
+    if not any(opener in text for opener in ARITHMETIC_OPENERS):
+        return False
+    rest = text.replace("$((", "").replace("$[", "")
+    return "$" in rest or "`" in rest
 
 
 def _running_bash_programs(command: Simple) -> int:
@@ -490,12 +518,22 @@ def _simple_binds_running_bash(command: Simple) -> bool:
         return any(word.assignment is None and text is None for word, text in zip(arguments, texts, strict=True))
     if program in NAMING_BUILTINS:
         return any(text is None for text in texts)
-    if program == "printf":
-        for place, text in enumerate(texts):
-            if text and text.startswith("-v"):
-                given = text[2:] if text != "-v" else (texts[place + 1] if place + 1 < len(texts) else "")
-                if given is None:
-                    return True
+    letter = NAMING_OPTIONS.get(program or "")
+    return letter is not None and _option_names_unsettled(arguments, texts, letter)
+
+
+def _option_names_unsettled(arguments: list[Word], texts: list[str | None], letter: str) -> bool:
+    """Whether an option word, alone or in a bundle such as `-np`, gives the option `letter` a name only running
+    settles: in the same word, as `-v"$name"`, or as the next word, as `-v "$name"`."""
+    for place, (word, text) in enumerate(zip(arguments, texts, strict=True)):
+        if text is None:
+            lead = "".join(part.text for part in itertools.takewhile(lambda part: part.kind == "text", word.parts))
+            if lead.startswith("-") and letter in lead[1:]:
+                return True
+        elif text.startswith("-") and not text.startswith("--") and letter in text[1:]:
+            given = text[text.index(letter, 1) + 1 :]
+            if not given and (texts[place + 1] if place + 1 < len(texts) else "") is None:
+                return True
     return False
 
 
