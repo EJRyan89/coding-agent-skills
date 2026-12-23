@@ -3,6 +3,7 @@ each with the test that holds every entry of it."""
 
 from __future__ import annotations
 
+import ast
 import sys
 from pathlib import Path
 
@@ -825,6 +826,29 @@ def test_a_test_bound_by_assignment_inherited_or_switched_on_by_another_true_val
     name: str, refused: str
 ) -> None:
     assert catalogue_tests.refusal(python_reader.parse(SUITE), name) == refused
+
+
+def test_a_class_is_refused_as_its_methods_are_and_a_class_the_suite_does_not_define_is_no_test() -> None:
+    # class_refusal answers for a class what refusal answers for each method its body defines, past whether the
+    # method is a test, so a reader of every test a class holds, inherited ones included, decides the class here.
+    cases = [
+        *((SUITE, name, expected) for name, expected in DECIDED),
+        *((SUITE, name, refused) for name, refused in STRICTER_REFUSALS.items()),
+        *((UNSETTLED_SUITE, name, catalogue_tests.UNSETTLED) for name in UNSETTLED),
+        *((UNORDERED_SUITE, name, catalogue_tests.UNCOLLECTED) for name in ("TestUnordered.test_guard",)),
+    ]
+    held = [(source, name, expected) for source, name, expected in cases if "." in name and expected != NO_TEST]
+    assert held
+    for source, name, expected in held:
+        owner = name.rpartition(".")[0]
+        assert catalogue_tests.class_refusal(python_reader.parse(source), owner) == expected, name
+    assert catalogue_tests.class_refusal(python_reader.parse(SUITE), "Gone") == catalogue_tests.NO_TEST
+    for source in (SUITE, UNSETTLED_SUITE, UNORDERED_SUITE):
+        tree = python_reader.parse(source)
+        defined = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
+        assert catalogue_tests.class_refusals(tree) == {
+            name: catalogue_tests.class_refusal(tree, name) for name in defined
+        }
 
 
 def test_each_refusal_names_its_cause() -> None:

@@ -59,19 +59,32 @@ class MarkdownLinkPolicy(unittest.TestCase):
             write_fixture_tree(root, files)
             return markdown_link_problems(root)
 
-    def test_a_root_absolute_destination_is_read_from_the_file_system_root_as_the_policy_states(self) -> None:
-        # The policy's stated limit: GitHub resolves `/docs/target.md` from the repository root, the policy does not.
-        problems = self.problems({"index.md": "See [it](/docs/target.md).\n", "docs/target.md": "# Target\n"})
-        self.assertEqual(["index.md:1 links to /docs/target.md, which does not exist"], problems)
+    def test_a_root_absolute_destination_is_read_from_the_repository_root_as_github_reads_it(self) -> None:
+        files = {
+            "docs/guide.md": (
+                "See [it](/docs/target.md#target), [gone](/docs/gone.md), and [no heading](/docs/target.md#gone).\n"
+            ),
+            "docs/target.md": "# Target\n",
+        }
+        self.assertEqual(
+            [
+                "docs/guide.md:1 links to /docs/gone.md, which does not exist",
+                "docs/guide.md:1 links to /docs/target.md#gone, which has no heading with that slug",
+            ],
+            self.problems(files),
+        )
 
-    def test_a_destination_that_climbs_past_the_repository_root_leaves_it_as_the_policy_states(self) -> None:
-        # The policy's stated limit: a file beside the checkout is found, though GitHub links to nothing there.
+    def test_a_destination_that_climbs_past_the_repository_root_leads_nowhere_however_the_disk_holds_it(self) -> None:
+        # GitHub links to nothing outside the repository, so a file beside the checkout is no target.
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "checkout"
             subprocess.run(["git", "init", "-q", str(root)], check=True)
             write_fixture_tree(root, {"index.md": "See [it](../beside.md).\n"})
             (Path(temporary) / "beside.md").write_text("# Beside\n", encoding="utf-8")
-            self.assertEqual([], markdown_link_problems(root))
+            self.assertEqual(
+                ["index.md:1 links to ../beside.md, which leads out of the repository or to its root"],
+                markdown_link_problems(root),
+            )
 
     def test_fragments_follow_githubs_heading_slugs(self) -> None:
         # Backticks and punctuation go, underscores and hyphens stay, and a repeated heading is numbered.
@@ -205,6 +218,33 @@ class CitedTestPolicy(unittest.TestCase):
                     "docs/upgrade-notes.md": "`tests/test_a.py::test_gone`\n",
                 }
             ),
+        )
+
+    def test_a_test_of_a_class_pytest_never_collects_is_no_test(self) -> None:
+        # pytest collects a class only as catalogue_tests reads it: a TestCase, whatever its constructor, or a class
+        # whose name starts with `Test` and whose lineage defines no __init__ or __new__.
+        suite = (
+            "import unittest\n\n\nclass Helper:\n    def test_guard(self) -> None:\n        pass\n\n\n"
+            "class Built(unittest.TestCase):\n    def __init__(self) -> None:\n        pass\n\n"
+            "    def test_built(self) -> None:\n        pass\n\n\nclass TestBuilt:\n    def __init__(self) -> None:\n"
+            "        pass\n\n    def test_constructed(self) -> None:\n        pass\n"
+        )
+        guide = (
+            "`tests/test_b.py::Helper::test_guard`, `tests/test_b.py::Helper`, `tests/test_b.py::test_guard`, "
+            "`tests/test_b.py::TestBuilt::test_constructed`, and `tests/test_b.py::Built::test_built`.\n"
+        )
+        self.assertEqual(
+            [
+                "docs/guide.md:1 cites tests/test_b.py::Helper::test_guard, which tests/test_b.py does not define as a "
+                "test of its class Helper",
+                "docs/guide.md:1 cites tests/test_b.py::Helper, which tests/test_b.py does not define as a test or a "
+                "test class",
+                "docs/guide.md:1 cites tests/test_b.py::test_guard, which tests/test_b.py does not define as a test or "
+                "a test class",
+                "docs/guide.md:1 cites tests/test_b.py::TestBuilt::test_constructed, which tests/test_b.py does not "
+                "define as a test of its class TestBuilt",
+            ],
+            self.problems({"tests/test_b.py": suite, "docs/guide.md": guide}),
         )
 
     def test_a_diamond_of_test_classes_is_read_once_per_class(self) -> None:
@@ -909,8 +949,12 @@ class MovedPathPolicy(unittest.TestCase):
 
     def test_what_the_policy_leaves_to_others_or_does_not_read_passes(self) -> None:
         files = {
-            # A link's destination is markdown_link_problems', which reports the old path missing.
-            "docs/guide.md": "See [the guide](../CONTRIBUTING.md).\n",
+            # A link's destination, in every form CommonMark reads one, is markdown_link_problems', which reports the
+            # old path missing.
+            "docs/guide.md": (
+                "See [the guide](../CONTRIBUTING.md), [policy](<../SECURITY.md>), and "
+                "[conduct]( ../CODE_OF_CONDUCT.md).\n\n[policy]: ../SECURITY.md\n"
+            ),
             # A compile runs in the pins' folder, as each lock's header records it.
             "docs/dependency-updates.md": "python -m piptools compile --generate-hashes requirements-dev.in\n",
             # Release notes keep a release's paths; a shipped skill or agent names the examined repository's files.

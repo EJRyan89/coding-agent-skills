@@ -438,6 +438,24 @@ class SuiteDiscoveryFixtures(unittest.TestCase):
                 + recorded_cost_problems(root, {"tests/test_costly.py": {"Slow::test_long": 0}}),
             )
 
+    def test_a_test_of_a_class_pytest_never_collects_is_neither_defined_nor_recordable(self) -> None:
+        # pytest collects a class only as catalogue_tests reads it: a TestCase, whatever its constructor, or a class
+        # whose name starts with `Test` and whose lineage defines no __init__ or __new__.
+        source = (
+            "import unittest\n\n\nclass Helper:\n    def test_guard(self) -> None:\n        pass\n\n\n"
+            "class Built(unittest.TestCase):\n    def __init__(self) -> None:\n        pass\n\n"
+            "    def test_built(self) -> None:\n        pass\n\n\nclass TestBuilt:\n    def __init__(self) -> None:\n"
+            "        pass\n\n    def test_constructed(self) -> None:\n        pass\n"
+        )
+        self.assertEqual(["Built::test_built"], defined_tests(ast.parse(source)))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(root, {"tests/test_helper.py": source})
+            self.assertEqual(
+                ["tests/test_helper.py records Helper::test_guard, which it does not define"],
+                recorded_cost_problems(root, {"tests/test_helper.py": {"Helper::test_guard": 4}}),
+            )
+
     def test_a_recorded_suite_a_stat_cannot_examine_is_named_so_never_as_no_suite(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             denied = PermissionError(13, "Permission denied")

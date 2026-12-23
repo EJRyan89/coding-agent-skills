@@ -987,6 +987,15 @@ class SkillScriptsFixtures(unittest.TestCase):
                 script_contract_problems(mark_skills(root)),
             )
 
+    def test_an_exit_contract_exemption_is_read_in_each_form_an_assignment_takes(self) -> None:
+        # An annotated assignment binds the reason as a plain one does, Final or not.
+        for binding in ("EXIT_CONTRACT_EXEMPT", "EXIT_CONTRACT_EXEMPT: str", "EXIT_CONTRACT_EXEMPT: Final[str]"):
+            with self.subTest(binding=binding), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                hook = f"import json\n{binding} = 'A hook protocol answers in JSON'\nprint(json.dumps({{}}))\n"
+                write_fixture_tree(root, {"skills/alpha/SKILL.md": "", "skills/alpha/scripts/hook.py": hook})
+                self.assertEqual([], script_contract_problems(mark_skills(root)))
+
     def test_script_contract_policy_reads_system_exit_under_the_name_builtins_gives_it(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
