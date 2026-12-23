@@ -82,9 +82,11 @@ MSBUILD_PROPERTIES = frozenset(
     }
 )
 MSBUILD_PROPERTY_PREFIXES = ("AnalysisLevel", "AnalysisMode")
-DIAGNOSTIC_KEY = re.compile(r"dotnet_(?:analyzer_)?diagnostic(?:\.[^\s=]+)?\.severity", re.IGNORECASE)
-# The key that sets one rule's severity, whose middle part is the rule ID it configures.
-RULE_KEY = re.compile(r"dotnet_diagnostic\.([^\s=]+)\.severity", re.IGNORECASE)
+# A diagnostic key and the key that sets one rule's severity, whose middle part is the rule ID it configures, each
+# matched against the key as the compiler lowers it, `roslyn_lower`, and compares it, ordinally: Unicode
+# case-insensitive matching would read a long s as `s` or a dotless i as `i`, which the compiler does not.
+DIAGNOSTIC_KEY = re.compile(r"dotnet_(?:analyzer_)?diagnostic(?:\.[^\s=]+)?\.severity")
+RULE_KEY = re.compile(r"dotnet_diagnostic\.([^\s=]+)\.severity")
 # A diagnostic rule ID: ASCII letters, its family, then ASCII digits, as IDE0005, CA1801, or MSTEST0001.
 RULE_ID = re.compile(r"([A-Za-z]+)[0-9]+")
 # A configured ID the coverage check keeps: an ASCII identifier, as analyzers name rules (IDE0005, but also
@@ -274,11 +276,12 @@ def _editorconfig(found: _Inventory, path: str, text: str) -> None:
             raise _Unparsed("a line that is neither a section nor a setting")
     for section, values in sections.items():
         for lowered, (key, value) in values.items():
-            if DIAGNOSTIC_KEY.fullmatch(key) or lowered in GLOBAL_KEYS:
+            if DIAGNOSTIC_KEY.fullmatch(lowered) or lowered in GLOBAL_KEYS:
                 prefix = "" if section == TOP_SECTION else f"[{section}] "
                 found.setting(path, f"{prefix}{key} = {value}")
-            if rule := RULE_KEY.fullmatch(key):
-                found.rule(rule[1])
+            if rule := RULE_KEY.fullmatch(lowered):
+                # `roslyn_lower` lowers one character for one, so the ID keeps its span in the key as written.
+                found.rule(key[rule.start(1) : rule.end(1)])
 
 
 def _selections(found: _Inventory, path: str, table: Any, prefix: str, keys: Iterable[str]) -> None:
@@ -466,7 +469,9 @@ def in_dotnet_build(path: str) -> bool:
     """Whether a repository file is one the .NET compiler reads, whose analyzers `dotnet_diagnostic` keys configure
     (C# and Visual Basic source and script, and Razor pages, which compile to C#), or one of the build's own files
     that configure them (projects, `.props` and `.targets`, MSBuild response files, rule sets, `.editorconfig`, and
-    global AnalyzerConfig files), by name in any case."""
+    global AnalyzerConfig files), by name in any case. Stated limit: a name is casefolded, so a crafted one whose
+    suffix spells `.cs` with a long s counts as C# source too; that only lets the coverage check refuse a `known` rule
+    on it that the settings configure, which fails closed."""
     posix = PurePosixPath(path)
     name = posix.name.casefold()
     return posix.suffix.casefold() in DOTNET_BUILD_SUFFIXES or name == ".editorconfig" or name.endswith(".globalconfig")
