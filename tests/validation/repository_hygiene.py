@@ -1,5 +1,5 @@
-"""Repository hygiene: no private machine or organization names, and tracked Claude Code settings that hold only the
-schema and attribution."""
+"""Repository hygiene: no private machine or organization names, no row or decision named by its date, and tracked
+Claude Code settings that hold only the schema and attribution."""
 
 from __future__ import annotations
 
@@ -115,6 +115,46 @@ def private_references(root: Path, paths: list[Path]) -> list[str]:
     return found
 
 
+# A row of docs/design.md, or a decision, ruling, or comment it cites, is named by its subject, never by a date: git's
+# history records when each was made, and the page states no date (docs/design.md's row on counts and dates). Each
+# form names a date beside the record it dates, as "the <date> row", "the decision of <date>", or "its ruling on
+# <date>"; a date beside anything else, such as a measurement, an entry of a test's data, or a timestamp, is none.
+# The upgrade notes own a date as the record, and fixtures are no document.
+DATE = r"20\d\d-[01]\d-[0-3]\d"
+DATED_RECORD = re.compile(
+    rf"\b(?:the|a|its) {DATE} (?:row|rows|decision|decisions|refinement|ruling|entry)\b"
+    rf"|\b(?:row|rows|decision|decisions|refinement|ruling|rulings|entry|comment|comments|positions|amendment|scope)"
+    rf" (?:of|on) {DATE}\b",
+    re.IGNORECASE,
+)
+DATED_RECORD_SUFFIXES = frozenset({".py", ".md", ".yml", ".yaml"})
+DATED_RECORD_EXEMPT = ("docs/upgrade-notes.md", "tests/fixtures/")
+
+
+def dated_row_references(root: Path, paths: list[Path]) -> list[str]:
+    """Report each line of a Python, Markdown, or YAML file among `paths` that names a row or decision by its date, as
+    `<path>:<line>: <line>`, or that no path was given, since a scan that read nothing found nothing.
+
+    Each path is matched as relative to `root`; `docs/upgrade-notes.md` and everything under `tests/fixtures/` are
+    left out, and so is a path where nothing is, as for a tracked file missing from the working tree.
+    """
+    if not paths:
+        return [NO_FILES_SCANNED]
+    found: list[str] = []
+    for path in sorted(paths):
+        relative = path.relative_to(root).as_posix()
+        if path.suffix not in DATED_RECORD_SUFFIXES or relative.startswith(DATED_RECORD_EXEMPT):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            continue
+        for number, line in enumerate(text_lines(text), start=1):
+            if DATED_RECORD.search(line):
+                found.append(f"{relative}:{number}: {line.strip()}")
+    return found
+
+
 # Tracked settings reach every developer's sessions, so they may name their schema and turn off Claude Code's commit
 # trailers, pull request footer, and session links, but never decide what a developer allows or add a hook.
 TRACKED_SETTINGS = frozenset({"$schema", "attribution"})
@@ -142,3 +182,6 @@ class RepositoryHygienePolicies(unittest.TestCase):
 
     def test_repository_has_no_private_machine_or_organization_references(self) -> None:
         self.assertEqual([], private_references(REPOSITORY_ROOT, repository_paths(REPOSITORY_ROOT)))
+
+    def test_no_document_or_code_names_a_row_or_decision_by_its_date(self) -> None:
+        self.assertEqual([], dated_row_references(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))

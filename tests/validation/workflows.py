@@ -602,7 +602,7 @@ TOKEN_STEP_PERMISSIONS: dict[str, dict[str, str]] = {"runtime-changelogs.yml": {
 # NO_STORED_CREDENTIAL's: the pull request's merge commit, from which GitHub also reads the workflow, so the program the
 # step starts, every module it imports, and the job itself are the pull request's own, and only a fork's pull request is
 # held to a read-only token. docs/design.md's row on what validation may reach and the comment directly above the job
-# each state both, in these words. Pinned contract values of the 2026-11-01 refinement of that row.
+# each state both, in these words. Pinned contract values of that row.
 PULL_REQUEST_CODE_STATEMENT = (
     "on a pull request, the token reaches the code the pull request's merge commit holds at those paths"
 )

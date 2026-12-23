@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from repository_hygiene import (
+    dated_row_references,
     private_references,
     tracked_settings_problems,
 )
@@ -272,3 +273,73 @@ def test_a_path_that_cannot_be_examined_fails_the_policy_rather_than_passing() -
 
         with mock.patch.object(Path, "lstat", refused), pytest.raises(PermissionError):
             private_references(root, [root / "notes.md"])
+
+
+# A day built at run time, so this suite's own text names no row by a date and the policy reading it passes.
+DAY = "-".join(("2026", "11", "15"))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"This narrows the {DAY} row on the guard and the check.",
+        f"(Retired by the {DAY} rows on the program allow-list, below.)",
+        f"The {DAY} decision below says so.",
+        f"as a {DAY} ruling records",
+        f"# Pinned contract values of its {DAY} refinement of that row.",
+        f"the {DAY} entry",
+        f"the maintainer's decision of {DAY}",
+        f"[#6](url) and its design comment of {DAY}",
+        f"the maintainer's design positions of {DAY}",
+        f"the user's amendment of {DAY}",
+        f"the approved scope of {DAY}",
+        f"the rows of {DAY}",
+        f"its ruling on {DAY}",
+    ],
+)
+def test_a_row_or_decision_named_by_its_date_is_reported(line: str, tmp_path: Path) -> None:
+    (tmp_path / "doc.md").write_text(f"First line.\n{line}\n", encoding="utf-8")
+    assert dated_row_references(tmp_path, [tmp_path / "doc.md"]) == [f"doc.md:2: {line}"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "This narrows the row on the guard and the check.",
+        f"Measured on {DAY} on a machine.",
+        f'entry = {{"merged_since": "{DAY}"}}',
+        f'rows["{DAY[:7]},octo"]',
+        f"the {DAY}T08:00:00Z watermark",
+        f"Revised {DAY}: a plugin ships beside the deployer.",
+    ],
+)
+def test_a_date_that_names_no_row_or_decision_is_not_reported(line: str, tmp_path: Path) -> None:
+    (tmp_path / "doc.md").write_text(line + "\n", encoding="utf-8")
+    assert dated_row_references(tmp_path, [tmp_path / "doc.md"]) == []
+
+
+def test_a_dated_row_reference_is_read_in_python_markdown_and_yaml_alone(tmp_path: Path) -> None:
+    line = f"the {DAY} row on scripts"
+    names = ["a.py", "b.md", "c.yml", "d.yaml", "e.txt", "f.json", "g.ps1"]
+    for name in names:
+        (tmp_path / name).write_text(line + "\n", encoding="utf-8")
+    found = dated_row_references(tmp_path, [tmp_path / name for name in names])
+    assert found == [f"{name}:1: {line}" for name in ("a.py", "b.md", "c.yml", "d.yaml")]
+
+
+def test_the_upgrade_notes_and_the_fixtures_may_name_a_row_by_its_date(tmp_path: Path) -> None:
+    line = f"the {DAY} row on scripts"
+    names = ["docs/upgrade-notes.md", "tests/fixtures/skill-evals/a.md", "docs/design.md", "tests/validation/x.py"]
+    for name in names:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(line + "\n", encoding="utf-8")
+    found = dated_row_references(tmp_path, [tmp_path / name for name in names])
+    assert found == [f"docs/design.md:1: {line}", f"tests/validation/x.py:1: {line}"]
+
+
+def test_a_dated_row_reference_scan_given_no_file_reports_that_it_measured_nothing(tmp_path: Path) -> None:
+    assert dated_row_references(tmp_path, []) == ["no file was scanned, so the scan could not measure anything"]
+
+
+def test_a_tracked_file_missing_from_the_working_tree_is_skipped(tmp_path: Path) -> None:
+    assert dated_row_references(tmp_path, [tmp_path / "gone.md"]) == []
