@@ -1695,7 +1695,8 @@ def review_scenario(skill: str, directory: Path, spec: Mapping[str, object], mod
 def _commented(expectations: Sequence[Mapping[str, Any]], directory: Path, document: Path | None) -> None:
     """Refuse a `comment_disposition` no review could judge: one in a document scenario, whose review answers no
     review comment, and one naming a comment past the fixture's threads, which a run numbers C1, C2, and so on in
-    pull.json's order."""
+    pull.json's order. The load has already read pull.json for its manifest_path, which refused one it cannot read or
+    that is not an object, so the read here meets neither."""
     comments = [str(item["comment"]) for item in expectations if item["kind"] == "comment_disposition"]
     if not comments:
         return
@@ -1704,10 +1705,7 @@ def _commented(expectations: Sequence[Mapping[str, Any]], directory: Path, docum
             f"comment_disposition {comments[0]} judges no comment: a document scenario's review answers no review "
             "comment"
         )
-    try:
-        threads = json_reader.read_file(directory / "pull.json").get("threads")
-    except (OSError, ValueError, AttributeError) as exc:
-        raise ScenarioError(f"cannot read pull.json's threads: {exc}") from exc
+    threads = json_reader.read_file(directory / "pull.json").get("threads")
     count = len(threads) if isinstance(threads, list) else 0
     holds = "no thread" if not count else "1 thread, C1" if count == 1 else f"{count} threads, C1-C{count}"
     for comment in comments:

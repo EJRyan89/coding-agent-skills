@@ -1914,6 +1914,31 @@ class CommentDispositionLoadTests(unittest.TestCase):
                     self.refused(),
                 )
 
+    def test_a_pull_request_without_a_list_of_threads_holds_no_thread(self) -> None:
+        # A pull.json with no threads, or threads that are not a list, gives a run no thread to number.
+        for name, pull in (
+            ("absent", {key: value for key, value in FIXTURE_PULL.items() if key != "threads"}),
+            ("not a list", {**FIXTURE_PULL, "threads": {"C1": self.THREAD}}),
+        ):
+            with self.subTest(threads=name):
+                shutil.rmtree(self.root / "demo", ignore_errors=True)
+                self.threaded("C1", 0)
+                (self.root / "demo" / "case" / "pull.json").write_text(json.dumps(pull), encoding="utf-8")
+                self.assertEqual(
+                    "case: comment_disposition C1 judges no comment: the fixture's pull.json holds no thread, and a "
+                    "run numbers its threads C1, C2, and so on in order",
+                    self.refused(),
+                )
+
+    def test_a_pull_request_the_load_cannot_read_is_refused_before_its_threads_are_counted(self) -> None:
+        # The manifest's read of pull.json refuses it first, so the count of its threads never reads it unguarded.
+        for name, content in (("not JSON", "{"), ("not an object", "[]")):
+            with self.subTest(pull=name):
+                shutil.rmtree(self.root / "demo", ignore_errors=True)
+                self.threaded("C1", 1)
+                (self.root / "demo" / "case" / "pull.json").write_text(content, encoding="utf-8")
+                self.assertTrue(self.refused().startswith("case: cannot read pull.json's manifest_path: "))
+
     def test_a_document_scenario_has_no_comment_to_judge(self) -> None:
         expected = {"kind": "comment_disposition", "comment": "C1", "disposition": "addressed"}
         spec = scenario_spec(expected, {"kind": "verdict", "verdict": "APPROVED"}, document="draft.md")
