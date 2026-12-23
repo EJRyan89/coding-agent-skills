@@ -1526,6 +1526,7 @@ def examined_json(root: Path, path: Path) -> object:
     reaches; something other than a regular file raises NotAFile before anything opens it, a file larger than
     `dotnet_solution.READ_LIMIT_BYTES` raises FileRefused, other content raises as json_reader.loads does, and text
     that is not UTF-8 a UnicodeDecodeError."""
+    confine(path)
     for place in (path, *path.parents[: len(path.relative_to(root).parts) - 1]):
         if is_link_or_junction(place):
             raise FileRefused(place, EXAMINED_LINK)
