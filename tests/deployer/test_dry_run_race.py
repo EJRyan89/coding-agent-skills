@@ -269,8 +269,11 @@ class DryRunReCheckLockTests(RaceCase):
 
     @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO")
     def test_a_fifo_at_the_lock_file_refuses_the_dry_run_unopened(self) -> None:
+        def make_fifo(path: Path) -> None:
+            os.mkfifo(path)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+
         self.refused(
-            self.replaced_by(lambda path: os.mkfifo(path)),
+            self.replaced_by(make_fifo),
             "the test puts a FIFO in the lock file's place during the dry run",
             *self.kind_refusal("not a regular file"),
         )
