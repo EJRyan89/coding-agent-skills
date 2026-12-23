@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 import tempfile
 import tomllib
@@ -11,11 +10,17 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import private_folder
 from harness import DEPLOY_COMMAND  # importing harness also puts the repository root on sys.path for deployer
 from markdown_sections import EXECUTABLE_FENCES, FENCE_LANGUAGES, find_fences
 
 from deployer import hashing, platform_support, render
 from deployer.errors import DeployError, SourceRefusal
+
+# Where a unit test of the checks says they run; nothing is written there.
+WORKSPACE = Path("C:/work")
+# A rendered script ShellCheck flags on its second line.
+FLAGGED_SCRIPT = b"#!/usr/bin/env bash\ncd $1\n"
 
 
 class SubstitutionContextTests(unittest.TestCase):
@@ -274,7 +279,10 @@ class FenceTests(unittest.TestCase):
             staged = render.Staged(skills={"s": {"SKILL.md": markdown.encode("utf-8")}})
             units = render._extract_units(staged, Path(workspace))
             self.assertEqual(["s/SKILL.md block 1", "s/SKILL.md block 2"], [unit.origin for unit in units])
-            bodies = [unit.path.read_text(encoding="utf-8").removeprefix(render.SHELLCHECK_HEADER) for unit in units]
+            bodies = [
+                (Path(workspace) / unit.name).read_text(encoding="utf-8").removeprefix(render.SHELLCHECK_HEADER)
+                for unit in units
+            ]
         self.assertEqual(["echo one\n", "echo two\n"], bodies)
 
     def test_a_blockquoted_shell_fence_is_substituted_as_shell_and_extracted_without_its_markers(self) -> None:
@@ -283,7 +291,7 @@ class FenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as workspace:
             staged = render.Staged(skills={"s": {"SKILL.md": b"> ```bash\n> echo one\n>  echo two\n> ```\n"}})
             units = render._extract_units(staged, Path(workspace))
-            body = units[0].path.read_text(encoding="utf-8").removeprefix(render.SHELLCHECK_HEADER)
+            body = (Path(workspace) / units[0].name).read_text(encoding="utf-8").removeprefix(render.SHELLCHECK_HEADER)
         self.assertEqual("echo one\n echo two\n", body)
 
     def test_an_indented_shell_fence_is_extracted_as_commonmark_gives_its_content(self) -> None:
@@ -293,7 +301,10 @@ class FenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as workspace:
             staged = render.Staged(skills={"s": {"SKILL.md": markdown}})
             units = render._extract_units(staged, Path(workspace))
-            bodies = [unit.path.read_text(encoding="utf-8").removeprefix(render.SHELLCHECK_HEADER) for unit in units]
+            bodies = [
+                (Path(workspace) / unit.name).read_text(encoding="utf-8").removeprefix(render.SHELLCHECK_HEADER)
+                for unit in units
+            ]
         self.assertEqual(["cat <<EOF\n  body\nEOF\necho after\n"], bodies)
 
     def test_a_fence_after_a_lone_cr_is_substituted_and_extracted_as_shell(self) -> None:
@@ -303,7 +314,10 @@ class FenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as workspace:
             staged = render.Staged(skills={"s": {"SKILL.md": b"Intro\r```bash\recho one\r```\r"}})
             units = render._extract_units(staged, Path(workspace))
-            bodies = [unit.path.read_text(encoding="utf-8").removeprefix(render.SHELLCHECK_HEADER) for unit in units]
+            bodies = [
+                (Path(workspace) / unit.name).read_text(encoding="utf-8").removeprefix(render.SHELLCHECK_HEADER)
+                for unit in units
+            ]
         self.assertEqual(["echo one\n"], bodies)
 
     def test_a_line_a_lone_cr_moves_out_of_a_fence_or_frontmatter_keeps_its_line_feed_reading_s_checks(self) -> None:
@@ -328,7 +342,10 @@ class FenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as workspace:
             staged = render.Staged(skills={"s": {"SKILL.md": content, "T.md": b"```bash\r\necho one\r\n```\r\n"}})
             units = render._extract_units(staged, Path(workspace))
-            bodies = [unit.path.read_bytes().decode().removeprefix(render.SHELLCHECK_HEADER) for unit in units]
+            bodies = [
+                (Path(workspace) / unit.name).read_bytes().decode().removeprefix(render.SHELLCHECK_HEADER)
+                for unit in units
+            ]
         self.assertEqual(["s/SKILL.md block 1", "s/SKILL.md block 2", "s/T.md block 1"], [u.origin for u in units])
         self.assertEqual(["echo hi\n", "echo hi\r```\necho done\n", "echo one\n"], bodies)
 
@@ -360,29 +377,98 @@ class FenceTests(unittest.TestCase):
                 render._extract_units(staged, Path(workspace))
 
 
+class WorkspaceNameTests(unittest.TestCase):
+    """Bash and ShellCheck name each rendered file in their output as they were given it. A tool that writes in a code
+    page, as a native Windows program may, writes a character outside ASCII in the workspace's path back as another,
+    so each tool runs in the workspace and is given only an ASCII name inside it."""
+
+    def test_a_finding_names_its_file_whatever_encoding_the_tool_writes_paths_in(self) -> None:
+        # A Windows code page, as a native program may write in, and Latin-1, as a Linux locale may give the path in.
+        for encoding in ("cp1252", "latin-1"):
+            with self.subTest(encoding=encoding):
+                calls = self.check_in(encoding)
+                for arguments, cwd in calls:
+                    self.assertTrue(all(argument.isascii() for argument in arguments[1:]), arguments)
+                    self.assertIsNotNone(cwd)
+
+    def check_in(self, encoding: str) -> list[tuple[list[str], object]]:
+        """Check the script with tools that write each path back in `encoding`, read as UTF-8 as run_tool decodes it,
+        and return each tool's arguments and working directory."""
+        calls: list[tuple[list[str], object]] = []
+
+        def tool(arguments: list[str], _environment: object = None, **options: object) -> object:
+            calls.append((arguments, options.get("cwd")))
+            if arguments[1:2] == ["-n"]:
+                return platform_support.ToolResult(0, "")
+            echoed = [path.encode(encoding, "replace").decode("utf-8", "replace") for path in arguments[3:]]
+            return platform_support.ToolResult(
+                1, "".join(f"{path}:2:4: warning: Quote it. [SC2086]\n" for path in echoed)
+            )
+
+        tools = {platform_support.BASH_NAME: "bash", "ShellCheck": "shellcheck"}
+        with tempfile.TemporaryDirectory() as temporary:
+            outside_ascii = Path(temporary) / "Jos\u00e9"
+            outside_ascii.mkdir()
+            with (
+                mock.patch.object(private_folder, "temporary_directory", return_value=outside_ascii),
+                mock.patch.object(render, "_require_tools", return_value=tools),
+                mock.patch.object(platform_support, "run_tool", side_effect=tool),
+                self.assertRaises(SourceRefusal) as refused,
+            ):
+                render.validate_executables(render.Staged(skills={"s": {"scripts/run.sh": FLAGGED_SCRIPT}}))
+        self.assertEqual(
+            (
+                "ERROR: ShellCheck failed for rendered content: s/scripts/run.sh",
+                "s/scripts/run.sh:2:4: warning: Quote it. [SC2086]",
+                render.RENDERED_CHECK_REMEDY,
+            ),
+            refused.exception.lines,
+        )
+        return calls
+
+    def test_shellcheck_s_finding_in_a_workspace_whose_path_holds_a_character_outside_ascii_names_its_file(
+        self,
+    ) -> None:
+        # The real tools, on every platform the suites run on: where ShellCheck writes in a code page, as it may on
+        # Windows, a path outside ASCII would leave its finding unattributed.
+        with tempfile.TemporaryDirectory() as temporary:
+            outside_ascii = Path(temporary) / "Jos\u00e9"
+            outside_ascii.mkdir()
+            with (
+                mock.patch.object(private_folder, "temporary_directory", return_value=outside_ascii),
+                self.assertRaises(SourceRefusal) as refused,
+            ):
+                render.validate_executables(render.Staged(skills={"s": {"scripts/run.sh": FLAGGED_SCRIPT}}))
+        self.assertEqual("ERROR: ShellCheck failed for rendered content: s/scripts/run.sh", refused.exception.lines[0])
+        self.assertTrue(refused.exception.lines[1].startswith("s/scripts/run.sh:2:"), refused.exception.lines)
+        self.assertEqual(render.RENDERED_CHECK_REMEDY, refused.exception.lines[-1])
+
+
 class ShellCheckBatchTests(unittest.TestCase):
     def test_units_past_one_command_line_run_in_batches_and_every_finding_is_reported_once(self) -> None:
-        units = [render.ShellUnit(Path(f"C:/work/blocks/{n}.sh"), f"s/SKILL.md block {n + 1}", True) for n in range(6)]
-        failing = {"C:/work/blocks/1.sh", "C:/work/blocks/4.sh"}
+        units = [render.ShellUnit(f"blocks/{n}.sh", f"s/SKILL.md block {n + 1}", True) for n in range(6)]
+        failing = {"blocks/1.sh", "blocks/4.sh"}
         calls: list[list[str]] = []
 
-        def shellcheck(arguments: list[str], _environment: object = None) -> platform_support.ToolResult:
+        def shellcheck(
+            arguments: list[str], _environment: object = None, **_options: object
+        ) -> platform_support.ToolResult:
             calls.append(arguments)
             lines = [f"{path}:3:7: warning: Double quote to prevent globbing. [SC2086]" for path in arguments[3:]]
             found = [line for line in lines if line.split(":3:")[0] in failing]
             return platform_support.ToolResult(1 if found else 0, "".join(f"{line}\n" for line in found))
 
         # Room for three unit paths besides the program and its options, so six units need two commands.
-        budget = len("shellcheck --norc --format=gcc") + 3 * len(" C:/work/blocks/0.sh")
+        budget = len("shellcheck --norc --format=gcc") + 3 * len(" blocks/0.sh")
         with (
             mock.patch.object(render, "SHELLCHECK_COMMAND_BUDGET", budget),
             mock.patch.object(platform_support, "run_tool", side_effect=shellcheck),
             self.assertRaises(DeployError) as raised,
         ):
-            render._run_shellcheck(units, "shellcheck")
+            render._run_shellcheck(units, "shellcheck", WORKSPACE)
         self.assertEqual(2, len(calls))
         self.assertTrue(all(len(" ".join(call)) <= budget for call in calls), calls)
-        self.assertEqual([f"C:/work/blocks/{n}.sh" for n in range(6)], [path for call in calls for path in call[3:]])
+        self.assertEqual([f"blocks/{n}.sh" for n in range(6)], [path for call in calls for path in call[3:]])
         self.assertEqual(
             (
                 "ERROR: ShellCheck failed for rendered Bash block: s/SKILL.md block 2",
@@ -395,30 +481,32 @@ class ShellCheckBatchTests(unittest.TestCase):
 
     def test_each_batch_counts_the_whole_command_line_its_paths_join(self) -> None:
         # Paths shorter than any option the command carries, so a batch measured without one would take a path too many.
-        units = [render.ShellUnit(Path(f"C:/{n}.sh"), f"s/SKILL.md block {n + 1}", True) for n in range(6)]
+        units = [render.ShellUnit(f"{n}.sh", f"s/SKILL.md block {n + 1}", True) for n in range(6)]
         calls: list[list[str]] = []
 
-        def shellcheck(arguments: list[str], _environment: object = None) -> platform_support.ToolResult:
+        def shellcheck(
+            arguments: list[str], _environment: object = None, **_options: object
+        ) -> platform_support.ToolResult:
             calls.append(arguments)
             return platform_support.ToolResult(0, "")
 
-        budget = len("shellcheck --norc --format=gcc") + 3 * len(" C:/0.sh")
+        budget = len("shellcheck --norc --format=gcc") + 3 * len(" 0.sh")
         with (
             mock.patch.object(render, "SHELLCHECK_COMMAND_BUDGET", budget),
             mock.patch.object(platform_support, "run_tool", side_effect=shellcheck),
         ):
-            render._run_shellcheck(units, "shellcheck")
+            render._run_shellcheck(units, "shellcheck", WORKSPACE)
         self.assertEqual([3, 3], [len(call) - 3 for call in calls])
         self.assertTrue(all(len(" ".join(call)) <= budget for call in calls), calls)
 
     def test_one_failing_unit_keeps_its_message(self) -> None:
-        units = [render.ShellUnit(Path("C:/work/files/run.sh"), "s/scripts/run.sh", False)]
-        result = platform_support.ToolResult(1, "C:/work/files/run.sh:2:1: error: Parsing stopped. [SC1073]\n")
+        units = [render.ShellUnit("files/run.sh", "s/scripts/run.sh", False)]
+        result = platform_support.ToolResult(1, "files/run.sh:2:1: error: Parsing stopped. [SC1073]\n")
         with (
             mock.patch.object(platform_support, "run_tool", return_value=result),
             self.assertRaises(DeployError) as raised,
         ):
-            render._run_shellcheck(units, "shellcheck")
+            render._run_shellcheck(units, "shellcheck", WORKSPACE)
         self.assertEqual(
             (
                 "ERROR: ShellCheck failed for rendered content: s/scripts/run.sh",
@@ -429,35 +517,35 @@ class ShellCheckBatchTests(unittest.TestCase):
         )
 
     def test_a_line_naming_no_unit_is_reported_beside_an_attributed_finding(self) -> None:
-        units = [render.ShellUnit(Path("C:/work/files/run.sh"), "s/scripts/run.sh", False)]
+        units = [render.ShellUnit("files/run.sh", "s/scripts/run.sh", False)]
         output = (
-            "C:/work/files/run.sh:2:1: error: Parsing stopped. [SC1073]\n"
-            "C:/work/files/gone.sh: openBinaryFile: does not exist (No such file or directory)\n"
+            "files/run.sh:2:1: error: Parsing stopped. [SC1073]\n"
+            "files/gone.sh: openBinaryFile: does not exist (No such file or directory)\n"
         )
         with (
             mock.patch.object(platform_support, "run_tool", return_value=platform_support.ToolResult(1, output)),
             self.assertRaises(DeployError) as raised,
         ):
-            render._run_shellcheck(units, "shellcheck")
+            render._run_shellcheck(units, "shellcheck", WORKSPACE)
         self.assertEqual(
             (
                 "ERROR: ShellCheck failed for rendered content: s/scripts/run.sh",
                 "s/scripts/run.sh:2:1: error: Parsing stopped. [SC1073]",
-                "C:/work/files/gone.sh: openBinaryFile: does not exist (No such file or directory)",
+                "files/gone.sh: openBinaryFile: does not exist (No such file or directory)",
                 render.RENDERED_CHECK_REMEDY,
             ),
             raised.exception.lines,
         )
 
     def test_a_batch_that_fails_printing_nothing_is_named_by_its_exit_code(self) -> None:
-        units = [render.ShellUnit(Path("C:/work/files/run.sh"), "s/scripts/run.sh", False)]
+        units = [render.ShellUnit("files/run.sh", "s/scripts/run.sh", False)]
         for output in ("", " \r\n\t\n"):
             with (
                 self.subTest(output=output),
                 mock.patch.object(platform_support, "run_tool", return_value=platform_support.ToolResult(3, output)),
                 self.assertRaises(DeployError) as raised,
             ):
-                render._run_shellcheck(units, "shellcheck")
+                render._run_shellcheck(units, "shellcheck", WORKSPACE)
             self.assertEqual(
                 (
                     "ERROR: ShellCheck failed for rendered content",
@@ -468,13 +556,13 @@ class ShellCheckBatchTests(unittest.TestCase):
             )
 
     def test_a_failure_naming_no_unit_ends_with_the_step_to_check_shellcheck_itself(self) -> None:
-        units = [render.ShellUnit(Path("C:/work/files/run.sh"), "s/scripts/run.sh", False)]
+        units = [render.ShellUnit("files/run.sh", "s/scripts/run.sh", False)]
         output = "shellcheck: internal error\n"
         with (
             mock.patch.object(platform_support, "run_tool", return_value=platform_support.ToolResult(2, output)),
             self.assertRaises(DeployError) as raised,
         ):
-            render._run_shellcheck(units, "shellcheck")
+            render._run_shellcheck(units, "shellcheck", WORKSPACE)
         self.assertEqual(
             (
                 "ERROR: ShellCheck failed for rendered content",
@@ -510,17 +598,17 @@ class RenderedRefusalStepTests(unittest.TestCase):
                 self.assertEqual("s/SKILL.md:3:Use {{UNDECLARED}} here.", raised.exception.lines[1])
 
     def test_a_bash_syntax_failure_reports_bash_then_the_step(self) -> None:
-        units = [render.ShellUnit(Path("C:/work/files/run.sh"), "s/scripts/run.sh", False)]
-        result = platform_support.ToolResult(2, "C:/work/files/run.sh: line 2: syntax error\n")
+        units = [render.ShellUnit("files/run.sh", "s/scripts/run.sh", False)]
+        result = platform_support.ToolResult(2, "files/run.sh: line 2: syntax error\n")
         with (
             mock.patch.object(render, "run_bash_syntax_check", return_value=result),
             self.assertRaises(DeployError) as raised,
         ):
-            render._check_bash_syntax(units, "bash")
+            render._check_bash_syntax(units, "bash", WORKSPACE)
         self.assertEqual(
             (
                 "ERROR: Rendered Bash syntax validation failed: s/scripts/run.sh",
-                "C:/work/files/run.sh: line 2: syntax error",
+                "files/run.sh: line 2: syntax error",
                 render.RENDERED_CHECK_REMEDY,
             ),
             raised.exception.lines,
@@ -528,20 +616,20 @@ class RenderedRefusalStepTests(unittest.TestCase):
 
     def test_each_checker_s_line_is_read_whole_through_a_character_it_ends_no_line_at(self) -> None:
         # Bash, ShellCheck, and pwsh end a line at LF, or CRLF on Windows, never at a line separator a path may hold.
-        unit = render.ShellUnit(Path("C:/work/files/run.sh"), "s/scripts/run.sh", False)
-        bash = platform_support.ToolResult(2, "C:/work/files/run.sh: line 2: near 'a\u2028b'\r\n")
+        unit = render.ShellUnit("files/run.sh", "s/scripts/run.sh", False)
+        bash = platform_support.ToolResult(2, "files/run.sh: line 2: near 'a\u2028b'\r\n")
         with (
             mock.patch.object(render, "run_bash_syntax_check", return_value=bash),
             self.assertRaises(DeployError) as raised,
         ):
-            render._check_bash_syntax([unit], "bash")
-        self.assertEqual("C:/work/files/run.sh: line 2: near 'a\u2028b'", raised.exception.lines[1])
-        shellcheck = platform_support.ToolResult(1, "C:/work/files/run.sh:2:1: note: 'a\u2028b' [SC1]\r\n")
+            render._check_bash_syntax([unit], "bash", WORKSPACE)
+        self.assertEqual("files/run.sh: line 2: near 'a\u2028b'", raised.exception.lines[1])
+        shellcheck = platform_support.ToolResult(1, "files/run.sh:2:1: note: 'a\u2028b' [SC1]\r\n")
         with (
             mock.patch.object(platform_support, "run_tool", return_value=shellcheck),
             self.assertRaises(DeployError) as raised,
         ):
-            render._run_shellcheck([unit], "shellcheck")
+            render._run_shellcheck([unit], "shellcheck", WORKSPACE)
         self.assertEqual("s/scripts/run.sh:2:1: note: 'a\u2028b' [SC1]", raised.exception.lines[1])
         with tempfile.TemporaryDirectory() as temporary:
             target = render.powershell_file_line(0)
@@ -562,14 +650,14 @@ class RenderedRefusalStepTests(unittest.TestCase):
 
     def test_a_bash_syntax_check_that_fails_printing_nothing_is_bash_s_failure_not_the_source_s(self) -> None:
         # A Bash that printed nothing has said nothing about the source, so the step is to check Bash, as ShellCheck's.
-        units = [render.ShellUnit(Path("C:/work/files/run.sh"), "s/scripts/run.sh", False)]
+        units = [render.ShellUnit("files/run.sh", "s/scripts/run.sh", False)]
         for output in ("", " \r\n\t\n"):
             with (
                 self.subTest(output=output),
                 mock.patch.object(render, "run_bash_syntax_check", return_value=platform_support.ToolResult(2, output)),
                 self.assertRaises(DeployError) as raised,
             ):
-                render._check_bash_syntax(units, "/opt/my tools/bash")
+                render._check_bash_syntax(units, "/opt/my tools/bash", WORKSPACE)
             self.assertNotIsInstance(raised.exception, SourceRefusal)
             self.assertEqual(
                 (
@@ -582,61 +670,36 @@ class RenderedRefusalStepTests(unittest.TestCase):
 
     def test_a_bash_syntax_check_whose_lines_name_no_rendered_file_is_bash_s_failure(self) -> None:
         # Bash names the file it parsed on each syntax error, so lines that name none are Bash's own, as ShellCheck's.
-        units = [render.ShellUnit(Path("C:/work/files/run.sh"), "s/scripts/run.sh", True)]
-        output = "bash: C:/work/files/run.sh: No such file or directory\r\n"
+        units = [render.ShellUnit("files/run.sh", "s/scripts/run.sh", True)]
+        output = "bash: files/run.sh: No such file or directory\r\n"
         with (
             mock.patch.object(render, "run_bash_syntax_check", return_value=platform_support.ToolResult(127, output)),
             self.assertRaises(DeployError) as raised,
         ):
-            render._check_bash_syntax(units, "bash")
+            render._check_bash_syntax(units, "bash", WORKSPACE)
         self.assertNotIsInstance(raised.exception, SourceRefusal)
         self.assertEqual(
             (
                 f"ERROR: {platform_support.BASH_NAME} failed checking rendered Bash block syntax: s/scripts/run.sh",
-                "bash: C:/work/files/run.sh: No such file or directory",
+                "bash: files/run.sh: No such file or directory",
                 f"Check that the {platform_support.BASH_NAME} at bash runs, then retry.",
             ),
             raised.exception.lines,
         )
 
-    def test_a_bash_or_shellcheck_finding_names_the_file_as_its_tool_echoes_a_path_outside_utf_8(self) -> None:
-        # Under a Latin-1 locale on Linux, Python passes the path in Latin-1, the tool writes those bytes back, and
-        # run_tool decodes them as UTF-8, so the finding names the file in that form, never the path as written.
-        unit = render.ShellUnit(Path("/work/café/files/run.sh"), "s/scripts/run.sh", False)
-        echoed = "/work/caf�/files/run.sh"
-
-        def latin_1(path: str) -> bytes:
-            return path.encode("latin-1")
-
-        bash = platform_support.ToolResult(2, f"{echoed}: line 2: syntax error\n")
-        shellcheck = platform_support.ToolResult(1, f"{echoed}:2:1: note: a finding [SC1]\n")
-        with mock.patch.object(os, "fsencode", side_effect=latin_1):
-            with (
-                mock.patch.object(render, "run_bash_syntax_check", return_value=bash),
-                self.assertRaises(SourceRefusal) as raised,
-            ):
-                render._check_bash_syntax([unit], "bash")
-            self.assertEqual(f"{echoed}: line 2: syntax error", raised.exception.lines[1])
-            with (
-                mock.patch.object(platform_support, "run_tool", return_value=shellcheck),
-                self.assertRaises(SourceRefusal) as raised,
-            ):
-                render._run_shellcheck([unit], "shellcheck")
-            self.assertEqual("s/scripts/run.sh:2:1: note: a finding [SC1]", raised.exception.lines[1])
-
     def test_a_bash_syntax_failure_naming_the_file_keeps_every_line_bash_printed(self) -> None:
-        units = [render.ShellUnit(Path("C:/work/files/run.sh"), "s/scripts/run.sh", False)]
-        output = "bash: warning: setlocale: LC_ALL: cannot change locale\nC:/work/files/run.sh: line 2: syntax error\n"
+        units = [render.ShellUnit("files/run.sh", "s/scripts/run.sh", False)]
+        output = "bash: warning: setlocale: LC_ALL: cannot change locale\nfiles/run.sh: line 2: syntax error\n"
         with (
             mock.patch.object(render, "run_bash_syntax_check", return_value=platform_support.ToolResult(2, output)),
             self.assertRaises(SourceRefusal) as raised,
         ):
-            render._check_bash_syntax(units, "bash")
+            render._check_bash_syntax(units, "bash", WORKSPACE)
         self.assertEqual(
             (
                 "ERROR: Rendered Bash syntax validation failed: s/scripts/run.sh",
                 "bash: warning: setlocale: LC_ALL: cannot change locale",
-                "C:/work/files/run.sh: line 2: syntax error",
+                "files/run.sh: line 2: syntax error",
                 render.RENDERED_CHECK_REMEDY,
             ),
             raised.exception.lines,

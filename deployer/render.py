@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import tempfile
 import tomllib
@@ -108,14 +107,14 @@ def shellcheck_command(shellcheck: str, *arguments: str) -> list[str]:
     return [shellcheck, "--norc", *arguments]
 
 
-def run_shellcheck(shellcheck: str, *arguments: str) -> platform_support.ToolResult:
-    """Run ShellCheck on `arguments`, reading no rc file and no SHELLCHECK_OPTS."""
-    return platform_support.run_tool(shellcheck_command(shellcheck, *arguments), SHELLCHECK_ENVIRONMENT)
+def run_shellcheck(shellcheck: str, *arguments: str, cwd: Path | None = None) -> platform_support.ToolResult:
+    """Run ShellCheck on `arguments`, reading no rc file and no SHELLCHECK_OPTS, in `cwd` when given."""
+    return platform_support.run_tool(shellcheck_command(shellcheck, *arguments), SHELLCHECK_ENVIRONMENT, cwd=cwd)
 
 
-def run_bash_syntax_check(bash: str, path: str) -> platform_support.ToolResult:
-    """Parse a Bash file with `bash -n`, running none of it."""
-    return platform_support.run_tool([bash, "-n", path])
+def run_bash_syntax_check(bash: str, path: str, *, cwd: Path | None = None) -> platform_support.ToolResult:
+    """Parse a Bash file with `bash -n`, running none of it, in `cwd` when given."""
+    return platform_support.run_tool([bash, "-n", path], cwd=cwd)
 
 
 # Filesystem writes that tests/run_validation.py allows outside deployer/fsops.py, with the reason.
@@ -441,7 +440,12 @@ def reject_unexpanded_tokens(staged: Staged) -> None:
 
 @dataclass(frozen=True)
 class ShellUnit:
-    path: Path
+    """A rendered file or block Bash and ShellCheck check: `name` is where it is written in the workspace, relative to
+    it, and the name the tools are given and write back, in ASCII alone, so a finding names it whatever the encoding a
+    tool writes in, such as a code page on Windows, does to a character outside ASCII in the workspace's own path.
+    `origin` is what a finding reports in its place."""
+
+    name: str
     origin: str
     is_block: bool
 
@@ -481,12 +485,13 @@ def _extract_units(staged: Staged, workspace: Path) -> list[ShellUnit]:
     files = staged.logical_files()
     units: list[ShellUnit] = []
     for logical in sorted(files):
-        if Path(logical).suffix.casefold() in (".sh", ".bash"):
-            # A folder of its own for each file, so two names a case-folding file system takes for one, such as
-            # `run.sh` and `Run.sh`, are each checked, never one written over the other.
-            target = workspace / "files" / str(len(units)) / logical
-            _write(target, files[logical])
-            units.append(ShellUnit(target, logical, False))
+        suffix = Path(logical).suffix
+        if suffix.casefold() in (".sh", ".bash"):
+            # Named by its index, so two names a case-folding file system takes for one, such as `run.sh` and `Run.sh`,
+            # are each checked, never one written over the other; the suffix tells ShellCheck the dialect.
+            name = f"files/{len(units)}{suffix}"
+            _write(workspace / name, files[logical])
+            units.append(ShellUnit(name, logical, False))
     for logical in sorted(files):
         if Path(logical).suffix.casefold() != ".md":
             continue
@@ -509,9 +514,9 @@ def _extract_units(staged: Staged, workspace: Path) -> list[ShellUnit]:
             if block not in blocks
         ]
         for block_number, body in enumerate(blocks, start=1):
-            target = workspace / "blocks" / f"{len(units)}.sh"
-            _write(target, (SHELLCHECK_HEADER + body).encode("utf-8"))
-            units.append(ShellUnit(target, f"{logical} block {block_number}", True))
+            name = f"blocks/{len(units)}.sh"
+            _write(workspace / name, (SHELLCHECK_HEADER + body).encode("utf-8"))
+            units.append(ShellUnit(name, f"{logical} block {block_number}", True))
     return units
 
 
@@ -541,27 +546,15 @@ def _require_tools(units: list[ShellUnit], has_powershell: bool) -> dict[str, st
     return {tool: path for tool, path in found.items() if path is not None}
 
 
-def echoed(argument: str) -> str:
-    """A path given to Bash or ShellCheck as it reads in their output once run_tool has decoded it: each writes back
-    the bytes it was given, the argument in the file system's encoding, which outside UTF-8, such as under a Latin-1
-    locale on Linux, a path holding a character outside ASCII does not share with the UTF-8 run_tool decodes."""
-    return os.fsencode(argument).decode("utf-8", "replace")
-
-
-def _check_bash_syntax(units: list[ShellUnit], bash: str) -> None:
+def _check_bash_syntax(units: list[ShellUnit], bash: str, workspace: Path) -> None:
     with ThreadPoolExecutor(max_workers=min(8, len(units))) as pool:
-        results = list(
-            pool.map(
-                lambda unit: run_bash_syntax_check(bash, platform_support.normalize(unit.path)),
-                units,
-            )
-        )
+        results = list(pool.map(lambda unit: run_bash_syntax_check(bash, unit.name, cwd=workspace), units))
     for unit, result in zip(units, results, strict=True):
         if result.returncode == 0:
             continue
         kind = "block syntax" if unit.is_block else "syntax"
         lines = program_lines(result.output.rstrip()) if result.output.strip() else []
-        named = echoed(platform_support.normalize(unit.path)) + ":"
+        named = unit.name + ":"
         # Bash names the file it parsed on each syntax error, so its lines are the source's reason when one names it.
         if any(line.startswith(named) for line in lines):
             raise SourceRefusal(
@@ -590,15 +583,16 @@ def _shellcheck_batches(command: list[str], paths: list[str]) -> list[list[str]]
     return [*batches, batch] if batch else batches
 
 
-def _run_shellcheck(units: list[ShellUnit], shellcheck: str) -> None:
-    """Lint every unit, in batches when one command line cannot hold them all, and report every finding once."""
+def _run_shellcheck(units: list[ShellUnit], shellcheck: str, workspace: Path) -> None:
+    """Lint every unit in the workspace, in batches when one command line cannot hold them all, and report every
+    finding once."""
     command = shellcheck_command(shellcheck, "--format=gcc")
-    origins = {platform_support.normalize(unit.path): unit for unit in units}
+    origins = {unit.name: unit for unit in units}
     reported: dict[str, list[str]] = {}
     unattributed: list[str] = []
     failed = False
     for batch in _shellcheck_batches(command, list(origins)):
-        result = run_shellcheck(shellcheck, "--format=gcc", *batch)
+        result = run_shellcheck(shellcheck, "--format=gcc", *batch, cwd=workspace)
         if result.returncode == 0:
             continue
         failed = True
@@ -607,16 +601,16 @@ def _run_shellcheck(units: list[ShellUnit], shellcheck: str) -> None:
             unattributed.append(f"ShellCheck exited with code {result.returncode} and printed nothing")
             continue
         for line in program_lines(result.output):
-            path = next((path for path in batch if line.startswith(echoed(path) + ":")), None)
+            path = next((path for path in batch if line.startswith(path + ":")), None)
             if path is None:
                 unattributed.append(line)
             else:
-                reported.setdefault(path, []).append(origins[path].origin + line[len(echoed(path)) :])
-    failing = [unit for unit in units if platform_support.normalize(unit.path) in reported]
+                reported.setdefault(path, []).append(origins[path].origin + line[len(path) :])
+    failing = [unit for unit in units if unit.name in reported]
     if failing:
         first = failing[0]
         prefix = "ShellCheck failed for rendered " + ("Bash block" if first.is_block else "content")
-        findings = (line for unit in failing for line in reported[platform_support.normalize(unit.path)])
+        findings = (line for unit in failing for line in reported[unit.name])
         # A line that names no unit, such as ShellCheck's own error, is reported beside the findings, never dropped.
         raise SourceRefusal(f"ERROR: {prefix}: {first.origin}", *findings, *unattributed, RENDERED_CHECK_REMEDY)
     if failed:
@@ -714,7 +708,7 @@ def validate_executables(staged: Staged) -> None:
         powershell_files = _powershell_files(staged)
         tools = _require_tools(units, bool(powershell_files))
         if units:
-            _check_bash_syntax(units, tools[platform_support.BASH_NAME])
-            _run_shellcheck(units, tools["ShellCheck"])
+            _check_bash_syntax(units, tools[platform_support.BASH_NAME], workspace)
+            _run_shellcheck(units, tools["ShellCheck"], workspace)
         if powershell_files:
             _parse_powershell(powershell_files, workspace, tools["PowerShell"])
