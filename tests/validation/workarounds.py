@@ -295,9 +295,13 @@ def table_modules(root: Path, files: list[Path]) -> list[Path]:
 
 
 def not_read_problems(root: Path, files: list[Path]) -> list[str]:
-    """Each module-level NOT_READ of a reader or a policy that does not map each catalogue entry to its reason."""
+    """Each module-level NOT_READ of a reader or a policy that does not map each catalogue entry to its reason, and
+    that no module was read when none was, since a policy that read nothing found nothing."""
+    modules = table_modules(root, files)
+    if not modules:
+        return ["no module was read, so the NOT_READ policy could not judge anything"]
     problems: list[str] = []
-    for _, name, tree in python_trees(table_modules(root, files), root, problems):
+    for _, name, tree in python_trees(modules, root, problems):
         if module_allowance(tree, NOT_READ_TABLE) is None:
             problems.append(
                 f"{name} {NOT_READ_TABLE} must map each catalogue entry the module leaves unread to its reason, as a "
@@ -330,10 +334,14 @@ def suite_defines(root: Path, suites: set[str], path: str, test: str) -> str | N
 
 def catalogue_test_problems(root: Path, files: list[Path]) -> list[str]:
     """Each module-level CATALOGUE_TESTS that is no literal dictionary of texts, names a test its tracked suite does not
-    define, or is written after its assignment, and each module that binds NOT_READ but names no catalogue test."""
+    define, or is written after its assignment, each module that binds NOT_READ but names no catalogue test, and that
+    no module was read when none was, since a policy that read nothing found nothing."""
+    modules = table_modules(root, files)
+    if not modules:
+        return ["no module was read, so the CATALOGUE_TESTS policy could not judge anything"]
     problems: list[str] = []
     suites = {path.relative_to(root).as_posix() for path in files if path.suffix == ".py" and is_suite_name(path.name)}
-    for _, name, tree in python_trees(table_modules(root, files), root, problems):
+    for _, name, tree in python_trees(modules, root, problems):
         declared = catalogue_tests.declared(tree)
         if declared is None:
             problems.append(

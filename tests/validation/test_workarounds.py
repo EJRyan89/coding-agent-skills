@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -247,6 +248,8 @@ def test_a_suite_a_fault_driver_and_a_fixture_name_their_own_not_read() -> None:
         "tests/tools/agreement.py": text,
         "tests/fixtures/repo/skills/a/scripts/reader.py": text,
         "skills/a/scripts/reader.sh": text,
+        # A module the policy reads, with no table, so an empty answer means the others were left out.
+        "tools/plain.py": "VALUE = 1\n",
     }
     assert fixture_not_read(files) == []
 
@@ -485,6 +488,8 @@ def test_a_suite_a_fault_driver_and_a_fixture_declare_no_catalogue_tests() -> No
         "tests/malformed_input/faults_x.py": text,
         "tests/tools/agreement.py": text,
         "tests/fixtures/repo/skills/a/scripts/reader.py": text,
+        # A module the policy reads, with no table, so an empty answer means the others were left out.
+        "tools/plain.py": "VALUE = 1\n",
     }
     assert fixture_catalogue_tests(files) == []
 
@@ -1685,3 +1690,21 @@ def test_a_helper_module_is_read_for_the_user_and_not_for_the_mode_it_sets() -> 
     source = "def unreadable(path):\n    path.chmod(0)\n"
     assert user_lines(source, HELPER) == []
     assert user_lines(source) == [f"{SUITE}:2"]
+
+
+@pytest.mark.parametrize(
+    ("policy", "message"),
+    [
+        (not_read_problems, "no module was read, so the NOT_READ policy could not judge anything"),
+        (catalogue_test_problems, "no module was read, so the CATALOGUE_TESTS policy could not judge anything"),
+    ],
+)
+@pytest.mark.parametrize("files", [[], ["tests/test_only.py", "notes.md"]])
+def test_a_table_policy_that_read_no_module_says_so(
+    policy: Callable[[Path, list[Path]], list[str]], message: str, files: list[str]
+) -> None:
+    """Given no module it reads, or only files it does not, each table policy says it judged nothing, never a pass."""
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary) / "repository with spaces"
+        write_fixture_tree(root, dict.fromkeys(files, "def test_a():\n    pass\n"))
+        assert policy(root, [root / name for name in files]) == [message]
