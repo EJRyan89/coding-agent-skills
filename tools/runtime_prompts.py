@@ -80,6 +80,8 @@ PULL_FIXTURE = SCENARIOS / "clean-change"
 SKILL_FIXTURE = SCENARIOS / "skill-audit-grants"
 # The pull request that adds a binary the review cannot read, whose facts its generic reviewer's prompt names.
 BINARY_FIXTURE = SCENARIOS / "binary-from-package"
+# The pull request whose change to a function other files call reaches its reviewer as a shared-path lead.
+SHARED_PATH_FIXTURE = SCENARIOS / "shared-path-ungated"
 # The design document review-document samples, reviewed whole by the design-review specialist.
 DESIGN_DOCUMENT = SCENARIOS / "design-clean" / "head" / "docs" / "design" / "export-download-links.md"
 WRITE_HINT = "run python tools/runtime_prompts.py --write"
@@ -123,6 +125,7 @@ def review_prs(directory: Path) -> dict[str, str]:
         **_prepared_prompts(PULL_FIXTURE, directory),
         "skill-audit": _prepared_prompts(SKILL_FIXTURE, directory)["skill-audit"],
         "generic-review-binary": _prepared_prompts(BINARY_FIXTURE, directory)["generic-review"],
+        "generic-review-shared-path": _prepared_prompts(SHARED_PATH_FIXTURE, directory)["generic-review"],
         "copilot-entrypoint": copilot_entrypoint(directory / "copilot"),
     }
 

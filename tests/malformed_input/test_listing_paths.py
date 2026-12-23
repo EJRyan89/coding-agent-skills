@@ -60,9 +60,9 @@ def test_each_listing_reader_still_refuses_an_empty_path() -> None:
         lambda: review_runtime._listed_blobs(
             {"truncated": False, "tree": [{"type": "blob", "path": "", "mode": "100644", "sha": BLOB}]}
         ),
+        # The tracker's readers refuse it too, as a malformed response that fails the pull request's comparison.
+        lambda: pr_change.tree_modes({"truncated": False, "tree": [{"path": "", "mode": "100644"}]}),
+        lambda: pr_change.changed_files({"files": [changed_file("")]}),
     ):
         with pytest.raises(FieldError, match="must be a non-empty string, found an empty string"):
             read()
-    # The tracker's readers answer None for a listing they cannot read, so the row is refreshed, never matched.
-    assert pr_change.tree_modes({"truncated": False, "tree": [{"path": "", "mode": "100644"}]}) is None
-    assert pr_change.changed_files({"files": [changed_file("")]}) is None

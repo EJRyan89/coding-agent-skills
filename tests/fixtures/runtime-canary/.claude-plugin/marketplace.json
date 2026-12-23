@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "runtime-canary",
-      "description": "The runtime canary's probe skill, for a throwaway install only.",
+      "description": "The runtime canary's probe and expansion skills, for a throwaway install only.",
       "author": {
         "name": "Runtime canary fixture"
       },

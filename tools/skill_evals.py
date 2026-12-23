@@ -493,7 +493,15 @@ from tools.skill_evals_runs import (
     run_token,
     runs_source,
 )
-from tools.skill_evals_scenarios import REPOSITORY_ROOT, SCENARIO_ROOT, Scenario, ScenarioError, load_scenarios, quote
+from tools.skill_evals_scenarios import (
+    REPOSITORY_ROOT,
+    SCENARIO_ROOT,
+    VARYING_RUNS,
+    Scenario,
+    ScenarioError,
+    load_scenarios,
+    quote,
+)
 
 RESULTS = REPOSITORY_ROOT / "docs" / "skill-evaluations.md"
 DEFAULT_TIMEOUT = 1800
@@ -690,7 +698,12 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument(
         "skill", type=skill_name, help="the skill whose scenarios to judge, a folder under tests/fixtures/skill-evals"
     )
-    result.add_argument("--records", type=Path, help="judge a folder of <scenario>/<model>.json records; run nothing")
+    result.add_argument(
+        "--records",
+        type=Path,
+        help="judge a folder of <scenario>/<model>.json records, or <scenario>/<model>-<run>.json for each run of a "
+        "scenario run more than once; run nothing",
+    )
     result.add_argument("--scenario", action="append", default=[], help="judge only this scenario (repeatable)")
     result.add_argument("--model", action="append", choices=list(MODELS), help="judge only this model (repeatable)")
     result.add_argument("--write", action="store_true", help="replace the skill's rows in docs/skill-evaluations.md")
@@ -707,7 +720,8 @@ def parser() -> argparse.ArgumentParser:
         "--runs",
         type=whole_number.argument(1),
         default=1,
-        help="runs of each scenario on each model, each judged (default 1)",
+        help="runs of each scenario on each model, each judged (default 1); a scenario marked varies runs at least "
+        f"{VARYING_RUNS} times",
     )
     result.add_argument(
         "--sample-read",

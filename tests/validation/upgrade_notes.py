@@ -1,4 +1,5 @@
-"""The upgrade-notes guard: each contract item changed since the last tag is named by an upgrade note since then."""
+"""The upgrade-notes guard: each contract item a pull request changes is named by its own upgrade note, and each one
+changed since the last tag is named by an upgrade note since then."""
 
 from __future__ import annotations
 

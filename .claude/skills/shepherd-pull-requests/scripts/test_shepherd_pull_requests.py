@@ -46,6 +46,10 @@ REMOTE_URL = "https://github.com/owner/repo"
 HEAD = "a" * 40
 OTHER = "b" * 40
 RUN = 7001
+# The title-and-body workflow's run and its one job, which every fixture head carries beside Validation's run.
+TEXT_RUN = 8001
+TEXT_JOB = 8101
+TEXT_CHECK = "Pull request title and body"
 RULE = "=" * 70
 DASHES = "-" * 70
 PREFIX = "Windows shard 1/4, Python 3.11\tUNKNOWN STEP\t2026-10-16T05:51:51.7718573Z "
@@ -268,17 +272,31 @@ RECORDED_ROLLUP: tuple[Mapping[str, str], ...] = tuple(
 CODE_SCANNING = RECORDED_ROLLUP[-1]
 
 
-def rollup(state: str = "SUCCESS", run: int = RUN) -> list[dict[str, Any]]:
+def text_check(state: str = "SUCCESS", run: int = TEXT_RUN, job: int = TEXT_JOB) -> dict[str, Any]:
+    """The title-and-body workflow's one check run in a rollup, as gh lists it: running while PENDING."""
+    finished = {} if state == "PENDING" else {"status": "COMPLETED", "conclusion": state}
+    url = f"https://github.com/{REPOSITORY}/actions/runs/{run}/job/{job}"
+    return check_run(TEXT_CHECK, run, workflowName=TEXT_CHECK, detailsUrl=url, **finished)
+
+
+def rollup(state: str = "SUCCESS", run: int = RUN, text: str = "SUCCESS") -> list[dict[str, Any]]:
     """A head's checks: the legs, and the required check once they finished; PENDING has the legs running alone.
-    Each holds code scanning's check, as every recorded head does."""
+    Each holds code scanning's check, as every recorded head does, and the title-and-body check in `text`'s state,
+    unless that is MISSING."""
     scanning = dict(CODE_SCANNING)
+    texts = [] if text == "MISSING" else [text_check(text)]
     if state == "PENDING":
-        return [check_run("Validation on Linux", run), scanning]
+        return [check_run("Validation on Linux", run), scanning, *texts]
     if state == "MISSING":
         analyze = check_run("Analyze (python)", run, workflowName="CodeQL", status="COMPLETED", conclusion="SUCCESS")
-        return [analyze, scanning]
+        return [analyze, scanning, *texts]
     required = check_run("Validation", run, status="COMPLETED", conclusion=state, startedAt="2026-10-16T06:00:00Z")
-    return [check_run("Validation on Linux", run, status="COMPLETED", conclusion="SUCCESS"), required, scanning]
+    return [
+        check_run("Validation on Linux", run, status="COMPLETED", conclusion="SUCCESS"),
+        required,
+        scanning,
+        *texts,
+    ]
 
 
 def pull(
@@ -294,6 +312,7 @@ def pull(
     cross: bool = False,
     branch: str | None = None,
     base: str = "main",
+    text: str = "SUCCESS",
 ) -> dict[str, Any]:
     return {
         "number": number,
@@ -306,7 +325,7 @@ def pull(
         # gh's listing holds a pull request's first 100 files; changedFiles counts them all.
         "files": [{"path": path} for path in files[:100]],
         "changedFiles": len(files),
-        "statusCheckRollup": rollup(state, run),
+        "statusCheckRollup": rollup(state, run, text),
         "body": "",
         "baseRefName": base,
     }
@@ -450,7 +469,12 @@ class StubGh:
         if verb == "run list":
             self.check_run_list(arguments)
             commit = arguments[arguments.index("--commit") + 1]
-            listed = [{"databaseId": number} for number, run in self.runs.items() if run["headSha"] == commit]
+            fields = arguments[arguments.index("--json") + 1].split(",")
+            listed = [
+                {key: {"databaseId": number, "attempt": run.get("attempt", 1)}[key] for key in fields}
+                for number, run in self.runs.items()
+                if run["headSha"] == commit
+            ]
             return CommandResult(
                 0, json.dumps(limited(arguments, sorted(listed, key=lambda run: -run["databaseId"]))), ""
             )
@@ -830,6 +854,22 @@ class HubTest(FixtureTestCase):
             f'HUB_DIFFERS "{self.hub.as_posix()}" it is 1 commit ahead of origin/main', self.line(lines, "HUB_DIFFERS")
         )
 
+    def test_an_origin_with_more_than_one_url_is_refused_before_github_is_asked(self) -> None:
+        # `git config --get` answers the last URL, while git fetches from the first.
+        git("config", "--add", "remote.origin.url", "https://github.com/other/repo", directory=self.hub)
+        gh = StubGh([pull(12)])
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertEqual(
+            [
+                "FAILED origin has more than one URL, https://github.com/owner/repo and "
+                "https://github.com/other/repo, so which repository it names cannot be told; "
+                "keep one with git remote set-url origin <url>"
+            ],
+            lines,
+        )
+        self.assertEqual([], gh.calls)
+
     def test_a_hub_with_no_origin_main_or_on_a_detached_head_is_named(self) -> None:
         git("update-ref", "-d", "refs/remotes/origin/main", directory=self.hub)
         status, lines = self.tick(StubGh(), dry_run=True)
@@ -1098,7 +1138,7 @@ class ReaderTest(unittest.TestCase):
     def test_the_required_check_is_pending_while_its_legs_run_and_missing_without_them(self) -> None:
         self.assertEqual(shepherd.Check("PENDING", RUN), shepherd.required_check(rollup("PENDING")))
         self.assertEqual(shepherd.Check("MISSING", None), shepherd.required_check(rollup("MISSING")))
-        self.assertEqual(shepherd.Check("FAILURE", RUN, 1.0), shepherd.required_check(rollup("FAILURE")))
+        self.assertEqual(shepherd.Check("FAILURE", RUN, 1.0, 9), shepherd.required_check(rollup("FAILURE")))
         self.assertEqual(shepherd.Check("MISSING", None), shepherd.required_check(None))
 
     def test_a_rerun_of_the_required_check_in_the_same_run_is_read_by_its_latest_start(self) -> None:
@@ -1108,7 +1148,7 @@ class ReaderTest(unittest.TestCase):
         running = check_run("Validation", startedAt="2026-10-16T08:00:00Z")
         for listed in ([passed, failed], [failed, passed]):
             with self.subTest(first=listed[0]["conclusion"]):
-                self.assertEqual(shepherd.Check("FAILURE", RUN, 1.0), shepherd.required_check(listed))
+                self.assertEqual(shepherd.Check("FAILURE", RUN, 1.0, 9), shepherd.required_check(listed))
         for listed in ([failed, running], [running, failed]):
             with self.subTest(first=listed[0]["status"]):
                 self.assertEqual("PENDING", shepherd.required_check(listed).state)
@@ -1140,9 +1180,9 @@ class ListingTest(FixtureTestCase):
         self.assertEqual(0, status)
         self.assertEqual(
             [
-                "PR #10 fix/topic-10 CLEAN auto-merge on head aaaaaaa Validation PENDING none",
-                "PR #12 fix/topic-12 CLEAN auto-merge on head aaaaaaa Validation SUCCESS none",
-                "PR #13 fix/topic-13 CLEAN auto-merge on head aaaaaaa Validation MISSING none",
+                "PR #10 fix/topic-10 CLEAN auto-merge on head aaaaaaa Validation PENDING title-and-body SUCCESS none",
+                "PR #12 fix/topic-12 CLEAN auto-merge on head aaaaaaa Validation SUCCESS title-and-body SUCCESS none",
+                "PR #13 fix/topic-13 CLEAN auto-merge on head aaaaaaa Validation MISSING title-and-body SUCCESS none",
             ],
             [line for line in lines if line.startswith("PR ")],
         )
@@ -1155,7 +1195,11 @@ class ListingTest(FixtureTestCase):
         gh = StubGh([pull(10, armed=False), pull(11)])
         _, lines = self.tick(gh)
         self.assertEqual([["pr", "merge", "10", "--repo", REPOSITORY, "--auto", "--squash"]], gh.writes())
-        self.assertTrue(self.line(lines, "PR #10 ").endswith("auto-merge off head aaaaaaa Validation SUCCESS armed"))
+        self.assertTrue(
+            self.line(lines, "PR #10 ").endswith(
+                "auto-merge off head aaaaaaa Validation SUCCESS title-and-body SUCCESS armed"
+            )
+        )
         self.assertTrue(self.line(lines, "PR #11 ").endswith(" none"))
 
     def test_more_open_pull_requests_than_one_tick_lists_ends_the_tick_naming_the_cap(self) -> None:
@@ -1244,7 +1288,7 @@ class AdmissionTest(FixtureTestCase):
             "NOT_ADMITTED #30 fix/topic-30 head aaaaaaa from another repository", self.line(lines, "NOT_ADMITTED ")
         )
         self.assertEqual(
-            "PR #30 fix/topic-30 BEHIND auto-merge off head aaaaaaa Validation FAILURE none",
+            "PR #30 fix/topic-30 BEHIND auto-merge off head aaaaaaa Validation FAILURE title-and-body SUCCESS none",
             self.line(lines, "PR #30 "),
         )
         self.assertFalse(any(line.startswith(("HOLD", "JUDGED", "RERUN", "DEFECT")) for line in lines), lines)
@@ -1306,7 +1350,8 @@ class ConflictTest(FixtureTestCase):
             "CONFLICT #15 fix/topic-15 head aaaaaaa merge origin/main and resolve", self.line(lines, "CONFLICT ")
         )
         self.assertEqual(
-            "PR #15 fix/topic-15 DIRTY auto-merge on head aaaaaaa Validation SUCCESS none", self.line(lines, "PR #15 ")
+            "PR #15 fix/topic-15 DIRTY auto-merge on head aaaaaaa Validation SUCCESS title-and-body SUCCESS none",
+            self.line(lines, "PR #15 "),
         )
         self.assertEqual([["pr", "update-branch", "16", "--repo", REPOSITORY]], gh.writes())
         self.assertLess(lines.index(self.line(lines, "PR #15 ")), lines.index(self.line(lines, "CONFLICT ")))
@@ -1331,7 +1376,7 @@ class HoldTest(FixtureTestCase):
         status, lines = self.tick(gh)
         self.assertEqual(0, status, lines)
         self.assertEqual('HELD #20 fix/topic-20 "owes an evaluate-skill citation"', self.line(lines, "HELD "))
-        self.assertTrue(self.line(lines, "PR #20 ").endswith(" Validation FAILURE rerun"))
+        self.assertTrue(self.line(lines, "PR #20 ").endswith(" Validation FAILURE title-and-body SUCCESS rerun"))
         self.line(lines, "JUDGED #20 ")
         self.assertEqual(
             [
@@ -1346,7 +1391,11 @@ class HoldTest(FixtureTestCase):
         gh = StubGh([self.held(20)])
         _, lines = self.tick(gh)
         self.assertEqual([["pr", "merge", "20", "--repo", REPOSITORY, "--disable-auto"]], gh.writes())
-        self.assertTrue(self.line(lines, "PR #20 ").endswith(" auto-merge on head aaaaaaa Validation SUCCESS disarmed"))
+        self.assertTrue(
+            self.line(lines, "PR #20 ").endswith(
+                " auto-merge on head aaaaaaa Validation SUCCESS title-and-body SUCCESS disarmed"
+            )
+        )
         gh = StubGh([self.held(20)])
         _, lines = self.tick(gh, dry_run=True)
         self.assertEqual([], gh.writes())
@@ -1408,7 +1457,7 @@ class FlatTextTest(FixtureTestCase):
         self.assertEqual(1, status)
         self.assertEqual("HOLD #21 changes tests/validation/odd name.py", self.line(lines, "HOLD "))
         self.assertEqual(
-            f"PR #21 {FLAT_BRANCH} CLEAN auto-merge on head aaaaaaa Validation FAILURE none",
+            f"PR #21 {FLAT_BRANCH} CLEAN auto-merge on head aaaaaaa Validation FAILURE title-and-body SUCCESS none",
             self.line(lines, "PR #21 "),
         )
         self.assertEqual(
@@ -1521,12 +1570,14 @@ class UpdateTest(FixtureTestCase):
         self.assertEqual(0.75, shepherd.required_check(legs_finished(3, 4)).progress)
         # The required check's own entry is no leg, even while it runs.
         running = check_run("Validation")
-        self.assertEqual(shepherd.Check("PENDING", RUN, 0.75), shepherd.required_check([*legs_finished(3, 4), running]))
-        self.assertEqual(shepherd.Check("PENDING", RUN, 0.0), shepherd.required_check([running]))
-        ended = {**running, "status": "COMPLETED", "conclusion": ""}
-        self.assertEqual(shepherd.Check("UNKNOWN", RUN, 1.0), shepherd.required_check([ended]))
         self.assertEqual(
-            shepherd.Check("NEUTRAL", RUN, 1.0), shepherd.required_check([{**ended, "conclusion": "neutral"}])
+            shepherd.Check("PENDING", RUN, 0.75, 9), shepherd.required_check([*legs_finished(3, 4), running])
+        )
+        self.assertEqual(shepherd.Check("PENDING", RUN, 0.0, 9), shepherd.required_check([running]))
+        ended = {**running, "status": "COMPLETED", "conclusion": ""}
+        self.assertEqual(shepherd.Check("UNKNOWN", RUN, 1.0, 9), shepherd.required_check([ended]))
+        self.assertEqual(
+            shepherd.Check("NEUTRAL", RUN, 1.0, 9), shepherd.required_check([{**ended, "conclusion": "neutral"}])
         )
 
     def test_nothing_is_updated_while_an_armed_current_pull_request_is_green_or_pending(self) -> None:
@@ -1554,6 +1605,44 @@ class UpdateTest(FixtureTestCase):
             [call for call in gh.writes() if call[1] == "update-branch"],
         )
         self.assertTrue(self.line(lines, "PR #18 ").endswith(" updated"))
+
+    def test_a_current_green_pull_request_github_blocks_is_named_and_holds_no_update(self) -> None:
+        # Both required checks passed and the branch is current, so only something else GitHub requires, such as an
+        # unresolved review conversation, keeps it from merging: it is not the one that merges next.
+        gh = StubGh([pull(12, merge="BLOCKED"), pull(13, merge="BEHIND")])
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertEqual([["pr", "update-branch", "13", "--repo", REPOSITORY]], gh.writes())
+        self.assertEqual(
+            "MERGE_BLOCKED #12 fix/topic-12 head aaaaaaa both required checks passed",
+            self.line(lines, "MERGE_BLOCKED "),
+        )
+        self.assertTrue(self.line(lines, "PR #13 ").endswith(" updated"))
+
+    def test_a_blocked_pull_request_whose_branch_cannot_print_as_it_is_is_named_unprintable_after_it(self) -> None:
+        # The skill messages the session holding the branch for a MERGE_BLOCKED line, which a printed name would miss.
+        hidden = "fix/zero" + chr(0x200D) + "width"
+        status, lines = self.tick(StubGh([pull(12, merge="BLOCKED", branch=hidden)]))
+        self.assertEqual(1, status)
+        blocked = self.line(lines, "MERGE_BLOCKED #12 ")
+        self.assertEqual("UNPRINTABLE_BRANCH #12 fix/zero" + chr(92) + "u200dwidth", lines[lines.index(blocked) + 1])
+
+    def test_a_blocked_pull_request_whose_required_check_runs_still_merges_next(self) -> None:
+        # GitHub blocks a merge while a required check runs, so that pull request still merges once it passes.
+        for state, text in (("PENDING", "SUCCESS"), ("SUCCESS", "PENDING")):
+            with self.subTest(state=state, text=text):
+                gh = StubGh([pull(12, merge="BLOCKED", state=state, text=text), pull(13, merge="BEHIND")])
+                status, lines = self.tick(gh)
+                self.assertEqual(0, status)
+                self.assertEqual([], gh.writes())
+                self.assertFalse(any(line.startswith("MERGE_BLOCKED") for line in lines))
+                self.assertTrue(self.line(lines, "PR #13 ").endswith(" next-tick"))
+
+    def test_a_held_pull_request_github_blocks_is_not_named_blocked(self) -> None:
+        held = {**pull(12, merge="BLOCKED", armed=False), "body": "Shepherd-hold: owes a citation"}
+        status, lines = self.tick(StubGh([held]))
+        self.assertEqual(0, status)
+        self.assertFalse(any(line.startswith("MERGE_BLOCKED") for line in lines))
 
     def test_a_behind_pull_request_that_is_not_armed_is_not_updated(self) -> None:
         held = {**pull(10, merge="BEHIND"), "body": "Shepherd-hold: owes a citation"}
@@ -1609,7 +1698,8 @@ class UpdateTest(FixtureTestCase):
         self.assertEqual(0, status)
         self.assertEqual([["pr", "update-branch", "41", "--repo", REPOSITORY]], gh.writes())
         self.assertEqual(
-            f"PR #41 fix/topic-41 UNKNOWN auto-merge on head {first[:7]} Validation SUCCESS updated",
+            f"PR #41 fix/topic-41 UNKNOWN auto-merge on head {first[:7]} Validation SUCCESS title-and-body SUCCESS "
+            "updated",
             self.line(lines, "PR #41 "),
         )
         self.assertTrue(self.line(lines, "PR #42 ").endswith(" none"))
@@ -1717,6 +1807,99 @@ class UpdateTest(FixtureTestCase):
         gh = StubGh([pull(11, files=[f"docs/page-{index}.md" for index in range(100)])])
         self.tick(gh)
         self.assertEqual([], [call for call in gh.calls if call[1] == "api"])
+
+
+class TextCheckTest(FixtureTestCase):
+    """The required check of the pull request's title and body, beside Validation: read from the newest run of its
+    workflow on the head, named on the pull request's line, and a red one judged as the author's to fix, never rerun."""
+
+    def test_its_state_is_named_on_the_pull_requests_line(self) -> None:
+        for text in ("SUCCESS", "PENDING", "MISSING"):
+            with self.subTest(text=text):
+                gh = StubGh([pull(50, text=text)])
+                status, lines = self.tick(gh)
+                self.assertEqual(0, status)
+                self.assertEqual(
+                    f"PR #50 fix/topic-50 CLEAN auto-merge on head aaaaaaa Validation SUCCESS title-and-body {text} "
+                    "none",
+                    self.line(lines, "PR #50 "),
+                )
+                self.assertFalse(any(line.startswith("DEFECT") for line in lines))
+
+    def test_a_red_check_is_a_defect_named_by_its_first_failing_check_and_never_rerun(self) -> None:
+        log = failed_log(extra=["FAIL: test_the_pull_request_title_opens_with_a_known_type (x.Title)"])
+        gh = StubGh([pull(51, text="FAILURE")], logs={TEXT_JOB: log})
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertEqual(
+            f'DEFECT #51 fix/topic-51 leg "{TEXT_CHECK}" check "test_the_pull_request_title_opens_with_a_known_type"',
+            self.line(lines, "DEFECT "),
+        )
+        self.assertEqual([], gh.writes())
+        self.assertIn(
+            ["run", "view", "--repo", REPOSITORY, "--job", str(TEXT_JOB), "--log-failed"], [c[1:] for c in gh.calls]
+        )
+        self.assertFalse(any(line.startswith(("RERUN", "JUDGED")) for line in lines))
+
+    def test_a_red_check_whose_log_names_no_check_is_still_the_authors(self) -> None:
+        gh = StubGh([pull(52, text="FAILURE")], logs={TEXT_JOB: "##[error]The base changed.\n"})
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertEqual(
+            f'DEFECT #52 fix/topic-52 leg "{TEXT_CHECK}" check "its log names no check"', self.line(lines, "DEFECT ")
+        )
+        self.assertEqual([], gh.writes())
+
+    def test_a_red_check_whose_url_names_no_job_is_still_a_defect(self) -> None:
+        listed = pull(54, text="FAILURE")
+        jobless = f"https://github.com/{REPOSITORY}/actions/runs/{TEXT_RUN}"
+        listed["statusCheckRollup"] = [
+            {**entry, "detailsUrl": jobless} if entry.get("workflowName") == TEXT_CHECK else entry
+            for entry in listed["statusCheckRollup"]
+        ]
+        gh = StubGh([listed])
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertEqual(
+            f'DEFECT #54 fix/topic-54 leg "{TEXT_CHECK}" check "the check names no job"', self.line(lines, "DEFECT ")
+        )
+        self.assertEqual([], [call for call in gh.calls if call[1:3] == ["run", "view"]])
+        self.assertEqual([], gh.writes())
+        self.assertFalse(any(line.startswith(("RERUN", "JUDGED")) for line in lines))
+
+    def test_a_log_that_cannot_be_read_fails_the_judgement_alone(self) -> None:
+        gh = StubGh([pull(53, text="FAILURE")], failing=["run view"])
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertTrue(self.line(lines, "PR_FAILED #53 judge ").startswith("PR_FAILED #53 judge "))
+        self.assertFalse(any(line.startswith("DEFECT") for line in lines))
+
+    def test_the_newest_run_of_its_workflow_is_the_one_read(self) -> None:
+        older = text_check("FAILURE", TEXT_RUN - 1, TEXT_JOB - 1)
+        self.assertEqual(
+            shepherd.Check("SUCCESS", TEXT_RUN, 1.0, TEXT_JOB),
+            shepherd.required_check([older, text_check("SUCCESS"), *rollup(text="MISSING")], TEXT_CHECK),
+        )
+        self.assertEqual(
+            shepherd.Check("PENDING", TEXT_RUN, 0.0, TEXT_JOB),
+            shepherd.required_check([older, text_check("PENDING")], TEXT_CHECK),
+        )
+        self.assertEqual(shepherd.Check("MISSING", None), shepherd.required_check(rollup(text="MISSING"), TEXT_CHECK))
+        # Validation's state is read from its own workflow's runs alone.
+        self.assertEqual("SUCCESS", shepherd.required_check(rollup(text="FAILURE")).state)
+
+    def test_a_behind_pull_request_with_a_red_check_is_not_updated_nor_holds_another(self) -> None:
+        gh = StubGh(
+            [pull(54, text="FAILURE"), pull(55, merge="BEHIND"), pull(56, merge="BEHIND", text="FAILURE")],
+            logs={TEXT_JOB: failed_log()},
+        )
+        _, lines = self.tick(gh)
+        self.assertEqual([["pr", "update-branch", "55", "--repo", REPOSITORY]], gh.writes())
+        self.assertTrue(self.line(lines, "PR #56 ").endswith(" none"))
+        # A missing one, as on a pull request opened before the workflow, is updated, which brings the workflow in.
+        gh = StubGh([pull(57, merge="BEHIND", text="MISSING")])
+        self.tick(gh)
+        self.assertEqual([["pr", "update-branch", "57", "--repo", REPOSITORY]], gh.writes())
 
 
 class OutOfStepTest(FixtureTestCase):
@@ -1862,7 +2045,9 @@ class ShapeTest(unittest.TestCase):
             key: value for key, value in job("unused", "failure", failed_step="Set up job").items() if key != "name"
         }
         found = shepherd.pull_of(pull(20, state="FAILURE"))
-        judged = shepherd.judge(self.client(run_view([nameless]), [{"databaseId": RUN}]), "owner/repo", found)
+        judged = shepherd.judge(
+            self.client(run_view([nameless]), [{"databaseId": RUN, "attempt": 1}]), "owner/repo", found, RUN
+        )
         self.assertEqual((1, "unnamed leg", "service"), (judged.attempt, judged.leg, judged.reason))
 
     def test_a_check_run_member_the_rollup_leaves_out_is_malformed_never_a_default(self) -> None:
@@ -1904,7 +2089,7 @@ class ShapeTest(unittest.TestCase):
 
     def test_a_newer_run_missing_its_url_or_workflow_never_hides_behind_an_older_passing_run(self) -> None:
         older = rollup("SUCCESS", run=5)
-        self.assertEqual(shepherd.Check("SUCCESS", 5, 1.0), shepherd.required_check(older))
+        self.assertEqual(shepherd.Check("SUCCESS", 5, 1.0, 9), shepherd.required_check(older))
         newer = check_run("Validation", 6, status="COMPLETED", conclusion="FAILURE")
         self.assertEqual("FAILURE", shepherd.required_check([*older, newer]).state)
         for key in ("detailsUrl", "workflowName"):
@@ -1913,6 +2098,9 @@ class ShapeTest(unittest.TestCase):
                 self.malformed(f"a check without its {key}", shepherd.required_check, [*older, cut])
         nameless = {**newer, "detailsUrl": "https://github.com/owner/repo/checks/6"}
         self.malformed("a Validation check whose URL names no run", shepherd.required_check, [*older, nameless])
+        oversized = text_check("FAILURE", TEXT_RUN, TEXT_JOB)
+        oversized["detailsUrl"] = f"https://github.com/{REPOSITORY}/actions/runs/{TEXT_RUN}/job/{'9' * 4301}"
+        self.malformed("a job id that is too long", shepherd.required_check, [oversized], TEXT_CHECK)
 
     def test_the_recorded_rollup_reads_its_newest_validation_run(self) -> None:
         # The newer run's legs are running and one of them finished; without them, the older run's required check.
@@ -1921,7 +2109,7 @@ class ShapeTest(unittest.TestCase):
         found = shepherd.pull_of({**pull(20), "statusCheckRollup": recorded})
         self.assertEqual(shepherd.Check("PENDING", 41539269343, 1 / 3), found.check)
         older = [entry for entry in recorded if "/41539269343/" not in entry["detailsUrl"]]
-        self.assertEqual(shepherd.Check("FAILURE", 41537256430, 1.0), shepherd.required_check(older))
+        self.assertEqual(shepherd.Check("FAILURE", 41537256430, 1.0, 125596181735), shepherd.required_check(older))
 
     def test_a_check_no_workflow_reports_neither_satisfies_nor_blocks_the_required_check(self) -> None:
         # The recorded code scanning check, under its own name and under the required check's, with each URL an app
@@ -1955,7 +2143,7 @@ class ShapeTest(unittest.TestCase):
 
     def test_a_commit_status_is_passed_over_and_a_check_of_another_kind_is_malformed(self) -> None:
         status = {"__typename": "StatusContext", "context": "ci/other", "state": "FAILURE"}
-        self.assertEqual(shepherd.Check("SUCCESS", RUN, 1.0), shepherd.required_check([status, *rollup("SUCCESS")]))
+        self.assertEqual(shepherd.Check("SUCCESS", RUN, 1.0, 9), shepherd.required_check([status, *rollup("SUCCESS")]))
         other = {**check_run("Validation"), "__typename": "Annotation"}
         self.malformed("a check of a kind the shepherd does not know, 'Annotation'", shepherd.required_check, [other])
 
@@ -1986,8 +2174,8 @@ class ShapeTest(unittest.TestCase):
                     del run["attempt"]
                 else:
                     run["attempt"] = value
-                client = self.client(run, [{"databaseId": RUN}])
-                self.malformed("a workflow run without its attempt", shepherd.judge, client, "owner/repo", found)
+                client = self.client(run, [{"databaseId": RUN, "attempt": 1}])
+                self.malformed("a workflow run without its attempt", shepherd.judge, client, "owner/repo", found, RUN)
             with self.subTest(member="conclusion", value=value):
                 run = run_view([failed])
                 leg = dict(failed)
@@ -1996,15 +2184,17 @@ class ShapeTest(unittest.TestCase):
                     del leg["conclusion"]
                 else:
                     run["conclusion"] = leg["conclusion"] = value
-                client = self.client(run, [{"databaseId": RUN}])
-                self.malformed("a workflow run without its conclusion", shepherd.judge, client, "owner/repo", found)
-                client = self.client(run_view([leg]), [{"databaseId": RUN}])
-                self.malformed("a job without its conclusion", shepherd.judge, client, "owner/repo", found)
+                client = self.client(run, [{"databaseId": RUN, "attempt": 1}])
+                self.malformed(
+                    "a workflow run without its conclusion", shepherd.judge, client, "owner/repo", found, RUN
+                )
+                client = self.client(run_view([leg]), [{"databaseId": RUN, "attempt": 1}])
+                self.malformed("a job without its conclusion", shepherd.judge, client, "owner/repo", found, RUN)
 
     def test_a_failed_validation_leg_reads_its_log_by_the_job_id(self) -> None:
         failed = job("Linux shard 1/4", "failure", number=8)
         found = shepherd.pull_of(pull(20, state="FAILURE"))
-        shepherd.judge(self.client(run_view([failed]), [{"databaseId": RUN}]), "owner/repo", found)
+        shepherd.judge(self.client(run_view([failed]), [{"databaseId": RUN, "attempt": 1}]), "owner/repo", found, RUN)
         logs = [command for command in self.commands if "--log-failed" in command]
         self.assertEqual(
             [["run", "view", "--repo", "owner/repo", "--job", "8", "--log-failed"]], [log[-7:] for log in logs]
@@ -2047,7 +2237,14 @@ class ShapeTest(unittest.TestCase):
             with self.subTest(change=change):
                 run = {**run_view([failed]), **change}
                 found = shepherd.pull_of(pull(20, state="FAILURE"))
-                self.malformed(reason, shepherd.judge, self.client(run, [{"databaseId": RUN}]), "owner/repo", found)
+                self.malformed(
+                    reason,
+                    shepherd.judge,
+                    self.client(run, [{"databaseId": RUN, "attempt": 1}]),
+                    "owner/repo",
+                    found,
+                    RUN,
+                )
 
     def test_a_merged_listing_of_another_shape_is_malformed(self) -> None:
         merged = {"number": 5, "headRefName": "fix/done", "headRefOid": HEAD}
@@ -2065,14 +2262,22 @@ class ShapeTest(unittest.TestCase):
         self.assertEqual([shepherd.Merged(5, "fix/done", HEAD), shepherd.Merged(6, "fix/two", "")], found)
 
     def test_a_run_listing_of_another_shape_is_malformed(self) -> None:
-        for listing, reason in (
+        unread = "a workflow run without its integer id or its attempt"
+        cases: list[tuple[list[object], str]] = [
             (["7001"], "a workflow run listing that is not a list of objects"),
-            ([{"databaseId": "7001"}], "a workflow run without its integer id"),
-            ([{"databaseId": True}], "a workflow run without its integer id"),
-        ):
+            ([{"databaseId": "7001", "attempt": 1}], unread),
+            ([{"databaseId": True, "attempt": 1}], unread),
+            # The attempts count the head's reruns, so one GitHub leaves out or gives of another kind is never a first.
+            ([{"databaseId": 7001}], unread),
+        ]
+        attempts: tuple[object, ...] = (0, None, "2", True)
+        cases += [([{"databaseId": 7001, "attempt": attempt}], unread) for attempt in attempts]
+        for listing, reason in cases:
             with self.subTest(listing=listing):
-                self.malformed(reason, shepherd.newest_run, self.client(runs=listing), "o/r", HEAD)
-        self.assertEqual(0, shepherd.newest_run(self.client(runs=[]), "o/r", HEAD))
+                self.malformed(reason, shepherd.head_runs, self.client(runs=listing), "o/r", HEAD)
+        self.assertEqual((0, 0), shepherd.head_runs(self.client(runs=[]), "o/r", HEAD))
+        listed = [{"databaseId": 7002, "attempt": 1}, {"databaseId": 7001, "attempt": 3}]
+        self.assertEqual((7002, 2), shepherd.head_runs(self.client(runs=listed), "o/r", HEAD))
 
 
 class JudgementTest(FixtureTestCase):
@@ -2137,13 +2342,13 @@ class JudgementTest(FixtureTestCase):
         # A rerun of the older run starts its required check after the newer run's.
         older = [{**entry, "startedAt": "2026-10-17"} for entry in rollup("CANCELLED")]
         self.assertEqual(
-            shepherd.Check("SUCCESS", RUN + 1, 1.0), shepherd.required_check([*older, *rollup(run=RUN + 1)])
+            shepherd.Check("SUCCESS", RUN + 1, 1.0, 9), shepherd.required_check([*older, *rollup(run=RUN + 1)])
         )
         entry = {**pull(20), "statusCheckRollup": newer_pending}
         gh = StubGh([entry])
         status, lines = self.tick(gh)
         self.assertEqual(0, status)
-        self.assertTrue(self.line(lines, "PR #20 ").endswith(" Validation PENDING none"))
+        self.assertTrue(self.line(lines, "PR #20 ").endswith(" Validation PENDING title-and-body SUCCESS none"))
         self.assertFalse(any(call[1:3] == ["run", "view"] for call in gh.calls))
 
     def test_a_termination_is_rerun(self) -> None:
@@ -2255,6 +2460,43 @@ class JudgementTest(FixtureTestCase):
         )
         self.assertEqual([], gh.writes())
 
+    def test_a_rerun_case_on_a_head_an_earlier_run_of_which_was_rerun_is_left_to_judgment(self) -> None:
+        # An edit of the body or title starts a new run on the same head at attempt 1; the rerun its earlier run had
+        # still spends the head's one.
+        failed = [job("Windows shard 2/4", "failure")]
+        gh = StubGh(
+            [pull(20, state="FAILURE")],
+            runs={RUN - 1: run_view(failed, attempt=2), RUN: run_view(failed)},
+            logs={1: failed_log(TERMINATED_BLOCK)},
+        )
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertEqual(
+            f'RERUN_SPENT #20 run {RUN} attempt 1 termination leg "Windows shard 2/4"', self.line(lines, "RERUN_SPENT ")
+        )
+        self.assertEqual([], gh.writes())
+        # Without the earlier rerun, the newest run's failure is the head's first and is rerun.
+        gh = StubGh(
+            [pull(20, state="FAILURE")],
+            runs={RUN - 1: run_view(failed), RUN: run_view(failed)},
+            logs={1: failed_log(TERMINATED_BLOCK)},
+        )
+        status, lines = self.tick(gh)
+        self.assertEqual(0, status)
+        self.assert_rerun(lines, gh, "termination", "Windows shard 2/4")
+
+    def test_a_rerun_case_on_a_head_with_more_runs_than_are_listed_is_left_to_judgment(self) -> None:
+        # Past the listing's cut, the runs whose reruns cannot be counted might have spent the head's one.
+        failed = [job("Windows shard 2/4", "failure")]
+        runs = {RUN - offset: run_view(failed) for offset in range(shepherd.RUNS_LISTED + 1)}
+        gh = StubGh([pull(20, state="FAILURE")], runs=runs, logs={1: failed_log(TERMINATED_BLOCK)})
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertEqual(
+            f'RERUN_SPENT #20 run {RUN} attempt 1 termination leg "Windows shard 2/4"', self.line(lines, "RERUN_SPENT ")
+        )
+        self.assertEqual([], gh.writes())
+
     def test_a_spent_rerun_whose_branch_a_line_cannot_print_as_it_is_is_named_unprintable_after_it(self) -> None:
         # The skill treats a spent rerun it reads as the change's as a defect, messaging the session holding the branch.
         hidden = "fix/zero" + chr(0x200D) + "width"
@@ -2270,7 +2512,7 @@ class JudgementTest(FixtureTestCase):
         self.assertEqual("UNPRINTABLE_BRANCH #20 fix/zero" + chr(92) + "u200dwidth", lines[lines.index(spent) + 1])
         self.assertEqual([], gh.writes())
 
-    def test_a_validation_check_naming_no_run_ends_the_tick_and_a_red_check_without_one_is_a_defect(self) -> None:
+    def test_a_validation_check_naming_no_run_ends_the_tick(self) -> None:
         # Its run cannot be ordered against the head's other runs, so the listing is malformed: read as run 0, it hid a
         # newer run and fed the update gate.
         entry = pull(20, state="FAILURE", armed=False)
@@ -2284,11 +2526,6 @@ class JudgementTest(FixtureTestCase):
             lines[-1],
         )
         self.assertEqual([], gh.writes())
-        found = dataclasses.replace(shepherd.pull_of(pull(20, state="FAILURE")), check=shepherd.Check("FAILURE", None))
-        judged = shepherd.judge(
-            GitHubClient(lambda command: CommandResult(1, "", "unused"), backoff=NO_WAIT), "o/r", found
-        )
-        self.assertEqual(("defect", "the check names no workflow run"), (judged.kind, judged.check))
 
     def test_a_judgment_that_cannot_read_the_run_is_named(self) -> None:
         status, lines = self.tick(StubGh([pull(20, state="FAILURE")], failing=["run view"]))
@@ -2531,6 +2768,16 @@ class MergedTest(FixtureTestCase):
             [f'MERGED #14 worktree "{reused.as_posix()}" branch fix/reused'], self.merged_lines(StubGh(merged=merged))
         )
 
+    def test_a_detached_worktree_whose_pull_request_s_branch_is_not_local_names_no_branch(self) -> None:
+        detached = self.add_worktree("detached", "fix/detached")
+        head = self.commit_in(detached, "detached")
+        git("switch", "-q", "--detach", directory=detached)
+        git("branch", "-q", "-D", "fix/detached", directory=self.hub)
+        merged = [{"number": 40, "headRefName": "fix/detached", "headRefOid": head}]
+        status, lines = self.tick(StubGh(merged=merged), dry_run=True)
+        self.assertEqual(0, status)
+        self.assertEqual(f'MERGED #40 worktree "{detached.as_posix()}"', self.line(lines, "MERGED "))
+
     def test_a_worktree_at_main_that_reuses_a_merged_branch_s_name_is_not_named(self) -> None:
         self.assert_a_reused_name_is_not_named(own_commit=False)
 
@@ -2627,7 +2874,7 @@ class MergedTest(FixtureTestCase):
         broken = GitResult(128, "", "fatal: bad config line 1 in file .git/config\n")
         head = git("rev-parse", "HEAD", directory=self.hub)
         for name, call in (
-            ("the origin URL", lambda: shepherd.locate(self.answering("--get", broken), self.hub)),
+            ("the origin URL", lambda: shepherd.locate(self.answering("--get-all", broken), self.hub)),
             ("the hub's branch", lambda: shepherd.fast_forward(self.answering("symbolic-ref", broken), self.hub, True)),
             ("origin's main", lambda: shepherd.own_history(self.answering("--verify", broken), self.hub, [head], head)),
         ):
@@ -2982,7 +3229,6 @@ class PremergeReviewTest(FixtureTestCase):
         first = git("rev-parse", "main", directory=self.hub)
         cases = {
             "a refused call": ("gh: Validation Failed (HTTP 422)", first),
-            "a lost login": ("HTTP 401: Bad credentials", first),
             "a base GitHub does not hold": (None, "c" * 40),
         }
         for name, (failure, base) in cases.items():
@@ -2998,6 +3244,22 @@ class PremergeReviewTest(FixtureTestCase):
                     [line for line in lines if line.startswith("REVIEW")],
                 )
                 self.assertNotEqual([], self.compares(gh))
+
+    def test_a_github_failure_every_comparison_meets_is_named_and_starts_no_review(self) -> None:
+        own, _, _ = self.topic()
+        first = git("rev-parse", "main", directory=self.hub)
+        gh = StubGh([pull(64, head=own), pull(65, head=own)])
+        gh.compare_failure = "HTTP 401: Bad credentials"
+        _, lines, _ = self.review_tick(gh, {64: reviewed(own, base=first)})
+        review = [line for line in lines if line.startswith("REVIEW")]
+        self.assertEqual(
+            [f"REVIEW_DUE #65 fix/topic-65 head {own[:7]} first", "REVIEW_ARGUMENTS --pull owner/repo#65"],
+            [line for line in review if not line.startswith("REVIEW_UNCOMPARED")],
+        )
+        uncompared = self.line(review, "REVIEW_UNCOMPARED ")
+        self.assertTrue(uncompared.startswith(f"REVIEW_UNCOMPARED #64 fix/topic-64 head {own[:7]} "), uncompared)
+        self.assertIn("Bad credentials", uncompared)
+        self.assertNotEqual([], self.compares(gh))
 
     def test_with_no_base_to_read_only_a_legacy_review_of_the_head_covers_it(self) -> None:
         gh = StubGh()

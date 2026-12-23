@@ -27,6 +27,7 @@ from python_checks import (
 )
 from python_names import TYPE_PARAMETERS
 from skill_roots import SKILL_CORE
+from suite_names import is_suite_name
 from validation_support import (
     COMPUTED_NAME,
     MODULE_LOADERS,
@@ -1435,7 +1436,7 @@ def _derived_paths(core: Path, siblings: tuple[Path, ...]) -> list[tuple[Path, P
         (folder, path)
         for folder in (core, *siblings)
         for path in file_presence.matching(folder, "*.py")
-        if not path.name.startswith("test_") and not (folder == core and path.stem == TREE_READER_MODULE)
+        if not is_suite_name(path.name) and not (folder == core and path.stem == TREE_READER_MODULE)
     ]
 
 
@@ -1480,7 +1481,7 @@ def core_table_problems(core: Path, siblings: tuple[Path, ...] = ()) -> list[str
         (folder, path)
         for folder in (core, *siblings)
         for path in file_presence.matching(folder, "*.py")
-        if not path.name.startswith("test_")
+        if not is_suite_name(path.name)
     ]
     for folder, path in paths:
         for _, _, tree in python_trees([path], folder, []):
@@ -1507,7 +1508,7 @@ def sibling_folders(root: Path, trees: list[ast.Module]) -> tuple[Path, ...]:
         if name in found:
             continue
         found[name] = folder = root / "skills" / name / "scripts"
-        paths = [path for path in file_presence.matching(folder, "*.py") if not path.name.startswith("test_")]
+        paths = [path for path in file_presence.matching(folder, "*.py") if not is_suite_name(path.name)]
         for _, _, tree in python_trees(paths, folder, []):
             pending += [named for named in scripts_put_on_path(tree) if named not in found and named != SKILL_CORE]
     return tuple(found[name] for name in sorted(found))
@@ -1552,7 +1553,7 @@ def _tree_read_scanned_files(root: Path) -> list[Path]:
         path
         for folder in TREE_READ_SKILLS
         for path in file_presence.matching(root / folder, "*.py")
-        if not path.name.startswith("test_")
+        if not is_suite_name(path.name)
     ]
 
 
@@ -1775,7 +1776,7 @@ def tree_read_problems(root: Path) -> list[str]:
     problems += [
         f"{folder.relative_to(root).as_posix()}: {SIBLING_SCRIPTS_PROBLEM}"
         for folder in siblings
-        if not any(not path.name.startswith("test_") for path in file_presence.matching(folder, "*.py"))
+        if not any(not is_suite_name(path.name) for path in file_presence.matching(folder, "*.py"))
     ]
     helpers = core_reads(core, siblings)
     problems += core_table_problems(core, repository_siblings())

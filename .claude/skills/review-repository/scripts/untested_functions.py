@@ -9,13 +9,16 @@ or Bash file at the head, except a suite and anything under tests/fixtures/, whi
 this repository's code. Its definitions are Python's module-level functions and classes (those in a module-level
 `if`, `try`, or `with` block included) and each class's methods, read through `ast`, leaving out a class that only
 declares fields or constants, as a dataclass, an enumeration, or an exception does, each PowerShell `function`
-whose keyword starts its line after only the blanks pwsh skips there, spanning to the brace that closes it, and each
+pwsh reads, outside its comments and strings, at a line's start or after a blank or the end of another statement,
+its name on that line or the next, spanning to the brace that closes it, its braces counted outside comments and
+strings, and each
 Bash function, read through ejryan89-skill-core's Bash grammar as Bash
 reads it, from the line Bash defines it on to the last line its body reads, so a brace in a string or a comment ends
 nothing and a header-shaped line in a here-document's body defines nothing. A definition changed when a line the diff
 adds sits inside it, or lines it removes sat inside it and held no definition of their own, so a change inside a
 method is the method's, not its class's; a removed definition is gone and needs no test, and a renamed one is the
-new name, changed.
+new name, changed. A PowerShell file's removed lines are read where they stood, in its base rebuilt from the head and
+the diff, so a header inside a comment or a string the lines around them open removes no definition.
 
 A test is a suite by validation's rule, at the head: a file under tests/ (outside tests/fixtures/) or a skill's
 scripts/ whose name or stem matches SUITE_NAMES in conditions.py, with a SCRIPT_SUFFIXES extension, so a test the
@@ -28,11 +31,13 @@ nothing, its comments included, and gets an `UNREADABLE <test>: <reason>` line o
 words the Bash grammar cannot read. A script's `main` also
 counts as named when a test names the script's file name outside a comment, since that test runs it. A test names a
 PowerShell or Bash function when it names the script's file name and, outside a comment, the function as a whole word
-(a PowerShell one ignoring case), since a test calls a shell function from a string. A PowerShell comment is a block
-comment or a line whose `#` follows only the blanks pwsh skips, as pwsh reads it, so a line whose `#` follows a file,
-group, record, or unit separator is code. Three stated limits, which no code here writes: a PowerShell header after
-another statement's end on its line, as `;function Foo {`, is not read; a NUL between `function` and the name is
-read as a blank, though pwsh reads it as the name's first character (`function\\0Foo` defines `\\0Foo`); and in a
+(a PowerShell one ignoring case), since a test calls a shell function from a string. A PowerShell comment is read as
+pwsh reads it: a `#` or `<#` that starts a token, outside a string, so a `<#` in a line comment or a string opens
+none, a comment after a command names nothing, and a `#` after a file, group, record, or unit separator is code.
+Stated limits, which no code here writes: in an expression, a `#` right after an operator or a variable's name, as
+`$a+#x`, opens a comment pwsh reads that is read as code; a subexpression `$(...)` inside a double-quoted string is
+read as the string's text; a NUL between `function` and the name is read as a blank, though pwsh reads it as the
+name's first character (`function\\0Foo` defines `\\0Foo`); and in a
 Python file with a lone CR, which Python ends a line at and git does not, a definition's lines are misread: Python
 numbers a line one higher than git for each lone CR before it, so the definition is matched to the wrong added lines
 and its `UNTESTED` line names a line git does not.
@@ -135,7 +140,7 @@ from conditions import (
 from console import failed_line, run_main
 from diff_paths import HUNK_HEADER
 from suite_names import SUITE_NAME_PATTERNS
-from text_lines import LINE_BREAK, program_lines
+from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts, program_lines
 
 DUPLICATION_ALLOWED = {
     "EXIT_CONTRACT_EXEMPT": (
@@ -164,33 +169,41 @@ MAX_LINE_RANGES = 10
 # The tests of an entry's file it names, where the reviewer looks for one that reaches the entry through a caller.
 MAX_RELATED_TESTS = 3
 
-# The readers of PowerShell's function headers, comments, and braces, which no reader owns: ejryan89-skill-core holds no
-# PowerShell grammar, so these read PowerShell itself, a limit shell_definitions states, while every Bash file's
-# functions are read through bash_syntax.
+# The reader of PowerShell's function headers, which no module owns: ejryan89-skill-core holds no PowerShell grammar,
+# so this module reads PowerShell's headers, comments, strings, and braces itself, held to pwsh's parser by its suite,
+# while every Bash file's functions are read through bash_syntax.
 LANGUAGE_READER_ALLOWED = {
     "POWERSHELL_HEADER": "reads a PowerShell `function` header; bash_syntax owns Bash, and no module owns PowerShell",
-    "POWERSHELL_COMMENT_LINE": "reads a PowerShell `#` comment line; bash_syntax owns Bash's, not PowerShell's",
-    "shell_definitions": "counts a PowerShell function's braces; Bash files go to bash_definitions and the grammar",
 }
 PYTHON_HEADER = re.compile(r"^\s*(?:async\s+def|def|class)\s+[A-Za-z_]")
-# The PowerShell readers below take as blanks the characters pwsh's parser skips there: a tab, a vertical tab, a form
-# feed, a space, U+0085, U+00A0, and Unicode's space, line, and paragraph separators. Python's `\s` also takes the file,
-# group, record, and unit separators U+001C-U+001F, after which pwsh reads a `#` or a `function` as part of a word, so
-# the line runs. test_untested_functions.py holds each to pwsh. Two stated limits, which no code here writes: a
-# header after another statement's end on its line, as `;function Foo {`, is not read; and a NUL between `function`
-# and the name is read as a blank, though pwsh reads it as the name's first character (`function\0Foo` defines
-# `\0Foo`), so the function is still named, without the NUL, rather than left unread.
+# The PowerShell readers below take as blanks the characters pwsh's parser skips: a tab, a vertical tab, a form feed, a
+# space, U+0085, U+00A0, and Unicode's space, line, and paragraph separators. Python's `\s` also takes the file, group,
+# record, and unit separators U+001C-U+001F, after which pwsh reads a `#` or a `function` as part of a word, so the
+# line runs. test_untested_functions.py holds each to pwsh.
+POWERSHELL_BLANKS = (
+    "\t\v\f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004"
+    "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
+# The characters after which a command's `#` or `<#` opens a comment, beside a blank and a line break, as pwsh reads
+# `Invoke-A;#x`. In an expression pwsh opens one after more of them, as after an operator in `$a+#x`, and after a
+# variable's name in `$a#x`; there this reads the comment as code, a stated limit no code here writes.
+POWERSHELL_COMMENT_AFTER = frozenset("&(),;{|}")
+# The quotes pwsh reads as a string's single and double quote, the typographic ones included.
+POWERSHELL_SINGLE_QUOTES = frozenset("'\u2018\u2019\u201a\u201b")
+POWERSHELL_DOUBLE_QUOTES = frozenset('"\u201c\u201d\u201e')
+# A `function` header, read in a text whose comments and strings are blanked: the keyword as a word that starts the
+# text, a line, or follows a blank or the end of another statement, as pwsh reads `Set-StrictMode; function Foo`; then
+# blanks or line breaks, so the name may be on the next line; then the name. A NUL between `function` and the name is
+# read as a blank, though pwsh reads it as the name's first character (`function\0Foo` defines `\0Foo`), a stated
+# limit, so the function is still named, without the NUL, rather than left unread.
 POWERSHELL_HEADER = re.compile(
-    r"^[\t\v\f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*function"
-    r"[\x00\t\v\f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+"
+    r"(?<![^\r\n\t\v\f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000)+,;{}])function"
+    r"[\x00\r\n\t\v\f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+"
     r"(?:(?:global|script|local|private):)?([A-Za-z_][\w-]*)",
     re.IGNORECASE,
 )
-# A PowerShell line comment's line, which ejryan89-skill-core has no PowerShell grammar to read.
-POWERSHELL_COMMENT_LINE = re.compile(r"^[\t\v\f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*#")
 # A call: a dotted name, not itself an attribute of something else, followed by its opening parenthesis.
 CALL = re.compile(r"(?<![\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\(")
-POWERSHELL_BLOCK_COMMENT = re.compile(r"<#.*?#>", re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -214,6 +227,7 @@ class FileChange:
     head: Path  # where the snapshot holds it
     hunks: list[Hunk] = field(default_factory=list)  # in diff order
     added: dict[int, Hunk] = field(default_factory=dict)  # each non-blank added head line, and its hunk
+    inserted: set[int] = field(default_factory=set)  # every added head line, a blank one included
     removals: list[Removal] = field(default_factory=list)
     # each added head line in the run that directly follows a removed block, and the lines that block removed
     replaced: dict[int, tuple[str, ...]] = field(default_factory=dict)
@@ -286,7 +300,9 @@ def _read_hunk(change: FileChange, line_number: int, lines: list[str]) -> None:
             replacing, removed = tuple(removed), []
         if marker == " ":
             replacing = ()
-        elif body.strip():
+        else:
+            change.inserted.add(line_number)
+        if marker == "+" and body.strip():
             change.added[line_number] = hunk
             if replacing:
                 change.replaced[line_number] = replacing
@@ -349,33 +365,165 @@ def python_definitions(path: str, text: str) -> list[Definition]:
     return found
 
 
-def _powershell_header(line: str) -> str | None:
-    match = POWERSHELL_HEADER.match(line)
-    return match.group(1) if match else None
+def _powershell_string_end(text: str, start: int) -> int:
+    """Where the quoted string or here-string that opens at `start` ends, past its closing quote, or the text's end.
+    A here-string's `@'` or `@"` followed by more than blanks on its line is read, as pwsh reads it, as a here-string
+    that ends there, an error pwsh reports."""
+    if text[start] == "@":
+        closing = POWERSHELL_SINGLE_QUOTES if text[start + 1] in POWERSHELL_SINGLE_QUOTES else POWERSHELL_DOUBLE_QUOTES
+        line_end = re.compile(r"[\r\n]").search(text, start + 2)
+        if line_end is None:
+            return len(text)
+        if text[start + 2 : line_end.start()].strip(POWERSHELL_BLANKS):
+            return line_end.start()
+        for match in re.finditer(r"[\r\n](.)@", text[line_end.start() :]):
+            if match.group(1) in closing:
+                return line_end.start() + match.end()
+        return len(text)
+    single = text[start] in POWERSHELL_SINGLE_QUOTES
+    closing = POWERSHELL_SINGLE_QUOTES if single else POWERSHELL_DOUBLE_QUOTES
+    index = start + 1
+    while index < len(text):
+        char = text[index]
+        if char == "`" and not single:
+            index += 2
+            continue
+        if char in closing:
+            if index + 1 < len(text) and text[index + 1] in closing:
+                index += 2  # a doubled quote is the quote itself
+                continue
+            return index + 1
+        index += 1
+    return len(text)
+
+
+def _powershell_spans(text: str) -> list[tuple[int, int, bool]]:
+    """The spans pwsh reads as comments and as strings, each `(start, end, is_comment)`, in order. A comment opens with
+    `#` or `<#` where a token starts: at the text's start, after a line break or a blank, right after a string or
+    another comment, or after one of POWERSHELL_COMMENT_AFTER. A line comment ends at the line's end, CR or LF, and
+    a block comment past its `#>`. A string is single-quoted, with a doubled quote for the quote, double-quoted, with
+    a backtick escaping the next character, or a here-string, `@'` or `@"` at its line's end to a line that starts
+    with the quote and `@`. A backtick outside a string escapes the next character. A stated limit, which no code
+    here writes: a subexpression `$(...)` inside a double-quoted string is read as the string's text, not as code."""
+    spans: list[tuple[int, int, bool]] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        before = text[index - 1] if index else "\n"
+        starts = (
+            before in "\r\n"
+            or before in POWERSHELL_BLANKS
+            or before in POWERSHELL_COMMENT_AFTER
+            or bool(spans and spans[-1][1] == index)
+        )
+        if char == "`":
+            index += 2
+        elif starts and (char == "#" or text.startswith("<#", index)):
+            if char == "#":
+                line_end = re.compile(r"[\r\n]").search(text, index)
+                end = len(text) if line_end is None else line_end.start()
+            else:
+                closing = text.find("#>", index + 2)
+                end = len(text) if closing < 0 else closing + 2
+            spans.append((index, end, True))
+            index = end
+        elif (
+            char in POWERSHELL_SINGLE_QUOTES
+            or char in POWERSHELL_DOUBLE_QUOTES
+            or (char == "@" and text[index + 1 : index + 2] in {*POWERSHELL_SINGLE_QUOTES, *POWERSHELL_DOUBLE_QUOTES})
+        ):
+            end = _powershell_string_end(text, index)
+            spans.append((index, end, False))
+            index = end
+        else:
+            index += 1
+    return spans
+
+
+def _powershell_blanked(text: str, strings: bool) -> str:
+    """`text` with each comment, and each string when `strings` is true, replaced by spaces, its line breaks kept, so
+    every other character keeps its line and column."""
+    parts: list[str] = []
+    last = 0
+    for start, end, is_comment in _powershell_spans(text):
+        if is_comment or strings:
+            parts += [text[last:start], re.sub(r"[^\r\n]", " ", text[start:end])]
+            last = end
+    return "".join([*parts, text[last:]])
+
+
+def _powershell_extent(code: str, start: int) -> int:
+    """The offset of the brace that closes the first block opened at or after `start` in blanked code, or -1."""
+    depth, opened = 0, False
+    for index in range(start, len(code)):
+        if code[index] == "{":
+            depth, opened = depth + 1, True
+        elif code[index] == "}":
+            depth -= 1
+            if opened and depth <= 0:
+                return index
+    return -1
+
+
+def powershell_headers(text: str) -> list[tuple[int, str]]:
+    """Each `function` header pwsh reads in a PowerShell text: the offset of its keyword and the function's name."""
+    code = _powershell_blanked(text, strings=True)
+    return [(match.start(), match.group(1)) for match in POWERSHELL_HEADER.finditer(code)]
 
 
 def shell_definitions(path: str, text: str) -> list[Definition]:
-    """A PowerShell or Bash file's functions: a Bash file's as bash_definitions reads them, and a PowerShell file's each
-    to the brace that closes it, or to the end of the file, counting every brace, a limit: ejryan89-skill-core has no
-    PowerShell grammar, so a brace in a string or a comment counts too."""
+    """A PowerShell or Bash file's functions: a Bash file's as bash_definitions reads them, and a PowerShell file's
+    each from its `function` keyword's line to the brace that closes it, or to the end of the file, its braces counted
+    outside its comments and strings. Lines are counted at LF, as git numbers them."""
     if not path.endswith(".ps1"):
         return bash_definitions(path, text)
+    code = _powershell_blanked(text, strings=True)
     lines = text.split("\n")
+    starts = line_starts(code, LINE_FEED)
     found: list[Definition] = []
-    for index, line in enumerate(lines):
-        name = _powershell_header(line)
-        if name is None:
-            continue
-        depth, opened, end = 0, False, len(lines)
-        for offset, body in enumerate(lines[index:]):
-            depth += body.count("{") - body.count("}")
-            opened = opened or "{" in body
-            if opened and depth <= 0:
-                end = index + offset + 1
-                break
-        column = len(line) - len(line.lstrip())
-        found.append(Definition(path, name, "function", index + 1, index + 1, end, end, column))
+    for match in POWERSHELL_HEADER.finditer(code):
+        line = line_index(starts, match.start()) + 1
+        closing = _powershell_extent(code, match.end())
+        end = len(lines) if closing < 0 else line_index(starts, closing) + 1
+        header = lines[line - 1]
+        column = len(header) - len(header.lstrip())
+        found.append(Definition(path, match.group(1), "function", line, line, end, end, column))
     return found
+
+
+def base_text(change: FileChange, head: str) -> tuple[str, list[range]]:
+    """The file before the change, rebuilt from its head text and the diff: each head line the diff adds left out, and
+    each removed block put back before the head line it preceded; and the base lines, counted from 0, each removal
+    holds, in the change's order."""
+    head_lines = head.split("\n")
+    blocks: dict[int, list[int]] = {}
+    for index, removal in enumerate(change.removals):
+        blocks.setdefault(removal.before, []).append(index)
+    base: list[str] = []
+    held: dict[int, range] = {}
+
+    def put_back(before: int) -> None:
+        for index in blocks.pop(before, []):
+            held[index] = range(len(base), len(base) + len(change.removals[index].lines))
+            base.extend(change.removals[index].lines)
+
+    for number, line in enumerate(head_lines, 1):
+        put_back(number)
+        if number not in change.inserted:
+            base.append(line)
+    for before in sorted(blocks):
+        put_back(before)
+    return "\n".join(base), [held[index] for index in range(len(change.removals))]
+
+
+def powershell_removed_definitions(change: FileChange, head: str) -> set[int]:
+    """The indexes of the change's removals that held a PowerShell `function` keyword of their own, read where the
+    removed lines stood in the base, so a header inside a comment or string the lines around them open is none, and
+    one after a string they open and close is one."""
+    base, held = base_text(change, head)
+    starts = line_starts(base, LINE_FEED)
+    keywords = [line_index(starts, offset) for offset, _ in powershell_headers(base)]
+    return {index for index, lines in enumerate(held) if any(line in lines for line in keywords)}
 
 
 def bash_definitions(path: str, text: str) -> list[Definition]:
@@ -395,13 +543,12 @@ def bash_definitions(path: str, text: str) -> list[Definition]:
 
 
 def _removes_definition(path: str, lines: Sequence[str]) -> bool:
-    """Whether removed lines held a definition of their own: a Python or PowerShell header on any of them, or a Bash
+    """Whether removed Python or Bash lines held a definition of their own: a Python header on any of them, or a Bash
     function the grammar reads in them whole. Removed Bash lines the grammar cannot read, as a header without its body,
-    hold none, so the removal is a change to the definition around it, which is listed rather than passed over."""
+    hold none, so the removal is a change to the definition around it, which is listed rather than passed over. A
+    PowerShell file's removals are read in the base, by powershell_removed_definitions."""
     if path.endswith(".py"):
         return any(PYTHON_HEADER.match(line) for line in lines)
-    if path.endswith(".ps1"):
-        return any(_powershell_header(line) is not None for line in lines)
     try:
         return any(isinstance(command, FunctionDefinition) for command in every_command("\n".join(lines)))
     except ValueError:
@@ -426,17 +573,19 @@ class Changed:
     hunk: Hunk | None
 
 
-def changed_definitions(change: FileChange, definitions: list[Definition]) -> dict[Definition, Changed]:
-    """Each definition the change adds a line to or removes lines from inside, with the head lines it adds there."""
+def changed_definitions(change: FileChange, definitions: list[Definition], head: str) -> dict[Definition, Changed]:
+    """Each definition the change adds a line to or removes lines from inside, with the head lines it adds there.
+    `head` is the file's text at the head, from which a PowerShell file's base is rebuilt."""
     changed: dict[Definition, Changed] = {}
+    defining = powershell_removed_definitions(change, head) if change.path.endswith(".ps1") else set()
     for line in sorted(change.added):
         inside = _innermost(item for item in definitions if item.start <= line <= item.end)
         if inside is not None:
             changed.setdefault(inside, Changed([], change.added[line])).added.append(line)
-    for removal in change.removals:
+    for index, removal in enumerate(change.removals):
         if not any(text.strip() for text in removal.lines):
             continue
-        if _removes_definition(change.path, removal.lines):
+        if index in defining or (not change.path.endswith(".ps1") and _removes_definition(change.path, removal.lines)):
             continue  # a definition removed, which needs no test, or one moved, whose new place is an added line
         above, below, indent = removal.before - 1, removal.before, _indent(removal.lines)
         # Inside means between two of its lines, or after its last one and indented as its body is.
@@ -511,9 +660,8 @@ def _code_text(path: str, text: str) -> str:
         tokens = tokenize.generate_tokens(io.StringIO(text, newline=None).readline)
         return " ".join(token.string for token in tokens if token.type != tokenize.COMMENT)
     if path.endswith(".ps1"):
-        # PowerShell ends a line at CR, LF, and CRLF, so a call after a lone CR that ends a comment is code.
-        text = "\n".join(LINE_BREAK.split(POWERSHELL_BLOCK_COMMENT.sub(" ", text)))
-        return "\n".join(line for line in text.split("\n") if not POWERSHELL_COMMENT_LINE.match(line))
+        # PowerShell ends a line comment at CR as at LF, so a call after a lone CR that ends a comment is code.
+        return "\n".join(LINE_BREAK.split(_powershell_blanked(text, strings=False)))
     # Bash ends a comment at LF alone, so it runs on through a lone CR, and a `#` inside a word starts none.
     return uncommented_text(text)
 
@@ -826,15 +974,14 @@ def entries(root: Path, files: list[FileChange], unreadable: dict[str, str] | No
         # The diff's hunks number a line as git does, ending it at LF alone, so a CRLF is one line end and a lone CR
         # part of its line; each reader below splits the text at LF to number its lines the same way. Python's parser
         # ends a line at a lone CR too, so a Python file holding one is numbered past git's hunks after it; no file
-        # here holds one. A stated limit: a PowerShell function whose header follows a lone CR is not found by
-        # shell_definitions, which splits at LF to keep git's numbering.
+        # here holds one. A PowerShell header after a lone CR is read, and numbered at LF as git numbers it.
         text = change.head.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
         try:
             definitions = _definitions(change.path, text)
         except (SyntaxError, ValueError) as error:
             blocks.append(f"UNPARSED {change.path}: {failed_line(error).removeprefix('FAILED ')}\n")
             continue
-        changed = changed_definitions(change, definitions)
+        changed = changed_definitions(change, definitions, text)
         if change.copied_from is not None:
             # The checkout route's diff gives a copy as an added file, every line added, so every definition it
             # holds is changed; its hunks here hold only its changes against its source, so read it whole.
