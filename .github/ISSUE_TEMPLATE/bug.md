@@ -43,8 +43,9 @@ assignees: ''
 
 ## Commit and environment
 
-<!-- The output of python deploy.py check, run in the clone the skills were deployed from: it names the deployed
-     commit and the versions of Python, Git, PowerShell, ShellCheck, gh, Claude Code, Codex, and Copilot CLI.
+<!-- The output of python deploy.py check (python3 on macOS and Linux), run in the clone the skills were deployed
+     from: it names the deployed commit and the versions of Python, Git, PowerShell, ShellCheck, gh, Claude Code,
+     Codex, and Copilot CLI.
      Below it, name the runtime the problem showed in and the model the skill ran on, since several skills behave
      differently by model. -->
 
