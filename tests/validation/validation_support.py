@@ -1014,8 +1014,35 @@ class CallableResolver:
                 names.update(parent.bindings)
                 parent = parent.parent
             walk: AliasWalk = MemoizedWalk(self._name, "")
+            read: set[int] = set()
+            for name in sorted(names):
+                # Each value a name leads through is read deepest first, so each read finds the next one's answer
+                # kept, and a run of rebindings, one statement each, never recurses once per binding.
+                for value in reversed(self._alias_chain(name, scope, read)):
+                    walk(value)
+                    read.add(id(value))
             self._aliases[id(scope)] = {name: self._bound_name(name, scope, walk) for name in names}
         return self._aliases[id(scope)]
+
+    def _alias_chain(self, name: str, scope: _NameScope, read: set[int]) -> list[ast.expr]:
+        """The values _bound_name reads a name through, in the order it meets them: the name's one value, a name or an
+        attribute, then the value of the name that value starts from, and so on, until a value of another kind, a
+        name bound more or less than once, a value met before, or one in `read`, which the walk has read already."""
+        chain: list[ast.expr] = []
+        seen: set[int] = set()
+        while (owner := scope.owner(name)) is not None and len(values := owner.bindings[name]) == 1:
+            value = values[0]
+            if not isinstance(value, ast.Name | ast.Attribute) or id(value) in seen or id(value) in read:
+                break
+            seen.add(id(value))
+            chain.append(value)
+            base: ast.expr = value
+            while isinstance(base, ast.Attribute):
+                base = base.value
+            if not isinstance(base, ast.Name):
+                break
+            name, scope = base.id, self.scopes[id(base)]
+        return chain
 
     def name(self, node: ast.AST) -> str:
         return qualified_name(node, self.aliases(node))
@@ -1411,13 +1438,40 @@ class _ReferenceWalk:
         self.chained: set[int] = set()
 
     def references(self, node: ast.expr) -> list[Reference]:
+        values = bound_values(node, self.resolver)
+        self._enter_deepest_first(node, values)
         found: list[Reference] = []
-        for value in bound_values(node, self.resolver):
+        for value in values:
             found += self._value(value)
         return list(dict.fromkeys(found))
 
     def names(self, node: ast.expr) -> list[str]:
         return list(dict.fromkeys(reference.name for reference in self.references(node)))
+
+    def _enter_deepest_first(self, node: ast.expr, values: list[ast.expr]) -> None:
+        """Enter, deepest first, each value not yet entered that a name leads through: each of `values`, which
+        bound_values gives for the expression, then each value it gives for the name each such value's innermost link
+        is, and so on; a value entered already ends its branch. Each read then finds the value its receiver stands for
+        entered, so a run of rebindings, one statement each, as `x2 = x1.a`, never recurses once per binding. What a
+        value names does not depend on the order the walk enters it in, so entering them so names what reading them
+        from the outside in would."""
+        met: list[ast.expr] = []
+        seen: set[int] = set()
+        pending = [(node, values)]
+        while pending:
+            current, given = pending.pop()
+            for value in given:
+                if id(value) in seen or id(value) in self.order:
+                    continue
+                seen.add(id(value))
+                met.append(value)
+                base: ast.expr | None = value
+                while base is not None and not isinstance(base, ast.Name):
+                    base = _function_link(base)
+                if base is not None and base is not current:
+                    pending.append((base, bound_values(base, self.resolver)))
+        for value in reversed(met):
+            self._value(value)
 
     def _value(self, value: ast.expr) -> list[Reference]:
         key = id(value)
@@ -1448,8 +1502,7 @@ class _ReferenceWalk:
         outside in would, rather than starting its chain again. A stated limit: a chain entered so, which a binding a
         loop carries leads back to, is read from the outside in and recurses once per link from there, so a file that
         rebinds a name to a chain of a hundred and more links in a loop, as `a = a.b.b...` does, can still overflow
-        the walk; no code in this repository writes one. A run of rebindings, one statement each, recurses once per
-        binding too."""
+        the walk; no code in this repository writes one."""
         marked: list[int] = []
 
         def wait(link: ast.expr, function_read: bool) -> None:
