@@ -140,7 +140,7 @@ from conditions import (
 from console import failed_line, run_main
 from diff_paths import HUNK_HEADER
 from suite_names import SUITE_NAME_PATTERNS
-from text_lines import LINE_BREAK, program_lines
+from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts, program_lines
 
 DUPLICATION_ALLOWED = {
     "EXIT_CONTRACT_EXEMPT": (
@@ -479,11 +479,12 @@ def shell_definitions(path: str, text: str) -> list[Definition]:
         return bash_definitions(path, text)
     code = _powershell_blanked(text, strings=True)
     lines = text.split("\n")
+    starts = line_starts(code, LINE_FEED)
     found: list[Definition] = []
     for match in POWERSHELL_HEADER.finditer(code):
-        line = code.count("\n", 0, match.start()) + 1
+        line = line_index(starts, match.start()) + 1
         closing = _powershell_extent(code, match.end())
-        end = len(lines) if closing < 0 else code.count("\n", 0, closing) + 1
+        end = len(lines) if closing < 0 else line_index(starts, closing) + 1
         header = lines[line - 1]
         column = len(header) - len(header.lstrip())
         found.append(Definition(path, match.group(1), "function", line, line, end, end, column))
@@ -520,7 +521,8 @@ def powershell_removed_definitions(change: FileChange, head: str) -> set[int]:
     removed lines stood in the base, so a header inside a comment or string the lines around them open is none, and
     one after a string they open and close is one."""
     base, held = base_text(change, head)
-    keywords = [base.count("\n", 0, offset) for offset, _ in powershell_headers(base)]
+    starts = line_starts(base, LINE_FEED)
+    keywords = [line_index(starts, offset) for offset, _ in powershell_headers(base)]
     return {index for index, lines in enumerate(held) if any(line in lines for line in keywords)}
 
 
