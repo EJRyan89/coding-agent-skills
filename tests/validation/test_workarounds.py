@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -186,6 +187,8 @@ class WorkaroundFixtures(unittest.TestCase):
                     "tests/fixtures/repo/test_x.py": later + skipped,
                     "docs/notes.py": later + skipped,
                     "skills/a/scripts/run.sh": later,
+                    # A file the policies read, with no marker, so an empty answer means the others were left out.
+                    "tools/plain.py": "VALUE = 1\n",
                 }
             ),
         )
@@ -247,6 +250,8 @@ def test_a_suite_a_fault_driver_and_a_fixture_name_their_own_not_read() -> None:
         "tests/tools/agreement.py": text,
         "tests/fixtures/repo/skills/a/scripts/reader.py": text,
         "skills/a/scripts/reader.sh": text,
+        # A module the policy reads, with no table, so an empty answer means the others were left out.
+        "tools/plain.py": "VALUE = 1\n",
     }
     assert fixture_not_read(files) == []
 
@@ -485,6 +490,8 @@ def test_a_suite_a_fault_driver_and_a_fixture_declare_no_catalogue_tests() -> No
         "tests/malformed_input/faults_x.py": text,
         "tests/tools/agreement.py": text,
         "tests/fixtures/repo/skills/a/scripts/reader.py": text,
+        # A module the policy reads, with no table, so an empty answer means the others were left out.
+        "tools/plain.py": "VALUE = 1\n",
     }
     assert fixture_catalogue_tests(files) == []
 
@@ -1262,7 +1269,9 @@ def test_the_suite_that_was_the_one_timer_is_read_as_any_suite() -> None:
     ],
 )
 def test_a_file_that_is_no_suite_and_no_helper_of_one_is_not_read(path: str) -> None:
-    assert fixture_runner({path: RATIO_TIMED_BY_ITSELF + "import os\nUSER = os.getuid()\n"}) == ([], [])
+    # A suite with neither form is read beside it, so each policy reads a file and its answer is a judgment.
+    files = {path: RATIO_TIMED_BY_ITSELF + "import os\nUSER = os.getuid()\n", "tests/test_plain.py": "VALUE = 1\n"}
+    assert fixture_runner(files) == ([], [])
 
 
 def test_a_file_left_unread_does_not_stop_the_reading_of_the_suites_after_it() -> None:
@@ -1352,7 +1361,9 @@ def test_a_patch_or_a_setting_of_the_user_passes(source: str) -> None:
 def test_the_probe_s_own_home_reads_the_user_and_sets_its_mode() -> None:
     home = "skills/ejryan89-skill-core/scripts/test_permission_denial.py"
     source = "import os\nfrom pathlib import Path\ndef can_deny_access():\n    return os.geteuid() != 0\n"
-    assert user_lines(source + "def test_a(p: Path):\n    p.chmod(0)\n", home) == []
+    # A suite with neither form is read beside it, so the policy reads a file and its answer is a judgment.
+    files = {home: source + "def test_a(p: Path):\n    p.chmod(0)\n", "tests/test_plain.py": "VALUE = 1\n"}
+    assert fixture_runner(files)[1] == []
 
 
 @pytest.mark.parametrize(
@@ -1685,3 +1696,41 @@ def test_a_helper_module_is_read_for_the_user_and_not_for_the_mode_it_sets() -> 
     source = "def unreadable(path):\n    path.chmod(0)\n"
     assert user_lines(source, HELPER) == []
     assert user_lines(source) == [f"{SUITE}:2"]
+
+
+NOT_READ_MESSAGE = "no module was read, so the NOT_READ policy could not judge anything"
+CATALOGUE_MESSAGE = "no module was read, so the CATALOGUE_TESTS policy could not judge anything"
+SKIP_MESSAGE = "no Python file was read, so the SKIP_ALLOWED policy could not judge anything"
+LATER_MESSAGE = "no Python file was read, so the later-comment policy could not judge anything"
+CLOCK_MESSAGE = "no suite or helper module was read, so the clock policy could not judge anything"
+USER_MESSAGE = "no suite or helper module was read, so the user policy could not judge anything"
+
+
+@pytest.mark.parametrize(
+    ("policy", "message", "files"),
+    [
+        (not_read_problems, NOT_READ_MESSAGE, []),
+        (not_read_problems, NOT_READ_MESSAGE, ["tests/test_only.py", "notes.md"]),
+        (catalogue_test_problems, CATALOGUE_MESSAGE, []),
+        (catalogue_test_problems, CATALOGUE_MESSAGE, ["tests/test_only.py", "notes.md"]),
+        (skip_problems, SKIP_MESSAGE, []),
+        (skip_problems, SKIP_MESSAGE, ["tests/fixtures/case/test_only.py", "notes.md"]),
+        (later_comment_problems, LATER_MESSAGE, []),
+        (later_comment_problems, LATER_MESSAGE, ["tests/fixtures/case/test_only.py", "notes.md"]),
+        (clock_problems, CLOCK_MESSAGE, []),
+        (clock_problems, CLOCK_MESSAGE, ["tests/fixtures/case/test_only.py", "tools/plain.py", "notes.md"]),
+        (user_problems, USER_MESSAGE, []),
+        (user_problems, USER_MESSAGE, ["tests/fixtures/case/test_only.py", "tools/plain.py", "notes.md"]),
+        # The probe's own home is the one suite the user policy leaves out.
+        (user_problems, USER_MESSAGE, ["skills/ejryan89-skill-core/scripts/test_permission_denial.py"]),
+    ],
+)
+def test_a_table_policy_that_read_no_module_says_so(
+    policy: Callable[[Path, list[Path]], list[str]], message: str, files: list[str]
+) -> None:
+    """Given no module it reads, or only files it does not, each table policy, and each policy over the checked
+    Python or the suites and their helpers, says it judged nothing, never a pass."""
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary) / "repository with spaces"
+        write_fixture_tree(root, dict.fromkeys(files, "def test_a():\n    pass\n"))
+        assert policy(root, [root / name for name in files]) == [message]
