@@ -22,9 +22,9 @@ Check the C# files changed on the current branch with the .NET SDK's `dotnet for
    {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/csharp_layout.py" config --repo-root "<REPO_ROOT>" --solution "<SOLUTION>" --file-list "<FILE_LIST>"
    ```
 
-   The command evaluates each project that owns a changed file with MSBuild (`dotnet msbuild -getItem`), which follows the project's imports and may resolve its SDK, as step 3's formatter does when it loads the solution, so it runs nothing a `dotnet format` of the same solution would not. Each setting is judged as the changed files see it, so path-specific sections and `.globalconfig` values count. If any `SETTING` line says `missing`, list those settings and call `AskUserQuestion` with **Add settings** / **Skip**. On **Add settings**, rerun the command with `--apply` and report its `ADDED` lines, and each `UNREADABLE <.editorconfig> <reason>` line, an `.editorconfig` it added nothing to, so its settings are still missing; it adds the missing settings as the first section of the outermost `.editorconfig`, so every existing section still overrides them. A `SETTING` state of `other:<value>` is the repository's own choice: report it, never change it. If `PACKAGE Roslynator.Formatting.Analyzers missing`, tell the user the `RCS*` layout rules run only once the solution references that NuGet package (for example a `PackageReference` with `PrivateAssets="all"` in `Directory.Build.props`, followed by a restore or build, since the formatter runs with `--no-restore`). If `PACKAGE Roslynator.Formatting.Analyzers unknown <reason>`, report the reason: whether the `RCS*` rules run could not be told. Never add the package yourself.
+   The command evaluates each project that owns a changed file with MSBuild (`dotnet msbuild -getItem`). Each setting is judged as the changed files see it, so path-specific sections and `.globalconfig` values count. If any `SETTING` line says `missing`, list those settings and call `AskUserQuestion` with **Add settings** / **Skip**. On **Add settings**, rerun the command with `--apply` and report its `ADDED` lines, and each `UNREADABLE <.editorconfig> <reason>` line, an `.editorconfig` it added nothing to, so its settings are still missing. A `SETTING` state of `other:<value>` is the repository's own choice: report it, never change it. If `PACKAGE Roslynator.Formatting.Analyzers missing`, tell the user the `RCS*` layout rules run only once the solution references that NuGet package (for example a `PackageReference` with `PrivateAssets="all"` in `Directory.Build.props`, followed by a restore or build, since the formatter runs with `--no-restore`). If `PACKAGE Roslynator.Formatting.Analyzers unknown <reason>`, report the reason: whether the `RCS*` rules run could not be told. Never add the package yourself.
 
-3. **Check.** Run both commands from step 1's values, giving the formatter run a 600000 ms timeout:
+3. **Check.** Run both commands from step 1's values as two parallel calls, giving the formatter run a 600000 ms timeout:
 
    ```bash
    {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/run_dotnet_format.py" check --repo-root "<REPO_ROOT>" --solution "<SOLUTION>" --include-file "<FILE_LIST>"
@@ -35,7 +35,14 @@ Check the C# files changed on the current branch with the .NET SDK's `dotnet for
 
 4. **If both summaries count 0** and no command printed a `REFUSED` or `UNREADABLE` line, report "no formatting issues found on changed files" and stop. When both count 0 but a line was `REFUSED` or `UNREADABLE`, report that no issues were found in the files checked, name the files left unchecked, and stop. Otherwise report the counts, files, and distinct rules, and call `AskUserQuestion` with **Fix** / **Skip**. `region-scope` violations are report-only: tell the user which `#endregion` to move into the scope where its `#region` opened.
 
-5. **If Fix**, run the step 3 formatter command with `fix` in place of `check` (same timeout) and the layout command with `--fix` added, then rerun both step 3 commands once to re-verify. If the formatter's fix ends `FAILED`, report its `SAVED <file>` lines (fixes already in the working tree) and its `UNFINISHED <file>` lines (fixes not saved) with the reason, and stop. If the layout fix ends `FAILED`, report its `FIXED` lines before that line (fixes already in the working tree), the reason, and that the files after them are unfixed, and stop. Report what remains, with the `LOG` path if the formatter still reports diagnostics; do not loop.
+5. **If Fix**, run the formatter's fix with the same timeout, then the layout fix:
+
+   ```bash
+   {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/run_dotnet_format.py" fix --repo-root "<REPO_ROOT>" --solution "<SOLUTION>" --include-file "<FILE_LIST>"
+   {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/csharp_layout.py" check --repo-root "<REPO_ROOT>" --file-list "<FILE_LIST>" --fix
+   ```
+
+   Then rerun both step 3 commands once to re-verify. If the formatter's fix ends `FAILED`, report its `SAVED <file>` lines (fixes already in the working tree) and its `UNFINISHED <file>` lines (fixes not saved) with the reason, and stop. If the layout fix ends `FAILED`, report its `FIXED` lines before that line (fixes already in the working tree), the reason, and that the files after them are unfixed, and stop. Report what remains, with the `LOG` path if the formatter still reports diagnostics; do not loop.
 
 ## Important
 
