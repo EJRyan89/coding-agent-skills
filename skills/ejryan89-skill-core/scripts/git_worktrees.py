@@ -119,6 +119,8 @@ def changes(client: GitClient, directory: str | Path, *options: str) -> list[Cha
             continue
         code, path = field[:2], field[3:]
         found.append(Change(code, path, next(fields, "") if "R" in code or "C" in code else None))
+    # Status names a wholly untracked folder, never what it holds, so a folder holding only sidecars stays a change
+    # here, failing closed, though untracked_files, which names each file, leaves its sidecars out.
     candidates = [change.path for change in found if change.code == UNTRACKED and _may_be_sidecar(change.path)]
     if not candidates:
         return found

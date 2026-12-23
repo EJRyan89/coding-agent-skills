@@ -685,6 +685,13 @@ class TypeChecksCommandTests(Repository):
             self.type_checks(),
         )
 
+    def test_an_untracked_listing_git_cannot_read_is_named_with_the_command_and_git_s_reason(self) -> None:
+        broken = self.failing_git(
+            "ls-files", "-z", "--others", result=GitResult(128, "", "fatal: index file corrupt\n")
+        )
+        code, lines = self.run_script("type-checks", "--base", "origin/main", git_client=broken)
+        self.assertEqual((1, "FAILED git ls-files: fatal: index file corrupt"), (code, lines[-1]))
+
     def test_an_uncommitted_rename_counts_the_folder_it_leaves(self) -> None:
         # Read as a rename, the move would name only where the module went, which no type check reads.
         (self.root / "notes").mkdir()

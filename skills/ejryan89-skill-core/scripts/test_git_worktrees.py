@@ -185,6 +185,19 @@ class ChangeTests(RepositoryTestCase):
         # Read from a folder below the top, whose paths git still gives from the top.
         self.assertEqual(expected, untracked_files(GitClient(), self.repository / "docs"))
 
+    def test_an_untracked_folder_holding_only_sidecars_is_a_change_to_status_and_none_to_the_file_listing(self) -> None:
+        # The sidecar's file is ignored, so the folder holds no untracked file but the sidecar. Status names the
+        # folder, never the sidecar, so `changes` keeps it, failing closed; `untracked_files` names the sidecar itself
+        # and drops it.
+        (self.repository / ".gitignore").write_text("output.bin\n", encoding="utf-8")
+        self.git(self.repository, "add", ".gitignore")
+        self.git(self.repository, "commit", "-q", "-m", "ignore the build output")
+        (self.repository / "build").mkdir()
+        (self.repository / "build" / "output.bin").write_text("output\n", encoding="utf-8")
+        (self.repository / "build" / "._output.bin").write_bytes(SIDECAR_BYTES)
+        self.assertEqual([Change("??", "build/")], changes(GitClient(), self.repository))
+        self.assertEqual([], untracked_files(GitClient(), self.repository))
+
     def test_untracked_files_runs_one_listing_from_the_top_when_no_name_could_be_a_sidecar(self) -> None:
         client, calls = answering("a.md\0b c.md\0")
         self.assertEqual(["a.md", "b c.md"], untracked_files(client, "/checkout"))

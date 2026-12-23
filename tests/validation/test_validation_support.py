@@ -67,6 +67,7 @@ from validation_support import (
     scripts_entries,
     skill_dependency_closure,
     statement_scope,
+    untracked_paths,
     write_fixture_tree,
 )
 
@@ -1032,6 +1033,16 @@ class RepositoryFilesFixtures(unittest.TestCase):
             self.assertEqual(
                 [checkout / "tools" / name for name in ("._one.py", "._two.py", "one.py", "two.py")], sorted(files)
             )
+
+    def test_untracked_paths_names_the_listing_git_cannot_run_rather_than_reading_as_no_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            checkout = Path(temporary) / "checkout"
+            self.repository(checkout, {"tracked.txt": "tracked\n"})
+            (checkout / "untracked.txt").write_text("untracked\n", encoding="utf-8")
+            self.assertEqual(["untracked.txt"], untracked_paths(checkout))
+            # Outside any repository git cannot list them.
+            with self.assertRaisesRegex(ReleaseNotesError, "git ls-files -z --others --exclude-standard failed"):
+                untracked_paths(Path(temporary))
 
 
 def test_each_shell_continues_a_command_by_its_one_mark() -> None:

@@ -5191,7 +5191,13 @@ UNTRACKED_ALLOWANCE = "UNTRACKED_ALLOWED"
 # ls-files' short options that take the rest of their bundle as their value, so a later letter is no flag.
 LS_FILES_VALUED_SHORT = frozenset("xX")
 # status's names-listing options, as GIT_NAME_LISTINGS names them, and the untracked-files option, short and long.
-STATUS_LISTING_LONG = ("--porcelain", "--short")
+# The status options that make it list names, each read as git reads a long option, by an abbreviation too: the two
+# formats, and --null (-z), which implies --porcelain=v1 where no other format is given; the default long format lists
+# untracked names only inside text written for people, so a status with none of them is read as listing none.
+STATUS_LISTING_LONG = ("--porcelain", "--short", "--null")
+STATUS_LISTING_SHORT = frozenset("sz")
+# The status short options whose value is the rest of their bundle, as -uno and -M50.
+STATUS_VALUED_SHORT = "uM"
 STATUS_UNTRACKED_LONG = "--untracked-files"
 
 
@@ -5217,8 +5223,9 @@ def _lists_others(words: Sequence[str | None]) -> bool:
 
 
 def _status_shows_untracked(words: Sequence[str | None]) -> bool:
-    """Whether a status' words list names with untracked files shown: a names-listing option given, and the last
-    untracked-files mode, given, anything but no."""
+    """Whether a status' words list names with untracked files shown: a names-listing option given (STATUS_LISTING_LONG
+    or STATUS_LISTING_SHORT, in any bundle before a STATUS_VALUED_SHORT option), and the last untracked-files mode,
+    given, anything but no."""
     listing = False
     mode = "normal"
     for word in _literal_options(words):
@@ -5230,10 +5237,10 @@ def _status_shows_untracked(words: Sequence[str | None]) -> bool:
                 mode = value if equals else "all"
         elif word.startswith("-"):
             bundle = word[1:]
-            letters, _, rest = bundle.partition("u")
-            listing = listing or "s" in letters
-            if "u" in bundle:
-                mode = rest or "all"
+            valued = next((place for place, letter in enumerate(bundle) if letter in STATUS_VALUED_SHORT), len(bundle))
+            listing = listing or bool(STATUS_LISTING_SHORT & set(bundle[:valued]))
+            if valued < len(bundle) and bundle[valued] == "u":
+                mode = bundle[valued + 1 :] or "all"
     return listing and mode != "no"
 
 
