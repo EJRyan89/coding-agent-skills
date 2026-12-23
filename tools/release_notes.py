@@ -17,6 +17,15 @@ heading, list item, or paragraph joined into one line, since a squash commit's m
 its field list items outside every code fence, so a fenced `- Level:` line is an example's text, as GitHub renders it.
 Each entry keeps that text and gains `- Pull request: #N` from the commit's squash title when it names none.
 
+A squash merge rewraps the body into the commit's message and may drop a nested list item's indent, so the section,
+printed or written, and each entry --check lists as missing take an entry a commit's message carries in the layout
+its pull request's body gives it. The body is read through ejryan89-skill-core's GitHubClient, once for each pull
+request a squash title names, and its entry is taken only when its text, each run of whitespace read as one space,
+is the commit entry's, so a body edited after the merge changes no word and adds no entry. Each such entry that keeps
+the commit's layout, since its commit's title names no pull request or the body holds no entry with its words, gets an
+`AS_COMMITTED "<heading>": <where>; <reason>; restore by hand any nesting its lists lost` line on stderr. An entry a
+commit added to the notes file is the file's text and is not looked up.
+
 --from defaults to the last release before --to, the highest release tag reachable from --to's parent as
 ejryan89-skill-core's release_tags.py defines a release tag (vMAJOR.MINOR.PATCH and nothing after it), and --to to HEAD,
 or to origin/main with --check. A version must be a release tag too. It prints the `## VERSION` section, or with --write
@@ -29,7 +38,8 @@ the range carry, by heading, and fetches no ref, so the one entry a release prep
 SHARED line names holds each of them. The release pull request is squash-merged, so the commit the
 section was written at never reaches main, and a pull request merged into main or into the release branch after the
 section was written is in the tag and in no section. When the section lacks an entry, it prints `BEHIND <n> entries`
-and each entry the section lacks, ready to carry into it, and reads nothing more. An entry the section holds beyond the
+and each entry the section lacks, ready to carry into it, and reads nothing more than those entries' pull
+request bodies. An entry the section holds beyond the
 range's, such as an obligation the release's preparation issue records, is the releaser's own. It then reads the
 release notes the tag will publish, the file --notes names, which --check requires and refuses as `not a file` when
 anything but a regular file is there, such as a folder or a FIFO, before it opens it, as UTF-8 text with or without a
@@ -69,7 +79,8 @@ reads' pages. It takes no range and writes nothing.
 
 --write is refused when the file already has the version. An `ERROR:` line names what it could not read or write:
 the range, when git cannot read it or, without --from, no release reaches --to's parent; docs/releasing.md, its
-documented levels, or an entry's Level; with --write, docs/upgrade-notes.md, when it cannot be read as UTF-8 text or
+documented levels, or an entry's Level; a pull request's body gh cannot read, or an answer that is not that
+pull request and its body; with --write, docs/upgrade-notes.md, when it cannot be read as UTF-8 text or
 written; or with --check, a `## VERSION` section --to does not hold, release notes that cannot be read as UTF-8
 text, attached release notes that cannot be read so either, or anything --counts cannot read or count. Git runs
 through ejryan89-skill-core's GitClient, which starts it without the repository-selecting variables that would read
@@ -87,6 +98,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import dataclasses
 import errno
 import functools
 import os
@@ -119,6 +131,7 @@ from markdown_sections import (
 from release_levels import RELEASING_DOC, VERSION, largest_level, versioning_levels
 from release_tags import is_release_tag, last_release
 from text_lines import LINE_BREAK, lines_and_breaks
+from whole_number import read as read_whole_number
 
 # Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
 # markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
@@ -167,6 +180,8 @@ CLOSE_REASONS = ("completed", "not_planned", "duplicate", "reopened", None)
 COMPLETED_REASONS = ("completed", None)
 MILESTONES = "repos/{owner}/{repo}/milestones?state=all&per_page=100"
 MILESTONE_ISSUES = "repos/{owner}/{repo}/issues?milestone={number}&state=all&per_page=100"
+PULL_REQUEST = "repos/{{owner}}/{{repo}}/pulls/{number}"
+AS_COMMITTED_STEP = "restore by hand any nesting its lists lost"
 
 
 GIT_STATUS_ALLOWED = {
@@ -401,6 +416,81 @@ def shared_headings(entries: list[SourcedEntry]) -> list[str]:
     return [f'SHARED "{heading}": {"; ".join(where)}' for heading, where in places.items() if len(where) > 1]
 
 
+def _collapsed(text: str) -> str:
+    """The text with each run of whitespace read as one space, so texts that differ only in how they are wrapped and
+    indented read alike."""
+    return " ".join(text.split())
+
+
+def pull_request_body(client: GitHubClient, number: str) -> str:
+    """The body of the pull request `#<number>` names, an empty one when it has none.
+
+    Raises ReleaseNotesError when gh cannot read it, or answers with something that is not that pull request and its
+    body; the refusal names no value from the answer, since a body is anyone's text.
+    """
+    whole = read_whole_number(number, ReleaseNotesError(f"#{number} names no pull request"))
+    try:
+        answer = client.json(["api", PULL_REQUEST.format(number=whole)])
+    except GitHubError as error:
+        raise ReleaseNotesError(f"cannot read pull request #{whole}: {error}") from error
+    if (
+        not isinstance(answer, dict)
+        or type(answer.get("number")) is not int
+        or answer["number"] != whole
+        or "body" not in answer
+        or not isinstance(answer["body"], str | None)
+    ):
+        raise ReleaseNotesError(
+            f"gh answered pull request #{whole} with something that is not that pull request and its body"
+        )
+    return answer["body"] or ""
+
+
+def _authored(item: SourcedEntry, body: list[NotesEntry]) -> NotesEntry | str:
+    """The entry of a pull request's body whose words are the commit entry's, whitespace aside, or why none is."""
+    words = _collapsed(item.entry.text)
+    for entry in body:
+        if _collapsed(entry.text) == words:
+            return entry
+    heading = _collapsed(item.entry.heading)
+    if any(_collapsed(entry.heading) == heading for entry in body):
+        return f"pull request {item.pull_request}'s body words this entry otherwise than its commit, beyond whitespace"
+    return f"pull request {item.pull_request}'s body holds no entry with this heading"
+
+
+def authored_layout(entries: list[SourcedEntry], client: GitHubClient) -> tuple[list[SourcedEntry], list[str]]:
+    """The entries, each one a squash commit's message carries laid out as its pull request's body lays it out, and an
+    `AS_COMMITTED "<heading>": <where>; <reason>` line for each such entry that keeps the commit's layout.
+
+    A squash merge rewraps the body into the commit's message and may drop a nested list item's indent. The body's
+    entry replaces the commit's only when its text, each run of whitespace read as one space, is the commit entry's,
+    so only the layout can change, never a word, and an entry added to the body after the merge, or text around the
+    entry, is never read into the section. An entry a commit added to the notes file is the file's text and is not
+    looked up. Each pull request's body is read once, through the client.
+
+    Raises ReleaseNotesError when gh cannot read a body, as pull_request_body does.
+    """
+    bodies: dict[str, list[NotesEntry]] = {}
+    laid_out: list[SourcedEntry] = []
+    kept: list[str] = []
+    for item in entries:
+        if item.from_notes:
+            laid_out.append(item)
+            continue
+        if item.pull_request is None:
+            authored: NotesEntry | str = "its commit's title names no pull request"
+        else:
+            if item.pull_request not in bodies:
+                bodies[item.pull_request] = body_entries(pull_request_body(client, item.pull_request[1:]))
+            authored = _authored(item, bodies[item.pull_request])
+        if isinstance(authored, str):
+            kept.append(f'AS_COMMITTED "{item.entry.heading}": {item.where}; {authored}; {AS_COMMITTED_STEP}')
+            laid_out.append(item)
+        else:
+            laid_out.append(dataclasses.replace(item, entry=authored))
+    return laid_out, kept
+
+
 def version_section(version: str, entries: list[SourcedEntry], levels: list[str]) -> str:
     try:
         level = largest_level((item.entry.fields.get("Level", "") for item in entries), levels)
@@ -543,8 +633,9 @@ def _check(
     root: Path, version: str, start: str, end: str, notes: Path, attached: Path | None, client: GitHubClient
 ) -> int:
     problems: list[str] = []
+    kept: list[str] = []
     try:
-        missing = missing_entries(root, version, start, end)
+        missing, kept = authored_layout(missing_entries(root, version, start, end), client)
         if not missing:
             body = _read_notes(notes)
             full = None if attached is None else _read_notes(attached, ATTACHED_NOTES)
@@ -558,6 +649,8 @@ def _check(
     except ReleaseNotesError as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
+    for line in kept:
+        print(line, file=sys.stderr)
     if missing:
         print(
             f"BEHIND {len(missing)} {'entry' if len(missing) == 1 else 'entries'}: the commits from {start} to {end} "
@@ -826,12 +919,12 @@ def main(argv: list[str] | None = None, root: Path = REPOSITORY_ROOT, client: Gi
         return _check(root, options.version, start, options.end, options.notes, options.attached, _client(root, client))
     try:
         levels = versioning_levels(_read_releasing(root))
-        entries = range_entries(root, start, options.end)
+        entries, kept = authored_layout(range_entries(root, start, options.end), _client(root, client))
         section = version_section(options.version, entries, levels)
     except (OSError, ReleaseNotesError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
-    for line in shared_headings(entries):
+    for line in [*shared_headings(entries), *kept]:
         print(line, file=sys.stderr)
     if not options.write:
         print(section, end="")
