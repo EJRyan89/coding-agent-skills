@@ -341,6 +341,18 @@ class FenceTests(unittest.TestCase):
         rendered = render.render_file("s/SKILL.md", source, {"X": "plain"})
         self.assertEqual(b"---\r\nname: s\r---\nA plain\r\n```bash\recho plain\n```\rlast plain", rendered)
 
+    def test_a_shell_fence_closed_only_after_a_lone_cr_is_refused_naming_the_lone_cr(self) -> None:
+        # CommonMark closes the fence at the line after the lone CR; a reader ending lines at LF alone reads it open to
+        # the end. A closer added after it would open a new fence, so the refusal names the lone CR and its remedy.
+        content = b"Intro\n\n```bash\necho hi\r```\n\nAfter.\n"
+        with tempfile.TemporaryDirectory() as workspace:
+            staged = render.Staged(skills={"s": {"SKILL.md": content}})
+            with self.assertRaises(SourceRefusal) as refused:
+                render._extract_units(staged, Path(workspace))
+        self.assertIn("lone carriage return", refused.exception.lines[0])
+        self.assertIn("s/SKILL.md", refused.exception.lines[0])
+        self.assertEqual(render.LONE_CR_REMEDY, refused.exception.lines[-1])
+
     def test_an_unclosed_tilde_shell_fence_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as workspace:
             staged = render.Staged(skills={"s": {"SKILL.md": b"~~~bash\necho\n"}})
