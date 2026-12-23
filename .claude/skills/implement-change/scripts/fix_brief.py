@@ -23,8 +23,8 @@ What it names is read from its inline code spans, through markdown_sections' `pr
 Each `--path` is a file the change edits or adds, written from the top of the repository, added to the issue's, and
 read as the lister reads it, through lessons_patterns' `target_name`: refused as written, then read by `posix_name`, so
 `./tools/x.py` and `tools\\x.py` are `tools/x.py`, and its separators and `.` parts never make it a second file or its
-own twin; one git does not track that names a tracked file in another case, as the file system compares names, is
-refused, so it is never a second file either.
+own twin; one git does not track that names a tracked file in another Unicode form, or in another case where the
+file system folds case, as `path_keys.path_key` compares names, is refused, so it is never a second file either.
 
 The brief, a Markdown file written to a new private folder under the temporary directory, holds:
 

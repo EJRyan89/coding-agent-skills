@@ -3,6 +3,7 @@ meet. Every test builds its own repository under a temporary folder, so it holds
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -18,7 +19,7 @@ import lessons_patterns
 from git_client import GitClient, GitError
 from lessons_patterns import Form, Unsearchable
 from path_containment import written_refusal
-from path_keys import folds_case
+from path_keys import fold, folds_case
 
 # A catalogue whose line numbers the expected lines name: its patterns' headings stand at lines 5, 14, 22, 30, and 37.
 CATALOGUE = """# Lessons
@@ -539,11 +540,47 @@ def test_a_path_in_another_case_than_git_s_is_refused_where_the_file_system_fold
     if folds_case(root / "tools"):
         assert run(root, "TOOLS/walk.py", capsys=capsys) == (
             1,
-            ["FAILED\tTOOLS/walk.py is refused: it names the tracked file tools/walk.py in another case; give that"],
+            [
+                "FAILED\tTOOLS/walk.py is refused: it names the tracked file tools/walk.py in another case or Unicode"
+                " form; give that"
+            ],
         )
     else:
         assert run(root, "TOOLS/walk.py", capsys=capsys) == (0, ["NEW\tTOOLS/walk.py"])
     assert run(root, "tools/walk.py", capsys=capsys) == (0, [f"{WALKS}\ttools/walk.py:1 holds os.walk("])
+
+
+def test_a_path_in_another_case_or_unicode_form_is_refused_as_path_key_compares_it_on_any_host(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The refusal follows path_key, whichever file system the run is on: it composes every name to NFC, and folds
+    # case only where the file system does. Each half is held here by standing in for path_key on either kind.
+    composed = "tools/caf\u00e9.py"
+    root = repository(tmp_path, {"tools/walk.py": "os.walk(top)\n", composed: "x = 1\n"})
+    decomposed = "tools/cafe\u0301.py"
+    refused = "is refused: it names the tracked file {} in another case or Unicode form; give that"
+
+    def folding(path: str | os.PathLike[str], **_: bool) -> str:
+        return fold(os.fspath(path), folds=True)
+
+    def keeping_case(path: str | os.PathLike[str], **_: bool) -> str:
+        return fold(os.fspath(path), folds=False)
+
+    monkeypatch.setattr(lessons_patterns, "path_key", folding)
+    assert run(root, "TOOLS/walk.py", capsys=capsys) == (
+        1,
+        [f"FAILED\tTOOLS/walk.py {refused.format('tools/walk.py')}"],
+    )
+    monkeypatch.setattr(lessons_patterns, "path_key", keeping_case)
+    # Not refused where case is kept; what is read then is the host's own file system's answer.
+    code, lines = run(root, "TOOLS/walk.py", capsys=capsys)
+    assert code == 0, lines
+    assert not any(line.startswith("FAILED") for line in lines), lines
+    for key in (folding, keeping_case):
+        monkeypatch.setattr(lessons_patterns, "path_key", key)
+        code, lines = run(root, decomposed, capsys=capsys)
+        assert (code, lines) == (1, [f"FAILED\t{decomposed} {refused.format(composed)}"]), key.__name__
+        assert run(root, composed, capsys=capsys) == (0, []), key.__name__
 
 
 def test_a_bare_identifier_form_is_held_only_as_a_whole_word() -> None:

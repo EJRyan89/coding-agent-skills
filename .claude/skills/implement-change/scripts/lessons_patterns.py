@@ -5,8 +5,9 @@ change is planned and written knowing each rule, its helper, and its guard.
 
 Each path is a file the change will edit or add, written from the top of the repository, such as `tools/x.py`, and
 refused as written, then read with each `\\` as `/` and a `.` part dropped, so `./tools/x.py` is `tools/x.py`. A path
-git does not track that names a tracked file in another case or Unicode form, as the file system compares names, is
-refused too, so a file system that folds case never opens the tracked file under a name git does not know. The
+git does not track that names a tracked file in another Unicode form, or in another case where the file system
+folds case, as `path_keys.path_key` compares names, is refused too, so the tracked file is never opened under a name
+git does not know. The
 catalogue is read through ejryan89-skill-core's lessons_catalogue, the reader validation's ledger check holds it to,
 and the patterns are listed in the order it holds them, one line each, with what meets it. A pattern meets a file in
 three ways:
@@ -520,14 +521,17 @@ def target_name(root: Path, name: str, tracked: Callable[[], Sequence[str]]) -> 
     found = posix_name(name)
     spelled = tracked_spelling(root, found, tracked())
     if spelled is not None:
-        raise Refused(f"{name} is refused: it names the tracked file {spelled} in another case; give that")
+        raise Refused(
+            f"{name} is refused: it names the tracked file {spelled} in another case or Unicode form; give that"
+        )
     return found
 
 
 def tracked_spelling(root: Path, name: str, tracked: Sequence[str]) -> str | None:
-    """The tracked file the path `name` names in another spelling, as the file system at `root` compares names: in
-    another case where it folds case, or another Unicode form. None when git tracks `name` as written, or no tracked
-    file is the same file. Only a tracked file whose name folds alike is asked of the file system."""
+    """The tracked file the path `name` names in another spelling, as `path_key` compares the two under `root`: in
+    another Unicode form on every file system, since the key composes each name to NFC, and in another case where
+    the file system folds case. None when git tracks `name` as written, or no tracked file has its key. Only a tracked
+    file whose name folds alike is keyed."""
     if name in tracked:
         return None
     folded = fold(name, folds=True)

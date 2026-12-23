@@ -823,8 +823,8 @@ def test_a_given_path_in_another_case_than_git_s_is_refused_where_the_file_syste
         assert (result.code, result.lines) == (
             1,
             [
-                "FAILED\tTOOLS/reader.py is refused: it names the tracked file tools/reader.py in another case;"
-                " give that"
+                "FAILED\tTOOLS/reader.py is refused: it names the tracked file tools/reader.py in another case"
+                " or Unicode form; give that"
             ],
         )
         assert result.calls == []
