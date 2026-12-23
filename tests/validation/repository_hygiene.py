@@ -1,5 +1,5 @@
-"""Repository hygiene: no private machine or organization names, no row or decision named by its date, and tracked
-Claude Code settings that hold only the schema and attribution."""
+"""Repository hygiene: no private machine or organization names, no row or decision named by its date, no release named
+in docs/design.md, and tracked Claude Code settings that hold only the schema and attribution."""
 
 from __future__ import annotations
 
@@ -12,8 +12,11 @@ import unittest
 from pathlib import Path
 
 import json_reader
+import whole_number
+from file_presence import is_present
 from flat_text import flat_text
 from link_probe import is_link_or_junction
+from markdown_sections import top_level_sections
 from text_lines import text_lines
 from validation_support import REPOSITORY_ROOT, repository_files, repository_paths
 
@@ -155,6 +158,40 @@ def dated_row_references(root: Path, paths: list[Path]) -> list[str]:
     return found
 
 
+# docs/design.md names no release of this repository either: a decision is told by what changed, and the release a
+# change shipped in is the upgrade notes' record. A release is a version in the series the upgrade notes' `## v<x.y.z>`
+# headings record, its major no greater than the newest one's, so an unreleased `v0.17.0` and the first release, which
+# has no notes, are both read as releases, while a later major series, such as marked's `v15.0.0` that the
+# audit-ai-config rows cite, is another project's. A bare `1.0.0` or `2.1.332` is no release this page names.
+RELEASE_VERSION = re.compile(r"\bv([0-9]+)\.[0-9]+(?:\.[0-9]+)?\b")
+RELEASE_HEADING = re.compile(r"v([0-9]+)\.[0-9]+\.[0-9]+")
+
+
+def release_versions(root: Path) -> list[str]:
+    """Report each line of `docs/design.md` under `root` that names a release of this repository, as
+    `<path>:<line>: <line>`, or why the scan could not tell a release, when the upgrade notes record none or either
+    document is missing."""
+    notes = root / "docs" / "upgrade-notes.md"
+    design = root / "docs" / "design.md"
+    for document in (notes, design):
+        if not is_present(document):
+            return [f"{document.relative_to(root).as_posix()} is missing, so the version scan read nothing"]
+    note_lines = text_lines(notes.read_text(encoding="utf-8", errors="replace"))
+    majors = [
+        whole_number.read(match.group(1), ValueError(f"{notes}: a release heading's major is no whole number"))
+        for _, heading, _ in top_level_sections(note_lines, 2)
+        if (match := RELEASE_HEADING.fullmatch(heading.group("text")))
+    ]
+    if not majors:
+        return ["docs/upgrade-notes.md records no release, so no version in docs/design.md can be told from a release"]
+    newest = max(majors)
+    found: list[str] = []
+    for number, line in enumerate(text_lines(design.read_text(encoding="utf-8", errors="replace")), start=1):
+        if any(whole_number.parse(match.group(1)) in range(newest + 1) for match in RELEASE_VERSION.finditer(line)):
+            found.append(f"docs/design.md:{number}: {line.strip()}")
+    return found
+
+
 # Tracked settings reach every developer's sessions, so they may name their schema and turn off Claude Code's commit
 # trailers, pull request footer, and session links, but never decide what a developer allows or add a hook.
 TRACKED_SETTINGS = frozenset({"$schema", "attribution"})
@@ -185,3 +222,6 @@ class RepositoryHygienePolicies(unittest.TestCase):
 
     def test_no_document_or_code_names_a_row_or_decision_by_its_date(self) -> None:
         self.assertEqual([], dated_row_references(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
+
+    def test_the_design_document_names_no_release_of_this_repository(self) -> None:
+        self.assertEqual([], release_versions(REPOSITORY_ROOT))

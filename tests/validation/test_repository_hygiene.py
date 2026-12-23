@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 from repository_hygiene import (
     dated_row_references,
     private_references,
+    release_versions,
     tracked_settings_problems,
 )
 
@@ -343,3 +344,62 @@ def test_a_dated_row_reference_scan_given_no_file_reports_that_it_measured_nothi
 
 def test_a_tracked_file_missing_from_the_working_tree_is_skipped(tmp_path: Path) -> None:
     assert dated_row_references(tmp_path, [tmp_path / "gone.md"]) == []
+
+
+def write_release_documents(root: Path, design: str, releases: list[str]) -> None:
+    (root / "docs").mkdir()
+    (root / "docs" / "design.md").write_text(f"# Design\n\n{design}\n", encoding="utf-8")
+    headings = "".join(f"## {release}\n\n### A note\n\n" for release in releases)
+    (root / "docs" / "upgrade-notes.md").write_text(f"# Upgrade notes\n\n{headings}", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "| A row | The large change then stopped being rare: in the v0.13.0 fixes every gate stopped. | #1 | x |",
+        "The skill was retired, and removed in v0.2.0.",
+        "every v0.9.0 installation whose clone already held v0.10.0 stopped",
+        "the first release, v0.1.0, had no notes",
+        "so the fix lands in v0.17.0",
+        "the v0.14 audit",
+    ],
+)
+def test_a_release_of_this_repository_named_in_the_design_document_is_reported(line: str, tmp_path: Path) -> None:
+    write_release_documents(tmp_path, line, ["v0.16.0", "v0.2.0"])
+    assert release_versions(tmp_path) == [f"docs/design.md:3: {line}"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "written from marked v15.0.0's published source; v15.0.12, the latest v15 release checked",
+        "against marked 17.0.5 with Claude Code's walk",
+        "the supported runtime is Claude Code 2.1.332",
+        "every release before `1.0.0` is a pre-release",
+        "the release after it was refused",
+        "[#4356](https://github.com/EJRyan89/coding-agent-skills/issues/4356)",
+    ],
+)
+def test_a_version_that_is_no_release_of_this_repository_is_not_reported(line: str, tmp_path: Path) -> None:
+    write_release_documents(tmp_path, line, ["v0.16.0", "v0.2.0"])
+    assert release_versions(tmp_path) == []
+
+
+def test_a_release_of_a_later_major_series_is_read_from_the_upgrade_notes(tmp_path: Path) -> None:
+    write_release_documents(tmp_path, "v1.0.0 and v0.13.0 and marked v15.0.0", ["v1.2.0", "v1.0.0", "v0.16.0"])
+    assert release_versions(tmp_path) == ["docs/design.md:3: v1.0.0 and v0.13.0 and marked v15.0.0"]
+
+
+def test_upgrade_notes_that_record_no_release_fail_the_version_scan(tmp_path: Path) -> None:
+    write_release_documents(tmp_path, "removed in v0.2.0", [])
+    assert release_versions(tmp_path) == [
+        "docs/upgrade-notes.md records no release, so no version in docs/design.md can be told from a release"
+    ]
+
+
+def test_a_missing_design_document_or_upgrade_notes_fails_the_version_scan(tmp_path: Path) -> None:
+    write_release_documents(tmp_path, "removed in v0.2.0", ["v0.2.0"])
+    (tmp_path / "docs" / "design.md").unlink()
+    assert release_versions(tmp_path) == ["docs/design.md is missing, so the version scan read nothing"]
+    (tmp_path / "docs" / "upgrade-notes.md").unlink()
+    assert release_versions(tmp_path) == ["docs/upgrade-notes.md is missing, so the version scan read nothing"]
