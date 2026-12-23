@@ -3057,6 +3057,28 @@ class ReviewerScenarioTests(unittest.TestCase):
                 failures = [expected.check(found) for expected in scenario.expectations]
                 self.assertIs(passes, failures == [None] * len(failures), failures)
 
+    def test_the_unnoted_flag_rename_takes_either_label_the_brief_allows_from_the_upgrade_notes_reviewer(self) -> None:
+        # The pull request's upgrade note is `None` over a renamed flag. The brief reads that as no entry naming the
+        # rename (Missing) or as a note that misstates it (Misstated), both SHOULD_FIX, so the scenario judges the
+        # upgrade-notes reviewer's finding, not which of the two labels it carries; another reviewer's passes nothing.
+        (scenario,) = skill_evals_scenarios.load_scenarios("review-repository", ["unnoted-flag-rename"])
+        ran = REVIEW_REPOSITORY_ROLES["unnoted-flag-rename"].split(",")
+        path = "deployer/arguments.py"
+        for source, category, severity, passes in (
+            ("upgrade-notes", "Missing upgrade note", "SHOULD_FIX", True),
+            ("upgrade-notes", "Misstated upgrade note", "SHOULD_FIX", True),
+            ("deployer + upgrade-notes", "Misstated upgrade note", "SHOULD_FIX", True),
+            ("upgrade-notes", "Misstated upgrade note", "SUGGESTION", False),
+            ("deployer", "Missing upgrade note", "SHOULD_FIX", False),
+            ("documentation-drift", "Code-document drift", "MUST_FIX", False),
+        ):
+            with self.subTest(source=source, category=category, severity=severity):
+                raised = finding(path, 12, severity, category=category, source=source)
+                failures = [
+                    expected.check(record([raised], "APPROVED", reviewers=ran)) for expected in scenario.expectations
+                ]
+                self.assertIs(passes, failures == [None] * len(failures), failures)
+
     def test_the_open_spelling_catch_alone_decides_its_scenario(self) -> None:
         # Other reviewers asking for changes on their own, with the specialist silent, pass no expectation of it.
         (scenario,) = skill_evals_scenarios.load_scenarios("review-repository", ["open-spelling"])
