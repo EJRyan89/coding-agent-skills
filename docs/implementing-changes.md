@@ -54,7 +54,11 @@ Validation is continuous integration's job: the `Validation` check runs `python 
 across its Windows legs, its Linux legs, and its macOS legs, in full on every push and on every pull request that is not
 documentation-only. A documentation-only pull request runs the subset the runner selects (the policy checks, the suites
 that name a changed file, and, when a changed file is Markdown, the Markdown fence checks), and a pull request merges
-only when the check passes on every platform.
+only when the check passes on every platform. The `Pull request title and body` check, which
+`.github/workflows/pull-request-text.yml` runs on each event that changes the title or the body and on each push, is
+required beside it: it runs the checks step 4 below names, on the text its own event carries, and the legs leave
+those checks out with `--no-pr-checks`, so an edit of the text never reruns them. An edit that changes the pull
+request's base fails it until a push, or closing and reopening the pull request, runs both again.
 
 Locally, while the change takes shape, run what it directly touches:
 
@@ -457,7 +461,7 @@ pull request whose head is in step, not in conflict, with a check neither red no
 ([An orchestrator and a shepherd](parallel-sessions.md#an-orchestrator-and-a-shepherd)). That is not every head: one
 that turns green and merges between two ticks, every head while the archive cannot be read, and one whose review fails
 twice may never be reviewed, so a pull request that reaches a trust-boundary route is not sure to have a record. It
-arms auto-merge first, and auto-merge waits only for the required check, so the review may land after the pull request merged. An author who
+arms auto-merge first, and auto-merge waits only for the required checks, so the review may land after the pull request merged. An author who
 wants the report before the merge runs `review-prs --pull` first; its record then covers that head on the base it read, since a review is its head, its base, and its version, so a retarget to another base can make it due again. The result is the review record `review-prs` writes in
 the configured archive, which `review-insights` and `update-pr-dashboard` read. It is reported to the orchestrating
 session and the pull request's owner, never posted on the pull request by the shepherd: text posted on a public pull

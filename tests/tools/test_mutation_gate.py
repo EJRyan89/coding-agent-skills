@@ -2557,8 +2557,9 @@ class SummaryFixtures(unittest.TestCase):
             "\n- On Linux, 4 workers ran for 10 of its 40 minutes; a mutant ran against the suites that executed its "
             "statement unmutated, fastest first, until one failed.\n"
             "- The Linux leg runs every module's mutants, and the Windows leg those of each module that is or imports "
-            "`deployer/platform_support.py`, `ctypes_bindings`, `device_names`, `executable_locator`, `file_lock`, "
-            "`job_tree`, `link_probe`, `path_keys`, `pdf_tool`, `process_identity`, or `refusing_rename`, holds a "
+            "`deployer/platform_support.py`, `atomic_file`, `ctypes_bindings`, `device_names`, `executable_locator`, "
+            "`file_lock`, `job_tree`, `link_probe`, `path_keys`, `pdf_tool`, `private_folder`, `process_identity`, or "
+            "`refusing_rename`, holds a "
             "`PLATFORM_ALLOWED` table, or reads a platform name in any expression, such as `sys.platform`, `msvcrt`, "
             "`creationflags`, or `os.altsep`; a mutant either leg killed counts as killed.\n\n"
             "| Module | Legs | Changed lines | Mutants | Killed | Timed out | Timed out unconfirmed | Survived "
@@ -3098,7 +3099,14 @@ def test_the_summary_names_the_windows_rule_as_the_selector_holds_it() -> None:
 
 
 def test_claude_md_names_the_seam_modules_the_windows_leg_is_held_to() -> None:
-    assert {"job_tree.py", "process_identity.py", "pdf_tool.py", "path_keys.py"} <= set(claude_md_seam_modules())
+    assert {
+        "job_tree.py",
+        "process_identity.py",
+        "pdf_tool.py",
+        "path_keys.py",
+        "atomic_file.py",
+        "private_folder.py",
+    } <= set(claude_md_seam_modules())
 
 
 class LegFixtures(unittest.TestCase):

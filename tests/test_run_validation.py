@@ -5,11 +5,14 @@ failed job. Each reads main's output through the stream and the environment it i
 from __future__ import annotations
 
 import argparse
+import ast
 import contextlib
 import importlib
+import inspect
 import io
 import os
 import re
+import shlex
 import sys
 import tempfile
 import unittest
@@ -98,7 +101,8 @@ class DocumentationDecision(unittest.TestCase):
 
 class KnownFailureIssuesOption(unittest.TestCase):
     def test_the_runner_never_asks_github_since_its_own_program_does(self) -> None:
-        # tests/known_failure_issues.py asks, importing none of the runner's policy modules; the runner's old option
+        # tests/known_failure_issues.py asks, importing tests/validation/known_failures.py and none of the runner's
+        # other policy modules; the runner's old option
         # is a usage error, so no run of the runner's process reads GitHub.
         error = io.StringIO()
         with (
@@ -529,8 +533,12 @@ class SelectionOptions(unittest.TestCase):
 
 
 class PullRequestOnlySelection(unittest.TestCase):
-    """--pr-title or --pr-body alone runs the checks that judge the pull request and no suite; with -k, --changed,
-    --full, or --shard the run selects as it would without them, as CI's legs, which always pass --shard, do."""
+    """--pr-title or --pr-body alone runs the checks that judge the pull request and no suite, as the title-and-body
+    workflow's job does; with -k, --changed, --full, or --shard the run selects as it would without them, and
+    --no-pr-checks, which CI's legs pass on a pull request, leaves those checks out of any selection. Read from the
+    command lines the workflows run, every such check runs in that job, given the body and the title, and none in a
+    leg, so a check added later or a changed command line cannot leave one out of both, or run it in a leg without
+    the body, where it would read the branch's commits in its place."""
 
     PULL_REQUEST_CHECKS = frozenset(
         {
@@ -550,6 +558,11 @@ class PullRequestOnlySelection(unittest.TestCase):
     def run_main(self, argv: list[str], **patches: Any) -> tuple[set[str], list[list[Job]], str]:
         """The policy check classes main loaded, the jobs it gave the pool, and its output, with the tools held still,
         every job one suite, and the named functions of this module replaced."""
+        checks, started, printed = self.run_main_checks(argv, **patches)
+        return {type(check).__name__ for check in checks}, started, printed
+
+    def run_main_checks(self, argv: list[str], **patches: Any) -> tuple[list[unittest.TestCase], list[list[Job]], str]:
+        """As run_main, with each policy check main loaded rather than its class's name."""
         loaded: list[unittest.TestSuite] = []
         started: list[list[Job]] = []
 
@@ -572,7 +585,7 @@ class PullRequestOnlySelection(unittest.TestCase):
                 stack.enter_context(mock.patch.object(run_validation, name, replacement))
             code = main(argv, out=printed, errors=io.StringIO(), environment={})
         self.assertEqual(0, code)
-        return {type(check).__name__ for check in flatten(loaded[0])}, started, printed.getvalue()
+        return list(flatten(loaded[0])), started, printed.getvalue()
 
     def pull_request_files(self) -> list[list[str]]:
         body, title = REPOSITORY_ROOT / "tests" / "run_validation.py", REPOSITORY_ROOT / "conftest.py"
@@ -590,6 +603,25 @@ class PullRequestOnlySelection(unittest.TestCase):
                 self.assertEqual([[]], started)
                 self.assertIn(self.LIMITED, printed)
 
+    def test_no_pr_checks_leaves_the_pull_request_checks_out_of_any_other_selection(self) -> None:
+        # CI's legs on a pull request pass it, since the title-and-body workflow judges the pull request on each edit;
+        # without a body the checks would read the branch's commits in its place and fail a body-only upgrade note.
+        checks, started, _ = self.run_main(["-k", "*", "--no-pr-checks"])
+        self.assertTrue(checks)
+        self.assertEqual(set(), checks & self.PULL_REQUEST_CHECKS)
+        self.assertEqual(1, len(started[0]))
+        checks, _, _ = self.run_main(["-k", "*"])
+        self.assertLess(self.PULL_REQUEST_CHECKS, checks)
+
+    def test_no_pr_checks_with_a_title_or_a_body_is_a_usage_error(self) -> None:
+        for files in self.pull_request_files():
+            with self.subTest(files=files[::2]):
+                error = io.StringIO()
+                with self.assertRaises(SystemExit) as raised:
+                    parse_arguments(["--no-pr-checks", *files], error)
+                self.assertEqual(2, raised.exception.code)
+                self.assertIn(f"argument --no-pr-checks: not allowed with argument {files[0]}", error.getvalue())
+
     def test_a_pattern_keeps_its_own_selection(self) -> None:
         for files in self.pull_request_files():
             with self.subTest(files=files[::2]):
@@ -597,6 +629,91 @@ class PullRequestOnlySelection(unittest.TestCase):
                 self.assertLess(self.PULL_REQUEST_CHECKS, checks)
                 self.assertEqual(1, len(started[0]))
                 self.assertNotIn("Pull request checks only", printed)
+
+    @staticmethod
+    def policy_classes() -> set[type[unittest.TestCase]]:
+        """Every test case class the policy modules hold that has a check to run, found without the runner's list."""
+        loader = unittest.TestLoader()
+        return {
+            found
+            for module in run_validation.POLICY_MODULES
+            for found in vars(module).values()
+            if isinstance(found, type) and issubclass(found, unittest.TestCase) and loader.getTestCaseNames(found)
+        }
+
+    @staticmethod
+    def job_lines(workflow: str, job: str, step: str | None = None) -> list[str]:
+        """The script lines of a job's step, by its name, or of its one step with a script."""
+        tree = workflows.read_workflow(
+            (REPOSITORY_ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+        )
+        steps = workflows._steps(workflows._mapping(tree, "jobs", job))
+        scripted = [found for found in steps if "run" in found and (step is None or found.get("name") == step)]
+        assert len(scripted) == 1, (workflow, job, step)
+        return workflows._script_lines(scripted[0])
+
+    def test_the_pull_request_checks_are_every_policy_class_that_judges_the_pull_request(self) -> None:
+        judging = {found.__name__ for found in self.policy_classes() if issubclass(found, PullRequestChecks)}
+        self.assertEqual(self.PULL_REQUEST_CHECKS, judging)
+        self.assertEqual(judging, {check.__name__ for check in run_validation.PULL_REQUEST_POLICIES})
+
+    def test_the_title_and_body_job_runs_every_pull_request_check_given_the_body_and_the_title(self) -> None:
+        (command,) = [
+            line for line in self.job_lines("pull-request-text.yml", "title-and-body") if "run_validation" in line
+        ]
+        program, *argv = shlex.split(command)
+        self.assertEqual(["python", "-B", "tests/run_validation.py"], [program, *argv[:2]])
+        with tempfile.TemporaryDirectory() as folder:
+            argv = [argument.replace("$RUNNER_TEMP", folder) for argument in argv[2:]]
+            title, body = Path(folder) / "pull-request-title.txt", Path(folder) / "pull-request-body.md"
+            title.write_text("ci: a title", encoding="utf-8")
+            body.write_text("a body", encoding="utf-8")
+            checks, started, _ = self.run_main_checks(argv)
+        self.assertEqual([[]], started)
+        loader = unittest.TestLoader()
+        expected = {
+            (found.__name__, name)
+            for found in self.policy_classes()
+            if issubclass(found, PullRequestChecks)
+            for name in loader.getTestCaseNames(found)
+        }
+        self.assertEqual(expected, {(type(check).__name__, check._testMethodName) for check in checks})
+        for check in checks:
+            with self.subTest(check=check.id()):
+                self.assertIsInstance(check, PullRequestChecks)
+                assert isinstance(check, PullRequestChecks)
+                self.assertEqual(PullRequest(body, title), check.pull_request)
+
+    def test_no_validation_leg_runs_a_pull_request_check_on_a_pull_request_and_each_runs_every_other(self) -> None:
+        every_other = {found.__name__ for found in self.policy_classes() if not issubclass(found, PullRequestChecks)}
+        for job in workflows.LEG_JOBS:
+            with self.subTest(job=job):
+                lines = self.job_lines("validate.yml", job, workflows.VALIDATION_STEP)
+                start = next(line for line in lines if line.startswith("$arguments = @("))
+                branch = lines.index(next(line for line in lines if "-ne 'pull_request'" in line))
+                self.assertTrue(lines[branch + 1].startswith("else {"), lines[branch + 1])
+                program, script, *argv = re.findall(r"'([^']*)'", start)
+                self.assertEqual(["-B", "tests/run_validation.py"], [program, script])
+                self.assertIn("$env:SHARD", start)
+                argv = [*argv, "1/1", *re.findall(r"'([^']*)'", lines[branch + 1])]
+                checks, _, _ = self.run_main(argv, deal_to_leg=lambda policies, jobs, _: (policies, jobs, "Shard 1/1."))
+                self.assertEqual(every_other, checks)
+
+    def test_only_a_check_that_judges_the_pull_request_reads_it(self) -> None:
+        for found in self.policy_classes():
+            if issubclass(found, PullRequestChecks):
+                continue
+            node = ast.parse(inspect.getsource(found)).body[0]
+            with self.subTest(policy=found.__name__):
+                self.assertEqual([], pull_request_reads(node))
+
+    def test_a_read_of_the_pull_request_is_found(self) -> None:
+        reading = ast.parse("class C:\n    def test_a(self):\n        return self.pull_request.body\n").body[0]
+        building = ast.parse("class C:\n    def test_a(self):\n        return PullRequest()\n").body[0]
+        neither = ast.parse("class C:\n    def test_a(self):\n        return self.other\n").body[0]
+        self.assertEqual(["self.pull_request at line 3"], pull_request_reads(reading))
+        self.assertEqual(["PullRequest at line 3"], pull_request_reads(building))
+        self.assertEqual([], pull_request_reads(neither))
 
     def test_changed_pre_push_full_and_a_shard_keep_their_own_selection(self) -> None:
         reached = [Job("tests/test_b.py", "tests/test_b.py", 1, print)]
@@ -614,6 +731,18 @@ class PullRequestOnlySelection(unittest.TestCase):
                     self.assertLess(self.PULL_REQUEST_CHECKS, checks)
                     self.assertEqual(list(jobs), started[0])
                     self.assertNotIn("Pull request checks only", printed)
+
+
+def pull_request_reads(node: ast.AST) -> list[str]:
+    """Each read of the pull request a class makes: its own `self.pull_request`, or a PullRequest it builds."""
+    found = []
+    for child in ast.walk(node):
+        if isinstance(child, ast.Attribute) and child.attr == "pull_request":
+            if isinstance(child.value, ast.Name) and child.value.id == "self":
+                found.append(f"self.pull_request at line {child.lineno}")
+        elif isinstance(child, ast.Name) and child.id == "PullRequest":
+            found.append(f"PullRequest at line {child.lineno}")
+    return found
 
 
 def check_fixture() -> unittest.TestSuite:
@@ -880,6 +1009,31 @@ class RunnerFailures(unittest.TestCase):
             code = main(["-k", "suite x.py"], out=printed, environment={})
         self.assertEqual(1, code)
         self.assertIn("validation FAILED (2 policy checks and 0 suite jobs failed).", printed.getvalue())
+
+    def test_a_run_of_only_the_pull_request_checks_needs_no_validation_tool_and_any_other_run_does(self) -> None:
+        # The pull request checks read text and git alone, so the job that runs them installs no ShellCheck, PowerShell,
+        # or PSScriptAnalyzer; a run that selects suites still stops while one is missing.
+        passing = (unittest.TestResult(), PoolResult([], []))
+        with tempfile.TemporaryDirectory() as temporary:
+            title = Path(temporary) / "title.txt"
+            title.write_text("ci: a title\n", encoding="utf-8")
+            for arguments, expected in (
+                (["--pr-title", str(title)], 0),
+                (["--pr-title", str(title), "-k", "suite x.py"], 2),
+                (["-k", "suite x.py"], 2),
+            ):
+                job = Job("suite x.py", "suite x.py", 1, print)
+                with (
+                    self.subTest(arguments=arguments),
+                    mock.patch.object(run_validation, "tool_versions", return_value={}) as versions,
+                    mock.patch.object(run_validation, "report_prerequisite_problems", return_value=True) as problems,
+                    mock.patch.object(run_validation, "all_jobs", return_value=[job]),
+                    mock.patch.object(run_validation, "run_beside", return_value=passing),
+                ):
+                    code = main(arguments, out=io.StringIO(), errors=io.StringIO(), environment={})
+                    self.assertEqual(expected, code)
+                    self.assertEqual(expected == 2, problems.called)
+                    self.assertEqual(expected == 2, versions.called)
 
     def test_a_worker_count_that_is_not_a_whole_number_is_a_usage_error_before_any_check_runs(self) -> None:
         error = io.StringIO()

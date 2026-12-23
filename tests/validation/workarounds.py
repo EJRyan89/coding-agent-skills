@@ -104,6 +104,7 @@ from duplication import DUPLICATION_ROOTS
 from memoized_walk import MemoizedWalk
 from path_containment import posix_within
 from python_checks import FORMAT_ROOTS, ISSUE_REFERENCE_EXCLUDED, file_comments
+from python_names import type_parameter_names
 from suite_names import is_suite_name
 from validation_support import (
     MODULE_SCOPE,
@@ -383,7 +384,13 @@ def table_assignment(tree: ast.Module, table: str = NOT_READ_TABLE) -> ast.stmt 
 
 def binds_table_name(scope: ast.AST, table: str = NOT_READ_TABLE) -> bool:
     """Whether a function's or a class's own body binds the name, making it a local one there rather than the table: a
-    parameter of any kind, or a name stored or deleted."""
+    parameter of any kind, a type parameter, or a name stored or deleted.
+
+    Limit: a name the body binds in any other way, by an except clause's `as`, an import, a nested function or class
+    of that name, or a match pattern, is not read as binding it, so a write to that local reads as one to the table
+    and is refused. No repository code binds NOT_READ so in a function or a class."""
+    if table in type_parameter_names(scope):
+        return True
     pending = list(ast.iter_child_nodes(scope))
     while pending:
         node = pending.pop()
@@ -436,8 +443,10 @@ def table_writes(tree: ast.Module, name: str = NOT_READ_TABLE) -> list[int]:
             return
         if isinstance(node, ast.ClassDef):
             inner = declares_table_global(node, name) or (table_here and not binds_table_name(node, name))
+            # A class's type parameter is seen from the functions it defines, as its other names are not.
+            inherit = functions_inherit and name not in type_parameter_names(node)
             for child in ast.iter_child_nodes(node):
-                visit(child, inner, functions_inherit)
+                visit(child, inner, inherit)
             return
         written = written_expression(node)
         if id(node) not in held and written is not None and table(written, table_here):

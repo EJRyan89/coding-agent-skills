@@ -517,6 +517,12 @@ class RefusalStepTests(RemedyTestCase):
                 "ERROR: Unclosed Bash code fence in alpha/SKILL.md",
                 "Close the fence with the characters that open it, then retry.",
             ),
+            (
+                lambda: self.make_skill("alpha", "Fence fixture\n\n```bash\necho hi\r```\n\nAfter."),
+                "ERROR: A Bash code fence in alpha/SKILL.md is closed only after a lone carriage return: a reader "
+                "that ends a line at a line feed alone reads it as never closed",
+                "End each line of the source with LF or CRLF, not a lone CR, then retry.",
+            ),
         )
         for arrange, message, step in cases:
             with self.subTest(message=message):

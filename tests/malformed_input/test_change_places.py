@@ -15,6 +15,8 @@ drive it, and a row naming no driver or script fails.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import change_scan
 import faults
 from reader_scan import REPOSITORY
@@ -288,3 +290,15 @@ def test_a_module_s_own_step_resolves_by_its_name_and_its_stated_limits_are_not_
         "def a_file(handle):\n    handle.write('x')\n"
     )
     assert change_scan.changing_places("module", limits) == []
+
+
+def test_skill_modules_leaves_out_every_suite_suite_names_names(tmp_path: Path) -> None:
+    # A suite is told from a module by suite_names' rule, in every form it allows and any case, not by a test_ prefix.
+    scripts = tmp_path / "skills" / "fixture" / "scripts"
+    scripts.mkdir(parents=True)
+    for name in (
+        "module.py",
+        *("Test_reader.py", "reader_test.py", "reader-test.py", "reader.test.py", "test-reader.py"),
+    ):
+        (scripts / name).write_text("VALUE = 1\n", encoding="utf-8")
+    assert [name for name, _ in change_scan.skill_modules(tmp_path)] == ["module"]

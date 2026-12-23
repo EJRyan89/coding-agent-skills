@@ -1,4 +1,5 @@
-"""Every deploy.py command exits 130 when cancelled by Ctrl+C or by the end of input at a prompt, changing nothing."""
+"""Every deploy.py command exits 130 when cancelled by Ctrl+C or by the end of input at a prompt, changing nothing but
+a recovery that keeps its journal and a stale lock it reclaimed."""
 
 from __future__ import annotations
 

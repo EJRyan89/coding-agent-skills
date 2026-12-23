@@ -14,7 +14,7 @@ from typing import assert_never
 import file_presence
 from text_lines import text_lines
 
-from . import fsops, hashing, journal, platform_support, render, source, state_files
+from . import fsops, hashing, journal, manifest, platform_support, render, source, state_files
 from .arguments import PROG, usage_error
 from .context import Context
 from .errors import DeployError, SourceRefusal, see_recovery
@@ -474,8 +474,9 @@ def _check_dependency(context: Context, asset: str) -> None:
             OWN_IT.format(asset=asset),
         )
     redeploy = REDEPLOY_OWNER.format(asset=asset, owner=owner)
-    entry: Mapping[str, object] = context.manifest.entry(owner, SHARED.key, asset) or {}
-    owner_role = entry.get("role", "")
+    recorded = context.manifest.entry(owner, SHARED.key, asset)
+    entry: Mapping[str, object] = recorded or {}
+    owner_role = "" if recorded is None else manifest.shared_role(entry)
     if owner_role != "owner":
         raise DeployError(
             f"ERROR: Dependency '{asset}' owner '{owner}' does not have role 'owner' (has '{owner_role}')", redeploy

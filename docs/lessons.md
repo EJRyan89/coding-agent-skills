@@ -1183,8 +1183,10 @@ or removed fails validation until its pattern follows it.
 - **Use:** `bounded_process:run_bounded`, `bounded_process:without_repository_variables`,
   `tools.mutation_gate:suite_environment`, a checker's one runner: `deployer.render:run_shellcheck`,
   `deployer.render:run_bash_syntax_check`, `tests.validation.toolchain:shellcheck_job`,
-  `tests.validation.toolchain:bash_syntax_job`, `tests.validation.toolchain:ruff_job`, and
-  `tests.validation.toolchain:mypy_job`, `tests.validation.suite_discovery:PYTEST_ENVIRONMENT` for every pytest the
+  `tests.validation.toolchain:shellcheck_output`, `tests.validation.toolchain:bash_syntax_job`,
+  `tests.validation.toolchain:ruff_job`, and `tests.validation.toolchain:mypy_job`,
+  `tests.validation.job_pool:program_output` for a validation job's program whose output its caller reads,
+  `tests.validation.suite_discovery:PYTEST_ENVIRONMENT` for every pytest the
   runner and the mutation gate start, and for a git that reads content it did not write,
   `bounded_process:isolated_git_environment` with `git_client:NO_REPOSITORY`, which a client its caller makes
   isolated starts every command with, taking no runner that could leave the environment out, so no repository around

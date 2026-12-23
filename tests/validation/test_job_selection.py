@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import fnmatch
+import json
 import os
 import re
 import subprocess
@@ -31,6 +32,7 @@ from git_client import MISSING_GIT, GitError, GitResult
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job
 from job_selection import (
     CHANGE_SCAN_SUITE,
+    CORPUS_SUITE,
     CROSS_SKILL_SUITE,
     FORMAT_JOB,
     JOB_SECONDS,
@@ -55,6 +57,7 @@ from job_selection import (
     pre_push_jobs,
     pre_push_wide_reason,
     reached_suite_patterns,
+    shared_suffixes,
     stale_job_seconds_problems,
     suites_naming,
 )
@@ -521,6 +524,21 @@ class JobSelectionFixtures(unittest.TestCase):
             )
             self.assertEqual([], suites_naming(["docs/other.md"], [by_path, by_name, unrelated]))
 
+    def test_a_suite_names_a_file_by_any_end_of_its_path_no_other_file_s_path_ends_with(self) -> None:
+        files = ["out/codex/version.txt", "out/copilot/version.txt", "out/codex/skills.json"]
+        shared = shared_suffixes(files)
+        self.assertEqual(frozenset({"version.txt"}), shared)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            suites = {name: root / f"test_{name}.py" for name in ("tail", "name", "other", "path")}
+            suites["tail"].write_text("sample('codex/version.txt')\n", encoding="utf-8")
+            suites["name"].write_text("sample('version.txt')\n", encoding="utf-8")
+            suites["other"].write_text("sample('copilot/version.txt')\n", encoding="utf-8")
+            suites["path"].write_text("SAMPLE = 'out/codex/version.txt'\n", encoding="utf-8")
+            listed = list(suites.values())
+            self.assertEqual([suites["tail"], suites["path"]], suites_naming(["out/codex/version.txt"], listed, shared))
+            self.assertEqual([suites["other"]], suites_naming(["out/copilot/version.txt"], listed, shared))
+
     def test_changed_files_include_commits_uncommitted_untracked_and_both_sides_of_a_rename(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "repository with spaces"
@@ -835,6 +853,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "skills/ejryan89-skill-core/scripts/pdf_tool.py",
             "tests/validation/toolchain.py",
             "conftest.py",
+            "pyproject.toml",
             "skills/a/SKILL.md",
             ".claude/skills/b/SKILL.md",
             "agents/c.md",
@@ -1366,11 +1385,45 @@ class ChangedSelectionFixtures(unittest.TestCase):
                 self.assertTrue(set(WHOLE_TREE_SUITES) & reached_suite_patterns([path]))
                 self.assertFalse(set(WHOLE_TREE_SUITES) & reached_suite_patterns([path], whole_tree=False))
 
-    def test_a_change_to_the_root_conftest_selects_every_python_suite_and_no_shell_suite(self) -> None:
-        names = {job.name for job in changed_jobs(REPOSITORY_ROOT, ["conftest.py"])}
+    def test_a_change_to_the_root_conftest_or_pytest_s_settings_selects_every_python_suite_and_no_shell_suite(
+        self,
+    ) -> None:
         python_suites = {relative(suite) for suite in regression_suites() if suite.suffix == ".py"}
-        self.assertLessEqual(python_suites, names)
-        self.assertNotIn("skills/update-coding-agent-skills/scripts/test_update_fixture.sh", names)
+        # pyproject.toml holds the options and strict mode pytest runs every Python suite under.
+        for changed in ("conftest.py", "pyproject.toml"):
+            with self.subTest(changed=changed):
+                names = {job.name for job in changed_jobs(REPOSITORY_ROOT, [changed])}
+                self.assertLessEqual(python_suites, names)
+                self.assertNotIn("skills/update-coding-agent-skills/scripts/test_update_fixture.sh", names)
+
+    def test_a_captured_sample_selects_the_suites_that_name_it_within_the_captured_output(self) -> None:
+        names = {
+            job.name for job in changed_jobs(REPOSITORY_ROOT, ["tests/fixtures/captured-output/codex/version.txt"])
+        }
+        self.assertLessEqual({"tests/deployer/test_check.py", "tests/tools/test_runtime_command_lines.py"}, names)
+
+    def test_each_live_file_the_audit_skill_corpus_scans_selects_its_suite(self) -> None:
+        # The corpus suite scans, in this repository, each skill a runtime-prompt-shape or unguarded-subagent entry
+        # names, with the samples and agents it reads, which corpus.json names and the suite never does.
+        corpus = json.loads((REPOSITORY_ROOT / "tests/fixtures/audit-skill/corpus.json").read_text(encoding="utf-8"))
+        live = [
+            *(f"skills/{entry['skill']}/SKILL.md" for entry in corpus["runtime-prompt-shape"].values()),
+            *(entry["sample"] for entry in corpus["runtime-prompt-shape"].values()),
+            *(f"deploy-meta/{entry['skill']}.json" for entry in corpus["runtime-prompt-shape"].values()),
+            *(entry["path"] for entry in corpus["unguarded-subagent"].values()),
+            *(f"agents/{entry['agent']}.md" for entry in corpus["unguarded-subagent"].values()),
+            *(f"deploy-meta/{name}.json" for name in corpus["unguarded-subagent"]),
+            *(
+                f"deploy-meta/{dependency}.json"
+                for entry in corpus["unguarded-subagent"].values()
+                for dependency in entry["skill_deps"]
+            ),
+        ]
+        self.assertTrue(live)
+        for path in live:
+            with self.subTest(path=path):
+                self.assertTrue((REPOSITORY_ROOT / path).is_file())
+                self.assertIn(CORPUS_SUITE, reached_suite_patterns([path]))
 
     def test_a_change_to_a_skills_metadata_selects_the_deployer_suites_that_read_it_in_this_repository(self) -> None:
         names = {job.name for job in changed_jobs(REPOSITORY_ROOT, ["deploy-meta/review-prs.json"])}
