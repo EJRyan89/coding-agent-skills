@@ -16,6 +16,10 @@ from pathlib import Path
 from typing import Any, override
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+
+import diff_paths
+
 SCRIPT = Path(__file__).resolve().parent / "untested_functions.py"
 
 
@@ -62,7 +66,11 @@ class ConditionTests(unittest.TestCase):
 
     def head(self, files: dict[str, str]) -> None:
         # A lone surrogate in a text stands for the byte it escapes, so a test can write bytes that are not UTF-8.
+        # The snapshot's writer leaves out every name it refuses, and no Windows file system holds one, so a head
+        # holding one is no snapshot a review reads.
         for path, text in files.items():
+            if diff_paths.unsafe_snapshot_name(path):
+                raise AssertionError(f"no snapshot holds {path!r}: give its file through the diff alone")
             target = self.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(text.encode("utf-8", "surrogateescape"))
@@ -626,14 +634,14 @@ class ConditionTests(unittest.TestCase):
         changed = {"app/service.py": SERVICE.replace("sum(values)", "sum(values) or 0")}
         deep_test = {"tests/test_service.py": "import service\n\n" + nested}
         code, out, written = self.run_condition({**service, **deep_test}, {**changed, **deep_test})
-        self.assertEqual(0, code)
+        self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
         self.assertTrue(
-            out.startswith(
-                'UNREADABLE "tests/test_service.py": PythonRefused: nests deeper than the Python parser can read'
+            written.startswith(
+                'UNREADABLE "tests/test_service.py": PythonRefused: nests deeper than the Python parser can read\n'
+                "\nUNTESTED app/service.py:4 function total, "
             ),
-            out,
+            written,
         )
-        self.assertTrue(written.startswith("UNTESTED app/service.py:4 function total, "), written)
 
     def test_a_test_ast_or_tokenize_cannot_read_names_nothing_and_is_reported_by_name(self) -> None:
         tool, report = "def main():\n    return 0\n", "#!/usr/bin/env bash\ndays_old() {\n  echo 1\n}\n"
@@ -642,11 +650,9 @@ class ConditionTests(unittest.TestCase):
         # tokenize cannot finish an unterminated string, so the comment is all that names the script and the function.
         tests = {"tests/test_tool.py": '# runs tools/tool.py and tools/report.sh: days_old\nx = """\n'}
         code, out, written = self.run_condition({**before, **tests}, {**after, **tests})
-        self.assertEqual(0, code)
-        lines = out.splitlines()
-        self.assertEqual(2, len(lines), out)
-        self.assertTrue(lines[0].startswith('UNREADABLE "tests/test_tool.py": TokenError: '), out)
-        self.assertEqual("UNTESTED 2 given=2", lines[1])
+        # The line goes to the file the reviewer reads, first, never to stdout, which no reader reads.
+        self.assertEqual((0, "UNTESTED 2 given=2\n"), (code, out))
+        self.assertTrue(written.startswith('UNREADABLE "tests/test_tool.py": TokenError: '), written)
         self.assertIn("UNTESTED tools/tool.py:1 function main, ", written)
         self.assertIn("UNTESTED tools/report.sh:2 function days_old, ", written)
         # A test ast cannot read names nothing through its imports either, and says so.
@@ -654,10 +660,9 @@ class ConditionTests(unittest.TestCase):
         changed = {"app/service.py": SERVICE.replace("sum(values)", "sum(values) or 0")}
         broken = {"tests/test_service.py": "import service\n\nassert service.total([]) == 0\ndef x(:\n"}
         code, out, written = self.run_condition({**service, **broken}, {**changed, **broken})
-        self.assertEqual(0, code)
-        self.assertTrue(out.startswith('UNREADABLE "tests/test_service.py": PythonRefused: '), out)
-        self.assertTrue(out.endswith("\nUNTESTED 1 given=1\n"), out)
-        self.assertTrue(written.startswith("UNTESTED app/service.py:4 function total, "), written)
+        self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+        self.assertTrue(written.startswith('UNREADABLE "tests/test_service.py": PythonRefused: '), written)
+        self.assertIn("\n\nUNTESTED app/service.py:4 function total, ", written)
 
     def test_the_entries_are_bounded_and_the_rest_named(self) -> None:
         # Twenty entries at most, each hunk cut to 900 characters, so the file stays under the 32 KiB a review gives a
@@ -704,21 +709,44 @@ class ConditionTests(unittest.TestCase):
                 f"diff --git a/x b/x\nnew file mode 100644\n--- /dev/null\n+++ {quoted}\n"
                 "@@ -0,0 +1,2 @@\n+def something_else():\n+    pass\n"
             )
+            refusal = (
+                f"REFUSED {json.dumps(path)}: a path that could name a file outside the snapshot, so no definition "
+                "in it was read; judge it from the diff\n"
+            )
             with self.subTest(path=path):
                 code, out, written = self.run_condition({"app/service.py": SERVICE}, safe, extra=section)
-                self.assertEqual(
-                    (
-                        0,
-                        f"REFUSED {json.dumps(path)}: a path that could name a file outside the snapshot\n"
-                        "UNTESTED 1 given=1\n",
-                    ),
-                    (code, out),
-                )
-                self.assertTrue(written.startswith("UNTESTED app/service.py:4 function total"), written)
+                self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+                self.assertTrue(written.startswith(refusal + "\nUNTESTED app/service.py:4 function total"), written)
                 self.assertNotIn("private_name_xyz", written)
-                # Alone, it closes the route and writes nothing.
-                code, out, written = self.run_condition({}, {}, extra=section)
-                self.assertEqual((1, "UNTESTED 0 given=0\n", ""), (code, out.splitlines()[-1] + "\n", written))
+                # Alone, it still opens the route, naming the file, so the route never closes over a file nothing
+                # read.
+                self.assertEqual((0, "UNTESTED 0 given=0\n", refusal), self.run_condition({}, {}, extra=section))
+
+    def test_a_refused_path_s_nearest_admitted_form_is_read(self) -> None:
+        # A name git allows on POSIX but the snapshot refuses opens the route; the same name without the refused
+        # character is read as any other. The snapshot holds no file under the refused name, so its change comes in
+        # through the diff alone.
+        for name in ("app/why?.py", "app/why.py"):
+            with self.subTest(name=name):
+                before, after = {name: SERVICE}, {name: SERVICE.replace("sum(values)", "0")}
+                refused = name.endswith("?.py")
+                if refused:
+                    code, out, written = self.run_condition({}, {}, extra=diff_of(before, after))
+                else:
+                    code, out, written = self.run_condition(before, after)
+                self.assertEqual((0, f"UNTESTED {0 if refused else 1} given={0 if refused else 1}\n"), (code, out))
+                self.assertEqual(refused, written.startswith(f"REFUSED {json.dumps(name)}"), written)
+
+    def test_a_hunk_header_line_number_past_the_digit_limit_fails_the_review_naming_the_header(self) -> None:
+        section = (
+            "diff --git a/app/a.py b/app/a.py\n--- a/app/a.py\n+++ b/app/a.py\n"
+            f"@@ -1,1 +{'9' * 5000},1 @@\n-x = 1\n+x = 2\n"
+        )
+        same = {"app/a.py": "x = 2\n"}
+        code, out, written = self.run_condition(same, same, extra=section)
+        self.assertEqual((2, ""), (code, written))
+        self.assertTrue(out.startswith("FAILED ValueError: the hunk header '@@ -1,1 +999"), out)
+        self.assertNotIn("integer string conversion", out)
 
     def test_a_snapshot_it_cannot_read_fails_the_review_rather_than_closing_the_route(self) -> None:
         before = {"app/service.py": SERVICE}
@@ -1241,6 +1269,21 @@ public static class BlankProbe
 '@
 [BlankProbe]::Run() | ConvertTo-Json -Compress
 """
+
+
+class LineRangeTests(unittest.TestCase):
+    def test_an_entry_names_at_most_max_line_ranges_runs_and_marks_the_cut(self) -> None:
+        sys.path.insert(0, str(SCRIPT.parent))
+        sys.path.insert(0, str(SCRIPT.parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+        import untested_functions
+
+        self.assertEqual(10, untested_functions.MAX_LINE_RANGES)
+        # Ten runs of added lines are all named; an eleventh is cut, and the cut says so.
+        self.assertEqual(
+            "1,3,5-6,8,10,12,14,16,18,20", untested_functions._line_ranges([1, 3, 5, 6, 8, *range(10, 21, 2)])
+        )
+        self.assertEqual("1,3,5,7,9,11,13,15,17,19,…", untested_functions._line_ranges(list(range(1, 22, 2))))
+        self.assertEqual("none (it only removes lines)", untested_functions._line_ranges([]))
 
 
 class BaseTextTests(unittest.TestCase):

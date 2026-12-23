@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 import unittest
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar, override
@@ -56,6 +56,22 @@ SKIP_ALLOWED = {
 
 # What the locks these tests take name as the folder to keep on a local disk; each caller names its own.
 PLACE = "the locked folder"
+
+
+def kept_out(paths: Iterable[Path]) -> list[Path]:
+    """`paths` less what a lock keeps where a release deletes nothing (`file_lock.DELETES_AT_RELEASE`), as on Windows:
+    an empty regular lock file, a `.held` file or the guard's `.prune.lock`, and a `.locks` folder holding nothing
+    else. Anything with content stays."""
+    if file_lock.DELETES_AT_RELEASE:
+        return list(paths)
+
+    def kept(path: Path) -> bool:
+        mode = os.lstat(path).st_mode
+        if (path.name.endswith(".held") or path.name == ".prune.lock") and stat.S_ISREG(mode):
+            return os.lstat(path).st_size == 0
+        return path.name == ".locks" and stat.S_ISDIR(mode) and all(map(kept, path.iterdir()))
+
+    return [path for path in paths if not kept(path)]
 
 
 @contextlib.contextmanager
@@ -346,7 +362,7 @@ class StateAndLockTests(unittest.TestCase):
                 pass
             self.assertGreaterEqual(sum(slept), 0.2, "the lock tried again until its limit had passed")
             self.assertEqual(owner, read_json(path / "owner.json"))
-            self.assertEqual(["resource.lock"], [item.name for item in Path(temporary).iterdir()])
+            self.assertEqual(["resource.lock"], [item.name for item in kept_out(Path(temporary).iterdir())])
 
     def test_recent_lock_of_dead_owner_is_reclaimed_with_a_warning(self) -> None:
         # A dead holder blocked every review of the repository for an hour.
@@ -373,7 +389,7 @@ class StateAndLockTests(unittest.TestCase):
                 ):
                     self.assertEqual(os.getpid(), read_json(path / "owner.json")["pid"])
                 self.assertEqual(f"WARNING: Reclaimed the stale lock {path}: {reason}.\n", errors.getvalue())
-                self.assertEqual([], list(Path(temporary).iterdir()), "the stale lock is deleted")
+                self.assertEqual([], kept_out(Path(temporary).iterdir()), "the stale lock is deleted")
 
     def test_lock_without_owner_file_is_reclaimed_after_the_grace_period(self) -> None:
         # A process killed between creating the lock and writing its owner left a lock nothing reclaimed.
@@ -391,7 +407,7 @@ class StateAndLockTests(unittest.TestCase):
             with contextlib.redirect_stderr(errors), ResourceLock(path, place=PLACE, timeout_seconds=0.5):
                 self.assertEqual(os.getpid(), read_json(path / "owner.json")["pid"])
             self._assert_reclaimed_after(errors.getvalue(), path, "it has had no owner file for {age} seconds")
-            self.assertEqual([], list(Path(temporary).iterdir()))
+            self.assertEqual([], kept_out(Path(temporary).iterdir()))
 
     def test_reclaim_puts_back_a_lock_another_process_took_meanwhile(self) -> None:
         # Moving the stale lock aside is the atomic step; a lock taken between the judgment and the move is not it.
@@ -414,7 +430,7 @@ class StateAndLockTests(unittest.TestCase):
             ):
                 pass
             self.assertEqual(taken, read_json(path / "owner.json"))
-            self.assertEqual(["resource.lock"], [item.name for item in Path(temporary).iterdir()])
+            self.assertEqual(["resource.lock"], [item.name for item in kept_out(Path(temporary).iterdir())])
 
     def test_a_move_back_never_replaces_a_folder_an_older_holder_made_after_the_move_aside(self) -> None:
         # A holder from before the file lock takes the lock with a bare mkdir. One that makes the folder after the
@@ -505,7 +521,7 @@ class StateAndLockTests(unittest.TestCase):
                 ):
                     pass
             self.assertEqual("", errors.getvalue())
-            self.assertEqual([], list(Path(temporary).iterdir()))
+            self.assertEqual([], kept_out(Path(temporary).iterdir()))
 
     def test_release_that_cannot_remove_the_lock_warns_and_a_later_lock_reclaims_it(self) -> None:
         # The holder's work is done; a lock left behind by a process outside the protocol is stale once it exits.
@@ -534,7 +550,7 @@ class StateAndLockTests(unittest.TestCase):
             self.assertEqual(
                 f"WARNING: Reclaimed the stale lock {path}: PID {os.getpid()} is not running.\n", errors.getvalue()
             )
-            self.assertEqual([], list(Path(temporary).iterdir()))
+            self.assertEqual([], kept_out(Path(temporary).iterdir()))
 
     def test_release_still_refuses_a_lock_another_session_took(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -584,7 +600,7 @@ class StateAndLockTests(unittest.TestCase):
                 self.assertEqual(lock.token, read_json(path / "owner.json")["token"])
             self.assertEqual([path / "owner.json"], opened)
             self.assertEqual("", errors.getvalue(), "a released lock is taken, not reclaimed")
-            self.assertEqual([], list(Path(temporary).iterdir()))
+            self.assertEqual([], kept_out(Path(temporary).iterdir()))
 
     def test_torn_owner_file_is_kept_within_the_grace_period_and_reclaimed_after_it(self) -> None:
         cases = {
@@ -626,7 +642,7 @@ class StateAndLockTests(unittest.TestCase):
                     path,
                     "its owner file has not been a valid owner record for {age} seconds",
                 )
-                self.assertEqual([], list(Path(temporary).iterdir()))
+                self.assertEqual([], kept_out(Path(temporary).iterdir()))
 
     def test_lock_probes_identity_by_default_and_never_signals(self) -> None:
         probed: list[int] = []
@@ -747,7 +763,7 @@ class ResourceFileLockTests(unittest.TestCase):
             for lock in holders:
                 with contextlib.suppress(PersistenceError):
                     lock.__exit__(None, None, None)
-        self.assertEqual([], list(self.folder.iterdir()))
+        self.assertEqual([], kept_out(self.folder.iterdir()))
 
     def test_a_holder_keeps_the_file_lock_until_its_release_deletes_it(self) -> None:
         lock = ResourceLock(self.path, place=PLACE)
@@ -758,7 +774,7 @@ class ResourceFileLockTests(unittest.TestCase):
                 PersistenceError, f"^Timed out waiting for lock {re.escape(str(self.path))}: another review holds it$"
             ):
                 ResourceLock(self.path, place=PLACE, timeout_seconds=0.01).__enter__()
-        self.assertEqual([], list(self.folder.iterdir()))
+        self.assertEqual([], kept_out(self.folder.iterdir()))
 
     def test_a_release_whose_ownership_changed_still_lets_the_file_lock_go(self) -> None:
         lock = ResourceLock(self.path, place=PLACE)
@@ -766,7 +782,7 @@ class ResourceFileLockTests(unittest.TestCase):
         atomic_write_json(self.path / "owner.json", {"pid": os.getpid(), "token": "b" * 32})
         with self.assertRaisesRegex(PersistenceError, "Lock ownership changed before release"):
             lock.__exit__(None, None, None)
-        self.assertFalse(lock.file_lock_path.exists())
+        self.assertEqual(not file_lock.DELETES_AT_RELEASE, lock.file_lock_path.exists())
         self.assertFalse(file_lock.held_elsewhere(lock.file_lock_path))
 
     @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
@@ -873,7 +889,7 @@ class ResourceFileLockTests(unittest.TestCase):
             self.assertRaisesRegex(PersistenceError, f"^Cannot acquire lock {re.escape(str(self.path))}: "),
         ):
             ResourceLock(self.path, place=PLACE).__enter__()
-        self.assertEqual([], list(self.folder.iterdir()))
+        self.assertEqual([], kept_out(self.folder.iterdir()))
 
     def test_a_file_lock_that_cannot_be_opened_is_refused_with_the_reason(self) -> None:
         denied = PermissionError(errno.EACCES, "Access is denied")
@@ -889,7 +905,7 @@ class ResourceFileLockTests(unittest.TestCase):
             self.assertRaisesRegex(PersistenceError, "^synthetic owner failure$"),
         ):
             ResourceLock(self.path, place=PLACE).__enter__()
-        self.assertEqual([], list(self.folder.iterdir()))
+        self.assertEqual([], kept_out(self.folder.iterdir()))
 
     def test_a_directory_an_older_holder_makes_after_a_reclaim_is_waited_for(self) -> None:
         # A holder from before the file lock takes only the directory, between this holder's reclaim and its make.
@@ -908,7 +924,7 @@ class ResourceFileLockTests(unittest.TestCase):
         ):
             ResourceLock(self.path, place=PLACE, timeout_seconds=0.01, probe=self.probe).__enter__()
         self.assertTrue(reclaimed)
-        self.assertEqual(["resource.lock"], [item.name for item in self.folder.iterdir()])
+        self.assertEqual(["resource.lock"], [item.name for item in kept_out(self.folder.iterdir())])
 
     def test_a_make_that_fails_after_a_reclaim_is_refused_and_lets_the_file_lock_go(self) -> None:
         self.stale_lock()
@@ -928,7 +944,7 @@ class ResourceFileLockTests(unittest.TestCase):
             self.assertRaisesRegex(PersistenceError, f"^Cannot acquire lock {re.escape(str(self.path))}: "),
         ):
             ResourceLock(self.path, place=PLACE, probe=self.probe).__enter__()
-        self.assertEqual([], list(self.folder.iterdir()))
+        self.assertEqual([], kept_out(self.folder.iterdir()))
 
 
 class LockFoldersLeftTests(unittest.TestCase):
@@ -969,15 +985,36 @@ class LockFoldersLeftTests(unittest.TestCase):
 
     def test_a_lock_not_taken_removes_every_folder_it_made(self) -> None:
         for name, (patch, raised, timeout) in self.failures().items():
-            with self.subTest(name), patch, self.assertRaises(raised):
+            with (
+                self.subTest(name),
+                mock.patch.object(file_lock, "DELETES_AT_RELEASE", True),
+                patch,
+                self.assertRaises(raised),
+            ):
                 ResourceLock(self.path, place=PLACE, timeout_seconds=timeout).__enter__()
             self.assertEqual([], self.listing())
+
+    def test_a_lock_not_taken_where_a_release_deletes_nothing_keeps_the_folders_it_made(self) -> None:
+        # On Windows a folder's removal, like a lock file's deletion, leaves its name delete-pending while another
+        # handle holds it, as a waiter about to make its lock file there may, and that waiter's open is then refused.
+        for name, (patch, raised, timeout) in self.failures().items():
+            with (
+                self.subTest(name),
+                mock.patch.object(file_lock, "DELETES_AT_RELEASE", False),
+                patch,
+                self.assertRaises(raised),
+            ):
+                ResourceLock(self.path, place=PLACE, timeout_seconds=timeout).__enter__()
+            self.assertEqual(["store", "store/.locks"], self.listing())
+
+    def test_only_windows_keeps_the_folders_a_lock_not_taken_made(self) -> None:
+        self.assertEqual(sys.platform != "win32", file_lock.DELETES_AT_RELEASE)
 
     def test_a_lock_not_taken_keeps_the_folders_that_were_there(self) -> None:
         for name, (patch, raised, timeout) in self.failures().items():
             with self.subTest(name):
                 self.path.parent.parent.mkdir(exist_ok=True)
-                with patch, self.assertRaises(raised):
+                with mock.patch.object(file_lock, "DELETES_AT_RELEASE", True), patch, self.assertRaises(raised):
                     ResourceLock(self.path, place=PLACE, timeout_seconds=timeout).__enter__()
                 self.assertEqual(["store"], self.listing())
 
@@ -1031,6 +1068,7 @@ class LockFoldersLeftTests(unittest.TestCase):
             real_mkdir(path, *arguments, **options)  # type: ignore[arg-type]  # the arguments Path.mkdir was given
 
         with (
+            mock.patch.object(file_lock, "DELETES_AT_RELEASE", True),
             mock.patch.object(Path, "mkdir", mkdir),
             self.assertRaisesRegex(
                 PersistenceError, f"^Cannot prepare lock parent {re.escape(str(self.path.parent))}: "
@@ -1091,7 +1129,9 @@ class LockFoldersLeftTests(unittest.TestCase):
         with mock.patch.object(waiter, "_take_file_lock", waiter_looks), self.assertRaises(PersistenceError):
             FolderMaker(self.path, place=PLACE, timeout_seconds=0).__enter__()
         self.assertEqual([None], looks, "the waiter found the lock held")
-        self.assertFalse(self.path.parent.exists(), "the folder maker's cleanup removed .locks")
+        self.assertEqual(
+            file_lock.DELETES_AT_RELEASE, not self.path.parent.exists(), "the folder maker's cleanup removed .locks"
+        )
         look_again.set()
         thread.join(10)
         self.assertEqual([None], outcome)
@@ -1126,6 +1166,7 @@ class LockFoldersLeftTests(unittest.TestCase):
 
         gone = FileNotFoundError(errno.ENOENT, "No such file or directory")
         with (
+            mock.patch.object(file_lock, "DELETES_AT_RELEASE", True),
             mock.patch.object(file_lock, "take", side_effect=gone),
             mock.patch.object(Path, "mkdir", mkdir),
             self.assertRaisesRegex(

@@ -371,6 +371,22 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual([["Loose/Untracked.cs"]], self.values(lines, "OUTSIDE_SOLUTION"))
         self.assertEqual("SOLUTION", lines[-1][0])
 
+    def test_an_untracked_sidecar_macos_writes_is_no_changed_file_and_any_other_dot_underscore_file_is(self) -> None:
+        repo = self.repository
+        repo.write("App/App.csproj", SDK_PROJECT)
+        repo.write("App/Program.cs")
+        repo.write("App.sln", solution("App\\App.csproj"))
+        repo.commit("app")
+        repo.write("App/New.cs")
+        # The AppleDouble header and the bytes after it, as macOS writes a sidecar beside a file on a FAT or exFAT
+        # volume: beside a committed file and beside an untracked one.
+        sidecar = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
+        for name in ("App/._Program.cs", "App/._New.cs"):
+            (repo.root / name).write_bytes(sidecar)
+        self.assertEqual([["App/New.cs"], ["App/Program.cs"]], self.values(self.resolve(), "FILE"))
+        (repo.root / "App" / "._Alone.cs").write_bytes(sidecar)
+        self.assertIn(["App/._Alone.cs"], self.values(self.resolve(), "FILE"))
+
     def test_web_project_at_repository_root_owns_files_without_a_nearer_project(self) -> None:
         self.repository.write("Root.csproj", WEB_PROJECT)
         self.repository.write("Old/Old.csproj", LEGACY_PROJECT)
@@ -552,6 +568,19 @@ class ResolveTests(unittest.TestCase):
         repo.commit("solutions")
         self.assertEqual(
             [["changed files do not belong to any solution found: A.sln, B.sln"]], self.values(self.resolve(), "STOP")
+        )
+
+    def test_the_stop_naming_the_solutions_found_reads_each_as_one(self) -> None:
+        # A solution whose path holds ", " is quoted, so it never reads as two solutions.
+        repo = self.repository
+        repo.write("Lib/Lib.csproj", SDK_PROJECT)
+        repo.write("Lib/Code.cs")
+        repo.write("Apps, Old/A.sln", solution("Other\\Other.csproj"))
+        repo.write("B.sln", solution("Third\\Third.csproj"))
+        repo.commit("solutions")
+        self.assertEqual(
+            [['changed files do not belong to any solution found: B.sln, "Apps, Old/A.sln"']],
+            self.values(self.resolve(), "STOP"),
         )
 
     def test_stops_when_there_is_no_solution(self) -> None:
@@ -807,10 +836,9 @@ class ResolveTests(unittest.TestCase):
         services.git = GitClient(lambda command, timeout: GitResult(128, "", message))
         with mock.patch.object(targets, "flat_text", wraps=flat_text) as flatten:
             self.assertEqual("Cannot read café 設計 repository.", self.failed(services=services))
-        # The FAILED line flattens the reason once more, which leaves the flattened text as it is.
-        self.assertEqual(
-            [mock.call(message.strip()), mock.call("Cannot read café 設計 repository.")], flatten.call_args_list
-        )
+        # The git client gives git's stderr already flattened to one bounded line, and each flattening here leaves it as
+        # it is.
+        self.assertEqual([mock.call("Cannot read café 設計 repository.")] * 2, flatten.call_args_list)
 
     def test_a_git_that_could_not_fetch_fails_by_name_never_as_a_failed_fetch(self) -> None:
         # A git that is missing, could not start, or could not end what it started said nothing of origin: reading it
