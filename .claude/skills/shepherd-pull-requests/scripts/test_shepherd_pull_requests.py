@@ -46,6 +46,10 @@ REMOTE_URL = "https://github.com/owner/repo"
 HEAD = "a" * 40
 OTHER = "b" * 40
 RUN = 7001
+# The title-and-body workflow's run and its one job, which every fixture head carries beside Validation's run.
+TEXT_RUN = 8001
+TEXT_JOB = 8101
+TEXT_CHECK = "Pull request title and body"
 RULE = "=" * 70
 DASHES = "-" * 70
 PREFIX = "Windows shard 1/4, Python 3.11\tUNKNOWN STEP\t2026-10-16T05:51:51.7718573Z "
@@ -268,17 +272,31 @@ RECORDED_ROLLUP: tuple[Mapping[str, str], ...] = tuple(
 CODE_SCANNING = RECORDED_ROLLUP[-1]
 
 
-def rollup(state: str = "SUCCESS", run: int = RUN) -> list[dict[str, Any]]:
+def text_check(state: str = "SUCCESS", run: int = TEXT_RUN, job: int = TEXT_JOB) -> dict[str, Any]:
+    """The title-and-body workflow's one check run in a rollup, as gh lists it: running while PENDING."""
+    finished = {} if state == "PENDING" else {"status": "COMPLETED", "conclusion": state}
+    url = f"https://github.com/{REPOSITORY}/actions/runs/{run}/job/{job}"
+    return check_run(TEXT_CHECK, run, workflowName=TEXT_CHECK, detailsUrl=url, **finished)
+
+
+def rollup(state: str = "SUCCESS", run: int = RUN, text: str = "SUCCESS") -> list[dict[str, Any]]:
     """A head's checks: the legs, and the required check once they finished; PENDING has the legs running alone.
-    Each holds code scanning's check, as every recorded head does."""
+    Each holds code scanning's check, as every recorded head does, and the title-and-body check in `text`'s state,
+    unless that is MISSING."""
     scanning = dict(CODE_SCANNING)
+    texts = [] if text == "MISSING" else [text_check(text)]
     if state == "PENDING":
-        return [check_run("Validation on Linux", run), scanning]
+        return [check_run("Validation on Linux", run), scanning, *texts]
     if state == "MISSING":
         analyze = check_run("Analyze (python)", run, workflowName="CodeQL", status="COMPLETED", conclusion="SUCCESS")
-        return [analyze, scanning]
+        return [analyze, scanning, *texts]
     required = check_run("Validation", run, status="COMPLETED", conclusion=state, startedAt="2026-10-16T06:00:00Z")
-    return [check_run("Validation on Linux", run, status="COMPLETED", conclusion="SUCCESS"), required, scanning]
+    return [
+        check_run("Validation on Linux", run, status="COMPLETED", conclusion="SUCCESS"),
+        required,
+        scanning,
+        *texts,
+    ]
 
 
 def pull(
@@ -294,6 +312,7 @@ def pull(
     cross: bool = False,
     branch: str | None = None,
     base: str = "main",
+    text: str = "SUCCESS",
 ) -> dict[str, Any]:
     return {
         "number": number,
@@ -306,7 +325,7 @@ def pull(
         # gh's listing holds a pull request's first 100 files; changedFiles counts them all.
         "files": [{"path": path} for path in files[:100]],
         "changedFiles": len(files),
-        "statusCheckRollup": rollup(state, run),
+        "statusCheckRollup": rollup(state, run, text),
         "body": "",
         "baseRefName": base,
     }
@@ -1098,7 +1117,7 @@ class ReaderTest(unittest.TestCase):
     def test_the_required_check_is_pending_while_its_legs_run_and_missing_without_them(self) -> None:
         self.assertEqual(shepherd.Check("PENDING", RUN), shepherd.required_check(rollup("PENDING")))
         self.assertEqual(shepherd.Check("MISSING", None), shepherd.required_check(rollup("MISSING")))
-        self.assertEqual(shepherd.Check("FAILURE", RUN, 1.0), shepherd.required_check(rollup("FAILURE")))
+        self.assertEqual(shepherd.Check("FAILURE", RUN, 1.0, 9), shepherd.required_check(rollup("FAILURE")))
         self.assertEqual(shepherd.Check("MISSING", None), shepherd.required_check(None))
 
     def test_a_rerun_of_the_required_check_in_the_same_run_is_read_by_its_latest_start(self) -> None:
@@ -1108,7 +1127,7 @@ class ReaderTest(unittest.TestCase):
         running = check_run("Validation", startedAt="2026-10-16T08:00:00Z")
         for listed in ([passed, failed], [failed, passed]):
             with self.subTest(first=listed[0]["conclusion"]):
-                self.assertEqual(shepherd.Check("FAILURE", RUN, 1.0), shepherd.required_check(listed))
+                self.assertEqual(shepherd.Check("FAILURE", RUN, 1.0, 9), shepherd.required_check(listed))
         for listed in ([failed, running], [running, failed]):
             with self.subTest(first=listed[0]["status"]):
                 self.assertEqual("PENDING", shepherd.required_check(listed).state)
@@ -1140,9 +1159,9 @@ class ListingTest(FixtureTestCase):
         self.assertEqual(0, status)
         self.assertEqual(
             [
-                "PR #10 fix/topic-10 CLEAN auto-merge on head aaaaaaa Validation PENDING none",
-                "PR #12 fix/topic-12 CLEAN auto-merge on head aaaaaaa Validation SUCCESS none",
-                "PR #13 fix/topic-13 CLEAN auto-merge on head aaaaaaa Validation MISSING none",
+                "PR #10 fix/topic-10 CLEAN auto-merge on head aaaaaaa Validation PENDING title-and-body SUCCESS none",
+                "PR #12 fix/topic-12 CLEAN auto-merge on head aaaaaaa Validation SUCCESS title-and-body SUCCESS none",
+                "PR #13 fix/topic-13 CLEAN auto-merge on head aaaaaaa Validation MISSING title-and-body SUCCESS none",
             ],
             [line for line in lines if line.startswith("PR ")],
         )
@@ -1155,7 +1174,11 @@ class ListingTest(FixtureTestCase):
         gh = StubGh([pull(10, armed=False), pull(11)])
         _, lines = self.tick(gh)
         self.assertEqual([["pr", "merge", "10", "--repo", REPOSITORY, "--auto", "--squash"]], gh.writes())
-        self.assertTrue(self.line(lines, "PR #10 ").endswith("auto-merge off head aaaaaaa Validation SUCCESS armed"))
+        self.assertTrue(
+            self.line(lines, "PR #10 ").endswith(
+                "auto-merge off head aaaaaaa Validation SUCCESS title-and-body SUCCESS armed"
+            )
+        )
         self.assertTrue(self.line(lines, "PR #11 ").endswith(" none"))
 
     def test_more_open_pull_requests_than_one_tick_lists_ends_the_tick_naming_the_cap(self) -> None:
@@ -1244,7 +1267,7 @@ class AdmissionTest(FixtureTestCase):
             "NOT_ADMITTED #30 fix/topic-30 head aaaaaaa from another repository", self.line(lines, "NOT_ADMITTED ")
         )
         self.assertEqual(
-            "PR #30 fix/topic-30 BEHIND auto-merge off head aaaaaaa Validation FAILURE none",
+            "PR #30 fix/topic-30 BEHIND auto-merge off head aaaaaaa Validation FAILURE title-and-body SUCCESS none",
             self.line(lines, "PR #30 "),
         )
         self.assertFalse(any(line.startswith(("HOLD", "JUDGED", "RERUN", "DEFECT")) for line in lines), lines)
@@ -1306,7 +1329,8 @@ class ConflictTest(FixtureTestCase):
             "CONFLICT #15 fix/topic-15 head aaaaaaa merge origin/main and resolve", self.line(lines, "CONFLICT ")
         )
         self.assertEqual(
-            "PR #15 fix/topic-15 DIRTY auto-merge on head aaaaaaa Validation SUCCESS none", self.line(lines, "PR #15 ")
+            "PR #15 fix/topic-15 DIRTY auto-merge on head aaaaaaa Validation SUCCESS title-and-body SUCCESS none",
+            self.line(lines, "PR #15 "),
         )
         self.assertEqual([["pr", "update-branch", "16", "--repo", REPOSITORY]], gh.writes())
         self.assertLess(lines.index(self.line(lines, "PR #15 ")), lines.index(self.line(lines, "CONFLICT ")))
@@ -1331,7 +1355,7 @@ class HoldTest(FixtureTestCase):
         status, lines = self.tick(gh)
         self.assertEqual(0, status, lines)
         self.assertEqual('HELD #20 fix/topic-20 "owes an evaluate-skill citation"', self.line(lines, "HELD "))
-        self.assertTrue(self.line(lines, "PR #20 ").endswith(" Validation FAILURE rerun"))
+        self.assertTrue(self.line(lines, "PR #20 ").endswith(" Validation FAILURE title-and-body SUCCESS rerun"))
         self.line(lines, "JUDGED #20 ")
         self.assertEqual(
             [
@@ -1346,7 +1370,11 @@ class HoldTest(FixtureTestCase):
         gh = StubGh([self.held(20)])
         _, lines = self.tick(gh)
         self.assertEqual([["pr", "merge", "20", "--repo", REPOSITORY, "--disable-auto"]], gh.writes())
-        self.assertTrue(self.line(lines, "PR #20 ").endswith(" auto-merge on head aaaaaaa Validation SUCCESS disarmed"))
+        self.assertTrue(
+            self.line(lines, "PR #20 ").endswith(
+                " auto-merge on head aaaaaaa Validation SUCCESS title-and-body SUCCESS disarmed"
+            )
+        )
         gh = StubGh([self.held(20)])
         _, lines = self.tick(gh, dry_run=True)
         self.assertEqual([], gh.writes())
@@ -1408,7 +1436,7 @@ class FlatTextTest(FixtureTestCase):
         self.assertEqual(1, status)
         self.assertEqual("HOLD #21 changes tests/validation/odd name.py", self.line(lines, "HOLD "))
         self.assertEqual(
-            f"PR #21 {FLAT_BRANCH} CLEAN auto-merge on head aaaaaaa Validation FAILURE none",
+            f"PR #21 {FLAT_BRANCH} CLEAN auto-merge on head aaaaaaa Validation FAILURE title-and-body SUCCESS none",
             self.line(lines, "PR #21 "),
         )
         self.assertEqual(
@@ -1521,12 +1549,14 @@ class UpdateTest(FixtureTestCase):
         self.assertEqual(0.75, shepherd.required_check(legs_finished(3, 4)).progress)
         # The required check's own entry is no leg, even while it runs.
         running = check_run("Validation")
-        self.assertEqual(shepherd.Check("PENDING", RUN, 0.75), shepherd.required_check([*legs_finished(3, 4), running]))
-        self.assertEqual(shepherd.Check("PENDING", RUN, 0.0), shepherd.required_check([running]))
-        ended = {**running, "status": "COMPLETED", "conclusion": ""}
-        self.assertEqual(shepherd.Check("UNKNOWN", RUN, 1.0), shepherd.required_check([ended]))
         self.assertEqual(
-            shepherd.Check("NEUTRAL", RUN, 1.0), shepherd.required_check([{**ended, "conclusion": "neutral"}])
+            shepherd.Check("PENDING", RUN, 0.75, 9), shepherd.required_check([*legs_finished(3, 4), running])
+        )
+        self.assertEqual(shepherd.Check("PENDING", RUN, 0.0, 9), shepherd.required_check([running]))
+        ended = {**running, "status": "COMPLETED", "conclusion": ""}
+        self.assertEqual(shepherd.Check("UNKNOWN", RUN, 1.0, 9), shepherd.required_check([ended]))
+        self.assertEqual(
+            shepherd.Check("NEUTRAL", RUN, 1.0, 9), shepherd.required_check([{**ended, "conclusion": "neutral"}])
         )
 
     def test_nothing_is_updated_while_an_armed_current_pull_request_is_green_or_pending(self) -> None:
@@ -1609,7 +1639,8 @@ class UpdateTest(FixtureTestCase):
         self.assertEqual(0, status)
         self.assertEqual([["pr", "update-branch", "41", "--repo", REPOSITORY]], gh.writes())
         self.assertEqual(
-            f"PR #41 fix/topic-41 UNKNOWN auto-merge on head {first[:7]} Validation SUCCESS updated",
+            f"PR #41 fix/topic-41 UNKNOWN auto-merge on head {first[:7]} Validation SUCCESS title-and-body SUCCESS "
+            "updated",
             self.line(lines, "PR #41 "),
         )
         self.assertTrue(self.line(lines, "PR #42 ").endswith(" none"))
@@ -1717,6 +1748,99 @@ class UpdateTest(FixtureTestCase):
         gh = StubGh([pull(11, files=[f"docs/page-{index}.md" for index in range(100)])])
         self.tick(gh)
         self.assertEqual([], [call for call in gh.calls if call[1] == "api"])
+
+
+class TextCheckTest(FixtureTestCase):
+    """The required check of the pull request's title and body, beside Validation: read from the newest run of its
+    workflow on the head, named on the pull request's line, and a red one judged as the author's to fix, never rerun."""
+
+    def test_its_state_is_named_on_the_pull_requests_line(self) -> None:
+        for text in ("SUCCESS", "PENDING", "MISSING"):
+            with self.subTest(text=text):
+                gh = StubGh([pull(50, text=text)])
+                status, lines = self.tick(gh)
+                self.assertEqual(0, status)
+                self.assertEqual(
+                    f"PR #50 fix/topic-50 CLEAN auto-merge on head aaaaaaa Validation SUCCESS title-and-body {text} "
+                    "none",
+                    self.line(lines, "PR #50 "),
+                )
+                self.assertFalse(any(line.startswith("DEFECT") for line in lines))
+
+    def test_a_red_check_is_a_defect_named_by_its_first_failing_check_and_never_rerun(self) -> None:
+        log = failed_log(extra=["FAIL: test_the_pull_request_title_opens_with_a_known_type (x.Title)"])
+        gh = StubGh([pull(51, text="FAILURE")], logs={TEXT_JOB: log})
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertEqual(
+            f'DEFECT #51 fix/topic-51 leg "{TEXT_CHECK}" check "test_the_pull_request_title_opens_with_a_known_type"',
+            self.line(lines, "DEFECT "),
+        )
+        self.assertEqual([], gh.writes())
+        self.assertIn(
+            ["run", "view", "--repo", REPOSITORY, "--job", str(TEXT_JOB), "--log-failed"], [c[1:] for c in gh.calls]
+        )
+        self.assertFalse(any(line.startswith(("RERUN", "JUDGED")) for line in lines))
+
+    def test_a_red_check_whose_log_names_no_check_is_still_the_authors(self) -> None:
+        gh = StubGh([pull(52, text="FAILURE")], logs={TEXT_JOB: "##[error]The base changed.\n"})
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertEqual(
+            f'DEFECT #52 fix/topic-52 leg "{TEXT_CHECK}" check "its log names no check"', self.line(lines, "DEFECT ")
+        )
+        self.assertEqual([], gh.writes())
+
+    def test_a_red_check_whose_url_names_no_job_is_still_a_defect(self) -> None:
+        listed = pull(54, text="FAILURE")
+        jobless = f"https://github.com/{REPOSITORY}/actions/runs/{TEXT_RUN}"
+        listed["statusCheckRollup"] = [
+            {**entry, "detailsUrl": jobless} if entry.get("workflowName") == TEXT_CHECK else entry
+            for entry in listed["statusCheckRollup"]
+        ]
+        gh = StubGh([listed])
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertEqual(
+            f'DEFECT #54 fix/topic-54 leg "{TEXT_CHECK}" check "the check names no job"', self.line(lines, "DEFECT ")
+        )
+        self.assertEqual([], [call for call in gh.calls if call[1:3] == ["run", "view"]])
+        self.assertEqual([], gh.writes())
+        self.assertFalse(any(line.startswith(("RERUN", "JUDGED")) for line in lines))
+
+    def test_a_log_that_cannot_be_read_fails_the_judgement_alone(self) -> None:
+        gh = StubGh([pull(53, text="FAILURE")], failing=["run view"])
+        status, lines = self.tick(gh)
+        self.assertEqual(1, status)
+        self.assertTrue(self.line(lines, "PR_FAILED #53 judge ").startswith("PR_FAILED #53 judge "))
+        self.assertFalse(any(line.startswith("DEFECT") for line in lines))
+
+    def test_the_newest_run_of_its_workflow_is_the_one_read(self) -> None:
+        older = text_check("FAILURE", TEXT_RUN - 1, TEXT_JOB - 1)
+        self.assertEqual(
+            shepherd.Check("SUCCESS", TEXT_RUN, 1.0, TEXT_JOB),
+            shepherd.required_check([older, text_check("SUCCESS"), *rollup(text="MISSING")], TEXT_CHECK),
+        )
+        self.assertEqual(
+            shepherd.Check("PENDING", TEXT_RUN, 0.0, TEXT_JOB),
+            shepherd.required_check([older, text_check("PENDING")], TEXT_CHECK),
+        )
+        self.assertEqual(shepherd.Check("MISSING", None), shepherd.required_check(rollup(text="MISSING"), TEXT_CHECK))
+        # Validation's state is read from its own workflow's runs alone.
+        self.assertEqual("SUCCESS", shepherd.required_check(rollup(text="FAILURE")).state)
+
+    def test_a_behind_pull_request_with_a_red_check_is_not_updated_nor_holds_another(self) -> None:
+        gh = StubGh(
+            [pull(54, text="FAILURE"), pull(55, merge="BEHIND"), pull(56, merge="BEHIND", text="FAILURE")],
+            logs={TEXT_JOB: failed_log()},
+        )
+        _, lines = self.tick(gh)
+        self.assertEqual([["pr", "update-branch", "55", "--repo", REPOSITORY]], gh.writes())
+        self.assertTrue(self.line(lines, "PR #56 ").endswith(" none"))
+        # A missing one, as on a pull request opened before the workflow, is updated, which brings the workflow in.
+        gh = StubGh([pull(57, merge="BEHIND", text="MISSING")])
+        self.tick(gh)
+        self.assertEqual([["pr", "update-branch", "57", "--repo", REPOSITORY]], gh.writes())
 
 
 class OutOfStepTest(FixtureTestCase):
@@ -1904,7 +2028,7 @@ class ShapeTest(unittest.TestCase):
 
     def test_a_newer_run_missing_its_url_or_workflow_never_hides_behind_an_older_passing_run(self) -> None:
         older = rollup("SUCCESS", run=5)
-        self.assertEqual(shepherd.Check("SUCCESS", 5, 1.0), shepherd.required_check(older))
+        self.assertEqual(shepherd.Check("SUCCESS", 5, 1.0, 9), shepherd.required_check(older))
         newer = check_run("Validation", 6, status="COMPLETED", conclusion="FAILURE")
         self.assertEqual("FAILURE", shepherd.required_check([*older, newer]).state)
         for key in ("detailsUrl", "workflowName"):
@@ -1913,6 +2037,9 @@ class ShapeTest(unittest.TestCase):
                 self.malformed(f"a check without its {key}", shepherd.required_check, [*older, cut])
         nameless = {**newer, "detailsUrl": "https://github.com/owner/repo/checks/6"}
         self.malformed("a Validation check whose URL names no run", shepherd.required_check, [*older, nameless])
+        oversized = text_check("FAILURE", TEXT_RUN, TEXT_JOB)
+        oversized["detailsUrl"] = f"https://github.com/{REPOSITORY}/actions/runs/{TEXT_RUN}/job/{'9' * 4301}"
+        self.malformed("a job id that is too long", shepherd.required_check, [oversized], TEXT_CHECK)
 
     def test_the_recorded_rollup_reads_its_newest_validation_run(self) -> None:
         # The newer run's legs are running and one of them finished; without them, the older run's required check.
@@ -1921,7 +2048,7 @@ class ShapeTest(unittest.TestCase):
         found = shepherd.pull_of({**pull(20), "statusCheckRollup": recorded})
         self.assertEqual(shepherd.Check("PENDING", 41539269343, 1 / 3), found.check)
         older = [entry for entry in recorded if "/41539269343/" not in entry["detailsUrl"]]
-        self.assertEqual(shepherd.Check("FAILURE", 41537256430, 1.0), shepherd.required_check(older))
+        self.assertEqual(shepherd.Check("FAILURE", 41537256430, 1.0, 125596181735), shepherd.required_check(older))
 
     def test_a_check_no_workflow_reports_neither_satisfies_nor_blocks_the_required_check(self) -> None:
         # The recorded code scanning check, under its own name and under the required check's, with each URL an app
@@ -1955,7 +2082,7 @@ class ShapeTest(unittest.TestCase):
 
     def test_a_commit_status_is_passed_over_and_a_check_of_another_kind_is_malformed(self) -> None:
         status = {"__typename": "StatusContext", "context": "ci/other", "state": "FAILURE"}
-        self.assertEqual(shepherd.Check("SUCCESS", RUN, 1.0), shepherd.required_check([status, *rollup("SUCCESS")]))
+        self.assertEqual(shepherd.Check("SUCCESS", RUN, 1.0, 9), shepherd.required_check([status, *rollup("SUCCESS")]))
         other = {**check_run("Validation"), "__typename": "Annotation"}
         self.malformed("a check of a kind the shepherd does not know, 'Annotation'", shepherd.required_check, [other])
 
@@ -2137,13 +2264,13 @@ class JudgementTest(FixtureTestCase):
         # A rerun of the older run starts its required check after the newer run's.
         older = [{**entry, "startedAt": "2026-10-17"} for entry in rollup("CANCELLED")]
         self.assertEqual(
-            shepherd.Check("SUCCESS", RUN + 1, 1.0), shepherd.required_check([*older, *rollup(run=RUN + 1)])
+            shepherd.Check("SUCCESS", RUN + 1, 1.0, 9), shepherd.required_check([*older, *rollup(run=RUN + 1)])
         )
         entry = {**pull(20), "statusCheckRollup": newer_pending}
         gh = StubGh([entry])
         status, lines = self.tick(gh)
         self.assertEqual(0, status)
-        self.assertTrue(self.line(lines, "PR #20 ").endswith(" Validation PENDING none"))
+        self.assertTrue(self.line(lines, "PR #20 ").endswith(" Validation PENDING title-and-body SUCCESS none"))
         self.assertFalse(any(call[1:3] == ["run", "view"] for call in gh.calls))
 
     def test_a_termination_is_rerun(self) -> None:

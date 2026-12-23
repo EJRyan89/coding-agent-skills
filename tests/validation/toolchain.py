@@ -923,8 +923,8 @@ class ToolchainPolicies(unittest.TestCase):
             dependabot,
             r"(?m)^  - package-ecosystem: pip\n    directory: /requirements\n    schedule:\n      interval: weekly$",
         )
-        # The aggregate job keeps the single required status check context that branch protection names, over the
-        # Windows legs, the Linux job, the macOS job, and the known-failure issues' job alike.
+        # The aggregate job keeps the one required status check context of this workflow that branch protection names,
+        # over the Windows legs, the Linux job, the macOS job, and the known-failure issues' job alike.
         self.assertRegex(
             workflow, r"(?m)^  validate:\n(?:    .*\n)*?    needs: \[suite, linux, macos, known-failures\]$"
         )
