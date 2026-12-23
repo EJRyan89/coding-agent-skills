@@ -59,6 +59,8 @@ from tools import plugin_build
 from tools.checkout import ROOT_HELP, checkout_root
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+# Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
+# file, with why.
 TRACKED_WRITES_ALLOWED = {
     "atomic_file.TRACKED_FILE_MODE": "writes the marketplace through json_writer.write after read_marketplace refuses "
     "a link at the marketplace or at its folder",

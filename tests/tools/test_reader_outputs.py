@@ -277,6 +277,22 @@ class MainTest(unittest.TestCase):
         self.assertEqual((2, "", f"FAILED cannot write {RECORD.as_posix()}: {refusal}\n"), (code, out, err))
         self.assertEqual(["extra.json", "forms"], sorted(path.name for path in elsewhere.iterdir()))
 
+    def test_a_link_at_the_records_folder_refuses_the_removal_of_a_stale_record_through_it(self) -> None:
+        # Every record current, so the write loop writes nothing, and one stale record left to remove: the removal,
+        # not a write, meets the link.
+        self.assertEqual(0, self.run_main("--write")[0])
+        elsewhere = self.root.parent / f"{self.root.name}-elsewhere"
+        records = self.root / RECORD.parent
+        records.rename(elsewhere)
+        self.addCleanup(shutil.rmtree, elsewhere)
+        (elsewhere / "stale.txt").write_text("old\n", encoding="utf-8")
+        records.symlink_to(elsewhere, target_is_directory=True)
+        code, out, err = self.run_main("--write")
+        refusal = f"{records} is a link, which a write of a tracked file never goes through"
+        stale = (RECORD.parent / "stale.txt").as_posix()
+        self.assertEqual((2, "", f"FAILED cannot remove {stale}: {refusal}\n"), (code, out, err))
+        self.assertTrue((elsewhere / "stale.txt").exists())
+
     def test_a_failure_exits_2_on_a_failed_line(self) -> None:
         (self.root / FORMS).write_text("[]", encoding="utf-8")
         for arguments in ((), ("--write",)):

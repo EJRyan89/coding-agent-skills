@@ -492,6 +492,8 @@ from tools.skill_evals_runs import (
 )
 from tools.skill_evals_scenarios import REPOSITORY_ROOT, SCENARIO_ROOT, Scenario, ScenarioError, load_scenarios, quote
 
+# Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
+# file, with why.
 TRACKED_WRITES_ALLOWED = {
     "tempfile.mkdtemp": "makes the throwaway homes the scenarios run in, under the temporary directory",
 }

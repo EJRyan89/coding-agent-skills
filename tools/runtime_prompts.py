@@ -89,6 +89,8 @@ WRITE_HINT = "run python tools/runtime_prompts.py --write"
 PLACEHOLDER_PATH = re.compile(r"(<temp>|<source>)([\\/][^\s`'\"<>]*)")
 
 
+# Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
+# file, with why.
 TRACKED_WRITES_ALLOWED = {
     "tempfile.mkdtemp": "makes the folder the samples are rendered in, under the temporary directory",
     "shutil.copytree": "copies the pull request fixture into the folder tempfile.mkdtemp made",

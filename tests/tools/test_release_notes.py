@@ -594,7 +594,6 @@ class MainTests(FixtureRepository):
         )
 
     @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
-    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
     def test_write_replaces_a_link_at_the_notes_and_refuses_one_at_their_folder_never_writing_through(self) -> None:
         self.history()
         outside = self.root.parent / "elsewhere.md"

@@ -328,6 +328,18 @@ class NewSkillTestCase(FixtureRepositoryTestCase):
         self.assertEqual(before, self.snapshot())
         self.assertFalse((self.root / "skills" / "fresh").exists())
 
+    def test_a_failure_after_the_reference_was_regenerated_puts_the_reference_back(self) -> None:
+        # The reference holds the new skill's section once write has run, so the undo restores it as it was. The
+        # first check, before anything is written, reads the fixture as it is; the second, after the write, fails.
+        before = self.snapshot()
+        checks = [skill_reference.problems(self.root), OSError("disk full")]
+        with (
+            mock.patch.object(skill_reference, "problems", side_effect=checks),
+            self.assertRaisesRegex(OSError, "disk full"),
+        ):
+            new_skill.scaffold(self.root, "fresh", "Fresh. Use it when testing.")
+        self.assertEqual(before, self.snapshot())
+
     def test_the_description_limit_and_repository_skill_names_are_refused(self) -> None:
         (self.root / ".claude" / "skills" / "implement-change").mkdir()
         before = self.snapshot()

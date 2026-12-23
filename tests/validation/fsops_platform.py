@@ -1805,15 +1805,27 @@ TRACKED_WRITE = "atomic_file.replace_tracked"
 TRACKED_MODE = "atomic_file.TRACKED_FILE_MODE"
 
 
-def _tracked_write_scanned_files(root: Path) -> list[Path]:
-    """The non-test Python modules of the repository's tools and of its own skills' scripts."""
-    files = [
-        *file_presence.matching(root / "tools", "**/*.py"),
-        *file_presence.matching(root / ".claude" / "skills", "*/scripts/**/*.py"),
-    ]
-    return [
-        path for path in files if file_presence.is_present(path, other_is_absent=True) and not is_suite_name(path.name)
-    ]
+# The folders the tracked-write policy reads, each as its listing names it and the pattern below the root it reads.
+TRACKED_WRITE_FOLDERS = (
+    ("tools", Path("tools"), "**/*.py"),
+    (".claude/skills/*/scripts", Path(".claude/skills"), "*/scripts/**/*.py"),
+)
+
+
+def _tracked_write_scanned_files(root: Path, problems: list[str]) -> list[Path]:
+    """The non-test Python modules of the repository's tools and of its own skills' scripts. A folder that holds none
+    is reported, since a policy that read nothing there has checked nothing."""
+    found: list[Path] = []
+    for shown, folder, pattern in TRACKED_WRITE_FOLDERS:
+        modules = [
+            path
+            for path in file_presence.matching(root / folder, pattern)
+            if file_presence.is_present(path, other_is_absent=True) and not is_suite_name(path.name)
+        ]
+        if not modules:
+            problems.append(f"{shown}: holds no module the tracked-write policy reads, so none was checked")
+        found += modules
+    return found
 
 
 def _tracked_mode_names(tree: ast.Module) -> list[int]:
@@ -1832,7 +1844,7 @@ def tracked_write_problems(root: Path) -> list[str]:
     """Report each tracked-file write of a tool or a repository skill's script that bypasses replace_tracked, and each
     TRACKED_WRITES_ALLOWED entry no longer needed."""
     problems: list[str] = []
-    ordered = sorted(_tracked_write_scanned_files(root), key=lambda path: path.relative_to(root).as_posix())
+    ordered = sorted(_tracked_write_scanned_files(root, problems), key=lambda path: path.relative_to(root).as_posix())
     for _, name, tree in python_trees(ordered, root, problems):
         allowed = module_allowance(tree, TRACKED_WRITE_ALLOWANCE)
         if allowed is None:

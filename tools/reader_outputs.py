@@ -65,6 +65,8 @@ from tools.checkout import checkout_root
 from tools.stale_lines import report
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+# Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
+# file, with why.
 TRACKED_WRITES_ALLOWED = {
     "unlink": "removes a record no reader writes any more, after refuse_linked_folders refuses a link on the way to it",
 }

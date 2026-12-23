@@ -1507,6 +1507,17 @@ class FsopsPlatformFixtures(unittest.TestCase):
                     ".claude/skills/x/scripts/test_script.py": tracked + 'atomic_file.replace_tracked(ROOT, NAME, "")\n'
                     'PATH.write_text("")\n',
                     "tools/malformed.py": 'TRACKED_WRITES_ALLOWED = {"unlink": ""}\n',
+                    # The from-import and aliased forms of the tracked write, of the JSON writer, and of the mode.
+                    "tools/imported.py": "from atomic_file import replace_tracked as put\n"
+                    "import json_writer as jw\n"
+                    "def run(root, path):\n"
+                    '    put(root, NAME, "")\n'
+                    "    jw.write(path, {})\n",  # 5
+                    "tools/from_json.py": "import atomic_file as af\n"
+                    "from json_writer import write as dump\n"
+                    "def run(root, path):\n"
+                    '    af.replace_tracked(root, NAME, "")\n'
+                    "    dump(path, {}, mode=af.TRACKED_FILE_MODE)\n",  # 5
                 },
             )
             fix = (
@@ -1517,6 +1528,10 @@ class FsopsPlatformFixtures(unittest.TestCase):
             self.assertEqual(
                 [
                     f".claude/skills/x/scripts/script.py:5 writes with shutil.copyfile {beside}{fix}",
+                    f"tools/from_json.py:5 names atomic_file.TRACKED_FILE_MODE, which only atomic_file.replace_tracked "
+                    f"gives{fix}",
+                    f"tools/from_json.py:5 writes with json_writer.write {beside}{fix}",
+                    f"tools/imported.py:5 writes with json_writer.write {beside}{fix}",
                     "tools/malformed.py: TRACKED_WRITES_ALLOWED must map each token to the reason it is allowed",
                     f"tools/moded.py:4 names atomic_file.TRACKED_FILE_MODE, which only atomic_file.replace_tracked "
                     f"gives{fix}",
@@ -1528,6 +1543,26 @@ class FsopsPlatformFixtures(unittest.TestCase):
                 ],
                 tracked_write_problems(root),
             )
+
+    def test_tracked_write_policy_names_a_folder_it_cannot_read_rather_than_passing_having_checked_nothing(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            nothing = "holds no module the tracked-write policy reads, so none was checked"
+            self.assertEqual(
+                [f"tools: {nothing}", f".claude/skills/*/scripts: {nothing}"], tracked_write_problems(root)
+            )
+            write_fixture_tree(
+                root,
+                {
+                    "tools/broken.py": "def (:\n",
+                    ".claude/skills/x/scripts/test_only.py": 'PATH.write_text("")\n',
+                },
+            )
+            [unread, unreadable] = tracked_write_problems(root)
+            self.assertEqual(f".claude/skills/*/scripts: {nothing}", unread)
+            self.assertTrue(unreadable.startswith("tools/broken.py "), unreadable)
 
     def test_filesystem_write_policy_counts_skill_cores_refusing_rename_outside_fsops(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

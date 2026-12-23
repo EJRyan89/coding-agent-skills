@@ -135,6 +135,8 @@ from path_keys import path_key
 from release_tags import is_release_tag, last_release, release_order
 from suite_names import is_suite_name
 
+# Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
+# file, with why.
 TRACKED_WRITES_ALLOWED = {
     "tempfile.mkdtemp": "makes the briefs directory under the temporary directory",
     "json_writer.write": "writes the briefs marker in the briefs directory tempfile.mkdtemp made",
