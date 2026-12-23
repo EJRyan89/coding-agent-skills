@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bounded_process
 import github_client
+from flat_text import REASON_CHARACTERS, reason_line
 from github_client import (
     Backoff,
     CommandResult,
@@ -230,6 +231,16 @@ class BackoffTests(unittest.TestCase):
             client.run(["api", "user"])
         self.assertEqual("authentication", context.exception.kind)
         self.assertEqual(([], 1), (sleeper.waits, len(calls)))
+
+    def test_a_failure_s_reason_is_one_bounded_line_and_its_stderr_is_kept_whole(self) -> None:
+        # A failure a caller prints whole, such as an error page gh relays, says why in one bounded line.
+        stderr = "".join(f"gh: line {index} of an error page\n" for index in range(60))
+        client, _ = client_for(scripted(failed(stderr))[0])
+        with self.assertRaises(GitHubError) as context:
+            client.run(["pr", "view", "1"])
+        self.assertEqual(reason_line(stderr), str(context.exception))
+        self.assertLessEqual(len(str(context.exception)), REASON_CHARACTERS + len("..."))
+        self.assertEqual((stderr, 1), (context.exception.stderr, context.exception.returncode))
 
     def test_an_empty_stderr_still_names_the_failure_and_its_exit_code(self) -> None:
         client, _ = client_for(scripted(CommandResult(4, "", ""))[0])

@@ -32,7 +32,7 @@ import json_reader
 import whole_number
 from bounded_process import Finished, run_bounded
 from executable_locator import located_command
-from flat_text import flat_text
+from flat_text import flat_text, reason_line
 from gh_shorthands import GH_VALUE_SHORTHANDS, shorthands
 from text_lines import program_lines
 
@@ -159,7 +159,8 @@ class GitHubError(RuntimeError):
 
     `retryable` marks a failure the client waits out with its backoff policy: a rate limit, or whatever a caller's
     parse flags, such as a search that timed out. `transient` marks a gh failure that may clear on its own, which the
-    client retries on a read and reports as an `unknown_outcome` on a change.
+    client retries on a read and reports as an `unknown_outcome` on a change. `stderr` is everything gh wrote on stderr
+    when it ran and failed, which the message gives as one bounded line.
     """
 
     def __init__(
@@ -170,12 +171,14 @@ class GitHubError(RuntimeError):
         retryable: bool = False,
         returncode: int | None = None,
         transient: bool = False,
+        stderr: str | None = None,
     ) -> None:
         super().__init__(message)
         self.kind: GitHubErrorKind = kind
         self.retryable = retryable
         self.returncode = returncode  # gh's exit code, when gh ran and failed
         self.transient = transient
+        self.stderr = stderr
 
 
 @dataclass(frozen=True)
@@ -698,7 +701,7 @@ class GitHubClient:
             )
         if result.returncode != 0:
             kind = classify_failure(result.stderr, response.status, response.headers)
-            message = result.stderr.strip() or f"gh {command[1]} failed with exit code {result.returncode}"
+            message = reason_line(result.stderr) or f"gh {command[1]} failed with exit code {result.returncode}"
             if command[1] == "api":
                 reasons = [reason for reason in body_reasons(result.stdout) if reason not in message]
                 message = f"{message}: {'; '.join(reasons)}" if reasons else message
@@ -708,6 +711,7 @@ class GitHubClient:
                 retryable=kind in RETRYABLE_KINDS,
                 returncode=result.returncode,
                 transient=kind in TRANSIENT_KINDS and transient_failure(result.stderr, response.status),
+                stderr=result.stderr,
             )
         return parse(result)
 
@@ -719,6 +723,7 @@ def _gave_up(error: GitHubError, retries: int) -> GitHubError:
         retryable=error.retryable,
         returncode=error.returncode,
         transient=error.transient,
+        stderr=error.stderr,
     )
 
 
@@ -728,4 +733,5 @@ def _unknown_outcome(error: GitHubError, change: str) -> GitHubError:
         kind="unknown_outcome",
         returncode=error.returncode,
         transient=True,
+        stderr=error.stderr,
     )
