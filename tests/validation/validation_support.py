@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import builtins
 import codecs
+import functools
 import re
 import sys
 import unittest
@@ -116,6 +117,9 @@ METHOD_CALLERS = frozenset({"operator.methodcaller"})
 LOOKUP_METHOD = "__getattribute__"
 # The calls that return an object's namespace, whose subscript by a name reads the attribute, as vars(os)["environ"].
 NAMESPACE_READERS = frozenset({"vars", "builtins.vars"})
+# Each kind of function attribute_lookups reads a lookup by, which _ReferenceWalk._bases reads a value's shape as in
+# turn, one kind at a time, since a function read as one kind is never read as another.
+LOOKUP_READER_KINDS = (ATTRIBUTE_READERS, ATTRIBUTE_GETTERS, METHOD_CALLERS, NAMESPACE_READERS)
 # The attribute that holds an object's namespace, as os.__dict__["environ"] reads os.environ.
 NAMESPACE_ATTRIBUTE = "__dict__"
 # The calls that import a module by its name, as the module's imports resolve them.
@@ -1014,8 +1018,35 @@ class CallableResolver:
                 names.update(parent.bindings)
                 parent = parent.parent
             walk: AliasWalk = MemoizedWalk(self._name, "")
+            read: set[int] = set()
+            for name in sorted(names):
+                # Each value a name leads through is read deepest first, so each read finds the next one's answer
+                # kept, and a run of rebindings, one statement each, never recurses once per binding.
+                for value in reversed(self._alias_chain(name, scope, read)):
+                    walk(value)
+                    read.add(id(value))
             self._aliases[id(scope)] = {name: self._bound_name(name, scope, walk) for name in names}
         return self._aliases[id(scope)]
+
+    def _alias_chain(self, name: str, scope: _NameScope, read: set[int]) -> list[ast.expr]:
+        """The values _bound_name reads a name through, in the order it meets them: the name's one value, a name or an
+        attribute, then the value of the name that value starts from, and so on, until a value of another kind, a
+        name bound more or less than once, a value met before, or one in `read`, which the walk has read already."""
+        chain: list[ast.expr] = []
+        seen: set[int] = set()
+        while (owner := scope.owner(name)) is not None and len(values := owner.bindings[name]) == 1:
+            value = values[0]
+            if not isinstance(value, ast.Name | ast.Attribute) or id(value) in seen or id(value) in read:
+                break
+            seen.add(id(value))
+            chain.append(value)
+            base: ast.expr = value
+            while isinstance(base, ast.Attribute):
+                base = base.value
+            if not isinstance(base, ast.Name):
+                break
+            name, scope = base.id, self.scopes[id(base)]
+        return chain
 
     def name(self, node: ast.AST) -> str:
         return qualified_name(node, self.aliases(node))
@@ -1049,27 +1080,31 @@ class CallableResolver:
         return (
             owner is not None
             and root.id in owner.aliases
-            and (isinstance(call.func, ast.Name) or self._imported(root.id, owner, set()))
+            and (isinstance(call.func, ast.Name) or self._imported(root.id, owner))
         )
 
-    def _imported(self, name: str, scope: _NameScope, read: set[tuple[int, str]]) -> bool:
+    def _imported(self, name: str, scope: _NameScope) -> bool:
         """Whether a name reaches an import through the names its bindings take an attribute of, or are.
 
-        `read` holds each (scope, name) the question has read, so each is read once a question: what a name reaches
-        depends only on the scope that owns it and the name, and the answer is an any, so a name read before either
-        reached no import or is still being read on the path to it, where a cycle reaches nothing it has not already
-        tried; a name that had reached one would have ended the question."""
-        owner = scope.owner(name)
-        if owner is None or (key := (id(owner), name)) in read:
-            return False
-        read.add(key)
-        if name in owner.imports:
-            return True
-        for value in owner.bindings[name]:
-            while isinstance(value, ast.Attribute):
-                value = value.value
-            if isinstance(value, ast.Name) and self._imported(value.id, self.scopes[id(value)], read):
+        It reads the names from a list of its own, never recursing once per binding, and reads each (scope, name) once
+        a question: what a name reaches depends only on the scope that owns it and the name, and the answer is an any,
+        so a name read before reached no import, or is waiting to be read; a name that had reached one would have ended
+        the question."""
+        read: set[tuple[int, str]] = set()
+        pending = [(name, scope)]
+        while pending:
+            name, scope = pending.pop()
+            owner = scope.owner(name)
+            if owner is None or (key := (id(owner), name)) in read:
+                continue
+            read.add(key)
+            if name in owner.imports:
                 return True
+            for value in owner.bindings[name]:
+                while isinstance(value, ast.Attribute):
+                    value = value.value
+                if isinstance(value, ast.Name):
+                    pending.append((value.id, self.scopes[id(value)]))
         return False
 
     def problems(self, path: str, skipped: set[int] | None = None) -> list[str]:
@@ -1411,13 +1446,60 @@ class _ReferenceWalk:
         self.chained: set[int] = set()
 
     def references(self, node: ast.expr) -> list[Reference]:
+        values = bound_values(node, self.resolver)
+        self._enter_deepest_first(node, values)
         found: list[Reference] = []
-        for value in bound_values(node, self.resolver):
+        for value in values:
             found += self._value(value)
         return list(dict.fromkeys(found))
 
     def names(self, node: ast.expr) -> list[str]:
         return list(dict.fromkeys(reference.name for reference in self.references(node)))
+
+    def _enter_deepest_first(self, node: ast.expr, values: list[ast.expr]) -> None:
+        """Enter, deepest first, each value not yet entered that a name leads through: each of `values`, which
+        bound_values gives for the expression, then each value it gives for each name a read of such a value asks
+        the names of, as _bases finds them, and so on; a value entered already ends its branch. Each read then finds
+        the value its receiver stands for entered, so a run of rebindings, one statement each, as `x2 = x1.a`,
+        `x2 = getattr(x1, "a")`, or `x2 = vars(x1)["a"]`, never recurses once per binding. What a value names does not
+        depend on the order the walk enters it in, so entering them so names what reading them from the outside in
+        would."""
+        met: list[ast.expr] = []
+        seen: set[int] = set()
+        pending = [(node, values)]
+        while pending:
+            current, given = pending.pop()
+            for value in given:
+                if id(value) in seen or id(value) in self.order:
+                    continue
+                seen.add(id(value))
+                met.append(value)
+                pending += [
+                    (base, bound_values(base, self.resolver)) for base in self._bases(value) if base is not current
+                ]
+        for value in reversed(met):
+            self._value(value)
+
+    def _bases(self, value: ast.expr) -> list[ast.Name]:
+        """The names a read of a value may reach through the links _enter_chain enters: each name its function link
+        is, or the receiver of any lookup of an attribute by its name its shape may be, and each one theirs lead to,
+        through every link that is an attribute, a call, or a subscript. A lookup is read by its shape alone, as if its
+        function were each kind of reader attribute_lookups knows in turn, since asking what the function names would
+        read the values this enters first; entering a value a read never asks about changes nothing it names."""
+        bases: list[ast.Name] = []
+        links = [value]
+        while links:
+            link = links.pop()
+            if isinstance(link, ast.Name):
+                bases.append(link)
+                continue
+            receivers = [
+                lookup.receiver
+                for readers in LOOKUP_READER_KINDS
+                for lookup in attribute_lookups(link, functools.partial(_readers_of_kind, readers))
+            ]
+            links += [inner for inner in (_function_link(link), *receivers) if inner is not None]
+        return bases
 
     def _value(self, value: ast.expr) -> list[Reference]:
         key = id(value)
@@ -1448,8 +1530,7 @@ class _ReferenceWalk:
         outside in would, rather than starting its chain again. A stated limit: a chain entered so, which a binding a
         loop carries leads back to, is read from the outside in and recurses once per link from there, so a file that
         rebinds a name to a chain of a hundred and more links in a loop, as `a = a.b.b...` does, can still overflow
-        the walk; no code in this repository writes one. A run of rebindings, one statement each, recurses once per
-        binding too."""
+        the walk; no code in this repository writes one."""
         marked: list[int] = []
 
         def wait(link: ast.expr, function_read: bool) -> None:
@@ -1527,6 +1608,12 @@ class _ReferenceWalk:
         if isinstance(value, ast.Name) and id(value) in self.resolver.scopes:
             return [Reference(self.resolver.name(value).removeprefix(BUILTINS_PREFIX), "", None)]
         return [_UNNAMED]
+
+
+def _readers_of_kind(readers: frozenset[str], _: ast.expr) -> frozenset[str]:
+    """The names of one kind of lookup reader, which _ReferenceWalk._bases gives attribute_lookups for any function, so
+    a value is read by its shape as that kind."""
+    return readers
 
 
 def _function_link(value: ast.expr) -> ast.expr | None:
@@ -1801,30 +1888,28 @@ def repository_paths(root: Path) -> list[Path]:
     return [root / name for name in names if name not in sidecars]
 
 
+def untracked_paths(root: Path) -> list[str]:
+    """Each untracked file Git does not ignore, as `ls-files --others` names it, but the untracked AppleDouble sidecars
+    macOS writes beside each file on a FAT, exFAT, or SMB volume, as ejryan89-skill-core's
+    `file_presence.untracked_sidecars` finds them: validation's one reading of a checkout's untracked files. In Git's
+    order.
+
+    Raises ReleaseNotesError naming the command when git cannot run or cannot list them.
+    """
+    names = [name for name in git_output(root, "ls-files", "-z", "--others", "--exclude-standard").split("\0") if name]
+    sidecars = file_presence.untracked_sidecars(root, names)
+    return [name for name in names if name not in sidecars]
+
+
 def _untracked_sidecars(root: Path, names: list[str]) -> frozenset[str]:
-    """The names among `names`, each a path git lists, that are untracked and that `_is_own_file` finds are no file of
-    the checkout's own. Git is asked for the untracked names only when a name has the `._` prefix, so a checkout
-    holding none runs no second listing."""
+    """The names among `names`, each a path git lists, that are untracked and that ejryan89-skill-core's
+    `file_presence.untracked_sidecars` takes for AppleDouble sidecars. Git is asked for the untracked names only when a
+    name has the `._` prefix, so a checkout holding none runs no second listing."""
     candidates = [name for name in names if name.rpartition("/")[2].startswith(apple_double.PREFIX)]
     if not candidates:
         return frozenset()
     untracked = frozenset(git_output(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0"))
-    folders: dict[Path, frozenset[str] | None] = {}
-    return frozenset(name for name in candidates if name in untracked and not _is_own_file(root / name, folders))
-
-
-def _is_own_file(path: Path, folders: dict[Path, frozenset[str] | None]) -> bool:
-    """Whether an untracked `._` file git lists is the checkout's own rather than a sidecar: whether
-    `file_presence.listed`, which judges a `._<name>` entry by its sibling in the same listing, its own metadata, and
-    its header, keeps it. Each folder is listed once, kept in `folders`; a folder it cannot list keeps the file, whose
-    own read reports it."""
-    if path.parent not in folders:
-        try:
-            folders[path.parent] = frozenset(entry.name for entry in file_presence.listed(path.parent))
-        except OSError:
-            folders[path.parent] = None
-    kept = folders[path.parent]
-    return kept is None or path.name in kept
+    return file_presence.untracked_sidecars(root, [name for name in candidates if name in untracked])
 
 
 # ejryan89-skill-core's lookup of a sibling skill's scripts directory, which a script puts on sys.path after the line

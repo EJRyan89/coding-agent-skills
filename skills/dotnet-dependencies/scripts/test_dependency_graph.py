@@ -705,6 +705,12 @@ class GraphTests(Fixture):
         code, rows = self.run_main("where", "Lantern.Json", "--root", str(self.root))
         self.assertEqual(1, code)
         self.assertIn("more than one solution (Harbor.slnx, Other.sln)", rows[-1][0])
+        # A solution whose name holds ", " is quoted, so it never reads as two solutions.
+        self.write("Docks, Old.sln", solution())
+        code, rows = self.run_main("where", "Lantern.Json", "--root", str(self.root))
+        self.assertEqual(1, code)
+        self.assertIn('more than one solution ("Docks, Old.sln", Harbor.slnx, Other.sln)', rows[-1][0])
+        (self.root / "Docks, Old.sln").unlink()
         (self.root / "Harbor.slnx").unlink()
         (self.root / "Other.sln").unlink()
         _, rows = self.run_main("where", "Lantern.Json", "--root", str(self.root))

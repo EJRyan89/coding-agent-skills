@@ -1912,6 +1912,166 @@ class SkillScriptsFixtures(unittest.TestCase):
     def test_shell_command_extraction_marks_a_program_it_cannot_read(self) -> None:
         self.assertIn(f"{UNREAD_PROGRAM}$tool", shell_commands('xargs "$tool" foo'))
 
+    def test_the_running_bash_s_own_variable_as_the_program_word_is_read_as_bash(self) -> None:
+        # Bash sets BASH itself to the bash that runs the script, whatever the environment holds, so the word alone,
+        # braced or not, in double quotes, names Bash; unquoted, word splitting, IFS, and globbing may make it other
+        # words, so it stays unread, as does any other variable, an operator, or a word built around it.
+        for program in ('"$BASH"', '"${BASH}"'):
+            with self.subTest(program):
+                self.assertEqual({"exec", "bash"}, shell_commands(f'exec {program} "$copy" "$@"'))
+                self.assertEqual({"xargs", "bash"}, shell_commands(f"xargs {program} run.sh"))
+                self.assertEqual({"bash", "git"}, shell_commands(f"{program} -c 'git push'"))
+        refused = {
+            "$SHELL": "$SHELL",
+            "$BASH_ENV": "$BASH_ENV",
+            "${BASH:-x}": "${BASH:-x}",
+            '"$BASH"x': "$BASHx",
+            '"$BASH/x"': "$BASH/x",
+            '"$BASH$BASH"': "$BASH$BASH",
+            "$BASH": "$BASH",
+            "${BASH}": "$BASH",
+        }
+        for program, read in refused.items():
+            with self.subTest(program):
+                self.assertEqual({"exec", f"{UNREAD_PROGRAM}{read}"}, shell_commands(f'exec {program} "$copy"'))
+
+    def test_the_running_bash_s_own_variable_a_script_may_rebind_stays_unread(self) -> None:
+        # BASH names the running bash only while the script never binds it: any binder, anywhere Bash runs one, a
+        # function's body, a subshell, or a substitution included, or any word a binder reads only running settles.
+        binders = [
+            "BASH=./planted",
+            "BASH=./planted true",
+            "BASH+=x",
+            "read BASH",
+            "read -r a BASH",
+            "declare BASH=./planted",
+            "declare -n name=BASH",
+            'declare -n name="$other"',
+            "printf -vBASH %s ./planted",
+            "f() { local BASH=./planted; }",
+            "export BASH=./planted",
+            "typeset BASH",
+            "readonly BASH=./planted",
+            "unset BASH",
+            "unset -v BASH",
+            "( BASH=./planted )",
+            "x=$(BASH=./planted)",
+            ': "${BASH:=./planted}"',
+            "for BASH in ./planted; do :; done",
+            "printf -v BASH %s ./planted",
+            "mapfile BASH",
+            "readarray -t BASH",
+            "getopts ab BASH",
+            "builtin read BASH",
+            'read "$name"',
+            "eval 'BASH=./planted'",
+            "declare -n r\nr=BASH",
+            "f() { local -n r; r=BASH; }",
+            "declare -gn r\nr=BASH",
+            "typeset -n r=other",
+            "declare -rn r",
+            "cat <<EOF\n${BASH:=./planted}\nEOF",
+            ': "${!name:=./planted}"',
+            "printf -v x -v BASH %s ./planted",
+            "trap 'BASH=./planted' EXIT",
+            'echo "${!name}"',
+            'x=SH; read "BA$x"',
+            ". ./settings.sh",
+            "source ./settings.sh",
+            "exec {BASH}>/dev/null",
+            "MYBASH=x",
+            "# BASH named in a comment",
+            'echo "$BASH"',
+            'export "$name"',
+            'readonly "$name"',
+            'printf -v "$name" %s ./planted',
+            'printf -v"$name" %s ./planted',
+            'printf "-v$name" %s ./planted',
+            'let "BA$x=./planted"',
+            "(( BA$x = 1 ))",
+            ': "$(( BA$x = 1 ))"',
+            ": $[ BA$x = 1 ]",
+            "for (( i = BA$x = 1; i < 1; i++ )); do :; done",
+            'wait -p "BA$x"',
+            'wait -np"$name"',
+            "declare 'BA'SH=./planted",
+            'export BA""SH=./planted',
+            "read 'BA'SH",
+            "unset BA\\SH",
+            "declare $'BA'SH=./planted",
+            "cat <<EOF\n$(( BA$x = 1 ))\nEOF",
+            "cat <<EOF\n${BA\\\nSH:=./planted}\nEOF",
+            'b=read\n$b "BA$x"',
+            "b=source\n$b ./settings.sh",
+            'local b=declare\n"$b" "BA$x=./planted"',
+            'b=printf\n${b} -v "BA$x" %s ./planted',
+            'b=builtin\n$b read "BA$x"',
+        ]
+        for binder in binders:
+            with self.subTest(binder):
+                found = shell_commands(f'{binder}\nexec "$BASH" "$copy"')
+                self.assertIn(f"{UNREAD_PROGRAM}$BASH", found)
+                self.assertNotIn("bash", found)
+        # Unquoted, a cleared or split BASH names no program the policy can read.
+        for script in ('x=SH; unset "BA$x"; exec $BASH ./planted', "IFS=/; exec $BASH x"):
+            with self.subTest(script):
+                self.assertNotIn("bash", shell_commands(script))
+                self.assertIn(f"{UNREAD_PROGRAM}$BASH", shell_commands(script))
+        # A script a trap or eval runs holds BASH as text the outer script does not read as a program word.
+        for script in ("trap 'exec \"$BASH\" x' EXIT", "eval 'exec \"$BASH\" x'"):
+            with self.subTest(script):
+                self.assertIn(f"{UNREAD_PROGRAM}$BASH", shell_commands(script))
+                self.assertNotIn("bash", shell_commands(script))
+        # A script eval runs reads BASH as the script that runs it binds it.
+        self.assertIn(f"{UNREAD_PROGRAM}$BASH", shell_commands("BASH=./planted\neval 'exec \"$BASH\" x'"))
+        # A binder of another name, or BASH read and never bound, leaves it the running bash.
+        # So does a binder that cannot reach it: printf with no -v, a declaration whose names are its own, and an unset
+        # only running names, which leaves "$BASH" empty at most, so it runs no other program.
+        kept = (
+            "BASHFUL=x",
+            "# BASH_SOURCE in a comment",
+            'echo "$BASH_VERSION"',
+            "read -r line",
+            "printf -v out %s x",
+            "let i=1",
+            "(( i = 1 ))",
+            ": $(( 1 + 2 ))",
+            'wait -p job "$pid"',
+            'PYTHON=python3\n"$PYTHON" -B x',
+            'b=read\n"$b"x',
+            'printf "%s" "$text"',
+            'local mode=${entry%% *} kind="$other"',
+            # A name only running settles can make unset clear BASH, which leaves "$BASH" one empty word, a command
+            # name Bash refuses, so it runs nothing else; unquoted, the empty value would leave no word, and the next
+            # one runs.
+            'unset "$name"',
+            'x=SH; unset "BA$x"',
+        )
+        for script in (f'{binder}\nexec "$BASH" x' for binder in kept):
+            with self.subTest(script):
+                self.assertIn("bash", shell_commands(script))
+
+    def test_a_mktemp_the_running_bash_runs_is_judged_as_one_bash_runs(self) -> None:
+        # The temporary-folder policy reads a shell's -c script through the same reading of the running bash.
+        bare = skill_scripts._bash_temporary_problems("s.sh", "bash -c 'mktemp'")
+        self.assertEqual(1, len(bare), bare)
+        for program in ('"$BASH"', '"${BASH}"', 'exec "$BASH"'):
+            with self.subTest(program):
+                self.assertEqual(bare, skill_scripts._bash_temporary_problems("s.sh", f"{program} -c 'mktemp'"))
+        # Rebound, it is a program the policy cannot read, which the commands policy refuses.
+        self.assertEqual([], skill_scripts._bash_temporary_problems("s.sh", "BASH=./x\n\"$BASH\" -c 'mktemp'"))
+
+    def test_the_running_bash_s_own_variable_as_an_argument_stays_unread(self) -> None:
+        # Only a word read as a program names Bash; the same word as an argument is recorded as the script writes it,
+        # and leaves the program word unread too, as any other occurrence of BASH does.
+        unread = f"{UNREAD_PROGRAM}$BASH"
+        for script, programs in (('rm -f "$BASH"', {"rm"}), ('exec "$BASH" "$BASH"', {"exec", unread})):
+            with self.subTest(script):
+                commands: list[list[str]] = []
+                self.assertEqual(programs, shell_commands(script, commands))
+                self.assertEqual("$BASH", commands[0][-1])
+                self.assertNotIn("bash", [word for words in commands for word in words[1:]])
+
     def test_powershell_and_python_shell_readers_read_the_program_each_way_runs(self) -> None:
         sources = [
             "Start-Process rg -ArgumentList foo",
@@ -3192,15 +3352,18 @@ def test_skill_command_policy_reads_the_tool_a_path_named_shell_wrapper_or_find_
 
 # The FAILED line the probe's injected LookupError ends in: run_main's default, which carries the message, or the one
 # `failure=failed_kind` writes, which names the kind alone for an entry point whose failure text may quote a private
-# repository it read.
+# repository it read. review-document's `failure=failed_with_notes` writes the default's line followed by the folders a
+# build left, which an error with no notes, as the injected one is, leaves as the default's; its own suite holds the
+# notes.
 FAILED_WITH_MESSAGE = "FAILED LookupError: injected failure\n"
 FAILED_KIND_ONLY = "FAILED LookupError\n"
 
 
 def runner_failure_line(block: ast.If) -> str:
     """The FAILED line a `__main__` block's run_main call ends the injected failure with: kind-only when it passes
-    `failure=failed_kind`, by that name or as an attribute, else the default. A `failure` given anything else is
-    refused, so a new formatter is named here before an entry point uses it."""
+    `failure=failed_kind`, by that name or as an attribute, the default when it passes `failure=failed_with_notes` or
+    nothing. A `failure` given anything else is refused, so a new formatter is named here before an entry point uses
+    it."""
     for node in ast.walk(block):
         if not (
             isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", None)) == "run_main"
@@ -3210,8 +3373,11 @@ def runner_failure_line(block: ast.If) -> str:
             if keyword.arg != "failure":
                 continue
             value = keyword.value
-            if getattr(value, "id", getattr(value, "attr", None)) == "failed_kind":
+            formatter = getattr(value, "id", getattr(value, "attr", None))
+            if formatter == "failed_kind":
                 return FAILED_KIND_ONLY
+            if formatter == "failed_with_notes":
+                return FAILED_WITH_MESSAGE
             raise AssertionError(f"run_main is given failure={ast.unparse(value)}, which this test does not know")
     return FAILED_WITH_MESSAGE
 
@@ -3223,6 +3389,7 @@ RUNNER_SPELLINGS: tuple[tuple[str, str | None], ...] = (
     ("run_main(lambda: main(sys.argv[1:]))", FAILED_WITH_MESSAGE),
     ("run_main(main, failure=failed_kind)", FAILED_KIND_ONLY),
     ("console.run_main(main, failure=console.failed_kind)", FAILED_KIND_ONLY),
+    ("run_main(main, failure=failed_with_notes)", FAILED_WITH_MESSAGE),
     ("run_main(main, failure=print)", None),
 )
 

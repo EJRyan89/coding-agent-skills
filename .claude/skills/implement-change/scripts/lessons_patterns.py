@@ -4,7 +4,10 @@ change is planned and written knowing each rule, its helper, and its guard.
     lessons_patterns.py <path> [<path> ...]
 
 Each path is a file the change will edit or add, written from the top of the repository, such as `tools/x.py`, and
-refused as written, then read with each `\\` as `/` and a `.` part dropped, so `./tools/x.py` is `tools/x.py`. The
+refused as written, then read with each `\\` as `/` and a `.` part dropped, so `./tools/x.py` is `tools/x.py`. A path
+git does not track that names a tracked file in another Unicode form, or in another case where the file system
+folds case, as `path_keys.path_key` compares names, is refused too, so the tracked file is never opened under a name
+git does not know. The
 catalogue is read through ejryan89-skill-core's lessons_catalogue, the reader validation's ledger check holds it to,
 and the patterns are listed in the order it holds them, one line each, with what meets it. A pattern meets a file in
 three ways:
@@ -20,7 +23,8 @@ three ways:
   inside the paths and `-g` globs it names, then through each `rg` after a `|`, which keeps the lines it matches, or,
   with `-v`, those it does not. Each `-e` is a pattern, a line matching any of them matching; a glob without a `/`
   matches a file's name, one with a `/` its path, a leading `**/` any folder, and one negated with `!` leaves files
-  out. Any other form is searched as its text, each `<placeholder>` and `...` in it standing for any text on the same
+  out. A form that is a bare identifier, such as `gh` or `env`, is searched as a whole word, never inside a longer
+  one. Any other form is searched as its text, each `<placeholder>` and `...` in it standing for any text on the same
   line. A span that names a place in the repository, a tracked file by its path or its name or a folder holding tracked
   files, such as `deployer/` or `update.sh`, is no form: it says where the forms of its own `;`-separated clause of
   the Search for matter, read through lessons_catalogue's `Pattern.clauses`.
@@ -52,8 +56,8 @@ The limits, each a form the session reads itself, which its pattern's prose plac
 - a place a clause names as where a form must not occur, such as `outside path_keys.py`, is read as where it
   matters.
 
-`listing` returns each line's fields, never a printed line, for a later fix brief (EJRyan89/coding-agent-skills#2177)
-to call for the lessons patterns of the files an issue names.
+`listing` returns each line's fields, never a printed line, so that `fix_brief` can list the lessons patterns of the
+files an issue names without reading this script's output.
 
 Every line is one fact, its fields tab-separated:
 
@@ -81,6 +85,7 @@ from __future__ import annotations
 import argparse
 import ast
 import fnmatch
+import functools
 import re
 import sys
 from bisect import bisect_right
@@ -100,6 +105,7 @@ from flat_text import fact_line
 from git_client import GitClient, GitError
 from lessons_catalogue import CATALOGUE, CatalogueError, Pattern
 from path_containment import posix_within, refusal
+from path_keys import fold, path_key
 from text_lines import text_lines
 
 # The checkout this script belongs to, whose catalogue it reads and whose files the paths name.
@@ -252,6 +258,9 @@ class Form:
         pieces = PLACEHOLDER.split(text)
         if not "".join(pieces).strip():
             return cls(text)
+        if text.isidentifier():
+            # A bare identifier, such as `gh` or `env`, names that word, never the inside of a longer one.
+            return cls(text, pattern=re.compile(rf"(?<!\w){re.escape(text)}(?!\w)"))
         # A placeholder stands for text on the line, so no match crosses a line end text_lines reads.
         return cls(text, pattern=re.compile(r"[^\r\n]*?".join(re.escape(piece) for piece in pieces)))
 
@@ -503,19 +512,42 @@ def posix_name(name: str) -> str:
     return PurePosixPath(name.replace("\\", "/")).as_posix()
 
 
-def target_name(root: Path, name: str) -> str:
+def target_name(root: Path, name: str, tracked: Callable[[], Sequence[str]]) -> str:
     """The path `name` given to the lister, by `posix_name`; Refused for a path refused, as written, inside the
-    repository at `root`."""
+    repository at `root`, and for one git does not track that names a tracked file of `tracked` in another spelling."""
     reason = refusal(name, root)
     if reason is not None:
         raise Refused(f"{name} is refused: {reason}")
-    return posix_name(name)
+    found = posix_name(name)
+    spelled = tracked_spelling(root, found, tracked())
+    if spelled is not None:
+        raise Refused(
+            f"{name} is refused: it names the tracked file {spelled} in another case or Unicode form; give that"
+        )
+    return found
 
 
-def read_target(root: Path, bases: Sequence[Path], name: str, facts: list[Fact]) -> Target:
+def tracked_spelling(root: Path, name: str, tracked: Sequence[str]) -> str | None:
+    """The tracked file the path `name` names in another spelling, as `path_key` compares the two under `root`: in
+    another Unicode form on every file system, since the key composes each name to NFC, and in another case where
+    the file system folds case. None when git tracks `name` as written, or no tracked file has its key. Only a tracked
+    file whose name folds alike is keyed."""
+    if name in tracked:
+        return None
+    folded = fold(name, folds=True)
+    key = path_key(root / name)
+    return next(
+        (other for other in tracked if fold(other, folds=True) == folded and path_key(root / other) == key), None
+    )
+
+
+def read_target(
+    root: Path, bases: Sequence[Path], name: str, facts: list[Fact], tracked: Callable[[], Sequence[str]]
+) -> Target:
     """The path `name` as the lister reads it, appending a NEW or UNREAD fact it owes to `facts`; Refused for a path
-    refused inside the repository or one that is not a file, and the OSError of one that cannot be examined or read."""
-    name = target_name(root, name)
+    refused inside the repository, one that names a tracked file of `tracked` in another spelling, or one that is not
+    a file, and the OSError of one that cannot be examined or read."""
+    name = target_name(root, name, tracked)
     own = own_modules(bases, root, name)
     path = root / name
     try:
@@ -595,8 +627,9 @@ def listing(root: Path, names: Sequence[str], tracked: Callable[[], Sequence[str
     patterns = lessons_catalogue.read_patterns(root)
     bases = lessons_catalogue.mechanism_bases(root)
     facts: list[Fact] = []
-    targets = [read_target(root, bases, name, facts) for name in names]
-    lister = tracked or (lambda: GitClient().names(["ls-files"], directory=root))
+    # The tracked files, listed once: each path given is compared with them, and the corpus reads them.
+    lister = functools.cache(tracked or (lambda: GitClient().names(["ls-files"], directory=root)))
+    targets = [read_target(root, bases, name, facts, lister) for name in names]
     corpus = Corpus(root, bases, lister, frozenset(target.name for target in targets))
     for pattern in patterns:
         unsearched: list[Fact] = []
