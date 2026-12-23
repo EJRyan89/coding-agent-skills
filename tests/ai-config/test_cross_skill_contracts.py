@@ -1344,8 +1344,10 @@ def profile_anchor_problems(text: str, anchors: dict[str, str], unprinted: froze
 
 
 # A fresh interpreter that adds a character to ejryan89-skill-core's double_quotes.QUOTE_BREAKS before it imports the
-# three modules that refuse a value a double-quoted argument cannot keep, then prints whether each refuses one holding
-# it. argv: the skill-core, code-review-core, review-document, and review-insights scripts folders.
+# two modules that build their refusal from it, then prints whether each refuses a value holding it. review-insights
+# screens with skill-core's own UNSAFE_ARGUMENT, which skill-core's suite holds to every quote break, so for it the
+# probe prints whether it takes that one screen rather than a copy. argv: the skill-core, code-review-core,
+# review-document, and review-insights scripts folders.
 QUOTE_BREAK_PROBE = """
 import sys
 from pathlib import Path
@@ -1363,7 +1365,7 @@ try:
     refused["review_document"] = False
 except review_document.DocumentError:
     refused["review_document"] = True
-refused["review_synthesis"] = review_synthesis.UNSAFE_ARGUMENT.search(value) is not None
+refused["review_synthesis"] = review_synthesis.UNSAFE_ARGUMENT is double_quotes.UNSAFE_ARGUMENT
 print(sorted(refused.items()))
 """
 
@@ -1371,7 +1373,8 @@ print(sorted(refused.items()))
 class QuoteBreakTests(unittest.TestCase):
     def test_a_character_added_to_the_one_set_of_quote_breaks_reaches_each_module_that_refuses_one(self) -> None:
         # The reviewer guard, review-document, and review-insights each refuse a value a double-quoted argument does not
-        # keep in Bash or PowerShell; they share one set, so a character found later is added once.
+        # keep in Bash or PowerShell; they share one set, so a character found later is added once, and review-insights
+        # takes skill-core's one screen built from it.
         folders = [
             REPOSITORY_ROOT / "skills" / name / "scripts"
             for name in ("ejryan89-skill-core", "ejryan89-code-review-core", "review-document", "review-insights")
