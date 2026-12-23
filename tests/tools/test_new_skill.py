@@ -413,6 +413,25 @@ class NewSkillTestCase(FixtureRepositoryTestCase):
                 self.assertEqual(before, self.snapshot())
 
 
+class LinkedFolderTestCase(FixtureRepositoryTestCase):
+    """A folder a scaffold writes into, committed as a link, would put the new files wherever it leads, so the
+    scaffold is refused and nothing is written through it. A link under skills/ or deploy-meta/ is refused before
+    that by the source's loader, which refuses a link in a deployable tree."""
+
+    def linked(self, relative: str) -> Path:
+        folder, moved = self.root / relative, self.root.parent / "elsewhere"
+        folder.rename(moved)
+        folder.symlink_to(moved, target_is_directory=True)
+        return moved
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_link_at_the_repository_skills_folder_refuses_the_scaffold_and_writes_nothing_through_it(self) -> None:
+        moved = self.linked(".claude/skills")
+        with self.assertRaisesRegex(OSError, "skills is a link, which a write of a tracked file never goes through"):
+            new_skill.scaffold_repository(self.root, "widget-check", DESCRIPTION)
+        self.assertEqual([], list(moved.iterdir()))
+
+
 class SkillDependencyTestCase(FixtureRepositoryTestCase):
     @override
     def setUp(self) -> None:

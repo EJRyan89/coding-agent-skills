@@ -52,6 +52,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import atomic_file
 import file_presence
 import json_writer
 import runtime_support
@@ -280,13 +281,15 @@ def scaffold(
     reference = _current_reference(root, existing)
 
     try:
-        skill_md.parent.mkdir(parents=True)
-        skill_md.write_text(
-            skill_markdown(name, description, argument_hint, user_only, allowed),
-            encoding="utf-8",
-            newline="\n",
+        # Each file in the place of a link, never through one at a folder on the way, which raises OSError first.
+        atomic_file.replace_tracked(
+            root, Path("skills", name, "SKILL.md"), skill_markdown(name, description, argument_hint, user_only, allowed)
         )
-        meta.write_text(metadata(tools, opt_in, user_only, allowed, dependencies), encoding="utf-8", newline="\n")
+        atomic_file.replace_tracked(
+            root,
+            Path("deploy-meta", f"{name}.json"),
+            metadata(tools, opt_in, user_only, allowed, dependencies),
+        )
         skill_reference.write(root)
         found = skill_reference.problems(root)
     except BaseException:
@@ -328,7 +331,7 @@ def _remove_scaffold(root: Path, skill_md: Path, meta: Path, reference: str) -> 
         skill_md.parent.rmdir()
     path = root / skill_reference.REFERENCE
     if path.read_text(encoding="utf-8") != reference:
-        path.write_text(reference, encoding="utf-8", newline="\n")
+        atomic_file.replace_tracked(root, skill_reference.REFERENCE, reference)
 
 
 # What validation still needs of a fresh skill's grants, by the inventory line that says so.
@@ -376,9 +379,9 @@ def scaffold_repository(
         raise ScaffoldError(f"{shim.parent.as_posix()} already exists")
 
     try:
-        (root / skill_md.parent).mkdir(parents=True)
-        (root / skill_md).write_text(
-            skill_markdown(name, description, argument_hint, user_only, allowed), encoding="utf-8", newline="\n"
+        # In the place of a link, and never through a link at a folder on the way, as every write here.
+        atomic_file.replace_tracked(
+            root, skill_md, skill_markdown(name, description, argument_hint, user_only, allowed)
         )
         return [skill_md, *skill_shims.write(root, [name])]
     except BaseException:

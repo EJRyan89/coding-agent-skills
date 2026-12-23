@@ -593,6 +593,27 @@ class MainTests(FixtureRepository):
             (1, "", f"ERROR: {NOTES} already has a ## v0.2.0 section\n"), self.run_main("v0.2.0", "--write")
         )
 
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_write_replaces_a_link_at_the_notes_and_refuses_one_at_their_folder_never_writing_through(self) -> None:
+        self.history()
+        outside = self.root.parent / "elsewhere.md"
+        outside.write_bytes(f"{INTRO}\n{RELEASED}".encode())
+        (self.root / NOTES).unlink()
+        (self.root / NOTES).symlink_to(outside)
+        self.assertEqual(0, self.run_main("v0.2.0", "--write")[0])
+        self.assertFalse((self.root / NOTES).is_symlink())
+        self.assertEqual(f"{INTRO}\n{RELEASED}", outside.read_text(encoding="utf-8"))
+        # The notes' folder, moved out of the checkout with every file the run reads, and linked in its place.
+        folder, moved = self.root / Path(NOTES).parent, self.root.parent / "elsewhere"
+        (self.root / NOTES).write_bytes(f"{INTRO}\n{RELEASED}".encode())
+        folder.rename(moved)
+        folder.symlink_to(moved, target_is_directory=True)
+        code, _, errors = self.run_main("v0.2.0", "--write")
+        refusal = f"{folder} is a link, which a write of a tracked file never goes through"
+        self.assertEqual((2, f"ERROR: cannot write {NOTES}: {refusal}\n"), (code, errors))
+        self.assertEqual(f"{INTRO}\n{RELEASED}", (moved / Path(NOTES).name).read_text(encoding="utf-8"))
+
     def test_a_notes_file_that_cannot_be_read_or_written_exits_2_naming_it_and_is_left_alone(self) -> None:
         self.history()
         notes = self.root / NOTES
@@ -613,7 +634,7 @@ class MainTests(FixtureRepository):
         self.assertTrue(error.startswith(f"ERROR: cannot read {NOTES}: "), error)
         self.assertEqual(b"\xff\xfe not UTF-8\n", notes.read_bytes())
         notes.write_bytes(f"{INTRO}\n{RELEASED}".encode())
-        with mock.patch.object(Path, "write_text", side_effect=PermissionError("denied")):
+        with mock.patch("atomic_file.replace_bytes", side_effect=PermissionError("denied")):
             code, printed, error = self.run_main("v0.2.0", "--write")
         self.assertEqual((2, "", f"ERROR: cannot write {NOTES}: denied\n"), (code, printed, error))
 

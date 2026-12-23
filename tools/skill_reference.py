@@ -30,6 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import atomic_file
 import file_presence
 import frontmatter
 import json_writer
@@ -429,11 +430,13 @@ def problems(root: Path) -> list[str]:
 
 
 def write(root: Path) -> None:
+    """Regenerate the reference's generated blocks through atomic_file.replace_tracked, which puts it in the place of a
+    link at its path and refuses a link at a folder on the way, raising OSError before it writes."""
     reference = root / REFERENCE
     document = _read(root, reference)
     updated = regenerate(document, entries(load_source(root)))
     if updated != document:
-        reference.write_text(updated, encoding="utf-8", newline="\n")
+        atomic_file.replace_tracked(root, REFERENCE, updated)
 
 
 def main(argv: list[str] | None = None) -> int:

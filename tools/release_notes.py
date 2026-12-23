@@ -93,6 +93,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import atomic_file
 import file_presence
 from console import run_main
 from flat_text import flat_text
@@ -767,7 +768,8 @@ def main(argv: list[str] | None = None, root: Path = REPOSITORY_ROOT, client: Gi
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
     try:
-        path.write_text(updated, encoding="utf-8", newline="\n")
+        # In the place of a link at the notes, never through it; a link at a folder on the way raises OSError.
+        atomic_file.replace_tracked(root, Path(UPGRADE_NOTES), updated)
     except OSError as error:
         print(f"ERROR: cannot write {UPGRADE_NOTES}: {error}", file=sys.stderr)
         return 2
