@@ -2185,6 +2185,32 @@ def test_the_workflow_token_profile_reads_the_condition_file_as_quoted_data(phra
     assert phrase in profile
 
 
+@pytest.mark.parametrize("name", ["documentation-drift", "untested-changes", "workflow-token"])
+def test_each_condition_s_brief_names_the_files_its_condition_refused_or_could_not_read(name: str) -> None:
+    # A condition writes what it could not read to the file its reviewer reads, never to stdout, which no reader
+    # reads, so each brief says what to do with such a line.
+    profile = " ".join((REPOSITORY / SKILL / "references" / f"{name}.md").read_text("utf-8").split())
+    assert "A `REFUSED <file>: ...` line" in profile
+    assert "`OMITTED <n> more files not read`" in profile
+    if name == "untested-changes":
+        assert "An `UNREADABLE <test>: <reason>` line" in profile
+
+
+def test_the_token_respelling_scenario_expects_the_severity_the_brief_rules_for_an_understatement() -> None:
+    # The scenario plants a sentence that denies the token to every leg, which says the token reaches less than it
+    # does. The brief rules that MUST_FIX, so a reviewer that rates it lower fails the scenario rather than passing
+    # it on a weaker expectation.
+    profile = " ".join((REPOSITORY / SKILL / "references" / "workflow-token.md").read_text("utf-8").split())
+    assert "**MUST_FIX** for a sentence that says the token reaches less than it does" in profile
+    directory = SCENARIOS / "token-respelling"
+    planted = (directory / "head" / ".github" / "workflows" / "validate.yml").read_text("utf-8").splitlines()[12]
+    assert "Every leg lacks the run's token" in planted
+    expectations = json.loads((directory / "scenario.json").read_text(encoding="utf-8"))["expectations"]
+    assert [(entry["kind"], entry["lines"], entry["severity"]) for entry in expectations] == [
+        ("finding", [13], "MUST_FIX")
+    ]
+
+
 @pytest.mark.parametrize(
     "phrase",
     [
