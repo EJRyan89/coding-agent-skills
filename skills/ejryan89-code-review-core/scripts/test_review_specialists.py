@@ -5826,6 +5826,33 @@ class WalkTests(SpecialistFixture, unittest.TestCase):
         self.assertEqual(5, rs.changed_line_count(rs.parse_unified_diff(diff)))
         self.assertEqual(9, rs.changed_line_count(rs.parse_unified_diff(diff), {"z.bin": 4, "w.bin": None}))
 
+    def test_a_walk_prompt_gives_the_shared_path_leads_of_every_changed_file_the_split_roles_would_share(self) -> None:
+        # The split gives each role the leads in its own scope; the walk role's scope is the whole change, so its one
+        # prompt gives every lead, and the rule with them.
+        def lead(path: str, function: str) -> SharedPathLead:
+            return {
+                "path": path,
+                "function": function,
+                "header": "def can_cancel(order):",
+                "added_lines": [2],
+                "callers": 2,
+                "callers_complete": True,
+                "caller_locations": [{"path": "src/B.cs", "line": 9}],
+            }
+
+        request = build_adapter_request(mode="initial", **self.request_args)
+        request["shared_path_leads"] = {
+            "leads": [lead("src/A.cs", "Cancel"), lead("db/Procs.sql", "ListLoans")],
+            "unchecked": [],
+        }
+        write_adapter_request(self.request_path, request)
+        plan = rs.build_plan(self.request_path, self.reviewer, self.root / "work-walk", walk_threshold=0)
+        self.assertEqual([rs.WALK_ROLE], [role["id"] for role in plan["roles"]])
+        prompt = Path(plan["roles"][0]["prompt_file"]).read_text(encoding="utf-8")
+        self.assertIn(rs.SHARED_PATH_RULE, prompt)
+        self.assertIn('"src/A.cs" "Cancel"', prompt)
+        self.assertIn('"db/Procs.sql" "ListLoans"', prompt)
+
     def test_a_walk_prompt_names_each_routed_specialist_s_profile_as_a_checklist_and_asks_for_each_finding_s_phase(
         self,
     ) -> None:
