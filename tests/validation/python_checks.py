@@ -4692,7 +4692,8 @@ GIT_OPTIONS_END_AT_ARGUMENT = frozenset({"grep"})
 GIT_ARGUMENT_LISTINGS = frozenset({"check-attr", "check-ignore", "grep"})
 GIT_FORMAT_COMMANDS = frozenset({"for-each-ref", "log"})
 # The commands that print a commit's signature check before it where log.showSignature is set, and the option that
-# turns that off; a format given to one is read as fields, so the check's lines would land inside the first.
+# turns that off; a format given to one is read as fields, so the check's lines would land inside the first. reflog and
+# whatchanged read log.showSignature too, and are not held, since no module runs either.
 GIT_SIGNATURE_COMMANDS = frozenset({"log", "show"})
 GIT_NO_SIGNATURE = "--no-show-signature"
 GIT_SIGNATURE_OPTIONS = frozenset({GIT_NO_SIGNATURE, "--show-signature"})

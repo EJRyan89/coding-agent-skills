@@ -5909,6 +5909,8 @@ def listings(client, git_output, root):
     client.output(["log", "--no-show-signature", "--format=%H", "--show-signature"])
     client.output(["log", "--grep", "--no-show-signature", "--format=%H"])
     client.output(["log", "--show-signature", "--no-show-signature", "--format=%H"])
+    client.output(["log", "--no-show-signature", "--grep", "x", "--format=%H"])
+    client.output(["log", "--no-show-signature", "--grep", "--show-signature", "--format=%H"])
 
 
 def sanctioned(client):
@@ -6001,6 +6003,7 @@ def test_git_separator_policy_refuses_a_listing_without_z_and_fields_joined_by_a
         f"{alpha}:21 {signed('log')}",
         f"{alpha}:23 {signed('log')}",
         f"{alpha}:24 {signed('log')}",
+        f"{alpha}:27 {signed('log')}",
         f"{alpha}: GIT_SEPARATOR_ALLOWED allows stale, which holds nothing it sanctions; remove the entry",
         "tools/broken.py: GIT_SEPARATOR_ALLOWED must map each function, class, or assignment to its reason",
     ]
