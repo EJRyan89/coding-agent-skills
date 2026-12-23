@@ -216,13 +216,15 @@ STUB_PATHEXT = ".COM;.EXE;.BAT;.CMD" if sys.platform == "win32" else ""
 STUB_EXTENSION = ".CMD" if sys.platform == "win32" else ""
 
 
-# What a refusal adds to each provider's floor on this platform: nothing on Windows, and on Linux, where a
-# distribution's Poppler keeps a version below its floor as it backports fixes, the Xpdf command-line tools.
+# What a refusal adds to each provider's floor on this platform: nothing on Windows; on macOS, Homebrew's Poppler,
+# which meets its floor; and on Linux, where a distribution's Poppler keeps a version below its floor as it backports
+# fixes, the Xpdf command-line tools.
 LINUX_HINT = (
     "a distribution's Poppler keeps a version below its floor as it backports fixes, so install the Xpdf command-line "
     "tools from https://www.xpdfreader.com/download.html"
 )
-HINT = "" if sys.platform == "win32" else f"; {LINUX_HINT}"
+MACOS_HINT = "Homebrew's Poppler meets its floor, so run brew install poppler"
+HINT = {"win32": "", "darwin": f"; {MACOS_HINT}"}.get(sys.platform, f"; {LINUX_HINT}")
 INSTALL = f"install Xpdf 4.06 or newer or Poppler 26.10.0 or newer{HINT}"
 NOT_INSTALLED = f"pdftotext, which extracts a PDF's text, is not installed; {INSTALL}"
 # The banner of a distribution's Poppler, which keeps its upstream version while it backports fixes.
@@ -731,12 +733,12 @@ class PdfExtractionTests(unittest.TestCase):
 
     else:
 
-        def test_a_distributions_poppler_is_refused_naming_its_version_its_floor_and_the_xpdf_tools(self) -> None:
+        def test_a_distributions_poppler_is_refused_naming_its_version_its_floor_and_this_platform_s_hint(self) -> None:
             stub = StubPdftotext(self, output="must not extract")
             stub.version(DISTRIBUTION_POPPLER, 0)
             self.assertRefused(
                 f"no supported pdftotext: skipped {stub.program} (Poppler 24.02.0, older than Poppler 26.10.0); "
-                f"install Xpdf 4.06 or newer or Poppler 26.10.0 or newer; {LINUX_HINT}"
+                f"install Xpdf 4.06 or newer or Poppler 26.10.0 or newer{HINT}"
             )
             self.assertEqual([], stub.calls())
 

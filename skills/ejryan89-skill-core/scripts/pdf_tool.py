@@ -5,7 +5,7 @@ finds, in its search order, the first whose provider and version the probe accep
 what the probe found and where, so a parser that comes first only because of where a shell puts it, such as the old Xpdf
 Git for Windows bundles in Git Bash's `/mingw64/bin`, is reported as skipped rather than blocking a supported one
 further down. The floors bend for no platform: on Linux a distribution's `pdftotext` is refused like any other below its
-floor, and the refusal points to the Xpdf command-line tools.
+floor, and the refusal points to the Xpdf command-line tools; on macOS it points to Homebrew's Poppler.
 """
 
 from __future__ import annotations
@@ -58,17 +58,19 @@ def requirements() -> str:
     return " or ".join(f"{provider} {version_text(provider, floor)} or newer" for provider, floor in MINIMUMS.items())
 
 
-# What a refusal and `deploy.py check` add to the floors on this platform: nothing on Windows, and on Linux, where a
+# What a refusal and `deploy.py check` add to the floors on each platform: nothing on Windows; on macOS, Homebrew's
+# Poppler, which follows Poppler's releases and so meets its floor; and on Linux, and any other platform, where a
 # distribution's Poppler keeps its upstream version while it backports fixes, so its pdftotext stays below Poppler's
 # floor, the Xpdf command-line tools Xpdf publishes for Linux, which meet Xpdf's.
-INSTALL_HINT = (
-    None
-    if sys.platform == "win32"
-    else (
+INSTALL_HINTS: dict[str, str | None] = {
+    "win32": None,
+    "darwin": "Homebrew's Poppler meets its floor, so run brew install poppler",
+    "linux": (
         "a distribution's Poppler keeps a version below its floor as it backports fixes, so install the Xpdf "
         "command-line tools from https://www.xpdfreader.com/download.html"
-    )
-)
+    ),
+}
+INSTALL_HINT = INSTALL_HINTS.get(sys.platform, INSTALL_HINTS["linux"])
 
 
 def install_text() -> str:

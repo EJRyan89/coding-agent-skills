@@ -13,6 +13,7 @@ from review_analyzers import (
     MAX_SETTINGS,
     UNREAD,
     ConfiguredRules,
+    in_dotnet_build,
     inventory,
     inventory_with_rules,
     platform_families,
@@ -350,6 +351,14 @@ class InventoryTests(unittest.TestCase):
             self.settings(result, "build/Analyzers.targets"),
             "blank properties, properties with child elements, and unrelated properties are not settings",
         )
+
+    def test_a_package_names_an_analyzer_only_as_nuget_compares_its_id(self) -> None:
+        # NuGet compares ids with .NET's ordinal comparison ignoring case, under which a long s is no s: these two are
+        # other packages than AsyncFixer and an analyser, while an id in another ASCII case is the same package.
+        names = ("A\u017fyncfixer", "Foo.Analy\u017fer", "ASYNCFIXER", "Foo.ANALYSER")
+        references = "".join(f'<PackageReference Include="{name}" Version="1.0.0" />' for name in names)
+        paths = self.write({"App.csproj": f"<Project><ItemGroup>{references}</ItemGroup></Project>"})
+        self.assertEqual(["ASYNCFIXER", "Foo.ANALYSER"], tool_names(inventory(self.root, paths)))
 
     def test_namespaced_legacy_properties_are_read(self) -> None:
         paths = self.write(
@@ -794,6 +803,26 @@ class InventoryTests(unittest.TestCase):
         configured = inventory_with_rules(self.root, self.write({".editorconfig": f"[*.cs]\n{key} = warning\n"}))[1]
         self.assertEqual(ConfiguredRules(["CT2021"], truncated=False), configured)
 
+    def test_a_key_counts_as_a_diagnostic_setting_only_when_the_compiler_lowers_it_to_one(self) -> None:
+        # The compiler lowers a key one character at a time and compares it ordinally: the long s and the dotless i
+        # stay themselves, so these name no diagnostic, while the dotted capital I lowers to i, so that one does.
+        paths = self.write(
+            {
+                ".editorconfig": (
+                    "root = true\n[*.cs]\n"
+                    "dotnet_diagno\u017ftic.XY1000.severity = error\n"
+                    "dotnet_d\u0131agnostic.ZZ2000.severity = error\n"
+                    "dotnet_analyzer_diagno\u017ftic.severity = error\n"
+                    "dotnet_d\u0130agnostic.QQ3000.severity = error\n"
+                )
+            }
+        )
+        result, configured = inventory_with_rules(self.root, paths)
+        self.assertEqual(
+            ["[*.cs] dotnet_d\u0130agnostic.QQ3000.severity = error"], self.settings(result, ".editorconfig")
+        )
+        self.assertEqual(ConfiguredRules(["QQ3000"], truncated=False), configured)
+
     def test_configured_rules_are_not_capped_with_the_settings(self) -> None:
         lines = "".join(f"dotnet_diagnostic.CA{index:04d}.severity = none\n" for index in range(MAX_SETTINGS + 5))
         result, configured = inventory_with_rules(
@@ -816,6 +845,19 @@ class InventoryTests(unittest.TestCase):
                 self.assertEqual("ca00000", configured.rules[0])
                 self.assertEqual("CA04999", configured.rules[-1])
                 self.assertEqual(truncated, configured.truncated)
+
+
+class DotnetBuildTests(unittest.TestCase):
+    """Which files the .NET build reads, by name."""
+
+    def test_a_suffix_casefolded_to_a_build_suffix_counts_as_the_stated_limit_says(self) -> None:
+        # The stated limit beside in_dotnet_build: casefolding reads a long s as s, so the crafted name counts as C#
+        # source, which only lets the coverage check refuse a known rule on it. A dotless i in place of the i of a
+        # name it reads leaves that name unread.
+        self.assertTrue(in_dotnet_build("src/A.CS"))
+        self.assertTrue(in_dotnet_build("src/A.c\u017f"))
+        self.assertFalse(in_dotnet_build("src/.ed\u0131torconfig"))
+        self.assertFalse(in_dotnet_build("build/team.globalconf\u0131g"))
 
 
 class RuleOwnerTests(unittest.TestCase):

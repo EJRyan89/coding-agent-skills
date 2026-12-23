@@ -24,6 +24,7 @@ from git_client import GitClient, GitResult
 from github_client import CommandResult, GitHubClient
 from implementation_profile import CONTRACT_FILES_HEADING
 from markdown_sections import markdown_section
+from path_keys import fold
 
 REPOSITORY = Path(__file__).resolve().parents[4]
 # A catalogue of one pattern, whose heading stands at line 5 and whose one form a fixture file holds.
@@ -677,7 +678,22 @@ def test_the_rules_name_the_exact_command_of_each_check_they_ask_for() -> None:
     ):
         assert command in flat, command
     assert "Edit only by paths inside your own worktree, never in the main checkout" in flat
-    assert "Never run the full validation locally" in flat
+    assert "Run the full validation locally only when the change's reach warrants it" in flat
+    assert "Never run the full validation locally" not in flat
+
+
+def test_the_rules_say_what_the_documents_they_point_at_say() -> None:
+    """Pinned against independent literals: the test-first rule of "Validation" in `docs/implementing-changes.md`, the
+    contract items `docs/upgrade-notes.md` names, a fix's two body parts, and the title's optional scope."""
+    flat = re.sub(r"\s+", " ", fix_brief.RULES.read_text(encoding="utf-8"))
+    assert "A documentation-only change is exempt" in flat
+    assert "says why under `## Validation`" in flat
+    assert "reverted" not in flat
+    assert "of a shipped skill is a contract change" in flat
+    assert "says `Contract: none`" in flat
+    assert "a `## Forms considered` section and a `Siblings:` line" in flat
+    assert "an optional scope" in flat
+    assert "with a scope" not in flat
 
 
 def test_each_script_and_document_the_rules_name_is_in_this_repository() -> None:
@@ -793,6 +809,46 @@ def test_a_given_path_names_the_tracked_file_however_it_is_spelled_as_the_lister
         )
         assert "`tools/reader.py` uses os.walk" not in result.section("Lessons patterns")
         assert "`tools/reader.py:5 holds os.walk(`" in result.section("Lessons patterns")
+
+
+def test_a_given_path_in_another_case_or_unicode_form_is_refused_as_path_key_compares_it_on_any_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # changed: a --path naming a tracked file in another case was a second file, not there yet, with the tracked file
+    # as its twin, where a file system that folds case opens it as the tracked file. The refusal follows path_key,
+    # which composes every name to NFC and folds case only where the file system does, so each half is held here by
+    # standing in for path_key on either kind of file system.
+    composed = "tools/caf\u00e9.py"
+    decomposed = "tools/cafe\u0301.py"
+    contract = {"docs/implementing-changes.md": "## Contract files\n\n- `tools/reader.py`;\n", composed: "x = 1\n"}
+    root = repository(tmp_path, contract)
+
+    def folding(path: str | os.PathLike[str], **_: bool) -> str:
+        return fold(os.fspath(path), folds=True)
+
+    def keeping_case(path: str | os.PathLike[str], **_: bool) -> str:
+        return fold(os.fspath(path), folds=False)
+
+    def given(path: str) -> Run:
+        return run(root, tmp_path, monkeypatch, capsys, issue("Read the config."), "7", "--path", path)
+
+    def refused(path: str, tracked: str) -> list[str]:
+        return [
+            f"FAILED\t{path} is refused: it names the tracked file {tracked} in another case or Unicode form; give that"
+        ]
+
+    monkeypatch.setattr(lessons_patterns, "path_key", folding)
+    result = given("TOOLS/reader.py")
+    assert (result.code, result.lines) == (1, refused("TOOLS/reader.py", "tools/reader.py"))
+    assert result.calls == []
+    monkeypatch.setattr(lessons_patterns, "path_key", keeping_case)
+    result = given("TOOLS/reader.py")
+    assert result.code == 0, result.lines
+    for key in (folding, keeping_case):
+        monkeypatch.setattr(lessons_patterns, "path_key", key)
+        result = given(decomposed)
+        assert (result.code, result.lines) == (1, refused(decomposed, composed)), key.__name__
+        assert result.calls == [], key.__name__
 
 
 @pytest.mark.parametrize("span", ["`tools\\reader.py`", "`.\\tools\\reader.py:4`", "`.//tools/./reader.py`"])

@@ -6,6 +6,7 @@ Each policy fails on a violating input and passes on a conforming one.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +21,7 @@ import job_pool
 import shell_targets
 import toolchain
 from bounded_process import Finished, run_bounded
+from credentials import without_credentials
 from job_pool import Terminated
 from shell_targets import (
     PowerShellTarget,
@@ -28,6 +30,7 @@ from shell_targets import (
     markdown_shell_targets,
     powershell_targets,
     script_analyzer_check,
+    shell_portability_problems,
     shell_presence_problems,
     shell_script_targets,
     shell_token_problems,
@@ -517,6 +520,30 @@ class ShellTargetsFixtures(unittest.TestCase):
                     self.assertIn("docs/guide.md:2:1: warning:", str(raised.exception))
                     self.assertIn("[SC2164]", str(raised.exception))
 
+    def test_the_shell_checks_start_every_program_with_no_token(self) -> None:
+        # Each check starts its programs as every job does, from this process's environment less every credential
+        # variable, so neither pwsh, with the PSScriptAnalyzer it loads, nor ShellCheck is given one.
+        started: list[dict[str, str]] = []
+        real = subprocess.Popen
+
+        def recording(*arguments: Any, **options: Any) -> subprocess.Popen[bytes]:
+            started.append(dict(options.get("env") or os.environ))
+            return real(*arguments, **options)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repository"
+            write_fixture_tree(root, {"docs/guide.md": "```bash\nls\n```\n\n```powershell\nGet-Date\n```\n"})
+            guide = [root / "docs" / "guide.md"]
+            with (
+                mock.patch.dict(os.environ, {"GH_TOKEN": "marker", "GITHUB_TOKEN": "marker"}),
+                mock.patch.object(subprocess, "Popen", side_effect=recording),
+            ):
+                markdown_shell_check(root, guide)
+                script_analyzer_check(root, guide)
+        self.assertTrue(started)
+        self.assertEqual([without_credentials(held) for held in started], started)
+        self.assertFalse([held for held in started if {"GH_TOKEN", "GITHUB_TOKEN"} & set(held)])
+
     def test_script_analyzer_reads_no_settings_file_beside_a_target_or_in_the_working_folder(self) -> None:
         # Given no settings, PSScriptAnalyzer reads PSScriptAnalyzerSettings.psd1 beside a file and, for a fence's
         # text, in the folder it runs in; either turns the rule off when it is read.
@@ -533,12 +560,12 @@ class ShellTargetsFixtures(unittest.TestCase):
             write_fixture_tree(working, {"PSScriptAnalyzerSettings.psd1": settings})
 
             def in_working(*arguments: Any, **options: Any) -> Finished:
-                return real(*arguments, **options, cwd=working)
+                return real(*arguments, **{**options, "cwd": working})
 
             for target, line in (("tools/bad.ps1", 2), ("docs/bad.md", 3)):
                 with self.subTest(target=target):
                     with (
-                        mock.patch("deployer.platform_support.run_bounded", side_effect=in_working),
+                        mock.patch.object(job_pool, "run_bounded", side_effect=in_working),
                         self.assertRaises(AssertionError) as raised,
                     ):
                         script_analyzer_check(root, [root / target])
@@ -596,7 +623,7 @@ class ShellTargetsFixtures(unittest.TestCase):
         # pwsh answers but lists no module: None, not an error.
         with (
             mock.patch.object(toolchain, "find_powershell", return_value="C:/tools/pwsh.exe"),
-            mock.patch.object(platform_support, "run_tool", return_value=platform_support.ToolResult(0, "\n")),
+            mock.patch.object(toolchain, "program_output", return_value=platform_support.ToolResult(0, "\n")),
         ):
             self.assertIsNone(find_psscriptanalyzer())
         with mock.patch.object(shell_targets, "find_psscriptanalyzer", return_value=None) as missing:
@@ -820,6 +847,229 @@ class ShellPresenceFixtures(unittest.TestCase):
         )
 
 
+# Each Bash 4 form on its own line, numbered as the policy names it.
+BASH_4_REFUSED = """\
+#!/usr/bin/env bash
+upper="${name^^}"
+lower=${name,,}
+first="${name^}"
+quoted="${name@Q}"
+declare -A table
+local -n target=name
+typeset -gl folded
+mapfile -t lines < file
+builtin readarray rows < file
+coproc worker { cat; }
+make |& tee log
+make &>> log
+case "$x" in a) echo a ;& b) echo b ;;& esac
+cat <<EOF
+${name^^}
+EOF
+out="$(printf '%s' "${name,,}")"
+IFS= mapfile -t lines < file
+echo "${!name^^}"
+echo "${arr[@]^^}"
+echo "${arr[0],,}"
+echo "${1^^}"
+echo "${@,,}"
+"""
+
+# Each GNU-only option on its own line, through a path, a wrapper, and find's action.
+GNU_REFUSED = """\
+sed -i 's/a/b/' file
+sed -Ei '' 's/a/b/' file
+sed --in-place 's/a/b/' file
+date -d @0
+date --date=@0
+stat -c %s file
+stat --format=%s file
+grep -P '\\d' file
+grep -oP '\\d' file
+xargs -a list echo
+cp --preserve=mode a b
+mv --no-clobber a b
+find . -printf '%p\\n'
+find . -fprintf out '%p\\n'
+/usr/bin/sed -i 's/a/b/' file
+env LC_ALL=C sed -i 's/a/b/' file
+xargs sed -i 's/a/b/'
+find . -name '*.txt' -exec sed -i 's/a/b/' {} +
+xargs -I {} sed -i s/a/b/
+"""
+
+# The same words where Bash reads them as text, and the forms macOS's tools read.
+PORTABLE_PASSED = """\
+#!/usr/bin/env bash
+echo '${name^^}' "|&" "&>>" ';;&'
+grep 'x |& y' file
+# upper="${name^^}"; sed -i 's/a/b/' file
+cat <<'EOF'
+${name^^}
+coproc worker
+EOF
+echo coproc
+declare -a list
+local -r fixed=1
+upper=$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')
+sed -i.bak 's/a/b/' file
+sed -e 's/i/j/' -n file
+gsed -i 's/a/b/' file
+date +%s
+date -r 0
+stat -f %z file
+grep -E 'a|b' file
+grep -e -P file
+xargs -0 echo
+cp -p -- a b
+mv -f -- a b
+find . -name '*.txt' -print
+readlink -f file
+case "$x" in a) echo a ;; esac
+make 2>&1 | tee log
+make >> log 2>&1
+echo "${#name}" "${name:-,,}"
+xargs echo -a x
+sed -e -i file
+xargs -I {} echo {}
+env --unknown sed -i 's/a/b/' file
+"""
+
+
+class ShellPortabilityFixtures(unittest.TestCase):
+    SCRIPT = "skills/alpha/scripts/run.sh"
+
+    def problems(self, files: dict[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(root, files)
+            return shell_portability_problems(root, sorted(path for path in root.rglob("*") if path.is_file()))
+
+    def forms(self, text: str) -> list[str]:
+        return [problem.split(", ")[0] for problem in self.problems({self.SCRIPT: text})]
+
+    def test_each_bash_4_form_bash_reads_is_refused_with_its_line(self) -> None:
+        self.assertEqual(
+            [
+                f"{self.SCRIPT}:{line} uses {form}"
+                for line, form in (
+                    (2, "${name^^}"),
+                    (3, "${name,,}"),
+                    (4, "${name^}"),
+                    (5, "${name@Q}"),
+                    (6, "declare -A"),
+                    (7, "local -n"),
+                    (8, "typeset -gl"),
+                    (9, "mapfile"),
+                    (10, "readarray"),
+                    (11, "coproc"),
+                    (12, "|&"),
+                    (13, "&>>"),
+                    (14, ";&"),
+                    (14, ";;&"),
+                    (15, "${name^^}"),
+                    (18, "${name,,}"),
+                    (19, "mapfile"),
+                    (20, "${!name^^}"),
+                    (21, "${arr[@]^^}"),
+                    (22, "${arr[0],,}"),
+                    (23, "${1^^}"),
+                    (24, "${@,,}"),
+                )
+            ],
+            self.forms(BASH_4_REFUSED),
+        )
+        self.assertTrue(
+            all("macOS's /bin/bash 3.2" in problem for problem in self.problems({self.SCRIPT: BASH_4_REFUSED}))
+        )
+
+    def test_each_option_only_gnu_s_utilities_read_is_refused_through_a_path_a_wrapper_or_find(self) -> None:
+        self.assertEqual(
+            [
+                f"{self.SCRIPT}:{line} runs {form}"
+                for line, form in enumerate(
+                    (
+                        "sed -i",
+                        "sed -Ei",
+                        "sed --in-place",
+                        "date -d",
+                        "date --date",
+                        "stat -c",
+                        "stat --format",
+                        "grep -P",
+                        "grep -oP",
+                        "xargs -a",
+                        "cp --preserve",
+                        "mv --no-clobber",
+                        "find -printf",
+                        "find -fprintf",
+                        "sed -i",
+                        "sed -i",
+                        "sed -i",
+                        "sed -i",
+                        "sed -i",
+                    ),
+                    start=1,
+                )
+            ],
+            self.forms(GNU_REFUSED),
+        )
+        self.assertTrue(all("macOS's" in problem for problem in self.problems({self.SCRIPT: GNU_REFUSED})))
+
+    def test_quoted_text_comments_a_quoted_here_document_and_forms_macos_reads_pass(self) -> None:
+        self.assertEqual([], self.problems({self.SCRIPT: PORTABLE_PASSED}))
+
+    def test_a_script_whose_path_holds_a_space_is_named_with_its_forms_in_line_order(self) -> None:
+        script = "skills/alpha/scripts/my run.sh"
+        self.assertEqual(
+            [f"{script}:1 runs sed -i", f"{script}:2 uses |&", f"{script}:2 uses ${{name^^}}"],
+            [
+                problem.split(", ")[0]
+                for problem in self.problems({script: 'sed -i s/a/b/ file\necho "${name^^}" |& tee log\n'})
+            ],
+        )
+
+    def test_every_shell_script_but_the_fixtures_is_read_and_no_markdown_fence(self) -> None:
+        refused = "make |& tee log\n"
+        self.assertEqual(
+            [".claude/skills/local/scripts/run.sh:1", "skills/alpha/scripts/test_run.sh:1", "tools/run.bash:1"],
+            [
+                problem.split(" ")[0]
+                for problem in self.problems(
+                    {
+                        "skills/alpha/scripts/test_run.sh": refused,
+                        ".claude/skills/local/scripts/run.sh": refused,
+                        "tools/run.bash": refused,
+                        "tests/fixtures/scenario/tools/run.sh": refused,
+                        "skills/alpha/SKILL.md": f"```bash\n{refused}```\n",
+                    }
+                )
+            ],
+        )
+
+    def test_a_script_that_cannot_be_read_is_not_utf_8_or_does_not_parse_is_named_never_passed(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(root, {"skills/alpha/scripts/broken.sh": "if then\n"})
+            (root / "skills/alpha/scripts/latin.sh").write_bytes(b"echo \xe9\n")
+            (root / "skills/alpha/scripts/folder.sh").mkdir()
+            found = shell_portability_problems(root, sorted(root.rglob("*.sh")))
+        self.assertEqual(
+            [
+                "skills/alpha/scripts/broken.sh holds Bash validation cannot read",
+                "skills/alpha/scripts/folder.sh cannot be read",
+                "skills/alpha/scripts/latin.sh is not UTF-8 text, so its Bash cannot be judged",
+            ],
+            [problem.split(" (")[0] for problem in found],
+        )
+
+    def test_no_script_to_read_is_a_failure_never_a_pass(self) -> None:
+        self.assertEqual(
+            ["could not measure: no shell script was given, so no Bash was read for macOS's Bash and tools"],
+            self.problems({"skills/alpha/SKILL.md": "", "tests/fixtures/run.sh": "make |& tee log\n"}),
+        )
+
+
 class ProgramEndingFixtures(unittest.TestCase):
     """Each program a shell or analyzer job starts is recognized when it is ended before its first line of output."""
 
@@ -954,7 +1204,7 @@ class ProgramEndingFixtures(unittest.TestCase):
                 mock.patch.object(toolchain, "find_powershell", return_value="C:/tools/pwsh.exe"),
                 mock.patch.object(shell_targets, "find_shellcheck", return_value="C:/tools/shellcheck.exe"),
                 mock.patch.object(
-                    platform_support, "run_tool", return_value=platform_support.ToolResult(2_147_483_652, "")
+                    toolchain, "program_output", return_value=platform_support.ToolResult(2_147_483_652, "")
                 ),
             ):
                 for check, program in ((script_analyzer_check, "pwsh.exe"), (markdown_shell_check, "shellcheck.exe")):
@@ -969,7 +1219,7 @@ class ProgramEndingFixtures(unittest.TestCase):
             with (
                 mock.patch.object(shell_targets, "find_shellcheck", return_value="C:/tools/shellcheck.exe"),
                 mock.patch.object(
-                    platform_support, "run_tool", return_value=platform_support.ToolResult(2_147_483_652, "partial\n")
+                    toolchain, "program_output", return_value=platform_support.ToolResult(2_147_483_652, "partial\n")
                 ),
                 self.assertRaises(AssertionError),
             ):

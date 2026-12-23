@@ -836,6 +836,24 @@ class SealReadingTests(CleanupTestCase):
         rc.save_plan(self.root / "plan.json", written_plan())
         rc.load_plan(self.root / "plan.json")
 
+    def test_a_plan_spelled_so_a_file_system_merges_it_with_the_seals_folder_is_refused(self) -> None:
+        # APFS opens the long s as s, and a case-insensitive file system folds case, so either spelling would save a
+        # plan beside its seals.
+        seals = rc.seals_location()
+        for spelled in (
+            seals.with_name(seals.name.replace("seals", "\u017feals", 1)),
+            seals.with_name(seals.name.upper()),
+        ):
+            path = spelled / "plan.json"
+            with self.subTest(path=path):
+                with self.assertRaises(rc.CleanupError) as raised:
+                    rc.save_plan(path, written_plan())
+                self.assertEqual(
+                    f"{path} is inside the seals folder {seals}; run the sweep again for a new plan",
+                    str(raised.exception),
+                )
+                self.assertFalse((seals / "plan.json").exists())
+
     @unittest.skipIf(sys.platform == "win32", FILE_LINKS)
     def test_a_plan_or_record_whose_own_name_is_a_link_is_neither_read_nor_saved_even_a_link_to_nothing(self) -> None:
         real = self.root / "real"
