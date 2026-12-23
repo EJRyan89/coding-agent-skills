@@ -32,7 +32,7 @@ from flat_text import LINE_UNSAFE, flat_text, prints_as_is, reason_line, single_
 from git_client import GitClient, GitError, Runner, output_line, subprocess_runner
 from github_logins import LOGIN, is_login
 from github_remote import REPOSITORY_CHARACTERS
-from path_containment import resolved_path, within
+from path_containment import refused_in, resolved_path, within
 from path_keys import path_key
 from review_io import CONTENT_ERRORS, PersistenceError, atomic_write_json, read_json
 from review_vocabularies import SEVERITIES, Severity
@@ -781,12 +781,13 @@ def check_local_manifest(manifest: Path, checkout: Path, runner: Runner = subpro
     rewrite them. That holds for a folder in a repository nested inside such a working tree too, such as a submodule,
     the working tree's checkout of the repository's submodule, or an untracked clone, so every repository enclosing
     the folder, as `_enclosing_common_dirs` walks out to them, is compared with the checkout's. Both folders are
-    compared once links are resolved.
+    compared as `refused_in` judges them, as given and once links are resolved, so a spelling a file system opens as
+    the checkout's, such as a case or the long s APFS folds onto `s`, is refused before git is asked.
 
     Raises ConfigurationError naming the manifest and the checkout for a manifest inside, or when git or the file
     system cannot tell."""
     folder, tree = resolved_path(manifest.parent), resolved_path(checkout)
-    if within(folder, tree):
+    if refused_in(manifest.parent, checkout):
         raise ConfigurationError(
             f"manifest {manifest} lies inside checkout_path {checkout}; keep it outside the repository"
         )

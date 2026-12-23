@@ -521,6 +521,11 @@ UNSOURCED_STATEMENTS: dict[tuple[str, str], str] = {
     "programmatic reference documents --add-dir but not the denial; #3296 verifies it",
     (
         "docs/copilot-support.md",
+        "Copilot CLI matches those locations by their text, in the case they are written.",
+    ): "observed with copilot skill list --json in throwaway homes (#2752), which the command reference the bullet "
+    "links does not state",
+    (
+        "docs/copilot-support.md",
         "A `COPILOT_HOME` that is not an absolute path is refused by every command of `deploy.py` once its command "
         "line is read, before anything else (`--help` and a usage error still exit 0 and 2): Copilot completes such a "
         "value from the directory each session starts in, so no one folder holds the skills it reads.",

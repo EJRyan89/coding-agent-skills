@@ -238,6 +238,8 @@ class FakeGitHub:
         # Raised, as a failed gh call would be, by every ancestry comparison, or by every other comparison and tree.
         self.ancestry_failure: GitHubError | None = None
         self.change_failure: GitHubError | None = None
+        # Answered, as well-formed JSON, by every comparison and tree a change detection reads, when not None.
+        self.change_answer: object = None
         # The pages of one pull-request search, by its query, each one repository name per pull request, and the stderr
         # every search fails with; a search not served finds nothing.
         self.searches: dict[str, list[str]] = {}
@@ -290,6 +292,8 @@ class FakeGitHub:
                 return CommandResult(0, json.dumps(self.served[arguments[-1]]), "")
         elif self.change_failure is not None:
             raise self.change_failure
+        elif self.change_answer is not None:
+            return CommandResult(0, json.dumps(self.change_answer), "")
         elif arguments[-1] in self.served:
             return CommandResult(0, json.dumps(self.served[arguments[-1]]), "")
         # Comparisons and trees are unavailable, so any changed head is "unknown" to the change detector.
@@ -2319,6 +2323,23 @@ class UpdateTests(TrackerPipelineFixture):
         code, out, err = self.run_main("update", "--input", str(self.input), "--candidates")
         self.assertEqual(0, code, err)
         self.assertIn("CANDIDATE stale example/one#2", out.splitlines(), "a missing commit is still unknown")
+
+    def test_a_comparison_answer_of_the_wrong_shape_fails_the_update_instead_of_marking_its_review_stale(self) -> None:
+        # Well-formed JSON whose fields are of the wrong kind is a malformed response, as JSON that does not parse is.
+        self.collect()
+        before = self.dashboard.read_text(encoding="utf-8")
+        for answer, field in (({"files": "wrong kind"}, "comparison.files"), ([], "comparison")):
+            with self.subTest(answer=answer):
+                self.github.change_answer = answer
+                code, out, err = self.run_main("update", "--input", str(self.input), "--candidates")
+                self.assertEqual((1, ""), (code, err))
+                lines = out.splitlines()
+                self.assertEqual(2, len(lines), out)
+                self.assertRegex(lines[0], f"^PULL_FAILED example/one#2 {field} ")
+                self.assertEqual(
+                    "FAILED 1 of 4 pull requests could not be compared; the dashboard keeps its previous rows", lines[1]
+                )
+                self.assertEqual(before, self.dashboard.read_text(encoding="utf-8"))
 
     def test_failed_update_leaves_the_dashboard_untouched(self) -> None:
         self.collect()

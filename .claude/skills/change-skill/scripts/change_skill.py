@@ -14,7 +14,9 @@ heading's text as written, or with its backticks removed, as in `audit-skill`.
 
 A skill is touched by a file in its folder or its metadata, and a shipped skill also by a change to an agent it
 declares. The reference is regenerated after a shipped skill's frontmatter or metadata changes, the shims after a
-repository skill's frontmatter changes, and the runtime prompt samples after a file they are rendered from changes.
+repository skill's frontmatter changes, the runtime prompt samples after a file they are rendered from changes, the
+copies of audit-skill's rules after a rule file or a copy changes, and the reader output records after a file that
+decides what a recorded reader returns, or a record or its forms, changes.
 The cost audit is owed for each touched skill still present; the runtime canary for each present shipped skill that
 is new, changes a frontmatter key its runtime adapter or grants read, changes the `${CLAUDE_SKILL_DIR}` paths it names
 its own files by, changes the metadata its agents, guidance, or declared runtime support come from or whether it
@@ -70,7 +72,7 @@ from flat_text import document_line, flat_text, single_line
 from git_client import GitClient, GitError, output_line
 from markdown_sections import document_headings
 from path_containment import resolved_path, within
-from skill_menu import closure, name_list
+from skill_menu import closure, is_metadata_file, name_list, read_source_file
 from text_lines import text_lines
 from type_check_roots import REPOSITORY_SKILLS as REPOSITORY
 
@@ -83,6 +85,10 @@ DUPLICATION_ALLOWED = {
     ),
     "SKILL_SHIMS": (
         "tools/skill_shims.py names the command that writes the shims, and this script "
+        "cannot import it, which needs the deployer"
+    ),
+    "AUDIT_RULES": (
+        "tools/audit_rules.py names the command that writes the copies of audit-skill's rules, and this script "
         "cannot import it, which needs the deployer"
     ),
 }
@@ -103,32 +109,64 @@ TRIGGER_MODE = "trigger"
 # deployer writes its adapter: a change to any of them changes what a runtime finds.
 CANARY_KEYS = ("name", "description", "disable-model-invocation", "allowed-tools")
 CANARY_METADATA = ("agent_deps", "shared_deps", "runtime_support", "selectable")
-# What tools/runtime_prompts.py renders its samples from: the skills whose scripts write the prompts, the fixtures it
-# renders them over, and the tools themselves, the skill-evals command line among them with the modules it reads a
-# run's configuration from. The suite holds this list to that module's imports.
+# What tools/runtime_prompts.py renders its samples from: the skills whose scripts write the prompts, the repository
+# reviewer whose files a sample of it places, the fixtures it renders them over, and the tools themselves, the
+# skill-evals command line among them with the modules it reads a run's configuration from. The suite holds this list
+# to that module's imports and renderers.
 RUNTIME_PROMPT_SOURCES = (
+    ".claude/skills/review-repository/",
     "skills/ejryan89-code-review-core/",
     "skills/review-document/",
     "skills/review-insights/",
     "tests/fixtures/skill-evals/review-prs/",
+    "tests/fixtures/skill-evals/review-repository/",
     "tools/runtime_prompts.py",
     "tools/skill_evals.py",
     "tools/skill_evals_records.py",
     "tools/skill_evals_runs.py",
     "tools/skill_evals_scenarios.py",
 )
+# What tools/audit_rules.py copies: audit-skill's rule files and the copies it writes of them. The suite holds this list
+# to that module's COPIES.
+AUDIT_RULE_SOURCES = (
+    "skills/audit-skill/references/delegation-and-model.md",
+    "skills/audit-skill/references/judgment.md",
+    "skills/ejryan89-code-review-core/references/skill-audit/delegation-and-model.md",
+    "skills/ejryan89-code-review-core/references/skill-audit/judgment.md",
+    "tools/audit_rules.py",
+)
+# What tools/reader_outputs.py records each reader's output from: the files that decide what a recorded reader returns,
+# and the records with their forms. The suite holds this list to that module's RECORDED.
+READER_OUTPUT_SOURCES = (
+    "skills/audit-ai-config/scripts/audit_ai_config.py",
+    "skills/ejryan89-skill-core/scripts/catalogue_tests.py",
+    "skills/ejryan89-skill-core/scripts/frontmatter.py",
+    "skills/ejryan89-skill-core/scripts/hidden_comments.py",
+    "skills/ejryan89-skill-core/scripts/json_reader.py",
+    "skills/ejryan89-skill-core/scripts/markdown_sections.py",
+    "skills/ejryan89-skill-core/scripts/nesting_depth.py",
+    "skills/ejryan89-skill-core/scripts/python_names.py",
+    "skills/ejryan89-skill-core/scripts/python_reader.py",
+    "skills/ejryan89-skill-core/scripts/text_lines.py",
+    "tests/fixtures/reader-outputs/",
+    "tools/reader_outputs.py",
+)
 SKILL_REFERENCE = "python tools/skill_reference.py --write"
 SKILL_SHIMS = "python tools/skill_shims.py --write"
 RUNTIME_PROMPTS = "python tools/runtime_prompts.py --write"
-UNREADABLE = object()  # a frontmatter or metadata value that cannot be read, which equals no other value
-
-
-PRESENCE_ALLOWED = {
-    "metadata_file": (
-        "None is its answer for metadata it cannot read, which head_metadata reports as unreadable and reviews "
-        "counts as a review owed, never as metadata that is not there"
-    ),
+AUDIT_RULES = "python tools/audit_rules.py --write"
+READER_OUTPUTS = "python tools/reader_outputs.py --write"
+# Each regeneration a changed path owes by where it is, with the paths its output is written from: a path that ends in
+# a slash is a folder, and any other one file.
+SOURCES = {
+    RUNTIME_PROMPTS: RUNTIME_PROMPT_SOURCES,
+    AUDIT_RULES: AUDIT_RULE_SOURCES,
+    READER_OUTPUTS: READER_OUTPUT_SOURCES,
 }
+# Every regeneration the gates can owe, in the order they print. The suite holds it to each one the instructions and
+# the skill contract name.
+REGENERATIONS = (SKILL_REFERENCE, SKILL_SHIMS, *SOURCES)
+UNREADABLE = object()  # a frontmatter or metadata value that cannot be read, which equals no other value
 
 
 class StepError(Exception):
@@ -280,6 +318,11 @@ def metadata(text: str | None) -> dict[str, object] | None:
         value = json_reader.loads(text)
     except ValueError:  # malformed, refused, or an integer past the digit limit
         return None
+    return metadata_object(value)
+
+
+def metadata_object(value: object) -> dict[str, object] | None:
+    """A metadata value the gates can read: a JSON object whose name lists are lists of names; None for any other."""
     if not isinstance(value, dict):
         return None
     if any(name_list(value.get(key)) is None for key in NAME_LISTS):
@@ -288,12 +331,14 @@ def metadata(text: str | None) -> dict[str, object] | None:
 
 
 def metadata_file(path: Path) -> dict[str, object] | None:
-    """A metadata or scenario file's object, None when it cannot be read, is not UTF-8, or is not a JSON object."""
+    """A metadata or scenario file's object, None when it cannot be read, is not UTF-8, or is not a JSON object. It is
+    read as the deployer reads metadata, through skill_menu's read_source_file, which refuses anything but a regular
+    file, such as a folder or a FIFO, before it opens it."""
     try:
-        text = path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError):
+        value = read_source_file(path)
+    except (OSError, ValueError):  # unreadable, not a file, not UTF-8, malformed, or past the reader's limits
         return None
-    return metadata(text)
+    return metadata_object(value)
 
 
 def metadata_value(text: str | None, key: str) -> object:
@@ -322,8 +367,10 @@ def agent_of(path: str) -> str | None:
 
 
 def head_metadata(root: Path) -> dict[str, dict[str, object] | None]:
-    """Every shipped skill's metadata in the working tree, by name, None for metadata that cannot be read."""
-    files = matching(root / METADATA, "*.json")
+    """Every shipped skill's metadata in the working tree, by name, None for metadata that cannot be read. The files are
+    chosen as the deployer chooses them, through skill_menu's is_metadata_file, so a folder or a FIFO named like a
+    skill's metadata is passed over, and an entry whose stat fails raises its OSError."""
+    files = [path for path in matching(root / METADATA, "*.json") if is_metadata_file(path)]
     return {path.stem: metadata_file(path) for path in files}
 
 
@@ -369,7 +416,7 @@ def _frontmatter_changed(tree: Tree, kind: str, names: Iterable[str], paths: set
 
 def regenerations(tree: Tree, touched: dict[str, str], paths: set[str]) -> list[str]:
     """The generators whose sources changed: a shipped skill's frontmatter or metadata feeds the reference, a
-    repository skill's frontmatter its shim, and the runtime prompt sources the samples."""
+    repository skill's frontmatter its shim, and each path SOURCES names the output written from it."""
     shipped = [name for name, kind in touched.items() if kind == SHIPPED]
     repository = [name for name, kind in touched.items() if kind == REPOSITORY]
     found = []
@@ -378,9 +425,13 @@ def regenerations(tree: Tree, touched: dict[str, str], paths: set[str]) -> list[
         found.append(SKILL_REFERENCE)
     if _frontmatter_changed(tree, REPOSITORY, repository, paths):
         found.append(SKILL_SHIMS)
-    if any(path.startswith(RUNTIME_PROMPT_SOURCES) for path in paths):
-        found.append(RUNTIME_PROMPTS)
+    found += [command for command, sources in SOURCES.items() if any(_within(path, sources) for path in paths)]
     return found
+
+
+def _within(path: str, sources: tuple[str, ...]) -> bool:
+    """Whether the changed path is one of the sources, or lies in one that is a folder."""
+    return any(path.startswith(source) if source.endswith("/") else path == source for source in sources)
 
 
 def needs_canary(tree: Tree, name: str, paths: set[str]) -> bool:

@@ -56,6 +56,7 @@ import review_guidance
 import review_insights
 import review_languages
 import review_runtime
+import review_shared_paths
 import review_synthesis
 from review_archive import commit_record, current_ledger, pull_records
 from review_canary import validate_fixture_pull
@@ -1722,6 +1723,20 @@ def request_fixtures(scratch: Path, prior: list[CarriedFinding]) -> list[Adapter
             **common,
         )
     full["pull_request"]["ci"] = {"file": str(scratch / "ci-results.json"), **CI_FAILING}
+    # The leads as prepare's _write_request adds them, gathered by the pipeline's own code.
+    gate = (
+        "diff --git a/src/file.cs b/src/file.cs\n--- a/src/file.cs\n+++ b/src/file.cs\n"
+        "@@ -4,2 +4,3 @@ public bool CanCancel(Order order)\n     var open = order.IsOpen;\n"
+        "+    if (late) return false;\n"
+        "     return open;\n"
+    )
+    full["shared_path_leads"] = review_shared_paths.gather(
+        {"src/file.cs": gate, "src/other.cs": gate.replace("src/file.cs", "src/other.cs")},
+        new_files=(),
+        reviewed=None,
+        search=lambda _pattern: ([("src/api.cs", "88", "gate.CanCancel(order)")], False),
+    )
+    full["shared_path_leads"]["unchecked"] = ["src/late.cs"]
     # The facts as prepare's _write_request adds them beside unreviewed_files, gathered by the pipeline's own code.
     added = "diff --git a/assets/setup.msi b/assets/setup.msi\nnew file mode 100644\nBinary files differ\n"
     full["coverage"]["binary_facts"] = review_binaries.gather(
