@@ -33,6 +33,7 @@ LOADED = sorted(
                 "apple_double",
                 "atomic_file",
                 "bounded_process",
+                "catalogue_tests",
                 "closing_references",
                 "console",
                 "ctypes_bindings",

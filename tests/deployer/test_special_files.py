@@ -3,7 +3,8 @@ read, so the deployment never blocks opening one.
 
 The FIFO tests run on Linux and macOS only: Windows has no FIFO a folder can hold, its named pipes living in their own
 namespace, and its counterpart special file, the AF_UNIX socket a folder can hold, is a reparse point, which the
-deployer refuses as a link before this check is reached.
+deployer refuses as a link before this check is reached. The tests of a link at the lock file's place run on Linux
+and macOS only too, for another reason: a symbolic link to a file needs a privilege on Windows.
 """
 
 from __future__ import annotations
@@ -157,9 +158,9 @@ class TreeReadTests(unittest.TestCase):
             hashing.hash_path(self.tree / "missing")
 
 
-@unittest.skipIf(sys.platform == "win32", POSIX_ONLY)
-class DeploymentTests(DeployerTestCase):
-    """A deployment, and its dry run, refuse a FIFO in the source or in an installed copy before any change."""
+class DeploymentCase(DeployerTestCase):
+    """A source with a skill, its agent, and its shared asset, and the refusal of what is at the lock file's place;
+    it holds no test of its own."""
 
     @override
     def setUp(self) -> None:
@@ -169,6 +170,25 @@ class DeploymentTests(DeployerTestCase):
         self.make_skill("alpha", "Alpha", agent_deps=["reviewer"], shared_deps=["shared.md"])
         self.make_shared_asset("shared.md")
         self.make_config()
+
+    def assert_lock_file_refused(self, kind: str) -> None:
+        """A dry run and a deployment each refuse what is at the lock file's place as `kind`, with the step that clears
+        it, before any change: the harness compares the home byte for byte, so it is neither unlinked nor deleted."""
+        for arguments in (("--all", "--dry-run"), ("--all",)):
+            with self.subTest(arguments=arguments):
+                result = self.deploy_fails(*arguments, pattern="lock's file")
+                self.assertIn(
+                    f"ERROR: The deployment lock's file {forward(self.paths.lock_file)} {kind}.\n"
+                    "Move it out of the way once you know what it is, then retry.\n"
+                    'See "The deployment lock" in docs/recovery.md.\n',
+                    result.output,
+                )
+        self.assertFalse((self.skills_dir / "alpha").exists())
+
+
+@unittest.skipIf(sys.platform == "win32", POSIX_ONLY)
+class DeploymentTests(DeploymentCase):
+    """A deployment, and its dry run, refuse a FIFO in the source or in an installed copy before any change."""
 
     def test_a_fifo_anywhere_the_source_is_read_is_refused_by_path_and_kind_before_any_change(self) -> None:
         for relative in (
@@ -229,20 +249,6 @@ class DeploymentTests(DeployerTestCase):
         self.assertEqual(set(), opened)
         self.assertIn("ERROR: Another deployment is running.\nWait for it to finish, then retry.\n", result.output)
 
-    def assert_lock_file_refused(self, kind: str) -> None:
-        """A dry run and a deployment each refuse what is at the lock file's place as `kind`, with the step that clears
-        it, before any change: the harness compares the home byte for byte, so it is neither unlinked nor deleted."""
-        for arguments in (("--all", "--dry-run"), ("--all",)):
-            with self.subTest(arguments=arguments):
-                result = self.deploy_fails(*arguments, pattern="lock's file")
-                self.assertIn(
-                    f"ERROR: The deployment lock's file {forward(self.paths.lock_file)} {kind}.\n"
-                    "Move it out of the way once you know what it is, then retry.\n"
-                    'See "The deployment lock" in docs/recovery.md.\n',
-                    result.output,
-                )
-        self.assertFalse((self.skills_dir / "alpha").exists())
-
     def test_a_fifo_at_the_lock_file_is_refused_by_a_dry_run_and_a_deployment_and_kept(self) -> None:
         # A lock the file system refuses on a FIFO, as macOS does, read as a file system with no lock, deleted it.
         self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)
@@ -259,13 +265,6 @@ class DeploymentTests(DeployerTestCase):
         make_socket(self.paths.lock_file)
         self.assert_lock_file_refused("is not a regular file")
         self.assertTrue(stat.S_ISSOCK(self.paths.lock_file.stat(follow_symlinks=False).st_mode))
-
-    def test_a_link_to_a_device_at_the_lock_file_is_refused_by_a_dry_run_and_a_deployment_and_kept(self) -> None:
-        # Opened through the link, the lock was taken on the device, and the deployment went on.
-        self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)
-        self.paths.lock_file.symlink_to(os.devnull)
-        self.assert_lock_file_refused("is a link, not the regular file the deployer makes")
-        self.assertEqual(Path(os.devnull), self.paths.lock_file.readlink())
 
     def test_a_fifo_put_at_the_lock_file_after_it_was_judged_is_refused_by_the_open_and_kept(self) -> None:
         # The deployment judges the place's kind, and whether another holds its lock, before it opens it; a FIFO made
@@ -296,16 +295,6 @@ class DeploymentTests(DeployerTestCase):
         self.assertTrue(stat.S_ISFIFO(fifo.stat(follow_symlinks=False).st_mode))
         self.assertFalse((self.skills_dir / "alpha").exists())
 
-    def test_a_link_to_a_file_at_the_lock_file_is_refused_and_kept_with_the_file_it_leads_to(self) -> None:
-        # Taken through the link, the release unlinked the link as its own lock file.
-        self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)
-        notes = self.root / "notes.txt"
-        notes.write_text("the user's notes\n", encoding="utf-8")
-        self.paths.lock_file.symlink_to(notes)
-        self.assert_lock_file_refused("is a link, not the regular file the deployer makes")
-        self.assertTrue(self.paths.lock_file.is_symlink())
-        self.assertEqual("the user's notes\n", notes.read_text(encoding="utf-8"))
-
     def test_a_fifo_at_the_lock_record_is_refused_by_a_dry_run_and_a_deployment_and_kept(self) -> None:
         # Older than the grace a record with no metadata gets, so a judgment that took it for a record would remove it.
         self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)
@@ -325,16 +314,6 @@ class DeploymentTests(DeployerTestCase):
                 self.assertTrue(stat.S_ISFIFO(fifo.stat(follow_symlinks=False).st_mode))
         self.assertFalse((self.skills_dir / "alpha").exists())
 
-    def test_a_link_to_nothing_at_the_lock_file_is_refused_by_a_dry_run_as_by_the_deployment(self) -> None:
-        # A link is no lock file the deployer makes, wherever it leads, so neither run opens through it to create the
-        # file it leads to.
-        self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)
-        target = self.paths.deployer_dir / "nowhere"
-        self.paths.lock_file.symlink_to(target)
-        self.assert_lock_file_refused("is a link, not the regular file the deployer makes")
-        self.assertTrue(self.paths.lock_file.is_symlink())
-        self.assertFalse(os.path.lexists(target))
-
     def test_a_fifo_in_the_place_of_a_held_locks_token_is_never_opened_and_its_record_stays(self) -> None:
         # A token that is not the file this run wrote is not this run's, so the release leaves the record.
         held = lock.acquire(self.paths)
@@ -345,3 +324,35 @@ class DeploymentTests(DeployerTestCase):
             held.release()
         self.assertEqual(set(), opened)
         self.assertTrue(self.lock_dir.is_dir())
+
+
+@unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+class LockFileLinkTests(DeploymentCase):
+    """A deployment, and its dry run, refuse a link at the lock file's place, wherever it leads, and keep it."""
+
+    def test_a_link_to_a_device_at_the_lock_file_is_refused_by_a_dry_run_and_a_deployment_and_kept(self) -> None:
+        # Opened through the link, the lock was taken on the device, and the deployment went on.
+        self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)
+        self.paths.lock_file.symlink_to(os.devnull)
+        self.assert_lock_file_refused("is a link, not the regular file the deployer makes")
+        self.assertEqual(Path(os.devnull), self.paths.lock_file.readlink())
+
+    def test_a_link_to_a_file_at_the_lock_file_is_refused_and_kept_with_the_file_it_leads_to(self) -> None:
+        # Taken through the link, the release unlinked the link as its own lock file.
+        self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)
+        notes = self.root / "notes.txt"
+        notes.write_text("the user's notes\n", encoding="utf-8")
+        self.paths.lock_file.symlink_to(notes)
+        self.assert_lock_file_refused("is a link, not the regular file the deployer makes")
+        self.assertTrue(self.paths.lock_file.is_symlink())
+        self.assertEqual("the user's notes\n", notes.read_text(encoding="utf-8"))
+
+    def test_a_link_to_nothing_at_the_lock_file_is_refused_by_a_dry_run_as_by_the_deployment(self) -> None:
+        # A link is no lock file the deployer makes, wherever it leads, so neither run opens through it to create the
+        # file it leads to.
+        self.paths.deployer_dir.mkdir(parents=True, exist_ok=True)
+        target = self.paths.deployer_dir / "nowhere"
+        self.paths.lock_file.symlink_to(target)
+        self.assert_lock_file_refused("is a link, not the regular file the deployer makes")
+        self.assertTrue(self.paths.lock_file.is_symlink())
+        self.assertFalse(os.path.lexists(target))
