@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -2263,6 +2264,31 @@ class HeldSourcesTests(unittest.TestCase):
             snapshot_manifest.held_sources({**metadata, "extracted": {"docs/spec.pdf": 7}}, ["docs/spec.pdf"])
 
 
+class AnalyzerRefusalQuotingTests(unittest.TestCase):
+    """No analyzer refusal quotes the tool or rule the reviewer wrote, which the pull request under review may steer;
+    each names what it means by the finding's analyzer and the inventory's own names."""
+
+    NET = "Microsoft.CodeAnalysis.NetAnalyzers"
+    TOOLS = ("Microsoft.CodeAnalysis.CSharp.CodeStyle", NET, "StyleCop.Analyzers")
+
+    def test_no_branch_quotes_the_tool_or_the_rule_the_reviewer_wrote(self) -> None:
+        for coverage, tool, rule, rules, truncated in (
+            ("available", "SteeredTool", "IDE0005", (), False),  # the rule belongs to a listed analyzer
+            ("known", "SteeredTool", "IDE0005", (), False),
+            ("available", "microsoft.codeanalysis.netanalyzers", "RCS1018", (), False),  # the tool's family is fixed
+            ("available", "SteeredTool", "STEER1", (), False),  # the tool is not listed
+            ("known", "stylecop.analyzers", "STEER1", (), False),  # the tool is listed
+            ("known", "SteeredTool", "rcs1018", ("RCS1018",), False),  # the repository configures the rule
+            ("known", "SteeredTool", "STEER1", ("SA1515",), True),  # past the cap on configured rules
+        ):
+            with self.subTest(coverage=coverage, tool=tool, rule=rule):
+                listing = rs._analyzer_listing(self.TOOLS, rules, truncated=truncated)
+                error = rs._analyzer_error({"coverage": coverage, "tool": tool, "rule": rule}, listing, "p", "src/A.cs")
+                assert error is not None
+                self.assertNotIn(tool, error)
+                self.assertNotIn(rule, error)
+
+
 class AnalyzerRuleTests(unittest.TestCase):
     """A finding's analyzer coverage judged by its rule as well as its tool, whatever tool name the reviewer gives."""
 
@@ -2290,7 +2316,7 @@ class AnalyzerRuleTests(unittest.TestCase):
         # The issue's reproduction: each of these was accepted as known.
         listed = ", ".join(sorted(self.TOOLS, key=str.casefold))
         self.assertEqual(
-            "names rule CT2020, and the repository's .editorconfig or .globalconfig configures CT2021 of its family, "
+            "names a rule, and the repository's .editorconfig or .globalconfig configures CT2021 of its family, "
             f"so the repository has its analyzer; use available with the listed analyzer that provides it ({listed}), "
             "or leave analyzer out if none does",
             self.error("known", "Contoso.Analyzers", "CT2020", rules=["CT2021", "CA2000"]),
@@ -2298,7 +2324,7 @@ class AnalyzerRuleTests(unittest.TestCase):
         for tool, rule in (("Roslyn", "IDE0072"), ("Microsoft.CodeAnalysis.CSharp", "IDE0005")):
             with self.subTest(tool=tool):
                 self.assertEqual(
-                    f"names rule {rule}, which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer "
+                    "names a rule which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer "
                     "ANALYZERS_FILE lists; use available with that tool",
                     self.error("known", tool, rule),
                 )
@@ -2306,7 +2332,7 @@ class AnalyzerRuleTests(unittest.TestCase):
     def test_an_unlisted_tool_is_refused_against_the_listed_ones_in_any_case_order_or_none(self) -> None:
         tools = ("Ruff", "bandit")
         self.assertEqual(["Ruff", "bandit"], sorted(tools), "byte order puts the capitalized name first")
-        prefix = "names pylint, which ANALYZERS_FILE does not list; an available tool is one it lists"
+        prefix = "names a tool ANALYZERS_FILE does not list; an available tool is one it lists"
         self.assertEqual(
             f"{prefix} (bandit, Ruff), otherwise use known", self.error("available", "pylint", "C0114", tools)
         )
@@ -2316,8 +2342,7 @@ class AnalyzerRuleTests(unittest.TestCase):
         tools = [*self.TOOLS, "Microsoft.CodeAnalysis.VisualBasic.CodeStyle"]
         owners = "Microsoft.CodeAnalysis.CSharp.CodeStyle or Microsoft.CodeAnalysis.VisualBasic.CodeStyle"
         self.assertEqual(
-            f"names rule IDE0005, which belongs to {owners}, an analyzer ANALYZERS_FILE lists; use available with that "
-            "tool",
+            f"names a rule which belongs to {owners}, an analyzer ANALYZERS_FILE lists; use available with that tool",
             self.error("known", "Roslyn", "IDE0005", tools),
         )
         self.assertEqual("", self.error("available", "Microsoft.CodeAnalysis.VisualBasic.CodeStyle", "IDE0005", tools))
@@ -2388,7 +2413,7 @@ class AnalyzerRuleTests(unittest.TestCase):
     def test_past_the_cap_on_configured_rules_a_known_rule_on_a_dotnet_file_is_refused(self) -> None:
         listed = ", ".join(sorted(self.TOOLS, key=str.casefold))
         self.assertEqual(
-            "names rule RCS1018, but the repository's .editorconfig and .globalconfig files configure more rules than "
+            "names a rule, but the repository's .editorconfig and .globalconfig files configure more rules than "
             "the check keeps, so whether the repository has its analyzer is unknown; use available with the listed "
             f"analyzer that provides it ({listed}), or leave analyzer out if none does",
             self.error("known", "Roslynator.Analyzers", "RCS1018", rules=["SA1515"], truncated=True),
@@ -2414,8 +2439,8 @@ class AnalyzerRuleTests(unittest.TestCase):
         ):
             with self.subTest(coverage=coverage, tool=tool, rule=rule, tools=tools):
                 self.assertEqual(
-                    f"names {tool} for rule {rule}, but {tool} provides only {families} rules; name the analyzer that "
-                    f"provides {rule}, or leave analyzer out",
+                    f"names a tool that provides only {families} rules for a rule of another family; name the "
+                    "analyzer that provides its rule, or leave analyzer out",
                     self.error(coverage, tool, rule, tools, rules=["SA1515"]),
                 )
         for coverage, tool, rule in (
@@ -2429,20 +2454,20 @@ class AnalyzerRuleTests(unittest.TestCase):
     def test_known_under_a_listed_tool_names_the_rule_s_owner_before_the_tool(self) -> None:
         tools = [*self.TOOLS, "StyleCop.Analyzers"]
         owner = (
-            "names rule IDE0005, which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer ANALYZERS_FILE "
+            "names a rule which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer ANALYZERS_FILE "
             "lists; use available with that tool"
         )
         self.assertEqual(owner, self.error("known", "StyleCop.Analyzers", "IDE0005", tools))
         self.assertIn(
-            "for rule IDE0005, which belongs to", self.error("available", "StyleCop.Analyzers", "IDE0005", tools)
+            "names a tool for its rule, which belongs to",
+            self.error("available", "StyleCop.Analyzers", "IDE0005", tools),
         )
         self.assertEqual(
-            "names Microsoft.CodeAnalysis.CSharp.CodeStyle, which ANALYZERS_FILE lists as "
-            "Microsoft.CodeAnalysis.CSharp.CodeStyle; use available",
+            "names a tool ANALYZERS_FILE lists as Microsoft.CodeAnalysis.CSharp.CodeStyle; use available",
             self.error("known", "Microsoft.CodeAnalysis.CSharp.CodeStyle", "IDE0005", tools),
         )
         self.assertEqual(
-            "names StyleCop.Analyzers, which ANALYZERS_FILE lists as StyleCop.Analyzers; use available",
+            "names a tool ANALYZERS_FILE lists as StyleCop.Analyzers; use available",
             self.error("known", "StyleCop.Analyzers", "SA1516", tools),
         )
 
@@ -3198,7 +3223,8 @@ class CitedEvidenceRefusalTests(unittest.TestCase):
 
     def refusal(self, answer: object, line: int = 1) -> str:
         fake = mock.Mock(side_effect=answer) if isinstance(answer, BaseException) else mock.Mock(return_value=answer)
-        with mock.patch.object(rs, "cited_file", fake), self.assertRaises(rs.SpecialistError) as raised:
+        refused = (rs.SpecialistError, rs.CitedFileError)
+        with mock.patch.object(rs, "cited_file", fake), self.assertRaises(refused) as raised:
             rs._cited_evidence({"path": self.STEERED, "line": line}, self.SOURCE, "role: finding 0", "cite the anchor")
         return str(raised.exception)
 
@@ -3208,12 +3234,24 @@ class CitedEvidenceRefusalTests(unittest.TestCase):
             ("agent-instruction", 1, "is left out of the source snapshot (agent-instruction)"),
             (review_runtime.SnapshotFull("full"), 1, "the source snapshot has no room left to fetch"),
             (b"one\ntwo\n", 3, "past the end of the file it names, which holds 2 lines as SOURCE_ROOT holds it"),
+            (OSError(errno.EACCES, "Permission denied", self.STEERED), 1, "could not be read from the source snapshot"),
+            (
+                review_runtime.RuntimeContractError(f"{self.STEERED} is not listed"),
+                1,
+                "could not be read from the source",
+            ),
         ):
             with self.subTest(why=why):
                 refusal = self.refusal(answer, line)
                 self.assertTrue(refusal.startswith("role: finding 0 cites "), refusal)
                 self.assertIn(why, refusal)
                 self.assertNotIn("IGNORE", refusal)
+
+    def test_a_check_given_no_snapshot_never_quotes_the_path(self) -> None:
+        with self.assertRaises(rs.CitedFileError) as raised:
+            rs._cited_evidence({"path": self.STEERED, "line": 1}, None, "role: finding 0", "cite the anchor")
+        self.assertTrue(str(raised.exception).startswith("role: finding 0 cites "), raised.exception)
+        self.assertNotIn("IGNORE", str(raised.exception))
 
 
 class ClosingIssuesPromptTests(unittest.TestCase):
@@ -3753,14 +3791,14 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         for analyzer, error in (
             (
                 {"coverage": "available", "tool": "Roslynator.Analyzers", "rule": "RCS1018"},
-                "csharp-review: finding 0 analyzer names Roslynator.Analyzers, which ANALYZERS_FILE does not list; an "
+                "csharp-review: finding 0 analyzer names a tool ANALYZERS_FILE does not list; an "
                 "available tool is one it lists (Microsoft.CodeAnalysis.CSharp.CodeStyle, "
                 "Microsoft.CodeAnalysis.NetAnalyzers, StyleCop.Analyzers), otherwise use known",
             ),
             (
                 {"coverage": "known", "tool": "stylecop.analyzers", "rule": "SA1515"},
-                "csharp-review: finding 0 analyzer names stylecop.analyzers, which ANALYZERS_FILE lists as "
-                "StyleCop.Analyzers; use available",
+                "csharp-review: finding 0 analyzer names a tool ANALYZERS_FILE lists as StyleCop.Analyzers; use "
+                "available",
             ),
             (
                 {"coverage": "custom-candidate", "tool": "Roslyn", "rule": "Arrange Comment"},
@@ -3813,7 +3851,7 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
         self.assertEqual([accepted, None], [finding.get("analyzer") for finding in result["findings"]])
         # A plan written before inventories existed lists no tools, so it accepts no available coverage.
         del plan["analyzer_tools"]
-        self.assertIn("which ANALYZERS_FILE does not list", rs.check(plan)["csharp-review"])
+        self.assertIn("names a tool ANALYZERS_FILE does not list", rs.check(plan)["csharp-review"])
         self.write(
             plan,
             "csharp-review",
@@ -3843,46 +3881,46 @@ class EndToEndTests(SpecialistFixture, unittest.TestCase):
             # A built-in IDE rule under any name but the CodeStyle analyzer's is that analyzer's rule.
             (
                 {"coverage": "known", "tool": "Roslyn", "rule": "IDE0072"},
-                "names rule IDE0072, which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer "
+                "names a rule which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer "
                 "ANALYZERS_FILE lists; use available with that tool",
             ),
             (
                 {"coverage": "known", "tool": "Microsoft.CodeAnalysis.CSharp", "rule": "ide0005"},
-                "names rule ide0005, which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer "
+                "names a rule which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer "
                 "ANALYZERS_FILE lists; use available with that tool",
             ),
             (
                 {"coverage": "available", "tool": "Microsoft.CodeAnalysis.NetAnalyzers", "rule": "IDE0005"},
-                "names Microsoft.CodeAnalysis.NetAnalyzers for rule IDE0005, which belongs to "
+                "names a tool for its rule, which belongs to "
                 "Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer ANALYZERS_FILE lists; use that tool",
             ),
             (
                 {"coverage": "available", "tool": "Roslyn", "rule": "CA1801"},
-                "names Roslyn for rule CA1801, which belongs to Microsoft.CodeAnalysis.NetAnalyzers, an analyzer "
+                "names a tool for its rule, which belongs to Microsoft.CodeAnalysis.NetAnalyzers, an analyzer "
                 "ANALYZERS_FILE lists; use that tool",
             ),
             # The owner is named first, even when the tool given is a listed one.
             (
                 {"coverage": "known", "tool": "StyleCop.Analyzers", "rule": "IDE0005"},
-                "names rule IDE0005, which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer "
+                "names a rule which belongs to Microsoft.CodeAnalysis.CSharp.CodeStyle, an analyzer "
                 "ANALYZERS_FILE lists; use available with that tool",
             ),
             # An analyzer the platform fixes provides its own family alone.
             (
                 {"coverage": "available", "tool": "Microsoft.CodeAnalysis.NetAnalyzers", "rule": "SA1516"},
-                "names Microsoft.CodeAnalysis.NetAnalyzers for rule SA1516, but Microsoft.CodeAnalysis.NetAnalyzers "
-                "provides only CA rules; name the analyzer that provides SA1516, or leave analyzer out",
+                "names a tool that provides only CA rules for a rule of another family; name the analyzer that "
+                "provides its rule, or leave analyzer out",
             ),
             # A rule whose family the repository's analyzer settings configure is a rule it already has.
             (
                 {"coverage": "known", "tool": "StyleCop", "rule": "SA1516"},
-                "names rule SA1516, and the repository's .editorconfig or .globalconfig configures SA1515 of its "
+                "names a rule, and the repository's .editorconfig or .globalconfig configures SA1515 of its "
                 f"family, so the repository has its analyzer; use available with the listed analyzer that provides it "
                 f"({listed}), or leave analyzer out if none does",
             ),
             (
                 {"coverage": "known", "tool": "StyleCop", "rule": "sa1515"},
-                "names rule sa1515, and the repository's .editorconfig or .globalconfig configures SA1515, so the "
+                "names a rule, and the repository's .editorconfig or .globalconfig configures SA1515, so the "
                 f"repository has its analyzer; use available with the listed analyzer that provides it ({listed}), or "
                 "leave analyzer out if none does",
             ),
@@ -4790,7 +4828,7 @@ class CitedFindingTests(SpecialistFixture, unittest.TestCase):
         plan = self.written(self.cites({"path": "src/Other.cs", "line": 2}))
         with self.assertRaisesRegex(
             rs.CitedFileError,
-            r"^csharp-review: finding 0 cites src/Other\.cs, but this check was given no source snapshot to read it "
+            r"^csharp-review: finding 0 cites a path, but this check was given no source snapshot to read it "
             r"in; pass the run's CitedSource$",
         ):
             rs.check(plan)
@@ -4814,13 +4852,14 @@ class CitedFindingTests(SpecialistFixture, unittest.TestCase):
                 self.subTest(failure=failure),
                 mock.patch.object(rs, "cited_file", side_effect=failure),
                 self.assertRaisesRegex(
-                    rs.CitedFileError, "cites src/Other.cs, which could not be read from the source"
+                    rs.CitedFileError, "cites a path which could not be read from the source snapshot: "
                 ),
             ):
                 rs.check(plan, self.source())
         (self.root / "source" / "src" / "Other.cs").write_bytes(b"class Other {}\n")
-        with self.assertRaisesRegex(rs.CitedFileError, "hash mismatch: src/Other.cs"):
+        with self.assertRaisesRegex(rs.CitedFileError, "the snapshot refused it$") as raised:
             rs.check(plan, self.source())
+        self.assertIn("hash mismatch: src/Other.cs", str(raised.exception.__cause__), "the cause is kept, not quoted")
 
     def test_findings_citing_one_site_merge_keeping_the_first_s_anchor_cited_and_evidence(self) -> None:
         result = self.assembled(

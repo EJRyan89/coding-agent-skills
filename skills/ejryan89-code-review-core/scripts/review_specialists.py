@@ -2641,31 +2641,29 @@ def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str
     names = sorted(listed.tools.values(), key=str.casefold)
     named = listed.tools.get(tool.casefold())
     owner = " or ".join(owners := rule_owners(rule, names))
-    # The rule's owner is named first, so a reviewer that follows one refusal is never refused for following it.
+    # The rule's owner is named first, so a reviewer that follows one refusal is never refused for following it. No
+    # refusal quotes the tool or the rule the reviewer wrote, which the pull request under review may steer: each names
+    # them as the finding's, and the analyzers by the names ANALYZERS_FILE and the platform give them.
     if owners and named not in owners:
         if coverage == "available":
             return (
-                f"names {tool} for rule {rule}, which belongs to {owner}, an analyzer ANALYZERS_FILE lists; use that "
-                "tool"
+                f"names a tool for its rule, which belongs to {owner}, an analyzer ANALYZERS_FILE lists; use that tool"
             )
-        return (
-            f"names rule {rule}, which belongs to {owner}, an analyzer ANALYZERS_FILE lists; use available with that "
-            "tool"
-        )
+        return f"names a rule which belongs to {owner}, an analyzer ANALYZERS_FILE lists; use available with that tool"
     if (families := platform_families(tool)) and rule_family(rule) not in families:
         return (
-            f"names {tool} for rule {rule}, but {tool} provides only {'/'.join(families).upper()} rules; name the "
-            f"analyzer that provides {rule}, or leave analyzer out"
+            f"names a tool that provides only {'/'.join(families).upper()} rules for a rule of another family; name "
+            "the analyzer that provides its rule, or leave analyzer out"
         )
     if coverage == "available":
         if named is None:
             return (
-                f"names {tool}, which ANALYZERS_FILE does not list; an available tool is one it lists "
+                "names a tool ANALYZERS_FILE does not list; an available tool is one it lists "
                 f"({', '.join(names) or 'none'}), otherwise use known"
             )
         return None
     if named is not None:
-        return f"names {tool}, which ANALYZERS_FILE lists as {named}; use available"
+        return f"names a tool ANALYZERS_FILE lists as {named}; use available"
     return _configured_error(rule, listed, names, file)
 
 
@@ -2685,13 +2683,13 @@ def _configured_error(rule: str, listed: _Listed, names: list[str], file: str) -
     if configured is not None:
         which = configured if exact else f"{configured} of its family"
         return (
-            f"names rule {rule}, and the repository's .editorconfig or .globalconfig configures {which}, so the "
+            f"names a rule, and the repository's .editorconfig or .globalconfig configures {which}, so the "
             f"repository has its analyzer; {advice}"
         )
     if listed.truncated:
         return (
-            f"names rule {rule}, but the repository's .editorconfig and .globalconfig files configure more rules than "
-            f"the check keeps, so whether the repository has its analyzer is unknown; {advice}"
+            "names a rule, but the repository's .editorconfig and .globalconfig files configure more rules than the "
+            f"check keeps, so whether the repository has its analyzer is unknown; {advice}"
         )
     return None
 
@@ -2789,11 +2787,12 @@ def _cited_evidence(cited: Cited, source: CitedSource | None, where: str, remedy
     `remedy`, as is a fetch past the snapshot's size limit; a cited file the snapshot lists but cannot give as it lists
     it raises CitedFileError, which no reviewer can fix, as does a check given no snapshot to read it in. A refusal
     names the site by `where` and its line, never by the path the reviewer wrote, which the pull request under review
-    may steer."""
+    may steer, nor by an error's text, which may name that path: a file the snapshot cannot give is named by what
+    failed, an OSError's own reason or the snapshot's refusal."""
     relative = cited["path"]
     if source is None:
         raise CitedFileError(
-            f"{where} cites {relative}, but this check was given no source snapshot to read it in; pass the run's "
+            f"{where} cites a path, but this check was given no source snapshot to read it in; pass the run's "
             "CitedSource"
         )
     try:
@@ -2808,8 +2807,9 @@ def _cited_evidence(cited: Cited, source: CitedSource | None, where: str, remedy
     except SnapshotFull:
         raise SpecialistError(f"{where} cites a path the source snapshot has no room left to fetch; {remedy}") from None
     except (RuntimeContractError, OSError) as exc:
+        failed = (exc.strerror or type(exc).__name__) if isinstance(exc, OSError) else "the snapshot refused it"
         raise CitedFileError(
-            f"{where} cites {relative}, which could not be read from the source snapshot: {exc}"
+            f"{where} cites a path which could not be read from the source snapshot: {failed}"
         ) from exc
     if isinstance(content, str):
         why = UNCITABLE.get(content, f"is left out of the source snapshot ({content})")
