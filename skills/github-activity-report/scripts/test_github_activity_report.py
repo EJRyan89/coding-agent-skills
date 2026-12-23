@@ -38,6 +38,7 @@ from github_activity_report import (
     render_report,
 )
 from github_client import BACKOFF, CommandResult, GitHubError, subprocess_runner
+from markdown_sections import markdown_section
 from skill_roots import SKILLS_ROOT
 
 SPAN = re.compile(r"(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})")
@@ -2266,7 +2267,9 @@ def test_the_failures_section_names_each_line_run_main_ends_a_run_with() -> None
         printed.append((exited.value.code, output.getvalue().splitlines()[-1]))
     assert printed == [(130, "FAILED interrupted"), (1, "FAILED <type>: <message>"), (1, "FAILED <type>")]
     skill = (Path(report.__file__).resolve().parents[1] / "SKILL.md").read_text(encoding="utf-8")
-    failures = skill[skill.index("## Failures") : skill.index("An argument the script refuses")]
+    section = markdown_section(skill, "## Failures")
+    assert section is not None
+    failures = section[: section.index("An argument the script refuses")]
     assert [line for _, line in printed if f"`{line}`" not in failures] == []
     assert (
         "`FAILED interrupted` means the run was stopped, and exits 130; tell the user that rerunning the whole command "

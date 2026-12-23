@@ -32,7 +32,6 @@ COMMAND_TIMEOUT_SECONDS = 20 * 60
 
 # Held for each line or block written while the pool runs, so a suite's line never lands inside the policy report.
 OUTPUT_LOCK = threading.Lock()
-# What the foreground work beside the pool returns.
 
 
 # Bash and PowerShell suites cannot be split, so they start before any shard.

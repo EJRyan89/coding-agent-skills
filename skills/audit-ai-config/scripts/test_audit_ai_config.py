@@ -33,7 +33,9 @@ import link_probe
 import markdown_literal
 import pytest
 from folder_walk import SKIPPED_FOLDERS
+from markdown_sections import document_headings, markdown_section
 from test_path_containment import resolving_as_python_312
+from text_lines import LINE_BREAK
 
 OWNERSHIP = audit.OWNERSHIP_MARKER
 
@@ -1122,7 +1124,7 @@ class CommandLineTests(unittest.TestCase):
         data = json.loads("\n".join(lines))
         self.assertEqual(1, code)
         self.assertEqual(("unconfigured", 1), (data["authority"], data["exitCode"]))
-        self.assertEqual({"repository", "authority", "scopeStatus", "exitCode", "findings"}, set(data))
+        self.assertEqual({"repository", "authority", "scopeStatus", "exitCode", "findings", "review"}, set(data))
 
     def test_a_json_report_is_printed_as_format_json_writes_it_with_nothing_after(self) -> None:
         (self.root / ".git").mkdir()
@@ -2959,7 +2961,8 @@ class CopilotConfigurationTests(unittest.TestCase):
         text = (Path(audit.__file__).resolve().parent.parent / "references/report-schema.md").read_text(
             encoding="utf-8"
         )
-        envelope = text[text.index("## Report Envelope") : text.index("## Finding Structure")]
+        envelope = markdown_section(text, "## Report Envelope")
+        assert envelope is not None
         self.assertEqual(documented, set(re.findall(r"^- `([a-z-]+)`", envelope, re.MULTILINE)))
         self.assertEqual(documented, set(audit.SCOPE_STATUSES))
         bullet = next(line for line in envelope.split("\n- ") if line.startswith("`manifest-declared-only`"))
@@ -3159,11 +3162,11 @@ class OutputFormatTests(unittest.TestCase):
 
     def test_json_output_is_two_space_indented_in_its_fields_order_with_text_past_ascii_kept(self) -> None:
         # references/report-schema.md documents the report, which a person reads, so its bytes are fixed.
-        result = dataclasses.replace(audit.audit(self.root), repository="C:/caf\u00e9", findings=[])
+        result = dataclasses.replace(audit.audit(self.root), repository="C:/caf\u00e9", findings=[], review=[])
         self.assertEqual(
             '{\n  "repository": "C:/caf\u00e9",\n  "authority": "conforming",\n  "scopeStatus": '
             + json.dumps(result.scope_status)
-            + ',\n  "exitCode": 0,\n  "findings": []\n}\n',
+            + ',\n  "exitCode": 0,\n  "findings": [],\n  "review": []\n}\n',
             audit.format_json(result),
         )
 
@@ -3238,7 +3241,7 @@ class OutputFormatTests(unittest.TestCase):
     def test_json_output_has_no_summary(self) -> None:
         data = json.loads(audit.format_json(audit.audit(self.root)))
         self.assertEqual(
-            {"repository", "authority", "scopeStatus", "exitCode", "findings"},
+            {"repository", "authority", "scopeStatus", "exitCode", "findings", "review"},
             set(data),
         )
         self.assertNotIn("SUMMARY", audit.format_json(audit.audit(self.root)))
@@ -5481,6 +5484,14 @@ class ReportSchemaReferenceTests(unittest.TestCase):
                     "Frontmatter must use key: value entries, block scalars, block lists, or nested mappings",
                 ),
             ],
+            review=[
+                audit.ReviewFile(".github/copilot-instructions.md"),
+                audit.ReviewFile(
+                    "CLAUDE.md",
+                    "it lies behind CLAUDE.md, a link that leads out of the repository, which the audit does not "
+                    "follow",
+                ),
+            ],
         )
 
     def test_the_markdown_example_is_the_report_the_engine_prints(self) -> None:
@@ -5498,7 +5509,10 @@ class ReportSchemaReferenceTests(unittest.TestCase):
             key = re.split(r"[\t ]", line)[0]
             if key not in printed:
                 printed.append(key)
-        self.assertEqual(["REPOSITORY", "AUTHORITY", "SCOPE", "RESULT", "SUMMARY", "FINDING", "SOURCE"], documented)
+        self.assertEqual(
+            ["REPOSITORY", "AUTHORITY", "SCOPE", "RESULT", "SUMMARY", "FINDING", "REVIEW", "UNREVIEWED", "SOURCE"],
+            documented,
+        )
         self.assertEqual(documented, printed)
 
     def test_the_json_example_is_the_report_the_engine_prints(self) -> None:
@@ -5509,7 +5523,8 @@ class ReportSchemaReferenceTests(unittest.TestCase):
 
     def test_the_finding_table_names_exactly_the_fields_a_finding_has(self) -> None:
         text = self.REFERENCE.read_text(encoding="utf-8")
-        section = text[text.index("## Finding Structure") : text.index("## Severities")]
+        section = markdown_section(text, "## Finding Structure")
+        assert section is not None
         documented = [line.split("|")[1].strip().strip("`") for line in section.splitlines() if line.startswith("| `")]
         self.assertEqual(["severity", "check", "path", "line", "message"], documented)
         self.assertEqual(documented, [field.name for field in dataclasses.fields(audit.Finding)])
@@ -5555,7 +5570,12 @@ class AuditPolicyReferenceTests(unittest.TestCase):
 
     def test_the_check_headings_name_every_check_the_engine_reports(self) -> None:
         reference = Path(audit.__file__).resolve().parent.parent / "references/audit-policy.md"
-        headings = re.findall(r"^### \d+\. .*\((.*)\)$", reference.read_text(encoding="utf-8"), re.MULTILINE)
+        numbered = (
+            re.fullmatch(r"\d+\. .*\((.*)\)", heading["text"])
+            for _, heading in document_headings(LINE_BREAK.split(reference.read_text(encoding="utf-8")))
+            if heading["marks"] == "###"
+        )
+        headings = [match.group(1) for match in numbered if match]
         documented = {name for heading in headings for name in re.findall(r"`([a-z-]+)`", heading)}
         self.assertEqual(self.CHECKS, documented)
         tree = ast.parse(Path(audit.__file__).read_text(encoding="utf-8"))
@@ -5680,6 +5700,300 @@ class ReportFormatTests(unittest.TestCase):
     def test_json_findings_carry_no_detail(self) -> None:
         data = json.loads(audit.format_json(audit.AuditResult(findings=[audit.Finding("INFO", "scope")])))
         self.assertEqual({"severity", "check", "path", "line", "message"}, set(data["findings"][0]))
+
+
+UNPRINTABLE_REASON = (
+    "its path holds a character a line shows only as a space or an escape, or ends in whitespace a line drops, so the "
+    "path printed names another file"
+)
+
+
+class ReviewLinesTests(unittest.TestCase):
+    """The files step 2 reads: the relay's REVIEW lines and --json's review array name each source a surface's
+    effective-sources layering finding counts that the engine would read itself, and an UNREVIEWED line each one it
+    would not, with the reason."""
+
+    @override
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name) / "repo"
+        (self.root / ".git").mkdir(parents=True)
+        self.outside = Path(self.temp.name) / "outside"
+        self.outside.mkdir()
+
+    def review_lines(self) -> tuple[list[str], list[str]]:
+        """The relay's lines, and its REVIEW and UNREVIEWED lines."""
+        lines = audit.format_relay(audit.audit(self.root)).splitlines()
+        return lines, [line for line in lines if line.startswith(("REVIEW\t", "UNREVIEWED\t"))]
+
+    def test_a_conforming_repository_lists_the_sources_its_manifests_surfaces_read(self) -> None:
+        # A conforming repository takes its scope from the manifest, through the scheme's own checks, so the files
+        # step 2 reads are listed there too, for the Copilot CLI surface the manifest declares.
+        _write_fixture(
+            self.root,
+            {
+                "CLAUDE.md": AGENTS_TEXT,
+                ".github/copilot-instructions.md": AGENTS_TEXT,
+                MANIFEST_PATH: _manifest(surfaces=["copilot_cli"]),
+            },
+        )
+        result = audit.audit(self.root)
+        self.assertEqual("conforming", result.authority)
+        _, review = self.review_lines()
+        self.assertEqual(["REVIEW\t.github/copilot-instructions.md", "REVIEW\tCLAUDE.md"], review)
+        self.assertEqual(
+            [
+                {"path": ".github/copilot-instructions.md", "unreviewed": None},
+                {"path": "CLAUDE.md", "unreviewed": None},
+            ],
+            json.loads(audit.format_json(result))["review"],
+        )
+
+    def test_each_effective_source_gets_a_review_line_after_the_findings_and_the_json_carries_the_same(self) -> None:
+        _write_fixture(
+            self.root,
+            {
+                "CLAUDE.md": AGENTS_TEXT,
+                "AGENTS.md": AGENTS_TEXT,
+                "GEMINI.md": AGENTS_TEXT,
+                ".github/copilot-instructions.md": AGENTS_TEXT,
+                ".github/instructions/a.instructions.md": AGENTS_TEXT,
+                ".github/instructions/sub/b.instructions.md": AGENTS_TEXT,
+                ".github/instructions/notes.md": AGENTS_TEXT,
+                ".claude/rules/style.md": AGENTS_TEXT,
+            },
+        )
+        lines, review = self.review_lines()
+        expected = [
+            ".claude/rules/style.md",
+            ".github/copilot-instructions.md",
+            ".github/instructions/a.instructions.md",
+            ".github/instructions/sub/b.instructions.md",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "GEMINI.md",
+        ]
+        self.assertEqual([f"REVIEW\t{name}" for name in expected], review)
+        last_finding = max(index for index, line in enumerate(lines) if line.startswith("FINDING"))
+        self.assertEqual(lines[last_finding + 1 :], review)
+        data = json.loads(audit.format_json(audit.audit(self.root)))
+        self.assertEqual([{"path": name, "unreviewed": None} for name in expected], data["review"])
+
+    def review_paths(self, files: dict[str, str | bytes]) -> list[str]:
+        """The REVIEW lines' paths for a fresh repository holding `files`, checked against the --json review array."""
+        shutil.rmtree(self.root)
+        (self.root / ".git").mkdir(parents=True)
+        _write_fixture(self.root, files)
+        _, review = self.review_lines()
+        paths = [line.removeprefix("REVIEW\t") for line in review]
+        listed = json.loads(audit.format_json(audit.audit(self.root)))["review"]
+        self.assertEqual([{"path": path, "unreviewed": None} for path in paths], listed)
+        return paths
+
+    def test_codex_lists_the_root_file_it_chooses_and_the_claude_md_a_redirect_names(self) -> None:
+        # Before, only Copilot CLI/app's and code review's sources were listed, so a repository Codex alone reads had
+        # no REVIEW line, though its layering finding names the root file Codex loads, which step 2 read before.
+        cases: list[tuple[dict[str, str | bytes], list[str]]] = [
+            ({"AGENTS.md": AGENTS_TEXT}, ["AGENTS.md"]),
+            # Claude Code reads CLAUDE.md here, never AGENTS.md, so AGENTS.md is listed only where Codex chooses it.
+            (
+                {"AGENTS.override.md": AGENTS_TEXT, "AGENTS.md": AGENTS_TEXT, "CLAUDE.md": AGENTS_TEXT},
+                ["AGENTS.override.md", "CLAUDE.md"],
+            ),
+            ({"AGENTS.md": " \n", "CLAUDE.md": AGENTS_TEXT}, ["CLAUDE.md"]),
+            ({"AGENTS.md": REDIRECTING_AGENTS, "CLAUDE.md": AGENTS_TEXT}, ["AGENTS.md", "CLAUDE.md"]),
+            ({"AGENTS.md": REDIRECTING_AGENTS, ".claude/CLAUDE.md": AGENTS_TEXT}, [".claude/CLAUDE.md", "AGENTS.md"]),
+        ]
+        for files, expected in cases:
+            with self.subTest(files=sorted(files)):
+                self.assertEqual(expected, self.review_paths(files))
+
+    def test_claude_code_lists_each_memory_file_it_loads_and_agents_md_only_in_their_place(self) -> None:
+        # Before, no Claude Code source was listed, so a repository Claude Code alone reads had no REVIEW line. The
+        # memory page reads CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md, and the rules below .claude/rules, and
+        # AGENTS.md only where none of the three files is there (provenance.json's claude-agents-md passage).
+        memory: dict[str, str | bytes] = {
+            "CLAUDE.md": AGENTS_TEXT,
+            ".claude/CLAUDE.md": AGENTS_TEXT,
+            "CLAUDE.local.md": AGENTS_TEXT,
+            ".claude/rules/a/style.md": AGENTS_TEXT,
+        }
+        self.assertEqual(
+            [".claude/CLAUDE.md", ".claude/rules/a/style.md", "CLAUDE.local.md", "CLAUDE.md"], self.review_paths(memory)
+        )
+        # Codex chooses AGENTS.override.md, so AGENTS.md is listed only where Claude Code reads it.
+        override: dict[str, str | bytes] = {"AGENTS.override.md": AGENTS_TEXT, "AGENTS.md": AGENTS_TEXT}
+        self.assertEqual(["AGENTS.md", "AGENTS.override.md"], self.review_paths(override))
+        self.assertEqual(
+            [".claude/CLAUDE.md", "AGENTS.override.md"],
+            self.review_paths({**override, ".claude/CLAUDE.md": AGENTS_TEXT}),
+        )
+
+    def test_code_review_lists_its_sources_and_a_redirecting_agents_md_through_its_claude_md(self) -> None:
+        files: dict[str, str | bytes] = {
+            "CLAUDE.md": AGENTS_TEXT,
+            "AGENTS.md": AGENTS_TEXT,
+            "GEMINI.md": AGENTS_TEXT,
+            "REVIEW.md": AGENTS_TEXT,
+            ".github/copilot-instructions.md": AGENTS_TEXT,
+            ".github/instructions/a.instructions.md": AGENTS_TEXT,
+            ".claude/rules/style.md": AGENTS_TEXT,
+            MANIFEST_PATH: _manifest(surfaces=["code_review"]),
+        }
+        sources = [
+            ".github/copilot-instructions.md",
+            ".github/instructions/a.instructions.md",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "GEMINI.md",
+            "REVIEW.md",
+        ]
+        self.assertEqual(sources, self.review_paths(files))
+        self.assertEqual(
+            [source for source in sources if source != "AGENTS.md"],
+            self.review_paths({**files, "AGENTS.md": REDIRECTING_AGENTS}),
+        )
+
+    def test_each_other_surface_a_manifest_declares_lists_the_sources_its_layering_check_reads(self) -> None:
+        files: dict[str, str | bytes] = {
+            "CLAUDE.md": AGENTS_TEXT,
+            "AGENTS.md": AGENTS_TEXT,
+            "GEMINI.md": AGENTS_TEXT,
+            ".github/copilot-instructions.md": AGENTS_TEXT,
+            ".github/instructions/a.instructions.md": AGENTS_TEXT,
+        }
+        files[".claude/rules/style.md"] = AGENTS_TEXT
+        # generated-layout.md's surface table: VS Code reads CLAUDE.md, AGENTS.md, Copilot's file, and path-specific
+        # instructions, each behind a setting, and neither GEMINI.md nor Claude Code's rules.
+        every = [
+            ".github/copilot-instructions.md",
+            ".github/instructions/a.instructions.md",
+            "AGENTS.md",
+            "CLAUDE.md",
+        ]
+        for surface, expected in (
+            # The cloud agent selects the nearest AGENTS.md, else CLAUDE.md, else GEMINI.md.
+            ("cloud_agent", ["AGENTS.md"]),
+            # JetBrains reads Copilot's own files, never CLAUDE.md or AGENTS.md.
+            ("jetbrains", [".github/copilot-instructions.md", ".github/instructions/a.instructions.md"]),
+            ("vscode", every),
+        ):
+            with self.subTest(surface=surface):
+                self.assertEqual(expected, self.review_paths({**files, MANIFEST_PATH: _manifest(surfaces=[surface])}))
+        # The cloud agent's selection, read through review_files for its scope alone, since a manifest needs a root
+        # CLAUDE.md to be the repository's scope and a file scope holding the cloud agent holds Copilot CLI too.
+        cloud_cases: list[tuple[dict[str, str | bytes], list[str]]] = [
+            # A redirecting AGENTS.md is selected with the CLAUDE.md it names.
+            ({"AGENTS.md": REDIRECTING_AGENTS, "CLAUDE.md": AGENTS_TEXT}, ["AGENTS.md", "CLAUDE.md"]),
+            ({"CLAUDE.md": AGENTS_TEXT, "GEMINI.md": AGENTS_TEXT}, ["CLAUDE.md"]),
+            # Without a root AGENTS.md or CLAUDE.md, GEMINI.md; the cloud agent never reads .claude/CLAUDE.md.
+            ({".claude/CLAUDE.md": AGENTS_TEXT, "GEMINI.md": AGENTS_TEXT}, ["GEMINI.md"]),
+        ]
+        for selected, expected in cloud_cases:
+            with self.subTest(selected=sorted(selected)):
+                shutil.rmtree(self.root)
+                (self.root / ".git").mkdir(parents=True)
+                _write_fixture(self.root, selected)
+                self.assertEqual(
+                    [audit.ReviewFile(path) for path in expected],
+                    audit.review_files(self.root, {"surfaces": ["cloud_agent"]}),
+                )
+
+    def test_a_source_behind_a_link_out_is_unreviewed_and_still_an_effective_source(self) -> None:
+        (self.outside / "CLAUDE.md").write_text(AGENTS_TEXT, encoding="utf-8")
+        _link_directory(self.outside, self.root / ".claude")
+        _write_fixture(self.root, {".github/copilot-instructions.md": AGENTS_TEXT})
+        lines, review = self.review_lines()
+        reason = "it lies behind .claude, a link that leads out of the repository, which the audit does not follow"
+        self.assertEqual(
+            ["UNREVIEWED\t.claude/CLAUDE.md\t" + reason, "REVIEW\t.github/copilot-instructions.md"], review
+        )
+        self.assertIn(
+            "FINDING\tINFO\tlayering\t\t\tCopilot CLI/app: effective sources: .claude/CLAUDE.md, "
+            ".github/copilot-instructions.md",
+            lines,
+        )
+        self.assertEqual(
+            {"path": ".claude/CLAUDE.md", "unreviewed": reason},
+            json.loads(audit.format_json(audit.audit(self.root)))["review"][0],
+        )
+
+    def test_a_path_instruction_behind_a_link_out_or_in_a_nested_checkout_is_never_listed(self) -> None:
+        (self.outside / "b.instructions.md").write_text(AGENTS_TEXT, encoding="utf-8")
+        _link_directory(self.outside, self.root / ".github/instructions/shared")
+        _write_fixture(
+            self.root,
+            {
+                ".github/copilot-instructions.md": AGENTS_TEXT,
+                ".github/instructions/a.instructions.md": AGENTS_TEXT,
+                ".github/instructions/vendor/c.instructions.md": AGENTS_TEXT,
+            },
+        )
+        (self.root / ".github/instructions/vendor/.git").mkdir()
+        _, review = self.review_lines()
+        self.assertEqual(
+            ["REVIEW\t.github/copilot-instructions.md", "REVIEW\t.github/instructions/a.instructions.md"], review
+        )
+
+    @unittest.skipIf(sys.platform == "win32", "a FIFO needs os.mkfifo")
+    def test_a_source_the_engine_cannot_read_is_unreviewed_with_why(self) -> None:
+        # Codex's choice and Claude Code's list name a file by its presence, so a pipe in AGENTS.md's place or a
+        # CLAUDE.md past the reader's bound was listed as REVIEW, though the engine's own read refuses both.
+        _write_fixture(self.root, {"CLAUDE.md": "12345678", ".codex/hooks.json": "{}"})
+        os.mkfifo(self.root / "AGENTS.md")  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        with mock.patch.object(dotnet_solution, "READ_LIMIT_BYTES", 4):
+            _, review = self.review_lines()
+            listed = json.loads(audit.format_json(audit.audit(self.root)))["review"]
+        self.assertEqual(
+            ["UNREVIEWED\tAGENTS.md", "UNREVIEWED\tCLAUDE.md"], [line.rsplit("\t", 1)[0] for line in review]
+        )
+        for line, entry in zip(review, listed, strict=True):
+            with self.subTest(path=entry["path"]):
+                self.assertTrue(entry["unreviewed"].startswith("it cannot be read: "), entry)
+                self.assertEqual(line, f"UNREVIEWED\t{entry['path']}\t{entry['unreviewed']}")
+        self.assertIn("not a regular file", listed[0]["unreviewed"])
+        self.assertIn("larger than the reader's bound", listed[1]["unreviewed"])
+
+    def test_a_source_that_cannot_be_examined_is_unreviewed_with_the_error(self) -> None:
+        # A step on the path whose kind cannot be examined is neither a link that leads out nor a file step 2 may open.
+        _write_fixture(self.root, {"CLAUDE.md": AGENTS_TEXT, ".github/copilot-instructions.md": AGENTS_TEXT})
+        error = PermissionError(errno.EACCES, "injected: the step cannot be examined")
+        refuse = audit._refuse_outside_link
+
+        def failing(root: Path, path: Path) -> None:
+            if path.name == "CLAUDE.md":
+                raise error
+            refuse(root, path)
+
+        with mock.patch.object(audit, "_refuse_outside_link", side_effect=failing):
+            _, review = self.review_lines()
+            listed = json.loads(audit.format_json(audit.audit(self.root)))["review"]
+        reason = f"it cannot be examined: {error}"
+        self.assertEqual(["REVIEW\t.github/copilot-instructions.md", f"UNREVIEWED\tCLAUDE.md\t{reason}"], review)
+        self.assertEqual(
+            [
+                {"path": ".github/copilot-instructions.md", "unreviewed": None},
+                {"path": "CLAUDE.md", "unreviewed": reason},
+            ],
+            listed,
+        )
+
+    def test_a_source_whose_path_a_line_cannot_print_as_it_is_is_unreviewed(self) -> None:
+        name = ".github/instructions/zero\u200dwidth.instructions.md"
+        _write_fixture(self.root, {".github/copilot-instructions.md": AGENTS_TEXT, name: AGENTS_TEXT})
+        _, review = self.review_lines()
+        self.assertEqual(
+            [
+                "REVIEW\t.github/copilot-instructions.md",
+                f"UNREVIEWED\t{flat_text.flat_text(name)}\t{UNPRINTABLE_REASON}",
+            ],
+            review,
+        )
+        self.assertEqual(
+            {"path": name, "unreviewed": UNPRINTABLE_REASON},
+            json.loads(audit.format_json(audit.audit(self.root)))["review"][1],
+        )
 
 
 class RootNameTests(unittest.TestCase):
@@ -10162,7 +10476,8 @@ class GeneratorPathTests(unittest.TestCase):
 
     def test_the_skill_takes_the_generator_from_the_engines_inventory_finding(self) -> None:
         skill = (self.SKILL_DIRECTORY / "SKILL.md").read_text(encoding="utf-8")
-        step = skill[skill.index("## 3. Optional operational validation") :]
+        step = markdown_section(skill, "## 3. Optional operational validation")
+        assert step is not None
         self.assertIn('`{{PYTHON}} -B "<path>" --check`', step)
         self.assertIn("message begins `Generator script found:` in the engine's `--json` report", step)
         for candidate in audit.GENERATOR_CANDIDATES:
@@ -10235,7 +10550,12 @@ class ProvenanceTests(unittest.TestCase):
 
     def test_every_check_the_policy_describes_is_a_check(self) -> None:
         policy = (self.PROVENANCE.parent / "audit-policy.md").read_text(encoding="utf-8")
-        headings = re.findall(r"^### \d+\. .*\((.*)\)$", policy, re.MULTILINE)
+        numbered = (
+            re.fullmatch(r"\d+\. .*\((.*)\)", heading["text"])
+            for _, heading in document_headings(LINE_BREAK.split(policy))
+            if heading["marks"] == "###"
+        )
+        headings = [match.group(1) for match in numbered if match]
         described = {name for heading in headings for name in re.findall(r"`([a-z-]+)`", heading)}
         self.assertEqual(sorted(audit.CHECKS), sorted(described))
 

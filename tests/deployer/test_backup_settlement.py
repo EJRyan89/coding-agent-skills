@@ -24,6 +24,7 @@ from unittest import mock
 import ctypes_bindings
 import file_presence
 from harness import REPOSITORY_ROOT, DeployerTestCase, backup_entry, make_directory_link
+from markdown_sections import markdown_section
 
 from deployer import fsops, hashing, journal, pipeline
 from deployer.context import Context
@@ -845,7 +846,8 @@ class RecoveryStopsTests(DeployerTestCase):
     def test_when_recovery_fails_names_every_stop_recovery_makes(self) -> None:
         self.assertEqual(set(STOPS), recovery_stops())
         guide = (REPOSITORY_ROOT / "docs" / "recovery.md").read_text(encoding="utf-8")
-        section = guide.split("## When recovery fails", 1)[1].split("\n## ", 1)[0]
+        section = markdown_section(guide, "## When recovery fails")
+        assert section is not None
         for warning, named in STOPS.items():
             with self.subTest(warning=warning):
                 self.assertIn(named, section)

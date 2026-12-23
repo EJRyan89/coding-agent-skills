@@ -17,18 +17,19 @@ The malformed-input harness under tests/malformed_input/ holds each reader to it
 there holds what a reader returns on good input, so a fix tested on its own case can move what the reader returns on
 forms it was not about. A record holds the reader's output on each of its forms, one `== <form>` section each, at
 tests/fixtures/reader-outputs/<module>.<function>.txt, and the stale check fails while a record differs from what the
-reader returns now, naming the reader and each form whose output moved. A pull request that moves a record says why
-each move is right, on a line `pull_request_body.py` requires for each record it changes.
+reader returns now, naming the reader and the forms whose output moved, as the MOVED and STALE lines below say. A pull
+request that moves a record says why each move is right, on a line `pull_request_body.py` requires for each record it
+changes.
 
-A reader's forms are generated, never read from the working tree, so an edit to a file no reader is about moves no
-record: a bounded grid of the reader's constructs, which this module builds, and the reproductions of the reader's past
-defects, kept in tests/fixtures/reader-outputs/forms/<module>.<function>.json as each form's name, starting with its
-issue (`#<issue> <what it is>`), mapped to its lines, or to its text as one string where its line ends or an unended
-last line decide what the reader returns. A fix to a reader appends its reproduction there. A record is
+A reader's forms are its own, never read from the repository's other files, so an edit to a file no reader is about
+moves no record: a bounded grid of the reader's constructs, which this module builds, and the reproductions of the
+reader's past defects, kept in tests/fixtures/reader-outputs/forms/<module>.<function>.json as each form's name,
+starting with its issue (`#<issue> <what it is>`), mapped to its lines, or to its text as one string where its line ends
+or an unended last line decide what the reader returns. A fix to a reader appends its reproduction there. A record is
 printable ASCII with each value as JSON writes it, and a refusal is recorded by its type, with the message only where
-the message is the repository's own: a parser's own error text differs between Python versions. Each MOVED and
-STALE line names the moved forms, a past defect's reproduction first, up to NAMED_MOVES of them, and how many lines
-the record adds and removes.
+the message is the repository's own: a parser's own error text differs between Python versions. Each MOVED and STALE
+line names the moved forms, a past defect's reproduction first, up to NAMED_MOVES of them, and how many lines the record
+adds and removes.
 """
 
 from __future__ import annotations

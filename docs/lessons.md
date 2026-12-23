@@ -1669,19 +1669,24 @@ or removed fails validation until its pattern follows it.
 - **Why:** macOS writes an AppleDouble `._<name>` sidecar beside each file and folder it sets an attribute on, on a
   FAT, exFAT, or SMB volume, so a walk that reads every name it matches reads a binary file as a project, an
   instruction file, or a part of a skill; and `._<name>` is a legal name everywhere, so a skip by name alone drops the
-  user's own file.
+  user's own file. Finder writes a `.DS_Store` into each folder it opens, on any volume, which `.gitignore` hides from
+  git, so a checkout git calls clean holds one and a walk that refuses or copies every name stops or ships it.
 - **Use:** `apple_double:is_sidecar`, the one test of a sidecar given its folder's listing, and
   `folder_walk:is_sidecar_entry`, which applies it to a listed entry that is a regular file by its own metadata, so no
-  link, pipe, or device is opened to decide.
+  link, pipe, or device is opened to decide; and `ds_store:is_ds_store`, the one test of the file Finder writes there,
+  by its name and its header, which the deployer's tree hash and agents listing apply to a regular file.
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_folder_walk.py::SidecarTests`,
   `skills/ejryan89-skill-core/scripts/test_apple_double.py::SidecarTests`,
   `skills/ejryan89-skill-core/scripts/test_file_presence.py::SidecarTests`,
-  `skills/ejryan89-skill-core/scripts/test_tree_reader.py::SidecarListingTests`, and
+  `skills/ejryan89-skill-core/scripts/test_tree_reader.py::SidecarListingTests`,
+  `skills/ejryan89-skill-core/scripts/test_ds_store.py::DsStoreTests`,
+  `tests/deployer/test_agents.py::AgentDeploymentTests::test_a_ds_store_finder_wrote_in_the_source_or_a_deployed_folder_is_neither_read_nor_deployed`, and
   `skills/ejryan89-code-review-core/scripts/test_review_canary.py::FixtureChangeTests::test_an_apple_double_sidecar_beside_its_file_or_folder_is_left_out_and_any_other_dot_underscore_file_kept`
 - **Search for:** `os.scandir(`, `.iterdir()`, `os.walk(`, `.rglob(`, and `file_presence.matching(` over a folder a
   user names, whose names are matched by `fnmatch.fnmatch(`, `.endswith(`, or a `lambda _name: True`, with no
-  `is_sidecar` beside it; and a skip of `name.startswith("._")` with no header read, which drops the user's own file.
-- **Examples:** #3109, #3111, #3131
+  `is_sidecar` beside it; a skip of `name.startswith("._")` with no header read, which drops the user's own file; and
+  the same walks, or a refusal of each name a folder may not hold, with no `is_ds_store` beside them.
+- **Examples:** #3109, #3111, #3131, #4260
 
 ### A grant is earned by a step that names its tool
 

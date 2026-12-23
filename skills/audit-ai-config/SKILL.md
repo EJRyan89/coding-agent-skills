@@ -1,7 +1,7 @@
 ---
 name: audit-ai-config
 description: "Read-only assessment of a repository's AI agent configuration for Claude Code, Codex, and Copilot that reports findings and never writes files. Use it when asked to audit or check a repository's agent instructions or setup, not to create or change them."
-allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/audit_ai_config.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/audit_ai_config.py\" *)", "Bash(git rev-parse --show-toplevel)", "PowerShell(git rev-parse --show-toplevel)", "Read", "Glob", "AskUserQuestion"]
+allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/audit_ai_config.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/audit_ai_config.py\" *)", "Bash(git rev-parse --show-toplevel)", "PowerShell(git rev-parse --show-toplevel)", "Read", "AskUserQuestion"]
 ---
 
 # Audit AI Agent Configuration
@@ -16,7 +16,7 @@ Confirm the target is a Git repository (`git rev-parse --show-toplevel`); if it 
 {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/audit_ai_config.py" --relay --root "<repository root>"
 ```
 
-Relay its lines as printed: they are the repository's name (`REPOSITORY`), the authority (`AUTHORITY`), the scope status (`SCOPE`), the result, the `SUMMARY` counts per severity and of `INFO` findings per check, and a `FINDING` line, tab-separated as severity, check, path, line, and message, for every `ERROR` and `WARNING` finding, every `limitation` finding, which names a documented limitation that applies to this repository, and every `layering` finding, which names a surface's effective sources. Run it again without `--relay` for the full Markdown report, which lists every `INFO` finding too, only when the user asks for those; it writes each path's and message's punctuation as character entities, such as `&#46;` for `.`. Use `--json` instead of `--relay` when the user wants machine-readable output. Add `--provenance` when they ask why a finding holds or what guidance a check follows: the relay then adds a `SOURCE` line, tab-separated as check, page or `decision`, and passage, for each check its findings name, naming the published page and the passage the check rests on, or this source's decision where no page governs it. Cite that source beside the finding.
+Relay its lines as printed: they are the repository's name (`REPOSITORY`), the authority (`AUTHORITY`), the scope status (`SCOPE`), the result, the `SUMMARY` counts per severity and of `INFO` findings per check, and a `FINDING` line, tab-separated as severity, check, path, line, and message, for every `ERROR` and `WARNING` finding, every `limitation` finding, which names a documented limitation that applies to this repository, and every `layering` finding, which names a surface's effective sources; then a `REVIEW` line for each file step 2 reads, and an `UNREVIEWED` line, tab-separated as path and reason, for each source it must not open. Run it again without `--relay` for the full Markdown report, which lists every `INFO` finding too, only when the user asks for those; it writes each path's and message's punctuation as character entities, such as `&#46;` for `.`. Use `--json` instead of `--relay` when the user wants machine-readable output. Add `--provenance` when they ask why a finding holds or what guidance a check follows: the relay then adds a `SOURCE` line, tab-separated as check, page or `decision`, and passage, for each check its findings name, naming the published page and the passage the check rests on, or this source's decision where no page governs it. Cite that source beside the finding.
 
 The report states its result on one line, before the `SUMMARY` lines; report by that line, not the exit code:
 
@@ -33,7 +33,7 @@ With `--json` there is no `RESULT` line: `exitCode` `1` with an `ERROR` finding 
 
 ## 2. Review instruction content (judgment)
 
-`Read` the instruction files the engine lists as effective sources for each targeted surface (the `layering` findings) and every file `Glob` matches for `.github/instructions/**/*.instructions.md`. A finding whose message ends `so the path printed names another file` names a file no `Read` opens by its printed path: say that file was not reviewed, and never read a path made from it. Report as `WARNING` findings of your own:
+`Read` each file a `REVIEW` line names, in one turn as parallel calls, and no other file. For each `UNREVIEWED` line, say that file was not reviewed and give its reason. Report as `WARNING` findings of your own:
 
 - instructions that contradict each other within one surface's effective set, such as two sources prescribing different build commands or formatting rules;
 - only where `AUTHORITY` is `conforming`: substantial overlap that duplicates `CLAUDE.md` guidance in a non-generated file, which will drift, and a missing dogfooding requirement, when the repository ships tools or rules that it should also apply to itself.

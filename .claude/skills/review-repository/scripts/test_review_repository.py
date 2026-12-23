@@ -439,7 +439,8 @@ def design_trust_model_files(design: str | None = None) -> set[str]:
     script's suffix, that no file has fails, so a rename cannot drop a file from the guard. A Markdown link names a
     document, which states the boundary rather than holding it, and is left out."""
     text = (REPOSITORY / "docs" / "design.md").read_text(encoding="utf-8") if design is None else design
-    section = text.split("\n## Trust model\n", 1)[1].split("\n## ", 1)[0]
+    section = markdown_section(text, "## Trust model")
+    assert section is not None
     files = reviewed_files()
     named: set[str] = set()
     missing: list[str] = []
@@ -632,12 +633,14 @@ class ManifestTests(unittest.TestCase):
         ]
         self.assertEqual(sources, route(MANIFEST, [*sources, *others], lambda name: True)["reader-change"])
 
-    def test_the_skill_audit_route_audits_the_source_tree_skills_and_fetches_their_trigger_scenarios(self) -> None:
+    def test_the_skill_audit_route_audits_the_source_tree_skills_and_names_where_their_scenarios_are_kept(self) -> None:
         # The suite's skill-audit specialist, as "Skill folders" in docs/code-review-operations.md shows it: it
         # measures only skills in the source tree and their deploy metadata, which its condition measures as the
         # skill's and its profile anchors a finding on, so an agent folder's skill, which the snapshot leaves out, and
-        # the deliberately broken skills of the fixtures start no route; and it reads the trigger scenarios where this
-        # repository keeps them, which the suite cannot know.
+        # the deliberately broken skills of the fixtures start no route; and its `reads` names where this repository
+        # keeps the trigger scenarios, which the suite cannot know. Under the snapshot_exclude this repository's
+        # configuration recommends, which leaves out tests/fixtures/skill-evals/**, those reads fetch nothing, so a
+        # scenario is listed but not fetched.
         entry = next(item for item in MANIFEST["specialists"] if item["id"] == "skill-audit")
         self.assertEqual(
             {
@@ -683,7 +686,8 @@ class ManifestTests(unittest.TestCase):
         # it, so a repository copying the snippet routes what this repository's reviewer routes; the snippet's
         # condition names no `reads`, which only this repository's evaluation folder needs.
         text = (REPOSITORY / "docs" / "code-review-operations.md").read_text(encoding="utf-8")
-        section = text.split("#### Skill folders", 1)[1]
+        section = markdown_section(text, "#### Skill folders")
+        assert section is not None
         snippet = json.loads("{" + section.split("```json\n", 1)[1].split("```", 1)[0] + "}")
         entry = next(item for item in MANIFEST["specialists"] if item["id"] == "skill-audit")
         self.assertEqual(snippet["specialists"], [entry])
@@ -976,7 +980,8 @@ class ManifestTests(unittest.TestCase):
         # The threat model states the boundary row by row, so a script a row names, such as review-document's, is
         # one the trust-boundary reviewer holds to its row, unless another route holds it for the reason given.
         contract = (REPOSITORY / "docs" / "code-review-operations-contract.md").read_text(encoding="utf-8")
-        section = contract.split("\n## Threat model\n", 1)[1].split("\n## ", 1)[0]
+        section = markdown_section(contract, "## Threat model")
+        assert section is not None
         named = {name for name in re.findall(r"\b([A-Za-z_]\w*\.py)\b", section) if not conditions.is_suite(name)}
         self.assertIn("review_document.py", named)
         self.assertLessEqual(set(NAMED_ELSEWHERE), named)

@@ -1028,9 +1028,9 @@ class GenericReviewerTests(PlanFixture):
             [("snapshot", "True"), ("diff",), ("inventory",), *writes("generic-review", check=True)], self.effects
         )
 
-    def check(self, identity: str) -> str:
+    def check(self, identity: str, attempt: int) -> str:
         self.effects.append(("check", identity))
-        return f'check --role "{identity}"'
+        return f'check --role "{identity}" --attempt {attempt}' if attempt else f'check --role "{identity}"'
 
     def test_an_incremental_re_review_narrows_the_generic_files_and_keeps_every_disposition(self) -> None:
         self.request("re-review", prior=[PRIOR_DB], comments=[COMMENT_CS])
@@ -1517,9 +1517,9 @@ class DispositionTests(PlanFixture):
             self.effects,
         )
 
-    def check(self, identity: str) -> str:
+    def check(self, identity: str, attempt: int) -> str:
         self.effects.append(("check", identity))
-        return f'check --role "{identity}"'
+        return f'check --role "{identity}" --attempt {attempt}' if attempt else f'check --role "{identity}"'
 
     def test_unowned_findings_under_uncovered_ignore_get_a_dispositions_only_generic_role(self) -> None:
         self.request("re-review", prior=[PRIOR_DB, PRIOR_README])

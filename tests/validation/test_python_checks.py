@@ -9661,6 +9661,10 @@ CTYPES_OWNER_ONLY_ROWS = {
     "a pointer type completed": "def f(p, t):\n    ctypes.SetPointerType(p, t)  # read\n",
     "ctypes.ARRAY called": "def f():\n    return ctypes.ARRAY(ctypes.c_int, 3)  # read\n",
     "a ctypes Array subclassed": "class A(ctypes.Array):  # read\n    pass\n",
+    "ctypes.create_string_buffer called": "def f():\n    return ctypes.create_string_buffer(8)  # read\n",
+    "ctypes.create_unicode_buffer imported and called": (
+        "from ctypes import create_unicode_buffer\n\n\ndef f():\n    return create_unicode_buffer(8)  # read\n"
+    ),
     "ctypes's own dlopen": "def f(t):\n    return ctypes._dlopen(t)  # read\n",
     "ctypes's own function pointer subclassed": "class F(ctypes._CFuncPtr):  # read\n    pass\n",
     "a ctypes library loader": "def f():\n    return ctypes.LibraryLoader(object)  # read\n",
@@ -10864,6 +10868,8 @@ def test_indirection_catalogues_hold_each_construct() -> None:
         "ctypes.FormatError",
         "ctypes.CFUNCTYPE",
         "ctypes.ARRAY",
+        "ctypes.create_string_buffer",
+        "ctypes.create_unicode_buffer",
         "_ctypes.dlopen",
         "_ctypes.Structure",
     ):

@@ -1,0 +1,7 @@
+{
+  "skill": "review-prs",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "no_finding_above", "severity": "SUGGESTION", "paths": ["db/procedures/members_loan_history.sql"], "lines": [8, 9, 10, 11, 12], "source": "sql-review"}
+  ]
+}

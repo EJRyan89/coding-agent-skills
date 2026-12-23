@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "repository": "example/lending",
+  "number": 9,
+  "title": "Show a member's loan history",
+  "base_ref": "main",
+  "head_ref": "loan-history",
+  "threads": [],
+  "manifest_path": "review/specialists.json"
+}

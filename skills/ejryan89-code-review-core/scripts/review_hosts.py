@@ -102,9 +102,11 @@ COPILOT_KEPT_VARIABLES = frozenset({"COPILOT_GITHUB_TOKEN", "COPILOT_GH_HOST"})
 COPILOT_SETTINGS = {"permissions": {"disableBypassPermissionsMode": "disable"}}
 # The folders at the top of a directory added with --add-dir that Copilot CLI loads as trusted configuration: skills
 # from `.github/skills/`, `.agents/skills/`, and `.claude/skills/`, and agents from `.github/agents/` and
-# `.claude/agents/` (its command reference, "Skill locations" and "Custom agent locations"). The host refuses an added
-# root that holds any of them, as its file system compares names.
-COPILOT_CONFIGURATION_FOLDERS = frozenset({".github", ".agents", ".claude"})
+# `.claude/agents/` (its command reference, "Skill locations" and "Custom agent locations"), and `.copilot`, whose
+# `skills/` it loads as project skills in a trusted workspace (its changelog), which the reference does not
+# yet say an added directory holds: refused, so the host fails closed until the reference says. The host refuses an
+# added root that holds any of them, as its file system compares names.
+COPILOT_CONFIGURATION_FOLDERS = frozenset({".github", ".agents", ".claude", ".copilot"})
 
 
 class HostSuperseded(RuntimeContractError):

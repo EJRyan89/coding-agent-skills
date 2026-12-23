@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
-from markdown_sections import find_fences
+from markdown_sections import find_fences, markdown_section
 from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
@@ -28,7 +28,9 @@ BEFORE_SYNC_SESSION = (*COPILOT_SYNC_SESSION_VERSION[:-1], COPILOT_SYNC_SESSION_
 
 def outside_review_section() -> str:
     text = RELEASING.read_text(encoding="utf-8")
-    return text.split("\n## Outside review\n", 1)[1].split("\n## ", 1)[0]
+    section = markdown_section(text, "## Outside review")
+    assert section is not None
+    return section
 
 
 def fenced_lines(section: str) -> list[str]:

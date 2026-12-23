@@ -17,15 +17,31 @@ from pathlib import PurePosixPath
 # the repository may be in it, as none may be the snapshot's manifest.
 HELD_TEXT_FOLDER = "source-snapshot-text"
 # The folders a coding agent reads its configuration from, by their case-folded name: every file in one, at any depth,
-# is agent configuration, but a code file `held_code_path` holds as text in HELD_TEXT_FOLDER.
-AGENT_FOLDERS = frozenset({".agents", ".claude", ".codex", ".cursor", ".windsurf"})
-# The instruction files a coding agent loads by their case-folded name, in any folder.
+# is agent configuration, but a code file `held_code_path` holds as text in HELD_TEXT_FOLDER. `.copilot` is Copilot
+# CLI's project folder, whose skills and MCP servers it loads in a trusted workspace (its changelog).
+AGENT_FOLDERS = frozenset({".agents", ".claude", ".codex", ".copilot", ".cursor", ".windsurf"})
+# The instruction and settings files a coding agent loads by their case-folded name, in any folder: `.mcp.json` is
+# Claude Code's project MCP servers.
 AGENT_INSTRUCTION_NAMES = frozenset(
-    {"agents.md", "agents.override.md", "claude.md", "claude.local.md", "copilot-instructions.md", "gemini.md"}
+    {
+        "agents.md",
+        "agents.override.md",
+        "claude.md",
+        "claude.local.md",
+        "copilot-instructions.md",
+        "gemini.md",
+        ".mcp.json",
+    }
 )
 # The folders right under a `.github` folder, at any depth, that hold Copilot's agents, instructions, prompts, and
-# skills.
-COPILOT_FOLDERS = frozenset({"agents", "instructions", "prompts", "skills"})
+# skills, Copilot CLI's repository settings, `copilot/settings.json` and `copilot/settings.local.json` (its
+# configuration directory reference), and its extensions, code it runs.
+COPILOT_FOLDERS = frozenset({"agents", "copilot", "extensions", "instructions", "prompts", "skills"})
+# The files right in a `.github` folder, at any depth, that Copilot CLI loads as its MCP and language servers.
+COPILOT_FILES = frozenset({"mcp.json", "lsp.json"})
+# The folder right under a `.github` folder whose `.json` files directly in it Copilot loads as repository-level hooks
+# (its hooks reference); a script or a deeper file there is source a reviewer reads.
+COPILOT_HOOKS_FOLDER = "hooks"
 # The case-folded suffixes of the code files in an agent folder a snapshot reads, held as text: none is a format a
 # coding agent loads as instructions, definitions, or settings, and none starts with `md`, so no 8.3 short name of a
 # held file ends in `.MD`.
@@ -38,8 +54,9 @@ HELD_AGENT_FOLDER_PREFIX = "dot-"
 
 def is_agent_instruction_path(relative: str) -> bool:
     """Whether a path, read case-folded, is agent configuration: in an agent folder, an instruction file by its name,
-    or in one of Copilot's folders under a `.github` folder, or a Copilot instructions file there. A snapshot leaves
-    each one out as `agent-instruction`, but a code file `held_code_path` holds as text."""
+    or in one of Copilot's folders under a `.github` folder, one of Copilot's files right in it, a `.json` file directly
+    in its hooks folder, or a Copilot instructions file there. A snapshot leaves each one out as `agent-instruction`,
+    but a code file `held_code_path` holds as text."""
     path = PurePosixPath(relative)
     parts = tuple(part.casefold() for part in path.parts)
     if any(part in AGENT_FOLDERS for part in parts):
@@ -51,6 +68,10 @@ def is_agent_instruction_path(relative: str) -> bool:
         if part != ".github":
             continue
         if parts[index + 1] in COPILOT_FOLDERS:
+            return True
+        if parts[index + 1] in COPILOT_FILES and index + 2 == len(parts):
+            return True
+        if parts[index + 1] == COPILOT_HOOKS_FOLDER and index + 3 == len(parts) and parts[-1].endswith(".json"):
             return True
         if path.name.casefold().endswith(".instructions.md"):
             return True

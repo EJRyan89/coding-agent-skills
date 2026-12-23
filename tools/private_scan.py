@@ -23,7 +23,9 @@ for it (`git cat-file blob`), which git grep never reads and a checkout without 
 is matched with tools/context_probe.py's `term_pattern`, the probe's own match: as a fixed string and a whole word,
 with no ASCII letter, digit, or underscore beside it, as git grep -w reads a word, ignoring case as Python's Unicode
 matching does, which takes every case git folds and more, so the match is never narrower than git grep's. Each git
-command runs with `--no-replace-objects`, so a replace ref never stands in for an object the commit holds.
+command that reads an object the commit holds runs with `--no-replace-objects`, so a replace ref never stands in for
+one. Naming HEAD's commit, the scan's first read, takes the name the ref holds, which no replace ref changes; a
+replacement of that commit by an object of another kind can only make it refuse.
 
 The index and the working tree are never read, so a skip-worktree file, a file outside a sparse checkout's cone, a
 tracked file deleted from the working tree, and a missing index are read as the commit holds them, while a change
@@ -81,7 +83,7 @@ from tools.context_probe import ProbeError, read_terms, term_pattern
 REPOSITORY = Path(__file__).resolve().parents[1]
 # What a missing list, or one with no term, stops: the scan, whose clean result would otherwise mean nothing.
 TREE_UNSCANNED = "the tree is never scanned without its terms"
-# Every git command the scan runs reads the objects the commit holds, never a replace ref's stand-in for one.
+# Every git command the scan runs on the commit's objects reads them, never a replace ref's stand-in for one.
 OWN_OBJECTS = "--no-replace-objects"
 # git grep's own form of each match over a commit, which the scan names after `-`: no color or column whatever the
 # user configures, each path and line number ended by NUL, which no path holds, and the terms from stdin.

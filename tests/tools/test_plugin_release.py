@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 import json_writer
 from fixture_template import FixtureTemplate, repository_shape
+from markdown_sections import markdown_section
 from presence_denial import denied
 
 from deployer import source_ref
@@ -391,7 +392,8 @@ def test_the_procedures_install_from_the_published_marketplace_is_what_the_plugi
     # The plugin the procedure installs is the one whose options the install must give, as the canary's is; each
     # option's folder is the procedure's placeholder.
     text = (plugin_release.REPOSITORY_ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
-    after_tagging = text.split("\n## After tagging\n", 1)[1].split("\n## ", 1)[0]
+    after_tagging = markdown_section(text, "## After tagging")
+    assert after_tagging is not None
     marketplace = tmp_path / "marketplace"
     built = plugin_canary.build(marketplace, [plugin_release.REPOSITORY_ROOT])
     configured = next(item for item in built if plugin_canary.option_values(marketplace, item))
@@ -412,8 +414,10 @@ def test_the_procedures_install_from_the_published_marketplace_is_what_the_plugi
 
 def test_the_release_procedure_builds_attaches_pins_and_checks_the_archives_after_the_tag() -> None:
     text = (plugin_release.REPOSITORY_ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
-    before_tagging = text.split("\n## Before tagging\n", 1)[1].split("\n## ", 1)[0]
-    after_tagging = text.split("\n## After tagging\n", 1)[1].split("\n## ", 1)[0]
+    before_tagging = markdown_section(text, "## Before tagging")
+    after_tagging = markdown_section(text, "## After tagging")
+    assert before_tagging is not None
+    assert after_tagging is not None
     assert "python -B tools/plugin_canary.py" in before_tagging
     step = after_tagging[after_tagging.index("**Plugin archives.**") : after_tagging.index("**Security advisories.**")]
     for phrase in (

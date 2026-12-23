@@ -752,8 +752,8 @@ class HandshakeTests(unittest.TestCase):
             deep = [deep]
         docs = self._stdio("ok")
         declared = [("deep", ".mcp.json", {"command": sys.executable, "args": deep}), ("docs", ".mcp.json", docs)]
-        with mock.patch.object(mcp_handshake, "declared_servers", return_value=(declared, [])):
-            groups, problems = mcp_handshake.group_servers(self.root, None)
+        with mock.patch.object(mcp_handshake, "declared_servers", return_value=(declared, [], set(), False)):
+            groups, problems, _ = mcp_handshake.group_servers(self.root, None)
         self.assertEqual([("docs", [".mcp.json"], docs)], groups)
         self.assertEqual([("ERROR", ".mcp.json", f"Server 'deep': {mcp_handshake.TOO_DEEP}")], problems)
         # The reason is the one the usage documents for such a server.
@@ -772,8 +772,8 @@ class HandshakeTests(unittest.TestCase):
         at_limit = {"command": sys.executable, "args": args(limit - 1)}
         past = {"command": sys.executable, "args": args(limit)}
         declared = [("at", ".mcp.json", at_limit), ("past", ".codex/config.toml", past)]
-        with mock.patch.object(mcp_handshake, "declared_servers", return_value=(declared, [])):
-            groups, problems = mcp_handshake.group_servers(self.root, None)
+        with mock.patch.object(mcp_handshake, "declared_servers", return_value=(declared, [], set(), False)):
+            groups, problems, _ = mcp_handshake.group_servers(self.root, None)
         self.assertEqual([("at", [".mcp.json"], at_limit)], groups)
         self.assertEqual([("ERROR", ".codex/config.toml", f"Server 'past': {mcp_handshake.TOO_DEEP}")], problems)
 
@@ -1097,13 +1097,87 @@ class HandshakeTests(unittest.TestCase):
         (self.root / ".mcp.json").unlink()
         self.assertEqual((1, ["FAILED no MCP server named absent"]), self._run("--server", "absent"))
 
-    def test_a_server_name_beside_an_unreadable_config_names_both(self) -> None:
-        (self.root / ".mcp.json").write_text('{"mcpServers": {', encoding="utf-8")
-        code, lines = self._run("--server", "docs")
-        self.assertEqual(1, code, lines)
-        self.assertEqual(2, len(lines), lines)
-        self.assertTrue(lines[0].startswith("CONFIG_ERROR .mcp.json Could not read or parse: "), lines)
-        self.assertEqual("FAILED no MCP server named docs", lines[1])
+    def test_a_server_name_refused_for_its_depth_is_named_by_its_depth_never_as_absent(self) -> None:
+        # The run with --server reports what the run without it does: the definition's depth, never a missing name.
+        deep: list[object] = []
+        for _ in range(100_000):
+            deep = [deep]
+        declared = [
+            ("deep", ".mcp.json", {"command": sys.executable, "args": deep}),
+            ("docs", ".mcp.json", self._stdio("ok")),
+        ]
+        # Each run gets its own problem list, which group_servers adds to.
+        with mock.patch.object(
+            mcp_handshake, "declared_servers", side_effect=lambda _root: (declared, [], set(), False)
+        ):
+            self.assertEqual(
+                (1, [f"CONFIG_ERROR .mcp.json Server 'deep': {mcp_handshake.TOO_DEEP}"]), self._run("--server", "deep")
+            )
+            self.assertEqual((1, ["FAILED no MCP server named absent"]), self._run("--server", "absent"))
+
+    def test_a_server_name_in_a_config_that_cannot_be_read_is_never_called_absent(self) -> None:
+        # Before, the run added "FAILED no MCP server named docs", which the skill reads as no server having the name,
+        # though the file the name may be in was never read. It reports what the run without --server does.
+        for source, text, reason in (
+            (".mcp.json", '{"mcpServers": {', "CONFIG_ERROR .mcp.json Could not read or parse: "),
+            (".codex/config.toml", "[mcp_servers.docs\n", "CONFIG_ERROR .codex/config.toml Invalid TOML: "),
+        ):
+            with self.subTest(source=source):
+                path = self.root / source
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+                self.addCleanup(path.unlink, missing_ok=True)
+                code, lines = self._run("--server", "docs")
+                self.assertEqual(1, code, lines)
+                self.assertEqual(1, len(lines), lines)
+                self.assertTrue(lines[0].startswith(reason), lines)
+                # A file that was read whole still answers for the names it lacks.
+                self._write(".github/mcp.json", "mcpServers", {"other": self._stdio("ok")})
+                self.addCleanup((self.root / ".github/mcp.json").unlink, missing_ok=True)
+                code, lines = self._run("--server", "docs")
+                self.assertEqual((1, 1), (code, len(lines)), lines)
+                path.unlink()
+                (self.root / ".github/mcp.json").unlink()
+
+    def test_a_missing_wrapper_leaves_a_name_unknown_only_where_it_is_an_error(self) -> None:
+        # VS Code reads no key but `servers`, and `mcpServers` there is the usual mistake, so a name may be under it;
+        # Claude Code reads a .mcp.json without `mcpServers` as declaring no server, so the name is absent.
+        docs: dict[str, object] = {"docs": self._stdio("ok")}
+        self._write(".vscode/mcp.json", "mcpServers", docs)
+        self.assertEqual(
+            (1, ["CONFIG_ERROR .vscode/mcp.json VS Code MCP must use 'servers' wrapper (not 'mcpServers')"]),
+            self._run("--server", "docs"),
+        )
+        (self.root / ".vscode/mcp.json").unlink()
+        self._write(".mcp.json", "servers", docs)
+        self.assertEqual(
+            (1, ["CONFIG_WARNING .mcp.json 'mcpServers' key not found", "FAILED no MCP server named docs"]),
+            self._run("--server", "docs"),
+        )
+
+    def test_an_entry_that_is_not_a_server_is_named_by_its_warning_never_as_absent(self) -> None:
+        # Before, the warning named the entry 'docs' and the next line said no server had that name.
+        for source, text, warning in (
+            (
+                ".mcp.json",
+                '{"mcpServers": {"docs": "x"}}',
+                "CONFIG_WARNING .mcp.json Server 'docs': entry must be an object, got str",
+            ),
+            (
+                ".codex/config.toml",
+                'mcp_servers = { docs = "x" }\n',
+                "CONFIG_WARNING .codex/config.toml Server 'docs': entry must be a table, got str",
+            ),
+        ):
+            with self.subTest(source=source):
+                path = self.root / source
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+                self.addCleanup(path.unlink, missing_ok=True)
+                self.assertEqual((0, [warning, "NO_SERVERS"]), self._run())
+                self.assertEqual((0, [warning, "NO_SERVERS"]), self._run("--server", "docs"))
+                self.assertEqual((1, [warning, "FAILED no MCP server named absent"]), self._run("--server", "absent"))
+                path.unlink()
 
     def test_output_survives_a_console_that_cannot_encode_it(self) -> None:
         # A Windows pipe defaults to a legacy code page, and a server is reported by the name its config gives it.
