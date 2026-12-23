@@ -382,6 +382,25 @@ class WorkspaceNameTests(unittest.TestCase):
     page, as a native Windows program may, writes a character outside ASCII in the workspace's path back as another,
     so each tool runs in the workspace and is given only an ASCII name inside it."""
 
+    def test_each_shell_file_is_named_by_its_index_with_its_own_suffix(self) -> None:
+        # The name is ASCII whatever the file's own name; two names a case-folding file system takes for one stay
+        # apart; and the suffix, kept as written, tells ShellCheck the dialect.
+        files = {"scripts/run.sh": b"echo run\n", "scripts/Run.SH": b"echo Run\n", "scripts/x.bash": b"echo x\n"}
+        with tempfile.TemporaryDirectory() as workspace:
+            units = render._extract_units(render.Staged(skills={"s": files}), Path(workspace))
+            self.assertEqual(
+                [
+                    render.ShellUnit("files/0.SH", "s/scripts/Run.SH", False),
+                    render.ShellUnit("files/1.sh", "s/scripts/run.sh", False),
+                    render.ShellUnit("files/2.bash", "s/scripts/x.bash", False),
+                ],
+                units,
+            )
+            self.assertEqual(
+                [b"echo Run\n", b"echo run\n", b"echo x\n"],
+                [(Path(workspace) / unit.name).read_bytes() for unit in units],
+            )
+
     def test_a_finding_names_its_file_whatever_encoding_the_tool_writes_paths_in(self) -> None:
         # A Windows code page, as a native program may write in, and Latin-1, as a Linux locale may give the path in.
         for encoding in ("cp1252", "latin-1"):
