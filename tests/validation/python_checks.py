@@ -898,19 +898,26 @@ def _names_bound_to_modules(tree: ast.Module, path: Path, root: Path, held: froz
     """Each name an import of the module binds to a module, anywhere in it: every name `import x` binds, every name
     `from . import x` binds, and a name `from package import x` binds where `held`, the files the policy is given
     relative to `root`, holds `x` as a module of that package, from the repository's root or the module's own folder
-    for an absolute import, or from the package a relative one names."""
+    for an absolute import, or from the package a relative one names. A relative import is read through
+    validation_support's relative_import_aliases, so one in a module of no package, or one that climbs past the top of
+    its package, binds nothing, as Python refuses both."""
     found: set[str] = set()
+    package = _module_name(root, path).rpartition(".")[0]
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             found.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level:
+            bound = relative_import_aliases(ast.Module(body=[node], type_ignores=[]), package)
+            for name, dotted in bound.items():
+                folder = dotted.replace(".", "/")
+                if node.module is None or f"{folder}.py" in held or f"{folder}/__init__.py" in held:
+                    found.add(name)
         elif isinstance(node, ast.ImportFrom):
-            if node.level and node.module is None:
-                found.update(alias.asname or alias.name for alias in node.names)
-                continue
-            bases = [path.parents[node.level - 1]] if node.level else [root, path.parent]
-            package = (node.module or "").replace(".", "/")
+            package_folder = (node.module or "").replace(".", "/")
             for alias in node.names:
-                folders = [(base / package / alias.name).relative_to(root).as_posix() for base in bases]
+                folders = [
+                    (base / package_folder / alias.name).relative_to(root).as_posix() for base in (root, path.parent)
+                ]
                 if any(f"{folder}.py" in held or f"{folder}/__init__.py" in held for folder in folders):
                     found.add(alias.asname or alias.name)
     return frozenset(found)

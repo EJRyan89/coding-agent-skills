@@ -1683,6 +1683,7 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
             python_checks.resolve_problems,
             "from pathlib import Path\nimport source_ref\nfrom . import pins\n\n\n"
             f"def f(self, p):\n    return {call}\n",
+            "deployer/alpha.py",
             refused=False,
         )
         for form, call in (
@@ -1694,6 +1695,16 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
             ("path_containment's resolution", "path_containment.resolved_path(p)"),
         )
     },
+    # A relative import binds a module only as Python resolves it: not in a module of no package, and not past the top
+    # of the module's package, both of which Python refuses with an ImportError.
+    "a resolve of a name a relative import binds in a module of no package": _form(
+        python_checks.resolve_problems, "from . import pins\n\n\ndef f():\n    return pins.resolve()\n"
+    ),
+    "a resolve of a name a relative import climbing past its package's top binds": _form(
+        python_checks.resolve_problems,
+        "from ...up import helper\n\n\ndef f():\n    return helper.resolve()\n",
+        "tools/alpha.py",
+    ),
     "a resolve RESOLVE_ALLOWED sanctions": _form(
         python_checks.resolve_problems,
         "RESOLVE_ALLOWED = {'f': 'the path is a folder this run made'}\n\n\ndef f(p):\n    return p.resolve()\n",

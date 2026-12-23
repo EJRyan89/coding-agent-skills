@@ -71,6 +71,7 @@ from validation_support import (
     attribute_lookups,
     bound_values,
     call_argument,
+    collected_classes,
     import_aliases,
     is_executable_script,
     is_main_guard,
@@ -324,12 +325,14 @@ def _is_test(node: ast.stmt) -> TypeGuard[ast.FunctionDef | ast.AsyncFunctionDef
 
 def _class_tests(tree: ast.Module) -> list[tuple[str, bool]]:
     """Each test the module defines, named as pytest names it within the suite: `Class::test` for a test* method of a
-    class body, and `test` for a test* function at module level, with whether a block holds it, such as an
-    `if sys.platform == "win32":`, so pytest collects it on some platforms only."""
+    class body pytest collects, as validation_support's collected_classes reads one, and `test` for a test* function at
+    module level, with whether a block holds it or its class, such as an `if sys.platform == "win32":`, so pytest
+    collects it on some platforms only."""
+    collected = collected_classes(tree)
     methods = [
-        (f"{node.name}::{item.name}", item not in node.body)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ClassDef)
+        (f"{node.name}::{item.name}", item not in node.body or node not in tree.body)
+        for node in module_statements(tree.body)
+        if isinstance(node, ast.ClassDef) and node.name in collected
         for item in module_statements(node.body)
         if _is_test(item)
     ]
