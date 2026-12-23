@@ -3649,6 +3649,30 @@ class ChangedSkillsTests(RuntimeCanaryTestCase):
         self.assertEqual(1, code)
         self.assertRegex(lines[0], r'^FAILED ".+"$')
 
+    def test_changed_since_takes_no_untracked_sidecar_macos_writes_for_a_change(self) -> None:
+        source = self.make_changing_source()
+
+        def git(*arguments: str) -> str:
+            return runtime_canary.GIT.output(list(arguments), directory=source)
+
+        def listed() -> tuple[int, list[str]]:
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = runtime_canary.changed_since("HEAD", root=source)
+            return code, output.getvalue().splitlines()
+
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-q", "-m", "base")
+        head = git("rev-parse", "HEAD").strip()
+        scripts = source / "skills" / "alpha" / "scripts"
+        # The AppleDouble header and the bytes after it, as macOS writes a sidecar on a FAT or exFAT volume.
+        (scripts / "._tool.py").write_bytes(b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02")
+        nothing = 'NOTHING_CHANGED "no change since HEAD reaches a shipped skill"'
+        self.assertEqual((0, [f"SINCE HEAD {head}", nothing]), listed())
+        (scripts / "._alone.py").write_bytes(b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02")
+        self.assertEqual((0, [f"SINCE HEAD {head}", 'CHANGED alpha "skills/alpha/scripts/._alone.py"']), listed())
+
     def test_changed_since_defaults_to_the_last_release_not_a_nearer_tag_of_another_name(self) -> None:
         source = self.make_changing_source()
 

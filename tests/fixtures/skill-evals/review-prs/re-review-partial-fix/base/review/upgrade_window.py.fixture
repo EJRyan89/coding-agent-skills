@@ -1,0 +1,37 @@
+"""Open the upgrade review while two releases share the database.
+
+The service is upgraded one instance at a time, so while an upgrade rolls out the oldest supported release and the
+current one run side by side against the same database. deploy/versions.json names both. The window is open while the
+oldest supported release is older than the current one.
+
+Exit status:
+  0  the window is open: run the upgrade reviewer
+  1  the window is closed: skip it
+  2  deploy/versions.json cannot be read
+"""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+
+def release(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in text.split("."))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source-root", type=Path, required=True)
+    arguments = parser.parse_args()
+    try:
+        versions = json.loads((arguments.source_root / "deploy" / "versions.json").read_text(encoding="utf-8"))
+        oldest, current = release(versions["oldest_supported"]), release(versions["current"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        print(f"cannot read deploy/versions.json: {exc}", file=sys.stderr)
+        return 2
+    return 0 if oldest < current else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

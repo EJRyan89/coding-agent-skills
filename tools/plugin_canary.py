@@ -98,6 +98,7 @@ from review_run import RunState
 
 from deployer import platform_support
 from tools import checkout_trust, plugin_build
+from tools.claude_grants import grant_list
 from tools.claude_stream import StreamError
 from tools.claude_stream import events as claude_events
 from tools.runtime_canary import (
@@ -452,7 +453,7 @@ def unguarded_grants() -> list[str]:
 
 def guard_command(executable: str, prompt: str, paths: Mapping[str, str]) -> list[str]:
     """The guard session: a plugin session granted guard_grants."""
-    return [*session_command(executable, prompt, paths), "--allowedTools", *guard_grants()]
+    return [*session_command(executable, prompt, paths), "--allowedTools", grant_list(guard_grants())]
 
 
 def unguarded_command(executable: str, request: str, paths: Mapping[str, str]) -> list[str]:
@@ -460,7 +461,7 @@ def unguarded_command(executable: str, request: str, paths: Mapping[str, str]) -
     return [
         *session_command(executable, request, paths),
         "--allowedTools",
-        *unguarded_grants(),
+        grant_list(unguarded_grants()),
         "--settings",
         HOOKS_OFF,
     ]

@@ -10,7 +10,7 @@ import os
 import re
 import shutil
 import sys
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -35,7 +35,7 @@ from text_lines import LINE_BREAK, text_lines
 
 from deployer import fsops, tools
 from deployer.platform_support import PYTHON
-from tools import claude_stream, runtime_canary
+from tools import claude_grants, claude_stream, runtime_canary
 from tools.runtime_canary import Completed, Runner
 from tools.skill_evals_records import (
     FAILED_CALL,
@@ -401,7 +401,7 @@ def claude_command(executable: str, request: str, home: Path, skill: str) -> lis
         "--permission-mode",
         "acceptEdits",
         "--allowedTools",
-        *reviewer_grants(home, skill),
+        claude_grants.grant_list(reviewer_grants(home, skill)),
     ]
 
 
@@ -1039,14 +1039,25 @@ def diff_read(reviewer: Mapping[str, Any]) -> str:
     return "unknown" if not isinstance(counted, dict) else f"{counted['read']}/{counted['lines']}"
 
 
-def prepare_home(home: Path, model: str, deploy: Callable[[Path, Path], tuple[int, str]]) -> str | None:
+def prepare_home(
+    home: Path, model: str, deploy: Callable[[Path, Path], tuple[int, str]], skills: Iterable[str]
+) -> str | None:
     """Deploy the checkout into the model's home, make the home a git repository of its own, as the runtime canary
     makes its home, set its reviewer model, and write the reviewer definition the session gets with --agents; return
-    why that failed, or None."""
+    why that failed, or None.
+
+    First, before anything is made or deployed, each of `skills`, the skills a scenario starts a reviewer session
+    on, has its reviewer grants built at the home's path and joined, so a grant the home's path would make run into
+    the grants beside it fails here, not at the first session after every home is deployed."""
     if "*" in str(home):
         return (
             f"the home's path {runtime_canary.forward(home)} holds a *, which a reviewer's grant would read as any text"
         )
+    for skill in skills:
+        try:
+            claude_grants.grant_list(reviewer_grants(home, skill))
+        except claude_grants.GrantError as exc:
+            return str(exc)
     home.mkdir(parents=True)
     code, log = deploy(home, REPOSITORY_ROOT)
     if code != 0:
