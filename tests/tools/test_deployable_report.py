@@ -10,7 +10,6 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import re
 import shutil
 import sys
 import tempfile
@@ -27,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 
 import file_presence
+import json_reader
 import search_boundary
 from git_client import GitError
 from presence_denial import denied
@@ -802,8 +802,9 @@ class DeployableReportTests(unittest.TestCase):
                     self.assertEqual(2, code, output)
                     self.assertIn(f"{self.results_file}", output)
                     self.assertIn("ERROR: ", output)
-                    # Each refusal ends with the step to take, whichever way the file is wrong.
-                    self.assertRegex(output, f"(?:{re.escape(READ_STEP)}|{re.escape(FOREIGN_STEP)})\n$")
+                    # The file was read and is no record this tool wrote, whichever way it is wrong, so the step is
+                    # to set it aside, never to check that it can be read.
+                    self.assertTrue(output.endswith(f" {FOREIGN_STEP}\n"), output)
                     # The tool's own error, never run_main's line for an exception that escaped it.
                     self.assertNotRegex(output, r"FAILED \w+(Error|Exception)")
                     self.assertEqual(content, self.results_file.read_bytes())
@@ -846,7 +847,16 @@ class DeployableReportTests(unittest.TestCase):
                 self.assertEqual(2, code, output)
                 self.assertIn(f"ERROR: Cannot read the results file: {self.results_file}: ", output)
                 self.assertTrue(output.endswith(f" {READ_STEP}\n"), output)
+                self.assertNotIn(FOREIGN_STEP, output)
         self.results_file.rmdir()
+        # A file the reader cannot open is cleared by its reader too, never set aside as another program's.
+        self.results_file.write_text("[]", encoding="utf-8")
+        with mock.patch.object(json_reader, "read_file", side_effect=PermissionError("denied")):
+            code, output = self.results_command("summary")
+        self.assertEqual(2, code, output)
+        self.assertTrue(output.endswith(f": denied {READ_STEP}\n"), output)
+        self.assertNotIn(FOREIGN_STEP, output)
+        self.results_file.unlink()
         self.results_file.write_text("{}", encoding="utf-8")
         code, output = self.results_command("summary")
         self.assertEqual(2, code, output)
