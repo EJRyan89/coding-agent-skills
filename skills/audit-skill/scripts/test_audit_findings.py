@@ -391,6 +391,16 @@ def test_a_findings_file_the_writer_cannot_write_is_named_as_that_never_as_a_rea
     assert (code, lines[-1]) == (1, f"FAILED cannot write the findings file: {refused.strerror}")
 
 
+def test_a_findings_file_the_writer_refuses_to_write_is_named_with_its_reason(tmp_path: Path) -> None:
+    # The writer refuses content it cannot write as JSON, which is a write that failed too, never a traceback.
+    skill = committed_skill(tmp_path / "repo")
+    report = written_report(tmp_path / "out", TEMPLATE)
+    refused = json_writer.JsonWriteRefused("refused for the test")
+    with mock.patch.object(json_writer, "write", side_effect=refused):
+        code, lines = run("findings", str(report), str(skill))
+    assert (code, lines[-1]) == (1, "FAILED cannot write the findings file: refused for the test")
+
+
 def test_a_report_folder_the_temporary_directory_cannot_hold_is_named_as_that_never_as_a_read() -> None:
     full = OSError(28, "no space for the test")
     with mock.patch.object(tempfile, "mkdtemp", side_effect=full):

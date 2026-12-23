@@ -94,6 +94,15 @@ WRITE_HINT = "run python tools/runtime_prompts.py --write"
 PLACEHOLDER_PATH = re.compile(r"(<temp>|<source>)([\\/][^\s`'\"<>]*)")
 
 
+INDIRECTION_ALLOWED = {
+    "_audit_repository_module": (
+        "loads audit-repository's script from its file, since a repository skill is no sibling sibling_scripts "
+        "reaches and validation's mypy_path names only a skills/<name>/scripts directory on sys.path; the file is "
+        "named by AUDIT_REPOSITORY_SCRIPT, a literal path"
+    ),
+}
+
+
 PRESENCE_ALLOWED = {
     "_prepared_prompts": (
         "a throwaway folder's cleanup in a finally, which an error of the stat must not replace; the folder's own "

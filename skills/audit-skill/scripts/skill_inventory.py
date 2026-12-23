@@ -1160,7 +1160,7 @@ TREE_READ_ALLOWED = {
             "dependency_folders",
             "plugin_lines",
             "runtime_lines",
-            "sample_lines",
+            "samples_root",
             "skill_files",
             "trigger_scenario_lines",
         ),
@@ -1182,6 +1182,11 @@ TREE_READ_ALLOWED = {
         ("scenario_and_runtime_lines",),
     ),
     "sample_lines": ("whether the source tree holds a folder of the skill's runtime prompt samples", ("scan",)),
+    "samples_root": (
+        "whether the checkout holding a repository skill under its .claude/skills is a skill source tree, by its "
+        "source file",
+        ("sample_lines",),
+    ),
     "repository_root": (
         "the nearest folder above the skill folder with a .git entry, from which its commands run repository tools",
         ("status_lines",),
@@ -1209,6 +1214,14 @@ TREE_READ_ALLOWED = {
         ("script_git_subcommands",),
     ),
     "provenance": ("audit-skill's own provenance file beside this script, or the one a test names", ("main",)),
+}
+
+
+CONTENT_ERRORS_ALLOWED = {
+    "main": (
+        "the one write it reaches, findings' json_writer.write, raises a refusal of its content as the InputError main "
+        "prints as FAILED, so main's OSError handler is for what the commands read"
+    ),
 }
 
 
@@ -6510,6 +6523,8 @@ def findings(report_path: Path, directory: Path, git: GitClient | None = None) -
         json_writer.write(target, result, indent=2)
     except OSError as exc:  # a write of the file or its temporary copy that failed, as on a full disk
         raise InputError(f"cannot write the findings file: {exc.strerror or exc}") from exc
+    except json_writer.CONTENT_ERRORS as exc:  # content the writer refuses to write as JSON
+        raise InputError(f"cannot write the findings file: {exc}") from exc
     return [*lines, f"FINDINGS {posix(target)} {len(found)}"]
 
 
@@ -6578,9 +6593,6 @@ def main(arguments: list[str] | None = None) -> int:
         return 1
     except FileRefused as exc:
         print(single_line(f"FAILED cannot read {posix(exc.path)}: {exc.reason}"))
-        return 1
-    except json_writer.CONTENT_ERRORS as exc:
-        print(single_line(f"FAILED cannot write the findings file: {exc}"))
         return 1
     except OSError as exc:
         where = f" {Path(exc.filename).as_posix()}" if exc.filename else ""
