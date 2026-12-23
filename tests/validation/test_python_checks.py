@@ -6242,7 +6242,8 @@ def test_git_separator_policy_names_what_stopped_its_reading(call: str, reason: 
 
 def test_git_listing_options_hold_what_git_h_lists() -> None:
     # Each valued option as `git <subcommand> -h` lists it, `--[no-]exclude-from <file>` or `-l<n>`, and each flag the
-    # repository's listings put before -z, as -h lists it too.
+    # repository's listings put before -z or --no-show-signature, as -h lists it too, but for log's --no-merges,
+    # --first-parent, and --reverse, revision options -h does not show, which git-log(1) lists as taking no value.
     diff_valued = {"-l", "-O", "-S"}
     log_valued = diff_valued | {"-L", "--decorate-refs", "--decorate-refs-exclude"}
     diff_flags = {"--name-only", "--name-status", "--raw", "--numstat", "--no-renames"}
@@ -6258,7 +6259,7 @@ def test_git_listing_options_hold_what_git_h_lists() -> None:
             grep_valued | {"-e", "-f", "-A", "-B", "-C", "-m"},
             {"--no-color", "--no-column", "-F", "-I", "-l", "-n"},
         ),
-        "log": (log_valued, diff_flags | {"--no-merges"}),
+        "log": (log_valued, diff_flags | {"--first-parent", "--no-merges", "--reverse"}),
         "ls-files": (
             {"-x", "--exclude", "-X", "--exclude-from", "--exclude-per-directory", "--with-tree", "--format"},
             {"--cached", "--exclude-standard", "--others", "-s", "-v"},
