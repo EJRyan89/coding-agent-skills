@@ -652,3 +652,99 @@ class GrepGrammarTests(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 self.assertIs(getattr(git_client, name), getattr(tree_readers, name))
+
+
+# Each shape of a diff's words, as a list literal in a function of its own, with the bytes the policy reads it as
+# giving: a patch gives the committed bytes only where it compares two commits' trees with no textconv or external
+# diff driver, and a checkout's bytes in every other shape, one the policy cannot place included; a listing gives
+# entries whatever it compares.
+OFF = "'--no-textconv', '--no-ext-diff', "
+DIFF_SHAPES = {
+    "two revisions": (f"['diff', {OFF}'main', 'topic', '--']", COMMITTED),
+    "a two-dot range": (f"['diff', {OFF}'main..topic', '--']", COMMITTED),
+    "a three-dot range": (f"['diff', {OFF}'main...topic', '--']", COMMITTED),
+    "an f-string range that opens with text": (f"['diff', {OFF}f'v{{n}}...topic', '--', path]", COMMITTED),
+    "one revision, against the working tree": (f"['diff', {OFF}'main', '--']", CHECKOUT),
+    "no revision, the index against the working tree": (f"['diff', {OFF}'--']", CHECKOUT),
+    "the index against a revision": (f"['diff', {OFF}'--cached', 'main', '--']", CHECKOUT),
+    "the index, staged": (f"['diff', {OFF}'--staged', 'main', '--']", CHECKOUT),
+    "a merge base against the working tree": (f"['diff', {OFF}'--merge-base', 'main', '--']", CHECKOUT),
+    "two files": (f"['diff', {OFF}'--no-index', 'a', 'b', '--']", CHECKOUT),
+    "two revisions with no -- after them": (f"['diff', {OFF}'main', 'topic']", CHECKOUT),
+    "textconv left on": ("['diff', '--no-ext-diff', 'main', 'topic', '--']", CHECKOUT),
+    "the external driver left on": ("['diff', '--no-textconv', 'main', 'topic', '--']", CHECKOUT),
+    "textconv turned off, then on again": (f"['diff', {OFF}'--textconv', 'main', 'topic', '--']", CHECKOUT),
+    "a name in a revision's place": (f"['diff', {OFF}'main', head, '--']", CHECKOUT),
+    "an f-string that opens with a value": (f"['diff', {OFF}f'{{base}}...topic', '--']", CHECKOUT),
+    "names between --end-of-options and --": (f"['diff', {OFF}'--end-of-options', base, head, '--']", COMMITTED),
+    "a range a value-first f-string holds, between the markers": (
+        f"['diff', {OFF}'--end-of-options', f'{{base}}...HEAD', '--']",
+        COMMITTED,
+    ),
+    "names after --end-of-options with no -- after them": (f"['diff', {OFF}'--end-of-options', base, head]", CHECKOUT),
+    "a revision behind an unread starred value": (f"['diff', {OFF}*options, 'main', 'topic', '--']", CHECKOUT),
+    "an option that takes the next word, before one revision": (f"['diff', {OFF}'-S', 'word', 'main', '--']", CHECKOUT),
+    "a long option that takes the next word": (f"['diff', {OFF}'--output', 'out.txt', 'main', '--']", CHECKOUT),
+    "an abbreviation of --cached": (f"['diff', {OFF}'--cach', 'main', '--']", CHECKOUT),
+    "the options after --end-of-options are revisions": (
+        f"['diff', {OFF}'--end-of-options', '--cached', 'main', '--']",
+        COMMITTED,
+    ),
+    "the names of the files two revisions change": ("['diff', '--name-only', 'main', 'topic']", ENTRIES),
+    "the status of each file against the working tree": ("['diff', '--name-status', 'main']", ENTRIES),
+    "raw entries": ("['diff', '--raw', '--no-abbrev', base, head]", ENTRIES),
+    "diff-tree's entries": ("['diff-tree', '-r', '-z', '--raw', commit]", ENTRIES),
+    "diff-tree's patch of one commit": ("['diff-tree', '-p', 'main', '--']", COMMITTED),
+    "diff-tree's patch of two trees": ("['diff-tree', '-p', 'main', 'topic', '--']", COMMITTED),
+    "diff-tree's patch asked for by its context lines": ("['diff-tree', '-U0', 'main', 'topic', '--']", COMMITTED),
+    "diff-tree's patch with no tree-ish": ("['diff-tree', '-p', '--']", CHECKOUT),
+    "diff-tree's patch through textconv": ("['diff-tree', '-p', '--textconv', 'main', 'topic', '--']", CHECKOUT),
+    "diff-tree's patch from its standard input": ("['diff-tree', '-p', '--stdin']", CHECKOUT),
+    "diff-index's patch against the index": ("['diff-index', '-p', '--cached', 'main', '--']", COMMITTED),
+    "diff-index's patch against the working tree": ("['diff-index', '-p', 'main', '--']", CHECKOUT),
+}
+
+
+class DiffShapeTests(TreeReaderCase):
+    """git diff, diff-tree, and diff-index read a commit's tree, with the bytes the shape of their words gives."""
+
+    def test_each_shape_of_a_diff_s_words_gives_its_bytes(self) -> None:
+        for label, (words, given) in DIFF_SHAPES.items():
+            with self.subTest(label):
+                module = f"def compare(base, head, commit, path, n, options):\n    return {words}\n"
+                problems = self.problems({"tool.py": module}, {"tool.py": {"compare": given}})
+                self.assertEqual([], problems)
+
+    def test_a_starred_tuple_the_module_binds_or_imports_is_read_as_its_words(self) -> None:
+        options = "OPTIONS = ('--no-color', '--no-ext-diff', '--no-textconv')\n"
+        call = "def compare(base, head):\n    return ['diff', *OPTIONS, '--end-of-options', base, head, '--']\n"
+        imported = {"scripts/options.py": options, "scripts/tool.py": "from options import OPTIONS\n\n\n" + call}
+        cases = {
+            "bound in the module": ({"scripts/tool.py": options + "\n\n" + call}, COMMITTED),
+            "imported from a module beside it": (imported, COMMITTED),
+            "imported from a module the scan does not read": (
+                {"scripts/tool.py": imported["scripts/tool.py"]},
+                CHECKOUT,
+            ),
+            "imported from a module in another folder": (
+                {"other/options.py": options, "scripts/tool.py": imported["scripts/tool.py"]},
+                CHECKOUT,
+            ),
+            "bound twice": ({"scripts/tool.py": options + options + "\n\n" + call}, CHECKOUT),
+            "bound to anything but a literal of strings": (
+                {"scripts/tool.py": "OPTIONS = ('--no-ext-diff', TEXTCONV)\n\n\n" + call},
+                CHECKOUT,
+            ),
+        }
+        for label, (files, given) in cases.items():
+            with self.subTest(label):
+                self.assertEqual([], self.problems(files, {"scripts/tool.py": {"compare": given}}))
+
+    def test_a_diff_tuple_its_module_splices_is_read_where_it_is_spliced(self) -> None:
+        module = (
+            "DIFF = ('diff', '-U0', '--no-ext-diff', '--no-textconv')\n\n\n"
+            "def removed(commit, paths):\n    return [*DIFF, '--end-of-options', f'{commit}^', commit, '--', *paths]\n"
+        )
+        self.assertEqual([], self.problems({"tool.py": module}, {"tool.py": {"removed": COMMITTED}}))
+        alone = "DIFF = ('diff', '-U0', '--no-ext-diff', '--no-textconv')\n"
+        self.assertEqual([], self.problems({"tool.py": alone}, {"tool.py": {"DIFF": CHECKOUT}}))
