@@ -3,7 +3,8 @@
 The harness in this folder holds each reader to its refusals on malformed input; tools/reader_outputs.py records what
 each reader it names returns on its forms, a grid of the reader's constructs and the reproductions of its past defects,
 under tests/fixtures/reader-outputs/. This suite fails while a record differs from what its reader returns now, naming
-the reader and each form whose output moved, so a change to a reader shows every output it moves.
+the reader and the forms whose output moved, a past defect's reproduction first, up to NAMED_MOVES of them and then how
+many more, so a change to a reader shows the outputs it moves, and the record's diff shows every one.
 """
 
 from __future__ import annotations

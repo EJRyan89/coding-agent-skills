@@ -59,7 +59,9 @@ FAULTS = {
     "macOS: there a folder's permission, not the file's, refuses a delete, a rename, and a new file in it, the copy "
     "an atomic replace writes beside its target included",
 }
-# The reason a stat fault does not apply to a file a command opens and reads without a stat.
+# The reason a stat fault does not apply to a file a command opens and reads without asking its kind or presence
+# first: an open, on Windows and elsewhere, takes no stat the harness can fail, so the read succeeds and the command
+# goes on.
 OPENED_ONLY = "the command opens and reads the file without a stat, so a stat that raises never reaches it"
 # A fault the content corpus holds instead, since it is a record's shape, not the environment's.
 CONTENT_FAULTS = {

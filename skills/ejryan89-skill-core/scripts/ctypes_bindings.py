@@ -1,7 +1,8 @@
 """Every foreign library the repository loads through ctypes: each load, each function's declaration, each structure,
 and how each function reports a failure. It is the one module validation lets load a library, declare a function or a
-structure, build a ctypes array or prototype, or read an error ctypes keeps (CTYPES_OWNERS in
-tests/validation/python_checks.py), so a function is declared once and every caller passes it the same types.
+structure, build a ctypes array, a character buffer included, or a prototype, or read an error ctypes keeps
+(CTYPES_OWNERS in tests/validation/python_checks.py), so a function is declared once and every caller passes it the same
+types.
 
 Each library is handed out as a record holding exactly the functions declared here, never as the library itself: a
 caller that reads a function the record lacks is a type error where mypy checks it, and an AttributeError where it
@@ -406,6 +407,12 @@ def libc() -> Libc:
         ctypes.c_size_t,
     ]
     return Libc(sysctlbyname=library.sysctlbyname)
+
+
+def char_buffer(size: int) -> ctypes.Array[ctypes.c_char]:
+    """A zeroed buffer of `size` bytes a foreign function writes text into, such as sysctlbyname's answer, whose
+    `value` reads it up to its first NUL."""
+    return ctypes.create_string_buffer(size)
 
 
 @functools.cache
