@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 import file_presence
+from atomic_file import read_refusals, while_refused
 
 from . import fsops, platform_support, state_files
 from .arguments import CONFIGURE_COMMAND_LINE
@@ -149,11 +150,13 @@ def read(path: Path, source_id: str, dropped: list[str] | None = None) -> dict[s
     """Parse a saved configuration.
 
     `configure` reads it too, passing a dropped list, so it drops a key no longer declared; only `--reset` gets past
-    any other failure. A file that cannot be read ends as the deployer's refusal naming the read.
+    any other failure. A file that cannot be read ends as the deployer's refusal naming the read. `configure` replaces
+    the file without the deployment lock, so the read waits out a replace's moment, as `is_saved` does, rather than
+    refusing a file another process is replacing.
     """
     remedy = f"Run '{CONFIGURE_COMMAND_LINE} --reset' to write a new configuration for this source."
     try:
-        text = path.read_bytes().decode("utf-8")
+        text = while_refused(path.read_bytes, read_refusals(replaced=True)).decode("utf-8")
     except UnicodeDecodeError as exc:
         raise DeployError(f"ERROR: Config file is not valid UTF-8: {platform_support.normalize(path)}", remedy) from exc
     except OSError as exc:
@@ -197,9 +200,14 @@ def validate_directories(values: dict[str, str]) -> None:
 
 
 def is_saved(path: Path) -> bool:
-    """Whether a configuration is saved at path, refusing a directory or anything else in its place."""
+    """Whether a configuration is saved at path, refusing a directory or anything else in its place. `configure`
+    replaces the file without the deployment lock, so a name a replace hides for a moment is waited out."""
     return state_files.is_present(
-        path, "The configuration", f"Move it aside, then run '{CONFIGURE_COMMAND_LINE}'.", see_recovery(STATE_FILE)
+        path,
+        "The configuration",
+        f"Move it aside, then run '{CONFIGURE_COMMAND_LINE}'.",
+        see_recovery(STATE_FILE),
+        replaced=True,
     )
 
 

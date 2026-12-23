@@ -343,7 +343,7 @@ READERS = [
     Reader(
         "deployer.manifest.load",
         "json",
-        b'{"manifest_version": 8, "sources": {}}',
+        json.dumps({"manifest_version": manifest.MANIFEST_VERSION, "sources": {}}).encode(),
         manifest.load,
         (DeployError,),
     ),

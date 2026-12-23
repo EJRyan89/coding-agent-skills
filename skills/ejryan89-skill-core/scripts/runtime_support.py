@@ -44,10 +44,18 @@ CAPABILITIES = {
     "sandbox-network": (
         "network access for a skill's commands in the runtime's default sandbox, which gh and a git fetch need"
     ),
+    "git-bash": (
+        "running a command that starts bash by its bare name through Git Bash on Windows, as Claude Code's Bash tool "
+        "does, where PowerShell may find WSL's bash or none"
+    ),
 }
 # The allowed-tools grant that shows a skill needs a capability; user-only-start follows from disable-model-invocation,
 # and fail-closed-agent-hooks from an Agent grant in a skill that starts an agent whose definition declares hooks.
 CAPABILITY_GRANTS = {"Agent": "agent-delegation", "Workflow": "workflow"}
+# A shell grant whose command starts bash by its bare name, which needs git-bash: Bash(bash ...) or
+# PowerShell(bash ...), bash.exe and any case included, since Windows finds a program by its name in any case
+# and with .exe added.
+BARE_BASH_GRANT = re.compile(r"(?:Bash|PowerShell)\(bash(?:\.exe)?(?:[\s:]|\))", re.IGNORECASE)
 # The tools a skill may declare that reach a service over the network, so a skill declaring one, required or
 # optional, needs sandbox-network.
 NETWORK_TOOLS = frozenset({"gh", "copilot"})
@@ -73,6 +81,10 @@ DEFAULT_REASONS = {
     ),
     "user-only-start": "A headless copilot -p session cannot start it; start it from an interactive session.",
     "sandbox-network": "Its network calls need network access, which this runtime's default sandbox turns off.",
+    "git-bash": (
+        "On Windows this runtime runs its bash command in PowerShell, whose bash may be WSL's, which cannot run it, "
+        "or none; run it from Git Bash there."
+    ),
 }
 # The section of a runtime's guide that says how to give a skill a capability the runtime withholds by default, as its
 # document, its heading, and what it gives. Every reason for lacking that capability there carries guide_pointer's
@@ -86,10 +98,12 @@ CAPABILITY_GUIDES = {
 # run hooks, but Codex lets a tool call through when a hook fails or times out, and Copilot CLI when one times out,
 # where Claude Code's agent definition blocks it, so a guard there holds only when it runs (the fail-closed decision in
 # docs/design.md). Codex's default
-# sandbox gives commands no network until a setting opens it ("Network access" in docs/codex-support.md).
+# sandbox gives commands no network until a setting opens it ("Network access" in docs/codex-support.md). On Windows,
+# Claude Code's Bash tool is Git Bash, while Codex runs every command through PowerShell ("PowerShell app execution
+# alias" in docs/codex-support.md) and Copilot CLI requires PowerShell there, and in PowerShell bash may be WSL's.
 RUNTIME_CAPABILITIES: RuntimeTable[frozenset[str]] = {
     "claude-code": frozenset(
-        {"agent-delegation", "workflow", "fail-closed-agent-hooks", "user-only-start", "sandbox-network"}
+        {"agent-delegation", "workflow", "fail-closed-agent-hooks", "user-only-start", "sandbox-network", "git-bash"}
     ),
     "codex": frozenset({"agent-delegation", "user-only-start"}),
     "copilot-cli": frozenset({"agent-delegation", "sandbox-network"}),
@@ -160,11 +174,14 @@ def frontmatter_needs(
     tools: frozenset[str] = frozenset(),
     git_subcommands: frozenset[str] = frozenset(),
 ) -> set[str]:
-    """The capabilities a skill's frontmatter, metadata, and scripts show it needs: its allowed-tools grants,
-    user-only start, for a skill that grants Agent and starts an agent whose definition declares hooks, those hooks,
-    and, for a skill that declares a network tool among its tools, required or optional, or whose scripts run a git
-    subcommand that may reach a remote, as reaches_remote reads it, network access."""
+    """The capabilities a skill's frontmatter, metadata, and scripts show it needs: its allowed-tools grants, a shell
+    grant that starts bash by its bare name among them, user-only start, for a skill that grants Agent and starts an
+    agent whose definition declares hooks, those hooks, and, for a skill that declares a network tool among its
+    tools, required or optional, or whose scripts run a git subcommand that may reach a remote, as reaches_remote
+    reads it, network access."""
     needs = {CAPABILITY_GRANTS[grant] for grant in allowed_tools if grant in CAPABILITY_GRANTS}
+    if any(BARE_BASH_GRANT.match(grant) for grant in allowed_tools):
+        needs.add("git-bash")
     if starts_hooked_agent and "agent-delegation" in needs:
         needs.add("fail-closed-agent-hooks")
     if tools & NETWORK_TOOLS or any(reaches_remote(subcommand) for subcommand in git_subcommands):

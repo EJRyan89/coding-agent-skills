@@ -40,6 +40,7 @@ from analyzer_config import analyzer_config_lines, read_line, roslyn_lower
 from dotnet_solution import read_bounded, read_text
 from flat_text import flat_text
 from msbuild_xml import is_sdk_style, local_name
+from ordinal_case import ordinal_fold
 from review_io import CONTENT_ERRORS
 from review_records import ANALYZER_NAME_LENGTH
 from xml_reader import read_xml
@@ -63,7 +64,10 @@ CODE_STYLE_ANALYZERS = {
 MSBUILD_SUFFIXES = frozenset({".csproj", ".vbproj", ".fsproj", ".props", ".targets"})
 # Items that put an analyzer into every build they reach; a PackageVersion only pins a version centrally.
 ANALYZER_ITEMS = frozenset({"PackageReference", "GlobalPackageReference", "Analyzer"})
-ANALYZER_PACKAGE = re.compile(r"analy[sz]er", re.IGNORECASE)
+# A package that names an analyzer, and the analyzer packages that do not, each matched against the package's
+# id as NuGet compares ids, `ordinal_fold`: .NET's ordinal comparison ignoring case, under which a letter beyond
+# ASCII never equals an ASCII one, so an id spelling AsyncFixer with a long s names another package.
+ANALYZER_PACKAGE = re.compile(r"analy[sz]er")
 OTHER_ANALYZER_PACKAGES = frozenset({"asyncfixer"})
 MSBUILD_PROPERTIES = frozenset(
     {
@@ -82,9 +86,11 @@ MSBUILD_PROPERTIES = frozenset(
     }
 )
 MSBUILD_PROPERTY_PREFIXES = ("AnalysisLevel", "AnalysisMode")
-DIAGNOSTIC_KEY = re.compile(r"dotnet_(?:analyzer_)?diagnostic(?:\.[^\s=]+)?\.severity", re.IGNORECASE)
-# The key that sets one rule's severity, whose middle part is the rule ID it configures.
-RULE_KEY = re.compile(r"dotnet_diagnostic\.([^\s=]+)\.severity", re.IGNORECASE)
+# A diagnostic key and the key that sets one rule's severity, whose middle part is the rule ID it configures, each
+# matched against the key as the compiler lowers it, `roslyn_lower`, and compares it, ordinally: Unicode
+# case-insensitive matching would read a long s as `s` or a dotless i as `i`, which the compiler does not.
+DIAGNOSTIC_KEY = re.compile(r"dotnet_(?:analyzer_)?diagnostic(?:\.[^\s=]+)?\.severity")
+RULE_KEY = re.compile(r"dotnet_diagnostic\.([^\s=]+)\.severity")
 # A diagnostic rule ID: ASCII letters, its family, then ASCII digits, as IDE0005, CA1801, or MSTEST0001.
 RULE_ID = re.compile(r"([A-Za-z]+)[0-9]+")
 # A configured ID the coverage check keeps: an ASCII identifier, as analyzers name rules (IDE0005, but also
@@ -172,6 +178,10 @@ class _Inventory:
         self.rules_truncated = False
 
     def tool(self, name: str, path: str) -> None:
+        """A tool the repository has, merged with one of the same name in any case: the inventory's own key for a tool
+        whatever its ecosystem, matched against the tool a reviewer names. Stated limit: the key casefolds, so an
+        `Analyzer` item whose file name spells a listed package with a long s merges with it, though NuGet keeps the
+        two apart; a crafted name only, which lists one tool where there are two."""
         self.tools.setdefault(name.casefold(), (name, set()))[1].add(path)
 
     def rule(self, rule: str) -> None:
@@ -245,7 +255,9 @@ def _msbuild(found: _Inventory, path: str, text: str) -> None:
             package = (element.get("Include") or "").strip()
             if name == "Analyzer" and package:
                 found.tool(PurePosixPath(package.replace("\\", "/")).stem, path)
-            elif package and (ANALYZER_PACKAGE.search(package) or package.casefold() in OTHER_ANALYZER_PACKAGES):
+            elif package and (
+                ANALYZER_PACKAGE.search(ordinal_fold(package)) or ordinal_fold(package) in OTHER_ANALYZER_PACKAGES
+            ):
                 found.tool(package, path)
         elif (
             (name in MSBUILD_PROPERTIES or name.startswith(MSBUILD_PROPERTY_PREFIXES))
@@ -274,11 +286,12 @@ def _editorconfig(found: _Inventory, path: str, text: str) -> None:
             raise _Unparsed("a line that is neither a section nor a setting")
     for section, values in sections.items():
         for lowered, (key, value) in values.items():
-            if DIAGNOSTIC_KEY.fullmatch(key) or lowered in GLOBAL_KEYS:
+            if DIAGNOSTIC_KEY.fullmatch(lowered) or lowered in GLOBAL_KEYS:
                 prefix = "" if section == TOP_SECTION else f"[{section}] "
                 found.setting(path, f"{prefix}{key} = {value}")
-            if rule := RULE_KEY.fullmatch(key):
-                found.rule(rule[1])
+            if rule := RULE_KEY.fullmatch(lowered):
+                # `roslyn_lower` lowers one character for one, so the ID keeps its span in the key as written.
+                found.rule(key[rule.start(1) : rule.end(1)])
 
 
 def _selections(found: _Inventory, path: str, table: Any, prefix: str, keys: Iterable[str]) -> None:
@@ -466,7 +479,9 @@ def in_dotnet_build(path: str) -> bool:
     """Whether a repository file is one the .NET compiler reads, whose analyzers `dotnet_diagnostic` keys configure
     (C# and Visual Basic source and script, and Razor pages, which compile to C#), or one of the build's own files
     that configure them (projects, `.props` and `.targets`, MSBuild response files, rule sets, `.editorconfig`, and
-    global AnalyzerConfig files), by name in any case."""
+    global AnalyzerConfig files), by name in any case. Stated limit: a name is casefolded, so a crafted one whose
+    suffix spells `.cs` with a long s counts as C# source too; that only lets the coverage check refuse a `known` rule
+    on it that the settings configure, which fails closed."""
     posix = PurePosixPath(path)
     name = posix.name.casefold()
     return posix.suffix.casefold() in DOTNET_BUILD_SUFFIXES or name == ".editorconfig" or name.endswith(".globalconfig")

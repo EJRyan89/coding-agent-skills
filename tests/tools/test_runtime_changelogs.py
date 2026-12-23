@@ -12,6 +12,7 @@ import html
 import http.client
 import io
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -906,6 +907,48 @@ class MainTests(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertEqual(1, len(printed))
         self.assertTrue(printed[0].startswith("FAILED cannot read the guidance record"), printed)
+
+    def test_samples_whose_provenance_cannot_be_read_stop_the_watch_before_it_fetches_anything(self) -> None:
+        # The checkout's own files are read before the network, so a run that cannot read them fails at once.
+        top = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (top / GUIDANCE_PATH).parent.mkdir(parents=True)
+        (top / GUIDANCE_PATH).write_bytes((REPOSITORY / GUIDANCE_PATH).read_bytes())
+        (top / PROVENANCE).parent.mkdir(parents=True)
+        (top / PROVENANCE).write_text("{", encoding="utf-8")
+        fetcher = StubFetcher(self.table())
+        with pytest.MonkeyPatch.context() as patch:
+            printed: list[str] = []
+            patch.setattr("builtins.print", lambda line: printed.append(line))
+            code = watch.main([], fetcher=fetcher, top=top)
+        self.assertEqual(1, code, printed)
+        self.assertEqual(1, len(printed), printed)
+        self.assertTrue(printed[0].startswith(f"FAILED cannot read {PROVENANCE.as_posix()}: "), printed)
+        self.assertEqual([], fetcher.requested)
+
+    def test_a_checkout_whose_terms_cannot_be_read_stops_the_watch_before_it_fetches_anything(self) -> None:
+        # The terms the checkout names depend on no changelog, so a file they are read from that cannot be read fails
+        # the watch before any request, as the samples' provenance does.
+        cases = {
+            "tools/unreadable.py": (b"\xff\n", "FAILED cannot read tools/unreadable.py: "),
+            "skills/broken/SKILL.md": (b"---\nname: broken\n", "FAILED cannot read the frontmatter of skills/broken/"),
+        }
+        for name, (content, line) in cases.items():
+            with self.subTest(name):
+                top = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                (top / GUIDANCE_PATH).parent.mkdir(parents=True)
+                (top / GUIDANCE_PATH).write_bytes((REPOSITORY / GUIDANCE_PATH).read_bytes())
+                shutil.copytree(REPOSITORY / PROVENANCE.parent, top / PROVENANCE.parent)
+                (top / name).parent.mkdir(parents=True)
+                (top / name).write_bytes(content)
+                fetcher = StubFetcher(self.table())
+                with pytest.MonkeyPatch.context() as patch:
+                    printed: list[str] = []
+                    patch.setattr("builtins.print", printed.append)
+                    code = watch.main([], fetcher=fetcher, top=top)
+                self.assertEqual(1, code, printed)
+                self.assertEqual(1, len(printed), printed)
+                self.assertTrue(printed[0].startswith(line), printed)
+                self.assertEqual([], fetcher.requested)
 
     def test_github_releases_are_asked_for_thirty_a_page_which_the_api_answers_in_its_time(self) -> None:
         # A hundred of Codex's release bodies a page answered 504; thirty is GitHub's default page.
