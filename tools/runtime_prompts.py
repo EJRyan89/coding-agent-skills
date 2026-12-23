@@ -387,17 +387,19 @@ def _removable(root: Path, expected: Mapping[Path, str]) -> tuple[list[Path], li
 def write(root: Path, renderers: Renderers | None = None) -> None:
     """Render every sample again and remove the extra ones. Each sample is replaced through a copy beside it, so a
     symbolic link in a sample's place, a link to nothing included, is replaced itself and never followed to create
-    or change the file it leads to."""
+    or change the file it leads to, and nothing is written or removed through a link at a folder on the way, which
+    atomic_file.replace_tracked and refuse_linked_folders refuse with a RenderError naming it."""
     expected = rendered(RENDERERS if renderers is None else renderers)
     extras, emptied = _removable(root, expected)
     for relative, text in expected.items():
         try:
-            atomic_file.replace_text(root / relative, text, mode=atomic_file.TRACKED_FILE_MODE)
+            atomic_file.replace_tracked(root, relative, text)
         except OSError as exc:
             raise RenderError(f"cannot write {relative.as_posix()}: {exc}") from exc
     # Each extra file, then each folder left empty, the deepest first.
     for path in [*extras, *reversed(emptied)]:
         try:
+            atomic_file.refuse_linked_folders(root, path.relative_to(root))
             if path in extras:
                 path.unlink()
             else:

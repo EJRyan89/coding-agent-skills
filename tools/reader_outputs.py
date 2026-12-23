@@ -520,7 +520,8 @@ def problems(root: Path, recorded: tuple[Recorded, ...] | None = None) -> list[s
 
 def write(root: Path, recorded: tuple[Recorded, ...] | None = None) -> list[str]:
     """Write each record that differs from its reader's output again and remove the extra ones; each written record's
-    moves."""
+    moves. A record is written through atomic_file.replace_tracked, and nothing is written or removed through a link at
+    a folder on the way, which raises OutputError naming it."""
     recorded = RECORDED if recorded is None else recorded
     expected = expected_records(root, recorded)
     written: list[str] = []
@@ -530,13 +531,14 @@ def write(root: Path, recorded: tuple[Recorded, ...] | None = None) -> list[str]
         if old == expected[relative]:
             continue
         try:
-            atomic_file.replace_text(root / relative, expected[relative], mode=atomic_file.TRACKED_FILE_MODE)
+            atomic_file.replace_tracked(root, relative, expected[relative])
         except OSError as error:
             raise OutputError(f"cannot write {relative.as_posix()}: {error}") from error
         written.append(moves(entry.name, old or "", expected[relative]))
     for path in _listed(root / RECORDS, RECORD_SUFFIX):
         if RECORDS / path.name not in expected:
             try:
+                atomic_file.refuse_linked_folders(root, RECORDS / path.name)
                 path.unlink()
             except OSError as error:
                 raise OutputError(f"cannot remove {(RECORDS / path.name).as_posix()}: {error}") from error
