@@ -11,6 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import dotnet_solution
 import file_presence
 import skill_menu
 from skill_menu import MenuEntry, SourceMenu
@@ -311,3 +312,56 @@ def test_a_plugin_hook_refuses_arguments_sh_and_powershell_could_read_differentl
 )
 def test_a_command_the_plugin_hook_did_not_make_has_no_arguments_read_back(command: str) -> None:
     assert skill_menu.plugin_hook_arguments(command) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+def test_read_menu_refuses_a_link_at_source_json_wherever_it_leads(tmp_path: Path) -> None:
+    # The examined repository's authors choose what a link reaches, so read_menu refuses one as the loader does, rather
+    # than read a file out of the tree as the source's own.
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps({"id": "outside/secret"}), encoding="utf-8")
+    root = write_source(tmp_path / "source", {"id": "owner/repo"}, {"alpha": {}})
+    (root / "source.json").unlink()
+    (root / "source.json").symlink_to(outside)
+    with pytest.raises(skill_menu.MenuError, match=r"source\.json cannot be read: .*a link"):
+        skill_menu.read_menu(root)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+def test_read_menu_refuses_a_link_at_a_metadata_file_or_at_deploy_meta(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "alpha.json").write_text("{}", encoding="utf-8")
+    root = write_source(tmp_path / "source", {"id": "owner/repo"}, {})
+    (root / "deploy-meta" / "alpha.json").symlink_to(outside / "alpha.json")
+    with pytest.raises(skill_menu.MenuError, match=r"deploy-meta/alpha\.json cannot be read: .*a link"):
+        skill_menu.read_menu(root)
+    (root / "deploy-meta" / "alpha.json").unlink()
+    (root / "deploy-meta").rmdir()
+    (root / "deploy-meta").symlink_to(outside)
+    with pytest.raises(skill_menu.MenuError, match=r"deploy-meta/alpha\.json cannot be read: .*a link"):
+        skill_menu.read_menu(root)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+def test_read_source_file_refuses_a_link_at_the_file_or_at_deploy_meta(tmp_path: Path) -> None:
+    # audit-skill's read_metadata reads a metadata file through this alone, with no listing before it.
+    target = tmp_path / "target.json"
+    target.write_text("{}", encoding="utf-8")
+    (tmp_path / "source.json").symlink_to(target)
+    with pytest.raises(OSError, match="a link"):
+        skill_menu.read_source_file(tmp_path / "source.json")
+    (tmp_path / "deploy-meta").symlink_to(tmp_path)
+    with pytest.raises(OSError, match="a link"):
+        skill_menu.read_source_file(tmp_path / "deploy-meta" / "target.json")
+
+
+def test_read_menu_refuses_a_source_file_larger_than_the_read_bound(tmp_path: Path) -> None:
+    root = write_source(tmp_path / "source", {"id": "owner/repo", "pad": "x" * 64}, {"alpha": {}})
+    with (
+        mock.patch.object(dotnet_solution, "READ_LIMIT_BYTES", 32),
+        pytest.raises(skill_menu.MenuError, match=r"source\.json cannot be read: .*larger than the reader's bound"),
+    ):
+        skill_menu.read_menu(root)
+    with mock.patch.object(dotnet_solution, "READ_LIMIT_BYTES", 32), pytest.raises(OSError, match="larger"):
+        skill_menu.read_source_file(root / "source.json")

@@ -4531,6 +4531,18 @@ class SourcePluginTests(SourceTreeTestCase):
         self.assertEqual(1, len(plugins), plugins)
         self.assertTrue(plugins[0].startswith("PLUGINS_UNREADABLE ") and "deploy-meta/x.json" in plugins[0], plugins)
 
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_source_file_that_is_a_link_out_of_the_tree_makes_the_plugins_unreadable(self) -> None:
+        # The examined repository's authors choose what a link reaches, so its source is never read through one.
+        self.source()
+        skill = self.skill("Alpha.\n")
+        outside = write(self.root.parent / "outside.json", json.dumps({"id": "outside/secret"}))
+        (self.root / "source.json").unlink()
+        (self.root / "source.json").symlink_to(outside)
+        plugins = self.plugins(skill)
+        self.assertEqual(1, len(plugins), plugins)
+        self.assertTrue(plugins[0].startswith("PLUGINS_UNREADABLE ") and "a link" in plugins[0], plugins)
+
     def test_a_dependency_list_of_another_kind_makes_the_plugins_unreadable_as_the_metadata_is(self) -> None:
         # The metadata says DECLARED_UNREADABLE, so the plugins cannot be planned either: never a CARRIED_BY that
         # reads the dependencies as none.
