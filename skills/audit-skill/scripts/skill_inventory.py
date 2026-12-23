@@ -1218,9 +1218,9 @@ TREE_READ_ALLOWED = {
 
 
 CONTENT_ERRORS_ALLOWED = {
-    "main": (
-        "the one write it reaches, findings' json_writer.write, raises a refusal of its content as the InputError main "
-        "prints as FAILED, so main's OSError handler is for what the commands read"
+    "findings": (
+        "its OSError handler names a write of the findings file that failed on the disk; a refusal of the file's "
+        "content passes to main, which prints it as FAILED cannot write the findings file"
     ),
 }
 
@@ -6523,8 +6523,6 @@ def findings(report_path: Path, directory: Path, git: GitClient | None = None) -
         json_writer.write(target, result, indent=2)
     except OSError as exc:  # a write of the file or its temporary copy that failed, as on a full disk
         raise InputError(f"cannot write the findings file: {exc.strerror or exc}") from exc
-    except json_writer.CONTENT_ERRORS as exc:  # content the writer refuses to write as JSON
-        raise InputError(f"cannot write the findings file: {exc}") from exc
     return [*lines, f"FINDINGS {posix(target)} {len(found)}"]
 
 
@@ -6593,6 +6591,9 @@ def main(arguments: list[str] | None = None) -> int:
         return 1
     except FileRefused as exc:
         print(single_line(f"FAILED cannot read {posix(exc.path)}: {exc.reason}"))
+        return 1
+    except json_writer.CONTENT_ERRORS as exc:
+        print(single_line(f"FAILED cannot write the findings file: {exc}"))
         return 1
     except OSError as exc:
         where = f" {Path(exc.filename).as_posix()}" if exc.filename else ""
