@@ -52,16 +52,17 @@ list's, whose items may change, and any name in a module that imports every name
 of words; and such a tuple the module splices into words it reads, a list, a tuple, or a call that names git, is read as
 a diff where it is spliced, not at its binding; and each call of a method named file_at, GitClient's reader of a file's
 committed bytes. Words known to be git's are a call's named for git itself or for a method of runtime_support's
-GIT_ARGUMENT_METHODS, as `git.output`, the first list or tuple such a method is given, a list or tuple whose first item
-is a string literal that names the git program, as `git` or `/usr/bin/git`, other than a subscript's, a shell's command,
-and a script's; another method of a git client, as `commit_of`, names its own subcommand. A first word that names the
-git program itself, as in `["git", "archive", ...]`, is passed over, and git_client.subcommand reads past git's own
-options to the subcommand. The command string of each call_tables PROCESS_STARTS runner that runs it through a shell,
-and each Bash or PowerShell script outside the suites, are read by ejryan89-skill-core's git_subcommands, through
-skill_layout's script_git_subcommands for a script. A GitHub endpoint is read from the text each string expression in a
-Python file renders, as python_checks reads one: a string literal, an f-string, or a `%`, `+`, or `.format` of one, each
-part it formats read as one word, so `f"...{repository}/tarball/{commit}"` after the API's repository path is read in
-the scope that writes it, whatever call then hands it to GitHubClient or gh api.
+GIT_ARGUMENT_METHODS, as `git.output`, every list or tuple such a call is given, in any position or by keyword, as in
+`git_output(git, repository, ["blame", path])`, a list or tuple whose first item is a string literal that names the git
+program, as `git` or `/usr/bin/git`, other than a subscript's, a shell's command, and a script's; another method of a
+git client, as `commit_of`, names its own subcommand. A first word that names the git program itself, as in
+`["git", "archive", ...]`, is passed over, and git_client.subcommand reads past git's own options to the subcommand. The
+command string of each call_tables PROCESS_STARTS runner that runs it through a shell, and each Bash or PowerShell
+script outside the suites, are read by ejryan89-skill-core's git_subcommands, through skill_layout's
+script_git_subcommands for a script. A GitHub endpoint is read from the text each string expression in a Python file
+renders, as python_checks reads one: a string literal, an f-string, or a `%`, `+`, or `.format` of one, each part it
+formats read as one word, so `f"...{repository}/tarball/{commit}"` after the API's repository path is read in the scope
+that writes it, whatever call then hands it to GitHubClient or gh api.
 
 Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows:
 - A subcommand that only a value names, as `verb` in `git.output([verb, commit])`, is not read, and a list or tuple no
@@ -79,9 +80,10 @@ Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows
 - A shell's -c script inside a list, and a command in a Markdown fence, are not read.
 - A Bash or PowerShell script's git, and a command a runner runs through a shell, are read by their subcommand alone, as
   followed by an unread run of words, so every reader there gives a checkout's bytes, which fails closed, a cat-file
-  that answers with an object's size and a log's listing among them; a non-reader there is read with no words, so one of
-  NON_READER_OPTIONS given an option that writes a patch, as `git status -v`, reads as none, a form no repository script
-  writes.
+  that answers with an object's size and a log's listing among them; a non-reader there is read with no words, so every
+  non-reader reads as none whatever its options, one of NON_READER_OPTIONS given an option that writes a patch or reads
+  a tree's entries or a file's bytes among them, as `git status -v` or `git rev-list --objects`, a form no repository
+  script writes.
 - A fast-import's commands on its stdin, as `cat-blob` and `ls`, and the atoms of a `--format` value given to
   for-each-ref, branch, or tag, as `%(raw)`, are not read, so each reads as none, forms no repository code writes.
 - A git a shell function or array runs with the words it is given, as `g() { git -C x "$@"; }`,
@@ -1194,18 +1196,29 @@ def _runs_git_words(function: ast.expr) -> bool:
 
 
 def _git_lists(tree: ast.Module) -> set[int]:
-    """The lists and tuples a module gives a git client's method as the words git runs: the first argument of a method
-    of GIT_ARGUMENT_METHODS on a receiver names_git reads as a git client, as `git.output(["rev-parse", "HEAD"])`."""
+    """The lists and tuples a module gives a call as the words git runs: every list or tuple argument, in any position
+    or by keyword, of a call named for git that runs the words it is given (`_runs_git_words`), as
+    `git_output(git, repository, ["blame", path])`, or of a method of GIT_ARGUMENT_METHODS on a receiver names_git reads
+    as a git client, as `git.output(["rev-parse", "HEAD"])`."""
     return {
-        id(node.args[0])
+        id(argument)
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr in runtime_support.GIT_ARGUMENT_METHODS
-        and runtime_support.names_git(node.func.value)
-        and node.args
-        and isinstance(node.args[0], ast.List | ast.Tuple)
+        if isinstance(node, ast.Call) and _gives_git_words(node.func)
+        for argument in [*node.args, *(keyword.value for keyword in node.keywords)]
+        if isinstance(argument, ast.List | ast.Tuple)
     }
+
+
+def _gives_git_words(function: ast.expr) -> bool:
+    """Whether a call's lists and tuples are the words git runs: a call named for git that runs the words it is given,
+    or a method of GIT_ARGUMENT_METHODS on a receiver names_git reads as a git client."""
+    if runtime_support.names_git(function) and _runs_git_words(function):
+        return True
+    return (
+        isinstance(function, ast.Attribute)
+        and function.attr in runtime_support.GIT_ARGUMENT_METHODS
+        and runtime_support.names_git(function.value)
+    )
 
 
 def _subcommand_reads(subcommand: str) -> tuple[str, str] | None:

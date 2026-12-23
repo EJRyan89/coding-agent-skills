@@ -486,6 +486,21 @@ class TreeReaderFixtures(TreeReaderCase):
             "a script's diff-files": ("sh", "git diff-files -p", CHECKOUT),
             "a PowerShell script's blame": ("ps1", "git blame a", CHECKOUT),
             "a git call's blame": ("py", "git_output('blame', commit)", CHECKOUT),
+            "a git call's list after its arguments": ("py", "git_output(git, repository, ['blame', commit])", CHECKOUT),
+            "a git call's tuple after its arguments": (
+                "py",
+                "git_output(git, repository, ('range-diff', commit, commit))",
+                CHECKOUT,
+            ),
+            "a git call's list given by keyword": ("py", "git_output(git, words=['blame', commit])", CHECKOUT),
+            "a git call's non-reader list after its arguments": (
+                "py",
+                "git_output(git, repository, ['status', '--porcelain'])",
+                None,
+            ),
+            "a git client's list that opens with a revision": ("py", "git.output(['HEAD~1'])", None),
+            "a list a git client's own reader is given": ("py", "git.commit_of(('range-diff', commit))", None),
+            "a git call's list that opens with a revision": ("py", "git_output(git, ['HEAD~1', commit])", None),
             "a git client's range-diff": ("py", "git.output(['range-diff', 'main...topic'])", CHECKOUT),
             "a git client's stash shown as a patch": ("py", "git.run(('stash', 'show', '-p'))", CHECKOUT),
             "a shell command's reflog given a patch": ("py", "subprocess.run('git reflog -p', shell=True)", CHECKOUT),
@@ -581,6 +596,11 @@ class TreeReaderFixtures(TreeReaderCase):
             "a fast-import's stdin commands": ("py", "git.output(['fast-import', '--quiet', '--cat-blob-fd=1'])", None),
             "a for-each-ref format's atoms": ("py", "git.output(['for-each-ref', '--format=%(raw)', 'refs/x/'])", None),
             "a branch format's atoms": ("py", "git.output(['branch', '--format=%(raw)'])", None),
+            "a shell's rev-list given --objects": (
+                "py",
+                "subprocess.run('git rev-list --objects HEAD', shell=True)",
+                None,
+            ),
             # git gives the other non-readers no option that writes a file's bytes or lists a tree's entries.
             "a rev-parse given any words": ("py", "git.output(['rev-parse', '--frobnicate', *verb])", None),
             "a push given an unread starred value": ("py", "git.output(['push', '-q', *verb, 'fork'])", None),
