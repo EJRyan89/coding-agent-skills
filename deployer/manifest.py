@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
@@ -206,6 +207,9 @@ class Manifest:
     path: Path
     data: ManifestData
     owners: dict[str, dict[str, str]] = field(default_factory=_by_kind)  # kind key -> item name -> source ID
+    # The SHA-256 of the text load read, or None for the empty manifest a missing file reads as, which the dry run
+    # compares with the manifest as it stands once it has read the home.
+    digest: str | None = None
 
     def owners_of(self, kind: ItemKind) -> dict[str, str]:
         return self.owners[kind.key]
@@ -462,18 +466,11 @@ def load(path: Path, *, replaced: bool = False) -> Manifest:
     pass `replaced`, since they hold no deployment lock, so another deployment may be replacing the file: a name the
     replace hides for a moment, missing to the check or to the read, is then waited out too, rather than read as no
     manifest or refused. A reader under the lock meets no other deployment's replace, so a missing file is the empty
-    manifest at once. The dry run holds no lock either and passes the default, a race the dry run's other reads
-    without the lock share."""
+    manifest at once. The dry run holds no lock either and passes `replaced` too; once it has read the home, it
+    compares `digest` with `current_digest` to refuse a deployment that committed meanwhile."""
     if not state_files.is_present(path, "The manifest", *MANIFEST_REMEDY, replaced=replaced):
         return empty(path)
-    text: str | None
-    try:
-        text = while_refused(lambda: path.read_text(encoding="utf-8"), read_refusals(replaced=replaced))
-    except OSError as exc:
-        # A file another process holds, or one this user may not read, is not malformed: say which it is.
-        raise os_error(exc, "read the manifest") from exc
-    except UnicodeError:
-        text = None
+    text = _read_text(path, replaced)
     raw = None if text is None else state_files.parse_json(text)
     if raw is None and text is not None and state_files.holds_lone_surrogate(text):
         raise DeployError(
@@ -497,7 +494,32 @@ def load(path: Path, *, replaced: bool = False) -> Manifest:
         )
     data = _validate(raw, sources, version, path)
     _upgrade_dependencies(data)
-    return Manifest(path, data, _owners_or_refusal(data))
+    return Manifest(path, data, _owners_or_refusal(data), None if text is None else _digest(text))
+
+
+def current_digest(path: Path) -> str | None:
+    """The SHA-256 of the manifest's text as it stands, read as `load(path, replaced=True)` reads it, or None when no
+    manifest is there, so it equals the `digest` of a load that read the same text. A read refused past the waits is
+    refused as load refuses it, and text that is not UTF-8 gives a digest no load gives."""
+    if not state_files.is_present(path, "The manifest", *MANIFEST_REMEDY, replaced=True):
+        return None
+    text = _read_text(path, True)
+    return "not UTF-8" if text is None else _digest(text)
+
+
+def _read_text(path: Path, replaced: bool) -> str | None:
+    """The manifest's text, read through atomic_file's waits, or None when it is not UTF-8."""
+    try:
+        return while_refused(lambda: path.read_text(encoding="utf-8"), read_refusals(replaced=replaced))
+    except OSError as exc:
+        # A file another process holds, or one this user may not read, is not malformed: say which it is.
+        raise os_error(exc, "read the manifest") from exc
+    except UnicodeError:
+        return None
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _owners_or_refusal(data: ManifestData) -> dict[str, dict[str, str]]:
