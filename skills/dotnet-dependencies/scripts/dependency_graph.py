@@ -236,6 +236,7 @@ from msbuild_reader import (
     runtime_target,
     target_framework,
 )
+from name_lists import listed_names
 from ordinal_case import ordinal_fold
 from path_containment import resolved_path, within
 from sdk_why import DEFAULT_TIMEOUT_SECONDS, SdkPath, Services, run_why
@@ -806,7 +807,7 @@ def resolve_root(
         raise Failed(f"{path} {reason}")
     solutions = root_solutions(path)
     if len(solutions) > 1:
-        names = ", ".join(solution.name for solution in solutions)
+        names = listed_names(solution.name for solution in solutions)
         raise Failed(f"{path} holds more than one solution ({names}); name one with --root")
     if solutions:
         return resolve_root(solutions[0], graph_unreadable)
