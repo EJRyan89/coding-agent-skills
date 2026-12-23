@@ -31,7 +31,7 @@ For a defect in platform-specific code or prose, list the branches and sentences
 python -B .claude/skills/implement-change/scripts/platform_siblings.py
 ```
 
-It prints a `LINUX_ONLY <path>:<lines> branch <test> <terms>` line for each Python branch, a `LINUX_ONLY <path>:<line> sentence <terms> <sentence>` line for each Markdown sentence, `UNREAD <path> <reason>` for a file it could not read, and `NOTHING_PAIRED` when it lists nothing; a last line `FAILED <reason>` is a stop to report. A Linux-only fact is often right, so judge each line: give macOS its own branch or words where it differs, and name each sibling in the pull request's `Siblings:` line.
+It prints a `LINUX_ONLY <path>:<lines> branch <test> <terms>` line for each Python branch, a `LINUX_ONLY <path>:<line> sentence <terms> <sentence>` line for each Markdown sentence, `UNREAD <path> <reason>` for a file it could not read, and `NOTHING_PAIRED` when it lists nothing. A Linux-only fact is often right, so judge each line: give macOS its own branch or words where it differs, and name each sibling in the pull request's `Siblings:` line.
 
 When the issue's `## Introduced` section names a fix as the change that wrote the defect, follow *Pull requests*' rule against patching on top of it, checking each fact with its command rather than from the section's prose, against the base *Pull requests* names, such as `origin/main`; no command needs another's result, so run them in one turn:
 
