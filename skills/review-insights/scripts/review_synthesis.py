@@ -216,11 +216,6 @@ TREE_READ_ALLOWED = {
         "synthesis's current attempt: the skill's own run",
         ("unclaimed", "spend_claim", "staged_run_changed"),
     ),
-    "staged_run_changed": (
-        "reads the run.json the skill wrote in the run folder it made under the private temporary directory, for the "
-        "hashes of the prompt and input copy it staged there: the skill's own run",
-        ("review_insights:synthesize",),
-    ),
     "_staged_digest": (
         "hashes the prompt and input copy the skill wrote in the run folder it made under the private temporary "
         "directory: the skill's own run",
