@@ -450,26 +450,29 @@ class ShellUnit:
     is_block: bool
 
 
-def _shell_blocks(logical: str, lines: list[str], unclosed: tuple[str, ...] | None = None) -> list[str]:
+def _shell_blocks(logical: str, lines: list[str], *, lf_reading: bool = False) -> list[str]:
     """The body of each fence among `lines` substituted as shell, in order, each line ending at LF and read as
     CommonMark gives it to the fence's content, without the indentation of the fence and of the list items that hold
     it, so an indented fence's here-document closes at its delimiter, as it does for a model given the fence. A
     console fence that holds a prompt is a session, whose body is the commands markdown_sections' session_commands
     reads, without their prompts, as audit-skill reads them; its output is no Bash, so it is not checked. A fence left
-    unclosed is refused with `unclosed`, the refusal's lines, or by default as a fence the author left open."""
+    unclosed is refused as one the author left open, or, in `lf_reading`, the reading that ends a line at LF alone,
+    which runs after CommonMark's has passed every fence, as one closed only after a lone CR, where a closer added to
+    the source would open a new fence."""
     blocks: list[str] = []
     for fence in find_fences(lines):
         if fence_context(fence) != "shell":
             continue
+        if fence.closer is None and lf_reading:
+            raise SourceRefusal(
+                f"ERROR: A Bash code fence in {logical} is closed only after a lone carriage return: a reader that "
+                "ends a line at a line feed alone reads it as never closed",
+                LONE_CR_REMEDY,
+            )
         if fence.closer is None:
             raise SourceRefusal(
-                *(
-                    unclosed
-                    or (
-                        f"ERROR: Unclosed Bash code fence in {logical}",
-                        "Close the fence with the characters that open it, then retry.",
-                    )
-                )
+                f"ERROR: Unclosed Bash code fence in {logical}",
+                "Close the fence with the characters that open it, then retry.",
             )
         session = session_commands(fence, lines, awaits_more)
         commands = (
@@ -501,18 +504,10 @@ def _extract_units(staged: Staged, workspace: Path) -> list[ShellUnit]:
         # does not and still runs it as code. The LF reading drops a CRLF's CR, as such a reader's copy would, and
         # keeps a lone CR inside its line, which ShellCheck refuses. A block it finds that CommonMark's reading also
         # gives is checked once. A fence CommonMark's reading closes and the LF reading leaves open is closed only
-        # after a lone CR, where a closer added to the source would open a new fence, so it is refused by that cause.
+        # after a lone CR, so the LF reading refuses it by that cause.
         blocks = _shell_blocks(logical, text_lines(text))
-        lone_cr = (
-            f"ERROR: A Bash code fence in {logical} is closed only after a lone carriage return: a reader that ends a "
-            "line at a line feed alone reads it as never closed",
-            LONE_CR_REMEDY,
-        )
-        blocks += [
-            block
-            for block in _shell_blocks(logical, [line.removesuffix("\r") for line in text.split("\n")], lone_cr)
-            if block not in blocks
-        ]
+        lf_lines = [line.removesuffix("\r") for line in text.split("\n")]
+        blocks += [block for block in _shell_blocks(logical, lf_lines, lf_reading=True) if block not in blocks]
         for block_number, body in enumerate(blocks, start=1):
             name = f"blocks/{len(units)}.sh"
             _write(workspace / name, (SHELLCHECK_HEADER + body).encode("utf-8"))

@@ -533,7 +533,7 @@ class ShellTargetsFixtures(unittest.TestCase):
             write_fixture_tree(working, {"PSScriptAnalyzerSettings.psd1": settings})
 
             def in_working(*arguments: Any, **options: Any) -> Finished:
-                return real(*arguments, **options, cwd=working)
+                return real(*arguments, **{**options, "cwd": working})
 
             for target, line in (("tools/bad.ps1", 2), ("docs/bad.md", 3)):
                 with self.subTest(target=target):
