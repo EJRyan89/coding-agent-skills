@@ -4,8 +4,8 @@ A script that names paths, branches, solutions, or setting names in a sentence, 
 with ", ", and may end the list with ", and <n> more". A name holding a comma, a semicolon, or a double quote would
 read as two names, as the end of its clause, or as a quoted part of the sentence, and one beginning with "and " as that
 count. `listed_name` gives such a name in double quotes with JSON's escapes, as `quoted` writes it, and any other name
-as it is. Each byte Git or gh gave that is not UTF-8, which GitClient and GitHubClient decode with surrogateescape and
-JSON cannot hold, is U+FFFD inside the quotes.
+as it is. Each surrogate, which JSON cannot hold, is U+FFFD inside the quotes: a byte Git or gh gave that is not UTF-8,
+which GitClient and GitHubClient decode with surrogateescape, and a lone surrogate a Windows file name may hold.
 
 Each name is given as `line` shows it: through `flat_text` by default, for a sentence whose names are flattened one by
 one, or as it is, with `str`, for a line its printer puts through `single_line` whole, which keeps a name's spaces, so
@@ -16,22 +16,30 @@ most `limit` and counting the rest.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 
 import json_writer
 from flat_text import flat_text
-from github_client import replace_undecodable
 
 # The characters a name may not hold unquoted in a comma-separated list: the separator, the separator a sentence's
 # clauses take, and the quote a quoted name is written in.
 QUOTED_MARKS = ',;"'
 # The start of the count a list may end with, which a name beginning with it would read as.
 COUNT_START = "and "
+# Every surrogate code point, none of which UTF-8 or JSON can hold alone.
+SURROGATE = re.compile("[\ud800-\udfff]")
+CONTENT_ERRORS_ALLOWED = {
+    "quoted": (
+        "json_writer.dumps is given a str with every surrogate replaced, and a str holds no NaN, integer, or nesting, "
+        "so nothing it is given can be refused"
+    ),
+}
 
 
 def quoted(text: str) -> str:
-    """`text` in double quotes with JSON's escapes, each byte Git or gh gave that is not UTF-8 as U+FFFD."""
-    return json_writer.dumps(replace_undecodable(text)[0], ensure_ascii=False)
+    """`text` in double quotes with JSON's escapes, each surrogate as U+FFFD."""
+    return json_writer.dumps(SURROGATE.sub("\ufffd", text), ensure_ascii=False)
 
 
 def listed_name(name: str, line: Callable[[str], str] = flat_text) -> str:

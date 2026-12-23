@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import runpy
 import shlex
 import shutil
 import stat
@@ -35,6 +36,7 @@ from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
+import console
 import file_presence
 import folder_walk
 import json_reader
@@ -160,6 +162,18 @@ def run_main(*arguments: str, github: GitHubClient | None = None) -> tuple[int, 
     with redirect_stdout(output):
         code = review_document.main(list(arguments), github=github)
     return code, output.getvalue().splitlines()
+
+
+def run_entry(*arguments: str) -> tuple[object, list[str]]:
+    """Run the script as its entry point does, through console.run_main with its failure formatter: the exit code and
+    the lines printed."""
+    output = io.StringIO()
+    with redirect_stdout(output), redirect_stderr(io.StringIO()):
+        try:
+            console.run_main(lambda: review_document.main(list(arguments)), failure=review_document.failed_with_notes)
+        except SystemExit as exited:
+            return exited.code, output.getvalue().splitlines()
+    raise AssertionError("run_main returned instead of exiting")
 
 
 class FailingReader:
@@ -2971,10 +2985,16 @@ class OutputTests(DocumentTestCase):
                 mock.patch.object(review_document, "write_fixture", side_effect=error),
                 mock.patch.object(shutil, "rmtree", side_effect=denied),
             ):
-                status, lines = run_main("build", str(document), "--output", str(target))
+                status, lines = run_entry("build", str(document), "--output", str(target))
                 self.assertEqual((code, 1), (status, len(lines)), lines)
                 expected = f"{start}; left {target / 'fixture'}, which could not be removed: Permission denied; left "
                 self.assertTrue(lines[0].startswith(expected + f"{target}, which could not be removed: "), lines)
+
+    def test_the_entry_point_gives_run_main_the_formatter_that_names_the_folders_left(self) -> None:
+        with mock.patch.object(console, "run_main") as runner:
+            runpy.run_path(review_document.__file__, run_name="__main__")
+        runner.assert_called_once()
+        self.assertEqual("failed_with_notes", runner.call_args.kwargs["failure"].__name__)
 
     def test_an_interrupted_or_unexpected_failure_that_left_nothing_prints_run_main_s_own_line(self) -> None:
         document = self.root / "plan.md"
@@ -2988,7 +3008,7 @@ class OutputTests(DocumentTestCase):
                 self.subTest(error=type(error).__name__),
                 mock.patch.object(review_document, "write_fixture", side_effect=error),
             ):
-                self.assertEqual((code, [line]), run_main("build", str(document), "--output", str(target)))
+                self.assertEqual((code, [line]), run_entry("build", str(document), "--output", str(target)))
             self.assertFalse(target.exists())
 
     def test_made_folders_makes_the_folders_below_one_another_program_made_first_and_names_only_its_own(self) -> None:
@@ -3166,6 +3186,8 @@ class OutputTests(DocumentTestCase):
         document = self.root / "plan.md"
         document.write_bytes(b"# Plan\n")
         names = ["out" + chr(0x200D) + "put", "out" + chr(0x3164) + "put", "out" + chr(0x034F) + "put"]
+        # A control character, which UNQUOTABLE leaves to this check: a tab, the rest of C0, and DEL.
+        names += ["out\tput", "out\x01put", "out\x1bput", "out\x1fput", "out\x7fput"]
         if sys.platform != "win32":
             names.append("output ")
         for name in names:

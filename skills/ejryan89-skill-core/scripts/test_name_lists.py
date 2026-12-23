@@ -43,6 +43,13 @@ class ListedNameTests(unittest.TestCase):
         self.assertEqual('"a, \ufffd.md"', listed_name("a, \udcff.md"))
         self.assertEqual('"\ufffd"', quoted("\udcff"))
 
+    def test_a_lone_surrogate_a_windows_file_name_may_hold_is_u_fffd_inside_the_quotes(self) -> None:
+        # A Windows file name is UTF-16 that may hold a lone surrogate, which os.fsdecode keeps and JSON cannot hold.
+        for lone in ("\ud800", "\udbff", "\udc00", "\udc7f", "\udfff"):
+            with self.subTest(lone=f"U+{ord(lone):04X}"):
+                self.assertEqual('"\ufffd"', quoted(lone))
+                self.assertEqual('"a, \ufffd.md"', listed_name(f"a, {lone}.md"))
+
 
 class ListedNamesTests(unittest.TestCase):
     def test_names_are_joined_each_reading_as_one(self) -> None:

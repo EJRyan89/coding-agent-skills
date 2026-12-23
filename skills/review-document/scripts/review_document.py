@@ -196,7 +196,8 @@ REPORT_NAME = "report.md"
 RESOLVE_FOLDER_LIMIT = 10_000
 # What a double-quoted argument does not keep as it is in Bash or PowerShell, so an output directory whose path holds
 # one cannot be named in the PREPARE_ARGUMENTS line: each of skill-core's QUOTE_BREAKS, and a backslash, which Bash
-# reads inside double quotes as an escape before some characters.
+# reads inside double quotes as an escape before some characters. A line break and every other control character
+# are refused beside it in refuse_unquotable, by its line check and prints_as_is.
 UNQUOTABLE = frozenset(QUOTE_BREAKS) | {"\\"}
 # The fields of a fixture's pull.json a record keeps under its pull_request, which together name the reviewed document.
 REVIEWED_FIELDS = ("number", "title", "base_ref", "head_ref")
@@ -1419,6 +1420,12 @@ def left_notes(exc: BaseException) -> str:
     return f"; {flat_text('; '.join(notes))}" if notes else ""
 
 
+def failed_with_notes(exc: BaseException) -> str:
+    """The FAILED line run_main prints for an exception main does not expect, `console.failed_line`'s, followed by the
+    folders the build left, which run_main's own line would not name."""
+    return failed_line(exc) + left_notes(exc)
+
+
 def main(
     arguments: list[str] | None = None,
     git: GitClient | None = None,
@@ -1441,14 +1448,11 @@ def main(
         return 1
     except KeyboardInterrupt as exc:
         # run_main's own lines name nothing output_root notes on a build's failure: each folder the build left.
-        print(f"{INTERRUPTED_LINE}{left_notes(exc)}")
+        print(flat_text(f"{INTERRUPTED_LINE}{left_notes(exc)}"))
         return INTERRUPTED_EXIT
-    except Exception as exc:  # noqa: BLE001 - the build's last handler: an unexpected failure names the folders it left
-        print(f"{failed_line(exc)}{left_notes(exc)}")
-        return 1
     print("\n".join(single_line(line) for line in lines))
     return 1 if any(line.startswith(("UNSEARCHED ", "UNREPORTED ")) for line in lines) else 0
 
 
 if __name__ == "__main__":
-    run_main(main)
+    run_main(main, failure=failed_with_notes)
