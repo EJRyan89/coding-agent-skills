@@ -627,6 +627,7 @@ class InFolderTests(SnapshotTestCase):
             "leads_out": lambda: reader.leads_out(unread),
             "occupied": lambda: reader.occupied(unread),
             "is_link": lambda: reader.is_link(unread),
+            "link_text": lambda: reader.link_text(unread),
             "opens_as": lambda: reader.opens_as(unread, "BIG.py"),
             "listing": lambda: reader.listing(folder),
             "search": lambda: reader.search(folder, lambda _name: True),

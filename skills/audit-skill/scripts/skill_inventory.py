@@ -1446,6 +1446,11 @@ class SnapshotReader(TreeReader):
         return super().is_link(path)
 
     @override
+    def link_text(self, path: Path) -> str:
+        confine(path)
+        return super().link_text(path)
+
+    @override
     def opens_as(self, path: Path, name: str) -> bool:
         confine(path)
         return super().opens_as(path, name)
