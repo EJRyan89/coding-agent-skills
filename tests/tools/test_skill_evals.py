@@ -4843,7 +4843,7 @@ class EvaluateTests(unittest.TestCase):
         status, _ = self.evaluate(["--write", "--jobs", "1"], seams, only=["clean-change"])
         refusal = f"{self.root / 'docs'} is a link, which a write of a tracked file never goes through"
         self.assertEqual(1, status)
-        self.assertIn(f"FAILED {skill_evals.quote(f'the results file cannot be written: {refusal}')}", self.output)
+        self.assertIn(f"FAILED {skill_evals_scenarios.quote(f'the results file cannot be written: {refusal}')}", self.output)
         self.assertEqual(RESULTS_TEXT, (elsewhere / self.results.name).read_text(encoding="utf-8"))
 
     def test_every_session_starts_in_its_model_s_home_made_its_own_git_root_after_the_deployment(self) -> None:

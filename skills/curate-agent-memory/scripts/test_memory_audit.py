@@ -1112,7 +1112,7 @@ class MemoryAuditTests(unittest.TestCase):
         directory_link(self.root / "alias", self.root)
         real_readlink = os.readlink
 
-        def readlink(path: Any, *rest: Any, **options: Any) -> str:
+        def readlink(path: Any, *rest: Any, **options: Any) -> Any:
             if Path(path) == self.root / "alias":
                 raise ValueError("not a symbolic link")
             return real_readlink(path, *rest, **options)
@@ -1138,7 +1138,7 @@ class MemoryAuditTests(unittest.TestCase):
         cited = [f"{self.root.as_posix()}/above/repo/x.md", f"{self.root.as_posix()}/dim/x.md"]
         real_readlink = os.readlink
 
-        def readlink(path: Any, *rest: Any, **options: Any) -> str:
+        def readlink(path: Any, *rest: Any, **options: Any) -> Any:
             if Path(path) == self.root / "above":
                 raise PermissionError(errno.EACCES, "Permission denied", str(path))
             return real_readlink(path, *rest, **options)

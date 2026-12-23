@@ -494,7 +494,7 @@ class OutsideLinkTests(WalkTestCase):
             )
         real_readlink = os.readlink
 
-        def readlink(path: Any, *rest: Any, **options: Any) -> str:
+        def readlink(path: Any, *rest: Any, **options: Any) -> Any:
             if Path(path) == chain:
                 raise PermissionError(13, "Access is denied")
             return real_readlink(path, *rest, **options)
@@ -613,7 +613,7 @@ class UnreadableReparsePointTests(WalkTestCase):
     def unreadable(self, link: Path) -> contextlib.AbstractContextManager[Any]:
         real_readlink = os.readlink
 
-        def readlink(path: Any, *rest: Any, **options: Any) -> str:
+        def readlink(path: Any, *rest: Any, **options: Any) -> Any:
             if Path(path) == link:
                 raise ValueError("not a symbolic link")
             return real_readlink(path, *rest, **options)
