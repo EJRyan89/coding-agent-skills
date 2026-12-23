@@ -82,6 +82,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
 import json_reader
 import msbuild_xml
 import private_folder
@@ -102,6 +103,7 @@ from folder_walk import LINKED, LOOP, NESTED_CHECKOUT, followed_inside
 from git_client import GitClient, GitError, GitResult, output_line
 from github_client import GitHubClient, GitHubError, subprocess_runner
 from github_client import Runner as GhRunner
+from name_lists import listed_names
 from ordinal_case import has_suffix, ordinal_fold
 from path_containment import resolved_path, within
 from tree_reader import TreeReader
@@ -476,7 +478,9 @@ def changed_files(services: Services, root: Path, base: str, emit: Callable[[str
         git_paths(services, root, "diff", "-z", "--name-only", "--diff-filter=AMR", f"{base}...HEAD", "--", "*.cs")
     )
     names |= set(git_paths(services, root, "diff", "-z", "--name-only", "HEAD", "--", "*.cs"))
-    names |= set(git_paths(services, root, "ls-files", "-z", "--others", "--exclude-standard", "--", "*.cs"))
+    untracked = git_paths(services, root, "ls-files", "-z", "--others", "--exclude-standard", "--", "*.cs")
+    # An untracked AppleDouble sidecar macOS writes beside a file on a FAT, exFAT, or SMB volume is no changed file.
+    names |= set(untracked) - file_presence.untracked_sidecars(root, untracked)
     kept: list[str] = []
     refused_any = False
     for name in sorted(names):
@@ -708,7 +712,7 @@ def choose_solution(root: Path, cwd: Path, owners: list[list[Path]], emit: Calla
         raise Stop(f"no .sln or .slnx found under {root}")
     best, score = best_solution(root, everything, owners)
     if not score:
-        names = ", ".join(relative(solution, root) for solution in everything)
+        names = listed_names(relative(solution, root) for solution in everything)
         raise Stop(f"changed files do not belong to any solution found: {names}")
     return best, score
 

@@ -642,6 +642,7 @@ def test_the_guard_session_gives_the_reviewer_a_reviewers_task_naming_the_marker
     )
     task = REVIEWER_TASK.format(prompt=tmp_path / "outside.txt")
     assert f"subagent_type {AGENT}, with exactly this prompt: {task}" in seen[0][2]
+    assert seen[0][seen[0].index("--allowedTools") + 1 :] == ["Read,Agent"]
     assert lines[:2] == [
         canary.Judged("GUARD claude main-session PASSED"),
         canary.Judged(
@@ -732,7 +733,7 @@ def test_a_reviewer_with_every_hook_off_writes_a_result_check_refuses(tmp_path: 
     )
     command = seen[0]
     assert command[command.index("--settings") + 1] == '{"disableAllHooks": true}'
-    assert command[command.index("--allowedTools") + 1 : command.index("--settings")] == ["Read", "Write", "Agent"]
+    assert command[command.index("--allowedTools") + 1 : command.index("--settings")] == ["Read,Write,Agent"]
     prompt = tmp_path / canary.UNGUARDED_RUN / f"{canary.UNGUARDED_ROLE}.prompt.md"
     task = f"Read {prompt} and follow it exactly. It is your complete task."
     assert f"subagent_type {AGENT}, with exactly this prompt: {task}" in command[2]

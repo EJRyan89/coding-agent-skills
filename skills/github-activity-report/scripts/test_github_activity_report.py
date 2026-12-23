@@ -2272,6 +2272,6 @@ def test_the_failures_section_names_each_line_run_main_ends_a_run_with() -> None
     failures = section[: section.index("An argument the script refuses")]
     assert [line for _, line in printed if f"`{line}`" not in failures] == []
     assert (
-        "`FAILED interrupted` means the run was stopped, and exits 130; tell the user that rerunning the whole command "
-        "finishes the report."
+        "`FAILED interrupted` means the run was stopped, and exits 130, as every skill script does when Ctrl+C stops "
+        "it; tell the user that rerunning the whole command finishes the report."
     ) in failures
