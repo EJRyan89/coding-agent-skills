@@ -76,7 +76,7 @@ from github_client import GitHubClient, GitHubError, replace_undecodable, subpro
 from github_client import Runner as GhRunner
 from github_remote import github_repository
 from link_probe import is_link_or_junction, is_plain_directory, is_plain_file
-from path_containment import relative_within, within
+from path_containment import refused_in, relative_within, within
 from path_keys import name_key, path_key
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader, describe
@@ -957,7 +957,7 @@ def save_plan(path: str | Path, document: dict[str, Any]) -> None:
     folder is not the user's alone, before the plan is written. A path that is itself a link or junction is refused
     as well (`refuse_link`), before anything is written."""
     seals = seals_location()
-    if strictly_inside(str(path), str(seals)):
+    if refused_in(path, seals):  # as given and resolved, so a spelling the file system opens as the seals' is refused
         raise CleanupError(f"{path} is inside the seals folder {seals}; {SWEEP_AGAIN}")
     seal = seal_file(path)
     refuse_link(path, "plan or sweep record")
