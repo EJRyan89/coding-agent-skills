@@ -40,6 +40,7 @@ from analyzer_config import analyzer_config_lines, read_line, roslyn_lower
 from dotnet_solution import read_bounded, read_text
 from flat_text import flat_text
 from msbuild_xml import is_sdk_style, local_name
+from ordinal_case import ordinal_fold
 from review_io import CONTENT_ERRORS
 from review_records import ANALYZER_NAME_LENGTH
 from xml_reader import read_xml
@@ -63,7 +64,10 @@ CODE_STYLE_ANALYZERS = {
 MSBUILD_SUFFIXES = frozenset({".csproj", ".vbproj", ".fsproj", ".props", ".targets"})
 # Items that put an analyzer into every build they reach; a PackageVersion only pins a version centrally.
 ANALYZER_ITEMS = frozenset({"PackageReference", "GlobalPackageReference", "Analyzer"})
-ANALYZER_PACKAGE = re.compile(r"analy[sz]er", re.IGNORECASE)
+# A package that names an analyzer, and the analyzer packages that do not, each matched against the package's
+# id as NuGet compares ids, `ordinal_fold`: .NET's ordinal comparison ignoring case, under which a letter beyond
+# ASCII never equals an ASCII one, so an id spelling AsyncFixer with a long s names another package.
+ANALYZER_PACKAGE = re.compile(r"analy[sz]er")
 OTHER_ANALYZER_PACKAGES = frozenset({"asyncfixer"})
 MSBUILD_PROPERTIES = frozenset(
     {
@@ -174,6 +178,10 @@ class _Inventory:
         self.rules_truncated = False
 
     def tool(self, name: str, path: str) -> None:
+        """A tool the repository has, merged with one of the same name in any case: the inventory's own key for a tool
+        whatever its ecosystem, matched against the tool a reviewer names. Stated limit: the key casefolds, so an
+        `Analyzer` item whose file name spells a listed package with a long s merges with it, though NuGet keeps the
+        two apart; a crafted name only, which lists one tool where there are two."""
         self.tools.setdefault(name.casefold(), (name, set()))[1].add(path)
 
     def rule(self, rule: str) -> None:
@@ -247,7 +255,9 @@ def _msbuild(found: _Inventory, path: str, text: str) -> None:
             package = (element.get("Include") or "").strip()
             if name == "Analyzer" and package:
                 found.tool(PurePosixPath(package.replace("\\", "/")).stem, path)
-            elif package and (ANALYZER_PACKAGE.search(package) or package.casefold() in OTHER_ANALYZER_PACKAGES):
+            elif package and (
+                ANALYZER_PACKAGE.search(ordinal_fold(package)) or ordinal_fold(package) in OTHER_ANALYZER_PACKAGES
+            ):
                 found.tool(package, path)
         elif (
             (name in MSBUILD_PROPERTIES or name.startswith(MSBUILD_PROPERTY_PREFIXES))

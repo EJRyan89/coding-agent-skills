@@ -352,6 +352,14 @@ class InventoryTests(unittest.TestCase):
             "blank properties, properties with child elements, and unrelated properties are not settings",
         )
 
+    def test_a_package_names_an_analyzer_only_as_nuget_compares_its_id(self) -> None:
+        # NuGet compares ids with .NET's ordinal comparison ignoring case, under which a long s is no s: these two are
+        # other packages than AsyncFixer and an analyser, while an id in another ASCII case is the same package.
+        names = ("A\u017fyncfixer", "Foo.Analy\u017fer", "ASYNCFIXER", "Foo.ANALYSER")
+        references = "".join(f'<PackageReference Include="{name}" Version="1.0.0" />' for name in names)
+        paths = self.write({"App.csproj": f"<Project><ItemGroup>{references}</ItemGroup></Project>"})
+        self.assertEqual(["ASYNCFIXER", "Foo.ANALYSER"], tool_names(inventory(self.root, paths)))
+
     def test_namespaced_legacy_properties_are_read(self) -> None:
         paths = self.write(
             {
@@ -844,10 +852,12 @@ class DotnetBuildTests(unittest.TestCase):
 
     def test_a_suffix_casefolded_to_a_build_suffix_counts_as_the_stated_limit_says(self) -> None:
         # The stated limit beside in_dotnet_build: casefolding reads a long s as s, so the crafted name counts as C#
-        # source, which only lets the coverage check refuse a known rule on it. A dotless i folds to nothing it names.
+        # source, which only lets the coverage check refuse a known rule on it. A dotless i in place of the i of a
+        # name it reads leaves that name unread.
         self.assertTrue(in_dotnet_build("src/A.CS"))
         self.assertTrue(in_dotnet_build("src/A.c\u017f"))
-        self.assertFalse(in_dotnet_build("src/A.r\u0131zor"))
+        self.assertFalse(in_dotnet_build("src/.ed\u0131torconfig"))
+        self.assertFalse(in_dotnet_build("build/team.globalconf\u0131g"))
 
 
 class RuleOwnerTests(unittest.TestCase):
