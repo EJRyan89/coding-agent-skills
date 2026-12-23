@@ -493,7 +493,7 @@ REFUSALS: tuple[Row, ...] = (
             printed(
                 FOUND,
                 ("Selected 1 item (1 skill):", "  alpha"),
-                ("Rendered and validated in memory (dry run).",),
+                # The dry run's success line follows its last read of the home, so a refusal there comes first.
                 (f"ERROR: Could not finish the dry run: {REASON}", DEBUG_HINT),
             ),
         ),
