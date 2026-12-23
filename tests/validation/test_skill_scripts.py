@@ -1878,6 +1878,25 @@ class SkillScriptsFixtures(unittest.TestCase):
     def test_shell_command_extraction_marks_a_program_it_cannot_read(self) -> None:
         self.assertIn(f"{UNREAD_PROGRAM}$tool", shell_commands('xargs "$tool" foo'))
 
+    def test_the_running_bash_s_own_variable_as_the_program_word_is_read_as_bash(self) -> None:
+        # Bash sets BASH itself to the bash that runs the script, whatever the environment holds, so the word alone,
+        # braced or quoted, names Bash; any other variable, an operator, or a word built around it stays unread.
+        for program in ('"$BASH"', "$BASH", "${BASH}", '"${BASH}"'):
+            with self.subTest(program):
+                self.assertEqual({"exec", "bash"}, shell_commands(f'exec {program} "$copy" "$@"'))
+                self.assertEqual({"xargs", "bash"}, shell_commands(f"xargs {program} run.sh"))
+        refused = {
+            "$SHELL": "$SHELL",
+            "$BASH_ENV": "$BASH_ENV",
+            "${BASH:-x}": "${BASH:-x}",
+            '"$BASH"x': "$BASHx",
+            '"$BASH/x"': "$BASH/x",
+            '"$BASH$BASH"': "$BASH$BASH",
+        }
+        for program, read in refused.items():
+            with self.subTest(program):
+                self.assertEqual({"exec", f"{UNREAD_PROGRAM}{read}"}, shell_commands(f'exec {program} "$copy"'))
+
     def test_powershell_and_python_shell_readers_read_the_program_each_way_runs(self) -> None:
         sources = [
             "Start-Process rg -ArgumentList foo",
