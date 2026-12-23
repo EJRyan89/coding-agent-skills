@@ -749,8 +749,8 @@ READERS = [
         (Refused,),
         filename="deploy-meta/example.json",
         accepts={
-            "bom": "the metadata is read by skill_menu.read_source_file, as the deployer's loader reads it, with "
-            "an optional byte-order mark"
+            "bom": "the metadata is read by skill_menu.read_examined_file, as the deployer's loader reads it, "
+            "with an optional byte-order mark"
         },
     ),
     Reader(

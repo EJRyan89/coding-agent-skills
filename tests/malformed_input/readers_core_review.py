@@ -32,7 +32,7 @@ import removed_statements
 import skill_menu
 import skill_roots
 import unified_diff
-from dotnet_solution import FileRefused, read_listed_projects
+from dotnet_solution import FileRefused, read_bounded, read_listed_projects
 from github_client import CommandResult, GitHubClient, GitHubError, body_reasons, json_body
 from skill_roots import sibling_scripts
 from xml_reader import XmlRefused
@@ -78,7 +78,7 @@ def _provenance(path: Path) -> object:
 
 
 def _menu(path: Path) -> object:
-    return skill_menu.read_menu(path.parent)
+    return skill_menu.read_menu(path.parent, read_bounded)
 
 
 def _plugin_name(path: Path) -> object:
@@ -850,9 +850,25 @@ READERS = [
         (skill_menu.MenuError,),
         filename=skill_menu.SOURCE_FILE,
         accepts={
-            "bom": "source.json is read by read_source_file, as the deployer's loader reads it, with an optional "
+            "bom": "source.json is read by read_examined_file, as the deployer's loader reads it, with an optional "
             "byte-order mark"
         },
+    ),
+    Reader(
+        "skill_menu.read_source_file",
+        "json",
+        _json({"id": "example/source"}),
+        skill_menu.read_source_file,
+        (OSError, ValueError),
+        filename=skill_menu.SOURCE_FILE,
+        accepts={
+            "bom": "the deployer's loader reads source.json and deploy-meta/ with an optional byte-order mark, since a "
+            "person edits them",
+            "top_level_list": ANY_JSON,
+            "top_level_string": ANY_JSON,
+            "top_level_null": ANY_JSON,
+        },
+        open_fields=ANY_JSON,
     ),
     Reader(
         "skill_roots.plugin_name",

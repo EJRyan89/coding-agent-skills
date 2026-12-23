@@ -15,12 +15,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import dotnet_solution
 import file_presence
+import json_reader
 import skill_menu
 from skill_menu import MenuEntry, SourceMenu
 
 # Why no plugin carries an item needing SOURCE_ROOT, built so that no template token appears in a skill's files,
 # where the deployer would render one.
 LEFT_OUT = "rooted takes {" + "{SOURCE_ROOT}" + "}, which a plugin has no value for"
+
+
+def read_menu(root: Path) -> SourceMenu:
+    """The menu at `root`, each file read through audit-skill's bounded reader, as its script reads one."""
+    return skill_menu.read_menu(root, dotnet_solution.read_bounded)
+
+
+def read_examined(path: Path) -> object:
+    """A source file read as audit-skill's read_metadata reads one, through the bounded reader."""
+    return skill_menu.read_examined_file(path, dotnet_solution.read_bounded)
 
 
 def menu() -> SourceMenu:
@@ -113,7 +124,7 @@ def test_read_menu_reads_the_source_document_and_each_skills_metadata(tmp_path: 
             "dotnet-one": {"skill_deps": ["core"]},
         },
     )
-    read = skill_menu.read_menu(root)
+    read = read_menu(root)
     assert read == SourceMenu(
         "owner/fixture-skills",
         skills={
@@ -143,9 +154,9 @@ def test_read_menu_leaves_out_the_sidecar_beside_a_metadata_file_and_reads_any_o
     (root / "deploy-meta" / "._beta.json").write_text("{}", encoding="utf-8")
     (root / "deploy-meta" / "._gamma.json").write_bytes(SIDECAR_BYTES)
     with pytest.raises(skill_menu.MenuError, match=r"\._gamma\.json"):
-        skill_menu.read_menu(root)
+        read_menu(root)
     (root / "deploy-meta" / "._gamma.json").unlink()
-    assert sorted(skill_menu.read_menu(root).skills) == ["._beta", "alpha", "beta"]
+    assert sorted(read_menu(root).skills) == ["._beta", "alpha", "beta"]
 
 
 @pytest.mark.parametrize(
@@ -193,13 +204,13 @@ def test_read_menu_refuses_a_source_it_cannot_read(
     if document is None:
         (root / "source.json").unlink()
     with pytest.raises(skill_menu.MenuError, match=problem):
-        skill_menu.read_menu(root)
+        read_menu(root)
 
 
 def test_read_menu_takes_a_source_id_of_the_longest_length_the_deployer_takes(tmp_path: Path) -> None:
     # 128 characters is the longest ID the deployer takes; one more is refused, as the test above shows.
     longest = "o/" + "r" * 126
-    assert skill_menu.read_menu(write_source(tmp_path / "source", {"id": longest}, {})).source_id == longest
+    assert read_menu(write_source(tmp_path / "source", {"id": longest}, {})).source_id == longest
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
@@ -208,7 +219,7 @@ def test_read_menu_refuses_a_metadata_entry_whose_stat_fails_with_its_own_error(
     root = write_source(tmp_path / "source", {"id": "owner/repo"}, {"alpha": {}})
     (root / "deploy-meta" / "x.json").symlink_to("x.json")
     with pytest.raises(skill_menu.MenuError, match=r"deploy-meta/x\.json cannot be read: "):
-        skill_menu.read_menu(root)
+        read_menu(root)
 
 
 def test_read_menu_refuses_an_entry_whose_stat_fails_on_every_platform(tmp_path: Path) -> None:
@@ -218,7 +229,7 @@ def test_read_menu_refuses_an_entry_whose_stat_fails_on_every_platform(tmp_path:
         mock.patch.object(skill_menu, "is_metadata_file", side_effect=denied),
         pytest.raises(skill_menu.MenuError) as caught,
     ):
-        skill_menu.read_menu(root)
+        read_menu(root)
     assert str(caught.value) == f"{(root / 'deploy-meta' / 'alpha.json').as_posix()} cannot be read: {denied.strerror}"
 
 
@@ -228,7 +239,7 @@ def test_read_menu_refuses_a_metadata_folder_it_cannot_list_with_its_own_error(t
     (root / "deploy-meta").rmdir()
     (root / "deploy-meta").write_text("{}", encoding="utf-8")
     with pytest.raises(skill_menu.MenuError, match=r"deploy-meta cannot be listed: "):
-        skill_menu.read_menu(root)
+        read_menu(root)
     (root / "deploy-meta").unlink()
     (root / "deploy-meta").mkdir()
     denied = PermissionError(13, "Permission denied", str(root / "deploy-meta"))
@@ -236,7 +247,7 @@ def test_read_menu_refuses_a_metadata_folder_it_cannot_list_with_its_own_error(t
         mock.patch.object(file_presence, "matching", side_effect=denied),
         pytest.raises(skill_menu.MenuError) as caught,
     ):
-        skill_menu.read_menu(root)
+        read_menu(root)
     assert str(caught.value) == f"{(root / 'deploy-meta').as_posix()} cannot be listed: {denied.strerror}"
 
 
@@ -246,7 +257,7 @@ def test_read_menu_reads_null_names_and_null_bundles_as_none(tmp_path: Path) -> 
         {"id": "owner/repo", "bundles": None},
         {"alpha": {"skill_deps": None, "required_vars": None}},
     )
-    assert skill_menu.read_menu(root) == SourceMenu("owner/repo", skills={"alpha": MenuEntry()})
+    assert read_menu(root) == SourceMenu("owner/repo", skills={"alpha": MenuEntry()})
 
 
 def test_closure_walks_skill_deps_depth_first_once_each_past_a_cycle() -> None:
@@ -328,7 +339,7 @@ def test_read_menu_refuses_a_link_at_source_json_wherever_it_leads(tmp_path: Pat
     (root / "source.json").unlink()
     (root / "source.json").symlink_to(outside)
     with pytest.raises(skill_menu.MenuError, match=r"source\.json cannot be read: .*a link"):
-        skill_menu.read_menu(root)
+        read_menu(root)
 
 
 NOT_A_FILE = "not a file"
@@ -345,27 +356,27 @@ def test_read_menu_refuses_a_link_at_a_metadata_file_or_at_deploy_meta(tmp_path:
     refused = f"{(root / 'deploy-meta' / 'alpha.json').as_posix()} cannot be read: {LINK_REFUSED}"
     (root / "deploy-meta" / "alpha.json").symlink_to(outside / "alpha.json")
     with pytest.raises(skill_menu.MenuError) as caught:
-        skill_menu.read_menu(root)
+        read_menu(root)
     assert str(caught.value) == refused
     (root / "deploy-meta" / "alpha.json").unlink()
     (root / "deploy-meta").rmdir()
     (root / "deploy-meta").symlink_to(outside)
     with pytest.raises(skill_menu.MenuError) as caught:
-        skill_menu.read_menu(root)
+        read_menu(root)
     assert str(caught.value) == refused
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
-def test_read_source_file_refuses_a_link_at_the_file_or_at_deploy_meta(tmp_path: Path) -> None:
+def test_read_examined_file_refuses_a_link_at_the_file_or_at_deploy_meta(tmp_path: Path) -> None:
     # audit-skill's read_metadata reads a metadata file through this alone, with no listing before it.
     target = tmp_path / "target.json"
     target.write_text("{}", encoding="utf-8")
     (tmp_path / "source.json").symlink_to(target)
     with pytest.raises(OSError, match="a link"):
-        skill_menu.read_source_file(tmp_path / "source.json")
+        read_examined(tmp_path / "source.json")
     (tmp_path / "deploy-meta").symlink_to(tmp_path)
     with pytest.raises(OSError, match="a link"):
-        skill_menu.read_source_file(tmp_path / "deploy-meta" / "target.json")
+        read_examined(tmp_path / "deploy-meta" / "target.json")
 
 
 def opening_refused(pipe: Path) -> Any:
@@ -387,7 +398,7 @@ def test_read_menu_refuses_a_pipe_at_source_json_before_anything_opens_it(tmp_pa
     (root / "source.json").unlink()
     os.mkfifo(root / "source.json")  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
     with opening_refused(root / "source.json"), pytest.raises(skill_menu.MenuError) as caught:
-        skill_menu.read_menu(root)
+        read_menu(root)
     assert str(caught.value) == f"{(root / 'source.json').as_posix()} cannot be read: {NOT_A_FILE}"
 
 
@@ -399,9 +410,9 @@ def test_a_pipe_at_a_metadata_file_is_never_opened(tmp_path: Path) -> None:
     metadata = root / "deploy-meta" / "alpha.json"
     os.mkfifo(metadata)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
     with opening_refused(metadata):
-        assert "alpha" not in skill_menu.read_menu(root).skills
+        assert "alpha" not in read_menu(root).skills
         with pytest.raises(file_presence.NotAFile) as caught:
-            skill_menu.read_source_file(metadata)
+            read_examined(metadata)
     assert caught.value.strerror == NOT_A_FILE
 
 
@@ -411,6 +422,18 @@ def test_read_menu_refuses_a_source_file_larger_than_the_read_bound(tmp_path: Pa
         mock.patch.object(dotnet_solution, "READ_LIMIT_BYTES", 32),
         pytest.raises(skill_menu.MenuError, match=r"source\.json cannot be read: .*larger than the reader's bound"),
     ):
-        skill_menu.read_menu(root)
+        read_menu(root)
     with mock.patch.object(dotnet_solution, "READ_LIMIT_BYTES", 32), pytest.raises(OSError, match="larger"):
-        skill_menu.read_source_file(root / "source.json")
+        read_examined(root / "source.json")
+
+
+def test_the_deployers_read_of_a_source_file_is_json_reader_s_and_never_the_examined_one(tmp_path: Path) -> None:
+    # The deployer's loader reads through read_source_file, which keeps json_reader.read_file's own read and its waits
+    # out another process's replace on Windows; only read_menu and read_metadata take the examined read's refusals.
+    (tmp_path / "source.json").write_text('{"id": "owner/repo"}', encoding="utf-8")
+    with (
+        mock.patch.object(skill_menu, "read_examined_file", side_effect=AssertionError("the examined read")),
+        mock.patch.object(json_reader, "read_file", wraps=json_reader.read_file) as read_file,
+    ):
+        assert skill_menu.read_source_file(tmp_path / "source.json") == {"id": "owner/repo"}
+    read_file.assert_called_once_with(tmp_path / "source.json", byte_order_mark=True)

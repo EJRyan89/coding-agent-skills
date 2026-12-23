@@ -1521,7 +1521,7 @@ EXAMINED_LINK = "a link, which a reader of an examined source does not follow"
 
 def examined_json(root: Path, path: Path) -> object:
     """The JSON value of a file under `root`, the examined source or plugin, that the audit reads for a fact about the
-    skill, a plugin's manifest or a trigger scenario, as skill_menu.read_source_file reads source.json: a link at the
+    skill, a plugin's manifest or a trigger scenario, as skill_menu.read_examined_file reads source.json: a link at the
     file or at a folder between `root` and it raises FileRefused, since the source's authors choose what a link
     reaches; something other than a regular file raises NotAFile before anything opens it, a file larger than
     `dotnet_solution.READ_LIMIT_BYTES` raises FileRefused, other content raises as json_reader.loads does, and text
@@ -2611,11 +2611,12 @@ NAME_LISTS = ("shared_deps", "skill_deps", "agent_deps", "tools", "optional_tool
 def read_metadata(root: Path, name: str) -> dict[str, object] | None:
     """A skill's deploy metadata in its source tree, or None when the file is missing, is not a JSON object, or holds
     a name list of another kind than a list of names, whose names cannot then be known. The file is read by
-    skill_menu's read_source_file and a name list by its name_list, as the deployer's loader reads them, so a
-    byte-order mark is passed over, and a null name list is none, as an absent one is."""
+    skill_menu's read_examined_file through outside_bytes, which refuses a link and bounds the read, and a name list
+    by its name_list, as the deployer's loader reads them, so a byte-order mark is passed over, and a null name list is
+    none, as an absent one is."""
     confine(metadata_path(root, name))
     try:
-        metadata = skill_menu.read_source_file(metadata_path(root, name))
+        metadata = skill_menu.read_examined_file(metadata_path(root, name), outside_bytes)
     # ValueError covers a decode error, UnicodeError, an over-long integer, and nesting json_reader refuses
     except (OSError, ValueError):
         return None
@@ -2732,7 +2733,7 @@ def plugin_lines(directory: Path) -> list[str]:
     confine(root / skill_menu.SOURCE_FILE)
     confine_listing(root / skill_menu.METADATA_FOLDER)
     try:
-        carried, reasons = skill_menu.carriers(skill_menu.read_menu(root), directory.name)
+        carried, reasons = skill_menu.carriers(skill_menu.read_menu(root, outside_bytes), directory.name)
     except skill_menu.MenuError as exc:
         return [f"PLUGINS_UNREADABLE {exc}"]
     return [*(f"CARRIED_BY {name}" for name in carried), *(f"LEFT_OUT {item} {why}" for item, why in reasons.items())]
