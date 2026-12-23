@@ -1015,11 +1015,13 @@ class CrossSkillContractTests(unittest.TestCase):
         grouped = body.split("## With the Workflow tool", 1)[0]
         review = grouped.split("3. **Review.**", 1)[1].split("4. **Check**", 1)[0]
         check = grouped.split("4. **Check**", 1)[1].split("5. **Finalize**", 1)[0]
+        # "never by ending it" is the reviewer guard's prohibition: a session that ended its turn to wait for a subagent
+        # ran check in the next, where the skill's grants no longer hold. The step states it once.
         waits = re.findall(
             r"Once the subagents are started, wait for them in this turn, never by ending it: run "
             r'`wait-reviewers --runs "<run list>" --timeout (\d+)`, which waits for every run that printed '
             r"`ROLE` lines, with a command timeout of at least (\d+) minutes, again each time it prints a "
-            r"`RUNNING <selector> <id> <seconds>s` line; never end the turn to wait for a subagent\.",
+            r"`RUNNING <selector> <id> <seconds>s` line\. ",
             review,
         )
         self.assertEqual(1, len(waits), "step 3 waits for the native subagents in repeated bounded calls")
