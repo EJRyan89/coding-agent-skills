@@ -839,11 +839,12 @@ class CheckoutTests(DocumentTestCase):
         with self.assertRaises(GitError):
             review_document.committed_base("plan.md", self.root, client, text=True)
 
-    def test_a_git_failure_keeps_its_kind_and_exit_code_when_reworded(self) -> None:
-        reworded = review_document.git_failure(GitError("fatal: no", kind="not_repository", returncode=128), "read it")
+    def test_a_git_failure_keeps_its_kind_exit_code_and_stderr_when_reworded(self) -> None:
+        failed = GitError("fatal: no", kind="not_repository", returncode=128, stderr="hint: one\nfatal: no\n")
+        reworded = review_document.git_failure(failed, "read it")
         self.assertEqual(
-            ("git could not read it: fatal: no", "not_repository", 128),
-            (str(reworded), reworded.kind, reworded.returncode),
+            ("git could not read it: fatal: no", "not_repository", 128, "hint: one\nfatal: no\n"),
+            (str(reworded), reworded.kind, reworded.returncode, reworded.stderr),
         )
 
     def test_a_branch_with_no_commit_is_looked_up_in_the_checkout(self) -> None:

@@ -460,8 +460,8 @@ def tracked_name(relative: str, reader: TreeReader, git: GitClient) -> tuple[str
 
 
 def git_failure(exc: GitError, doing: str) -> GitError:
-    """A git command's failure, keeping its class and exit code, said as what could not be done."""
-    return GitError(f"git could not {doing}: {exc}", kind=exc.kind, returncode=exc.returncode)
+    """A git command's failure, keeping its class, exit code, and git's whole stderr, said as what could not be done."""
+    return GitError(f"git could not {doing}: {exc}", kind=exc.kind, returncode=exc.returncode, stderr=exc.stderr)
 
 
 def unborn(checkout: Path, git: GitClient) -> bool:
