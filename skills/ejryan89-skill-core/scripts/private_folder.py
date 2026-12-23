@@ -86,10 +86,6 @@ RUNTIME_DIRECTORY = "XDG_RUNTIME_DIR"
 # The one mode the XDG Base Directory specification allows a runtime directory: read, write, and search for its owner.
 RUNTIME_MODE = 0o700
 
-PLATFORM_ALLOWED = {
-    "os.geteuid": "the user id the folder's owner and each folder above it are compared with, which macOS and Linux "
-    "give a process and Windows does not, so user_id is None there and the folder is judged by its kind alone",
-}
 PRESENCE_ALLOWED = {
     "runtime_directory": "a runtime directory, or a folder above it, that it cannot stat is not one proven the user's "
     "own, so the temporary directory serves instead, where ensure judges the state folder before any use",

@@ -233,20 +233,26 @@ PLATFORM_PATH = re.compile(
 PLATFORM_ALLOWANCE = "PLATFORM_ALLOWED"
 # The module that defines PLATFORM_TOKENS, which names every token on purpose.
 PLATFORM_POLICY_MODULE = "tests/validation/fsops_platform.py"
-# ejryan89-skill-core's seam modules, which hold the operating-system-specific behavior a skill's script needs too, as
-# "One platform seam" in docs/design.md says: the policy leaves each whole, as it leaves platform_support, and reports
-# one that names no platform token, which no longer needs the seam. Every other module of ejryan89-skill-core is held to
-# its own PLATFORM_ALLOWED; its suites are not read, as tools/' suites under tests/tools/ are not.
+# ejryan89-skill-core's seam modules, the exceptions CLAUDE.md lists, which hold the operating-system behavior a
+# skill's script needs too, some of it naming no platform token, as path_keys.py's case folding does: the policy leaves
+# each whole, as it leaves platform_support. Every other module of ejryan89-skill-core is held to its own
+# PLATFORM_ALLOWED; its suites are not read, as tools/' suites under tests/tools/ are not, and nor are other skills'
+# scripts.
 SKILL_CORE_SEAM = frozenset(
     f"{SKILL_CORE_SCRIPTS}/{module}"
     for module in (
+        "atomic_file.py",
         "ctypes_bindings.py",
+        "device_names.py",
         "executable_locator.py",
         "file_lock.py",
         "job_tree.py",
         "link_probe.py",
+        "path_keys.py",
         "pdf_tool.py",
+        "private_folder.py",
         "process_identity.py",
+        "refusing_rename.py",
     )
 )
 PLATFORM_SUPPORT = "deployer/platform_support.py"
@@ -275,20 +281,6 @@ def _platform_remedy(name: str) -> str:
     if path_containment.posix_within(name, SKILL_CORE_SCRIPTS, strict=True):
         return "move it into one of ejryan89-skill-core's seam modules, or state why in its PLATFORM_ALLOWED"
     return f"move it behind {PLATFORM_SUPPORT}"
-
-
-def _seam_problems(root: Path) -> list[str]:
-    """Each seam module of ejryan89-skill-core that names no platform token, so it no longer needs the seam."""
-    problems: list[str] = []
-    seam = sorted(root / module for module in SKILL_CORE_SEAM)
-    present = [path for path in seam if file_presence.is_present(path, other_is_absent=True)]
-    for _, name, tree in python_trees(present, root, problems):
-        if not _platform_names(tree, {PLATFORM_ALLOWANCE}):
-            problems.append(
-                f"{name}: a seam module the platform policy leaves whole names no platform token, so it goes from "
-                "SKILL_CORE_SEAM"
-            )
-    return problems
 
 
 def _platform_names(tree: ast.Module, skipped_tables: set[str]) -> list[tuple[int, str]]:
@@ -482,10 +474,7 @@ def platform_code_problems(root: Path) -> list[str]:
             f"{name}: {PLATFORM_ALLOWANCE} allows {token}, which it no longer names"
             for token in sorted(set(allowed) - {token for _, token in names})
         ]
-    return [f"{name}:{line} names {token}; {_platform_remedy(name)}" for name, line, token in sorted(found)] + [
-        *problems,
-        *_seam_problems(root),
-    ]
+    return [f"{name}:{line} names {token}; {_platform_remedy(name)}" for name, line, token in sorted(found)] + problems
 
 
 # Calls that change the filesystem. CLAUDE.md routes every one the deployer makes through deployer/fsops.py, whose

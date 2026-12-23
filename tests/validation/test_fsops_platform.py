@@ -6,6 +6,7 @@ Each policy fails on a violating input and passes on a conforming one.
 from __future__ import annotations
 
 import ast
+import re
 import sys
 import tempfile
 import unittest
@@ -1005,8 +1006,9 @@ class FsopsPlatformFixtures(unittest.TestCase):
 
     def test_platform_policy_reads_skill_core_modules_but_its_suites_and_its_seam_modules(self) -> None:
         # ejryan89-skill-core holds platform behavior a skill's script needs too, in the seam modules CLAUDE.md names,
-        # which the policy leaves whole as it leaves platform_support; any other of its modules is held to its own
-        # PLATFORM_ALLOWED, and its suites, like tools/' suites under tests/tools/, are not read.
+        # which the policy leaves whole as it leaves platform_support, whether or not one names a token; any other of
+        # its modules is held to its own PLATFORM_ALLOWED, and its suites, like tools/' suites under tests/tools/, and
+        # other skills' scripts are not read.
         core = "skills/ejryan89-skill-core/scripts"
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -1019,6 +1021,7 @@ class FsopsPlatformFixtures(unittest.TestCase):
                     ),
                     f"{core}/stale.py": 'PLATFORM_ALLOWED = {"sys.platform": "a reason"}\n',
                     f"{core}/job_tree.py": "import ctypes\nimport sys\n\nWINDOWS = sys.platform == 'win32'\n",
+                    f"{core}/path_keys.py": "VALUE = 1\n",
                     f"{core}/test_held.py": "import sys\n\nWINDOWS = sys.platform == 'win32'\n",
                     "skills/other/scripts/tool.py": "import sys\n\nWINDOWS = sys.platform == 'win32'\n",
                 },
@@ -1032,19 +1035,15 @@ class FsopsPlatformFixtures(unittest.TestCase):
                 platform_code_problems(root),
             )
 
-    def test_platform_policy_reports_a_seam_module_that_names_no_platform_token(self) -> None:
-        # A seam module the policy leaves whole must still need the seam, so the list never outlives its reason.
-        core = "skills/ejryan89-skill-core/scripts"
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            write_fixture_tree(root, {f"{core}/job_tree.py": "VALUE = 1\n"})
-            self.assertEqual(
-                [
-                    f"{core}/job_tree.py: a seam module the platform policy leaves whole names no platform token, so "
-                    "it goes from SKILL_CORE_SEAM"
-                ],
-                platform_code_problems(root),
-            )
+    def test_the_skill_core_seam_is_the_exception_list_claude_md_gives(self) -> None:
+        # CLAUDE.md names each ejryan89-skill-core module that holds operating-system behavior a skill's script needs,
+        # such as path_keys.py's case folding, which names no platform token; the policy leaves exactly those whole.
+        text = (REPOSITORY / "CLAUDE.md").read_text(encoding="utf-8")
+        start = text.index("The exceptions are what ejryan89-skill-core holds")
+        end = text.index("A module states a sanctioned exception", start)
+        listed = re.findall(r"`([a-z_]+\.py)`", text[start:end])
+        self.assertTrue(listed)
+        self.assertEqual(sorted(listed), sorted(module.rsplit("/", 1)[1] for module in SKILL_CORE_SEAM))
 
     def test_the_skill_core_seam_names_modules_that_exist(self) -> None:
         for module in SKILL_CORE_SEAM:
