@@ -352,18 +352,31 @@ def test_read_menu_refuses_a_link_at_a_metadata_file_or_at_deploy_meta(tmp_path:
     outside.mkdir()
     (outside / "alpha.json").write_text("{}", encoding="utf-8")
     root = write_source(tmp_path / "source", {"id": "owner/repo"}, {})
-    # The listing's refusal names the entry once, with the reader's reason, as a refused metadata file's read does.
-    refused = f"{(root / 'deploy-meta' / 'alpha.json').as_posix()} cannot be read: {LINK_REFUSED}"
+    # Each refusal names the link once, with the reader's reason: the entry, or the folder before it is listed.
     (root / "deploy-meta" / "alpha.json").symlink_to(outside / "alpha.json")
     with pytest.raises(skill_menu.MenuError) as caught:
         read_menu(root)
-    assert str(caught.value) == refused
+    assert str(caught.value) == f"{(root / 'deploy-meta' / 'alpha.json').as_posix()} cannot be read: {LINK_REFUSED}"
     (root / "deploy-meta" / "alpha.json").unlink()
     (root / "deploy-meta").rmdir()
     (root / "deploy-meta").symlink_to(outside)
     with pytest.raises(skill_menu.MenuError) as caught:
         read_menu(root)
-    assert str(caught.value) == refused
+    assert str(caught.value) == f"{(root / 'deploy-meta').as_posix()} cannot be listed: {LINK_REFUSED}"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+def test_read_menu_refuses_a_linked_deploy_meta_that_holds_no_metadata(tmp_path: Path) -> None:
+    # With no file in it to refuse, a linked deploy-meta/ would read as a source with no skills, where the deployer's
+    # loader refuses the link, so the listing refuses it before it lists the folder.
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    root = write_source(tmp_path / "source", {"id": "owner/repo"}, {})
+    (root / "deploy-meta").rmdir()
+    (root / "deploy-meta").symlink_to(outside)
+    with pytest.raises(skill_menu.MenuError) as caught:
+        read_menu(root)
+    assert str(caught.value) == f"{(root / 'deploy-meta').as_posix()} cannot be listed: {LINK_REFUSED}"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")

@@ -28,6 +28,7 @@ no bounded reader of its own, since every process that loads the deployer's sour
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
@@ -417,14 +418,18 @@ def _read_bundles(menu: SourceMenu, path: Path, value: object) -> None:
 
 
 def _metadata_files(folder: Path) -> list[Path]:
-    """The metadata files of deploy-meta/ at `folder`, as is_metadata_file chooses them, in path order. A folder it
-    cannot list, something other than a folder there included, and an entry whose stat fails, such as a link to
-    itself, are each a MenuError naming that path, as _json_object refuses a file it cannot read, so MenuError is the
-    one refusal read_menu raises."""
+    """The metadata files of deploy-meta/ at `folder`, as is_metadata_file chooses them, in path order. A link or
+    junction at the folder, refused before it is listed, so one holding no metadata never reads as a source with no
+    skills, a folder it cannot list, something other than a folder there included, and an entry whose stat fails,
+    such as a link to itself, are each a MenuError naming that path, as _json_object refuses a file it cannot read, so
+    MenuError is the one refusal read_menu raises. Nothing at `folder` lists as nothing, as the deployer's loader
+    reads it."""
     try:
+        if os.path.lexists(folder) and link_probe.is_link_or_junction(folder):
+            raise LinkRefused(folder)
         found = file_presence.matching(folder, "*.json")
     except OSError as exc:
-        raise MenuError(f"{folder.as_posix()} cannot be listed: {exc.strerror or exc}") from exc
+        raise MenuError(f"{folder.as_posix()} cannot be listed: {_refusal(exc)}") from exc
     files = []
     for path in found:
         try:
