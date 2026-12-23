@@ -28,7 +28,6 @@ no bounded reader of its own, since every process that loads the deployer's sour
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
@@ -425,7 +424,7 @@ def _metadata_files(folder: Path) -> list[Path]:
     MenuError is the one refusal read_menu raises. Nothing at `folder` lists as nothing, as the deployer's loader
     reads it."""
     try:
-        if os.path.lexists(folder) and link_probe.is_link_or_junction(folder):
+        if file_presence.is_occupied(folder) and link_probe.is_link_or_junction(folder):
             raise LinkRefused(folder)
         found = file_presence.matching(folder, "*.json")
     except OSError as exc:
