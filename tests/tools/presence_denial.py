@@ -19,8 +19,9 @@ Wrap = Callable[[Callable[..., Any]], Callable[..., Any]]
 
 @contextlib.contextmanager
 def denied(target: Path, *, stat: bool = True) -> Iterator[None]:
-    """`target` cannot be listed, as a file system refuses a folder: os.scandir and os.listdir, and so Path.iterdir
-    and os.walk, raise PermissionError, and Path.glob and Path.rglob match nothing in it, as Python 3.15's do where
+    """`target` cannot be listed, as a file system refuses a folder: os.scandir and os.listdir, and so Path.iterdir,
+    raise PermissionError, os.walk yields nothing for it, passing the error to its onerror when given one, and
+    Path.glob and Path.rglob match nothing in it, as Python 3.15's do where
     iterdir raises. With `stat`, its stat is refused too: Path.stat, os.stat, and os.lstat raise, and Path.exists,
     is_file, and is_dir and the os.path predicates answer False, as from Python 3.14 on."""
 

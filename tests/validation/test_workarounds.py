@@ -304,6 +304,11 @@ def test_a_write_to_a_not_read_table_after_its_own_assignment_fails(write: str) 
         "def add(**NOT_READ: str) -> None:\n    NOT_READ['x'] = ''\n",
         "ADD = lambda NOT_READ: NOT_READ.update(x='')\n",
         "class Reader:\n    def add(self, NOT_READ: dict[str, str]) -> None:\n        NOT_READ['x'] = ''\n",
+        # A type parameter binds the name in its function or class, and a class's in the methods it defines too.
+        "def add[NOT_READ]() -> None:\n    NOT_READ['x'] = ''\n",
+        "def add[*NOT_READ]() -> None:\n    NOT_READ.update(x='')\n",
+        "class Reader[**NOT_READ]:\n    NOT_READ['x'] = ''\n",
+        "class Reader[NOT_READ]:\n    def add(self) -> None:\n        NOT_READ['x'] = ''\n",
         "REASONS = list(NOT_READ.values()) + [NOT_READ.copy()]\n",
         "KNOWN = NOT_READ.__contains__('coproc') and NOT_READ.__getitem__('coproc') and NOT_READ.__len__()\n",
         "COPY = dict(NOT_READ)\n",
