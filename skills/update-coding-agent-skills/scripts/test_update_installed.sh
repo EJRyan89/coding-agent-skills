@@ -343,16 +343,17 @@ case "${OSTYPE:-}" in
     mkdir -p "$FIXTURE/wsl tmp"
     for WINDOWS_CLONE in 'C:\src\coding-agent-skills' 'd:/work/coding agent skills' '//server/share/skills' \
       '\\server\share\skills' 'coding-agent-skills'; do
+      REFUSAL="FAILED WSL's bash updates only a clone named by an absolute POSIX path, and $WINDOWS_CLONE is not one;"
+      REFUSAL+=" for a Windows clone, run update.sh with Git Bash"
       TMPDIR="$FIXTURE/wsl tmp" WSL_DISTRO_NAME=Ubuntu run_subject "$WINDOWS_CLONE" main
-      expect_failed "FAILED WSL's bash cannot update the Windows clone $WINDOWS_CLONE; run update.sh with Git Bash" \
-        "WSL and a Windows clone"
+      expect_failed "$REFUSAL" "WSL and a Windows clone"
+      [ "$OUTPUT" = "$REFUSAL" ] || fail "WSL and a Windows clone: expected exactly '$REFUSAL', got: $OUTPUT"
       expect_nothing_run "WSL and a Windows clone"
       [ -z "$(ls -A "$FIXTURE/wsl tmp")" ] ||
         fail "WSL and a Windows clone: temporary copy left behind: $(ls -A "$FIXTURE/wsl tmp")"
       # Under WSL's bash the remedy is Git Bash whatever its Python does, so the refusal comes before the Python check.
       TMPDIR="$FIXTURE/wsl tmp" WSL_DISTRO_NAME=Ubuntu PATH="$NO_PYTHON:$PATH" run_subject "$WINDOWS_CLONE" main
-      expect_failed "FAILED WSL's bash cannot update the Windows clone $WINDOWS_CLONE; run update.sh with Git Bash" \
-        "WSL, a Windows clone, and a Python that cannot start"
+      expect_failed "$REFUSAL" "WSL, a Windows clone, and a Python that cannot start"
       if [ -z "${WSL_DISTRO_NAME:-}" ] && [ ! -e /proc/sys/fs/binfmt_misc/WSLInterop ]; then
         run_subject "$WINDOWS_CLONE" main
         case "$OUTPUT" in

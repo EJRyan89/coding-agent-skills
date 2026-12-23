@@ -113,7 +113,8 @@ if [ -n "${WSL_DISTRO_NAME:-}" ] || [ -e /proc/sys/fs/binfmt_misc/WSLInterop ]; 
   case "$1" in
     / | /[!/]*) ;;
     *)
-      echo "FAILED WSL's bash cannot update the Windows clone $1; run update.sh with Git Bash"
+      echo "FAILED WSL's bash updates only a clone named by an absolute POSIX path, and $1 is not one;" \
+        "for a Windows clone, run update.sh with Git Bash"
       exit 1
       ;;
   esac
