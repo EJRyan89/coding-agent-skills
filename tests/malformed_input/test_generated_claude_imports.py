@@ -44,6 +44,7 @@ from reader_table import REPOSITORY
 sys.path.insert(0, str(REPOSITORY))
 sys.path.insert(0, str(REPOSITORY / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
 from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("audit-ai-config")))
@@ -113,7 +114,7 @@ def test_claude_code_s_loads_are_recorded_for_every_recorded_document_once() -> 
     texts = [text for document in CLAUDE_CODE_LOADS if isinstance(text := document["text"], str)]
     assert len(texts) == len(set(texts)) == len(CLAUDE_CODE_LOADS)
     assert sorted(texts) == sorted(recorded_forms().values())
-    assert sorted(path.name for path in FIXTURES.iterdir()) == ["claude-code-loads.json", "port-acceptance.json"]
+    assert [path.name for path in file_presence.listed(FIXTURES)] == ["claude-code-loads.json", "port-acceptance.json"]
 
 
 # A version as the README writes one.

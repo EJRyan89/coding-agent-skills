@@ -2499,7 +2499,7 @@ def base_of(scenario: Scenario) -> Path:
 
 def design_document(scenario: str) -> Path:
     """The design document a review-prs design scenario's change adds."""
-    (path,) = (REVIEW_PRS / scenario / "head" / "docs" / "design").glob("*.md")
+    (path,) = file_presence.matching(REVIEW_PRS / scenario / "head" / "docs" / "design", "*.md")
     return path.resolve()
 
 
@@ -3307,8 +3307,8 @@ class ReviewerScenarioTests(unittest.TestCase):
         # Each scoped expectation reaches its reviewer, and each finding and no_finding_above that names paths sits on
         # added lines of its fixture's change.
         scoped = set()
-        for skill_folder in skill_evals_scenarios.SCENARIO_ROOT.iterdir():
-            for folder in skill_folder.iterdir():
+        for skill_folder in file_presence.listed(skill_evals_scenarios.SCENARIO_ROOT):
+            for folder in file_presence.listed(skill_folder):
                 if not (folder / "scenario.json").is_file():
                     continue
                 spec = json.loads((folder / "scenario.json").read_text(encoding="utf-8"))
@@ -6218,7 +6218,7 @@ def test_only_python_is_held_in_review_repository_s_fixtures_and_every_python_fi
     # Validation lints and type-checks the Python under tests/, each module by its bare name, so a fixture's Python
     # would shadow this repository's module of the same name; held, it is restored only in a run's copy.
     held_ending = skill_evals_scenarios.HELD
-    files = [path for path in REVIEW_REPOSITORY.rglob("*") if path.is_file()]
+    files = [path for path in file_presence.matching(REVIEW_REPOSITORY, "**/*") if path.is_file()]
     assert [path for path in files if path.suffix == ".py"] == []
     held = [path for path in files if path.name.endswith(held_ending)]
     assert REVIEW_REPOSITORY / "write-before-refusal" / "head" / "deployer" / f"install.py{held_ending}" in held

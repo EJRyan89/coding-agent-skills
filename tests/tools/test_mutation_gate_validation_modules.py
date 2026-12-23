@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "validation"))
 
+import file_presence
 import job_selection
 from job_selection import importers, python_imports, reached_suites
 from suite_names import is_suite_name
@@ -33,7 +34,9 @@ POLICY_PROBE = "tests/validation/upgrade_notes.py"
 def validation_modules(folder: Path) -> list[str]:
     """The names of a folder's Python modules that are not suites or a conftest.py."""
     return sorted(
-        path.name for path in folder.glob("*.py") if not is_suite_name(path.name) and path.name != "conftest.py"
+        path.name
+        for path in file_presence.matching(folder, "*.py")
+        if not is_suite_name(path.name) and path.name != "conftest.py"
     )
 
 

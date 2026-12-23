@@ -28,6 +28,7 @@ from skill_roots import sibling_scripts
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "validation"))
 
+import file_presence
 import frontmatter as skill_frontmatter
 import review_batches
 import review_guard
@@ -219,7 +220,10 @@ class CrossSkillContractTests(unittest.TestCase):
         mapping = next(line for line in contract.splitlines() if "as Claude adapter names" in line)
         mapped = set(re.findall(r"`([A-Za-z]+)`", mapping))
         granted: set[str] = set()
-        for path in [*(REPOSITORY_ROOT / "skills").glob("*/SKILL.md"), *(REPOSITORY_ROOT / "agents").glob("*.md")]:
+        for path in [
+            *(REPOSITORY_ROOT / "skills").glob("*/SKILL.md"),
+            *file_presence.matching(REPOSITORY_ROOT / "agents", "*.md"),
+        ]:
             document = skill_frontmatter.read(path)
             for key in ("allowed-tools", "tools"):
                 if key in document:
@@ -256,7 +260,7 @@ class CrossSkillContractTests(unittest.TestCase):
         # A hidden dependency loads no description into any session and is never started directly.
         hidden = sorted(
             path.stem
-            for path in (REPOSITORY_ROOT / "deploy-meta").glob("*.json")
+            for path in file_presence.matching(REPOSITORY_ROOT / "deploy-meta", "*.json")
             if json.loads(path.read_text(encoding="utf-8")).get("selectable") is False
         )
         self.assertEqual(["ejryan89-code-review-core", "ejryan89-skill-core"], hidden)
@@ -275,7 +279,7 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn("audit-skill <name>", change_skill)
         self.assertIn("SCOPE source", change_skill)
         script = REPOSITORY_ROOT / "skills/audit-skill/scripts/skill_inventory.py"
-        names = sorted(path.stem for path in (REPOSITORY_ROOT / "deploy-meta").glob("*.json"))
+        names = sorted(path.stem for path in file_presence.matching(REPOSITORY_ROOT / "deploy-meta", "*.json"))
         self.assertIn("audit-skill", names)
         with tempfile.TemporaryDirectory() as home:
             # A deployed copy in the home must not win over the source.
@@ -340,7 +344,7 @@ class CrossSkillContractTests(unittest.TestCase):
         # Each run calls a model, so neither the runner nor a policy check may start it.
         runner = [
             REPOSITORY_ROOT / "tests/run_validation.py",
-            *sorted((REPOSITORY_ROOT / "tests/validation").glob("*.py")),
+            *file_presence.matching(REPOSITORY_ROOT / "tests/validation", "*.py"),
         ]
         self.assertGreater(len(runner), 1)
         for path in runner:
@@ -358,7 +362,7 @@ class CrossSkillContractTests(unittest.TestCase):
         # Each run calls a model, so neither the runner nor a policy check may start it.
         runner = [
             REPOSITORY_ROOT / "tests/run_validation.py",
-            *sorted((REPOSITORY_ROOT / "tests/validation").glob("*.py")),
+            *file_presence.matching(REPOSITORY_ROOT / "tests/validation", "*.py"),
         ]
         for path in runner:
             with self.subTest(path=path.name):
