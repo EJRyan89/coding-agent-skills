@@ -1057,14 +1057,17 @@ TREE_READ_ALLOWED = {
         "the bytes of a file outside the examined folder: a Markdown file the skill names outside it (OUTSIDE_READ), a "
         "file the user names to scan, a .agents/skills shim locate compares, a runtime prompt's sample and the source "
         "files it names, an agent definition or a plugin's hooks file beside the skill's root, and a script a command "
-        "runs from the repository root or another skill, or ejryan89-skill-core's; a file of the folder is read "
-        "through its reader",
+        "runs from the repository root or another skill, or ejryan89-skill-core's, and the source tree's source.json "
+        "and deploy-meta/ files, which skill_menu's read_examined_file reads through it after refusing a link; a file "
+        "of the folder is read through its reader",
         (
             "measure_sample",
             "named_bytes",
             "outside_lines",
             "outside_text",
             "plugin_hooks",
+            "plugin_lines",
+            "read_metadata",
             "scanned_texts",
             "setting_lines",
         ),
