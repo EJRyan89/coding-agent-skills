@@ -216,11 +216,12 @@ the rules validation enforces.
 
 The `Mutation gate` job of the `Mutation` workflow is not a required check, and it runs once a pull request is ready,
 never on a push to it: when the pull request opens or reopens other than as a draft, and when a draft is marked ready,
-as [Pull requests](#pull-requests) says. A draft's opening starts none of its jobs. To run it again on a later head,
-mark the pull request a draft and ready again; re-running a run's jobs replays its event, and so tests the commit
-that run tested. Its summary ends by naming the pull request's head it tested, merged into the base as the commit
-the run checked out, and GitHub shows the run's checks on that head alone, so after a later push the summary is the
-record of the head it names, not of the new one. It mutates
+as [Pull requests](#pull-requests) says. A draft's opening starts none of its jobs. Closing or merging a pull request
+cancels its run, and a merge train's run makes no mutants, since each of its members had its own gate. To run it
+again on a later head, mark the pull request a draft and ready again; re-running a run's jobs replays its event, and so
+tests the commit that run tested. Its summary ends by naming the pull request's head it tested, merged into the base
+as the commit the run checked out, and GitHub shows the run's checks on that head alone, so after a later push the
+summary is the record of the head it names, not of the new one. It mutates
 the lines the pull request adds or changes in each Python module under `deployer/`, `tools/`, a skill's `scripts/`, or a
 repository skill's `scripts/`, and in each validation policy directly under `tests/validation/`, whose fixture suite
 `tests/validation/test_<module>.py` reaches it, and in each validation program directly under `tests/`, such as

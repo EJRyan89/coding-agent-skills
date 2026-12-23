@@ -240,12 +240,14 @@ SECRET_REFERENCE = re.compile(r"\bsecrets\b", re.IGNORECASE)
 # event_name and workflow are fixed by the event and the workflow file, and ref, for the triggers the workflows take,
 # is refs/heads/main, refs/pull/<number>/merge, or the branch a writer dispatched on. The rest of the context carries
 # the token and the event payload, which an expression would paste into the step, so a step reads the payload from the
-# file GITHUB_EVENT_PATH names instead.
+# file GITHUB_EVENT_PATH names instead, as mutation.yml's select step reads a pull request's head branch.
 GITHUB_FIELDS = frozenset({"event_name", "ref", "workflow"})
 # The paths below the event payload an expression may read, each whole, with nothing below it. A pull request's `draft`
 # is a boolean, so it carries no text into a step: its author can set it, and mutation.yml reads it only to skip a
-# draft's opening.
-GITHUB_EVENT_PATHS = frozenset({("event", "pull_request", "draft")})
+# draft's opening. An event's `action` is the activity GitHub names, such as `opened` or `closed`, from a set GitHub
+# fixes, so it holds no text a pull request's author writes, and mutation.yml reads it to keep a close's run to its
+# one job.
+GITHUB_EVENT_PATHS = frozenset({("event", "pull_request", "draft"), ("event", "action")})
 # One token of an expression: a string literal, a name, a number, or an operator. Anything else is unreadable.
 EXPRESSION_TOKEN = re.compile(
     r"\s*(?:'(?:[^']|'')*'|(?P<name>[A-Za-z_][A-Za-z0-9_-]*)|\d+(?:\.\d+)?|==|!=|<=|>=|&&|\|\||[.()\[\],!<>*])\s*"
@@ -2404,7 +2406,10 @@ MUTATION_MUTANTS = {"name": "mutation-mutants", "path": "mutation"}
 MUTATION_DEAL = {"name": "mutation-deal", "path": "mutation"}
 # The select job names each leg's reach shards, and the deal job each leg's shards of mutants.
 MUTATION_OUTPUTS = {
-    "select": {f"{leg}_reach": f"${{{{ steps.select.outputs.{leg}_reach }}}}" for leg in ("linux", "windows")},
+    "select": {
+        **{f"{leg}_reach": f"${{{{ steps.select.outputs.{leg}_reach }}}}" for leg in ("linux", "windows")},
+        "merge_train": "${{ steps.select.outputs.merge_train }}",
+    },
     "deal": {leg: f"${{{{ steps.deal.outputs.{leg} }}}}" for leg in ("linux", "windows")},
 }
 
@@ -2412,9 +2417,16 @@ MUTATION_OUTPUTS = {
 MUTATION_SHARD = "${{ matrix.shard }}"
 # The gate runs once a pull request is ready: when it opens or reopens ready, or a draft is marked ready, and never on
 # a push to it, which Validation alone runs on. A draft opens and reopens without it, so the select job skips one, and
-# the legs, which need that job, skip with it.
-MUTATION_TRIGGERS = ["opened", "reopened", "ready_for_review"]
-MUTATION_NOT_DRAFT = "${{ !github.event.pull_request.draft }}"
+# the legs, which need that job, skip with it. Closing or merging a pull request starts a run too, whose concurrency
+# group, the pull request's, cancels the earlier run, which nobody reads once the pull request is closed: the select
+# job and the join skip a close, and its one job, the closed job, does nothing and is not named as the gate, so it
+# reports no verdict. A merge train's select job selects nothing, since its members each had their own gate and it
+# adds no lines of its own, and names it in its merge_train output, on which the deal and the join skip; it reads the
+# train's branch from the event payload, never through an expression, as GITHUB_FIELDS says.
+MUTATION_TRIGGERS = ["opened", "reopened", "ready_for_review", "closed"]
+MUTATION_SELECT_IF = "${{ !github.event.pull_request.draft && github.event.action != 'closed' }}"
+MUTATION_NOT_TRAIN = "needs.select.outputs.merge_train != 'true'"
+MUTATION_CONCURRENCY = {"group": "${{ github.workflow }}-${{ github.ref }}", "cancel-in-progress": "true"}
 MUTATION_VERDICT_PATH = "mutation/verdict"
 # The order of a job's steps that runs suites, before its own downloads: each action by its name after actions/, and
 # each script as `run`.
@@ -2514,7 +2526,7 @@ MUTATION_JOBS: dict[str, dict[str, object]] = {
     "select": {
         "name": "Mutation gate mutants",
         "needs": None,
-        "if": MUTATION_NOT_DRAFT,
+        "if": MUTATION_SELECT_IF,
         "runs-on": "ubuntu-latest",
         "strategy": None,
         "timeout-minutes": "15",
@@ -2552,9 +2564,9 @@ MUTATION_JOBS: dict[str, dict[str, object]] = {
     "deal": {
         "name": "Mutation gate deal",
         "needs": ["select", "reach-linux", "reach-windows"],
-        # It runs whatever the reach shards did, but only once the select job made a selection, which a draft's did
-        # not.
-        "if": "${{ !cancelled() && needs.select.result == 'success' }}",
+        # It runs whatever the reach shards did, but only once the select job made a selection, which a draft's and a
+        # close's did not, and never for a merge train, whose selection is empty.
+        "if": f"${{{{ !cancelled() && needs.select.result == 'success' && {MUTATION_NOT_TRAIN} }}}}",
         "strategy": None,
         "runs-on": "ubuntu-latest",
         "timeout-minutes": "15",
@@ -2583,8 +2595,12 @@ MUTATION_JOBS: dict[str, dict[str, object]] = {
     "mutation": {
         "name": "Mutation gate",
         "needs": ["select", "deal", "linux", "windows"],
-        # It runs whatever the legs did, but never for a draft, whose select job and legs skipped.
-        "if": "${{ !cancelled() && !github.event.pull_request.draft }}",
+        # It runs whatever the legs did, but never for a draft or a close, whose select job and legs skipped, nor for a
+        # merge train, which has nothing to judge.
+        "if": (
+            "${{ !cancelled() && !github.event.pull_request.draft && github.event.action != 'closed' "
+            f"&& {MUTATION_NOT_TRAIN} }}}}"
+        ),
         "strategy": None,
         "runs-on": "ubuntu-latest",
         "timeout-minutes": "15",
@@ -2606,6 +2622,23 @@ MUTATION_JOBS: dict[str, dict[str, object]] = {
                 "steps.join.outputs.verdict != ''",
             ]
         ],
+    },
+    "closed": {
+        "name": "Mutation run closed",
+        "needs": None,
+        "if": "${{ github.event.action == 'closed' }}",
+        "strategy": None,
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": "5",
+        "checkout": [],
+        "python": [],
+        "scripts": [["echo \"This run's group cancels the pull request's earlier run.\""]],
+        "shells": [None],
+        "envs": [None],
+        "ids": [],
+        "order": ["run"],
+        "artifacts": [],
+        "caches": [],
     },
 }
 
@@ -2652,7 +2685,8 @@ def _mutation_job_shape(job: dict[str, Node]) -> dict[str, object]:
 
 def mutation_job_problems(workflow: str) -> list[str]:
     """Report how mutation.yml departs from the mutation gate: run once a pull request is ready, on its opening or
-    reopening when it is not a draft and when a draft is marked ready, but not on a push or an edit of its text, as the
+    reopening when it is not a draft and when a draft is marked ready, but not on a push or an edit of its text, and on
+    its close in the pull request's concurrency group, MUTATION_CONCURRENCY, which cancels the earlier run, as the
     jobs MUTATION_JOBS gives, in its order, each with its name, none the required check's, its dependencies and
     condition, matrix, runner, time limit, checkout, Python, scripts, step ids, the order of its steps, its artifact and
     cache steps, and each script's own `env`, and the select job's and the deal job's outputs listing each leg's reach
@@ -2665,6 +2699,9 @@ def mutation_job_problems(workflow: str) -> list[str]:
     types = _mapping(tree, "on", "pull_request").get("types")
     if types != MUTATION_TRIGGERS:
         problems.append(f"the gate runs on pull request events {types}, not {', '.join(MUTATION_TRIGGERS)}")
+    concurrency = _mapping(tree, "concurrency")
+    if concurrency != MUTATION_CONCURRENCY:
+        problems.append(f"the workflow's concurrency is {concurrency}, not {MUTATION_CONCURRENCY}")
     jobs = _mapping(tree, "jobs")
     if list(jobs) != list(MUTATION_JOBS):
         return [*problems, f"the workflow's jobs are {list(jobs)}, not {list(MUTATION_JOBS)}"]

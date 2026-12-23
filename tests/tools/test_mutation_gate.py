@@ -8207,3 +8207,80 @@ def test_a_scratch_folder_left_behind_names_its_first_ten_entries_in_order_and_c
         listed = mutation_gate.left_entries(folder)
     shown = ", ".join(f"e{index:02d} (modified 2001-09-09T01:46:40Z)" for index in range(10))
     assert listed == f"its entries: {shown}, and 2 more"
+
+
+def train_event(temporary: Path, branch: object) -> dict[str, str]:
+    """The step's environment on GitHub: its outputs file, and an event payload whose pull request's head branch is
+    `branch`, or that holds no head branch when `branch` is None."""
+    pull_request: dict[str, object] = {"number": 7} if branch is None else {"number": 7, "head": {"ref": branch}}
+    event = temporary / "event.json"
+    event.write_text(json.dumps({"action": "ready_for_review", "pull_request": pull_request}), encoding="utf-8")
+    return {"GITHUB_OUTPUT": str(temporary / "outputs.txt"), "GITHUB_EVENT_PATH": str(event)}
+
+
+def test_a_merge_train_selects_nothing_and_names_itself_in_the_step_outputs() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        environment = train_event(Path(temporary), "chore/merge-train-12")
+        folder = Path(temporary) / "handed on"
+        with (
+            mock.patch.object(Gate, "selection", side_effect=AssertionError("a train makes no mutants")),
+            mock.patch.object(Gate, "version", return_value="9.9.9"),
+            mock.patch("sys.stdout", io.StringIO()) as log,
+        ):
+            assert mutation_gate.main(["select", str(folder)], environment) == 0
+        outputs = Path(environment["GITHUB_OUTPUT"]).read_text(encoding="utf-8")
+        selected = read_selection(folder / "mutants.json")
+    assert outputs == "linux_reach=[]\nwindows_reach=[]\nmerge_train=true\n"
+    assert selected == Selected("origin/main", "9.9.9", ())
+    assert log.getvalue() == (
+        "chore/merge-train-12 is a merge train, whose members each had their own gate and which adds no lines of its "
+        "own, so it makes no mutants\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        pytest.param("fix/merge-train-guard", id="a branch that names a train only after its kind"),
+        pytest.param("chore/merge-trains", id="a branch that starts like a train's prefix"),
+        pytest.param("Chore/Merge-Train-3", id="a train's prefix in another case"),
+    ],
+)
+def test_a_pull_request_that_is_no_merge_train_is_selected_as_before(branch: object) -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        environment = train_event(Path(temporary), branch)
+        with (
+            mock.patch.object(Gate, "selection", return_value=deal_selection([1])),
+            mock.patch("sys.stdout", io.StringIO()),
+        ):
+            assert mutation_gate.main(["select", str(Path(temporary) / "handed on")], environment) == 0
+        outputs = Path(environment["GITHUB_OUTPUT"]).read_text(encoding="utf-8")
+    assert outputs == "linux_reach=[1, 2]\nwindows_reach=[]\n"
+
+
+@pytest.mark.parametrize(
+    ("payload", "refusal"),
+    [
+        pytest.param(None, "event.json cannot be read", id="no payload"),
+        pytest.param(b"{", "event.json cannot be read", id="a payload that is no JSON"),
+        pytest.param(b"[]", "event.json", id="a payload that is no object"),
+        pytest.param(b'{"pull_request": {"number": 7}}', "event.json.pull_request.head", id="no head branch"),
+        pytest.param(
+            b'{"pull_request": {"head": {"ref": ["chore/merge-train-3"]}}}',
+            "event.json.pull_request.head.ref",
+            id="a head branch that is no text",
+        ),
+    ],
+)
+def test_an_event_payload_the_select_step_cannot_read_stops_it_naming_the_payload(
+    payload: bytes | None, refusal: str
+) -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        event = Path(temporary) / "event.json"
+        if payload is not None:
+            event.write_bytes(payload)
+        with (
+            mock.patch.object(Gate, "selection", side_effect=AssertionError("a refused payload makes no mutants")),
+            pytest.raises(mutation_gate.RecordError, match=re.escape(refusal)),
+        ):
+            mutation_gate.main(["select", str(Path(temporary) / "handed on")], {"GITHUB_EVENT_PATH": str(event)})
