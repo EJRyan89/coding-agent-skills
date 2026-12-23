@@ -1951,6 +1951,24 @@ or removed fails validation until its pattern follows it.
   its suite makes no temporary folder through pytest.
 - **Examples:** #3317, a suite whose tests all passed failing at session end on a macOS leg.
 
+### Advice for every platform but Windows says what holds on macOS
+
+- **Rule:** A branch, hint, or sentence that covers every platform but Windows says what holds on macOS and on Linux,
+  naming each where they differ: the package that meets a floor, a command's name, a path, and a tool's options. A
+  script a user's Bash runs keeps to the Bash 3.2 macOS ships as `/bin/bash` and to the options macOS's BSD utilities
+  read.
+- **Why:** Advice written for Linux into the branches Windows does not take reached macOS unchanged once macOS was
+  claimed: a distribution's Poppler and the Xpdf tools where Homebrew's Poppler meets the floor, `python3` notes that
+  named Linux alone, and a Bash 4 expansion macOS's `/bin/bash` refuses.
+- **Use:** `platform_siblings:listing`, the branches and sentences that cover every platform but Windows and name
+  Linux alone, for the session to judge, since a Linux-only fact there is often right.
+- **Guard:** `tests/validation/shell_targets.py::ShellTargetsPolicies::test_shell_scripts_use_no_bash_4_form_and_no_option_only_gnu_s_utilities_read`
+- **Search for:** `rg -n 'sys\.platform (?:==|!=) "win32"|os\.name (?:==|!=) "nt"|WINDOWS' -g '*.py'`, each branch
+  that covers every platform but Windows read for `Linux`, `distribution`, `apt`, `/proc/`, `xdg-open`, or
+  `systemctl` with no macOS term; `rg -n -i 'on linux' -g '*.md'` in a sentence that also names Windows, `python3`, or
+  a `bin/` path, and no macOS term.
+- **Examples:** #4275
+
 ## Prompt patterns
 
 These patterns are about the prompts that do the work: a skill's steps and description, a reviewer's instructions,

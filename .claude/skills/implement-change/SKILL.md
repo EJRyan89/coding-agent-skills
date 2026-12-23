@@ -4,7 +4,7 @@ description: >-
   Procedure for making a change in a repository that publishes an implementation profile
   (docs/implementing-changes.md), from the worktree and the plan to the pull request. Use it when asked to implement
   an issue or make a change in such a repository.
-allowed-tools: ["Bash(python -B .claude/skills/implement-change/scripts/pull_request.py *)", "PowerShell(python -B .claude/skills/implement-change/scripts/pull_request.py *)", "Bash(python -B .claude/skills/implement-change/scripts/lessons_patterns.py *)", "PowerShell(python -B .claude/skills/implement-change/scripts/lessons_patterns.py *)", "Bash(python -B .claude/skills/implement-change/scripts/fix_brief.py *)", "PowerShell(python -B .claude/skills/implement-change/scripts/fix_brief.py *)", "Bash(python -B .claude/skills/implement-change/scripts/local_checks.py *)", "PowerShell(python -B .claude/skills/implement-change/scripts/local_checks.py *)", "Bash(git merge-base --is-ancestor *)", "PowerShell(git merge-base --is-ancestor *)", "Bash(git tag --contains *)", "PowerShell(git tag --contains *)", "Bash(git show --stat *)", "PowerShell(git show --stat *)", "Bash(git log --oneline *)", "PowerShell(git log --oneline *)"]
+allowed-tools: ["Bash(python -B .claude/skills/implement-change/scripts/pull_request.py *)", "PowerShell(python -B .claude/skills/implement-change/scripts/pull_request.py *)", "Bash(python -B .claude/skills/implement-change/scripts/lessons_patterns.py *)", "PowerShell(python -B .claude/skills/implement-change/scripts/lessons_patterns.py *)", "Bash(python -B .claude/skills/implement-change/scripts/platform_siblings.py *)", "PowerShell(python -B .claude/skills/implement-change/scripts/platform_siblings.py *)", "Bash(python -B .claude/skills/implement-change/scripts/fix_brief.py *)", "PowerShell(python -B .claude/skills/implement-change/scripts/fix_brief.py *)", "Bash(python -B .claude/skills/implement-change/scripts/local_checks.py *)", "PowerShell(python -B .claude/skills/implement-change/scripts/local_checks.py *)", "Bash(git merge-base --is-ancestor *)", "PowerShell(git merge-base --is-ancestor *)", "Bash(git tag --contains *)", "PowerShell(git tag --contains *)", "Bash(git show --stat *)", "PowerShell(git show --stat *)", "Bash(git log --oneline *)", "PowerShell(git log --oneline *)"]
 ---
 
 # Implementing a change
@@ -24,6 +24,14 @@ Start from an issue the user hands over or a need they describe; an open issue a
 ## 3. Bug class
 
 For a defect, find its class before planning the fix: the same pattern elsewhere, the other callers of the same reader or writer, and its twin in another shell or runtime. Fix each sibling in the same change, or file a follow-up issue for it and name that issue in the pull request. Fixing only the named instance leaves the rest to be found again.
+
+For a defect in platform-specific code or prose, list the branches and sentences that cover every platform but Windows and name Linux alone, over the change's files and then, for the class, with no path, over every tracked Python and Markdown file:
+
+```bash
+python -B .claude/skills/implement-change/scripts/platform_siblings.py '<path>'
+```
+
+It prints a `LINUX_ONLY <path>:<lines> branch <test> <terms>` line for each Python branch, a `LINUX_ONLY <path>:<line> sentence <terms> <sentence>` line for each Markdown sentence, `UNREAD <path> <reason>` for a file it could not read, and `NOTHING_PAIRED` when it lists nothing; a last line `FAILED <reason>` is a stop to report. A Linux-only fact is often right, so judge each line: give macOS its own branch or words where it differs, and name each sibling in the pull request's `Siblings:` line.
 
 When the issue's `## Introduced` section names a fix as the change that wrote the defect, follow *Pull requests*' rule against patching on top of it, checking each fact with its command rather than from the section's prose, against the base *Pull requests* names, such as `origin/main`; no command needs another's result, so run them in one turn:
 
