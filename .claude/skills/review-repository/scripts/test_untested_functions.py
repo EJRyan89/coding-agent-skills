@@ -5,6 +5,7 @@ import contextlib
 import difflib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -460,6 +461,86 @@ class ConditionTests(unittest.TestCase):
         code, out, written = self.run_condition(before, after)
         self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
         self.assertTrue(written.startswith("UNTESTED tools/outer.ps1:1 function Get-Outer, added lines none "), written)
+
+    def test_a_powershell_function_after_another_statement_or_named_on_the_next_line_is_read(self) -> None:
+        # pwsh defines a function whose header follows another statement's end on its line, or whose name follows
+        # `function` on the next line, so a change inside either is a change to that function.
+        for name, script, line in (
+            ("after a statement", "Set-StrictMode -Version Latest; function Get-Age {\n    1\n}\n", 2),
+            ("name on the next line", "function\nGet-Age {\n    1\n}\n", 3),
+        ):
+            with self.subTest(name=name):
+                after = {"tools/age.ps1": script.replace("1", "2")}
+                code, out, written = self.run_condition({"tools/age.ps1": script}, after)
+                self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+                self.assertTrue(
+                    written.startswith(f"UNTESTED tools/age.ps1:1 function Get-Age, added lines {line}, "), written
+                )
+        # Removed lines holding either form remove a definition, so the function around them is not changed.
+        for name, inner in (
+            ("after a statement", "    Set-Location .; function Get-Gone {\n        2\n    }\n"),
+            ("name on the next line", "    function\n    Get-Gone {\n        2\n    }\n"),
+        ):
+            with self.subTest(name=f"removed, {name}"):
+                outer = f"function Get-Outer {{\n    1\n{inner}}}\n"
+                after = {"tools/outer.ps1": outer.replace(inner, "")}
+                self.assertEqual((1, "UNTESTED 0 given=0\n", ""), self.run_condition({"tools/outer.ps1": outer}, after))
+
+    def test_a_brace_in_a_powershell_string_or_comment_ends_no_function(self) -> None:
+        script = "function Get-Age {\n    '}' # }\n    1\n}\nfunction Get-Next {\n    3\n}\n"
+        after = {"tools/age.ps1": script.replace("    1", "    2")}
+        code, out, written = self.run_condition({"tools/age.ps1": script}, after)
+        self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+        self.assertTrue(written.startswith("UNTESTED tools/age.ps1:1 function Get-Age, added lines 3, "), written)
+
+    def test_a_removed_powershell_header_is_read_in_the_text_around_it(self) -> None:
+        # The removed lines are read where they stood in the base: a header inside a block comment or a here-string
+        # the lines around them open is no definition, so the function around them is changed; and a header after a
+        # string the removed lines open and lines after them close is no definition either.
+        for name, outer, removed in (
+            (
+                "inside a block comment",
+                "function Get-Outer {\n    <#\n    function Old {\n    }\n    #>\n    1\n}\n",
+                "    function Old {\n    }\n",
+            ),
+            (
+                "inside a here-string",
+                "function Get-Outer {\n    $text = @'\n    function Old {\n    }\n'@\n    1\n}\n",
+                "    function Old {\n    }\n",
+            ),
+        ):
+            with self.subTest(name=name):
+                after = {"tools/outer.ps1": outer.replace(removed, "")}
+                code, out, written = self.run_condition({"tools/outer.ps1": outer}, after)
+                self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+                self.assertTrue(
+                    written.startswith("UNTESTED tools/outer.ps1:1 function Get-Outer, added lines none "), written
+                )
+        # A removed block that opens a here-string its last removed line closes, then removes a real header: the
+        # header is a definition removed, read after the string the block itself closes.
+        outer = "function Get-Outer {\n    1\n}\n$text = @'\nfunction Fake {\n'@\nfunction Get-Gone {\n    2\n}\n"
+        after = {"tools/outer.ps1": "function Get-Outer {\n    1\n}\n"}
+        self.assertEqual((1, "UNTESTED 0 given=0\n", ""), self.run_condition({"tools/outer.ps1": outer}, after))
+
+    def test_a_powershell_test_s_comments_are_read_as_pwsh_reads_them(self) -> None:
+        powershell = "function Invoke-Helper {\n    1\n}\n"
+        before = {"tools/helper.ps1": powershell}
+        after = {"tools/helper.ps1": powershell.replace("1", "2")}
+        # A `<#` inside a line comment or a string opens no block comment, so the call between them is code.
+        for name, text in (
+            ("in a line comment", "# see <#\nInvoke-Helper\n# end #>\n"),
+            ("in a string", "Write-Host '<#'\nInvoke-Helper\nWrite-Host '#>'\n"),
+        ):
+            with self.subTest(name=name):
+                test = {"tests/test-helper.ps1": f". ./tools/helper.ps1\n{text}"}
+                self.assertEqual(
+                    (1, "UNTESTED 0 given=0\n", ""), self.run_condition({**before, **test}, {**after, **test})
+                )
+        # A comment after a command names nothing.
+        test = {"tests/test-helper.ps1": ". ./tools/helper.ps1\nInvoke-Other # Invoke-Helper\n"}
+        code, out, written = self.run_condition({**before, **test}, {**after, **test})
+        self.assertEqual((0, "UNTESTED 1 given=1\n"), (code, out))
+        self.assertTrue(written.startswith("UNTESTED tools/helper.ps1:1 function Invoke-Helper, added lines 2, "))
 
     def test_a_bash_function_spans_the_lines_bash_reads_it_over(self) -> None:
         # A brace in a quoted string ends nothing, and a header-shaped line in a here-document's body defines nothing.
@@ -1138,7 +1219,8 @@ public static class BlankProbe
     public static Dictionary<string, List<int>> Run()
     {
         var found = new Dictionary<string, List<int>> {
-            { "comment", new List<int>() }, { "lead", new List<int>() }, { "between", new List<int>() } };
+            { "comment", new List<int>() }, { "after", new List<int>() }, { "lead", new List<int>() },
+            { "between", new List<int>() } };
         for (int code = 0; code <= 0xFFFF; code++)
         {
             if ((code >= 0xD800 && code <= 0xDFFF) || code == 10 || code == 13) continue;
@@ -1147,6 +1229,9 @@ public static class BlankProbe
             ParseError[] errors;
             Parser.ParseInput(c + "#x", out tokens, out errors);
             if (tokens[0].Kind == TokenKind.Comment) found["comment"].Add(code);
+            Parser.ParseInput("Foo" + c + "#x", out tokens, out errors);
+            foreach (Token token in tokens)
+                if (token.Kind == TokenKind.Comment && token.Text == "#x") found["after"].Add(code);
             if (DefinesFoo(c + "function Foo { 1 }")) found["lead"].Add(code);
             if (DefinesFoo("function" + c + "Foo { 1 }")) found["between"].Add(code);
         }
@@ -1155,6 +1240,85 @@ public static class BlankProbe
 }
 '@
 [BlankProbe]::Run() | ConvertTo-Json -Compress
+"""
+
+
+class BaseTextTests(unittest.TestCase):
+    """The base a PowerShell file's removed lines are read in is rebuilt from the head and the diff, line for line."""
+
+    def test_the_rebuilt_base_is_the_file_before_the_change(self) -> None:
+        sys.path.insert(0, str(SCRIPT.parent))
+        sys.path.insert(0, str(SCRIPT.parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+        import untested_functions
+
+        base = "".join(f"line {number}\n" for number in range(1, 21))
+        heads = {
+            "a change at the start": base.replace("line 1\n", "first\n\n"),
+            "a change in the middle": base.replace("line 10\n", "").replace("line 12\n", "twelve\nmore\n"),
+            "a change at the end": base.replace("line 19\nline 20\n", "nineteen\n"),
+            "only removals": base.replace("line 2\n", "").replace("line 15\nline 16\n", ""),
+            "only additions": base.replace("line 5\n", "line 5\nadded\n\n").replace("line 20\n", "line 20\nlast\n"),
+            "everything": "other\n",
+        }
+        for name, head in heads.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                (root / "tools").mkdir()
+                (root / "tools" / "x.ps1").write_text(head, encoding="utf-8")
+                changes, refused = untested_functions.read_diff(
+                    diff_of({"tools/x.ps1": base}, {"tools/x.ps1": head}), root
+                )
+                self.assertEqual([], refused)
+                [change] = changes
+                rebuilt, held = untested_functions.base_text(change, head)
+                self.assertEqual(base, rebuilt)
+                lines = base.split("\n")
+                self.assertEqual(
+                    [list(removal.lines) for removal in change.removals], [lines[r.start : r.stop] for r in held]
+                )
+
+
+# The forms the PowerShell reader is held to pwsh's parser on: the forms each issue it fixed names, and the strings,
+# here-strings, quotes, and escapes a comment or a header may sit in.
+POWERSHELL_FORMS = [
+    "Set-StrictMode -Version Latest; function Get-Age { 1 }\n",
+    "function\nGet-Age { 1 }\n",
+    "# see <#\nInvoke-Helper\n# end #>\n",
+    "Write-Host '<#'\nInvoke-Helper\nWrite-Host '#>'\n",
+    "Invoke-Other # Invoke-Helper\n",
+    "$text = @'\nfunction Fake {\n'@\nfunction Real { 1 }\n",
+    '$t = @"\n# not a comment `"\n"@\n# a comment\n',
+    "Write-Host 'it''s # here' # there\n",
+    'Write-Host "a`"#b" # c\n',
+    "a#b c #d\n",
+    "function Get-A { '}' } <# block\nfunction Hidden { } #> function Get-B { 2 }\n",
+    "Write-Host \u2018curly # quote\u2019 # comment\n",
+    "Invoke-A;#x\nInvoke-B|#y\n",
+    "function global:Get-Scoped { 1 }\n",
+    "{ function Inner { 1 } }\n",
+    "Write-Host `#literal # comment\n",
+    'Write-Host "x"#y\r# after a lone CR\n',
+    "Write-Host @'x' # c\n",
+    "Write-Host @'  \nbody # no\n'@ # yes\n",
+    "Write-Host @'",
+    "$text = @'\nfunction Fake { 1 }\n# no comment\n",
+    '$text = @"\nfunction Fake { 1 }\n',
+]
+PWSH_FORMS = """\
+$forms = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('@PAYLOAD@')) | ConvertFrom-Json
+$kinds = 'StringLiteral', 'StringExpandable', 'HereStringLiteral', 'HereStringExpandable'
+$found = foreach ($text in $forms) {
+    $tokens = $null
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$tokens, [ref]$errors)
+    $extent = { , @($_.Extent.StartOffset, $_.Extent.EndOffset) }
+    $comments = @($tokens | Where-Object Kind -eq 'Comment' | ForEach-Object $extent)
+    $strings = @($tokens | Where-Object { $kinds -contains $_.Kind } | ForEach-Object $extent)
+    $isFunction = { param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }
+    $names = @($ast.FindAll($isFunction, $true) | ForEach-Object Name)
+    [ordered]@{ comments = $comments; strings = $strings; names = $names }
+}
+ConvertTo-Json -InputObject @($found) -Depth 5 -Compress
 """
 
 
@@ -1187,17 +1351,27 @@ class PowerShellBlankTests(unittest.TestCase):
         found = json.loads(finished.stdout.decode("utf-8"))
         return {form: {chr(code) for code in codes} for form, codes in found.items()}
 
-    def test_the_comment_line_and_function_header_follow_pwsh_s_own_blanks(self) -> None:
+    def header(self, text: str) -> str | None:
+        """The name of the first function header the reader finds in `text`, or None."""
+        found = self.module.powershell_headers(text)
+        return found[0][1] if found else None
+
+    def comment_at(self, text: str, start: int) -> bool:
+        return any(span == start and comment for span, _, comment in self.module._powershell_spans(text))
+
+    def test_the_comment_and_function_header_follow_pwsh_s_own_blanks_and_statement_ends(self) -> None:
         pwsh = self.pwsh_blanks()
         every = [chr(code) for code in range(0x10000) if not 0xD800 <= code <= 0xDFFF and code not in {10, 13}]
-        comment = {c for c in every if self.module.POWERSHELL_COMMENT_LINE.match(f"{c}#x")}
-        # `<#` opens a block comment, which POWERSHELL_BLOCK_COMMENT reads, not the comment line.
-        self.assertEqual(pwsh["comment"] - {"<"}, comment)
-        lead = {c for c in every if self.module._powershell_header(f"{c}function Foo {{ 1 }}") == "Foo"}
-        # A stated limit: a header after another statement's end on its line, as `;function Foo {`, is not read.
-        self.assertEqual(set(")+,;{}"), pwsh["lead"] - lead)
-        self.assertEqual(set(), lead - pwsh["lead"])
-        between = {c for c in every if self.module._powershell_header(f"function{c}Foo {{ 1 }}") == "Foo"}
+        comment = {c for c in every if self.comment_at(f"{c}#x", 0) or self.comment_at(f"{c}#x", 1)}
+        # `<#` opens a block comment, whose first token is `<#x`, not `#x`; after the end of a statement, pwsh's first
+        # token is that end, and the comment after it is held below.
+        self.assertEqual(pwsh["comment"] - {"<"}, comment - {"<"} - self.module.POWERSHELL_COMMENT_AFTER)
+        # After a command's word, as in `Foo;#x`, a `#` opens a comment after a blank or the end of a statement.
+        after = {c for c in every if self.comment_at(f"Foo{c}#x", 4)}
+        self.assertEqual(pwsh["after"], after)
+        lead = {c for c in every if self.header(f"{c}function Foo {{ 1 }}") == "Foo"}
+        self.assertEqual(pwsh["lead"], lead)
+        between = {c for c in every if self.header(f"function{c}Foo {{ 1 }}") == "Foo"}
         # pwsh reads a NUL after `function` as the name's first character; the header reads it as a blank, so the
         # function is still named, without the NUL, rather than left unread.
         self.assertEqual({"\0"}, between - pwsh["between"])
@@ -1207,7 +1381,42 @@ class PowerShellBlankTests(unittest.TestCase):
         for separator in "\x1c\x1d\x1e\x1f":
             with self.subTest(separator=separator):
                 self.assertIn("Invoke-Helper", self.module._code_text("tests/t.ps1", f"{separator}#x; Invoke-Helper"))
-                self.assertIsNone(self.module._powershell_header(f"{separator}function Invoke-Helper {{"))
+                self.assertIsNone(self.header(f"{separator}function Invoke-Helper {{"))
         blanks = " \t\x0b\x0c\x85\xa0\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000"
         self.assertNotIn("Invoke-Helper", self.module._code_text("tests/t.ps1", f"{blanks}# Invoke-Helper"))
-        self.assertEqual("Invoke-Helper", self.module._powershell_header(f"{blanks}function{blanks}Invoke-Helper {{"))
+        self.assertEqual("Invoke-Helper", self.header(f"{blanks}function{blanks}Invoke-Helper {{"))
+
+    def test_an_unterminated_here_string_runs_to_the_text_s_end(self) -> None:
+        # A here-string whose opener ends the text, and one no closing line ends, each hold the rest of the text, so
+        # a header or a comment after the opener is no header and no comment.
+        for text in ("Write-Host @'", "$text = @'\nfunction Fake { 1 }\n# no comment\n", '$t = @"\nfunction F { }\n'):
+            with self.subTest(text=text):
+                opener = text.index("@")
+                self.assertEqual(len(text), self.module._powershell_string_end(text, opener))
+                self.assertEqual([(opener, len(text), False)], self.module._powershell_spans(text))
+                self.assertEqual([], list(self.module.powershell_headers(text)))
+
+    def test_comments_strings_and_function_names_match_pwsh_s_parser_on_each_form(self) -> None:
+        from executable_locator import find_program
+
+        pwsh = find_program("pwsh")
+        if pwsh is None:
+            self.fail("validation requires PowerShell 7")
+        payload = base64.b64encode(json.dumps(POWERSHELL_FORMS).encode("utf-8")).decode("ascii")
+        script = PWSH_FORMS.replace("@PAYLOAD@", payload)
+        finished = subprocess.run(
+            [pwsh, "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.b64encode(script.encode("utf-16-le"))],
+            capture_output=True,
+            check=False,
+            timeout=300,
+        )
+        self.assertEqual(0, finished.returncode, finished.stderr.decode("utf-8", errors="replace"))
+        for text, parsed in zip(POWERSHELL_FORMS, json.loads(finished.stdout.decode("utf-8")), strict=True):
+            with self.subTest(text=text):
+                spans = self.module._powershell_spans(text)
+                self.assertEqual(parsed["comments"], [[start, end] for start, end, comment in spans if comment])
+                self.assertEqual(parsed["strings"], [[start, end] for start, end, comment in spans if not comment])
+                scoped = [
+                    re.sub(r"^(?:global|script|local|private):", "", name, flags=re.I) for name in parsed["names"]
+                ]
+                self.assertEqual(sorted(scoped), sorted(name for _, name in self.module.powershell_headers(text)))
