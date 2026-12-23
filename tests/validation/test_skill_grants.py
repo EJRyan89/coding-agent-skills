@@ -253,6 +253,57 @@ class SkillGrantsFixtures(unittest.TestCase):
             found,
         )
 
+    def test_tool_grant_policy_reads_each_spelling_of_both_tool_options_and_refuses_a_value_fused_to_one(self) -> None:
+        # claude --help lists --allowedTools and --allowed-tools for the grants, and --disallowedTools and
+        # --disallowed-tools for the tools a session may not use, each taking its value the same way, so each spelling
+        # takes one value; only the grants are held to the pattern rules, since denying a tool approves nothing. An
+        # option fused to its value by = is a form this does not read, so it is refused rather than passed.
+        wildcard = 'python -B "*review_pipeline.py" validate-result --run *'
+        imported = "from tools.claude_grants import grant_list\n"
+
+        def command(*items: str) -> str:
+            return "command = [\n    'claude',\n" + "".join(f"    {item},\n" for item in items) + "]\n"
+
+        tools = {
+            "hyphenated": imported
+            + command("'--allowed-tools'", f"grant_list(['Bash({wildcard})', 'PowerShell({wildcard})'])"),
+            "fused": command("'--allowedTools=Read'"),
+            "fused_hyphenated": command("f'--allowed-tools={GRANTS}'"),
+            "denied": command("'--disallowedTools'", "'Workflow'", "'--allowedTools'", "'Read'"),
+            "denied_several": command("'--disallowedTools'", "'Workflow'", "'Agent'"),
+            "denied_last": command("'--disallowed-tools'"),
+            "denied_fused": command("'--disallowedTools=Workflow'"),
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(root, {f"tools/{tool}.py": text for tool, text in tools.items()})
+            found = tool_grant_problems(root)
+
+        def fused(tool: str, text: str, option: str) -> str:
+            return (
+                f"tools/{tool}.py:3 passes {text!r} to Claude Code, {option} fused to its value by =, which this "
+                f"policy cannot read; give {option} its one value as the item after it; see {GRANTS_DOC}"
+            )
+
+        self.assertEqual(
+            [
+                fused("denied_fused", "--disallowedTools=Workflow", "--disallowedTools"),
+                f"tools/denied_last.py:3 passes no value to --disallowed-tools; give it the tools as one value with "
+                f"tools.claude_grants.grant_list; see {GRANTS_DOC}",
+                f"tools/denied_several.py:3 passes 'Workflow', 'Agent' to --disallowedTools as separate values, which "
+                f"Claude Code stops a launch on for some lists; join the tools into one value with "
+                f"tools.claude_grants.grant_list; see {GRANTS_DOC}",
+                fused("fused", "--allowedTools=Read", "--allowedTools"),
+                fused("fused_hyphenated", "--allowed-tools={GRANTS}", "--allowed-tools"),
+                *(
+                    f"tools/hyphenated.py:4 grants {shell}({wildcard}), whose * continues a path, so it reaches "
+                    f"every skill's scripts through ..; grant each script by name; see {GRANTS_DOC}"
+                    for shell in ("Bash", "PowerShell")
+                ),
+            ],
+            found,
+        )
+
     def test_tool_grant_policy_reports_a_tool_that_does_not_parse_and_reads_the_rest(self) -> None:
         wildcard = 'python -B "*review_pipeline.py" validate-result --run *'
         tools = {
