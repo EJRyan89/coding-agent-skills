@@ -1212,6 +1212,21 @@ class LocalManifestTests(unittest.TestCase):
             with self.subTest(manifest=manifest):
                 self.assert_refused(self.config(manifest), self.inside(manifest))
 
+    def test_a_manifest_spelled_so_a_file_system_merges_it_with_the_checkout_is_refused(self) -> None:
+        # A case-insensitive file system opens REVIEWED CHECKOUT as the checkout, and APFS opens the long s as s, so a
+        # pull request could rewrite a manifest so spelled: the first test refuses it, whether or not git finds it.
+        sources = self.root / "reviewed sources"
+        sources.mkdir()
+        git(sources, "init", "-b", "main")
+        for manifest, checkout in (
+            (self.root / "REVIEWED CHECKOUT" / ".review" / "manifest.json", self.checkout),
+            (self.root / "Reviewed Checkout" / "not yet" / "manifest.json", self.checkout),
+            (self.root / "reviewed \u017fources" / ".review" / "manifest.json", sources),
+            (self.root / "reviewed \u017fources" / "not yet" / "manifest.json", sources),
+        ):
+            with self.subTest(manifest=manifest):
+                self.assert_refused(self.config(manifest, checkout), self.inside(manifest, checkout))
+
     def test_a_manifest_inside_another_working_tree_of_the_repository_is_refused(self) -> None:
         for manifest in (self.worktree / ".review" / "manifest.json", self.worktree / "not yet" / "manifest.json"):
             with self.subTest(manifest=manifest):
