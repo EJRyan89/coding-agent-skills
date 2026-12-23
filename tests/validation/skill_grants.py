@@ -386,8 +386,14 @@ def tool_grant_problems(root: Path) -> list[str]:
                 if _text(item) != ALLOWED_TOOLS_OPTION:
                     continue
                 values = _option_values(display.elts[index + 1 :])
-                if len(values) != 1 or isinstance(values[0], ast.Starred):
-                    sources = ", ".join(ast.unparse(value) for value in values) or "nothing"
+                if not values:
+                    problems.append(
+                        f"{name}:{item.lineno} passes no value to {ALLOWED_TOOLS_OPTION}; give it the grants as one "
+                        f"value with {GRANT_LIST}; see {GRANTS_DOC}"
+                    )
+                    continue
+                if len(values) > 1 or isinstance(values[0], ast.Starred):
+                    sources = ", ".join(ast.unparse(value) for value in values)
                     problems.append(
                         f"{name}:{item.lineno} passes {sources} to {ALLOWED_TOOLS_OPTION} as separate values, which "
                         f"Claude Code stops a launch on for some lists; join the grants into one value with "

@@ -209,6 +209,10 @@ class SkillGrantsFixtures(unittest.TestCase):
             "spread": f"def grants():\n    return ['Read', 'Agent']\n{start}    *grants(),\n]\n",
             # A grant_list the module defines itself is not tools.claude_grants', so it joins nothing this reads.
             "lookalike": f"def grant_list(grants):\n    return ' '.join(grants)\n{start}    grant_list(['Read']),\n]\n",
+            # The option given last, with no value after it, passes nothing.
+            "last": f"{start}]\n",
+            # A grant_list call with any argument but its one list is not the form this reads.
+            "keyword": f"{imported}{start}    grant_list(['Read'], extra=1),\n]\n",
         }
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -233,6 +237,9 @@ class SkillGrantsFixtures(unittest.TestCase):
             [
                 unreadable("built", 6, "(f'{tool}({command})' for command in COMMANDS for tool in SHELLS)"),
                 unreadable("helper", 7, "grants()"),
+                unreadable("keyword", 4, "grant_list(['Read'], extra=1)"),
+                f"tools/last.py:3 passes no value to --allowedTools; give it the grants as one value with "
+                f"tools.claude_grants.grant_list; see {GRANTS_DOC}",
                 unreadable("lookalike", 5, "grant_list(['Read'])"),
                 f"tools/one_shell.py:4 grants Bash({exact}) in one shell only; see {GRANTS_DOC}",
                 several("several", 3, "'Read', 'Agent'"),

@@ -6383,6 +6383,19 @@ def named_scenarios(*names: str) -> list[Scenario]:
     ]
 
 
+def test_the_reviewed_skills_are_each_skill_a_review_scenario_runs_once_in_order_and_no_trigger_only_skill() -> None:
+    def scenario(skill: str, name: str, mode: str) -> Scenario:
+        return Scenario(skill=skill, name=name, directory=Path(name), mode=mode, prior=None, expectations=())
+
+    scenarios = [
+        scenario("trigger-only", "starts", skill_evals_scenarios.TRIGGER),
+        scenario("alpha", "first", "initial"),
+        scenario("alpha", "second", "re-review"),
+        scenario("beta", "third", "initial"),
+    ]
+    assert skill_evals.reviewed_skills(scenarios) == ["alpha", "beta"]
+
+
 def sampled_outcomes(passed: dict[tuple[str, str, int | None], bool]) -> list[Outcome]:
     """One outcome per run, passing or failing as given, and a second, passing, expectation of each run."""
     outcomes = []
