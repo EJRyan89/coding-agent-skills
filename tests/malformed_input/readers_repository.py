@@ -338,11 +338,11 @@ def _shepherd_pull_on(head: str) -> object:
 
 
 def _shepherd_judge(path: Path) -> object:
-    return shepherd.judge(_ShepherdGh(path, "run"), "owner/repo", _shepherd_pull_on(SHEPHERD_HEAD))
+    return shepherd.judge(_ShepherdGh(path, "run"), "owner/repo", _shepherd_pull_on(SHEPHERD_HEAD), SHEPHERD_RUN_ID)
 
 
 def _shepherd_runs(path: Path) -> object:
-    return shepherd.newest_run(_ShepherdGh(path, "runs"), "owner/repo", SHEPHERD_HEAD)
+    return shepherd.head_runs(_ShepherdGh(path, "runs"), "owner/repo", SHEPHERD_HEAD)
 
 
 def _shepherd_run_of(path: Path) -> object:
@@ -646,12 +646,14 @@ READERS = [
         },
     ),
     Reader(
-        "shepherd_pull_requests.newest_run",
+        "shepherd_pull_requests.head_runs",
         "json",
         SHEPHERD_RUNS,
         _shepherd_runs,
         (shepherd.GitHubError,),
-        accepts={"top_level_list": "an empty listing is a head with no run, whose newest is none"},
+        accepts={
+            "top_level_list": "an empty listing is a head with no run, whose newest is none and which had no rerun"
+        },
     ),
     Reader(
         "shepherd_pull_requests.pull_of",
