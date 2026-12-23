@@ -977,6 +977,9 @@ def resolve_problems(root: Path, files: list[Path]) -> list[str]:
 # predicate is a method of that name on any receiver, or a path module's function or os.access through the module's
 # imports.
 #
+# tree_reader.TreeReader's present, folder, there, and occupied, on any receiver, are read as the file_presence tests
+# they wrap, is_present, is_directory, is_there, and is_occupied, in each rule below.
+#
 # file_presence's is_present and is_directory given other_is_absent=True, or given it through a `**` that may hold it,
 # read something of another kind as nothing there, which a reader that passes over other kinds asks for, and a refusal
 # on their False names that kind as missing, where file_presence.refusal_reason and require name each cause. So the
@@ -1067,6 +1070,16 @@ OTHER_IS_ABSENT_TESTS = frozenset({"file_presence.is_present", "file_presence.is
 # The file_presence tests that find something at a path when true, so a refusal that also needs one to be true
 # reaches no path with nothing there.
 THERE_TESTS = frozenset({"file_presence.is_occupied", "file_presence.is_there"})
+# tree_reader.TreeReader's presence tests, each read as the file_presence test it wraps on a judged path, on any
+# receiver: a reader is handed from module to module, so neither the receiver's name nor the module's imports say what
+# it is, and another object's method of one of these names is read as a presence test, which fails closed.
+# missing_reason and require name each cause, as file_presence.refusal_reason and require do, so neither is one.
+READER_PRESENCE_TESTS = {
+    "present": "file_presence.is_present",
+    "folder": "file_presence.is_directory",
+    "there": "file_presence.is_there",
+    "occupied": "file_presence.is_occupied",
+}
 PRESENCE_HOMES = frozenset({"skills/ejryan89-skill-core/scripts/file_presence.py", LINK_PROBE})
 PRESENCE_ALLOWANCE = "PRESENCE_ALLOWED"
 # The listings that match nothing in a folder they cannot list: a path's glob and rglob, and the glob module's.
@@ -1102,6 +1115,14 @@ COMPREHENSIONS = (ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp)
 Comprehension = ast.GeneratorExp | ast.ListComp | ast.SetComp | ast.DictComp
 # The nodes whose bodies are a scope of their own, where a branch's guards stop.
 SCOPE_NODES = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+
+
+def presence_test_name(function: ast.expr, aliases: dict[str, str]) -> str:
+    """The name the presence policy reads a called function by: a TreeReader presence test's method, on any receiver,
+    as the file_presence test it wraps, and any other function by its qualified name."""
+    if isinstance(function, ast.Attribute) and function.attr in READER_PRESENCE_TESTS:
+        return READER_PRESENCE_TESTS[function.attr]
+    return qualified_name(function, aliases)
 
 
 def _presence_predicate(node: ast.expr, aliases: dict[str, str]) -> str | None:
@@ -1272,7 +1293,7 @@ class _PresenceReader:
         """The file_presence test a call is when it is given other_is_absent as anything but False, or None."""
         if not isinstance(node, ast.Call):
             return None
-        named = qualified_name(node.func, self.aliases)
+        named = presence_test_name(node.func, self.aliases)
         if named in OTHER_IS_ABSENT_TESTS and _flag_given(call_argument(node, None, "other_is_absent")):
             return f"{named}(other_is_absent=True)"
         return None
@@ -1414,7 +1435,7 @@ class _PresenceReader:
         if (
             truth
             and isinstance(test, ast.Call)
-            and qualified_name(test.func, self.aliases) in THERE_TESTS
+            and presence_test_name(test.func, self.aliases) in THERE_TESTS
             and (path := call_argument(test, 0, "path")) is not None
         ):
             return {ast.dump(path)}
@@ -2089,7 +2110,7 @@ def _stats_or_lists(body: Sequence[ast.AST], aliases: dict[str, str]) -> str | N
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
             continue
         if isinstance(node, ast.Call):
-            named = qualified_name(node.func, aliases)
+            named = presence_test_name(node.func, aliases)
             method = node.func.attr if isinstance(node.func, ast.Attribute) else ""
             if method in STATTING_METHODS | PRESENCE_PREDICATES:
                 return method

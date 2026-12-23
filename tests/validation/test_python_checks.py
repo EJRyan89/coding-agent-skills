@@ -7486,6 +7486,11 @@ PRESENCE_STAT_CALLS = {
     "open": "open(p, 'rb').read()",
     "io.open": "io.open(p, 'rb').read()",
     "os.open": "os.open(p, os.O_RDONLY)",
+    # tree_reader.TreeReader's tests, each the file_presence test it wraps, on any receiver.
+    "a reader's present": "reader.present(p)",
+    "a reader's folder": "reader.folder(p)",
+    "a reader's there": "reader.there(p)",
+    "a reader's occupied": "reader.occupied(p)",
 }
 PRESENCE_HANDLERS = {
     "OSError": "except OSError:",
@@ -8241,6 +8246,8 @@ PRESENCE_ABSENT_OTHERS = {
     "an imported is_directory": "is_directory(p, other_is_absent=True)",
     "other_is_absent given a name": "file_presence.is_present(p, other_is_absent=flag)",
     "other_is_absent given through an unpacking": "file_presence.is_present(p, **{'other_is_absent': flag})",
+    "a reader's present": "reader.present(p, other_is_absent=True)",
+    "a reader's folder": "self.reader.folder(p, other_is_absent=True)",
 }
 # The imports and names each refusal shape is read with.
 PRESENCE_REFUSAL_HEADER = (
@@ -8384,6 +8391,22 @@ PRESENCE_PASSED = {
         "import file_presence\n\n\ndef f(p, report):\n    report(file_presence.is_present(p, other_is_absent=True))\n"
     ),
     # A refusal whose test also needs something at the path names another kind there, never nothing.
+    "a refusal after a reader's occupied rules out nothing there": (
+        "def f(reader, p):\n    if reader.occupied(p) and not reader.folder(p, other_is_absent=True):\n"
+        "        raise OSError(f'{p} is not a folder')\n    return 1\n"
+    ),
+    "a refusal after a reader's there rules out nothing there": (
+        "def f(reader, p):\n    if reader.there(p) and not reader.present(p, other_is_absent=True):\n"
+        "        raise OSError(f'{p} is not a file')\n    return 1\n"
+    ),
+    # A reader's missing_reason and require name each cause, as file_presence.refusal_reason and require do.
+    "an OSError handler around a reader's missing_reason": (
+        "def f(reader, p):\n    try:\n        return reader.missing_reason(p)\n    except OSError:\n"
+        "        return None\n"
+    ),
+    "a refusal on a reader's present, its other kinds not absent": (
+        "def f(reader, p):\n    if not reader.present(p):\n        raise OSError(p)\n    return 1\n"
+    ),
     "a refusal after is_occupied rules out nothing there": (
         "import file_presence\n\n\ndef f(p):\n"
         "    if file_presence.is_occupied(p) and not file_presence.is_directory(p, other_is_absent=True):\n"
