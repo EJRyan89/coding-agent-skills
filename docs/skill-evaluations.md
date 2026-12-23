@@ -314,10 +314,6 @@ scenario every row for that skill ran. A note about model behavior can name the 
 - **Sonnet and opus starting `audit-skill`:** sonnet missed the cost request on an earlier run, searching for the
   dotnet-format skill's files rather than starting the skill, the miss haiku makes, and started the skill on every
   request on the run its row records; opus starts it on every request.
-- **Opus reviewing `review-repository`'s branch-name-command scenario:** the run its row records filed the planted
-  defect as a MUST_FIX on line 14, which reads the branch name, rather than line 16, which passes it to `git fetch`.
-  A rerun with `--runs 3` on the same head passed every run with the MUST_FIX on line 16, so that row's failure is
-  one inconsistent sample, not a regression.
 
 ## Transcript samples
 
