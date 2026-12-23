@@ -194,6 +194,21 @@ class RuntimePromptsTestCase(unittest.TestCase):
                     self.assertFalse(folders[-1].exists(), "the throwaway folder goes even when rendering fails")
         self.assertFalse((self.root / "docs").exists())
 
+    def test_an_audit_repository_script_no_import_spec_loads_fails_naming_the_script_and_the_skill(self) -> None:
+        # importlib gives no spec, or one with no loader, for a file it cannot load as a module, such as one moved.
+        for spec in (None, mock.Mock(loader=None)):
+            with self.subTest(spec=spec), mock.patch("importlib.util.spec_from_file_location", return_value=spec):
+                with self.assertRaises(runtime_prompts.RenderError) as raised:
+                    runtime_prompts.audit_repository(self.root)
+                self.assertEqual(
+                    f"cannot load {runtime_prompts.AUDIT_REPOSITORY_SCRIPT.as_posix()}", str(raised.exception)
+                )
+                code, stdout, stderr = self.run_main({"audit-repository": runtime_prompts.audit_repository})
+                self.assertEqual(
+                    (2, "", f"FAILED cannot load {runtime_prompts.AUDIT_REPOSITORY_SCRIPT.as_posix()}\n"),
+                    (code, stdout, stderr),
+                )
+
     def test_each_missing_stale_or_extra_sample_prints_a_stale_line_and_exits_1(self) -> None:
         # The bare problem printed alone, where its sibling tools print STALE lines change-skill reads.
         renderers = {"alpha": renderer({"reviewer": "Review it.", "synthesis": "Sum it up."})}

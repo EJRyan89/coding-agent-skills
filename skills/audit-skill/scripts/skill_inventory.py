@@ -928,18 +928,54 @@ DATA_ATTRIBUTES = frozenset({"__name__", "__qualname__", "__module__", "__doc__"
 # Lines that bound what a subagent sends back; without one, every reply lands in the orchestrator's context.
 REPLY_BOUND = re.compile(r"(?i)\breply (?:with|only)\b|\brespond only\b|\breturn only\b|\bfinal (?:message|reply)\b")
 DELEGATION = re.compile(r"(?i)\bsubagents?\b")
-# A verb that starts a subagent in the forms an instruction takes: the imperative, as "start one subagent" or "Spawn a
-# subagent", and the participle that continues one, as "starting a fresh subagent for each". A third person's "starts",
-# a past "started", and a noun such as "a subagent call" describe a subagent rather than start one. So does the verb's
-# word after a determiner, read as a noun, as "one start of the program" or "not a use", and after a form of "be", a
-# modal other than "must" or "should", "to", or a negation, as "is usually run", "cannot start", or "never start".
-START_INSTRUCTION = re.compile(
-    r"(?i)(?<![\w-])(?:(?:start|spawn|launch|dispatch|delegate)(?:ing)?|run|running|use|using)(?![\w-])"
+# A subagent, or the tool that starts one, is named as the doer of a task wherever a sentence gives it one, whatever
+# verb does: "start a subagent", "Have a subagent review it", "Send each file to a subagent", "A subagent reviews each
+# file", "reviewed by a subagent". It is named as no doer in the positions below, each of which says something about a
+# subagent rather than gives one a task, and under a negation, which NEGATOR reaches.
+# The subagent owns something, modifies a compound noun, or is described by the start event's participle after it:
+# "each subagent's name", "a subagent call", "an `Agent` grant", "every subagent started later".
+SUBAGENT_MODIFIER = re.compile(
+    r"(?i)`?(?:['\u2019]s?(?!\w)|-(?=\w)|\s+(?:types?|calls?|invocations?|definitions?|grants?|started|spawned|launched|dispatched|invoked)\b)"
 )
-NOT_AN_INSTRUCTION_BEFORE = re.compile(
-    r"(?i)(?<![\w-])(?:a|an|the|one|each|every|its|their|this|that|any|no|is|are|was|were|be|been|being|can|cannot"
-    r"|could|may|might|will|would|to|not|never|n't)(?:\s+(?:usually|often|also|only|later|then|first))?\s+$"
+# The subject of a relative clause whose preposition is left at its end, "each model a subagent starts on,", which
+# says what the model is.
+SUBAGENT_STRANDED = re.compile(r"(?i)\s+\w+s\s+(?:on|at|with|in|for|from|to|by|under|through)(?=\s*(?:[,.;:)]|\Z))")
+# An item of a list of nouns, "its hooks, subagents, and rules pages", which names what something holds: the mention
+# follows a bare item and its comma, and a comma and a conjunction follow it.
+LISTED_NOUN_BEFORE = re.compile(r"(?i)[\w`]+,\s+\Z")
+LISTED_NOUN_AFTER = re.compile(r"(?i),\s+(?:and|or)\s")
+# The subject of a form of "be", "A subagent on haiku is cheaper", which says what a subagent is: the mention, any one
+# prepositional phrase after it, then the verb.
+SUBAGENT_SUBJECT_OF_BE = re.compile(
+    r"(?i)(?:\s+(?:on|at|with|of|in|for|from)\s+(?:(?:a|an|the)\s+)?[\w`-]+)?\s+(?:is|are|was|were)(?![\w-])"
 )
+# A stretch of a sentence a comma bounds, and one that opens a list item with "or" or "nor", for a negation's reach;
+# "and" opens a new instruction.
+COMMA = re.compile(r",")
+LIST_ITEM_OPENING = re.compile(r"(?i)\s*(?:or|nor)\s")
+# The word quoted as itself, as in prose that names the word "subagent".
+QUOTED_WORD = re.compile(r"[\"'\u201c\u2018]\Z")
+# The predicate of a form of "be": "an agent is a Claude Code subagent" says what something is.
+SUBAGENT_PREDICATE = re.compile(
+    r"(?i)(?<![\w-])(?:is|are|was|were|be|been|being)\s+(?:(?:a|an|the|one|any)\s+)?(?:[\w`./*-]+\s+){0,3}\Z"
+)
+# The agent of a passive, "reviewed by a subagent", is the doer, whatever comes before it.
+SUBAGENT_PASSIVE_AGENT = re.compile(
+    r"(?i)(?<![\w-])by\s+(?:(?:a|an|the|one|each|every|its|their)\s+)?(?:[\w-]+\s+){0,2}\Z"
+)
+# The object of a relative clause's own verb, "work that starts subagents", which says what the work does.
+SUBAGENT_RELATIVE = re.compile(
+    r"(?i)(?<![\w-])(?:that|which|who)\s+(?:(?:later|then|also|only|first|\w+ly)\s+)?\w+(?:s|ed)(?![\w-])"
+)
+# A status line's description, "- `UNGUARDED_SUBAGENT`: the line starts ..." or "- Each `RUNTIME_PROMPT <file>`: ...",
+# a list item that opens with the line it describes, which says what a check reports.
+STATUS_DESCRIPTION = re.compile(rf"\A\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:Each\s+)?`{STATUS_WORD}(?:\s[^`]*)?`[:,]")
+# "at once", an adverb, where "once" opens no subordinate clause.
+AT_ONCE = re.compile(r"(?i)at\s+once\Z")
+# Where a sentence of a prose line starts, as sentences splits one.
+SENTENCE_START = re.compile(r"(?<=[.!?;])\s+(?=[A-Z`*(])")
+# Where a clause starts within a sentence, for a relative clause's reach.
+CLAUSE_START = re.compile(r"[,;:\u2014]")
 # A subagent told to read a prompt file, or to read and follow the file any placeholder names, such as a brief a script
 # prints: the real prompt is written at runtime and the audit cannot see it.
 RUNTIME_PROMPT = re.compile(r"(?i)\bread <[^>]*\bprompt\b[^>]*>|\bread <[^>]+>,?\s+and follow it\b")
@@ -981,10 +1017,9 @@ GENERAL_PURPOSE = re.compile(r"(?i)(?<![\w-])general-purpose(?![\w-])")
 # A key of a hooks value's line, after any sequence item's dash, and a block scalar's header.
 HOOK_KEY = re.compile(r"^(-\s+)?([A-Za-z][\w-]*)\s*:(?:\s+(.*))?$")
 BLOCK_SCALAR = re.compile(r"[|>][+-]?")
-# A subagent's model or effort. A sentence that starts a subagent names a literal one as "on haiku" or "at low
-# effort", or relays a printed line's value as a code span whose status word holds MODEL or EFFORT. A data file sets
-# one under a key SETTING_KEYS names, to a model alias or ID or an effort level.
-START_VERB = re.compile(r"(?i)\b(?:start|starts|starting|spawn|spawns|launch|launches|run|runs)\b")
+# A subagent's model or effort. A sentence that gives a subagent a task (starts_subagent) names a literal one as
+# "on haiku" or "at low effort", or relays a printed line's value as a code span whose status word holds MODEL or
+# EFFORT. A data file sets one under a key SETTING_KEYS names, to a model alias or ID or an effort level.
 LITERAL_MODEL = re.compile(r"(?i)\bon\s+(?:the\s+)?`?(haiku|sonnet|opus|fable)`?(?![\w-])")
 LITERAL_EFFORT = re.compile(
     r"(?i)\bat\s+(?:an?\s+)?`?(minimal|low|medium|high|xhigh|max)`?\s+(?:reasoning\s+)?effort\b"
@@ -5788,16 +5823,66 @@ def delegates(line: str) -> bool:
     return bool(DELEGATION.search(line) or line_references(line, None, ["Agent", "Task"], []))
 
 
-def starts_subagent(line: str) -> bool:
-    """Whether a prose line tells the agent to start a subagent: a sentence of it names one, or the tool that starts
-    one, after a verb in an instruction's form, as START_INSTRUCTION reads one. A line that only describes subagents,
-    such as what an agent definition is or what a check reports for another skill, starts none."""
-    return any(
-        delegates(sentence[verb.end() :])
-        for sentence in sentences(line)
-        for verb in START_INSTRUCTION.finditer(sentence)
-        if not NOT_AN_INSTRUCTION_BEFORE.search(sentence[: verb.start()])
-    )
+def subagent_mentions(text: str) -> list[re.Match[str]]:
+    """Each place the text names a subagent, or the Agent or Task tool where line_references reads the tool named."""
+    found = list(DELEGATION.finditer(text))
+    for name in line_references(text, None, ["Agent", "Task"], []):
+        found += re.finditer(rf"(?<![\w-]){name}(?![\w-])", text)
+    return sorted(found, key=lambda match: match.start())
+
+
+def starts_subagent(text: str) -> bool:
+    """Whether prose names a subagent, or the tool that starts one, as the doer of a task, as the comment above
+    SUBAGENT_MODIFIER reads it: a line that only says what a subagent is, owns, or does elsewhere, such as what an
+    agent definition is or what a check reports for another skill, starts none."""
+    if STATUS_DESCRIPTION.match(text):
+        return False
+    negated = negated_ranges(text)
+    starts = [0, *(match.end() for match in SENTENCE_START.finditer(text))]
+    for mention in subagent_mentions(text):
+        if (
+            SUBAGENT_MODIFIER.match(text, mention.end())
+            or SUBAGENT_STRANDED.match(text, mention.end())
+            or SUBAGENT_SUBJECT_OF_BE.match(text, mention.end())
+            or any(governs(text, start, end, mention.start()) for start, end in negated)
+        ):
+            continue
+        before = text[max(start for start in starts if start <= mention.start()) : mention.start()]
+        if SUBAGENT_PASSIVE_AGENT.search(before):
+            return True
+        clause = CLAUSE_START.split(before)[-1]
+        if (
+            QUOTED_WORD.search(before)
+            or (LISTED_NOUN_BEFORE.search(before) and LISTED_NOUN_AFTER.match(text, mention.end()))
+            or SUBAGENT_PREDICATE.search(before)
+            or SUBAGENT_RELATIVE.search(clause)
+            or in_subordinate_clause(before)
+        ):
+            continue
+        return True
+    return False
+
+
+def governs(text: str, start: int, end: int, at: int) -> bool:
+    """Whether the negation whose reach negated_ranges gives as start to end governs the mention at the column: the
+    mention lies in its reach and in the stretch a comma bounds that holds the negator, as "never start a subagent", or
+    in a list item the negator heads that opens with "or" or "nor", as "do not read it, or start a subagent". "Without
+    it, start a subagent" negates only "it"."""
+    if not start <= at < end:
+        return False
+    commas = [match.end() for match in COMMA.finditer(text, start, at)]
+    return not commas or bool(LIST_ITEM_OPENING.match(text, commas[-1]))
+
+
+def in_subordinate_clause(before: str) -> bool:
+    """Whether the text after a subordinator ("if", "while", "when", ...) in `before` runs on to its end, so that what
+    follows sits in the subordinate clause, which sets a condition or a time rather than gives a task."""
+    for subordinator in SUBORDINATOR.finditer(before):
+        if AT_ONCE.match(before, max(0, subordinator.start() - 3), subordinator.end()):
+            continue
+        if SUBORDINATE_END.search(before, subordinator.end()) is None:
+            return True
+    return False
 
 
 def skill_markdown(folder: Path) -> list[tuple[Path, list[str]]]:
@@ -6027,7 +6112,8 @@ def sentences(line: str) -> list[str]:
 
 
 def stated_settings(markdown: list[tuple[Path, list[str]]]) -> list[tuple[str, Path, int, str, bool]]:
-    """Each model and effort the skill's Markdown starts a subagent on: the value of a printed line it relays, or a
+    """Each model and effort the skill's Markdown starts a subagent on, in a sentence that gives a subagent a task as
+    starts_subagent reads one: the value of a printed line it relays, or a
     literal it names, as (kind, file, line, value, literal)."""
     found: list[tuple[str, Path, int, str, bool]] = []
     for path, lines in markdown:
@@ -6040,7 +6126,7 @@ def stated_settings(markdown: list[tuple[Path, list[str]]]) -> list[tuple[str, P
             for sentence in sentences(line):
                 start = line.index(sentence, end)
                 end = start + len(sentence)
-                if not DELEGATION.search(sentence):
+                if not starts_subagent(sentence):
                     continue
                 statuses = (SPAN_STATUS.match(span.text) for span in spans if start <= span.start < end)
                 for word in (match.group(1) for match in statuses if match is not None):
@@ -6049,14 +6135,12 @@ def stated_settings(markdown: list[tuple[Path, list[str]]]) -> list[tuple[str, P
                         for kind in SETTING_WORDS
                         if kind.upper() in word
                     ]
-                if START_VERB.search(sentence):
-                    found += [
-                        ("model", path, index + 1, value.casefold(), True) for value in LITERAL_MODEL.findall(sentence)
-                    ]
-                    found += [
-                        ("effort", path, index + 1, value.casefold(), True)
-                        for value in LITERAL_EFFORT.findall(sentence)
-                    ]
+                found += [
+                    ("model", path, index + 1, value.casefold(), True) for value in LITERAL_MODEL.findall(sentence)
+                ]
+                found += [
+                    ("effort", path, index + 1, value.casefold(), True) for value in LITERAL_EFFORT.findall(sentence)
+                ]
     return list(dict.fromkeys(found))
 
 

@@ -1625,13 +1625,14 @@ class ScanTests(TemporaryTestCase):
         )
 
     def test_a_line_that_describes_subagents_cues_no_delegation(self) -> None:
-        # A reference that says what an agent is, or what the audit reports for another skill, starts none; a line that
-        # tells the agent to start one, by an imperative or the participle that continues one, does.
+        # A line that names a subagent only as what something is, as what it owns or a compound noun's modifier, as the
+        # object of a clause that describes something else, under a negation, or in a status line's description starts
+        # none; a line that names one as the doer of a task does, whatever verb gives it the task.
         skill = write(
             self.root / "SKILL.md",
             "- An agent in `.claude/agents` is a Claude Code subagent, read with the sub-agents page's fields.\n"  # 1
             "| Claude Code | `.claude/agents/**/*.md` | Each subagent's `name` and `description` |\n"  # 2
-            "- A subagent reads a prompt that the named script writes, and a turn that later starts subagents.\n"  # 3
+            "- `UNGUARDED_SUBAGENT`: the line starts a general-purpose subagent where a guarded type exists.\n"  # 3
             "- When the change adds or removes an `Agent` grant, update the metadata.\n"  # 4
             "- A skill that is usually run with `/name` and followed by work that starts subagents.\n"  # 5
             "- Add `--inline` when this session cannot start subagents, and never start a subagent twice.\n"  # 6
@@ -1640,15 +1641,62 @@ class ScanTests(TemporaryTestCase):
             "4. Check the runs, starting a fresh native subagent for each `RETRY`.\n"  # 9
             "If the Workflow tool refuses the script, start every role as a native subagent.\n"  # 10
             "Spawn a subagent to read it.\n"  # 11
-            "Use the `Agent` tool for the search.\n",  # 12
+            "Use the `Agent` tool for the search.\n"  # 12
+            "- A subagent reads a prompt that the named script writes.\n",  # 13
         )
         _, lines, _ = run("scan", str(skill))
-        self.assertEqual([8, 9, 10, 11, 12], cued_lines(lines, "agent"))
+        self.assertEqual([8, 9, 10, 11, 12, 13], cued_lines(lines, "agent"))
         self.assertEqual([8], cued_lines(lines, "subagent-reply"))
         describing = "".join(skill.read_text(encoding="utf-8").splitlines(True)[:7])
         described = write(self.root / "described.md", describing)
         described_lines = skill_inventory.scan([described])
         self.assertEqual([], cued_lines(described_lines, "agent") + cued_lines(described_lines, "subagent-reply"))
+
+    def test_a_subagent_named_as_a_word_a_condition_a_participle_or_a_printed_line_s_subject_is_no_agent_cue(
+        self,
+    ) -> None:
+        # The forms a rubric uses to say what a subagent does elsewhere: the word quoted as itself, a subordinate
+        # clause's subject, the start event's participle, a status line with arguments, and a compound noun.
+        describing = [
+            'prose names the tool\'s action ("read", "search", "subagent") without naming the tool.',
+            "One start of the program for each call while the subagent runs.",
+            "Warn that every subagent started later in the turn inherits the model.",
+            "- Each `RUNTIME_PROMPT <file> <line>`: a subagent reads a prompt that the named script writes.",
+            "- `RUNTIME_PROMPT_SAMPLE <sample> <tokens>`, the estimate; each file it tells the subagent to read.",
+            "For each subagent invocation:",
+            "The same rules hold for each model and effort a subagent starts on, wherever the skill sets it.",
+            "Read as its configuration reference and its hooks, subagents, and rules pages describe.",
+            "A subagent on haiku is cheaper, the docs say.",
+            "Do not read the file, or hand it to a subagent.",
+        ]
+        skill = write(self.root / "SKILL.md", "".join(f"{line}\n" for line in describing))
+        _, lines, _ = run("scan", str(skill))
+        self.assertEqual([], cued_lines(lines, "agent"))
+
+    def test_a_line_that_names_a_subagent_as_the_doer_of_a_task_is_an_agent_cue(self) -> None:
+        # The verb that gives the task is open: a causative, a request, a hand-off, the tool's call, a noun subject, or
+        # a passive's agent all make the subagent the doer.
+        doing = [
+            "Have a general-purpose subagent review each file.",
+            "Ask a subagent to check the diff.",
+            "Send each file to a subagent.",
+            "Hand it to a general-purpose subagent.",
+            "Call the `Agent` tool for each file.",
+            "Invoke a subagent per role.",
+            "Create one subagent per file.",
+            "Fan out one subagent per file.",
+            "Let a subagent check it.",
+            "A general-purpose subagent reviews each file.",
+            "Each file is reviewed by a subagent.",
+            "Get the subagents to report back.",
+            # audit-repository's: "at once" is no subordinate clause.
+            "Start one reader per `BRIEF` line, all at once: in Claude Code a subagent that cannot edit.",
+            "Without it, start a general-purpose subagent.",
+            "Do not read the file, and hand it to a subagent.",
+        ]
+        skill = write(self.root / "SKILL.md", "".join(f"{line}\n" for line in doing))
+        _, lines, _ = run("scan", str(skill))
+        self.assertEqual(list(range(1, len(doing) + 1)), cued_lines(lines, "agent"))
 
     def source_skill(self, name: str = "alpha") -> Path:
         """A skill in a source tree whose subagent reads a prompt its script writes at runtime."""
@@ -3592,12 +3640,14 @@ class AgentTests(SourceTreeTestCase):
             "`scan` reads the definition of each subagent type the skill names; general-purpose has none.\n"  # 4
             "- `AGENT_UNDEFINED`: every run takes the fallback, such as a general-purpose subagent.\n"  # 5
             "- `UNGUARDED_SUBAGENT`: the line starts a general-purpose subagent where a guarded type exists.\n"  # 6
-            "Start one general-purpose subagent with this prompt.\n",  # 7
+            "Start one general-purpose subagent with this prompt.\n"  # 7
+            "Have a general-purpose subagent review each file.\n",  # 8
             {"agent_deps": ["guarded"]},
         )
         self.agent("guarded")
         self.assertEqual(
-            [f"UNGUARDED_SUBAGENT {skill.as_posix()} 7 guarded"], self.lines("scan", skill.parent, ("UNGUARDED",))
+            [f"UNGUARDED_SUBAGENT {skill.as_posix()} {line} guarded" for line in (7, 8)],
+            self.lines("scan", skill.parent, ("UNGUARDED",)),
         )
 
 
@@ -7575,6 +7625,22 @@ def test_the_scan_s_fence_readers_read_a_session_s_unfinished_command_on_through
     reads = skill_inventory.fence_reads(lines, 0)
     assert reads[1] == Counter({"docs/a.md": 1, "docs/b.md": 1})
     assert reads[2] == Counter()
+
+
+def test_a_setting_is_read_only_in_a_sentence_that_names_a_subagent_as_the_doer_of_a_task() -> None:
+    # A sentence that names a subagent only as what owns the setting, or under a negation, starts none on it; one that
+    # gives a subagent a task does, whatever verb gives it.
+    path = Path("SKILL.md")
+    lines = [
+        "A subagent's model is the one its `MODEL` line names, on sonnet by default.",
+        "Never start a subagent on `MODEL` or on opus.",
+        "Have a subagent review each file on haiku at high effort, on the model its `MODEL` line names.",
+    ]
+    assert skill_inventory.stated_settings([(path, lines)]) == [
+        ("model", path, 3, "printed MODEL", False),
+        ("model", path, 3, "haiku", True),
+        ("effort", path, 3, "high", True),
+    ]
 
 
 def test_a_relayed_setting_is_a_code_span_whose_first_word_is_a_status_word_read_whole() -> None:
