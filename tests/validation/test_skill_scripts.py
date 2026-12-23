@@ -1885,6 +1885,7 @@ class SkillScriptsFixtures(unittest.TestCase):
             with self.subTest(program):
                 self.assertEqual({"exec", "bash"}, shell_commands(f'exec {program} "$copy" "$@"'))
                 self.assertEqual({"xargs", "bash"}, shell_commands(f"xargs {program} run.sh"))
+                self.assertEqual({"bash", "git"}, shell_commands(f"{program} -c 'git push'"))
         refused = {
             "$SHELL": "$SHELL",
             "$BASH_ENV": "$BASH_ENV",
@@ -1896,6 +1897,15 @@ class SkillScriptsFixtures(unittest.TestCase):
         for program, read in refused.items():
             with self.subTest(program):
                 self.assertEqual({"exec", f"{UNREAD_PROGRAM}{read}"}, shell_commands(f'exec {program} "$copy"'))
+
+    def test_the_running_bash_s_own_variable_as_an_argument_stays_unread(self) -> None:
+        # Only a word read as a program names Bash; the same word as an argument is recorded as the script writes it.
+        for script, programs in (('rm -f "$BASH"', {"rm"}), ('exec "$BASH" "$BASH"', {"exec", "bash"})):
+            with self.subTest(script):
+                commands: list[list[str]] = []
+                self.assertEqual(programs, shell_commands(script, commands))
+                self.assertEqual("$BASH", commands[0][-1])
+                self.assertNotIn("bash", [word for words in commands for word in words[1:]])
 
     def test_powershell_and_python_shell_readers_read_the_program_each_way_runs(self) -> None:
         sources = [
