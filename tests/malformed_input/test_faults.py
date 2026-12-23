@@ -74,6 +74,7 @@ from fault_table import (
     Fixture,
     git_environment,
 )
+from module_assignments import sole_assignment
 
 ENTRIES = {entry.name: entry for entry in exit_tables.entry_points(REPOSITORY)}
 
@@ -112,13 +113,7 @@ def commands(entry: exit_tables.EntryPoint) -> set[str]:
 def wrapped_parsers(tree: ast.Module) -> set[str]:
     """The subcommands a module names through a function of its own that passes one of its parameters to add_parser:
     each literal, or module constant bound to one, that a call of it gives in that parameter's place."""
-    constants = {
-        target.id: node.value.value
-        for node in tree.body
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
-        for target in node.targets
-        if isinstance(target, ast.Name)
-    }
+    constants = module_strings(tree)
     wrappers: dict[str, int] = {}
     for function in tree.body:
         if isinstance(function, ast.FunctionDef):
@@ -133,9 +128,38 @@ def wrapped_parsers(tree: ast.Module) -> set[str]:
             given = call.args[position] if position < len(call.args) else None
             if isinstance(given, ast.Constant) and isinstance(given.value, str):
                 found.add(given.value)
-            elif isinstance(given, ast.Name) and given.id in constants:
-                found.add(constants[given.id])
+            elif isinstance(given, ast.Name):
+                found.update(constants.get(given.id, set()))
     return found
+
+
+def module_strings(tree: ast.Module) -> dict[str, set[str]]:
+    """Each name the module's own scope binds only by assigning it a string literal, as module_assignments'
+    sole_assignment reads an assignment, at the top or in a module-level block, with every literal it is given. A name
+    the module's scope binds in any other way, a definition, an import, or another assignment's target among them, is
+    left out, unread, as exit_constants leaves a module's int constants."""
+    values: dict[str, set[str]] = {}
+    other: set[str] = set()
+    pending: list[ast.AST] = list(tree.body)
+    while pending:
+        node = pending.pop()
+        assigned = sole_assignment(node) if isinstance(node, ast.stmt) else None
+        if assigned and isinstance(assigned[1], ast.Constant) and isinstance(assigned[1].value, str):
+            values.setdefault(assigned[0].id, set()).add(assigned[1].value)
+            continue
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            other.add(node.name)
+            continue
+        if isinstance(node, ast.Lambda):
+            continue
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            other.update((alias.asname or alias.name).split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store | ast.Del):
+            other.add(node.id)
+        elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar) and node.name:
+            other.add(node.name)
+        pending.extend(ast.iter_child_nodes(node))
+    return {name: found for name, found in values.items() if name not in other}
 
 
 def loop_names(target: ast.expr) -> list[tuple[int | None, str]]:
@@ -185,6 +209,26 @@ def test_every_command_of_every_entry_point_is_driven_or_named_not_run() -> None
         if (name, command) not in driven and f"{name} {command}".strip() not in faults.FAULTS_NOT_RUN
     ]
     assert missing == [], "add a driver for each to its area's faults_*.py, or name it in FAULTS_NOT_RUN with why"
+
+
+WRAPPER = "def add(subparsers, name):\n    subparsers.add_parser(name)\n\n\nadd(parsers, COMMAND)\n"
+
+
+@pytest.mark.parametrize(
+    ("binding", "read"),
+    [
+        ('COMMAND = "list"\n', {"list"}),
+        ('COMMAND: str = "list"\n', {"list"}),
+        ('if sys.platform == "win32":\n    COMMAND = "list"\nelse:\n    COMMAND = "show"\n', {"list", "show"}),
+        ('try:\n    COMMAND = "list"\nexcept ImportError:\n    pass\n', {"list"}),
+        # A binding of another form leaves the name unread, never the literal its assignment gives.
+        ('COMMAND = "list"\nCOMMAND += "s"\n', set()),
+        ('COMMAND = "list"\nCOMMAND, OTHER = "show", ""\n', set()),
+        ('def COMMAND() -> None:\n    pass\n\n\nCOMMAND = "list"\n', set()),
+    ],
+)
+def test_a_wrapper_s_subcommand_constant_is_read_as_python_binds_it(binding: str, read: set[str]) -> None:
+    assert wrapped_parsers(ast.parse(binding + WRAPPER)) == read
 
 
 def test_each_name_not_run_is_a_command_no_driver_drives() -> None:

@@ -44,7 +44,7 @@ COMMAND_WRAPPERS: dict[str, OptionTable] = {
         "0a:C:f:hiS:u:vV",
         " ".join(
             (
-                "null argv0= chdir= file= ignore-environment split-string= unset= debug block-signal=?",
+                "null argv0= chdir= env0-from= file= ignore-environment split-string= unset= debug block-signal=?",
                 "default-signal=? ignore-signal=? list-signal-handling help version",
             )
         ),

@@ -101,7 +101,8 @@ class DocumentationDecision(unittest.TestCase):
 
 class KnownFailureIssuesOption(unittest.TestCase):
     def test_the_runner_never_asks_github_since_its_own_program_does(self) -> None:
-        # tests/known_failure_issues.py asks, importing none of the runner's policy modules; the runner's old option
+        # tests/known_failure_issues.py asks, importing tests/validation/known_failures.py and none of the runner's
+        # other policy modules; the runner's old option
         # is a usage error, so no run of the runner's process reads GitHub.
         error = io.StringIO()
         with (

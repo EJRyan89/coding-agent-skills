@@ -14,8 +14,13 @@ under a skill's or a repository skill's scripts/ or tests/validation/, whose fol
 from __future__ import annotations
 
 import ast
+import sys
 from collections.abc import Iterator
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
+
+from suite_names import is_suite_name
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 
@@ -40,7 +45,7 @@ def code_files(root: Path = REPOSITORY) -> Iterator[tuple[str, Path]]:
     ]
     for prefix, folder in folders:
         for path in sorted(folder.glob("*.py")):
-            if path.name.startswith("test_") or path.name == "conftest.py" or path.stem in SHARED_READERS:
+            if is_suite_name(path.name) or path.name == "conftest.py" or path.stem in SHARED_READERS:
                 continue
             yield f"{prefix}{path.stem}", path
 
