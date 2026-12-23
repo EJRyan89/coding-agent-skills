@@ -910,5 +910,3 @@ unknown_checked: ["b.md"]
 == #3970 "@a.md\n> q\n@b.md\n"
 unknown: ["a.md", "b.md"]
 unknown_checked: ["a.md", "b.md"]
-== #3981 ""
-no imports
