@@ -2162,8 +2162,8 @@ class _TreeReaders:
         for part in ast.walk(annotation):
             if isinstance(part, ast.Constant) and isinstance(part.value, str):
                 try:
-                    quoted = ast.parse(part.value, mode="eval").body
-                except SyntaxError:
+                    quoted = python_reader.parse_expression(part.value.strip()).body
+                except python_reader.CONTENT_ERRORS:
                     continue
                 if self.annotated(quoted):
                     return True
