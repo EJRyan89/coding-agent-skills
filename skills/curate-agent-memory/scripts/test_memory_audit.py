@@ -4002,7 +4002,10 @@ class ResolveTests(unittest.TestCase):
         write(local, json.dumps({"autoMemoryDirectory": "~/chosen"}))
         self.block_reads(self.home / ".claude" / "settings.json")
         blob = subprocess.run(
-            ["git", "-C", str(self.repo), "hash-object", "-w", str(local)], check=True, capture_output=True, text=True
+            ["git", "-C", str(self.repo), "hash-object", "-w", str(local)],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
         ).stdout.strip()
         for tracked in (".claude/SETTINGS.LOCAL.JSON", ".CLAUDE/settings.local.json", ".Claude/Settings.Local.Json"):
             with self.subTest(tracked=tracked):
