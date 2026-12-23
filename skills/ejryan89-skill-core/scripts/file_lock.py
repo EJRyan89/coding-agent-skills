@@ -17,10 +17,12 @@ signal interrupted the attempt, and raises `FileLockError` when the file system 
 `unsupported` only when its reason says the file system offers no lock at all, as a mount without lock support does; any
 other, such as a lock table that is full or a lock service that does not answer, may come while another process holds
 the lock, so the file is no one's to delete only after an unsupported refusal, and `refusal_step` gives every caller's
-refusal the one step for each. `release` deletes the file and lets the lock go, so a run leaves nothing behind. On Linux
-and macOS a waiter may hold a descriptor of the file a release deleted and then take the lock of that deleted file, so
-`take` keeps a lock only while its path still names the file it locked. On Windows a file cannot be deleted while
-another handle holds it open, so `release` closes first and leaves the file to a waiter that holds it open.
+refusal the one step for each. On Linux and macOS `release` deletes the file and lets the lock go, so a run leaves
+nothing behind; a waiter may hold a descriptor of the file a release deleted and then take the lock of that deleted
+file, so `take` keeps a lock only while its path still names the file it locked. On Windows `release` lets the lock go
+and leaves the file (`DELETES_AT_RELEASE`): a name another handle holds open, even one opened only to read its
+attributes, as a stat, an antivirus, or an indexer opens one, is not deleted at once but left pending until that
+handle closes, and every open of it meanwhile is refused as access denied, so a deletion would refuse the next taker.
 """
 
 from __future__ import annotations
@@ -43,10 +45,14 @@ if sys.platform == "win32":
     import msvcrt
 
     HELD_ERRNOS = frozenset({errno.EACCES, errno.EDEADLOCK})
+    # A release leaves the file: its deletion would leave the name pending while another handle holds it, refusing
+    # every open of it, and the lock is the locked byte, never the file's presence.
+    DELETES_AT_RELEASE = False
 else:
     import fcntl
 
     HELD_ERRNOS = frozenset({errno.EWOULDBLOCK, errno.EAGAIN})
+    DELETES_AT_RELEASE = True
 # A lock attempt a signal interrupted, which takes nothing, so it is tried again as one another holds is.
 RETRY_ERRNOS = frozenset({errno.EINTR})
 # The errors that say the file system offers no lock at all, so no process can hold the file's lock.
@@ -158,9 +164,9 @@ def open_for_lock(path: Path) -> int:
 
     The create is atomic_file's `create_exclusive`, which looks for any entry first and checks after that the file it
     made is the path's own, since Windows' exclusive create follows a link; a file already there is opened without
-    creating, which a link to nothing fails as not found. A release may delete the file between the two, or between
-    the create and its check, so they are tried again, and the last `FileNotFoundError` is raised when every attempt
-    met that, as one for a folder that is not there does.
+    creating, which a link to nothing fails as not found. A release on Linux or macOS may delete the file between the
+    two, or between the create and its check, so they are tried again, and the last `FileNotFoundError` is raised
+    when every attempt met that, as one for a folder that is not there does.
 
     A file already there is opened only while a stat finds a regular file, and kept only while an fstat of what was
     opened does too (`_open_regular`), and the open never waits on a FIFO: a FIFO, a socket, or a link to a device in
@@ -228,7 +234,8 @@ def _names(descriptor: int, path: Path) -> bool:
 
 def take(path: Path, open_file: Callable[[Path], int] = open_for_lock) -> int | None:
     """Open `path` through `open_file`, creating it, and take its lock without waiting: the open descriptor, which
-    holds the lock until `release`, or None while another process holds it or a release deleted the file meanwhile.
+    holds the lock until `release`, or None while another process holds it or, on Linux and macOS, a release deleted
+    the file meanwhile.
 
     The OSError of the open is raised as it came, and a `FileLockError` when the file system refuses the lock.
     """
@@ -246,16 +253,15 @@ def take(path: Path, open_file: Callable[[Path], int] = open_for_lock) -> int | 
 
 
 def release(descriptor: int, path: Path, remove: Callable[[Path], None] = os.unlink) -> None:
-    """Delete `path` through `remove` and let the lock taken at `descriptor` go, closing it.
+    """Let the lock taken at `descriptor` go, closing it, and on Linux and macOS first delete `path` through `remove`.
+    On Windows `remove` is never called and the file stays for the next taker, who takes it as it is
+    (`DELETES_AT_RELEASE`).
 
     A file that cannot be deleted stays for the next holder, who takes and deletes it, so a failed deletion is not
     raised; nor is a failed unlock, since closing the descriptor ends the lock all the same.
     """
-    if sys.platform == "win32":
-        # A file another handle holds open cannot be deleted, this process's own included, so the lock goes first.
+    if not DELETES_AT_RELEASE:
         _let_go(descriptor)
-        with contextlib.suppress(OSError):
-            remove(path)
         return
     try:
         with contextlib.suppress(OSError):

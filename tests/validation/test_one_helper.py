@@ -379,8 +379,8 @@ class PlaceLookupTests(PlaceLookupCase):
 
     def test_the_attributes_and_classes_read_from_git_error_include_those_that_tell_its_kinds(self) -> None:
         # Pinned against independent literals: the attributes a handler would read to tell one GitError from another,
-        # and the names it is caught by.
-        self.assertEqual({"kind", "answered", "returncode", "origin_failed"}, KIND_ATTRIBUTES)
+        # git's whole stderr among them, and the names it is caught by.
+        self.assertEqual({"kind", "answered", "returncode", "origin_failed", "stderr"}, KIND_ATTRIBUTES)
         self.assertNotIn("args", KIND_ATTRIBUTES)
         self.assertLessEqual({"git_client.GitError", "RuntimeError", "Exception", "BaseException"}, CATCHING)
 

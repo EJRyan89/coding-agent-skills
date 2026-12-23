@@ -23,7 +23,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import duplication
-import file_presence
 import nesting_depth
 import python_checks
 import python_reader
@@ -68,6 +67,7 @@ from validation_support import (
     scripts_entries,
     skill_dependency_closure,
     statement_scope,
+    untracked_paths,
     write_fixture_tree,
 )
 
@@ -1020,12 +1020,29 @@ class RepositoryFilesFixtures(unittest.TestCase):
             for name in ("._one.py", "._two.py"):
                 (checkout / "tools" / name).write_bytes(SIDECAR_BYTES)
             refused = OSError(errno.EACCES, "Access is denied")
-            with mock.patch.object(file_presence, "listed", side_effect=refused) as listing:
+            real_scandir = os.scandir
+
+            def refusing(folder: str | os.PathLike[str]) -> object:
+                if Path(folder) == checkout / "tools":
+                    raise refused
+                return real_scandir(folder)
+
+            with mock.patch.object(os, "scandir", side_effect=refusing) as listing:
                 files = repository_files(checkout)
-            self.assertEqual([mock.call(checkout / "tools")], listing.call_args_list)
+            self.assertEqual(1, [Path(call.args[0]) for call in listing.call_args_list].count(checkout / "tools"))
             self.assertEqual(
                 [checkout / "tools" / name for name in ("._one.py", "._two.py", "one.py", "two.py")], sorted(files)
             )
+
+    def test_untracked_paths_names_the_listing_git_cannot_run_rather_than_reading_as_no_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            checkout = Path(temporary) / "checkout"
+            self.repository(checkout, {"tracked.txt": "tracked\n"})
+            (checkout / "untracked.txt").write_text("untracked\n", encoding="utf-8")
+            self.assertEqual(["untracked.txt"], untracked_paths(checkout))
+            # Outside any repository git cannot list them.
+            with self.assertRaisesRegex(ReleaseNotesError, "git ls-files -z --others --exclude-standard failed"):
+                untracked_paths(Path(temporary))
 
 
 def test_each_shell_continues_a_command_by_its_one_mark() -> None:

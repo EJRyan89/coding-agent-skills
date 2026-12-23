@@ -863,6 +863,42 @@ class ConditionTests(unittest.TestCase):
             written,
         )
 
+    def test_a_change_below_a_definition_the_hunk_holds_as_context_is_that_definition_s(self) -> None:
+        # Git's header context is the last top-level line before the hunk's first line, so when the changed
+        # function's def is among the hunk's leading context lines, the header names the function above it, which
+        # the change does not touch.
+        diff = (
+            "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n"
+            "@@ -10,6 +10,6 @@ def earlier_helper():\n def changed_function():\n-    a = 1\n+    a = 2\n"
+        )
+        self.assertEqual(
+            [("changed_function", "function"), ("x.py", "script")],
+            [(name.text, name.kind) for name in self.names(diff)],
+        )
+        # A change above the context def is still the header's function's, and a change after a second context
+        # def is that def's alone.
+        diff = (
+            "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n"
+            "@@ -10,8 +10,8 @@ def earlier_helper():\n-    b = 1\n+    b = 2\n \n def middle_function():\n"
+            "     c = 3\n class Later:\n-    d = 4\n+    d = 5\n"
+        )
+        self.assertEqual(
+            [("earlier_helper", "function"), ("Later", "class"), ("x.py", "script")],
+            [(name.text, name.kind) for name in self.names(diff)],
+        )
+
+    def test_a_hunk_header_line_number_past_the_digit_limit_fails_the_review_naming_the_header(self) -> None:
+        diff = changed("tools/report_tool.py", ("", ["+y = 2"])).replace("+1,1 @@", "+" + "9" * 5000 + ",1 @@")
+        status, stdout, written = self.run_condition(diff)
+        self.assertEqual((2, ""), (status, written))
+        self.assertTrue(stdout.startswith("FAILED ValueError: the hunk header '@@ -1,0 +999"), stdout)
+        self.assertNotIn("integer string conversion", stdout)
+        # The count is held to the same reader.
+        diff = changed("tools/report_tool.py", ("", ["+y = 2"])).replace("+1,1 @@", "+1," + "9" * 5000 + " @@")
+        status, stdout, written = self.run_condition(diff)
+        self.assertEqual((2, ""), (status, written))
+        self.assertTrue(stdout.startswith("FAILED ValueError: the hunk header '@@ -1,0 +1,999"), stdout)
+
     def test_a_line_inside_a_hunk_is_content_however_it_begins(self) -> None:
         # An added `++ "x` line reads `+++ "x` and a removed `-- b/y` line reads `--- b/y`: neither is a header,
         # so neither is decoded nor names a file.
@@ -885,15 +921,32 @@ class ConditionTests(unittest.TestCase):
         for path in ("tools\\..\\..\\outside.py", "../outside.py", "C:/outside.py", "/outside.py"):
             quoted = '"b/' + path.replace("\\", "\\\\") + '"' if "\\" in path else f"b/{path}"
             section = f"diff --git a/x b/x\n--- a/x\n+++ {quoted}\n@@ -1 +1 @@\n-x = 1\n+x = 2\n"
+            refusal = (
+                f"REFUSED {json.dumps(path)}: a path that could name a file outside the snapshot, so no name in it "
+                "was looked for; judge it from the diff\n"
+            )
             with self.subTest(path=path):
-                self.assertEqual(
-                    (
-                        0,
-                        f"REFUSED {json.dumps(path)}: a path that could name a file outside the snapshot\n"
-                        "PASSAGES 1 given=1 excluded=0\n",
-                    ),
-                    self.run_condition(section + changed("tools/report_tool.py", ("", ["+y = 2"])))[:2],
+                status, stdout, written = self.run_condition(
+                    section + changed("tools/report_tool.py", ("", ["+y = 2"]))
                 )
+                self.assertEqual((0, "PASSAGES 1 given=1 excluded=0\n"), (status, stdout))
+                # The refusal is listed first in the file the reviewer reads, never on stdout, which no reader reads.
+                self.assertTrue(written.startswith(refusal + "\nPASSAGE docs/guide.md:1 names report_tool.py"), written)
+                # Alone, it still opens the route, so the route never closes over a file nothing looked in.
+                self.assertEqual((0, "PASSAGES 0 given=0 excluded=0\n", refusal), self.run_condition(section))
+
+    def test_a_refused_path_s_nearest_admitted_form_is_read_and_its_name_looked_for(self) -> None:
+        # A name git allows on POSIX but the snapshot refuses opens the route; the same name without the refused
+        # character is read as any other.
+        self.document("docs/guide.md", "Run `why.py`.\n")
+        for path, expected in (
+            ("tools/why?.py", (0, "PASSAGES 0 given=0 excluded=0\n")),
+            ("tools/why.py", (0, "PASSAGES 1 given=1 excluded=0\n")),
+        ):
+            with self.subTest(path=path):
+                status, stdout, written = self.run_condition(changed(path, ("", ["+y = 2"])))
+                self.assertEqual(expected, (status, stdout))
+                self.assertEqual(path.endswith("?.py"), written.startswith(f"REFUSED {json.dumps(path)}"), written)
 
     def test_a_snapshot_it_cannot_read_fails_the_review_rather_than_closing_the_route(self) -> None:
         diff = changed("tools/skill_evals.py", ("def judge(record):", ["-    return 1", "+    return 2"]))

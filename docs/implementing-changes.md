@@ -177,9 +177,11 @@ skill's `lessons_patterns.py` lists the catalogue's patterns the files the chang
 a form is left out as common when more than ten of the repository's other tracked files hold it and more than four in a
 hundred of them do, among the files of its kind or, for a form only, among the files of every kind. A common form
 still counts in a file inside a place its own `;`-separated clause of the **Search for** names, and a file that is the
-module always counts. The author reads those patterns before writing code and names the ones that apply in the plan or
-the pull request, so a known pattern is met while planning rather than in review. `change-skill` runs the same step
-before it plans a skill. For a change that resolves an issue, the skill's `fix_brief.py` writes the brief the plan
+module always counts. The author reads those patterns before writing code and names the ones that apply in the plan
+or the pull request, so a known pattern is met while planning rather than in review. `change-skill` runs the same step
+before it plans a skill. For a defect in platform-specific code or prose, the skill's `platform_siblings.py` lists the
+branches and sentences that cover every platform but Windows and name Linux alone, for the author to judge.
+For a change that resolves an issue, the skill's `fix_brief.py` writes the brief the plan
 starts from: the files and symbols the issue names, each symbol's callers, each file's twins, those patterns, the
 *Contract files* entries that name the files, and the rules every fix session meets, which
 `.claude/skills/implement-change/references/brief.md` holds, so a brief written for parallel sessions points at it

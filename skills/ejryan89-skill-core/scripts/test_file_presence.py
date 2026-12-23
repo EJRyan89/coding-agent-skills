@@ -822,6 +822,51 @@ class SidecarTests(unittest.TestCase):
             self.assertEqual(["._alone.md", "note.md"], self.names(file_presence.listed(self.root)))
         self.assertEqual(["._note.md"], opened)
 
+    def test_untracked_sidecars_are_the_untracked_names_listed_leaves_out(self) -> None:
+        for name in ("note.md", "docs/inner.md", "plain.md"):
+            self.plant(name, b"text\n")
+        for sidecar in ("._note.md", "._docs", "docs/._inner.md"):
+            self.plant(sidecar)
+        self.plant("._alone.md")
+        self.plant("._plain.md", b"plain text, long enough to hold a header\n")
+        untracked = [
+            "note.md",
+            "._note.md",
+            "._docs",
+            "docs/._inner.md",
+            "._alone.md",
+            "._plain.md",
+            "._folder/",
+            "missing/._gone.md",
+        ]
+        found = file_presence.untracked_sidecars(self.root, untracked)
+        self.assertEqual(frozenset({"._note.md", "._docs", "docs/._inner.md"}), found)
+        self.assertEqual(frozenset(), file_presence.untracked_sidecars(self.root, []))
+
+    def test_untracked_sidecars_lists_each_folder_once_and_only_for_a_dot_underscore_name(self) -> None:
+        for name in ("a.md", "b.md", "docs/c.md"):
+            self.plant(name, b"text\n")
+        for sidecar in ("._a.md", "._b.md"):
+            self.plant(sidecar)
+        listings: list[str] = []
+        real_scandir = os.scandir
+
+        def watched(folder: Any) -> Any:
+            listings.append(Path(folder).relative_to(self.root).as_posix())
+            return real_scandir(folder)
+
+        with mock.patch.object(os, "scandir", side_effect=watched):
+            found = file_presence.untracked_sidecars(self.root, ["a.md", "._a.md", "._b.md", "docs/c.md"])
+        self.assertEqual(frozenset({"._a.md", "._b.md"}), found)
+        self.assertEqual(["."], listings)
+
+    def test_untracked_sidecars_keeps_a_name_whose_folder_cannot_be_listed_or_no_longer_holds_it(self) -> None:
+        self.plant("note.md", b"text\n")
+        self.plant("._note.md")
+        with mock.patch.object(os, "scandir", side_effect=PermissionError(13, "Permission denied")):
+            self.assertEqual(frozenset(), file_presence.untracked_sidecars(self.root, ["._note.md"]))
+        self.assertEqual(frozenset(), file_presence.untracked_sidecars(self.root, ["._gone.md"]))
+
     def test_a_folder_it_cannot_list_raises_as_iterdir_raises(self) -> None:
         with self.assertRaises(FileNotFoundError):
             file_presence.listed(self.root / "missing")
