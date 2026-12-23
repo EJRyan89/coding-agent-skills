@@ -34,7 +34,7 @@ Each path and ref in this brief is a JSON string in code formatting: unquote it 
 - `"skills/ejryan89-code-review-core/scripts/review_specialists.py"`: the reviewer prompt it writes.
 - `"docs/runtime-prompts/"`: each prompt a skill's script writes for a subagent.
 - `"docs/adding-a-skill.md"`: Description and Granting tools.
-- `"deployer/render.py"`: MAX_DESCRIPTION, the description limit.
+- `"deployer/render.py"`: `MAX_DESCRIPTION`, the description limit.
 - `".claude-plugin/marketplace.json"`: each plugin's entry and the archives it pins.
 - `"tools/plugin_build.py"`: how a plugin's manifest, skills, agents, and hooks file are assembled.
 - `"docs/design.md"`: the reviewer guard's row of the Trust model and the Decisions row on the plugin route.

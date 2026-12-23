@@ -285,6 +285,7 @@ def audit_repository(directory: Path) -> dict[str, str]:
         ("if path.is_symlink():",),
         (module.Hit("deployer/plan.py", 12, "    if path.is_symlink():"),),
         False,
+        removed=True,
     )
     tracked = {path for path, _ in module.RUNTIME_FACTS["claude-code"]}
     return {
