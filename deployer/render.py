@@ -17,7 +17,7 @@ import private_folder
 from agent_skills import CODEX_METADATA as CODEX_METADATA
 from agent_skills import MAX_DESCRIPTION as MAX_DESCRIPTION
 from bash_syntax import awaits_more
-from markdown_sections import FENCE_LANGUAGES, Fence, find_fences, session_commands
+from markdown_sections import DATA_FENCES, FENCE_LANGUAGES, TEXT_FENCES, Fence, find_fences, session_commands
 from suite_names import is_suite_name
 from text_lines import lines_and_breaks, program_lines, text_lines
 
@@ -68,19 +68,14 @@ SUFFIX_CONTEXT = {
     ".md": "markdown",
     ".txt": "text",
 }
-# A fence's substitution context, by its label: the executable language ejryan89-skill-core's table names it by, which
-# is the table validation reads executable fences by, or a data format.
+# A fence's substitution context, by its label: the executable language or the data format ejryan89-skill-core's tables
+# name it by, which are the tables validation reads fences by. A fence under one of its TEXT_FENCES labels is text, a
+# token there rendering unchanged; any other label, and a fence with none, is UNKNOWN_FENCE, where a token is refused
+# whatever its value, since the deployer cannot tell whether a reader runs that fence.
 FENCE_CONTEXT = {
     **{label: language for language, labels in FENCE_LANGUAGES.items() for label in labels},
-    "yaml": "yaml",
-    "yml": "yaml",
-    "json": "json",
-    "toml": "toml",
+    **DATA_FENCES,
 }
-# The labels of a fence that is read, never run, so a token there renders unchanged. Any label neither these nor
-# FENCE_CONTEXT names, and a fence with none, is UNKNOWN_FENCE, where a token is refused whatever its value: the
-# deployer cannot tell whether a reader runs that fence, so it never renders a value raw into one.
-TEXT_FENCES = frozenset({"text", "txt", "plaintext", "markdown", "md"})
 UNKNOWN_FENCE = "unknown"
 # The executable languages whose quoting the renderer knows. A token in a fence of any other is refused whatever its
 # value, since no escaping is known to keep the value literal there.
