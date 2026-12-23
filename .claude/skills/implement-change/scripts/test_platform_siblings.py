@@ -4,9 +4,11 @@ platform."""
 
 from __future__ import annotations
 
+import errno
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -92,6 +94,137 @@ def test_each_branch_that_covers_every_platform_but_windows_and_names_linux_alon
 
 def test_a_macos_arm_a_branch_naming_macos_a_linux_test_and_a_windows_branch_are_left(tmp_path: Path) -> None:
     assert facts(tmp_path, {"tool.py": EXEMPT}) == [("NOTHING_PAIRED",)]
+
+
+STARTSWITH = """\
+import sys
+
+if sys.platform.startswith("win"):
+    OPEN = "start"
+else:
+    OPEN = "xdg-open"
+
+if sys.platform.startswith("lin"):
+    OPEN = "xdg-open"
+else:
+    OPEN = "the Linux fallback"
+"""
+
+
+def test_a_platform_prefix_windows_holds_is_a_windows_test_and_one_it_does_not_hold_is_none(tmp_path: Path) -> None:
+    assert facts(tmp_path, {"tool.py": STARTSWITH}) == [
+        ("LINUX_ONLY", "tool.py:6-6", "branch", "else of sys.platform.startswith('win')", "xdg-open"),
+    ]
+
+
+CHAINED = """\
+import sys
+
+if sys.platform == "win32":
+    HOME = "USERPROFILE"
+elif VERBOSE:
+    HOME = "the Linux home"
+else:
+    HOME = "HOME"
+"""
+
+
+def test_an_elif_that_tests_no_platform_opens_the_else_of_a_windows_test(tmp_path: Path) -> None:
+    assert facts(tmp_path, {"tool.py": CHAINED}) == [
+        ("LINUX_ONLY", "tool.py:5-8", "branch", "else of sys.platform == 'win32'", "Linux"),
+    ]
+
+
+EXPRESSION = """\
+import sys
+
+OPEN = (
+    "xdg-open"
+    if sys.platform != "win32"
+    else "explorer"
+)
+
+if sys.platform == "win32":
+    NOTE = "Linux readers never get here"
+"""
+
+
+def test_a_conditional_expression_holding_off_windows_is_its_body_and_a_windows_if_with_no_else_is_none(
+    tmp_path: Path,
+) -> None:
+    assert facts(tmp_path, {"tool.py": EXPRESSION}) == [
+        ("LINUX_ONLY", "tool.py:4-4", "branch", "sys.platform != 'win32'", "xdg-open"),
+    ]
+
+
+MACOS_ELIF = """\
+import sys
+
+import platform_support
+
+if sys.platform == "win32":
+    NOTE = "winget"
+elif sys.platform == "darwin":
+    NOTE = "x"
+else:
+    NOTE = "apt install y"
+
+if WINDOWS:
+    NOTE = "winget"
+elif MACOS:
+    NOTE = "x"
+else:
+    NOTE = "apt install y"
+
+if platform_support.WINDOWS:
+    NOTE = "winget"
+elif platform_support.MACOS:
+    NOTE = "x"
+else:
+    NOTE = "apt install y"
+"""
+
+
+def test_an_elif_testing_macos_exempts_its_else_even_where_no_arm_names_macos(tmp_path: Path) -> None:
+    assert facts(tmp_path, {"tool.py": MACOS_ELIF}) == [("NOTHING_PAIRED",)]
+
+
+DECORATED = """\
+import os
+import sys
+import unittest
+
+import pytest
+
+
+@pytest.mark.skipUnless(sys.platform != "win32", reason="POSIX only")
+def test_status():
+    assert read("/proc/self/status")
+
+
+@unittest.skipIf(os.name == "nt", "POSIX only")
+class ServiceTest(unittest.TestCase):
+    def test_start(self):
+        assert run(["systemctl", "start"])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX only")
+async def test_open():
+    await run(["xdg-open"])
+"""
+
+
+def test_a_skip_unless_off_windows_a_skipped_class_and_a_skipped_coroutine_are_listed(tmp_path: Path) -> None:
+    assert facts(tmp_path, {"test_tool.py": DECORATED}) == [
+        ("LINUX_ONLY", "test_tool.py:8-10", "branch", "skipUnless sys.platform != 'win32'", "/proc/"),
+        ("LINUX_ONLY", "test_tool.py:13-16", "branch", "skipIf os.name == 'nt'", "systemctl"),
+        ("LINUX_ONLY", "test_tool.py:19-21", "branch", "skipif sys.platform == 'win32'", "xdg-open"),
+    ]
+
+
+def test_a_named_file_that_is_neither_python_nor_markdown_pairs_nothing(tmp_path: Path) -> None:
+    files: dict[str, str | bytes] = {"tools/run.sh": "echo on Linux, with Windows aside, run python3\n"}
+    assert facts(tmp_path, files, names=["tools/run.sh"]) == [("NOTHING_PAIRED",)]
 
 
 MARKDOWN = """\
@@ -193,6 +326,25 @@ def test_a_path_not_there_is_failed_since_nothing_is_written_to_read(
 ) -> None:
     assert platform_siblings.main(["new.py"], tmp_path, list) == 1
     assert capsys.readouterr().out == "FAILED\tnew.py is not there\n"
+
+
+def test_a_path_that_cannot_be_examined_or_read_ends_with_failed_and_exit_1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "tool.py").write_text("x = 1\n", encoding="utf-8")
+    error = PermissionError(errno.EACCES, "refused by the test")
+
+    def refuse(*_args: object, **_kwargs: object) -> NoReturn:
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr(platform_siblings.file_presence, "is_present", refuse)
+        assert platform_siblings.main(["tool.py"], tmp_path, lambda: ["tool.py"]) == 1
+    assert capsys.readouterr().out == f"FAILED\ttool.py cannot be examined: {error.strerror}\n"
+    with monkeypatch.context() as patch:
+        patch.setattr(platform_siblings.Path, "read_text", refuse)
+        assert platform_siblings.main(["tool.py"], tmp_path, lambda: ["tool.py"]) == 1
+    assert capsys.readouterr().out == f"FAILED\ttool.py cannot be read: {error.strerror}\n"
 
 
 def test_a_tracked_file_gone_from_the_working_tree_is_skipped_by_the_sweep_and_failed_when_named(
