@@ -542,8 +542,14 @@ class JobSelectionFixtures(unittest.TestCase):
             (root / "docs" / "new.md").write_text("new\n", encoding="utf-8")
             # A name git would quote and escape on a line of its own is read as itself.
             (root / "docs" / "café notes.md").write_text("new\n", encoding="utf-8")
+            # The AppleDouble sidecars macOS writes beside a file on a FAT or exFAT volume are no change, beside a
+            # tracked file or an untracked one; a `._` file with no sibling is the checkout's own.
+            sidecar = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
+            for name in ("._kept.md", "._new.md", "._alone.md"):
+                (root / "docs" / name).write_bytes(sidecar)
             self.assertEqual(
                 [
+                    "docs/._alone.md",
                     "docs/café notes.md",
                     "docs/edited.md",
                     "docs/new.md",

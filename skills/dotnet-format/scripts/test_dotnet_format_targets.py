@@ -371,6 +371,22 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual([["Loose/Untracked.cs"]], self.values(lines, "OUTSIDE_SOLUTION"))
         self.assertEqual("SOLUTION", lines[-1][0])
 
+    def test_an_untracked_sidecar_macos_writes_is_no_changed_file_and_any_other_dot_underscore_file_is(self) -> None:
+        repo = self.repository
+        repo.write("App/App.csproj", SDK_PROJECT)
+        repo.write("App/Program.cs")
+        repo.write("App.sln", solution("App\\App.csproj"))
+        repo.commit("app")
+        repo.write("App/New.cs")
+        # The AppleDouble header and the bytes after it, as macOS writes a sidecar beside a file on a FAT or exFAT
+        # volume: beside a committed file and beside an untracked one.
+        sidecar = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
+        for name in ("App/._Program.cs", "App/._New.cs"):
+            (repo.root / name).write_bytes(sidecar)
+        self.assertEqual([["App/New.cs"], ["App/Program.cs"]], self.values(self.resolve(), "FILE"))
+        (repo.root / "App" / "._Alone.cs").write_bytes(sidecar)
+        self.assertIn(["App/._Alone.cs"], self.values(self.resolve(), "FILE"))
+
     def test_web_project_at_repository_root_owns_files_without_a_nearer_project(self) -> None:
         self.repository.write("Root.csproj", WEB_PROJECT)
         self.repository.write("Old/Old.csproj", LEGACY_PROJECT)

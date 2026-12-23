@@ -127,6 +127,12 @@ class DifferenceTests(HubTestCase):
                 [Difference("changed", 'it has 1 uncommitted or untracked path: "a,\ufffd.txt"')], self.found()
             )
 
+    def test_an_untracked_sidecar_macos_writes_is_no_change(self) -> None:
+        # The AppleDouble header and the bytes after it, as macOS writes a sidecar beside a file on a FAT or exFAT
+        # volume.
+        (self.hub / "._README.md").write_bytes(b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02")
+        self.assertEqual([], self.found())
+
     def test_an_ignored_file_is_no_change(self) -> None:
         self.commit(self.seed, ".gitignore", "ignored.txt")
         self.git(self.seed, "push", "-q", "origin", "main")

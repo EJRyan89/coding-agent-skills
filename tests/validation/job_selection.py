@@ -22,7 +22,7 @@ from python_checks import static_format_check, static_lint_check, type_check_job
 from shell_targets import static_markdown_shell_check, static_powershell_check, static_shell_check
 from suite_discovery import FIXTURE_ROOT, policy_module_files, regression_suites, suite_jobs
 from type_check_roots import DEVELOPMENT_DEPENDENCIES, PYTHON_CHECK_FILES, REPOSITORY_SKILLS
-from validation_support import REPOSITORY_ROOT, UnreadablePython, parse_python, repository_files
+from validation_support import REPOSITORY_ROOT, UnreadablePython, parse_python, repository_files, untracked_paths
 
 from deployer import platform_support
 from tools.release_notes import git_output
@@ -457,16 +457,17 @@ def changed_paths(root: Path, base: str) -> list[str]:
     """Files changed since the merge base with `base`, plus uncommitted and untracked ones, each as git names it, read
     NUL-separated so a name git would quote is read as itself.
 
-    Renames count as a deletion and an addition, so moving a file out of skills/ is still a change to skills/.
-    Raises ReleaseNotesError naming why when git cannot run or cannot tell.
+    Renames count as a deletion and an addition, so moving a file out of skills/ is still a change to skills/. An
+    untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `untracked_paths` reads
+    them. Raises ReleaseNotesError naming why when git cannot run or cannot tell.
     """
     paths: set[str] = set()
     for command in (
         ["diff", "-z", "--name-only", "--no-renames", f"{base}...HEAD"],
         ["diff", "-z", "--name-only", "--no-renames", "HEAD"],
-        ["ls-files", "-z", "--others", "--exclude-standard"],
     ):
         paths.update(name for name in git_output(root, *command).split("\0") if name)
+    paths.update(untracked_paths(root))
     return sorted(paths)
 
 

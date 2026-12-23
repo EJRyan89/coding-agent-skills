@@ -23,7 +23,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import duplication
-import file_presence
 import nesting_depth
 import python_checks
 import python_reader
@@ -1020,9 +1019,16 @@ class RepositoryFilesFixtures(unittest.TestCase):
             for name in ("._one.py", "._two.py"):
                 (checkout / "tools" / name).write_bytes(SIDECAR_BYTES)
             refused = OSError(errno.EACCES, "Access is denied")
-            with mock.patch.object(file_presence, "listed", side_effect=refused) as listing:
+            real_scandir = os.scandir
+
+            def refusing(folder: str | os.PathLike[str]) -> object:
+                if Path(folder) == checkout / "tools":
+                    raise refused
+                return real_scandir(folder)
+
+            with mock.patch.object(os, "scandir", side_effect=refusing) as listing:
                 files = repository_files(checkout)
-            self.assertEqual([mock.call(checkout / "tools")], listing.call_args_list)
+            self.assertEqual(1, [Path(call.args[0]) for call in listing.call_args_list].count(checkout / "tools"))
             self.assertEqual(
                 [checkout / "tools" / name for name in ("._one.py", "._two.py", "one.py", "two.py")], sorted(files)
             )

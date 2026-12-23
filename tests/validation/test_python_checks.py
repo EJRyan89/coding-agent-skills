@@ -6058,6 +6058,68 @@ def test_git_separator_policy_reads_every_name_listing_its_catalogue_names(call:
     assert [problem.split(" ", 1)[0] for problem in found] == (["skills/alpha/scripts/alpha.py:2"] if refused else [])
 
 
+# Each listing of a checkout's untracked files, which names the AppleDouble sidecars macOS writes as files, refused
+# outside the two readings that leave them out; and the listings of none, which pass.
+@pytest.mark.parametrize(
+    ("call", "refused"),
+    [
+        pytest.param('client.output(["ls-files", "--others", "--exclude-standard", "-z"])', True, id="--others"),
+        pytest.param('client.output(["ls-files", "-z", "--oth"])', True, id="--others abbreviated"),
+        pytest.param('subprocess.run(["git", "ls-files", "-oz"])', True, id="-o in a bundle"),
+        pytest.param('git.output(["status", "--porcelain", "-z"])', True, id="status --porcelain"),
+        pytest.param('git.output(["status", "--porcelain=v2", "-z"])', True, id="status --porcelain=v2"),
+        pytest.param('git.output(["status", "-sz"])', True, id="status -sz"),
+        pytest.param('git.output(["status", "-sb", "-z"])', True, id="status -sb"),
+        pytest.param('git.output(["status", "--short", "-uall", "-z"])', True, id="status -uall"),
+        pytest.param('git.output(["status", "-z", "-uno", "-s", "-unormal"])', True, id="a later mode shows them"),
+        pytest.param('git.output(["status", "--porcelain", "--untracked-files=no", "-z"])', False, id="no mode"),
+        pytest.param('git.output(["status", "--porcelain", "-uno", "-z"])', False, id="-uno"),
+        pytest.param('git.output(["status", "-szuno"])', False, id="-uno ending a bundle"),
+        pytest.param('git.output(["status"])', False, id="status lists no names"),
+        pytest.param('client.output(["ls-files", "--cached", "-z"])', False, id="ls-files --cached"),
+        pytest.param('client.output(["ls-files", "-xo", "-z"])', False, id="-x takes o as its value"),
+        pytest.param('client.output(["ls-files", "-z", "--", "--others"])', False, id="a path after --"),
+    ],
+)
+def test_untracked_listing_policy_refuses_each_listing_of_untracked_names(call: str, refused: bool) -> None:
+    source = f"import subprocess\n\n\ndef listing(client, git):\n    {call}\n"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"tools/alpha.py": source})
+        found = python_checks.untracked_listing_problems(root, [root / "tools" / "alpha.py"])
+    assert [problem.split(" ", 1)[0] for problem in found] == (["tools/alpha.py:5"] if refused else [])
+
+
+def test_untracked_listing_policy_passes_the_homes_a_filtering_function_and_a_sanctioned_listing() -> None:
+    listing = 'client.output(["ls-files", "--others", "--exclude-standard", "-z"])'
+    files = {
+        "skills/ejryan89-skill-core/scripts/git_worktrees.py": f"def untracked_files(client):\n    return {listing}\n",
+        "tests/validation/validation_support.py": f"def untracked_paths(client):\n    return {listing}\n",
+        "skills/alpha/scripts/filtered.py": (
+            "import file_presence\n\n\ndef names(client, root):\n"
+            f'    listed = {listing}.split("\\0")\n'
+            "    return set(listed) - file_presence.untracked_sidecars(root, listed)\n"
+        ),
+        "skills/alpha/scripts/renamed.py": (
+            "from file_presence import untracked_sidecars as sidecars\n\n\ndef names(client, root):\n"
+            f'    listed = {listing}.split("\\0")\n    return set(listed) - sidecars(root, listed)\n'
+        ),
+        "tools/allowed.py": (
+            'UNTRACKED_ALLOWED = {"seen": "reads untracked files that are never a change", "stale": "nothing"}\n\n\n'
+            f"def seen(client):\n    return {listing}\n\n\ndef other(client):\n    return {listing}\n"
+        ),
+    }
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, files)
+        found = python_checks.untracked_listing_problems(root, sorted(root / name for name in files))
+    assert [problem.split(" ", 1)[0] for problem in found] == ["tools/allowed.py:9", "tools/allowed.py:"]
+    assert (
+        found[1]
+        == "tools/allowed.py: UNTRACKED_ALLOWED allows stale, which holds nothing it sanctions; remove the entry"
+    )
+
+
 # A name listing's words read as git reads them: an option's value is never read as -z, --null, -q, or
 # --quiet, a short bundle's valued letter takes the bundle's rest, `--` and grep's pattern end the options, and an
 # option the policy's table does not know before -z refuses the call, since its value could be the -z.

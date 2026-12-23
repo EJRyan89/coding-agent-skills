@@ -269,6 +269,15 @@ class GateTests(unittest.TestCase):
     def test_nothing_changed_owes_nothing(self) -> None:
         self.assertEqual([], self.gates())
 
+    def test_an_untracked_sidecar_macos_writes_is_no_change_and_any_other_dot_underscore_file_is(self) -> None:
+        # The AppleDouble header and the bytes after it, as macOS writes a sidecar on a FAT or exFAT volume.
+        sidecar = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
+        (self.root / "skills" / "alpha" / "._SKILL.md").write_bytes(sidecar)
+        code, lines = run(["gates", "--base", "main"], self.root)
+        self.assertEqual((0, ["CHANGED 0", "OWED 0"]), (code, lines[1:]), lines)
+        (self.root / "skills" / "alpha" / "._alone.md").write_bytes(sidecar)
+        self.assertEqual(["GATE audit-skill alpha"], self.gates())
+
     def test_a_body_change_owes_the_cost_audit_alone(self) -> None:
         body = skill_text("Alpha does a thing. Use it when asked.", body="Run it twice.\n")
         self.assertEqual(["GATE audit-skill alpha"], self.gates(committed={"skills/alpha/SKILL.md": body}))

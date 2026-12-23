@@ -404,14 +404,19 @@ def check(
 def changed_files(git: GitClient, top: Path, commit: str) -> list[str]:
     """Each file changed since the merge base with `commit`, committed, uncommitted, or untracked, as a path from `top`
     with `/` between its parts, read NUL-separated so a name git would quote is read as itself. A rename counts as
-    the deletion and the addition, so a module moved out of a root still reaches that root's jobs."""
+    the deletion and the addition, so a module moved out of a root still reaches that root's jobs. An untracked
+    AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `git_worktrees.untracked_files`
+    reads them."""
     names: set[str] = set()
     for arguments in (
         ["diff", "-z", "--name-only", "--no-renames", f"{commit}...HEAD"],
         ["diff", "-z", "--name-only", "--no-renames", "HEAD"],
-        ["ls-files", "-z", "--others", "--exclude-standard"],
     ):
         names.update(name for name in git_output(git, top, arguments).split("\0") if name)
+    try:
+        names.update(git_worktrees.untracked_files(git, top))
+    except GitError as exc:
+        raise PullRequestError(f"{command_name(git_worktrees.UNTRACKED_ARGUMENTS)}: {flat_text(str(exc))}") from exc
     return sorted(names)
 
 

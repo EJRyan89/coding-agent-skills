@@ -610,6 +610,8 @@ class DraftCommandTests(Repository):
 
 
 # The job names validation gives the type checks, as literals.
+# The AppleDouble header and the bytes after it, as macOS writes a sidecar beside a file on a FAT or exFAT volume.
+SIDECAR_BYTES = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
 SHARED_JOB = "static type check (mypy deployer, tools, deploy.py, tests, conftest.py)"
 ALPHA_JOB = "static type check (mypy skills/alpha/scripts)"
 EVERY_JOB = "RUN python -B tests/run_validation.py -k 'static type check'"
@@ -669,6 +671,15 @@ class TypeChecksCommandTests(Repository):
 
     def test_an_uncommitted_change_to_a_tracked_file_is_read(self) -> None:
         self.write("skills/alpha/scripts/run.py", "# changed\n")
+        self.assertEqual(
+            (0, [f"TYPE_CHECK {ALPHA_JOB}", f"RUN python -B tests/run_validation.py -k '{ALPHA_JOB}'"]),
+            self.type_checks(),
+        )
+
+    def test_an_untracked_sidecar_macos_writes_reaches_no_job_and_any_other_dot_underscore_file_does(self) -> None:
+        (self.root / "skills/alpha/scripts/._run.py").write_bytes(SIDECAR_BYTES)
+        self.assertEqual((0, ["NO_TYPE_CHECK"]), self.type_checks())
+        (self.root / "skills/alpha/scripts/._alone.py").write_bytes(SIDECAR_BYTES)
         self.assertEqual(
             (0, [f"TYPE_CHECK {ALPHA_JOB}", f"RUN python -B tests/run_validation.py -k '{ALPHA_JOB}'"]),
             self.type_checks(),
@@ -864,6 +875,14 @@ class CheckCommandTests(Repository):
         (self.root / "tool.py").write_text("print('changed')\n", encoding="utf-8")
         code, lines = self.run_script("check", *self.files_arguments())
         self.assertEqual((1, "UNCOMMITTED 2"), (code, lines[-1]))
+
+    def test_an_untracked_sidecar_macos_writes_is_not_counted(self) -> None:
+        (self.root / "._tool.py").write_bytes(SIDECAR_BYTES)
+        code, lines = self.run_script("check", *self.files_arguments())
+        self.assertEqual((0, "READY"), (code, lines[-1]))
+        (self.root / "._alone.py").write_bytes(SIDECAR_BYTES)
+        code, lines = self.run_script("check", *self.files_arguments())
+        self.assertEqual((1, "UNCOMMITTED 1"), (code, lines[-1]))
 
     def test_checking_for_uncommitted_changes_never_writes_the_index(self) -> None:
         # A file whose timestamp moved but whose content did not: a status with optional locks refreshes its index
