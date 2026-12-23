@@ -2906,19 +2906,28 @@ def _role_ci_dispositions(name: str, value: Any, ids: list[str], findings: int) 
                 f"{name}: ci_dispositions[{index}] names a check_id that is no failing check run listed for you; "
                 "take each check_id from CI_RESULTS_FILE"
             )
+        # Each refusal names the entry by its position: a check_id is the reviewer's text even when it is listed.
         if any(account["check_id"] == check for account in accounted):
-            raise SpecialistError(f"{name}: ci_dispositions accounts for {check} twice")
+            raise SpecialistError(
+                f"{name}: ci_dispositions[{index}] accounts for a check_id an earlier entry accounts for"
+            )
         disposition = RESULT.one_of(item["disposition"], f"{path}.disposition", CI_DISPOSITIONS)
         if disposition == "reported":
             if "rationale" in item:
-                raise SpecialistError(f"{name}: ci_dispositions reports {check} as a finding, so it gives no rationale")
+                raise SpecialistError(
+                    f"{name}: ci_dispositions[{index}] reports its check as a finding, so it gives no rationale"
+                )
             finding = RESULT.integer(item.get("finding"), f"{path}.finding", minimum=0)
             if finding >= findings:
-                raise SpecialistError(f"{name}: ci_dispositions reports {check} as finding {finding}, which is not one")
+                raise SpecialistError(
+                    f"{name}: ci_dispositions[{index}] reports its check as finding {finding}, which is not one"
+                )
             accounted.append({"check_id": check, "disposition": disposition, "finding": finding})
         else:
             if "finding" in item:
-                raise SpecialistError(f"{name}: ci_dispositions calls {check} unrelated, so it names no finding")
+                raise SpecialistError(
+                    f"{name}: ci_dispositions[{index}] calls its check unrelated, so it names no finding"
+                )
             rationale = RESULT.string(item.get("rationale"), f"{path}.rationale")
             accounted.append({"check_id": check, "disposition": disposition, "rationale": rationale.strip()})
     if missing := [check for check in ids if all(account["check_id"] != check for account in accounted)]:

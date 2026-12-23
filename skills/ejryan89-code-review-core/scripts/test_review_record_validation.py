@@ -2395,21 +2395,21 @@ def _disposition_faults(label: str, key: str, item: dict[str, Any], identifier: 
             f"{label} disposition missing",
             given([]),
             R,
-            f"{label} dispositions mismatch; missing=['{identifier}'], unknown=[]",
+            f"{label} dispositions mismatch; missing=['{identifier}'], unknown=0",
             listed,
         ),
         (
             f"{label} disposition for an unlisted ID",
             given([item]),
             R,
-            f"{label} dispositions mismatch; missing=[], unknown=['{identifier}']",
+            f"{label} dispositions mismatch; missing=[], unknown=1",
             {},
         ),
         (
             f"{label} dispositions missing and unknown, sorted",
             given([{**item, key: "Z9"}, {**item, key: "A1"}]),
             R,
-            f"{label} dispositions mismatch; missing=['{identifier}', 'x2'], unknown=['A1', 'Z9']",
+            f"{label} dispositions mismatch; missing=['{identifier}', 'x2'], unknown=2",
             {ids: ["x2", identifier]},
         ),
     ]
@@ -2422,7 +2422,7 @@ def _repeat(target: Any) -> Mutation:
 
 KEYS = "Adapter candidate keys must be unique non-empty strings"
 UNSAFE_PATH = "Finding key-a.path must be a safe repository-relative path"
-OPEN_RULE = "so that finding's disposition must be still_present or partially_addressed"
+OPEN_RULE = "disposition must be still_present or partially_addressed"
 RESULT_SHA = "adapter-result.head_sha"
 
 # Results validate_adapter_result refuses, from the minimal result: the exception class, the message, and the extra
@@ -2635,21 +2635,21 @@ REJECTED_RESULTS: list[ResultCase] = [
         "comment dispositions required",
         _chain(),
         R,
-        "Comment dispositions mismatch; missing=['C1'], unknown=[]",
+        "Comment dispositions mismatch; missing=['C1'], unknown=0",
         {"comment_ids": ["C1"]},
     ),
     (
         "partial comment dispositions from an older repository reviewer",
         _set(("comment_dispositions",), [RESULT_COMMENT]),
         R,
-        "Comment dispositions mismatch; missing=['C2'], unknown=[]",
+        "Comment dispositions mismatch; missing=['C2'], unknown=0",
         {"comment_ids": ["C1", "C2"], "require_comment_dispositions": False},
     ),
     (
         "prior dispositions before comment dispositions",
         _set(("comment_dispositions",), {}),
         R,
-        f"Prior dispositions mismatch; missing=['{PRIOR_ID}'], unknown=[]",
+        f"Prior dispositions mismatch; missing=['{PRIOR_ID}'], unknown=0",
         {"prior_ids": [PRIOR_ID]},
     ),
     *(
@@ -2682,28 +2682,28 @@ REJECTED_RESULTS: list[ResultCase] = [
             _set((*THIRD_FINDING, "repeats"), "key-b"),
         ),
         R,
-        "Finding key-c repeats a repeat: link it to what key-b repeats instead",
+        "Finding key-c repeats a repeat: link it to what that finding repeats instead",
         {},
     ),
     (
         "repeats a prior finding judged addressed",
         _chain(_repeat(PRIOR_ID), _set(("prior_dispositions",), [{**RESULT_PRIOR, "disposition": "addressed"}])),
         R,
-        f"Finding key-b repeats prior finding {PRIOR_ID}, {OPEN_RULE}",
+        f"Finding key-b repeats a prior finding whose {OPEN_RULE}",
         PRIOR_REPEAT,
     ),
     (
         "repeats a prior finding of unknown severity",
         _chain(_repeat(PRIOR_ID), _set(("prior_dispositions",), [RESULT_PRIOR])),
         R,
-        f"Finding key-b repeats prior finding {PRIOR_ID}, whose severity is unknown",
+        "Finding key-b repeats a prior finding whose severity is unknown",
         {"prior_ids": [PRIOR_ID]},
     ),
     (
         "repeats a prior finding of invalid severity",
         _chain(_repeat(PRIOR_ID), _set(("prior_dispositions",), [RESULT_PRIOR])),
         R,
-        f"Finding key-b repeats prior finding {PRIOR_ID}, whose severity is unknown",
+        "Finding key-b repeats a prior finding whose severity is unknown",
         {"prior_ids": [PRIOR_ID], "prior_severities": {PRIOR_ID: "LOW"}},
     ),
     ("repeats an unknown finding", _repeat("key-z"), R, "Finding key-b repeats an unknown finding: key-z", {}),
@@ -2718,14 +2718,14 @@ REJECTED_RESULTS: list[ResultCase] = [
         "repeats a less severe finding",
         _chain(_repeat("key-a"), _set((*RESULT_FINDING, "severity"), "SUGGESTION")),
         R,
-        "Finding key-b repeats a less severe finding: key-a",
+        "Finding key-b repeats a less severe finding",
         {},
     ),
     (
         "repeats a less severe prior finding",
         _chain(_repeat(PRIOR_ID), _set(("prior_dispositions",), [RESULT_PRIOR])),
         R,
-        f"Finding key-b repeats a less severe finding: {PRIOR_ID}",
+        "Finding key-b repeats a less severe prior finding",
         {"prior_ids": [PRIOR_ID], "prior_severities": {PRIOR_ID: "SUGGESTION"}},
     ),
     ("usage a list", _set(("usage",), []), F, "adapter-result.usage must be an object or null, found an array", {}),
@@ -2850,7 +2850,7 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "prior mismatch",
         _set(("prior_dispositions",), [RESULT_PRIOR]),
         R,
-        f"Prior dispositions mismatch; missing=[], unknown=['{PRIOR_ID}']",
+        "Prior dispositions mismatch; missing=[], unknown=1",
     ),
     (
         "comment dispositions",
@@ -2892,7 +2892,7 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "comment mismatch",
         _set(("comment_dispositions",), [RESULT_COMMENT]),
         R,
-        "Comment dispositions mismatch; missing=[], unknown=['C1']",
+        "Comment dispositions mismatch; missing=[], unknown=1",
     ),
     ("repeats kind", _set((*RESULT_FINDING, "repeats"), 1), F, _wrong("adapter-result.findings[0].repeats", TEXT, 1)),
     ("repeats", _set((*RESULT_FINDING, "repeats"), "key-z"), R, "Finding key-a repeats an unknown finding: key-z"),

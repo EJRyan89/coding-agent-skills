@@ -683,7 +683,8 @@ def validate_dispositions(
     reader: FieldReader = READ,
 ) -> None:
     """Exactly one well-formed disposition for each expected ID (a prior finding or a review comment). `reader` reads
-    them as the format that holds them, at `path`."""
+    them as the format that holds them, at `path`. A mismatch names the expected IDs left out and counts the unknown
+    ones, which the writer of the dispositions chose, so none of its text reaches the refusal."""
     actual: set[str] = set()
     for index, disposition in enumerate(reader.array(dispositions, path)):
         item = f"{path}[{index}]"
@@ -697,7 +698,7 @@ def validate_dispositions(
     if actual != expected:
         missing = sorted(expected - actual)
         unknown_ids = sorted(actual - expected)
-        raise RecordError(f"{label} dispositions mismatch; missing={missing}, unknown={unknown_ids}")
+        raise RecordError(f"{label} dispositions mismatch; missing={missing}, unknown={len(unknown_ids)}")
 
 
 ADAPTER_RESULT_FIELDS = frozenset(
@@ -865,25 +866,28 @@ def validate_repeat(
     """One reviewer finding's `repeats` link, once its reference is resolved: `linked` is the finding of the same
     result it names, or None for a prior finding ID. A finding of the result must be another one and not itself a
     repeat; a prior finding must have been judged still present, at least in part, and have a known severity; either
-    must be at least as severe. `label` names the finding in the message."""
+    must be at least as severe. `label` names the finding in the message, and the target is named only by its position
+    in the result: a prior finding's ID is the writer's text, so none is quoted."""
     target = finding["repeats"]
     if linked is not None:
         if linked is finding:
             raise RecordError(f"Finding {label} cannot repeat itself")
         if "repeats" in linked:
-            raise RecordError(f"Finding {label} repeats a repeat: link it to what {target} repeats instead")
+            what = f"finding {target}" if type(target) is int else "that finding"
+            raise RecordError(f"Finding {label} repeats a repeat: link it to what {what} repeats instead")
         severity = linked["severity"]
     else:
         if judged.get(target) not in OPEN_DISPOSITIONS:
             raise RecordError(
-                f"Finding {label} repeats prior finding {target}, so that finding's disposition must "
-                "be still_present or partially_addressed"
+                f"Finding {label} repeats a prior finding whose disposition must be still_present or "
+                "partially_addressed"
             )
         severity = prior_severities.get(target)
         if severity not in SEVERITY_RANK:
-            raise RecordError(f"Finding {label} repeats prior finding {target}, whose severity is unknown")
+            raise RecordError(f"Finding {label} repeats a prior finding whose severity is unknown")
     if SEVERITY_RANK[severity] < SEVERITY_RANK[finding["severity"]]:
-        raise RecordError(f"Finding {label} repeats a less severe finding: {target}")
+        named = f"finding: {target}" if type(target) is int else "finding" if linked is not None else "prior finding"
+        raise RecordError(f"Finding {label} repeats a less severe {named}")
 
 
 def assign_finding_ids(findings: Iterable[AdapterFinding]) -> list[tuple[str, AdapterFinding]]:
