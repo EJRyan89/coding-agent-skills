@@ -27,9 +27,11 @@ from bash_syntax import (
     Command,
     CommandList,
     FunctionDefinition,
+    Loop,
     Part,
     Simple,
     Word,
+    builtin_words,
     command_bodies,
     command_words,
     every_command,
@@ -39,6 +41,7 @@ from bash_syntax import (
     line_numbers,
     parse,
     program_word,
+    settled_text,
     source_lines,
     unsettled_part,
     word_text,
@@ -375,27 +378,44 @@ def shell_commands(script: str, commands: list[list[str]] | None = None) -> set[
         read = every_command(script)
         functions = {command.name for command in read if isinstance(command, FunctionDefinition) and command.name}
         found: set[str] = set()
-        for command in (command for command in read if isinstance(command, Simple)):
-            words, written = reading_words(command)
-            if not words or words[0] in functions:
-                continue
-            # The running bash's own BASH alone names Bash where a program is read, and is `$BASH` anywhere else.
-            recorded = len(commands) if commands is not None else 0
-            if words[0] == RUNNING_BASH_TEXT:
-                found.add("bash")
-            # A program's word Bash makes other words of names a program no literal settles.
-            if (program := program_word(command)) is not None and expands_to_words(program):
-                found.add(f"{UNREAD_PROGRAM}{program.raw}")
-            if COMMAND_NAME.fullmatch(words[0]):
-                found.add(words[0])
-            found |= {_as_written(name, written) for name in _wrapped_programs(words, commands)}
-            if commands is not None:
-                commands.append(words)
-                for listed in commands[recorded:]:
-                    listed[:] = [word.replace(RUNNING_BASH_TEXT, "$BASH") for word in listed]
+        # A script eval or a trap runs is read in the shell that runs it, which may have bound BASH.
+        bound = bool(_BASH_BOUND and _BASH_BOUND[-1]) or binds_running_bash(read)
+        _BASH_BOUND.append(bound)
+        try:
+            _shell_programs(read, functions, found, commands, running_bash=not bound)
+        finally:
+            _BASH_BOUND.pop()
     except BashSyntaxError as exc:
         return {f"{UNREAD_BASH}{exc}"}
     return found - functions
+
+
+def _shell_programs(
+    read: list[Command],
+    functions: set[str],
+    found: set[str],
+    commands: list[list[str]] | None,
+    running_bash: bool,
+) -> None:
+    """Add to `found` the programs of each simple command among `read` that shell_commands names, as it reads them."""
+    for command in (command for command in read if isinstance(command, Simple)):
+        words, written = reading_words(command, running_bash)
+        if not words or words[0] in functions:
+            continue
+        # The running bash's own BASH alone names Bash where a program is read, and is `$BASH` anywhere else.
+        recorded = len(commands) if commands is not None else 0
+        if words[0] == RUNNING_BASH_TEXT:
+            found.add("bash")
+        # A program's word Bash makes other words of names a program no literal settles.
+        if (program := program_word(command)) is not None and expands_to_words(program):
+            found.add(f"{UNREAD_PROGRAM}{program.raw}")
+        if COMMAND_NAME.fullmatch(words[0]):
+            found.add(words[0])
+        found |= {_as_written(name, written) for name in _wrapped_programs(words, commands)}
+        if commands is not None:
+            commands.append(words)
+            for listed in commands[recorded:]:
+                listed[:] = [word.replace(RUNNING_BASH_TEXT, "$BASH") for word in listed]
 
 
 # A part only running settles as reading_words places it: UNREAD_PART, then its word's place and a %, which no other
@@ -404,26 +424,108 @@ PLACED_PART = re.compile(re.escape(UNREAD_PART) + r"(?:[0-9]+%)?")
 
 
 # The one parameter a program's word may hold alone and still name its program: BASH, which Bash sets itself to the
-# bash that runs the script, whatever the environment it inherits holds, so "$BASH" runs Bash, a standard command.
+# bash that runs the script, whatever the environment it inherits holds, so "$BASH" runs Bash, a standard command, in
+# a script that never binds it (binds_running_bash).
 RUNNING_BASH = [("parameter", "BASH")]
+RUNNING_BASH_NAME = "BASH"
+# The builtins whose arguments name the variables they assign, each read by what it binds: a declaration's names and
+# NAME=value arguments, and under -n the variable a value refers to; the names read, mapfile, readarray, and getopts
+# read into, after options some of which take a value; the name printf's -v gives; and the name unset clears, which
+# only leaves "$BASH" empty, so an unset only running names binds nothing a program word could run.
+DECLARATION_NAMES = frozenset({"declare", "export", "local", "readonly", "typeset"})
+READING_BUILTINS = frozenset({"getopts", "mapfile", "read", "readarray"})
+# The builtins that run text the reader does not hold as commands, now or later: eval's and a trap's script, which
+# bind BASH when an argument names it or only running settles one, and a sourced file, which may bind anything.
+SCRIPT_BUILTINS = frozenset({"eval", "trap"})
+SOURCE_BUILTINS = frozenset({".", "source"})
+NAMES_RUNNING_BASH = re.compile(r"(?<![\w])BASH(?![\w])")
+# Whether the script each shell_commands call reads, or one that runs it as eval or a trap does, binds BASH.
+_BASH_BOUND: list[bool] = []
+
+
+def binds_running_bash(read: list[Command]) -> bool:
+    """Whether a script, as every_command reads it, wherever Bash runs a command, a function's body, a subshell, and a
+    substitution included, may bind BASH, so that its value is no longer the running bash: an assignment to it,
+    before a command or as a declaration's argument, and an expansion or an unquoted here-document's body that
+    assigns it, as ${BASH:=word}, or assigns the variable another names, as ${!name:=word}; a for or select loop over
+    it; a BINDING_BUILTINS command, behind builtin or command too, with an argument that names BASH or that only
+    running settles; an eval or a trap whose script does or may; a sourced file; and a command whose program only
+    running settles, which may be any of them, given an argument that names BASH."""
+    for command in read:
+        if isinstance(command, Loop) and command.name == RUNNING_BASH_NAME:
+            return True
+        assigned = [name for word in expanded_words(command) for name in word.assigns]
+        assigned += [name for document in here_documents(command) for name in document.assigns]
+        if any(name.partition("[")[0] == RUNNING_BASH_NAME or name.startswith("!") for name in assigned):
+            return True
+        if isinstance(command, Simple) and _simple_binds_running_bash(command):
+            return True
+    return False
+
+
+def _simple_binds_running_bash(command: Simple) -> bool:
+    """Whether a simple command binds BASH, as binds_running_bash reads one."""
+    prefix = list(itertools.takewhile(lambda word: word.assignment is not None, command.words))
+    if any(word.assignment is not None and word.assignment.name == RUNNING_BASH_NAME for word in prefix):
+        return True
+    words = builtin_words(command.words[len(prefix) :])
+    if not words:
+        return False
+    program = settled_text(words[0])
+    if program in SOURCE_BUILTINS:
+        return True
+    arguments = words[1:]
+    if program is None:
+        return any(NAMES_RUNNING_BASH.search(word.raw) for word in arguments)
+    texts = [settled_text(word) for word in arguments]
+    if program in DECLARATION_NAMES:
+        refers = any(text is not None and text.startswith("-") and "n" in text for text in texts)
+        for word, text in zip(arguments, texts, strict=True):
+            if word.assignment is not None:
+                value = settled_text(Word(word.raw, word.assignment.value))
+                if word.assignment.name == RUNNING_BASH_NAME or (
+                    refers and (value is None or NAMES_RUNNING_BASH.search(value))
+                ):
+                    return True
+            elif text is None or text == RUNNING_BASH_NAME:
+                return True
+        return False
+    if program in READING_BUILTINS | SCRIPT_BUILTINS:
+        return any(text is None or NAMES_RUNNING_BASH.search(text) for text in texts)
+    if program == "printf":
+        named = next(((place, text) for place, text in enumerate(texts) if text and text.startswith("-v")), None)
+        if named is None:
+            return False
+        place, option = named
+        given = option[2:] if option != "-v" else (texts[place + 1] if place + 1 < len(texts) else "")
+        return given is None or given.partition("[")[0] == RUNNING_BASH_NAME
+    if program == "unset":
+        return RUNNING_BASH_NAME in texts
+    return False
+
+
 # What reading_words reads such a word as, which shell_commands reads as bash where it reads a program and records as
 # `$BASH` everywhere else; no word a script writes reads as it, since a written % stays text beside the rest.
 RUNNING_BASH_TEXT = "%running-bash%"
 
 
-def reading_words(command: Simple) -> tuple[list[str], dict[str, str]]:
+def reading_words(command: Simple, running_bash: bool = False) -> tuple[list[str], dict[str, str]]:
     """A simple command's words from its program, as command_words gives them, with each part only running settles
     UNREAD_PART, then the word's place among them and a %, so each word holding one is told apart from another, and a
     word Bash makes other words of, a glob or a brace expansion (expands_to_words), that text and GLOB_TAG after its
     own, so a
     subscript's substitution stays read and a script eval, a shell's -c, or a trap runs from such a word keeps its
-    first program's name; and each such word beside the word as the script writes it. A word that is the running bash's
-    own BASH alone, `$BASH` or `${BASH}`, quoted or not (RUNNING_BASH), is RUNNING_BASH_TEXT."""
+    first program's name; and each such word beside the word as the script writes it. Given `running_bash`, for a
+    command of a script that never binds BASH (binds_running_bash), a word that is the running bash's own BASH alone,
+    `$BASH` or `${BASH}`, quoted or not (RUNNING_BASH), is RUNNING_BASH_TEXT."""
     words = command.words[len(command.words) - len(command_words(command)) :]
     reading: list[str] = []
     written: dict[str, str] = {}
     for place, word in enumerate(words):
-        if [(part.kind, part.text) for part in word.parts if part.kind != "text" or part.text] == RUNNING_BASH:
+        if (
+            running_bash
+            and [(part.kind, part.text) for part in word.parts if part.kind != "text" or part.text] == RUNNING_BASH
+        ):
             reading.append(RUNNING_BASH_TEXT)
             continue
         placed = f"{UNREAD_PART}{place}%"

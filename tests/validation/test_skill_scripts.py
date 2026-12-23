@@ -1898,6 +1898,61 @@ class SkillScriptsFixtures(unittest.TestCase):
             with self.subTest(program):
                 self.assertEqual({"exec", f"{UNREAD_PROGRAM}{read}"}, shell_commands(f'exec {program} "$copy"'))
 
+    def test_the_running_bash_s_own_variable_a_script_may_rebind_stays_unread(self) -> None:
+        # BASH names the running bash only while the script never binds it: any binder, anywhere Bash runs one, a
+        # function's body, a subshell, or a substitution included, or any word a binder reads only running settles.
+        binders = [
+            "BASH=./planted",
+            "BASH=./planted true",
+            "BASH+=x",
+            "read BASH",
+            "read -r a BASH",
+            "declare BASH=./planted",
+            "declare -n name=BASH",
+            'declare -n name="$other"',
+            "printf -vBASH %s ./planted",
+            "f() { local BASH=./planted; }",
+            "export BASH=./planted",
+            "typeset BASH",
+            "readonly BASH=./planted",
+            "unset BASH",
+            "unset -v BASH",
+            "( BASH=./planted )",
+            "x=$(BASH=./planted)",
+            ': "${BASH:=./planted}"',
+            "for BASH in ./planted; do :; done",
+            "printf -v BASH %s ./planted",
+            "mapfile BASH",
+            "readarray -t BASH",
+            "getopts ab BASH",
+            "builtin read BASH",
+            'read "$name"',
+            "eval 'BASH=./planted'",
+            ". ./settings.sh",
+            "source ./settings.sh",
+        ]
+        for binder in binders:
+            with self.subTest(binder):
+                found = shell_commands(f'{binder}\nexec "$BASH" "$copy"')
+                self.assertIn(f"{UNREAD_PROGRAM}$BASH", found)
+                self.assertNotIn("bash", found)
+        # A script eval runs reads BASH as the script that runs it binds it.
+        self.assertIn(f"{UNREAD_PROGRAM}$BASH", shell_commands("BASH=./planted\neval 'exec \"$BASH\" x'"))
+        # A binder of another name, or BASH read and never bound, leaves it the running bash.
+        # So does a binder that cannot reach it: printf with no -v, a declaration whose names are its own, and an unset
+        # only running names, which leaves "$BASH" empty at most, so it runs no other program.
+        kept = (
+            "BASHFUL=x",
+            'echo "$BASH"',
+            "read -r line",
+            'printf "%s" "$text"',
+            'local mode=${entry%% *} kind="$other"',
+            'unset "$name"',
+        )
+        for script in (f'{binder}\nexec "$BASH" x' for binder in kept):
+            with self.subTest(script):
+                self.assertIn("bash", shell_commands(script))
+
     def test_the_running_bash_s_own_variable_as_an_argument_stays_unread(self) -> None:
         # Only a word read as a program names Bash; the same word as an argument is recorded as the script writes it.
         for script, programs in (('rm -f "$BASH"', {"rm"}), ('exec "$BASH" "$BASH"', {"exec", "bash"})):
