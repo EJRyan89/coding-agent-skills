@@ -310,7 +310,9 @@ class PendingRunPreviewTests(RecoveryTestCase):
         self.assertNotIn("Dropped the unterminated last line", result.output)
         self.assertTrue(journal_file.is_file())
 
-    def reads_what_it_changed(self, io: RecoveryIO, paths: object, entry: object, backup_hash: object) -> bool:
+    def reads_what_it_changed(
+        self, io: RecoveryIO, paths: object, run_id: object, entry: object, backup_hash: object
+    ) -> bool:
         """A step in _undo_install's place that reads a folder after making one inside it, which the preview cannot."""
         io.make_directories(self.skills_dir / "made")
         return io.hash_present(self.skills_dir) is not None

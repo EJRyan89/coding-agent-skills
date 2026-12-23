@@ -18,7 +18,7 @@ import fnmatch
 import os
 import posixpath
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
@@ -39,13 +39,20 @@ class RecoveryIO(Protocol):
     def is_link_or_junction(self, path: Path) -> bool: ...
     def kind_of(self, path: Path) -> Kind: ...
     def hash_present(self, path: Path) -> str | None: ...
+    def digests_present(self, path: Path) -> dict[str, str] | None: ...
     def left_out(self, path: Path) -> tuple[str, ...]: ...
     def matching(self, folder: Path, pattern: str) -> list[Path]: ...
+    def listing(self, folder: Path) -> list[Path]: ...
     def canonical_directory(self, path: Path) -> str: ...
     # fsops.move, named apart from it since the write policy reads a .move(target) on any receiver as Path.move.
     def relocate(self, source: Path, destination: Path) -> None: ...
     def remove(self, path: Path) -> None: ...
+    def remove_file(self, path: Path) -> None: ...
+    def remove_empty_folder(self, path: Path) -> None: ...
     def make_directories(self, path: Path) -> None: ...
+    # The complete lines of a run's journal, and a line appended to it, as a deletion records what it deletes.
+    def recorded_lines(self, journal_file: Path) -> list[str]: ...
+    def record_line(self, journal_file: Path, line: str) -> None: ...
     def warn(self, message: str) -> None: ...
     def report(self, lines: Sequence[str]) -> None: ...
     def say(self, line: str) -> None: ...
@@ -69,6 +76,19 @@ def hash_on_disk(path: Path) -> str | None:
     return hashing.hash_path(path)
 
 
+def digests_on_disk(path: Path) -> dict[str, str] | None:
+    """hashing.file_digests of what is at `path`, or None when nothing is, read as hash_on_disk reads it."""
+    if not file_presence.is_occupied(path):
+        return None
+    return hashing.file_digests(path)
+
+
+def complete_lines(text: str) -> list[str]:
+    """The lines of a journal's text that end with their newline: a last line without one was cut off by an
+    interruption, and recovery drops it before it appends a line."""
+    return text.split("\n")[:-1]
+
+
 class DiskIO:
     """The disk itself: the calls each recovery step made before it took a RecoveryIO, printing as it did."""
 
@@ -87,11 +107,17 @@ class DiskIO:
     def hash_present(self, path: Path) -> str | None:
         return hash_on_disk(path)
 
+    def digests_present(self, path: Path) -> dict[str, str] | None:
+        return digests_on_disk(path)
+
     def left_out(self, path: Path) -> tuple[str, ...]:
         return hashing.left_out(path)
 
     def matching(self, folder: Path, pattern: str) -> list[Path]:
         return file_presence.matching(folder, pattern)
+
+    def listing(self, folder: Path) -> list[Path]:
+        return list(folder.iterdir())
 
     def canonical_directory(self, path: Path) -> str:
         return platform_support.canonical_directory(path)
@@ -102,8 +128,20 @@ class DiskIO:
     def remove(self, path: Path) -> None:
         fsops.remove(path)
 
+    def remove_file(self, path: Path) -> None:
+        fsops.remove_file(path)
+
+    def remove_empty_folder(self, path: Path) -> None:
+        fsops.remove_empty_folder(path)
+
     def make_directories(self, path: Path) -> None:
         fsops.make_directories(path)
+
+    def recorded_lines(self, journal_file: Path) -> list[str]:
+        return complete_lines(journal_file.read_text(encoding="utf-8", errors="replace"))
+
+    def record_line(self, journal_file: Path, line: str) -> None:
+        fsops.append_line(journal_file, line)
 
     def warn(self, message: str) -> None:
         print(f"  WARNING: {message}", file=sys.stderr)
@@ -161,6 +199,7 @@ class PreviewIO:
 
     def __init__(self) -> None:
         self._changed: dict[str, _Entry] = {}
+        self._recorded: dict[str, list[str]] = {}
         self.lines: list[str] = []
         self.cannot_tell: str | None = None
 
@@ -243,6 +282,13 @@ class PreviewIO:
         self._refuse_changed_inside(path)
         return hash_on_disk(found.disk)
 
+    def digests_present(self, path: Path) -> dict[str, str] | None:
+        found = self._found(path, follow=False)
+        if found.disk is None:
+            return {} if found.made else None
+        self._refuse_changed_inside(path)
+        return digests_on_disk(found.disk)
+
     def left_out(self, path: Path) -> tuple[str, ...]:
         found = self._found(path, follow=False)
         if found.disk is None:
@@ -256,15 +302,27 @@ class PreviewIO:
             raise ValueError(f"the preview matches a pattern of one name, not {pattern!r}")
         found = self._found(folder, follow=True)
         listed = [] if found.disk is None else file_presence.matching(found.disk, pattern)
+        return self._after_changes(folder, listed, lambda name: fnmatch.fnmatch(name, pattern))
+
+    def listing(self, folder: Path) -> list[Path]:
+        """What DiskIO.listing gives for folder after the preview's changes."""
+        found = self._found(folder, follow=True)
+        if found.disk is None:
+            if found.made:
+                return self._after_changes(folder, [], lambda name: True)
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), os.fspath(folder))
+        return self._after_changes(folder, list(found.disk.iterdir()), lambda name: True)
+
+    def _after_changes(self, folder: Path, listed: list[Path], wanted: Callable[[str], bool]) -> list[Path]:
+        """The paths `listed` names in folder, as the disk gave them, after the preview's changes in folder: what the
+        preview changed there answers for itself, whatever the disk lists under its name, and what it moved or made
+        there and `wanted` takes is added."""
         folder_key = self._key(folder)
         changed = [entry for entry in self._changed.values() if self._key(entry.path.parent) == folder_key]
-        # What the preview changed in the folder answers for itself, whatever the disk lists under its name.
         changed_names = {self._key(entry.path) for entry in changed}
         result = [folder / path.name for path in listed if self._key(folder / path.name) not in changed_names]
         result.extend(
-            entry.path
-            for entry in changed
-            if (entry.origin is not None or entry.made) and fnmatch.fnmatch(entry.path.name, pattern)
+            entry.path for entry in changed if (entry.origin is not None or entry.made) and wanted(entry.path.name)
         )
         return sorted(result)
 
@@ -316,6 +374,26 @@ class PreviewIO:
 
     def remove(self, path: Path) -> None:
         self._set(path, _Entry(path))
+
+    def remove_file(self, path: Path) -> None:
+        if not self.is_occupied(path):
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), os.fspath(path))
+        self._set(path, _Entry(path))
+
+    def remove_empty_folder(self, path: Path) -> None:
+        """fsops.remove_empty_folder's refusal of a folder that holds anything, after the preview's changes."""
+        if self.listing(path):
+            raise OSError(errno.ENOTEMPTY, os.strerror(errno.ENOTEMPTY), os.fspath(path))
+        self._set(path, _Entry(path))
+
+    def recorded_lines(self, journal_file: Path) -> list[str]:
+        """The journal's complete lines on disk, then each line the preview recorded in it."""
+        found = self._found(journal_file, follow=False)
+        on_disk = [] if found.disk is None else DISK.recorded_lines(found.disk)
+        return [*on_disk, *self._recorded.get(self._key(journal_file), [])]
+
+    def record_line(self, journal_file: Path, line: str) -> None:
+        self._recorded.setdefault(self._key(journal_file), []).append(line)
 
     def make_directories(self, path: Path) -> None:
         missing: list[Path] = []

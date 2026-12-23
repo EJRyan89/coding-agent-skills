@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import functools
 import os
 import secrets
@@ -24,6 +25,7 @@ from .names import (
     BACKUP_SUFFIX,
     CHECKING_SUFFIX,
     JOURNAL_FILE,
+    SPARE_DELETION_TOKEN,
     checking_name,
     deletion_name,
     safe_name_problem,
@@ -78,9 +80,22 @@ InstallEntry = TypedDict(
 PreserveEntry = TypedDict(
     "PreserveEntry", {"op": Literal["preserve"], "root": NotRequired[str], "item": str, "from": str, "to": str}
 )
-JournalEntry = BackupEntry | InstallEntry | PreserveEntry
+
+
+# What a deletion read of a copy at its checking name, written before the copy goes to the deletion name `at`: each
+# file's hash by its POSIX relative path, or by "" for a copy that is a file, against which the copy is deleted file by
+# file and what a deletion stopped partway left is finished (_delete_recorded).
+class DeleteEntry(TypedDict):
+    op: Literal["delete"]
+    root: NotRequired[str]
+    item: str
+    at: str
+    files: dict[str, str]
+
+
+JournalEntry = BackupEntry | InstallEntry | PreserveEntry | DeleteEntry
 # The op that tells the entries apart.
-Op = Literal["backup", "install", "preserve"]
+Op = Literal["backup", "install", "preserve", "delete"]
 
 
 # The presence reads here that read a path they cannot stat or list as nothing there, each with why that is
@@ -225,8 +240,27 @@ def valid_entry(entry: object, run_id: str) -> TypeGuard[JournalEntry]:
                 entry.get("from") == f"{destination}/{transient_name(item)}"
                 and entry.get("to") == f".backups/{run_id}/{item}"
             )
+        case "delete":
+            return _valid_deletion(item, entry.get("at"), entry.get("files"))
         case _:
             return False
+
+
+def _valid_deletion(item: str, at: object, files: object) -> bool:
+    """Whether a delete entry names one of item's deletion names and records each file by a relative path below it."""
+    if not isinstance(at, str) or not isinstance(files, dict):
+        return False
+    name = deletion_name(item)
+    if at != name and not (at.startswith(f"{name}.") and SPARE_DELETION_TOKEN.fullmatch(at[len(name) + 1 :])):
+        return False
+    if not all(isinstance(value, str) and hashing.HASH_PATTERN.fullmatch(value) for value in files.values()):
+        return False
+    if "" in files:
+        return len(files) == 1
+    return all(
+        isinstance(relative, str) and all(part not in {"", ".", ".."} for part in relative.split("/"))
+        for relative in files
+    )
 
 
 BACKUP_PATH_REMEDY = "Replace it with a real directory after verifying its contents, then retry."
@@ -379,6 +413,16 @@ def _hash_existing(io: RecoveryIO, path: Path) -> str | None:
     except DeployError as exc:
         io.report([f"  {line}" for line in exc.lines])
         return UNSAFE_HASH
+
+
+def _digests_existing(io: RecoveryIO, path: Path) -> dict[str, str] | None:
+    """What each file of a recovery target holds, as _hash_existing reads it: content containing a link is reported
+    and read as None, matching no journaled hash."""
+    try:
+        return io.digests_present(path)
+    except DeployError as exc:
+        io.report([f"  {line}" for line in exc.lines])
+        return None
 
 
 def _report(io: RecoveryIO, error: DeployError) -> None:
@@ -568,7 +612,7 @@ def finish_backup(
     disposition, why = backup_disposition(io, paths, entry)
     source = None
     if disposition == "delete":
-        found = _delete_backup(io, paths, entry)
+        found = _delete_backup(io, paths, run_id, entry)
         if found is None:
             return disposition, settled
         disposition, why, source = found
@@ -628,22 +672,156 @@ def _deletion_leftovers(io: RecoveryIO, deletion: Path) -> list[Path]:
     return [*found, *spares]
 
 
-def _finish_deletion(io: RecoveryIO, deletion: Path) -> None:
-    """Delete what deletions stopped partway, by a kill or an error, left at an item's deletion name and its spare
-    deletion names. The deployer had already decided to delete those copies, so what is left of them is no one's
-    change, and only the deployer uses the names.
+@dataclass(frozen=True)
+class _Deleting:
+    """Where a run deletes copies of one item: its journal, which records what each deletion read, and the item's
+    deletion name in its root."""
 
-    What cannot be deleted, such as a copy holding a file another program has open, is named in a warning and left
-    for the user, so it holds up no later run: the caller then deletes its own copy under a spare deletion name.
+    journal_file: Path
+    run_id: str
+    root: str
+    item: str
+    deletion: Path
+
+
+def _deleting(paths: Paths, run_id: str, entry: JournalEntry) -> _Deleting:
+    return _Deleting(
+        paths.staging_root / run_id / JOURNAL_FILE,
+        run_id,
+        entry_root(entry),
+        entry["item"],
+        _deletion_path(paths, entry),
+    )
+
+
+def _record_deletion(io: RecoveryIO, deleting: _Deleting, at: Path, files: dict[str, str]) -> None:
+    """Journal what a copy held when it was judged the deployer's own, before it goes to its deletion name `at`.
+
+    The line is appended whole and synced before the rename, so a kill before the rename leaves the copy at its
+    checking name, where recovery judges it again, and one after leaves the record of what may be deleted at `at`. An
+    append that fails, or a record the JSON writer refuses, raises an OSError, and the copy is not deleted."""
+    entry: DeleteEntry = {"op": "delete", "root": deleting.root, "item": deleting.item, "at": at.name, "files": files}
+    if deleting.root == DEFAULT_ROOT:
+        del entry["root"]
+    try:
+        line = json_writer.dumps(entry, separators=(",", ":"))
+    except json_writer.JsonWriteRefused as exc:
+        raise OSError(errno.EINVAL, f"its record cannot be journaled: {exc}", os.fspath(deleting.journal_file)) from exc
+    io.record_line(deleting.journal_file, line)
+
+
+def _deletion_records(io: RecoveryIO, deleting: _Deleting) -> dict[str, dict[str, str]]:
+    """The record the run's journal holds of each deletion of the item, by the deletion name's key, the last line
+    for a name winning. Only complete lines are read: a cut last line records nothing, so what stands at its name has
+    no record and is kept. A journal that cannot be read raises its OSError."""
+    root = deleting.deletion.parent
+    records: dict[str, dict[str, str]] = {}
+    for line in io.recorded_lines(deleting.journal_file):
+        entry = state_files.parse_json(line) if line else None
+        if (
+            valid_entry(entry, deleting.run_id)
+            and entry["op"] == "delete"
+            and entry_root(entry) == deleting.root
+            and entry["item"] == deleting.item
+        ):
+            records[platform_support.name_key(entry["at"], root)] = entry["files"]
+    return records
+
+
+def _delete_recorded(io: RecoveryIO, at: Path, files: dict[str, str]) -> Path | None:
+    """Delete what stands at a deletion name `at` file by file against the record `files` of what the copy held
+    when it was judged, and return None once nothing is left there, or the path the deletion stopped at.
+
+    Each file is hashed again just before its unlink, and only one matching its record is unlinked. The walk follows
+    no link, takes each folder's files before its subfolders, in name order, and removes each folder once its walk is
+    done. It stops, keeping that path and everything not yet deleted, at a file that changed or has no record, as one
+    written or added after the judgment has, at a link or anything else that is no file or folder, which the copy did
+    not hold when judged, and at a folder something was added to during its walk. A read or an unlink that fails, such
+    as of a file another program holds open on Windows, raises its OSError.
     """
-    for leftover in _deletion_leftovers(io, deletion):
+    if not io.is_occupied(at):
+        return None
+    if "" in files:
+        if io.is_link_or_junction(at) or io.kind_of(at) != "a file" or io.hash_present(at) != files[""]:
+            return at
+        io.remove_file(at)
+        return None
+    return _delete_recorded_folder(io, at, "", files)
+
+
+def _delete_recorded_folder(io: RecoveryIO, folder: Path, prefix: str, files: dict[str, str]) -> Path | None:
+    if io.is_link_or_junction(folder) or io.kind_of(folder) != "a folder":
+        return folder
+    kinds = {child: "a link" if io.is_link_or_junction(child) else io.kind_of(child) for child in io.listing(folder)}
+    for child in sorted(kinds, key=lambda path: (kinds[path] == "a folder", path.name.encode("utf-8"))):
+        relative = f"{prefix}{child.name}"
+        if kinds[child] == "a folder":
+            stopped = _delete_recorded_folder(io, child, f"{relative}/", files)
+            if stopped is not None:
+                return stopped
+        elif kinds[child] == "a file" and relative in files and io.hash_present(child) == files[relative]:
+            io.remove_file(child)
+        else:
+            return child
+    try:
+        io.remove_empty_folder(folder)
+    except OSError:
+        added = sorted(io.listing(folder), key=lambda path: path.name.encode("utf-8"))
+        if added:
+            return added[0]
+        raise
+    return None
+
+
+def _stopped_deletion(item: str, at: Path, stopped: Path) -> str:
+    """The warning for a deletion _delete_recorded stopped at `stopped`, which names the one step left to the user."""
+    shown, kept = platform_support.normalize(stopped), platform_support.normalize(at)
+    return (
+        f"What is left of a copy of {item} the deployer was deleting stays at {kept}: {shown} changed or was added "
+        f"after the deployer last looked at the copy, so it is not deleted. Move {shown} elsewhere if you want it, "
+        f"then delete {kept}. {see_recovery('Backups')}"
+    )
+
+
+def _finish_deletion(io: RecoveryIO, deleting: _Deleting) -> None:
+    """Finish what deletions stopped partway, by a kill or an error, left at an item's deletion name and its spare
+    deletion names, each against the record the run's journal holds of what that copy held (_delete_recorded).
+
+    A leftover with no record, such as one an earlier run left whose journal is gone, or one a release before records
+    were journaled left, is kept and named, never deleted unread; so is what a deletion stops at, and what cannot be
+    deleted, such as a file another program has open. Each holds up no later run: the caller then deletes its own copy
+    under a spare deletion name.
+    """
+    leftovers = _deletion_leftovers(io, deleting.deletion)
+    if not leftovers:
+        return
+    root = deleting.deletion.parent
+    unread = ""
+    try:
+        records = _deletion_records(io, deleting)
+    except OSError as error:
+        records, unread = {}, error.strerror or str(error)
+    for leftover in leftovers:
+        shown = platform_support.normalize(leftover)
+        files = records.get(platform_support.name_key(leftover.name, root))
+        if files is None:
+            why = f"its record cannot be read ({unread})" if unread else "no record of what it held remains"
+            io.warn(
+                f"What is left of a copy of {deleting.item} the deployer was deleting stays at {shown}: {why}, so it "
+                f"is not deleted. Move out of it anything you want to keep, then delete {shown}. "
+                f"{see_recovery('Backups')}"
+            )
+            continue
         try:
-            io.remove(leftover)
+            stopped = _delete_recorded(io, leftover, files)
         except OSError as error:
             io.warn(
-                f"What is left of a copy the deployer was deleting stays at {platform_support.normalize(leftover)}: "
-                f"{error.strerror or error}. Delete it once nothing holds it open. {see_recovery('Backups')}"
+                f"What is left of a copy the deployer was deleting stays at {shown}: {error.strerror or error}. "
+                f"Delete it once nothing holds it open. {see_recovery('Backups')}"
             )
+            continue
+        if stopped is not None:
+            io.warn(_stopped_deletion(deleting.item, leftover, stopped))
 
 
 def _free_deletion_name(io: RecoveryIO, deletion: Path, item: str) -> Path:
@@ -661,29 +839,30 @@ def _checking_path(paths: Paths, entry: JournalEntry) -> Path:
     return root_directory(paths, entry_root(entry)) / checking_name(entry["item"])
 
 
-def _delete_judged(io: RecoveryIO, checking: Path, deletion: Path, item: str) -> None:
-    """Delete a copy judged at its checking name the deployer's own: rename it to a deletion name, or a spare one while
-    what an earlier deletion left at the first stays, and delete it there, so a kill or an error partway leaves what is
-    left of it under a deletion name, which _finish_deletion completes, never part of it where recovery would judge
-    the remainder by its hash. An OSError of the rename or the deletion is raised."""
-    spare = _free_deletion_name(io, deletion, item)
-    io.relocate(checking, spare)
-    io.remove(spare)
+def _to_deletion_name(io: RecoveryIO, deleting: _Deleting, checking: Path, files: dict[str, str]) -> Path:
+    """Journal a copy judged at its checking name the deployer's own, holding `files`, and rename it to a deletion
+    name, or a spare one while what an earlier deletion left at the first stays, which is returned. An OSError of the
+    record or the rename is raised, with the copy still at its checking name."""
+    at = _free_deletion_name(io, deleting.deletion, deleting.item)
+    _record_deletion(io, deleting, at, files)
+    io.relocate(checking, at)
+    return at
 
 
-def _judged_backup(io: RecoveryIO, checking: Path, backup_hash: str) -> tuple[Disposition, str]:
-    """What backup_disposition decides for a copy, read again at its checking name: "delete" while it still matches
-    backup_hash and holds nothing the hash leaves out, "hold" with the first such name, and "keep" for one that
-    changed, or, with the reason, one that cannot be read."""
+def _judged_backup(io: RecoveryIO, checking: Path, backup_hash: str) -> tuple[Disposition, str, dict[str, str]]:
+    """What backup_disposition decides for a copy, read again at its checking name: "delete", with what each of its
+    files held as that read found it, while it still matches backup_hash and holds nothing the hash leaves out, "hold"
+    with the first such name, and "keep" for one that changed, or, with the reason, one that cannot be read."""
     try:
-        if io.hash_present(checking) != backup_hash:
-            return "keep", ""
+        files = io.digests_present(checking)
+        if files is None or hashing.hash_of_digests(files) != backup_hash:
+            return "keep", "", {}
         held = io.left_out(checking)
     except OSError as error:
-        return "keep", error.strerror or str(error)
+        return "keep", error.strerror or str(error), {}
     except DeployError as refusal:
-        return "keep", refusal.lines[0].removeprefix("ERROR: ")
-    return ("hold", held[0]) if held else ("delete", "")
+        return "keep", refusal.lines[0].removeprefix("ERROR: "), {}
+    return ("hold", held[0], {}) if held else ("delete", "", files)
 
 
 def _settle_checked_backup(
@@ -730,25 +909,28 @@ def _settle_checked_backup(
     return None
 
 
-def _delete_backup(io: RecoveryIO, paths: Paths, entry: BackupEntry) -> tuple[Disposition, str, Path] | None:
+def _delete_backup(
+    io: RecoveryIO, paths: Paths, run_id: str, entry: BackupEntry
+) -> tuple[Disposition, str, Path] | None:
     """Delete a committed run's transient backup that backup_disposition found the run may delete, once it is judged
     again at the item's checking name, where no writer reaching it by its path can change it. Returns None once it is
     settled: deleted, or left where a warning names. Returns the disposition, its reason, and where the copy stands when
     it changed there or holds what the hash leaves out, for finish_backup to keep it from there: back at its transient
     backup name, or, should it not go back, at its checking name.
 
+    A copy proven the run's there is journaled with what each of its files held, then deleted file by file against
+    that record under a deletion name (_delete_recorded), so a file written or added after the judgment, through a
+    handle opened before the rename, from a working directory inside the copy, or during the deletion, is kept with
+    what is left and named.
+
     The run is committed, so a failure, such as of a file another program holds open, does not fail it: the warning
     names where the copy, or what is left of it, stays, and never a deletion name for a copy not judged the run's.
-
-    A write made through a handle opened before the rename to the checking name, from a working directory inside
-    the copy, or while fsops.remove deletes it is not seen by the second look and is deleted with the copy: an open
-    defect, which the 2026-12-05 decision in docs/design.md names, not a limit.
     """
     item = entry["item"]
     transient = _item_path(paths, entry, BACKUP_SUFFIX)
     checking = _checking_path(paths, entry)
-    deletion = _deletion_path(paths, entry)
-    _finish_deletion(io, deletion)
+    deleting = _deleting(paths, run_id, entry)
+    _finish_deletion(io, deleting)
     try:
         if not io.is_occupied(transient):
             return None
@@ -759,7 +941,7 @@ def _delete_backup(io: RecoveryIO, paths: Paths, entry: BackupEntry) -> tuple[Di
             f"{error.strerror or error}. Delete it once nothing holds it open. {see_recovery('Backups')}"
         )
         return None
-    disposition, why = _judged_backup(io, checking, entry["backup_hash"])
+    disposition, why, files = _judged_backup(io, checking, entry["backup_hash"])
     if disposition != "delete":
         try:
             io.relocate(checking, transient)
@@ -767,8 +949,7 @@ def _delete_backup(io: RecoveryIO, paths: Paths, entry: BackupEntry) -> tuple[Di
             return disposition, why, checking
         return disposition, why, transient
     try:
-        spare = _free_deletion_name(io, deletion, item)
-        io.relocate(checking, spare)
+        at = _to_deletion_name(io, deleting, checking, files)
     except OSError as error:
         # Back beside its item, where the next deployment of the item refuses until the user deletes it, or, should
         # that fail too, at its checking name, which refuses it the same way: never under a deletion name unjudged.
@@ -783,13 +964,16 @@ def _delete_backup(io: RecoveryIO, paths: Paths, entry: BackupEntry) -> tuple[Di
         )
         return None
     try:
-        io.remove(spare)
+        stopped = _delete_recorded(io, at, files)
     except OSError as error:
         io.warn(
             f"{item}'s previous copy could not be deleted, so what is left of it stays at "
-            f"{platform_support.normalize(spare)}: {error.strerror or error}. Delete it once nothing holds it open. "
+            f"{platform_support.normalize(at)}: {error.strerror or error}. Delete it once nothing holds it open. "
             f"{see_recovery('Backups')}"
         )
+        return None
+    if stopped is not None:
+        io.warn(_stopped_deletion(item, at, stopped))
     return None
 
 
@@ -857,7 +1041,7 @@ def _complete_committed(io: RecoveryIO, paths: Paths, run_id: str, entries: list
     return "settled" if reconciled else "unreconciled"
 
 
-def _undo_install(io: RecoveryIO, paths: Paths, entry: InstallEntry, backup_hash: str | None) -> bool:
+def _undo_install(io: RecoveryIO, paths: Paths, run_id: str, entry: InstallEntry, backup_hash: str | None) -> bool:
     """Remove what the run installed; backup_hash is the hash of the copy it replaced, if it replaced one.
 
     A copy an earlier attempt left at the item's checking name, killed while judging it there, is first put back at
@@ -884,7 +1068,7 @@ def _undo_install(io: RecoveryIO, paths: Paths, entry: InstallEntry, backup_hash
     item = entry["item"]
     target = _item_path(paths, entry)
     checking = _checking_path(paths, entry)
-    deletion = _deletion_path(paths, entry)
+    deleting = _deleting(paths, run_id, entry)
     if io.is_occupied(checking):
         if io.is_occupied(target):
             io.warn(f"Both {item} and {checking_name(item)} exist during rollback")
@@ -896,7 +1080,7 @@ def _undo_install(io: RecoveryIO, paths: Paths, entry: InstallEntry, backup_hash
             io.warn(f"Unexpected state for {item} during rollback")
             return False
         # A kill partway through deleting the copy left the rest of it at its deletion name.
-        _finish_deletion(io, deletion)
+        _finish_deletion(io, deleting)
         return True
     transient = _item_path(paths, entry, BACKUP_SUFFIX)
     if actual == backup_hash and (
@@ -907,7 +1091,7 @@ def _undo_install(io: RecoveryIO, paths: Paths, entry: InstallEntry, backup_hash
         # installed failed partway and left the rest of it under a deletion name; or, with the two hashes one, what
         # stands at the transient name is not the replaced copy, so neither hash proves this copy the run's. Tested
         # first: see the docstring.
-        _finish_deletion(io, deletion)
+        _finish_deletion(io, deleting)
         return True
     if actual == entry["staged_hash"]:
         held = io.left_out(target)
@@ -917,40 +1101,43 @@ def _undo_install(io: RecoveryIO, paths: Paths, entry: InstallEntry, backup_hash
                 "leaves out"
             )
             return False
-        return _delete_checked(io, target, checking, deletion, entry)
+        return _delete_checked(io, target, checking, deleting, entry)
     io.warn(f"Cannot rollback install of {item} (hash mismatch)")
     return False
 
 
-def _delete_checked(io: RecoveryIO, target: Path, checking: Path, deletion: Path, entry: InstallEntry) -> bool:
+def _delete_checked(io: RecoveryIO, target: Path, checking: Path, deleting: _Deleting, entry: InstallEntry) -> bool:
     """Delete a copy the run installed, found unchanged at its path, once it is judged again at its checking name.
 
     The rename takes the copy out of reach of every writer that finds it by its path, an editor, Python's bytecode
-    writer, or macOS writing a sidecar, so a write landing between the look at the path and the rename is seen here.
-    A copy still matching the staged hash and holding nothing the hash leaves out goes to a deletion name and is
-    deleted there (_delete_judged). Any other is put back at its path and the step fails with the line a copy changed
-    after the install gives; should something have taken the path meanwhile, it stays at the checking name and the
-    step stops naming both, for the next recovery or the user. A look that fails puts the copy back the same way and
+    writer, or macOS writing a sidecar, so a write landing between the look at the path and the rename is seen here. A
+    copy still matching the staged hash and holding nothing the hash leaves out is journaled with what each of its files
+    held, goes to a deletion name, and is deleted there file by file against that record (_delete_recorded), so a file
+    written or added after the judgment, through a handle opened before the rename, from a working directory inside the
+    copy, or during the deletion, is kept with what is left and named; the rollback still succeeds, since nothing the
+    run installed stays at the item's path. Any other is put back at its path and the step fails with the line a copy
+    changed after the install gives; should something have taken the path meanwhile, it stays at the checking name and
+    the step stops naming both, for the next recovery or the user. A look that fails puts the copy back the same way and
     raises its error for _guarded; should the put-back fail too, the copy stays at the checking name, where the next
-    recovery puts it back first. A kill at any point leaves the copy at its path, at its checking name, or, once
-    proven, under a deletion name, which _finish_deletion completes.
-
-    A write made through a handle opened before the rename to the checking name, from a working directory inside
-    the copy, or while fsops.remove deletes it is not seen by the second look and is deleted with the copy: an open
-    defect, which the 2026-12-05 decision in docs/design.md names, not a limit.
+    recovery puts it back first. A kill at any point leaves the copy at its path, at its checking name, or, once proven,
+    under a deletion name, which _finish_deletion completes against the record.
     """
     item = entry["item"]
-    _finish_deletion(io, deletion)
+    _finish_deletion(io, deleting)
     io.relocate(target, checking)
     try:
-        actual = _hash_existing(io, checking)
+        files = _digests_existing(io, checking)
+        actual = None if files is None else hashing.hash_of_digests(files)
         held = io.left_out(checking) if actual == entry["staged_hash"] else []
     except RECOVERY_FAILURES:
         with contextlib.suppress(OSError):
             io.relocate(checking, target)
         raise
-    if actual == entry["staged_hash"] and not held:
-        _delete_judged(io, checking, deletion, item)
+    if files is not None and actual == entry["staged_hash"] and not held:
+        at = _to_deletion_name(io, deleting, checking, files)
+        stopped = _delete_recorded(io, at, files)
+        if stopped is not None:
+            io.warn(_stopped_deletion(item, at, stopped))
         return True
     try:
         io.relocate(checking, target)
@@ -1021,11 +1208,14 @@ def _roll_back(io: RecoveryIO, paths: Paths, run_id: str, entries: list[JournalE
         match entry["op"]:
             case "install":
                 backup_hash = replaced.get((entry_root(entry), entry["item"]))
-                step = functools.partial(_undo_install, io, paths, entry, backup_hash)
+                step = functools.partial(_undo_install, io, paths, run_id, entry, backup_hash)
             case "backup":
                 step = functools.partial(_restore_backup, io, paths, entry)
             case "preserve":
                 step = functools.partial(_undo_preserve, io, paths, run_id, entry)
+            case "delete":
+                # A deletion's record, which the steps that delete read; it changes nothing to undo.
+                continue
             case _:
                 assert_never(entry["op"])
         reconciled = _guarded(io, run_id, _item_path(paths, entry), step) and reconciled
@@ -1235,6 +1425,10 @@ def _recover_run(paths: Paths, run_dir: Path) -> bool:
         )
         _print_manual_steps(run_dir, run_id, committed)
         return False
+    if read.torn is not None:
+        # A deletion's record is appended as a line of its own, which the cut line would otherwise run into.
+        content = journal_file.read_bytes()
+        fsops.write_atomic(journal_file, content[: content.rfind(b"\n") + 1])
     if not entries:
         clear_run(run_dir)
         return True
