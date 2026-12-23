@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -2625,3 +2626,51 @@ def test_core_reads_and_the_sibling_check_leave_out_every_suite_suite_names_name
         "skills/fixture-suites/scripts/only_test.py": "def test_x():\n    pass\n",
     }
     assert tree_read_findings(files) == [f"skills/fixture-suites/scripts: {SIBLING_PROBLEM}"]
+
+
+SUITE_NAMES = ("Test_x.py", "x_test.py", "x-test.py", "x.test.py")
+
+
+def test_core_table_problems_counts_no_function_a_suite_defines() -> None:
+    # A table entry named after a suite's function is still stale: what a suite defines, in any form suite_names
+    # allows, never stands in for a module the entry names.
+    entries = {f"{name.removesuffix('.py')}.read": "a judge only a suite defines" for name in SUITE_NAMES}
+    with tempfile.TemporaryDirectory() as temporary, mock.patch.dict(TREE_JUDGES, entries):
+        core = Path(temporary) / "core"
+        write_fixture_tree(core, dict.fromkeys(SUITE_NAMES, "def read(path):\n    return path.read_bytes()\n"))
+        problems = core_table_problems(core)
+    assert [problem for problem in problems if any(entry in problem for entry in entries)] == [
+        f"tests/validation/fsops_platform.py: TREE_JUDGES names {entry}, which neither ejryan89-skill-core nor a "
+        "sibling skill's scripts a policed module loads define; rename or remove the entry"
+        for entry in sorted(entries)
+    ]
+
+
+def test_sibling_folders_follows_no_sibling_a_suite_puts_on_the_path() -> None:
+    # A sibling's suite, in any form suite_names allows, that puts another skill's scripts on sys.path adds no folder:
+    # only the sibling's modules are followed.
+    loads_farther = (
+        "import sys\nfrom skill_roots import sibling_scripts\nsys.path.insert(0, str(sibling_scripts('farther')))\n"
+    )
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(
+            root,
+            {
+                "skills/sibling/scripts/sib_io.py": "VALUE = 1\n",
+                **{f"skills/sibling/scripts/{name}": loads_farther for name in SUITE_NAMES},
+                "skills/farther/scripts/far_io.py": "VALUE = 1\n",
+            },
+        )
+        loader = ast.parse(
+            "import sys\nfrom skill_roots import sibling_scripts\nsys.path.insert(0, str(sibling_scripts('sibling')))\n"
+        )
+        assert sibling_folders(root, [loader]) == (root / "skills" / "sibling" / "scripts",)
+
+
+def test_tree_read_policy_reads_no_suite_in_a_policed_folder() -> None:
+    # A tree read in a suite of a folder TREE_READ_SKILLS names, in any form suite_names allows, is the suite's own
+    # business, not a script's read.
+    reads = "def listing(path):\n    return list(path.iterdir())\n"
+    files = {f"{SCRIPTS}/placeholder.py": "VALUE = 1\n", **{f"{SCRIPTS}/{name}": reads for name in SUITE_NAMES}}
+    assert tree_read_findings(files) == []

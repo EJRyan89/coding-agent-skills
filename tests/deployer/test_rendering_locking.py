@@ -438,7 +438,7 @@ class RenderedExecutableTests(DeployerTestCase):
         entry_points = sorted(
             path.relative_to(REPOSITORY_ROOT / "skills")
             for path in (REPOSITORY_ROOT / "skills").glob("*/scripts/*.py")
-            if not path.name.startswith("test_")
+            if not is_suite_name(path.name)
             and re.search(r'^if __name__ == "__main__":', path.read_text(encoding="utf-8"), re.MULTILINE)
         )
         self.assertEqual(25, len(entry_points), entry_points)
