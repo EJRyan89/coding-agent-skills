@@ -392,6 +392,26 @@ class CaseTruthy(unittest.TestCase):
         pass
 
 
+class TestTruthyInit:
+    __test__ = 1
+
+    def __init__(self):
+        pass
+
+    def test_guard(self):
+        pass
+
+
+class TestTruthyNew:
+    __test__ = "yes"
+
+    def __new__(cls):
+        return super().__new__(cls)
+
+    def test_guard(self):
+        pass
+
+
 class TestAnnotatedOnly:
     __test__: bool
 
@@ -529,6 +549,10 @@ DECIDED: list[tuple[str, str | None]] = [
     ("ChecksOffThenOn.test_guard", UNCOLLECTED),
     ("ChecksOnInit.test_guard", UNCOLLECTED),
     ("ChecksTruthy.test_guard", UNCOLLECTED),
+    # A `Test` class that binds __test__ to a value other than True and defines __init__ or __new__, which pytest
+    # never collects whatever __test__ holds.
+    ("TestTruthyInit.test_guard", UNCOLLECTED),
+    ("TestTruthyNew.test_guard", UNCOLLECTED),
     # A class of another name with no __test__ of True: an annotation with no value, and a method named __test__.
     ("ChecksAnnotatedOnly.test_guard", UNCOLLECTED),
     ("ChecksMethodFlag.test_guard", UNCOLLECTED),

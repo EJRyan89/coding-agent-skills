@@ -2787,7 +2787,9 @@ def _cited_evidence(cited: Cited, source: CitedSource | None, where: str, remedy
     """The evidence of code a finding cites outside its anchor's line, `<path>:<line>[-<end>] holds: <first line>`,
     once the review's snapshot holds that file and those lines. A site no line of which can be quoted is refused with
     `remedy`, as is a fetch past the snapshot's size limit; a cited file the snapshot lists but cannot give as it lists
-    it raises CitedFileError, which no reviewer can fix, as does a check given no snapshot to read it in."""
+    it raises CitedFileError, which no reviewer can fix, as does a check given no snapshot to read it in. A refusal
+    names the site by `where` and its line, never by the path the reviewer wrote, which the pull request under review
+    may steer."""
     relative = cited["path"]
     if source is None:
         raise CitedFileError(
@@ -2804,21 +2806,19 @@ def _cited_evidence(cited: Cited, source: CitedSource | None, where: str, remedy
             staging=source.staging,
         )
     except SnapshotFull:
-        raise SpecialistError(
-            f"{where} cites {relative}, which the source snapshot has no room left to fetch; {remedy}"
-        ) from None
+        raise SpecialistError(f"{where} cites a path the source snapshot has no room left to fetch; {remedy}") from None
     except (RuntimeContractError, OSError) as exc:
         raise CitedFileError(
             f"{where} cites {relative}, which could not be read from the source snapshot: {exc}"
         ) from exc
     if isinstance(content, str):
         why = UNCITABLE.get(content, f"is left out of the source snapshot ({content})")
-        raise SpecialistError(f"{where} cites {relative}, which {why}; {remedy}")
+        raise SpecialistError(f"{where} cites a path which {why}; {remedy}")
     lines = cited_lines(content)
     end = cited.get("end_line", cited["line"])
     if end > len(lines):
         raise SpecialistError(
-            f"{where} cites {cited_place(cited)}, past the end of {relative}, which holds {len(lines)} lines as "
+            f"{where} cites line {end}, past the end of the file it names, which holds {len(lines)} lines as "
             "SOURCE_ROOT holds it; number its lines there"
         )
     return f"{cited_place(cited)} holds: {cited_text(lines[cited['line'] - 1])}"

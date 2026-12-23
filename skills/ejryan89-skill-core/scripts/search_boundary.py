@@ -25,8 +25,9 @@ from pathlib import Path
 
 from git_client import GitClient
 
-# The settings every Claude Code session started in such a folder runs with, one constant rather than one per setting,
-# since no session needs one without the other and a caller that spread only one would leave the other's gap open.
+# The settings a caller gives a Claude Code session it starts in such a folder to run skills, as the runtime canary, the
+# plugin canary, and the skill evaluations do, one constant rather than one per setting, since no session needs one
+# without the other and a caller that spread only one would leave the other's gap open.
 # CLAUDE_CODE_DISABLE_CLAUDE_MDS keeps the session from reading any CLAUDE.md, CLAUDE.local.md, or rules file as
 # instructions, or its auto memory, since its search for them does not stop at a git root; checked against Claude Code
 # with a local stand-in for its API, so no model started: with it, no such file above or in the working directory
