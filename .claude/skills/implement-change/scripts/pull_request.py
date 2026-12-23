@@ -38,7 +38,8 @@ reference, which the squash commit carries as its title, so every issue the pull
 The issues `check` and `open` name closed are those of the base's repository, the GitHub repository its remote's URL
 names, the URL git fetches from or else the URL as configured: a reference that names another repository, by its name
 or its URL, closes none of its issues and is refused as any other closing line. When neither URL is a github.com one,
-only a reference that names no repository is named closed, since another may name any repository.
+only a reference that names no repository is named closed, since another may name any repository. A remote with more
+than one URL is a `FAILED` line naming each, since which repository it names cannot be told.
 
 Every line is one fact:
 
@@ -112,8 +113,8 @@ from git_client import GitClient, GitError, command_name, output_line
 from github_client import GitHubClient, GitHubError, subprocess_runner
 from github_remote import github_repository
 from hidden_comments import hidden_spans
-from markdown_sections import LINE_END, LIST_MARKER, MARKDOWN_SPACE, document_headings
-from text_lines import line_index, line_starts, text_lines
+from markdown_sections import LINE_END, LIST_MARKER, MARKDOWN_SPACE, code_block_lines, document_headings
+from text_lines import line_index, line_starts, output_lines, text_lines
 from type_check_roots import (
     JOB_PREFIX,
     MYPY_PATH_PREFIX,
@@ -239,8 +240,13 @@ def body_problems(body: str, template: str) -> list[str]:
     # closing_references numbers a line as text_lines splits the body, which blanking characters but never a CR or an
     # LF leaves where it was.
     stray = {line.number: line for line in stray_closing_lines(body, template)}
-    for number, line in enumerate(text_lines(blank_comments(body)), start=1):
+    lines = text_lines(blank_comments(body))
+    # A line a code block holds, fenced or indented, is code as GitHub renders it, so it holds no placeholder.
+    code = code_block_lines(lines)
+    for number, line in enumerate(lines, start=1):
         text = line.strip()
+        if number - 1 in code and number not in stray:
+            continue
         if BARE_CLOSING_LINE.fullmatch(text):
             problems.append((number, f"PLACEHOLDER {number} a Closes line with no issue"))
         elif number in stray:
@@ -248,9 +254,9 @@ def body_problems(body: str, template: str) -> list[str]:
             problems.append((number, f"{kind} {number} {flat_text(stray[number].text)}"))
         elif EMPTY_LIST_ITEM.fullmatch(line):
             problems.append((number, f"PLACEHOLDER {number} an empty list item"))
-    lines = [problem for _, problem in sorted(problems, key=lambda problem: problem[0])]
+    found = [problem for _, problem in sorted(problems, key=lambda problem: problem[0])]
     kept = set(headings(body))
-    return lines + [f"HEADING_MISSING {flat_text(heading)}" for heading in headings(template) if heading not in kept]
+    return found + [f"HEADING_MISSING {flat_text(heading)}" for heading in headings(template) if heading not in kept]
 
 
 def forms_lines(title: str, body: str, template: str) -> list[str]:
@@ -277,8 +283,10 @@ def read_title(text: str) -> tuple[str, list[str]]:
 
 def read_file(path: Path) -> str:
     """A title or body file's UTF-8 text, without the byte-order mark an editor on Windows may save before it, so the
-    checks judge the text as typed."""
+    checks judge the text as typed. Anything but a regular file, such as a folder or a FIFO, whose open would wait for
+    a writer, is refused as not a file before anything opens it."""
     try:
+        is_present(path)  # NotAFile for a FIFO, socket, device, or folder, before anything opens it
         return read_typed(path)
     except (OSError, UnicodeDecodeError) as exc:
         raise PullRequestError(f'cannot read "{path}": {flat_text(str(exc))}') from exc
@@ -357,12 +365,21 @@ def fetched_base(git: GitClient, repository: Path, base: Base) -> str:
 def base_repository(git: GitClient, repository: Path, base: Base) -> str | None:
     """The GitHub repository, `owner/name`, of the base's remote, which the pull request merges into: from the URL git
     fetches the base from, `insteadOf` applied, or else from the URL as configured, before a rewrite to a mirror or a
-    path; None when neither is a github.com URL."""
+    path; None when neither is a github.com URL. A remote with more than one URL is refused, since git fetches from
+    the first, an empty one resetting the list, while `config --get` answers the last, so which repository it names
+    cannot be told."""
+    # Read with -z, which ends each value with NUL, a byte no value holds, so a value holding a newline is one value.
+    values = quiet_output(git, repository, ["config", "-z", "--get-all", f"remote.{base.remote}.url"])
+    urls = [] if values is None else values.removesuffix("\0").split("\0")
+    if len(urls) > 1:
+        raise PullRequestError(
+            f"{base.remote} has more than one URL, {' and '.join(flat_text(url) for url in urls)}, so which repository "
+            f"it names cannot be told; keep one with git remote set-url {base.remote} <url>"
+        )
     fetched = github_repository(git_output(git, repository, ["remote", "get-url", base.remote]))
     if fetched is not None:
         return fetched
-    configured = quiet_output(git, repository, ["config", "--get", f"remote.{base.remote}.url"])
-    return None if configured is None else github_repository(configured)
+    return github_repository(urls[0]) if urls else None
 
 
 def branch_facts(git: GitClient, repository: Path, base: Base) -> tuple[list[str], list[str]]:
@@ -470,20 +487,31 @@ def type_checks(git: GitClient, repository: Path, base: Base) -> list[str]:
 
 
 def upstream_problems(git: GitClient, repository: Path) -> list[str]:
-    """Whether the branch's upstream holds HEAD. A detached HEAD has no upstream, and an upstream not fetched holds
-    nothing."""
+    """Whether a remote's branch holds HEAD, as `gh pr create` finds the branch to open from: the branch's upstream,
+    or any remote's branch of its name, as a push with no upstream, such as one to a fork without `-u`, leaves it. A
+    detached HEAD has no upstream, and a branch not fetched holds nothing. The problem names the upstream, or else the
+    first remote's branch of its name, or says there is none."""
     branch = quiet_output(git, repository, ["symbolic-ref", "--quiet", "HEAD"])
     if branch is None:
         return ["UNPUSHED no upstream"]
+    full = output_line(branch)
     reference, _, name = (
-        git_output(git, repository, ["for-each-ref", "--format=%(upstream)%00%(upstream:short)", output_line(branch)])
+        git_output(git, repository, ["for-each-ref", "--format=%(upstream)%00%(upstream:short)", full])
         .removesuffix("\n")
         .partition("\0")
     )
-    if not reference:
-        return ["UNPUSHED no upstream"]
     head = output_line(git_output(git, repository, ["rev-parse", "HEAD"]))
-    return [] if commit_of(git, repository, reference) == head else [f"UNPUSHED {name}"]
+    short = full.removeprefix("refs/heads/")
+    found = {reference: name} if reference else {}
+    for remote in output_lines(git_output(git, repository, ["remote"])):
+        found.setdefault(f"refs/remotes/{remote}/{short}", f"{remote}/{short}")
+    commits = {shown: commit_of(git, repository, each) for each, shown in found.items()}
+    if head in commits.values():
+        return []
+    if reference:
+        return [f"UNPUSHED {name}"]
+    existing = [shown for shown, commit in commits.items() if commit is not None]
+    return [f"UNPUSHED {existing[0]}"] if existing else ["UNPUSHED no upstream"]
 
 
 def open_pull_request(github: GitHubClient, title: str, body_file: Path, base: Base) -> str:
