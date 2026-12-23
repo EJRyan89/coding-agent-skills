@@ -229,3 +229,17 @@ def test_a_skill_that_invokes_another_needs_what_the_invoked_skill_does() -> Non
     assert {"agent-delegation", "workflow", "fail-closed-agent-hooks"} <= printed_needs(
         REPOSITORY / "skills" / "update-pr-dashboard" / "SKILL.md"
     )
+
+
+@pytest.mark.parametrize(
+    "grant",
+    ['Bash(bash "${CLAUDE_SKILL_DIR}/scripts/run.sh" *)', 'PowerShell(bash "${CLAUDE_SKILL_DIR}/scripts/run.sh" *)'],
+)
+def test_a_grant_that_starts_bash_by_its_bare_name_needs_git_bash_in_both(tmp_path: Path, grant: str) -> None:
+    # The pattern shows the need, so audit-skill reads each grant whole, as validation does, never by its tool name.
+    skill_md = fixture_skill(tmp_path, {})
+    skill_md.write_text(
+        f"---\nname: alpha\ndescription: Runs.\nallowed-tools: [{grant!r}]\n---\nBody.\n", encoding="utf-8"
+    )
+    assert "git-bash" in printed_needs(skill_md)
+    assert printed_needs(skill_md) == derived_needs(tmp_path, "alpha")

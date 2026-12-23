@@ -1411,6 +1411,43 @@ class SweepTests(SweepFixture):
         self.assertEqual("refs/heads/topic", git(self.clone, "symbolic-ref", "HEAD"))
         self.assertEqual([], facts(lines, "PLAN"))
 
+    def test_an_origin_with_more_than_one_url_is_refused_before_github_is_asked(self) -> None:
+        # `git config --get` answers the last URL, while git fetches from the first: GitHub would be asked about one
+        # repository while the branches were judged by the other's commits.
+        done = self.finished_branch("done")
+        git(self.clone, "config", "--add", "remote.origin.url", "https://github.com/other/repo")
+
+        code, lines = self.sweep(None, "my repo")
+        self.assertEqual(1, code, lines)
+        self.assertEqual([[self.clone.as_posix(), "error"]], facts(lines, "REPO"))
+        self.assertEqual(
+            [
+                [
+                    f"origin has more than one URL, {REMOTE_URL} and https://github.com/other/repo, so which "
+                    "repository it names cannot be told; keep one with git remote set-url origin <url>"
+                ]
+            ],
+            facts(lines, "ERROR"),
+        )
+        # The sweep's one call before any repository is its check that gh is signed in.
+        self.assertEqual([["api", "--hostname", "github.com", "rate_limit"]], self.github.calls)
+        self.assertEqual(done, self.tip("done"), "nothing is deleted")
+
+    def test_a_second_origin_url_holding_a_line_break_is_named_flattened_on_the_error_line(self) -> None:
+        git(self.clone, "config", "--add", "remote.origin.url", "https://github.com/other/re\npo")
+
+        code, lines = self.sweep(None, "my repo")
+        self.assertEqual(1, code, lines)
+        self.assertEqual(
+            [
+                [
+                    f"origin has more than one URL, {REMOTE_URL} and https://github.com/other/re po, so which "
+                    "repository it names cannot be told; keep one with git remote set-url origin <url>"
+                ]
+            ],
+            facts(lines, "ERROR"),
+        )
+
     def test_a_dirty_repository_the_user_continues_is_cleaned_in_one_sweep_without_switching(self) -> None:
         # One command instead of sync, plan, and apply: three commands would cost the agent two more calls, and a
         # shell variable naming the script would make Claude Code ask before each.

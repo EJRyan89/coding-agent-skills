@@ -34,19 +34,23 @@ Run it from the hub on main. One tick:
   push, and neither judges nor updates it, since GitHub refuses to update a stale head;
 - names each pull request in conflict with main (GitHub's merge state DIRTY), which only its owner can resolve, and
   does not update it;
+- names each pull request GitHub blocks (its merge state BLOCKED) while both required checks passed, for something
+  else it requires, such as an unresolved review conversation, which only its owner can clear; it does not merge
+  next, so it holds no other one's update;
 - judges each red Validation check: it compares the head the check's run tested with the pull request's head, and the
   run with the newest pull request run on that head, first, since a red run on a superseded head, or one a newer run
   on the same head replaced, is no failure; then it reruns the failed legs, once per head, when every failure is a
   program's termination, a cancellation, a service failure, or a suite that exited with no output, and names any
-  other failure as a defect;
+  other failure as a defect; the reruns are counted over every pull request run on the head, since an edit of the
+  title or body starts another run on it, and a head with more runs than it lists counts as rerun;
 - names each red Pull request title and body check as a defect, by the first failing check its job's log names,
   since its title or its body, or a base change, is the owner's to fix by an edit or a push, and never reruns it;
 - merges main into one armed pull request behind main whose Validation check is green or pending, and whose title
-  and body check is not red, through GitHub's
-  update-branch merge, never a rebase or a force-push, and only while no armed pull request is up to date with main
-  and green or pending, since that one merges next; it takes the one furthest along in Validation, the share of the
-  newest run's legs that finished, and otherwise the oldest, and leaves every other one alone, even behind, because
-  an update cancels the Validation run in flight on it; a pull request is behind when GitHub's merge state is
+  and body check is not red, through GitHub's update-branch merge, never a rebase or a force-push, and only while no
+  armed pull request is up to date with main, green or pending, and not blocked past both required checks, since that
+  one merges next; it takes the one furthest along in Validation, the share of the newest run's legs that finished,
+  and otherwise the oldest, and leaves every other one alone, even behind, because an update cancels the Validation
+  run in flight on it; a pull request is behind when GitHub's merge state is
   BEHIND, or, while GitHub has not computed it (UNKNOWN), when origin's main is not an ancestor of its head; while a
   pull request that changes the validation policies or the runner's selection is open, every other pull request's
   update waits for it;
@@ -101,6 +105,9 @@ Every line is one fact:
     CONFLICT #<number> <branch> head <commit> merge origin/main and resolve
                                        a pull request in conflict with main, not updated until its owner merges
                                        origin/main into the branch, resolves the conflict, and pushes
+    MERGE_BLOCKED #<number> <branch> head <commit> both required checks passed
+                                       an admitted pull request that is not held, which GitHub blocks for something
+                                       other than its required checks, such as an unresolved review conversation
     JUDGED #<number> run <id> attempt <n> head <commit> current|superseded by <commit>|superseded by run <id>
                                        the head a red check's run tested, beside the pull request's own, or the newer
                                        pull request run on the same head that replaced it
@@ -115,20 +122,21 @@ Every line is one fact:
                                        base change, with check "its log names no check" when none is named, and
                                        "the check names no job" when its URL names no job whose log to read
     UNPRINTABLE_BRANCH #<number> <branch>
-                                       after an OUT_OF_STEP, CONFLICT, DEFECT, RERUN_SPENT, or REVIEWED line, once: the
+                                       after an OUT_OF_STEP, CONFLICT, MERGE_BLOCKED, DEFECT, RERUN_SPENT, or REVIEWED
+                                       line, once: the
                                        pull request's branch holds a character a line shows only as a space or an
                                        escape, or whitespace a line collapses or drops, so the <branch> printed names
                                        another branch or none
     PR_FAILED #<number> <step> <reason>
                                        a step for one pull request that failed: arm, disarm, judge, update, or rerun
-    REVIEWED, REVIEW_DUE, REVIEW_ARGUMENTS, REVIEW_UNREAD
+    REVIEWED, REVIEW_DUE, REVIEW_UNCOMPARED, REVIEW_ARGUMENTS, REVIEW_UNREAD
                                        the pre-merge review of each head, after the PR lines (premerge_review.py)
-    MERGED #<number> worktree "<path>" branch <branch> [branch <branch>]
+    MERGED #<number> worktree "<path>" [branch <branch>] [branch <branch>]
                                        a worktree a merged pull request carried, for repo-cleanup to retire, with one
                                        branch <branch> for each local branch to delete: the worktree's checked-out
                                        branch first, then the pull request's head branch when a local branch of that
                                        name holds a commit the pull request carried and no other worktree has it
-                                       checked out
+                                       checked out; none for a detached worktree with no such branch
     MERGED_UNPRINTABLE #<number> worktree "<path>"
                                        in place of MERGED, a worktree whose path or one of whose branches a line
                                        cannot print as it is, its path shown escaped, to retire by hand from the hub
@@ -140,8 +148,8 @@ Every branch, path, state, leg, step, and check name that GitHub returned is fla
 Exit status:
   0  the tick ran with nothing left for the shepherd's judgment
   1  a HUB line naming a hub it ran in and did not fast-forward, a HUB_DIFFERS line, a change to the hub's
-     configuration among them, a NOT_ADMITTED, OUT_OF_STEP, CONFLICT, DEFECT, RERUN_SPENT, PR_FAILED, or MERGED_FAILED
-     line, or a last line FAILED <reason>
+     configuration among them, a NOT_ADMITTED, OUT_OF_STEP, CONFLICT, MERGE_BLOCKED, DEFECT, RERUN_SPENT, PR_FAILED, or
+     MERGED_FAILED line, or a last line FAILED <reason>
   2  a usage error
 """
 
@@ -215,6 +223,11 @@ CONFLICTED = "DIRTY"
 PULL_EVENT = "pull_request"
 RUNS_LISTED = 20
 UPDATABLE = frozenset({"SUCCESS", "NEUTRAL", "PENDING"})
+# The states of a required check that passed, which GitHub's BLOCKED merge state does not wait on.
+PASSED = UPDATABLE - {"PENDING"}
+# GitHub's merge state for a pull request it will not merge yet: while a required check runs, or for something else it
+# requires, such as an unresolved review conversation.
+BLOCKED_MERGE = "BLOCKED"
 UNJUDGED = UPDATABLE | {"MISSING"}
 FAILED_LEG = frozenset({"failure", "cancelled", "timed_out", "startup_failure"})
 RUN_URL = re.compile(r"/actions/runs/(\d+)")
@@ -341,7 +354,8 @@ def same_path(first: Path, second: Path) -> bool:
 
 
 def locate(git: GitClient, directory: Path) -> Place:
-    """The checkout `directory` lies in, its hub, every worktree of it, and the GitHub repository origin names."""
+    """The checkout `directory` lies in, its hub, every worktree of it, and the GitHub repository origin names. An
+    origin with more than one URL is refused, since which of them names its repository cannot be told."""
     try:
         top = git.rev_parse_path("--show-toplevel", directory=directory)
     except GitError as exc:
@@ -352,9 +366,19 @@ def locate(git: GitClient, directory: Path) -> Place:
     if not worktrees:
         raise ShepherdError(f"git lists no worktree for {top.as_posix()}")
     # Exit 1 with nothing on stderr is git's answer that the URL is unset; any other failure raises with git's reason.
-    url = git.quiet_output(["config", "--get", f"remote.{REMOTE}.url"], directory=top)
-    if url is None:
+    # Read with -z, which ends each value with NUL, a byte no value holds, so a value holding a newline is one value.
+    values = git.quiet_output(["config", "-z", "--get-all", f"remote.{REMOTE}.url"], directory=top)
+    if values is None:
         raise ShepherdError(f"{top.as_posix()} has no {REMOTE} remote")
+    urls = values.removesuffix("\0").split("\0")
+    if len(urls) > 1:
+        # git fetches from the first URL, an empty one resetting the list, while `config --get` answers the last; two
+        # naming different repositories would have the tick arm one's pull requests and fast-forward from the other.
+        raise ShepherdError(
+            f"{REMOTE} has more than one URL, {' and '.join(flat_text(url) for url in urls)}, so which repository it "
+            f"names cannot be told; keep one with git remote set-url {REMOTE} <url>"
+        )
+    url = urls[0]
     repository = github_repository(url)
     if repository is None:
         raise ShepherdError(f"{REMOTE} names no GitHub repository: {flat_text(url)}")
@@ -811,11 +835,10 @@ def judge_leg(client: GitHubClient, repository: str, job: dict[str, Any]) -> Leg
     return Leg(name, reason, flat_text(check or (failed[0] if failed else "unknown")))
 
 
-def judge(client: GitHubClient, repository: str, pull: Pull) -> Judgement:
-    """What a red required check on `pull` means: a superseded head, a rerun case, a spent rerun, or a defect."""
-    if pull.check.run is None:
-        return Judgement(0, 0, "", "defect", "", REQUIRED_CHECK, "the check names no workflow run")
-    run = client.json(["run", "view", str(pull.check.run), "--repo", repository, "--json", RUN_FIELDS])
+def judge(client: GitHubClient, repository: str, pull: Pull, number: int) -> Judgement:
+    """What a red required check on `pull`, whose run is `number`, means: a superseded head, a rerun case, a spent
+    rerun, or a defect."""
+    run = client.json(["run", "view", str(number), "--repo", repository, "--json", RUN_FIELDS])
     if not isinstance(run, dict):
         raise malformed("a workflow run that is not an object")
     head = member(run, "headSha", str, "a workflow run")
@@ -824,10 +847,10 @@ def judge(client: GitHubClient, repository: str, pull: Pull) -> Judgement:
     # The attempt decides whether a rerun is spent, so one the run does not report is never read as its first.
     attempt = reported(run, "attempt", int, "a workflow run")
     if head != pull.head:
-        return Judgement(pull.check.run, attempt, head, "superseded", "", "", "", short(pull.head))
-    newest = newest_run(client, repository, head)
-    if newest > pull.check.run:
-        return Judgement(pull.check.run, attempt, head, "superseded", "", "", "", f"run {newest}")
+        return Judgement(number, attempt, head, "superseded", "", "", "", short(pull.head))
+    newest, reruns = head_runs(client, repository, head)
+    if newest > number:
+        return Judgement(number, attempt, head, "superseded", "", "", "", f"run {newest}")
     jobs = objects(run.get("jobs"), "a workflow run's jobs")
     for job in jobs:
         member(job, "name", str, "a job")
@@ -846,35 +869,42 @@ def judge(client: GitHubClient, repository: str, pull: Pull) -> Judgement:
         leg = Leg("the run", "cancelled", "the run was cancelled")
     else:
         leg = Leg(REQUIRED_CHECK, "service", f"{REQUIRED_CHECK} failed with every leg passed")
-    # A run's first attempt is the head's own; each rerun of it adds one.
-    kind = "defect" if leg.reason is None else "rerun" if attempt <= RERUNS_PER_HEAD else "spent"
-    return Judgement(pull.check.run, attempt, head, kind, leg.reason or "", leg.name, leg.check)
+    kind = "defect" if leg.reason is None else "rerun" if reruns is not None and reruns < RERUNS_PER_HEAD else "spent"
+    return Judgement(number, attempt, head, kind, leg.reason or "", leg.name, leg.check)
 
 
-def newest_run(client: GitHubClient, repository: str, head: str) -> int:
-    """The newest pull request run of the required check's workflow on `head`, by its id, or 0 when none is listed."""
+def head_runs(client: GitHubClient, repository: str, head: str) -> tuple[int, int | None]:
+    """The newest pull request run of the required check's workflow on `head`, by its id, or 0 when none is listed, and
+    how many reruns every such run on `head` had, or None when GitHub holds more runs on it than are listed.
+
+    A run's first attempt is its own and each rerun adds one, while an edit of the pull request's title or body starts
+    another run on the same head at its first attempt, so the reruns a head had are counted over all its runs: counted
+    on the newest alone, each edit would reset them."""
     arguments = ["run", "list", "--repo", repository, "--workflow", REQUIRED_CHECK, "--commit", head]
     # GitHub lists the newest run first, so a listing cut at RUNS_LISTED leaves out only older runs.
-    listing = client.capped_list([*arguments, "--event", PULL_EVENT, "--json", "databaseId"], RUNS_LISTED)
-    listed = [item.get("databaseId") for item in objects(listing.items, "a workflow run listing")]
-    ids = [each for each in listed if isinstance(each, int) and not isinstance(each, bool)]
-    if len(ids) != len(listed):
-        raise malformed("a workflow run without its integer id")
-    return max(ids, default=0)
+    listing = client.capped_list([*arguments, "--event", PULL_EVENT, "--json", "databaseId,attempt"], RUNS_LISTED)
+    ids, reruns = [], 0
+    for item in objects(listing.items, "a workflow run listing"):
+        number, attempt = item.get("databaseId"), item.get("attempt")
+        if type(number) is not int or type(attempt) is not int or attempt < 1:
+            raise malformed("a workflow run without its integer id or its attempt")
+        ids.append(number)
+        reruns += attempt - 1
+    return max(ids, default=0), None if listing.cut else reruns
 
 
 def judge_red(client: GitHubClient, repository: str, pull: Pull, outcome: Outcome, dry_run: bool) -> None:
-    if pull.check.state in UNJUDGED:
+    # A check names no run only while it is MISSING (required_check), which is never judged.
+    if pull.check.state in UNJUDGED or pull.check.run is None:
         return
     try:
-        judgement = judge(client, repository, pull)
+        judgement = judge(client, repository, pull, pull.check.run)
     except GitHubError as exc:
         outcome.failed(pull.number, "judge", exc)
         return
-    if judgement.run:
-        state = "current" if judgement.kind != "superseded" else f"superseded by {judgement.superseded_by}"
-        tested = f"run {judgement.run} attempt {judgement.attempt} head {short(judgement.head)}"
-        outcome.lines.append(f"JUDGED #{pull.number} {tested} {state}")
+    state = "current" if judgement.kind != "superseded" else f"superseded by {judgement.superseded_by}"
+    tested = f"run {judgement.run} attempt {judgement.attempt} head {short(judgement.head)}"
+    outcome.lines.append(f"JUDGED #{pull.number} {tested} {state}")
     if judgement.kind == "defect":
         outcome.lines.append(
             f'DEFECT #{pull.number} {flat_text(pull.branch)} leg "{judgement.leg}" check "{judgement.check}"'
@@ -972,7 +1002,8 @@ def update(
     """Merge main into the one armed pull request that is behind, green or pending, and furthest along in Validation,
     the oldest among equals, while no armed one that is current, green or pending, and not blocked merges first.
     `pulls` are the admitted pull requests alone, so one the shepherd does not admit holds no update. `places` holds
-    the numbers of the pull requests behind main and of those blocked: out of step or in conflict."""
+    the numbers of the pull requests behind main and of those blocked: out of step, in conflict, or held by GitHub
+    past both required checks."""
     behind, blocked = places
     ready = [
         pull
@@ -1124,8 +1155,24 @@ def act(client: GitHubClient, repository: str, pull: Pull, outcome: Outcome, sta
         outcome.lines.append(f"CONFLICT #{pull.number} {named} merge {REMOTE}/{BASE} and resolve")
         name_unprintable_branch(pull, outcome)
         outcome.flagged = True
+    if blocked_past_checks(pull):
+        outcome.lines.append(f"MERGE_BLOCKED #{pull.number} {named} both required checks passed")
+        name_unprintable_branch(pull, outcome)
+        outcome.flagged = True
     judge_red(client, repository, pull, outcome, dry_run)
     judge_text(client, repository, pull, outcome)
+
+
+def blocked_past_checks(pull: Pull) -> bool:
+    """Whether GitHub blocks `pull`'s merge for something other than its required checks, both of which passed, such
+    as an unresolved review conversation, so it does not merge next however long the tick waits. A held pull request
+    is not armed, so GitHub's block is not what keeps it."""
+    return (
+        pull.merge_state == BLOCKED_MERGE
+        and pull.hold is None
+        and pull.check.state in PASSED
+        and pull.text.state in PASSED
+    )
 
 
 def name_unprintable_branch(pull: Pull, outcome: Outcome) -> None:
@@ -1229,7 +1276,9 @@ def shepherd_pulls(
         for pull in acted_on
         if pull.number not in stale and is_behind(git, place.top, pull, heads.get(BASE))
     }
-    blocked = set(stale) | {pull.number for pull in pulls if pull.merge_state == CONFLICTED}
+    blocked = set(stale) | {
+        pull.number for pull in pulls if pull.merge_state == CONFLICTED or blocked_past_checks(pull)
+    }
     for pull in pulls:
         act(client, place.repository, pull, outcomes[pull.number], stale.get(pull.number), dry_run)
     update(client, place.repository, acted_on, (behind, blocked), holds, outcomes, dry_run)

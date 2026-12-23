@@ -57,13 +57,15 @@ DISTRIBUTION_POPPLER = (
     "pdftotext version 24.02.0\nCopyright 2005-2024 The Poppler Developers - http://poppler.freedesktop.org\n"
     "Copyright 1996-2011, 2022 Glyph & Cog, LLC\n"
 )
-# What check and each refusal add to the providers' floors: nothing on Windows, and on Linux, where a distribution's
-# Poppler keeps a version below its floor as it backports fixes, the Xpdf command-line tools.
+# What check and each refusal add to the providers' floors: nothing on Windows; on macOS, Homebrew's Poppler, which
+# meets its floor; and on Linux, where a distribution's Poppler keeps a version below its floor as it backports fixes,
+# the Xpdf command-line tools.
 LINUX_HINT = (
     "a distribution's Poppler keeps a version below its floor as it backports fixes, so install the Xpdf command-line "
     "tools from https://www.xpdfreader.com/download.html"
 )
-HINT = "" if sys.platform == "win32" else f"; {LINUX_HINT}"
+MACOS_HINT = "Homebrew's Poppler meets its floor, so run brew install poppler"
+HINT = {"win32": "", "darwin": f"; {MACOS_HINT}"}.get(sys.platform, f"; {LINUX_HINT}")
 INSTALL = f"install Xpdf 4.06 or newer or Poppler 26.10.0 or newer{HINT}"
 BUNDLE = {"operations": {"members": ["reviewer"]}}
 INSTALLED = {

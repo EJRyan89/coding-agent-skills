@@ -18,4 +18,4 @@ assignees: ''
 ## What you tried
 
 <!-- List relevant documentation and troubleshooting steps, including commands and results.
-     For a question about your setup, add the output of python deploy.py check. -->
+     For a question about your setup, add the output of python deploy.py check (python3 on macOS and Linux). -->
