@@ -437,8 +437,26 @@ class FolderTests(SnapshotCase):
                 with mock.patch.object(skill_inventory, "tools", side_effect=skill_inventory.InputError("boom")):
                     code, written, _ = self.run_input(added_file(path, DEMO))
                 self.assertEqual(0, code)
-                self.assertIn("UNAUDITED skills/x ", written)
+                self.assertIn('UNAUDITED "skills/x', written)
                 self.assert_one_word_a_line(written)
+
+    def test_a_folder_name_holding_a_blank_is_named_in_quotes_so_it_reads_as_one_field(self) -> None:
+        # Bare, `skills/x 0 lines` would read as the folder skills/x and a count of none on an OMITTED line.
+        name = "x 0 lines"
+        path = self.skill(name, DEMO)
+        quoted = '"skills/x 0 lines"'
+        code, written, out = self.run_input(added_file(path, DEMO))
+        self.assertEqual(0, code, (written, out))
+        self.assertEqual(f"SKILL {quoted} added", written.splitlines()[0])
+        with mock.patch.object(skill_inventory, "tools", side_effect=skill_inventory.InputError("boom")):
+            code, written, _ = self.run_input(added_file(path, DEMO))
+        self.assertIn(f"UNAUDITED {quoted} tools: InputError: boom", written.splitlines())
+        folder = f"skills/{name}"
+        entries = [review_input.Entry(folder, "SKILL", f"SKILL {quoted} changed")]
+        entries += [review_input.Entry(folder, "CUE", "CUE " + "x" * 400)] * 20
+        self.assertIn(f"OMITTED {quoted} 16 lines: CUE=16", review_input.render(entries, 2048).splitlines())
+        # A folder of one plain field is named as it is.
+        self.assertEqual("skills/demo", review_input.folder_field("skills/demo"))
 
     def test_a_skill_whose_main_file_the_change_adds_is_added(self) -> None:
         self.skill("demo", DEMO)
@@ -992,7 +1010,7 @@ class BoundTests(unittest.TestCase):
             )
         ]
         written = review_input.render(entries, 4096)
-        self.assertIn("OMITTED skills/x ", written)
+        self.assertIn('OMITTED "skills/x', written)
         for line in written.splitlines():
             self.assertIn(line.partition(" ")[0], ("SKILL", "CUE", "OMITTED"), repr(line))
 

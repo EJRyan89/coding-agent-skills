@@ -22,8 +22,9 @@ docs/runtime-prompts/<skill>/<role>.txt, where `skill_inventory.py scan` measure
 each renderer the roles it samples: every role a review-prs or review-document fixture run writes a prompt for, with
 review-prs' skill-audit specialist, from the scenario whose new skill its condition measures, its generic reviewer's
 prompt for a change that adds a binary the review cannot read, as generic-review-binary, and its prompt for the
-bounded Copilot CLI host, review-insights' synthesis, and of review-repository the
-sibling-spellings and reader-change specialists, the prompts that skill adds to, as `review_repository` says. The
+bounded Copilot CLI host, review-insights' synthesis, of review-repository the
+sibling-spellings and reader-change specialists, the prompts that skill adds to, as `review_repository` says, and of
+audit-repository the brief of each audit, from fixed inputs, as `audit_repository` says. The
 throwaway folder reads as <temp> and this checkout as <source>, so a sample names no machine's paths and renders the
 same everywhere; its paths are therefore shorter than a real run's, and its estimate slightly low.
 The entrypoint sample replaces the fixture's generated commit IDs with <base-commit> and <head-commit>.
@@ -32,6 +33,7 @@ The entrypoint sample replaces the fixture's generated commit IDs with <base-com
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import re
 import shutil
@@ -39,6 +41,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -84,9 +87,22 @@ BINARY_FIXTURE = SCENARIOS / "binary-from-package"
 SHARED_PATH_FIXTURE = SCENARIOS / "shared-path-ungated"
 # The design document review-document samples, reviewed whole by the design-review specialist.
 DESIGN_DOCUMENT = SCENARIOS / "design-clean" / "head" / "docs" / "design" / "export-download-links.md"
+# The audit-repository repository skill's script, whose briefs its readers follow. A repository skill is no sibling
+# sibling_scripts reaches, so its module is loaded from its file and never put on sys.path.
+AUDIT_REPOSITORY_SCRIPT = REPOSITORY_ROOT / ".claude" / "skills" / "audit-repository" / "scripts"
+AUDIT_REPOSITORY_SCRIPT /= "audit_repository.py"
 WRITE_HINT = "run python tools/runtime_prompts.py --write"
 # A placeholder for the throwaway folder or the checkout and the rest of the path that follows it.
 PLACEHOLDER_PATH = re.compile(r"(<temp>|<source>)([\\/][^\s`'\"<>]*)")
+
+
+INDIRECTION_ALLOWED = {
+    "_audit_repository_module": (
+        "loads audit-repository's script from its file, since a repository skill is no sibling sibling_scripts "
+        "reaches and validation's mypy_path names only a skills/<name>/scripts directory on sys.path; the file is "
+        "named by AUDIT_REPOSITORY_SCRIPT, a literal path"
+    ),
+}
 
 
 PRESENCE_ALLOWED = {
@@ -239,6 +255,49 @@ def review_repository(directory: Path) -> dict[str, str]:
     return prompts
 
 
+def _audit_repository_module() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("audit_repository", AUDIT_REPOSITORY_SCRIPT)
+    if spec is None or spec.loader is None:
+        raise RenderError(f"cannot load {AUDIT_REPOSITORY_SCRIPT.as_posix()}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def audit_repository(directory: Path) -> dict[str, str]:
+    """The brief of each audit a reader follows, built by the script's own brief writers from fixed inputs in place of
+    what git, gh, and the guidance record give a run: the release audit's and the rotation audit's for the deployer
+    area, the guidance audit's for Claude Code with the files the script names for it, and the twin sweep's for one fix.
+    What an area or a runtime adds is the script's own, so a change to it changes the sample; the fixed changes, pages,
+    and fix stand for a run's, and the commits read as <base-commit> and <head-commit>."""
+    module = _audit_repository_module()
+    area, base, head = module.DEPLOYER, "<base-commit>", "<head-commit>"
+    changes = [module.Change("M", "deployer/pipeline.py"), module.Change("A", "deployer/plan.py")]
+    pages = [
+        module.Page("https://example.com/skills", "claude-code", "how skills are found and loaded", ("v1.1.0",)),
+        module.Page("https://example.com/sub-agents", "claude-code", "how subagents are defined and started", ()),
+    ]
+    changelog = module.Changelog("claude-code", "https://example.com/changelog", "markdown", "1.2.0")
+    fix = module.Fix(
+        "0" * 40,
+        "fix(deployer): refuse a link in a skill's folder",
+        1,
+        ("if path.is_symlink():",),
+        (module.Hit("deployer/plan.py", 12, "    if path.is_symlink():"),),
+        False,
+        removed=True,
+    )
+    tracked = {path for path, _ in module.RUNTIME_FACTS["claude-code"]}
+    return {
+        "release": module.release_brief(area, changes, "v1.1.0", base, head),
+        "rotation": module.rotation_brief(area, ["deploy.py", "deployer/plan.py"], head, [module.Issue(1, "A title")]),
+        "guidance": module.guidance_brief(
+            "Claude Code", pages, module.subject_facts("claude-code", tracked), head, changelog
+        ),
+        "twins": module.twin_brief([fix], "v1.1.0", base, head, 1, 1),
+    }
+
+
 def review_insights(directory: Path) -> dict[str, str]:
     # The prompt Staged.stage_run writes into a synthesis run, with the throwaway folder as the run.
     prompt = review_synthesis.prompt_text(
@@ -255,6 +314,7 @@ def review_insights(directory: Path) -> dict[str, str]:
 # folder, each role's prompt.
 Renderers = dict[str, Callable[[Path], dict[str, str]]]
 RENDERERS: Renderers = {
+    "audit-repository": audit_repository,
     "review-document": review_document_prompts,
     "review-insights": review_insights,
     "review-prs": review_prs,

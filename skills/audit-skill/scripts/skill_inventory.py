@@ -195,10 +195,11 @@ for a decision of this source. A check is a line the audit judges, CHECK_LINES, 
 NOT_A_CHECK <name>, and the command then exits 1. A provenance file without an entry for every check, or with one for
 no check, is a failure.
 
-Runtime prompts: RUNTIME_PROMPT <file> <line> <writer> is a subagent told to read a prompt file that the named script
-(or unknown) writes at runtime, which the skill's own files never show. A skill source tree keeps a rendered sample of
-each such prompt as docs/runtime-prompts/<skill>/<name>.txt, naming the throwaway folder it was rendered in as <temp>
-and the source tree as <source>. For each sample of the skill, scan prints RUNTIME_PROMPT_SAMPLE <sample> <tokens>,
+Runtime prompts: RUNTIME_PROMPT <file> <line> <writer> is a subagent told to read a prompt file, or to read and follow
+the file any placeholder names, that the named script (or unknown) writes at runtime, which the skill's own files never
+show. A skill source tree keeps a rendered sample of each such prompt, a repository skill's under its .claude/skills
+included, as docs/runtime-prompts/<skill>/<name>.txt, naming the throwaway folder it was rendered in as <temp> and the
+source tree as <source>. For each sample of the skill, scan prints RUNTIME_PROMPT_SAMPLE <sample> <tokens>,
 one RUNTIME_PROMPT_READ <sample> <path> <tokens> per file of the source tree the prompt names other than a script,
 which the subagent reads on every run, and REPLY_BOUNDED <sample> yes|no, whether the prompt bounds the reply, then a
 CUE line for each candidate in the sample's order and wording: after-reply at the first text after a reply line that
@@ -298,16 +299,20 @@ fails on one the grammar refuses, as on a Python script that does not parse, sin
 would refuse cannot be read.
 
 Report and findings: report makes a folder under the temporary directory, owner only, through ejryan89-skill-core's
-private_folder, and prints REPORT <path>, report.md in it, where the agent writes the rendered report. findings reads
+private_folder, and prints REPORT <path>, report.md in it, where the agent writes the rendered report, or FAILED cannot
+make the report's folder: <reason> when the temporary directory cannot hold one. findings reads
 that report as audit_findings reads one, refusing a report that lies inside a skills directory, and fails naming the
 first line it cannot read as a finding, a bucket section the report lacks or repeats, or a finding whose file is not
 a UTF-8 file of the skill folder or holds fewer lines than its anchor. Then, when the skill folder lies in a git
 checkout, it prints COMMIT <commit>, the checkout's HEAD; when every file of the folder is that commit's, as git status
 says, untracked files included and ignored ones not, and git tracks each file a finding names, it writes
 report.findings.json beside the report, a reviewer result ejryan89-code-review-core's validate_adapter_result accepts,
-and prints FINDINGS <path> <count>. A report with no finding writes a result with none. Otherwise it writes nothing and
+and prints FINDINGS <path> <count>, or FAILED cannot write the findings file: <reason> when the file or its temporary
+copy cannot be written. A report with no finding writes a result with none. Otherwise it writes nothing and
 prints NO_FINDINGS_FILE <reason>, since the lines it measured are no commit's: the folder lies in no checkout, the
-checkout has no commit, a file of the folder differs from the commit, or a finding's file is not in it. Each finding
+checkout has no commit, a file of the folder differs from the commit, or a finding's file is not in it. It removes a
+findings file an earlier run left beside the report before it reads anything, so a run that writes none, or fails,
+leaves none, and fails naming the file when it cannot remove it. Each finding
 carries the path of its file in the repository, its line, its severity, its bucket as its category, a body of its
 description and recommendation, and the line it anchors on as its evidence; audit_findings names the placeholder
 repository and pull request number the result carries.
@@ -373,6 +378,7 @@ from markdown_sections import (
     POWERSHELL_FENCES,
     SHELL_FENCES,
     Fence,
+    code_block_lines,
     code_spans,
     continues,
     document_headings,
@@ -634,41 +640,34 @@ INSTRUCTION = rf"(?:^[ \t]*(?:{LIST_MARKER})?[ \t]*|[.:;]\s+|,\s+(?=print\b)|\b(
 # on, a subagent's prompt, type, or relayed setting, or a stated line, is read by markdown_sections' code_spans; a
 # literal model or effort is read as its word, whether a span quotes it or not.
 LANGUAGE_READER_ALLOWED = {
-    "line_references": (
-        "reads the spans of one line, as commands, a line parse_fences reads outside every fence; a line an "
-        "indented code block holds is read as prose, a stated limit"
-    ),
+    "line_references": "reads the spans of one line, as commands, a line parse_fences reads outside every code block",
     "without_subagent_prompts": (
-        "blanks a subagent's prompt by its span's columns on one line parse_fences reads outside every fence; "
-        "a line an indented code block holds is read as prose, a stated limit"
+        "blanks a subagent's prompt by its span's columns on one line parse_fences reads outside every code block"
     ),
     "negated_ranges": (
-        "masks one line's spans by their columns, so a dot in one ends no clause, on a line parse_fences "
-        "reads outside every fence; a line an indented code block holds is read as prose, a stated limit"
+        "masks one line's spans by their columns, so a dot in one ends no clause, on a line parse_fences reads "
+        "outside every code block"
     ),
-    "generated_code": (
-        "reads each span of one line the scan reads outside every fence as code; a line an indented code "
-        "block holds is read as prose, a stated limit"
-    ),
-    "scan": (
-        "reads a shell command in a span of each line parse_fences reads outside every fence; a line an "
-        "indented code block holds is read as prose, a stated limit"
-    ),
+    "generated_code": "reads each span of one line the scan reads outside every code block as code",
+    "scan": "reads a shell command in a span of each line parse_fences reads outside every code block",
     "stated_lines": (
-        "reads a status word in a span by its column, on each line parse_fences reads outside every fence; a "
-        "line an indented code block holds is read as prose, a stated limit"
+        "reads a status word in a span by its column, on each line parse_fences reads outside every code block"
     ),
-    "line_agents": (
-        "reads the agent names in the spans of one line prose_lines reads outside every fence; a line an "
-        "indented code block holds is read as prose, a stated limit"
-    ),
+    "line_agents": "reads the agent names in the spans of one line prose_lines reads outside every code block",
     "typed_agents": (
-        "reads a span by its column beside a type word, on one line prose_lines reads outside every fence; a "
-        "line an indented code block holds is read as prose, a stated limit"
+        "reads a span by its column beside a type word, on one line prose_lines reads outside every code block"
     ),
     "stated_settings": (
         "pairs each span with the sentence it starts in by its column, on each line prose_lines reads outside "
-        "every fence; a line an indented code block holds is read as prose, a stated limit"
+        "every code block"
+    ),
+    "SUBAGENT_PREDICATE": (
+        'lets a predicate\'s word stand in a code span, as "is the `general-purpose` subagent", on a prose line '
+        "starts_subagent reads outside every code block; it places a mention and reads no span's content"
+    ),
+    "STATUS_DESCRIPTION": (
+        "reads the status line a list item opens with, a span on a prose line starts_subagent reads outside every code "
+        "block, to place a mention; it reads no span's content"
     ),
     "PROSE_CUES": "the hand-drafted cue's candidate, which the agent judges in context, never a code span acted on",
     "DECOMPOSED_VALUE": "a decomposed-value cue's candidate, judged by the agent in context, never a span acted on",
@@ -937,8 +936,57 @@ DATA_ATTRIBUTES = frozenset({"__name__", "__qualname__", "__module__", "__doc__"
 # Lines that bound what a subagent sends back; without one, every reply lands in the orchestrator's context.
 REPLY_BOUND = re.compile(r"(?i)\breply (?:with|only)\b|\brespond only\b|\breturn only\b|\bfinal (?:message|reply)\b")
 DELEGATION = re.compile(r"(?i)\bsubagents?\b")
-# A subagent told to read a prompt file: the real prompt is written at runtime and the audit cannot see it.
-RUNTIME_PROMPT = re.compile(r"(?i)\bread <[^>]*\bprompt\b[^>]*>")
+# A subagent, or the tool that starts one, is named as the doer of a task wherever a sentence gives it one, whatever
+# verb does: "start a subagent", "Have a subagent review it", "Send each file to a subagent", "A subagent reviews each
+# file", "reviewed by a subagent". It is named as no doer in the positions below, each of which says something about a
+# subagent rather than gives one a task, and under a negation, which NEGATOR reaches.
+# The subagent owns something, modifies a compound noun, or is described by the start event's participle after it:
+# "each subagent's name", "a subagent call", "an `Agent` grant", "every subagent started later".
+SUBAGENT_MODIFIER = re.compile(
+    r"(?i)`?(?:['\u2019]s?(?!\w)|-(?=\w)|\s+(?:types?|calls?|invocations?|definitions?|grants?|started|spawned|launched|dispatched|invoked)\b)"
+)
+# The subject of a relative clause whose preposition is left at its end, "each model a subagent starts on,", which
+# says what the model is.
+SUBAGENT_STRANDED = re.compile(r"(?i)\s+\w+s\s+(?:on|at|with|in|for|from|to|by|under|through)(?=\s*(?:[,.;:)]|\Z))")
+# An item of a list of nouns, "its hooks, subagents, and rules pages", which names what something holds: the mention
+# follows a bare item and its comma, and a comma and a conjunction follow it.
+LISTED_NOUN_BEFORE = re.compile(r"(?i)[\w`]+,\s+\Z")
+LISTED_NOUN_AFTER = re.compile(r"(?i),\s+(?:and|or)\s")
+# The subject of a form of "be", "A subagent on haiku is cheaper", which says what a subagent is: the mention, any one
+# prepositional phrase after it, then the verb.
+SUBAGENT_SUBJECT_OF_BE = re.compile(
+    r"(?i)(?:\s+(?:on|at|with|of|in|for|from)\s+(?:(?:a|an|the)\s+)?[\w`-]+)?\s+(?:is|are|was|were)(?![\w-])"
+)
+# A stretch of a sentence a comma bounds, and one that opens a list item with "or" or "nor", for a negation's reach;
+# "and" opens a new instruction.
+COMMA = re.compile(r",")
+LIST_ITEM_OPENING = re.compile(r"(?i)\s*(?:or|nor)\s")
+# The word quoted as itself, as in prose that names the word "subagent".
+QUOTED_WORD = re.compile(r"[\"'\u201c\u2018]\Z")
+# The predicate of a form of "be": "an agent is a Claude Code subagent" says what something is.
+SUBAGENT_PREDICATE = re.compile(
+    r"(?i)(?<![\w-])(?:is|are|was|were|be|been|being)\s+(?:(?:a|an|the|one|any)\s+)?(?:[\w`./*-]+\s+){0,3}\Z"
+)
+# The agent of a passive, "reviewed by a subagent", is the doer, whatever comes before it.
+SUBAGENT_PASSIVE_AGENT = re.compile(
+    r"(?i)(?<![\w-])by\s+(?:(?:a|an|the|one|each|every|its|their)\s+)?(?:[\w-]+\s+){0,2}\Z"
+)
+# The object of a relative clause's own verb, "work that starts subagents", which says what the work does.
+SUBAGENT_RELATIVE = re.compile(
+    r"(?i)(?<![\w-])(?:that|which|who)\s+(?:(?:later|then|also|only|first|\w+ly)\s+)?\w+(?:s|ed)(?![\w-])"
+)
+# A status line's description, "- `UNGUARDED_SUBAGENT`: the line starts ..." or "- Each `RUNTIME_PROMPT <file>`: ...",
+# a list item that opens with the line it describes, which says what a check reports.
+STATUS_DESCRIPTION = re.compile(rf"\A\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:Each\s+)?`{STATUS_WORD}(?:\s[^`]*)?`[:,]")
+# "at once", an adverb, where "once" opens no subordinate clause.
+AT_ONCE = re.compile(r"(?i)at\s+once\Z")
+# Where a sentence of a prose line starts, as sentences splits one.
+SENTENCE_START = re.compile(r"(?<=[.!?;])\s+(?=[A-Z`*(])")
+# Where a clause starts within a sentence, for a relative clause's reach.
+CLAUSE_START = re.compile(r"[,;:\u2014]")
+# A subagent told to read a prompt file, or to read and follow the file any placeholder names, such as a brief a script
+# prints: the real prompt is written at runtime and the audit cannot see it.
+RUNTIME_PROMPT = re.compile(r"(?i)\bread <[^>]*\bprompt\b[^>]*>|\bread <[^>]+>,?\s+and follow it\b")
 SCRIPT_PATH = re.compile(r"[\w./{}$-]*scripts/[\w.-]+\.(?:py|sh|bash|ps1|js|mjs)")
 # Where a runtime prompt's output contract starts, a block the prompt marks as untrusted data, and an emphatic word
 # in capitals; a word of a status value such as MUST_FIX or NOT_FOUND is not emphasis.
@@ -958,8 +1006,9 @@ SAMPLE_SOURCE_PATH = re.compile(r"<source>[\\/]([^\s\"'`<>]+)")
 # Where agent definitions sit beside a skills folder, and the subagent types a session has without one: the built-in
 # subagents of the sub-agents page (https://code.claude.com/docs/en/sub-agents), Explore, Plan, and the general-purpose
 # agent, which has every tool, and the helper agents its "Other" table lists, claude, statusline-setup,
-# claude-code-guide, and web-fetch. A type a delegation line names: "of type `x`", "`x` type", "`x` subagent", or
-# subagent_type x.
+# claude-code-guide, and web-fetch. A definition of one of those names overrides the built-in type, so a type is
+# built in only where no definition provides it. A type a delegation line names: "of type `x`", "`x` type",
+# "`x` subagent", or subagent_type x.
 AGENTS_FOLDER = "agents"
 BUILTIN_AGENTS = frozenset(
     {"general-purpose", "Explore", "Plan", "claude", "statusline-setup", "claude-code-guide", "web-fetch"}
@@ -976,10 +1025,9 @@ GENERAL_PURPOSE = re.compile(r"(?i)(?<![\w-])general-purpose(?![\w-])")
 # A key of a hooks value's line, after any sequence item's dash, and a block scalar's header.
 HOOK_KEY = re.compile(r"^(-\s+)?([A-Za-z][\w-]*)\s*:(?:\s+(.*))?$")
 BLOCK_SCALAR = re.compile(r"[|>][+-]?")
-# A subagent's model or effort. A sentence that starts a subagent names a literal one as "on haiku" or "at low
-# effort", or relays a printed line's value as a code span whose status word holds MODEL or EFFORT. A data file sets
-# one under a key SETTING_KEYS names, to a model alias or ID or an effort level.
-START_VERB = re.compile(r"(?i)\b(?:start|starts|starting|spawn|spawns|launch|launches|run|runs)\b")
+# A subagent's model or effort. A sentence that gives a subagent a task (starts_subagent) names a literal one as
+# "on haiku" or "at low effort", or relays a printed line's value as a code span whose status word holds MODEL or
+# EFFORT. A data file sets one under a key SETTING_KEYS names, to a model alias or ID or an effort level.
 LITERAL_MODEL = re.compile(r"(?i)\bon\s+(?:the\s+)?`?(haiku|sonnet|opus|fable)`?(?![\w-])")
 LITERAL_EFFORT = re.compile(
     r"(?i)\bat\s+(?:an?\s+)?`?(minimal|low|medium|high|xhigh|max)`?\s+(?:reasoning\s+)?effort\b"
@@ -1155,7 +1203,7 @@ TREE_READ_ALLOWED = {
             "dependency_folders",
             "plugin_lines",
             "runtime_lines",
-            "sample_lines",
+            "samples_root",
             "skill_files",
             "trigger_scenario_lines",
         ),
@@ -1177,6 +1225,11 @@ TREE_READ_ALLOWED = {
         ("scenario_and_runtime_lines",),
     ),
     "sample_lines": ("whether the source tree holds a folder of the skill's runtime prompt samples", ("scan",)),
+    "samples_root": (
+        "whether the checkout holding a repository skill under its .claude/skills is a skill source tree, by its "
+        "source file",
+        ("sample_lines",),
+    ),
     "repository_root": (
         "the nearest folder above the skill folder with a .git entry, from which its commands run repository tools",
         ("status_lines",),
@@ -1204,6 +1257,14 @@ TREE_READ_ALLOWED = {
         ("script_git_subcommands",),
     ),
     "provenance": ("audit-skill's own provenance file beside this script, or the one a test names", ("main",)),
+}
+
+
+CONTENT_ERRORS_ALLOWED = {
+    "findings": (
+        "its OSError handler names a write of the findings file that failed on the disk; a refusal of the file's "
+        "content passes to main, which prints it as FAILED cannot write the findings file"
+    ),
 }
 
 
@@ -1574,8 +1635,10 @@ class Block:
 
 
 def parse_fences(lines: list[str]) -> tuple[list[str | None], list[Block]]:
-    """Return each line's fence language (None outside fences) and every fenced block, as ejryan89-skill-core's fence
-    reader finds them, each body line without the blockquote markers that hold it."""
+    """Return each line's code block language (None outside every code block) and every fenced block, as
+    ejryan89-skill-core's fence reader finds them, each body line without the blockquote markers that hold it. A line
+    of an indented code block below the frontmatter, as its code_block_lines reads one, has the empty language of a
+    fence with no info string, since CommonMark reads it as code too; it is no fenced block."""
     languages: list[str | None] = [None] * len(lines)
     blocks: list[Block] = []
     for fence in find_fences(lines):
@@ -1583,6 +1646,10 @@ def parse_fences(lines: list[str]) -> tuple[list[str | None], list[Block]]:
         for index in fence.lines():
             languages[index] = language
         blocks.append(Block(fence.opener + 1, language, [fence.text(lines[index]) for index in fence.body()]))
+    start = body_start(lines)
+    for index in code_block_lines(lines[start:]):
+        if languages[start + index] is None:
+            languages[start + index] = ""
     return languages, blocks
 
 
@@ -1781,9 +1848,9 @@ def command_words(text: str) -> list[str]:
 
 
 def span_commands(body: list[str], start: int) -> list[tuple[int, str]]:
-    """Each code span outside a fence in which a program runs a script, as a fence command does, with its file line
-    number. A span that starts with the script's path, such as `deploy.py verify`, names the file or one of its
-    commands rather than running it."""
+    """Each code span outside every code block in which a program runs a script, as a fence command does, with its
+    file line number. A span that starts with the script's path, such as `deploy.py verify`, names the file or one of
+    its commands rather than running it."""
     return [
         (start + index + 1, span.strip())
         for index, span in prose_code_spans(body)
@@ -1902,7 +1969,8 @@ def idle_findings(entries: list[tuple[str, str | None]], commands: list[str]) ->
 
 
 def shown_commands(body: list[str], start: int) -> list[str]:
-    """Every command the body shows: each shell or PowerShell fence command, and each code span outside a fence."""
+    """Every command the body shows: each shell or PowerShell fence command, and each code span outside every code
+    block."""
     commands = [command for _, command in fence_commands(body, start)]
     return commands + [span.strip() for _, span in prose_code_spans(body)]
 
@@ -2220,7 +2288,7 @@ def category(relative: Path, directory: Path) -> str:
 
 
 def estimate_tokens(text: str | None, kind: str) -> int:
-    """ceil(prose / 4 + code / 3) in characters, where only Markdown has prose (outside fences)."""
+    """ceil(prose / 4 + code / 3) in characters, where only Markdown has prose (outside every code block)."""
     if text is None:
         return 0
     if kind in ("main", "doc"):
@@ -3129,7 +3197,7 @@ def scan(given: list[Path], *, compare_status: bool = True) -> list[str]:
             )
             if shell:
                 cues.append(SHELL_FILE_CUE)
-            if language is None and (DELEGATION.search(line) or line_references(line, None, ["Agent", "Task"], [])):
+            if language is None and starts_subagent(line):
                 cues.append(AGENT_CUE)
             if "wide-glob" in cues and "head_limit" in line:
                 cues.remove("wide-glob")
@@ -3305,11 +3373,7 @@ def delegation_lines(
     output: list[str] = []
     prompts: list[int] = []
     prose = [index for index in range(start, len(lines)) if languages[index] is None]
-    delegations = [
-        index
-        for index in prose
-        if DELEGATION.search(lines[index]) or line_references(lines[index], None, ["Agent", "Task"], [])
-    ]
+    delegations = [index for index in prose if starts_subagent(lines[index])]
     if delegations and not any(REPLY_BOUND.search(lines[index]) for index in prose):
         text = lines[delegations[0]].strip()
         excerpt = text if len(text) <= 160 else text[:157] + "..."
@@ -3343,13 +3407,25 @@ def skill_folder(path: Path) -> Path | None:
     return None
 
 
+def samples_root(folder: Path) -> Path | None:
+    """The source tree that keeps a skill's runtime prompt samples, or None: a shipped skill's, which holds its deploy
+    metadata, or, for a repository skill under .claude/skills, the checkout holding it when that is a skill source
+    tree, which holds the source file; under a review's confinement it must lie in the snapshot."""
+    root = source_root(folder)
+    if root is not None or folder.parent.name != "skills" or folder.parent.parent.name != ".claude":
+        return root
+    checkout = folder.parent.parent.parent
+    confine(checkout / skill_menu.SOURCE_FILE)
+    return checkout if is_present(checkout / skill_menu.SOURCE_FILE) else None
+
+
 def sample_lines(runtime_prompts: list[tuple[Path, int]]) -> list[str]:
     """Measure the rendered sample of each runtime prompt once per skill, or say why a prompt has none."""
     output: list[str] = []
     measured: set[Path] = set()
     for path, line in runtime_prompts:
         folder = skill_folder(path)
-        root = None if folder is None else source_root(folder)
+        root = None if folder is None else samples_root(folder)
         if folder is None or root is None:
             output.append(f"RUNTIME_PROMPT_UNSAMPLED {posix(path)} {line} not in a skill source tree")
             continue
@@ -5757,6 +5833,68 @@ def delegates(line: str) -> bool:
     return bool(DELEGATION.search(line) or line_references(line, None, ["Agent", "Task"], []))
 
 
+def subagent_mentions(text: str) -> list[re.Match[str]]:
+    """Each place the text names a subagent, or the Agent or Task tool where line_references reads the tool named."""
+    found = list(DELEGATION.finditer(text))
+    for name in line_references(text, None, ["Agent", "Task"], []):
+        found += re.finditer(rf"(?<![\w-]){name}(?![\w-])", text)
+    return sorted(found, key=lambda match: match.start())
+
+
+def starts_subagent(text: str) -> bool:
+    """Whether prose names a subagent, or the tool that starts one, as the doer of a task, as the comment above
+    SUBAGENT_MODIFIER reads it: a line that only says what a subagent is, owns, or does elsewhere, such as what an
+    agent definition is or what a check reports for another skill, starts none."""
+    if STATUS_DESCRIPTION.match(text):
+        return False
+    negated = negated_ranges(text)
+    starts = [0, *(match.end() for match in SENTENCE_START.finditer(text))]
+    for mention in subagent_mentions(text):
+        if (
+            SUBAGENT_MODIFIER.match(text, mention.end())
+            or SUBAGENT_STRANDED.match(text, mention.end())
+            or SUBAGENT_SUBJECT_OF_BE.match(text, mention.end())
+            or any(governs(text, start, end, mention.start()) for start, end in negated)
+        ):
+            continue
+        before = text[max(start for start in starts if start <= mention.start()) : mention.start()]
+        if SUBAGENT_PASSIVE_AGENT.search(before):
+            return True
+        clause = CLAUSE_START.split(before)[-1]
+        if (
+            QUOTED_WORD.search(before)
+            or (LISTED_NOUN_BEFORE.search(before) and LISTED_NOUN_AFTER.match(text, mention.end()))
+            or SUBAGENT_PREDICATE.search(before)
+            or SUBAGENT_RELATIVE.search(clause)
+            or in_subordinate_clause(before)
+        ):
+            continue
+        return True
+    return False
+
+
+def governs(text: str, start: int, end: int, at: int) -> bool:
+    """Whether the negation whose reach negated_ranges gives as start to end governs the mention at the column: the
+    mention lies in its reach and in the stretch a comma bounds that holds the negator, as "never start a subagent", or
+    in a list item the negator heads that opens with "or" or "nor", as "do not read it, or start a subagent". "Without
+    it, start a subagent" negates only "it"."""
+    if not start <= at < end:
+        return False
+    commas = [match.end() for match in COMMA.finditer(text, start, at)]
+    return not commas or bool(LIST_ITEM_OPENING.match(text, commas[-1]))
+
+
+def in_subordinate_clause(before: str) -> bool:
+    """Whether the text after a subordinator ("if", "while", "when", ...) in `before` runs on to its end, so that what
+    follows sits in the subordinate clause, which sets a condition or a time rather than gives a task."""
+    for subordinator in SUBORDINATOR.finditer(before):
+        if AT_ONCE.match(before, max(0, subordinator.start() - 3), subordinator.end()):
+            continue
+        if SUBORDINATE_END.search(before, subordinator.end()) is None:
+            return True
+    return False
+
+
 def skill_markdown(folder: Path) -> list[tuple[Path, list[str]]]:
     """A skill folder's SKILL.md and every doc file inventory lists, each with its lines, read through a reader bound
     to the folder; one that is not UTF-8 text fails, as the module docstring says tools and scan fail on one."""
@@ -5765,7 +5903,7 @@ def skill_markdown(folder: Path) -> list[tuple[Path, list[str]]]:
 
 
 def prose_lines(lines: list[str]) -> list[int]:
-    """The indexes of a Markdown file's body lines outside fences."""
+    """The indexes of a Markdown file's body lines outside every code block, fenced or indented."""
     languages, _ = parse_fences(lines)
     return [index for index in range(body_start(lines), len(lines)) if languages[index] is None]
 
@@ -5923,12 +6061,14 @@ def plugin_hooks(folder: Path) -> list[tuple[Hook, str]]:
 
 
 def started_agents(folder: Path, markdown: list[tuple[Path, list[str]]]) -> list[tuple[str, Path, int, object]]:
-    """Each subagent type the skill names other than a built-in one, with where it is first named and its definition:
-    an AgentDefinition, the reason it cannot be read, or None when no definition exists."""
+    """Each subagent type the skill names other than a built-in one it defines no agent of, with where it is first
+    named and its definition: an AgentDefinition, the reason it cannot be read, or None when no definition exists. A
+    definition of a built-in type's name overrides that type, as Claude Code's sub-agents page says, so the skill
+    starts the definition."""
     definitions = defined_agents(folder)
     found: list[tuple[str, Path, int, object]] = []
     for name, (path, line) in named_agents(folder, markdown).items():
-        if name in BUILTIN_AGENTS:
+        if name in BUILTIN_AGENTS and name not in definitions:
             continue
         definition = definitions.get(name)
         found.append((name, path, line, read_agent(definition, name) if definition is not None else None))
@@ -5966,8 +6106,8 @@ def agent_lines(folder: Path) -> list[str]:
     for path, lines in markdown:
         for index in prose_lines(lines):
             text = lines[index]
-            typed = [name for name in line_agents(text, defined) if name not in BUILTIN_AGENTS]
-            if guarded and GENERAL_PURPOSE.search(text) and delegates(text) and not typed:
+            typed = [name for name in line_agents(text, defined) if name not in BUILTIN_AGENTS or name in defined]
+            if guarded and GENERAL_PURPOSE.search(text) and starts_subagent(text) and not typed:
                 output.append(f"UNGUARDED_SUBAGENT {posix(path)} {index + 1} {guarded[0]}")
     return output
 
@@ -5982,7 +6122,8 @@ def sentences(line: str) -> list[str]:
 
 
 def stated_settings(markdown: list[tuple[Path, list[str]]]) -> list[tuple[str, Path, int, str, bool]]:
-    """Each model and effort the skill's Markdown starts a subagent on: the value of a printed line it relays, or a
+    """Each model and effort the skill's Markdown starts a subagent on, in a sentence that gives a subagent a task as
+    starts_subagent reads one: the value of a printed line it relays, or a
     literal it names, as (kind, file, line, value, literal)."""
     found: list[tuple[str, Path, int, str, bool]] = []
     for path, lines in markdown:
@@ -5995,7 +6136,7 @@ def stated_settings(markdown: list[tuple[Path, list[str]]]) -> list[tuple[str, P
             for sentence in sentences(line):
                 start = line.index(sentence, end)
                 end = start + len(sentence)
-                if not DELEGATION.search(sentence):
+                if not starts_subagent(sentence):
                     continue
                 statuses = (SPAN_STATUS.match(span.text) for span in spans if start <= span.start < end)
                 for word in (match.group(1) for match in statuses if match is not None):
@@ -6004,14 +6145,12 @@ def stated_settings(markdown: list[tuple[Path, list[str]]]) -> list[tuple[str, P
                         for kind in SETTING_WORDS
                         if kind.upper() in word
                     ]
-                if START_VERB.search(sentence):
-                    found += [
-                        ("model", path, index + 1, value.casefold(), True) for value in LITERAL_MODEL.findall(sentence)
-                    ]
-                    found += [
-                        ("effort", path, index + 1, value.casefold(), True)
-                        for value in LITERAL_EFFORT.findall(sentence)
-                    ]
+                found += [
+                    ("model", path, index + 1, value.casefold(), True) for value in LITERAL_MODEL.findall(sentence)
+                ]
+                found += [
+                    ("effort", path, index + 1, value.casefold(), True) for value in LITERAL_EFFORT.findall(sentence)
+                ]
     return list(dict.fromkeys(found))
 
 
@@ -6417,8 +6556,12 @@ FINDINGS_SUFFIX = ".findings.json"
 
 def report() -> list[str]:
     """A new owner-only folder under the temporary directory, as private_folder judges it, and the report's path in
-    it, which the agent writes the rendered report to."""
-    folder = Path(tempfile.mkdtemp(prefix="audit-skill-", dir=private_folder.temporary_directory()))
+    it, which the agent writes the rendered report to. A folder the temporary directory cannot hold, as on a full
+    disk, raises InputError naming that, never a read."""
+    try:
+        folder = Path(tempfile.mkdtemp(prefix="audit-skill-", dir=private_folder.temporary_directory()))
+    except OSError as exc:
+        raise InputError(f"cannot make the report's folder: {exc.strerror or exc}") from exc
     return [f"REPORT {posix(folder / REPORT_NAME)}"]
 
 
@@ -6432,6 +6575,14 @@ def findings(report_path: Path, directory: Path, git: GitClient | None = None) -
             f"{posix(report_path)} lies inside the skills directory {posix(holding)}; write the report "
             "where REPORT names"
         )
+    target = report_path.with_name(report_path.name.removesuffix(".md") + FINDINGS_SUFFIX)
+    # A findings file an earlier run left holds no finding of this report, so it goes before anything else is read,
+    # and a run that writes none, or fails, leaves none for a later reader to take as this report's.
+    try:
+        target.unlink(missing_ok=True)
+    except OSError as error:
+        reason = error.strerror or error
+        raise InputError(f"cannot remove the earlier findings file {posix(target)}: {reason}") from error
     try:
         found = audit_findings.read_report(require_text(report_path))
     except audit_findings.ReportError as error:
@@ -6462,8 +6613,10 @@ def findings(report_path: Path, directory: Path, git: GitClient | None = None) -
         audit_findings.validate(result, commit)
     except audit_findings.ReportError as error:
         raise InputError(str(error)) from error
-    target = report_path.with_name(report_path.name.removesuffix(".md") + FINDINGS_SUFFIX)
-    json_writer.write(target, result, indent=2)
+    try:
+        json_writer.write(target, result, indent=2)
+    except OSError as exc:  # a write of the file or its temporary copy that failed, as on a full disk
+        raise InputError(f"cannot write the findings file: {exc.strerror or exc}") from exc
     return [*lines, f"FINDINGS {posix(target)} {len(found)}"]
 
 
