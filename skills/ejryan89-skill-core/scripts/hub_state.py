@@ -20,7 +20,11 @@ with JSON's escapes, as repo-cleanup's own lists name one, so it reads as one na
 
 The changed paths are read through git_worktrees.changes, so reading them never refreshes the hub's index or takes
 its lock, which a session committing or a fast-forward in the hub at that moment needs. A checkout git cannot read
-raises GitError with git's reason.
+raises GitError with git's reason. An untracked file named `._<name>` that is a regular file, opens with the
+AppleDouble header `00 05 16 07 00 02 00 00`, and stands beside a `<name>` in its folder, the sidecar macOS writes
+beside a file on a FAT, exFAT, or SMB volume, is not a changed path. A tracked one, modified or not, and an untracked
+one without the header, without a `<name>` beside it, in a wholly untracked folder status names as the folder, or
+whose folder or checkout top cannot be read, are each still a changed path.
 
 The hub's git configuration is shared by every worktree, so a program that writes it can add a hook path or an alias
 that reaches every worktree. The check reads that file's own settings with `git config --local`, not following an
@@ -51,6 +55,8 @@ raises GitError with the reason. Their kinds:
 Only `changes` with `keep`, which the shepherd's tick calls, writes the record; without it, as the shepherd's dry run
 calls it, the record is only read. Its limits:
 
+- A write to the hub of an untracked file shaped as a sidecar, `._<name>` holding the AppleDouble header beside
+  `<name>`, is not named.
 - The record is a detector's memory, not a control: whatever can write the configuration can delete or rewrite the
   record beside it.
 - A setting in a file the configuration includes, the worktree-specific `config.worktree`, or the global or system

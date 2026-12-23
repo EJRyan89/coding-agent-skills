@@ -1888,30 +1888,28 @@ def repository_paths(root: Path) -> list[Path]:
     return [root / name for name in names if name not in sidecars]
 
 
+def untracked_paths(root: Path) -> list[str]:
+    """Each untracked file Git does not ignore, as `ls-files --others` names it, but the untracked AppleDouble sidecars
+    macOS writes beside each file on a FAT, exFAT, or SMB volume, as ejryan89-skill-core's
+    `file_presence.untracked_sidecars` finds them: validation's one reading of a checkout's untracked files. In Git's
+    order.
+
+    Raises ReleaseNotesError naming the command when git cannot run or cannot list them.
+    """
+    names = [name for name in git_output(root, "ls-files", "-z", "--others", "--exclude-standard").split("\0") if name]
+    sidecars = file_presence.untracked_sidecars(root, names)
+    return [name for name in names if name not in sidecars]
+
+
 def _untracked_sidecars(root: Path, names: list[str]) -> frozenset[str]:
-    """The names among `names`, each a path git lists, that are untracked and that `_is_own_file` finds are no file of
-    the checkout's own. Git is asked for the untracked names only when a name has the `._` prefix, so a checkout
-    holding none runs no second listing."""
+    """The names among `names`, each a path git lists, that are untracked and that ejryan89-skill-core's
+    `file_presence.untracked_sidecars` takes for AppleDouble sidecars. Git is asked for the untracked names only when a
+    name has the `._` prefix, so a checkout holding none runs no second listing."""
     candidates = [name for name in names if name.rpartition("/")[2].startswith(apple_double.PREFIX)]
     if not candidates:
         return frozenset()
     untracked = frozenset(git_output(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0"))
-    folders: dict[Path, frozenset[str] | None] = {}
-    return frozenset(name for name in candidates if name in untracked and not _is_own_file(root / name, folders))
-
-
-def _is_own_file(path: Path, folders: dict[Path, frozenset[str] | None]) -> bool:
-    """Whether an untracked `._` file git lists is the checkout's own rather than a sidecar: whether
-    `file_presence.listed`, which judges a `._<name>` entry by its sibling in the same listing, its own metadata, and
-    its header, keeps it. Each folder is listed once, kept in `folders`; a folder it cannot list keeps the file, whose
-    own read reports it."""
-    if path.parent not in folders:
-        try:
-            folders[path.parent] = frozenset(entry.name for entry in file_presence.listed(path.parent))
-        except OSError:
-            folders[path.parent] = None
-    kept = folders[path.parent]
-    return kept is None or path.name in kept
+    return file_presence.untracked_sidecars(root, [name for name in candidates if name in untracked])
 
 
 # ejryan89-skill-core's lookup of a sibling skill's scripts directory, which a script puts on sys.path after the line

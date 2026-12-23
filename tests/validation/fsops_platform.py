@@ -1301,6 +1301,11 @@ TREE_JUDGES: dict[str, str] = {
     "folder_walk.outside_link_refusal": "followed_inside's refusal",
     "folder_walk.names_below": "the names a path holds below the tree, compared by within",
     "folder_walk.leaves": "outside_link_refusal of a listed entry, from the entry's own metadata",
+    "file_presence.untracked_sidecars": (
+        "judges the names git lists as untracked in the checkout it is given: lists each one's folder, which git "
+        "reached as a folder of the checkout, and opens only an entry named ._<name> that is a regular file by its "
+        "own metadata, never a link, to read its header"
+    ),
     "path_containment.within": (
         "compares a path with its tree, asking only the tree's own folders and those above them how they compare "
         "names, the reader's stated limit"

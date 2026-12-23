@@ -82,6 +82,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
 import json_reader
 import msbuild_xml
 import private_folder
@@ -468,7 +469,9 @@ def changed_files(services: Services, root: Path, base: str, emit: Callable[[str
         git_paths(services, root, "diff", "-z", "--name-only", "--diff-filter=AMR", f"{base}...HEAD", "--", "*.cs")
     )
     names |= set(git_paths(services, root, "diff", "-z", "--name-only", "HEAD", "--", "*.cs"))
-    names |= set(git_paths(services, root, "ls-files", "-z", "--others", "--exclude-standard", "--", "*.cs"))
+    untracked = git_paths(services, root, "ls-files", "-z", "--others", "--exclude-standard", "--", "*.cs")
+    # An untracked AppleDouble sidecar macOS writes beside a file on a FAT, exFAT, or SMB volume is no changed file.
+    names |= set(untracked) - file_presence.untracked_sidecars(root, untracked)
     kept: list[str] = []
     refused_any = False
     for name in sorted(names):
