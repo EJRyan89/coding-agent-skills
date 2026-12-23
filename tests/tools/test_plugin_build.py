@@ -972,6 +972,20 @@ def test_an_agents_hooks_line_indented_with_anything_but_spaces_is_refused(event
     assert str(raised.value).startswith("hooks: a line is indented with a character other than a space:"), raised
 
 
+@pytest.mark.parametrize("letter", ["\u212a", "\u017f", "\u0131", "\u0130", "\u00e9"])
+def test_a_command_naming_the_claude_folder_before_a_letter_outside_ascii_is_refused(letter: str) -> None:
+    # Only an ASCII letter, digit, `_`, or `-` makes another folder's name of `.claude`, as written: under
+    # IGNORECASE the Kelvin sign, the long s, and the dotless and dotted i would match the class too, and pass where
+    # an \u00e9 fails.
+    text = (
+        "---\nname: probe\nhooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n"
+        f"          command: cat ~/.claude{letter}/settings.json\n---\n\nBody.\n"
+    )
+    with pytest.raises(plugin_agents.AgentError) as raised:
+        plugin_agents.plugin_agent(text)
+    assert "the home's Claude folder" in str(raised.value)
+
+
 def test_an_agents_hook_value_keeps_a_trailing_no_break_space_as_yaml_does() -> None:
     # YAML strips only spaces and tabs after a plain scalar, so a no-break space at its end is the value's own.
     text = (
@@ -980,6 +994,17 @@ def test_an_agents_hook_value_keeps_a_trailing_no_break_space_as_yaml_does() -> 
     )
     _, hooks = plugin_agents.plugin_agent(text)
     assert hooks == {"PreToolUse": [{"matcher": "Bash\u00a0", "hooks": [{"type": "command", "command": "echo hi"}]}]}
+
+
+def test_an_agents_hook_value_continued_on_a_line_ending_in_a_no_break_space_keeps_it_as_yaml_does() -> None:
+    # A plain scalar's continuation line is folded in after its spaces and tabs are stripped, YAML's blanks alone, so
+    # a no-break space at its end stays the value's own, as it does on the key's own line.
+    text = (
+        "---\nname: probe\nhooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n"
+        "          command: echo\n            hi\u00a0\t\n---\n\nBody.\n"
+    )
+    _, hooks = plugin_agents.plugin_agent(text)
+    assert hooks == {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo hi\u00a0"}]}]}
 
 
 @pytest.mark.parametrize("key", ["hooks :", "hooks\t:", "hooks  \t:"])

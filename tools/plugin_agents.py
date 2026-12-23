@@ -138,8 +138,9 @@ def _plugin_command(command: str) -> str:
 
     rewritten = DEPLOYED_SCRIPT.sub(plugin_path, command)
     # The home has many spellings, so a folder named `.claude` is refused under any of them, in any case, which Windows
-    # folds; `.claude-plugin` is not.
-    if re.search(r"\.claude(?![a-z0-9_-])", rewritten, re.IGNORECASE):
+    # folds; `.claude-plugin` is not. Only an ASCII name character, as written, continues the name: under IGNORECASE an
+    # ASCII class would also take the letters that fold to ASCII, such as the Kelvin sign.
+    if re.search(r"\.claude(?!(?-i:[A-Za-z0-9_-]))", rewritten, re.IGNORECASE):
         raise AgentError("hooks: a command names the home's Claude folder other than as a deployed script's path")
     program, _, arguments = rewritten.partition(" ")
     if program != PLUGIN_PYTHON:
