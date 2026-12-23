@@ -30,6 +30,8 @@ from harness import (
     assert_refusal,
     failing_lock_metadata_write,
     forward,
+    lock_entries,
+    lock_file_released,
     make_directory_link,
     probe_returning,
     remove_directory_link,
@@ -830,7 +832,7 @@ class LockTests(DeployerTestCase):
         with lock.acquire(paths):
             self.assertTrue(self.lock_dir.is_dir())
         self.assertFalse(self.lock_dir.exists())
-        self.assertFalse(paths.lock_file.exists())
+        self.assertTrue(lock_file_released(paths.lock_file))
         with self.assertRaises(KeyboardInterrupt), lock.acquire(paths):
             raise KeyboardInterrupt
         self.assertFalse(self.lock_dir.exists())
@@ -841,7 +843,7 @@ class LockTests(DeployerTestCase):
         self.assertTrue((self.lock_dir / "token").is_file())
         self.assertTrue((self.lock_dir / "info.json").is_file())
         # A retained lock keeps its record for the next run to judge; its file lock ends with the run.
-        self.assertFalse(paths.lock_file.exists())
+        self.assertTrue(lock_file_released(paths.lock_file))
         self.assertFalse(file_lock.held_elsewhere(paths.lock_file))
 
     def test_pid_reuse_is_detected_and_stale_lock_reclaimed(self) -> None:
@@ -921,7 +923,7 @@ class LockTests(DeployerTestCase):
                 )
                 self.assertNotIn("Stale lock detected", result.output)
                 self.assertFalse((self.skills_dir / "alpha").exists())
-                self.assertEqual([self.lock_dir], list(self.lock_dir.parent.glob(".deploy.lock*")))
+                self.assertEqual([self.lock_dir], lock_entries(self.paths))
 
     def test_a_file_at_the_lock_record_is_refused_and_kept_by_a_dry_run_and_a_deployment(self) -> None:
         # Older than the grace a record with no metadata gets, so a judgment that took it for a record would remove it.
@@ -1183,7 +1185,7 @@ class LockTests(DeployerTestCase):
         finally:
             for held in holders:
                 held.release()
-        self.assertEqual([], list(self.lock_dir.parent.glob(".deploy.lock*")))
+        self.assertEqual([], lock_entries(self.paths))
 
     def older_deployer_takes_the_record(self) -> None:
         """What a deployer from before the file lock does to a stale record, holding no file lock: move it aside, make
@@ -1221,7 +1223,7 @@ class LockTests(DeployerTestCase):
 
     def assert_only_the_older_record_is_left(self) -> None:
         self.assertEqual("older-token", (self.lock_dir / "token").read_text(encoding="utf-8"))
-        self.assertEqual([self.lock_dir], list(self.lock_dir.parent.glob(".deploy.lock*")))
+        self.assertEqual([self.lock_dir], lock_entries(self.paths))
 
     def test_a_deployer_from_before_the_file_lock_taking_the_record_after_the_judgment_keeps_it(self) -> None:
         """An older deployer reclaims the stale record between this run's judgment and its removal: the run moves the
@@ -1261,7 +1263,7 @@ class LockTests(DeployerTestCase):
         self.assertEqual([f"{RUNNING}.", "Wait for it to finish, then retry."], list(refusal.lines))
         self.assertTrue(platform_support.is_link_or_junction(self.lock_dir))
         self.assertTrue(elsewhere.is_dir())
-        self.assertEqual([self.lock_dir], list(self.lock_dir.parent.glob(".deploy.lock*")))
+        self.assertEqual([self.lock_dir], lock_entries(self.paths))
 
     def test_a_record_moved_aside_whose_metadata_does_not_read_is_moved_back_and_refused(self) -> None:
         """What was moved aside cannot be told to be the record judged stale, so it is never deleted."""
@@ -1275,7 +1277,7 @@ class LockTests(DeployerTestCase):
         self.assertEqual([f"{RUNNING}.", "Wait for it to finish, then retry."], list(refusal.lines))
         self.assertTrue((self.lock_dir / "info.json").is_dir())
         self.assertEqual("stale-token", (self.lock_dir / "token").read_text(encoding="utf-8"))
-        self.assertEqual([self.lock_dir], list(self.lock_dir.parent.glob(".deploy.lock*")))
+        self.assertEqual([self.lock_dir], lock_entries(self.paths))
 
     def test_a_stale_record_gone_before_it_is_moved_aside_leaves_the_lock_to_the_run(self) -> None:
         self.write_lock({"pid": 4242, "token": "stale-token", "start_time": 1})
@@ -1476,7 +1478,7 @@ class LockTests(DeployerTestCase):
                     )
         self.assertFalse((self.skills_dir / "alpha").exists())
         self.paths.lock_file.unlink()
-        self.assertEqual([], list(self.lock_dir.parent.glob(".deploy.lock*")))
+        self.assertEqual([], lock_entries(self.paths))
 
     def test_a_lock_refusal_that_may_come_beside_a_holder_removes_no_file(self) -> None:
         # ENOLCK, a full lock table or a lock service that does not answer, may come while another process holds the
@@ -1534,7 +1536,7 @@ class LockTests(DeployerTestCase):
         self.paths.lock_file.parent.mkdir(parents=True, exist_ok=True)
         self.paths.lock_file.write_bytes(b"")
         self.deploy_ok("--all")
-        self.assertFalse(self.paths.lock_file.exists())
+        self.assertTrue(lock_file_released(self.paths.lock_file))
         self.assertFalse(self.lock_dir.exists())
 
     def test_a_record_without_metadata_past_the_grace_period_is_removed_with_a_warning(self) -> None:
@@ -1575,7 +1577,7 @@ class LockTests(DeployerTestCase):
             "ERROR: Failed to initialize deployment lock: synthetic metadata write failure\nRetry the deployment.\n",
             result.output,
         )
-        self.assertEqual([], list(self.lock_dir.parent.glob(".deploy.lock*")))
+        self.assertEqual([], lock_entries(self.paths))
         self.assertFalse((self.skills_dir / "alpha").exists())
         self.deploy_ok("--all")
         self.assertTrue((self.skills_dir / "alpha" / "SKILL.md").is_file())
