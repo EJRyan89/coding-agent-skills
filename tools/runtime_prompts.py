@@ -91,6 +91,8 @@ DESIGN_DOCUMENT = SCENARIOS / "design-clean" / "head" / "docs" / "design" / "exp
 # sibling_scripts reaches, so its module is loaded from its file and never put on sys.path.
 AUDIT_REPOSITORY_SCRIPT = REPOSITORY_ROOT / ".claude" / "skills" / "audit-repository" / "scripts"
 AUDIT_REPOSITORY_SCRIPT /= "audit_repository.py"
+# The name its module is registered under, which no import of the script or anything else uses.
+AUDIT_REPOSITORY_MODULE = "_runtime_prompts_audit_repository"
 WRITE_HINT = "run python tools/runtime_prompts.py --write"
 # A placeholder for the throwaway folder or the checkout and the rest of the path that follows it.
 PLACEHOLDER_PATH = re.compile(r"(<temp>|<source>)([\\/][^\s`'\"<>]*)")
@@ -256,10 +258,13 @@ def review_repository(directory: Path) -> dict[str, str]:
 
 
 def _audit_repository_module() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("audit_repository", AUDIT_REPOSITORY_SCRIPT)
+    """audit-repository's script, registered in sys.modules under a name no import uses before it runs: Python 3.12's
+    dataclass looks a class's module up there when an annotation is a string, as the script's are."""
+    spec = importlib.util.spec_from_file_location(AUDIT_REPOSITORY_MODULE, AUDIT_REPOSITORY_SCRIPT)
     if spec is None or spec.loader is None:
         raise RenderError(f"cannot load {AUDIT_REPOSITORY_SCRIPT.as_posix()}")
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
