@@ -131,8 +131,7 @@ MEASUREMENT_ERRORS = (skill_inventory.Withheld, skill_inventory.InputError, File
 # read or write. A measurement's own OSError is a MEASUREMENT_ERRORS one, caught before it reaches here.
 INPUT_ERRORS = (OSError, snapshot_manifest.RuntimeContractError, DiffPathError)
 # main catches the input's own failures alone: the one value json_writer.dumps writes, in run, is a folder of the
-# diff, quoted by folder_field and close_reason, which _run decodes with errors="replace", so it holds no lone
-# surrogate, all dumps refuses in a string.
+# diff, which _run decodes with errors="replace", so it holds no lone surrogate, all dumps refuses in a string.
 CONTENT_ERRORS_ALLOWED = {
     "main": (
         "json_writer.dumps quotes a folder of a diff decoded with errors='replace', which holds no lone surrogate, "
@@ -618,21 +617,13 @@ def gather(root: Path, text: str, clock: Callable[[], float]) -> tuple[list[Targ
                 lines, unaudited = measure(confinement, target, added)
             if not lines and not unaudited:
                 continue
-            field = folder_field(target.folder)
-            entries.append(Entry(target.folder, "SKILL", single_line(f"SKILL {field} {target.state}")))
+            entries.append(Entry(target.folder, "SKILL", single_line(f"SKILL {target.folder} {target.state}")))
             entries += [Entry(target.folder, line.partition(" ")[0], line) for line in lines]
             entries += [
-                Entry(target.folder, "UNAUDITED", single_line(f"UNAUDITED {field} {reason}")) for reason in unaudited
+                Entry(target.folder, "UNAUDITED", single_line(f"UNAUDITED {target.folder} {reason}"))
+                for reason in unaudited
             ]
     return targets, entries
-
-
-def folder_field(folder: str) -> str:
-    """A skill folder as one field of a line: as it is, or, when it holds a blank or a double quote, in double quotes
-    with JSON's escapes, so a name such as `skills/x 0 lines: none; real` never reads as a folder and more fields."""
-    if any(character.isspace() for character in folder) or '"' in folder:
-        return json_writer.dumps(folder, ensure_ascii=False)
-    return folder
 
 
 def _size(lines: Iterable[str]) -> int:
@@ -648,10 +639,7 @@ def _trailer(cut: list[Entry], budget: int, *, whole: bool) -> list[str] | None:
         if entry.word != "SKILL":
             counts[entry.folder][entry.word] += 1
     lines = [
-        single_line(
-            f"OMITTED {folder_field(folder)} {words.total()} lines: "
-            f"{','.join(f'{word}={n}' for word, n in words.items())}"
-        )
+        single_line(f"OMITTED {folder} {words.total()} lines: {','.join(f'{word}={n}' for word, n in words.items())}")
         for folder, words in counts.items()
         if words
     ]
