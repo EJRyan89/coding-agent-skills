@@ -423,8 +423,8 @@ PLACED_PART = re.compile(re.escape(UNREAD_PART) + r"(?:[0-9]+%)?")
 
 
 # The one parameter a program's word may hold alone and still name its program: BASH, which Bash sets itself to the
-# bash that runs the script, whatever the environment it inherits holds, so "$BASH" runs Bash, a standard command, in
-# a script that never binds it (binds_running_bash).
+# bash that runs the script, whatever the environment it inherits holds, so "$BASH", in double quotes, runs Bash, a
+# standard command, in a script that never binds it (binds_running_bash).
 RUNNING_BASH = [("parameter", "BASH")]
 # BASH wherever a script's text holds it, but not as the start of a longer name such as BASH_SOURCE: whatever stands
 # before it, so the value an option bundle holds, as `-vBASH`, counts too, failing closed for a name ending in BASH.
@@ -450,8 +450,11 @@ _BASH_BOUND: list[bool] = []
 
 
 def is_running_bash(word: Word) -> bool:
-    """Whether a word is the running bash's own BASH alone, `$BASH` or `${BASH}`, quoted or not (RUNNING_BASH)."""
-    return [(part.kind, part.text) for part in word.parts if part.kind != "text" or part.text] == RUNNING_BASH
+    """Whether a word is the running bash's own BASH alone in double quotes, `"$BASH"` or `"${BASH}"` (RUNNING_BASH):
+    unquoted, word splitting, IFS, and globbing may make its value other words, or none once unset clears it, so the
+    next word runs, where a quoted empty word is a command name Bash refuses."""
+    parts = [part for part in word.parts if part.kind != "text" or part.text]
+    return [(part.kind, part.text) for part in parts] == RUNNING_BASH and all(part.quoted for part in parts)
 
 
 def binds_running_bash(text: str, read: list[Command]) -> bool:
@@ -591,7 +594,7 @@ def reading_words(command: Simple, running_bash: bool = False) -> tuple[list[str
     subscript's substitution stays read and a script eval, a shell's -c, or a trap runs from such a word keeps its
     first program's name; and each such word beside the word as the script writes it. Given `running_bash`, for a
     command of a script that never binds BASH (binds_running_bash), a word that is the running bash's own BASH alone,
-    `$BASH` or `${BASH}`, quoted or not (RUNNING_BASH), is RUNNING_BASH_TEXT."""
+    `"$BASH"` or `"${BASH}"` (is_running_bash), is RUNNING_BASH_TEXT."""
     words = command.words[len(command.words) - len(command_words(command)) :]
     reading: list[str] = []
     written: dict[str, str] = {}

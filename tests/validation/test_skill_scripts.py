@@ -1880,8 +1880,9 @@ class SkillScriptsFixtures(unittest.TestCase):
 
     def test_the_running_bash_s_own_variable_as_the_program_word_is_read_as_bash(self) -> None:
         # Bash sets BASH itself to the bash that runs the script, whatever the environment holds, so the word alone,
-        # braced or quoted, names Bash; any other variable, an operator, or a word built around it stays unread.
-        for program in ('"$BASH"', "$BASH", "${BASH}", '"${BASH}"'):
+        # braced or not, in double quotes, names Bash; unquoted, word splitting, IFS, and globbing may make it other
+        # words, so it stays unread, as does any other variable, an operator, or a word built around it.
+        for program in ('"$BASH"', '"${BASH}"'):
             with self.subTest(program):
                 self.assertEqual({"exec", "bash"}, shell_commands(f'exec {program} "$copy" "$@"'))
                 self.assertEqual({"xargs", "bash"}, shell_commands(f"xargs {program} run.sh"))
@@ -1893,6 +1894,8 @@ class SkillScriptsFixtures(unittest.TestCase):
             '"$BASH"x': "$BASHx",
             '"$BASH/x"': "$BASH/x",
             '"$BASH$BASH"': "$BASH$BASH",
+            "$BASH": "$BASH",
+            "${BASH}": "$BASH",
         }
         for program, read in refused.items():
             with self.subTest(program):
@@ -1975,6 +1978,11 @@ class SkillScriptsFixtures(unittest.TestCase):
                 found = shell_commands(f'{binder}\nexec "$BASH" "$copy"')
                 self.assertIn(f"{UNREAD_PROGRAM}$BASH", found)
                 self.assertNotIn("bash", found)
+        # Unquoted, a cleared or split BASH names no program the policy can read.
+        for script in ('x=SH; unset "BA$x"; exec $BASH ./planted', "IFS=/; exec $BASH x"):
+            with self.subTest(script):
+                self.assertNotIn("bash", shell_commands(script))
+                self.assertIn(f"{UNREAD_PROGRAM}$BASH", shell_commands(script))
         # A script a trap or eval runs holds BASH as text the outer script does not read as a program word.
         for script in ("trap 'exec \"$BASH\" x' EXIT", "eval 'exec \"$BASH\" x'"):
             with self.subTest(script):
@@ -1999,7 +2007,11 @@ class SkillScriptsFixtures(unittest.TestCase):
             'b=read\n"$b"x',
             'printf "%s" "$text"',
             'local mode=${entry%% *} kind="$other"',
+            # A name only running settles can make unset clear BASH, which leaves "$BASH" one empty word, a command
+            # name Bash refuses, so it runs nothing else; unquoted, the empty value would leave no word, and the next
+            # one runs.
             'unset "$name"',
+            'x=SH; unset "BA$x"',
         )
         for script in (f'{binder}\nexec "$BASH" x' for binder in kept):
             with self.subTest(script):
@@ -2009,7 +2021,7 @@ class SkillScriptsFixtures(unittest.TestCase):
         # The temporary-folder policy reads a shell's -c script through the same reading of the running bash.
         bare = skill_scripts._bash_temporary_problems("s.sh", "bash -c 'mktemp'")
         self.assertEqual(1, len(bare), bare)
-        for program in ('"$BASH"', "${BASH}", 'exec "$BASH"'):
+        for program in ('"$BASH"', '"${BASH}"', 'exec "$BASH"'):
             with self.subTest(program):
                 self.assertEqual(bare, skill_scripts._bash_temporary_problems("s.sh", f"{program} -c 'mktemp'"))
         # Rebound, it is a program the policy cannot read, which the commands policy refuses.
