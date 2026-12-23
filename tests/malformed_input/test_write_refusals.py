@@ -709,7 +709,7 @@ def test_each_place_ends_a_refused_write_as_its_contract_says(row: Row, tmp_path
     assert outcome == row.outcome
 
 
-@pytest.mark.parametrize("folder", [PurePosixPath("/home/base"), PureWindowsPath("C:/Users/base")], ids=str)
+@pytest.mark.parametrize("folder", [PurePosixPath("/srv/base"), PureWindowsPath("D:/base")], ids=str)
 def test_a_folder_is_written_tmp_as_printed_and_as_an_os_error_quotes_it(folder: PurePath) -> None:
     printed = f"Cannot write {folder / 'journal.jsonl'}"
     quoted = f"OSError: {OSError(22, REASON, str(folder / 'journal.jsonl'))}"
