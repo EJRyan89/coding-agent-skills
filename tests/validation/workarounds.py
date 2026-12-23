@@ -38,7 +38,8 @@ one. In what it reads:
   kind; a helper the module defines as a method, called through `self`, or as a lambda gives no kind to its call; a
   duration stored through `list.append` or a subscript, as `times['a'] = d`, leaves the container without one;
   readings scaled before their difference, as nanoseconds floor-divided to milliseconds, give no duration; and a
-  `timeit.Timer`'s own `timeit` or `repeat` method gives no kind to its call.
+  `timeit.Timer`'s own `timeit` or `repeat` method gives no kind to its call; and an assertion at module level, in a
+  class body, or in a lambda is not read, since the rule reads each function's own statements.
 - A read of the user a module runs as fails (USER_CALLS, and an environment read of USER_VARIABLES): patch the user
   instead, or leave the case out by test_permission_denial.can_deny_access, the one probe, whose own module is not
   read. Patching or setting the user is no read.

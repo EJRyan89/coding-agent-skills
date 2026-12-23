@@ -7842,7 +7842,8 @@ def unnamed_document() -> str:
 )
 def test_a_later_change_no_suite_of_the_mutants_reads_carries_the_verdict_in_this_repository(mutated: str) -> None:
     # The suites that read the whole tree by a walk or a glob, which CHANGE_REACHES adds for --changed whatever
-    # changed, execute no mutated module, so a later change that only they read holds no verdict back.
+    # changed, read a document as text, as this later one is, so a later change that only they read holds no verdict
+    # back; a suite among them that imports or names a mutated module stays in its reach (WHOLE_TREE_SUITES).
     later = unnamed_document()
     selected = Selected(
         "origin/main",

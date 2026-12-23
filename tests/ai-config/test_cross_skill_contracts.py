@@ -1295,8 +1295,6 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertNotIn("C:\\GitHub", combined)
 
 
-# How the skill-audit profile head says each kind of line is anchored, by the opening of its paragraph, and the forms
-# review_input.py's ANCHORS reads those lines' words by.
 # Each paragraph of the skill-audit profile's head that says where a finding is anchored, by its lead, and the one form
 # review_input.py's ANCHORS keeps its words by; CONTEXT_LEAD's paragraph names words kept only as context.
 PROFILE_ANCHOR_FORMS = {

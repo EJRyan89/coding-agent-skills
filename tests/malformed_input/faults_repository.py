@@ -151,9 +151,6 @@ def shepherd_hub(fixture: Fixture) -> None:
     fixture.git("remote", "add", "origin", GITHUB_ORIGIN)
 
 
-# Why a stat fault cannot apply to a file the command opens and reads without asking its kind or presence first: an
-# open on Windows and elsewhere takes no stat the harness can fail, so the read succeeds and the command goes on.
-
 PR_TEMPLATE = "{work}/.github/pull_request_template.md"
 PYPROJECT = "{work}/pyproject.toml"
 # A pull request template is looked for by listing its folders, as GitHub reads one, so one that is not there is never
@@ -179,7 +176,6 @@ def condition(entry: str, inputs: tuple[str, ...], **not_run: str) -> Driver:
 
 
 DRIVERS: list[Driver] = [
-    # A dry run at a commit reads the configuration, then asks git for the commit before it renders anything.
     Driver(
         "deploy.py",
         "configure",
@@ -193,6 +189,7 @@ DRIVERS: list[Driver] = [
             "end of input"
         },
     ),
+    # A dry run at a commit reads the configuration, then asks git for the commit before it renders anything.
     Driver(
         "deploy.py",
         "",

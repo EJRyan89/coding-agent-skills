@@ -347,7 +347,7 @@ otherwise as they are for one run:
   GUARDED <scenario> <model> <role> files_read=<n> diff_read=<n>/<lines>
                                                   a reviewer of a run that counts, which the guard held, the
                                                   snapshot files the guard counted it reading, and the lines of its
-                                                  diff it counted read of the diff's lines, or `unknown`
+                                                  diff it counted read of the diff's lines
   NOT_COUNTED <scenario> <model> <kind> "<reason>"
                                                   a record that counts for nothing, so each expectation of its
                                                   scenario and model fails with this kind and reason, but a by-name

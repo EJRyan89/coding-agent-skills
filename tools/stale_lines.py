@@ -1,9 +1,10 @@
 """The one report of a generated file out of step with its source, for the tools that regenerate one.
 
-tools/skill_reference.py, tools/skill_shims.py, and tools/runtime_prompts.py each check that what they write is
-current, and print each problem they find on a `STALE <problem>` line through `report`, so a contributor and the
-change-skill procedure read one form whichever of them ran. Each tool's own text says what the problem names: a part
-of docs/skills.md, a shim file, or a prompt sample.
+tools/skill_reference.py, tools/skill_shims.py, tools/runtime_prompts.py, tools/audit_rules.py, and
+tools/reader_outputs.py each check that what they write is current, and print each problem they find on a
+`STALE <problem>` line through `report`, so a contributor and the change-skill procedure read one form whichever of
+them ran. Each tool's own text says what the problem names: a part of docs/skills.md, a shim file, a prompt sample, a
+copy of audit-skill's rules, or a reader's record.
 """
 
 from __future__ import annotations

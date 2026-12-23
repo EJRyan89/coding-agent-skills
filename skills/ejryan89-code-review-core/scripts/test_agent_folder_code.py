@@ -28,21 +28,28 @@ from review_runtime import materialize_source_snapshot
 from test_adversarial_inputs import AGENT, BASE, REPOSITORY, AdversarialFixture, files, guarded_source
 
 # What no path the snapshot writes may name, in any case or Unicode form, written out independently of the snapshot:
-# the agent-configuration folders, the instruction files, and Copilot's folders under `.github`.
-AGENT_FOLDER_NAMES = {".agents", ".claude", ".codex", ".cursor", ".windsurf"}
+# the agent-configuration folders, the instruction and settings files, Copilot's folders and files right under
+# `.github`, and a `.json` file right in its hooks folder.
+AGENT_FOLDER_NAMES = {".agents", ".claude", ".codex", ".copilot", ".cursor", ".windsurf"}
 INSTRUCTION_NAMES = {"agents.md", "agents.override.md", "claude.md", "claude.local.md", "copilot-instructions.md"}
-INSTRUCTION_NAMES |= {"gemini.md"}
-COPILOT_FOLDERS = {"agents", "instructions", "prompts", "skills"}
+INSTRUCTION_NAMES |= {"gemini.md", ".mcp.json"}
+COPILOT_FOLDERS = {"agents", "copilot", "extensions", "instructions", "prompts", "skills"}
+COPILOT_FILES = {"mcp.json", "lsp.json"}
 
 
 def names_agent_configuration(relative: str) -> bool:
-    """Whether a written path, read as a runtime may fold it, names an agent folder, an instruction file, or one of
-    Copilot's folders under `.github`, anywhere on its way."""
+    """Whether a written path, read as a runtime may fold it, names an agent folder, an instruction or settings file,
+    one of Copilot's folders under `.github` anywhere on its way, or ends at one of Copilot's files right in `.github`
+    or a `.json` file right in its hooks folder."""
     for form in (relative, unicodedata.normalize("NFKC", relative), unicodedata.normalize("NFD", relative)):
         parts = form.casefold().split("/")
         if any(part in AGENT_FOLDER_NAMES | INSTRUCTION_NAMES or part.endswith(".instructions.md") for part in parts):
             return True
         if any(part == ".github" and after in COPILOT_FOLDERS for part, after in itertools.pairwise(parts)):
+            return True
+        if len(parts) >= 2 and parts[-2] == ".github" and parts[-1] in COPILOT_FILES:
+            return True
+        if parts[-3:-1] == [".github", "hooks"] and parts[-1].endswith(".json"):
             return True
     return False
 
@@ -61,6 +68,7 @@ class AgentFolderCodeTests(AdversarialFixture):
         # A long s folds onto s, so this is .windsurf.
         ".wind\u017furf/build.mjs": "source-snapshot-text/dot-wind\u017furf/build.mjs",
         ".claude/scripts/test_tool.py": "source-snapshot-text/dot-claude/scripts/test_tool.py",
+        ".copilot/hooks/run.py": "source-snapshot-text/dot-copilot/hooks/run.py",
     }
     STAYS_OUT = (
         ".claude/settings.json",
@@ -76,8 +84,21 @@ class AgentFolderCodeTests(AdversarialFixture):
         ".claude/notes.PY.md",
         ".claude/hooks.yaml",
         ".claude/notes.txt",
+        # Copilot CLI's project folder, repository settings, hooks, MCP and language servers, and extensions, and
+        # Claude Code's project MCP servers.
+        ".copilot/mcp-config.json",
+        ".copilot/skills/review/SKILL.md",
+        ".github/copilot/settings.json",
+        ".github/hooks/guard.json",
+        ".github/mcp.json",
+        ".github/lsp.json",
+        ".github/extensions/review/extension.mjs",
+        ".mcp.json",
         # A code file whose held path would recreate a Copilot folder, an instruction name, or an agent folder.
         ".claude/.github/skills/x.py",
+        ".claude/.github/extensions/x.py",
+        ".claude/.github/copilot/x.py",
+        ".claude/.mcp.json/x.py",
         ".claude/CLAUDE.md/x.py",
         ".claude/python.instructions.md/x.py",
         ".claude/.\uff43odex/x.py",  # a fullwidth c, which NFKC folds onto .codex
