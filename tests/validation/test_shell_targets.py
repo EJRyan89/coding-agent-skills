@@ -869,6 +869,7 @@ find . -name '*.txt' -exec sed -i 's/a/b/' {} +
 PORTABLE_PASSED = """\
 #!/usr/bin/env bash
 echo '${name^^}' "|&" "&>>" ';;&'
+grep 'x |& y' file
 # upper="${name^^}"; sed -i 's/a/b/' file
 cat <<'EOF'
 ${name^^}
