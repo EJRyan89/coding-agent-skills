@@ -429,10 +429,12 @@ PLACED_PART = re.compile(re.escape(UNREAD_PART) + r"(?:[0-9]+%)?")
 RUNNING_BASH = [("parameter", "BASH")]
 RUNNING_BASH_NAME = "BASH"
 # The builtins whose arguments name the variables they assign, each read by what it binds: a declaration's names and
-# NAME=value arguments, and under -n the variable a value refers to; the names read, mapfile, readarray, and getopts
+# NAME=value arguments, and any nameref a declaration makes, NAMEREF_BUILTINS with -n in an option, given a value or
+# none, since an assignment to the name later may make it refer to BASH; the names read, mapfile, readarray, and getopts
 # read into, after options some of which take a value; the name printf's -v gives; and the name unset clears, which
 # only leaves "$BASH" empty, so an unset only running names binds nothing a program word could run.
 DECLARATION_NAMES = frozenset({"declare", "export", "local", "readonly", "typeset"})
+NAMEREF_BUILTINS = frozenset({"declare", "local", "typeset"})
 READING_BUILTINS = frozenset({"getopts", "mapfile", "read", "readarray"})
 # The builtins that run text the reader does not hold as commands, now or later: eval's and a trap's script, which
 # bind BASH when an argument names it or only running settles one, and a sourced file, which may bind anything.
@@ -448,9 +450,11 @@ def binds_running_bash(read: list[Command]) -> bool:
     substitution included, may bind BASH, so that its value is no longer the running bash: an assignment to it,
     before a command or as a declaration's argument, and an expansion or an unquoted here-document's body that
     assigns it, as ${BASH:=word}, or assigns the variable another names, as ${!name:=word}; a for or select loop over
-    it; a BINDING_BUILTINS command, behind builtin or command too, with an argument that names BASH or that only
-    running settles; an eval or a trap whose script does or may; a sourced file; and a command whose program only
-    running settles, which may be any of them, given an argument that names BASH."""
+    it; a declaration (DECLARATION_NAMES) naming it or one only running settles, and any nameref a NAMEREF_BUILTINS
+    command makes; read, mapfile, readarray, or getopts (READING_BUILTINS) with an argument that names BASH or that
+    only running settles, printf -v naming it, and unset BASH, behind builtin or command too; an eval or a trap
+    whose script does or may; a sourced file; and a command whose program only running settles, which may be any of
+    them, given an argument that names BASH."""
     for command in read:
         if isinstance(command, Loop) and command.name == RUNNING_BASH_NAME:
             return True
@@ -479,13 +483,12 @@ def _simple_binds_running_bash(command: Simple) -> bool:
         return any(NAMES_RUNNING_BASH.search(word.raw) for word in arguments)
     texts = [settled_text(word) for word in arguments]
     if program in DECLARATION_NAMES:
-        refers = any(text is not None and text.startswith("-") and "n" in text for text in texts)
+        options = itertools.takewhile(lambda text: text != "--", texts)
+        if program in NAMEREF_BUILTINS and any(text and text.startswith("-") and "n" in text for text in options):
+            return True
         for word, text in zip(arguments, texts, strict=True):
             if word.assignment is not None:
-                value = settled_text(Word(word.raw, word.assignment.value))
-                if word.assignment.name == RUNNING_BASH_NAME or (
-                    refers and (value is None or NAMES_RUNNING_BASH.search(value))
-                ):
+                if word.assignment.name == RUNNING_BASH_NAME:
                     return True
             elif text is None or text == RUNNING_BASH_NAME:
                 return True

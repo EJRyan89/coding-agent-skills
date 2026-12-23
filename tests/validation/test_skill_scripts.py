@@ -1928,6 +1928,13 @@ class SkillScriptsFixtures(unittest.TestCase):
             "builtin read BASH",
             'read "$name"',
             "eval 'BASH=./planted'",
+            "declare -n r\nr=BASH",
+            "f() { local -n r; r=BASH; }",
+            "declare -gn r\nr=BASH",
+            "typeset -n r=other",
+            "declare -rn r",
+            "cat <<EOF\n${BASH:=./planted}\nEOF",
+            ': "${!name:=./planted}"',
             ". ./settings.sh",
             "source ./settings.sh",
         ]
