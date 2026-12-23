@@ -23,7 +23,9 @@ as a space and one fact stays one line.
 it. The package is present when MSBuild's evaluation of each project of the solution that owns a listed file (`dotnet
 msbuild -getItem`, conditions and imports settled as a build settles them) holds a PackageReference to it, or an
 Analyzer item of its assembly, as a packages.config project does; missing when one project's holds neither; and unknown
-when dotnet is not installed or MSBuild cannot evaluate a project. A setting is read as the compiler reads it: from the
+when dotnet is not installed or MSBuild cannot evaluate a project. The evaluation follows the project's imports and may
+resolve its SDK, as `dotnet format` does when it loads the solution, so it runs nothing a `dotnet format` of the same
+solution would not. A setting is read as the compiler reads it: from the
 .editorconfig files above the file, nearest last, up to the repository root or the first whose preamble, the lines
 before its first section, sets `root = true`; and below them from the global analyzer configs, the nearest
 `.globalconfig` at or above the file's project folder within the repository and any .editorconfig whose preamble sets

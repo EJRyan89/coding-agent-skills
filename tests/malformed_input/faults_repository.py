@@ -18,6 +18,7 @@ AUDIT = ".claude/skills/audit-repository/scripts/audit_repository.py"
 CHANGE_SKILL = ".claude/skills/change-skill/scripts/change_skill.py"
 PULL_REQUEST = ".claude/skills/implement-change/scripts/pull_request.py"
 LESSONS_PATTERNS = ".claude/skills/implement-change/scripts/lessons_patterns.py"
+PLATFORM_SIBLINGS = ".claude/skills/implement-change/scripts/platform_siblings.py"
 FIX_BRIEF = ".claude/skills/implement-change/scripts/fix_brief.py"
 LOCAL_CHECKS = ".claude/skills/implement-change/scripts/local_checks.py"
 DOC_PASSAGES = ".claude/skills/review-repository/scripts/doc_passages.py"
@@ -334,6 +335,15 @@ DRIVERS: list[Driver] = [
         },
         from_checkout=True,
     ),
+    # The lister reads the files it is given, or, with none, every tracked Python and Markdown file git lists.
+    Driver(
+        PLATFORM_SIBLINGS,
+        "",
+        ("docs/installation.md",),
+        inputs=("{checkout}/docs/installation.md",),
+        from_checkout=True,
+    ),
+    Driver(PLATFORM_SIBLINGS, "", (), git=True, from_checkout=True),
     # The brief reads the checkout's files and its rules before it asks GitHub for the issue, so git's faults and the
     # rules' stop it before gh starts, and gh's stops it at the issue; a file the issue names is read only after that.
     Driver(

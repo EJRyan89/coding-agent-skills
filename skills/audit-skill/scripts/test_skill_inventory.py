@@ -206,6 +206,19 @@ class LocateTests(TemporaryTestCase):
             lines[1:],
         )
 
+    def test_the_stop_naming_two_copies_reads_each_path_as_one(self) -> None:
+        # A copy whose path holds ", " is quoted on the STOP line, so it never reads as two paths.
+        self.repo = self.root / "repo, two"
+        user = write(self.user_skills / "alpha" / "SKILL.md", "x")
+        project = write(self.repo / ".claude" / "skills" / "alpha" / "SKILL.md", "y")
+        code, lines, _ = self.locate("alpha", "--repo", str(self.repo))
+        self.assertEqual(1, code)
+        self.assertEqual(
+            f"STOP ambiguous skill name 'alpha' — found at: {user.as_posix()}, \"{project.as_posix()}\"."
+            " Rename one or delete the duplicate.",
+            lines[-1],
+        )
+
     def test_a_shim_that_points_to_the_project_skill_is_that_skill(self) -> None:
         pointer = "Read and follow `../../../.claude/skills/alpha/SKILL.md` as the authoritative workflow.\n"
         write(self.repo / ".agents" / "skills" / "alpha" / "SKILL.md", pointer)
@@ -5751,6 +5764,28 @@ def test_each_path_refusal_names_the_wrong_kind_never_as_not_found(tmp_path: Pat
         assert (1, [f"FAILED not a file: {file.as_posix()}, {other.as_posix()}"]) == run("scan", str(file), str(other))[
             :2
         ]
+
+
+def test_each_path_a_scan_refusal_lists_reads_as_one_path(tmp_path: Path) -> None:
+    # A path holding ", " is quoted, so "a, b.md" never reads as two paths, "a" and "b.md".
+    odd, plain = tmp_path / "a, b.md", tmp_path / "c.md"
+    assert run("scan", str(odd), str(plain))[:2] == (
+        1,
+        [f'FAILED file not found: "{odd.as_posix()}", {plain.as_posix()}'],
+    )
+    odd.write_text("Odd.\n", encoding="utf-8")
+    plain.write_text("Plain.\n", encoding="utf-8")
+    real = Path.stat
+    pipe = os.stat_result((0o010644, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+
+    def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        return pipe if path in (odd, plain) else real(path, follow_symlinks=follow_symlinks)
+
+    with mock.patch.object(Path, "stat", autospec=True, side_effect=stat):
+        assert run("scan", str(odd), str(plain))[:2] == (
+            1,
+            [f'FAILED not a file: "{odd.as_posix()}", {plain.as_posix()}'],
+        )
 
 
 # The characters str.splitlines breaks a line at and text_lines, as YAML 1.2 and CommonMark, does not.

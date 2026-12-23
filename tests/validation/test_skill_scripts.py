@@ -3352,15 +3352,18 @@ def test_skill_command_policy_reads_the_tool_a_path_named_shell_wrapper_or_find_
 
 # The FAILED line the probe's injected LookupError ends in: run_main's default, which carries the message, or the one
 # `failure=failed_kind` writes, which names the kind alone for an entry point whose failure text may quote a private
-# repository it read.
+# repository it read. review-document's `failure=failed_with_notes` writes the default's line followed by the folders a
+# build left, which an error with no notes, as the injected one is, leaves as the default's; its own suite holds the
+# notes.
 FAILED_WITH_MESSAGE = "FAILED LookupError: injected failure\n"
 FAILED_KIND_ONLY = "FAILED LookupError\n"
 
 
 def runner_failure_line(block: ast.If) -> str:
     """The FAILED line a `__main__` block's run_main call ends the injected failure with: kind-only when it passes
-    `failure=failed_kind`, by that name or as an attribute, else the default. A `failure` given anything else is
-    refused, so a new formatter is named here before an entry point uses it."""
+    `failure=failed_kind`, by that name or as an attribute, the default when it passes `failure=failed_with_notes` or
+    nothing. A `failure` given anything else is refused, so a new formatter is named here before an entry point uses
+    it."""
     for node in ast.walk(block):
         if not (
             isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", None)) == "run_main"
@@ -3370,8 +3373,11 @@ def runner_failure_line(block: ast.If) -> str:
             if keyword.arg != "failure":
                 continue
             value = keyword.value
-            if getattr(value, "id", getattr(value, "attr", None)) == "failed_kind":
+            formatter = getattr(value, "id", getattr(value, "attr", None))
+            if formatter == "failed_kind":
                 return FAILED_KIND_ONLY
+            if formatter == "failed_with_notes":
+                return FAILED_WITH_MESSAGE
             raise AssertionError(f"run_main is given failure={ast.unparse(value)}, which this test does not know")
     return FAILED_WITH_MESSAGE
 
@@ -3383,6 +3389,7 @@ RUNNER_SPELLINGS: tuple[tuple[str, str | None], ...] = (
     ("run_main(lambda: main(sys.argv[1:]))", FAILED_WITH_MESSAGE),
     ("run_main(main, failure=failed_kind)", FAILED_KIND_ONLY),
     ("console.run_main(main, failure=console.failed_kind)", FAILED_KIND_ONLY),
+    ("run_main(main, failure=failed_with_notes)", FAILED_WITH_MESSAGE),
     ("run_main(main, failure=print)", None),
 )
 

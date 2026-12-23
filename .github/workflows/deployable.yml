@@ -177,7 +177,7 @@ jobs:
           Add-Content -Path $env:NOTES -Value 'Codex sandbox: wrote [features] prefer_mxc = true and [windows] sandbox = "elevated" to ~/.codex/config.toml.'
 
           # The documented check that needs no model: the mode Codex would use.
-          $probe = (codex debug prompt-input -c sandbox_mode=workspace-write 2>&1 | Out-String)
+          $probe = (codex --sandbox workspace-write debug prompt-input 2>&1 | Out-String)
           $mode = [regex]::Match($probe, 'sandbox_mode` is `([a-z-]+)')
           if ($mode.Success -and $mode.Groups[1].Value -eq 'workspace-write') {
             Add-Content -Path $env:NOTES -Value 'Codex sandbox: codex debug prompt-input reports workspace-write, so the setting is read.'

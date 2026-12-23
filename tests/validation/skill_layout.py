@@ -479,9 +479,15 @@ UNSOURCED_STATEMENTS: dict[tuple[str, str], str] = {
     ): "follows from the sentence before it, which the deployable workflow's Windows job holds",
     (
         "docs/codex-support.md",
-        "`codex debug prompt-input -c sandbox_mode=workspace-write` says `Network access is enabled` once the setting "
-        "is read, and `Network access is restricted` before.",
+        "`codex --sandbox workspace-write debug prompt-input` says `Network access is enabled` once the setting is "
+        "read, and `Network access is restricted` before.",
     ): "quotes what the command beside it prints, which a reader runs to see it, and no page documents",
+    (
+        "docs/codex-support.md",
+        "`codex sandbox` takes no `--sandbox`, and the top-level `codex --sandbox` does not reach it, so the mode "
+        "stays a `-c` override there:",
+    ): "the subcommand's --help lists no --sandbox, and a command it ran in a throwaway home wrote under the -c form "
+    "and was denied under the top-level flag, which no Codex page documents",
     (
         "docs/codex-support.md",
         "On Windows, Codex CLI runs every shell command through `pwsh` when it finds one on `PATH`, and through "
