@@ -29,6 +29,8 @@ from .source import AGENT_SKILLS_RULE, XML_TAG_REMEDY, Source, xml_tag
 
 # What a token in a fence of a language the deployer knows no escaping for asks of the skill's author.
 UNESCAPED_FENCE_REMEDY = "Write the example in a Bash, PowerShell, or Python fence."
+# What a token in a fence under a label the deployer does not know asks of the skill's author.
+UNKNOWN_FENCE_REMEDY = "Label the fence bash, powershell, or python if it holds commands, or text if it does not."
 LONE_CR_REMEDY = "End each line of the source with LF or CRLF, not a lone CR, then retry."
 # What a rendered JSON or TOML file that no longer parses asks of the skill's author.
 RENDERED_PARSE_REMEDY = (
@@ -75,6 +77,11 @@ FENCE_CONTEXT = {
     "json": "json",
     "toml": "toml",
 }
+# The labels of a fence that is read, never run, so a token there renders unchanged. Any label neither these nor
+# FENCE_CONTEXT names, and a fence with none, is UNKNOWN_FENCE, where a token is refused whatever its value: the
+# deployer cannot tell whether a reader runs that fence, so it never renders a value raw into one.
+TEXT_FENCES = frozenset({"text", "txt", "plaintext", "markdown", "md"})
+UNKNOWN_FENCE = "unknown"
 # The executable languages whose quoting the renderer knows. A token in a fence of any other is refused whatever its
 # value, since no escaping is known to keep the value literal there.
 ESCAPED_LANGUAGES = frozenset({"shell", "powershell", "python"})
@@ -185,6 +192,12 @@ def _escape(key: str, value: str, context: str, logical: str) -> str:
             f"{', '.join(sorted(INTERPRETER_VARIABLES[key]))}",
             _value_remedy(key),
         )
+    if context == UNKNOWN_FENCE:
+        raise SourceRefusal(
+            f"ERROR: Variable {key} cannot be substituted into {logical}: the deployer does not know its fence's "
+            "label, so it cannot tell whether the fence is run",
+            UNKNOWN_FENCE_REMEDY,
+        )
     if context in UNESCAPED_CONTEXTS:
         raise SourceRefusal(
             f"ERROR: Variable {key} cannot be substituted into {logical}: the deployer knows no escaping for a "
@@ -217,9 +230,12 @@ def _substitute(text: str, values: dict[str, str], context: str, logical: str) -
 
 
 def fence_context(fence: Fence) -> str:
-    """A fence's substitution context, such as shell for ```bash, ~~~zsh, or ````console, and text for an unknown
-    label."""
-    return FENCE_CONTEXT.get(fence.language.casefold(), "text")
+    """A fence's substitution context, such as shell for ```bash, ~~~zsh, or ````console, text for a label of
+    TEXT_FENCES, and UNKNOWN_FENCE for any other label and for none."""
+    label = fence.language.casefold()
+    if label in FENCE_CONTEXT:
+        return FENCE_CONTEXT[label]
+    return "text" if label in TEXT_FENCES else UNKNOWN_FENCE
 
 
 def _line_contexts(lines: list[str]) -> list[str]:
