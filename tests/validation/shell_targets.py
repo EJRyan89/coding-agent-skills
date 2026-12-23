@@ -12,27 +12,34 @@ import tempfile
 import unittest
 from collections.abc import Iterator
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import file_presence
 import frontmatter
 import whole_number
 from bash_syntax import (
+    COMMAND_OPENERS,
     BashSyntaxError,
     Command,
     CommandList,
     FunctionDefinition,
+    HereDocument,
     If,
+    Lexer,
+    Operator,
     Pipeline,
     Simple,
     Word,
+    builtin_words,
     command_bodies,
+    command_words,
     every_command,
     expanded_words,
     here_documents,
     parse,
     settled_text,
 )
+from command_wrappers import UNREAD_PROGRAM, find_actions, unwrapped
 from job_pool import refuse_termination, run_process
 from path_containment import posix_within
 from shell_home import user_modules_environment
@@ -45,6 +52,7 @@ from toolchain import (
     find_shellcheck,
     powershell_json,
     shellcheck_job,
+    shellcheck_output,
 )
 from validation_support import (
     REPOSITORY_ROOT,
@@ -638,7 +646,7 @@ def markdown_shell_check(root: Path, files: list[Path]) -> None:
             fragments[platform_support.normalize(path)] = target
         options = ("--format=gcc", "--severity=warning", *fragments)
         check = render.shellcheck_command(shellcheck, *options)
-        result = render.run_shellcheck(shellcheck, *options)
+        result = shellcheck_output(shellcheck, *options)
     refuse_termination(check, result.returncode, result.output)
     if result.returncode == 0:
         return
@@ -840,6 +848,219 @@ def shell_presence_problems(root: Path, files: list[Path]) -> list[str]:
     return problems
 
 
+# The Bash 4 forms the portability policy refuses, which macOS's /bin/bash 3.2 refuses or reads differently: the case
+# modifications and the `@` transformations of a parameter expansion, the operators Bash 4 added, and the builtins and
+# declaration options it added.
+BASH_4_EXPANSION = re.compile(r"\$\{[#!]?(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*])(?:\[[^]]*\])?(?:\^\^?|,,?|@[QEPAaKkUuL])")
+BASH_4_OPERATORS = frozenset({"|&", "&>>", ";&", ";;&"})
+BASH_4_BUILTINS = frozenset({"mapfile", "readarray"})
+# The declaration builtins, and the option letters Bash 4 added to them: an associative array, a name reference, case
+# folding to lower or upper case, and a global declaration inside a function.
+DECLARATION_BUILTINS = frozenset({"declare", "typeset", "local", "readonly"})
+BASH_4_DECLARATION_LETTERS = frozenset("Anlug")
+COPROCESS = "coproc"
+
+
+@dataclass(frozen=True)
+class GnuOnlyOptions:
+    """A utility's options as getopt reads them, for the portability policy: the short option letters that take a
+    value, the GNU-only short letters, the GNU-only long options by their name before any `=`, whether every long
+    option is GNU-only, as for cp and mv, whose macOS builds read none, whether its options end at its first operand,
+    as for xargs, whose operand is the program it runs, and whether its options are primaries read anywhere, as for
+    find. `bare` names a letter refused only with nothing attached, as sed's -i, whose suffix macOS's sed takes from
+    the next word."""
+
+    valued: frozenset[str] = frozenset()
+    letters: frozenset[str] = frozenset()
+    long: frozenset[str] = frozenset()
+    every_long: bool = False
+    first_operand_ends: bool = False
+    primaries: frozenset[str] = frozenset()
+    bare: frozenset[str] = frozenset()
+
+
+GNU_ONLY_OPTIONS = {
+    "sed": GnuOnlyOptions(valued=frozenset("efl"), bare=frozenset("i"), long=frozenset({"--in-place"})),
+    "date": GnuOnlyOptions(valued=frozenset("dfrsv"), letters=frozenset("d"), long=frozenset({"--date"})),
+    "stat": GnuOnlyOptions(valued=frozenset("cft"), letters=frozenset("c"), long=frozenset({"--format", "--printf"})),
+    "grep": GnuOnlyOptions(valued=frozenset("efmABCdD"), letters=frozenset("P"), long=frozenset({"--perl-regexp"})),
+    "xargs": GnuOnlyOptions(
+        valued=frozenset("adEIJLnPRsS"), letters=frozenset("a"), long=frozenset({"--arg-file"}), first_operand_ends=True
+    ),
+    "cp": GnuOnlyOptions(every_long=True),
+    "mv": GnuOnlyOptions(every_long=True),
+    "find": GnuOnlyOptions(primaries=frozenset({"-printf", "-fprintf"})),
+}
+SHORT_CLUSTER = re.compile(r"-[A-Za-z0-9]+")
+
+
+def _gnu_only_option(table: GnuOnlyOptions, arguments: list[str]) -> str | None:
+    """The first option of arguments, a utility's words after its name, that only GNU's build reads, as the utility's
+    table says, written as its word holds it, a long option up to its `=`; None for none."""
+    if table.primaries:
+        return next((word for word in arguments if word in table.primaries), None)
+    words = iter(arguments)
+    for word in words:
+        if word == "--":
+            return None
+        if word.startswith("--"):
+            name = word.split("=", 1)[0]
+            if table.every_long or name in table.long:
+                return name
+            continue
+        if not SHORT_CLUSTER.fullmatch(word):
+            if table.first_operand_ends:
+                return None
+            continue
+        for index, letter in enumerate(word[1:], start=1):
+            attached = word[index + 1 :]
+            if letter in table.letters or (letter in table.bare and not attached):
+                return word[: index + 1]
+            if letter in table.valued or letter in table.bare:
+                if not attached:
+                    next(words, None)
+                break
+    return None
+
+
+def _utility_problems(name: str, line: int, words: list[str]) -> list[tuple[int, str]]:
+    """The GNU-only option of the command words run, past each wrapper and through find's actions, as
+    command_wrappers reads them, each with its line."""
+    problems: list[tuple[int, str]] = []
+    while words:
+        program = PurePosixPath(words[0]).name
+        table = GNU_ONLY_OPTIONS.get(program)
+        option = None if table is None else _gnu_only_option(table, words[1:])
+        if option is not None:
+            problems.append(
+                (
+                    line,
+                    f"{name}:{line} runs {program} {option}, an option only GNU's {program} reads and macOS's refuses "
+                    "or reads differently; write what both builds read",
+                )
+            )
+        if program == "find":
+            for action in find_actions(words[1:]):
+                problems += _utility_problems(name, line, action)
+            return problems
+        unwrapped_words = unwrapped(words)
+        if not unwrapped_words or unwrapped_words[0].startswith(UNREAD_PROGRAM):
+            return problems
+        words = unwrapped_words
+    return problems
+
+
+def _bash_4_command_problems(name: str, command: Command) -> list[tuple[int, str]]:
+    """The Bash 4 forms a command's words, its here-documents' bodies, and, for a simple command, its builtin
+    use, each with its line."""
+    line = command.line if isinstance(command, Simple) else 0
+    forms = [
+        (word.line or line, match.group() + "}")
+        for word in expanded_words(command)
+        for part in word.parts
+        if part.kind == "dynamic"
+        for match in BASH_4_EXPANSION.finditer(part.text)
+    ]
+    forms += [
+        (line, match.group() + "}")
+        for document in here_documents(command)
+        for part in document.expansions
+        for match in BASH_4_EXPANSION.finditer(part.text)
+    ]
+    if isinstance(command, Simple):
+        words = [settled_text(word) for word in builtin_words(command.words[_assignments(command) :])]
+        program = words[0] if words else None
+        if program in BASH_4_BUILTINS:
+            forms.append((line, program))
+        if program in DECLARATION_BUILTINS:
+            for option in itertools.takewhile(lambda word: word is not None and word[:1] in "-+", words[1:]):
+                if option is not None and BASH_4_DECLARATION_LETTERS & set(option[1:]):
+                    forms.append((line, f"{program} {option}"))
+    return [_bash_4_problem(name, place, form) for place, form in forms]
+
+
+def _assignments(command: Simple) -> int:
+    return next((index for index, word in enumerate(command.words) if word.assignment is None), len(command.words))
+
+
+def _bash_4_problem(name: str, line: int, form: str) -> tuple[int, str]:
+    return (
+        line,
+        f"{name}:{line} uses {form}, a Bash 4 form macOS's /bin/bash 3.2 refuses or reads differently; write it as "
+        "Bash 3.2 reads it, as the Bash row of docs/dependency-updates.md says the repository's shell scripts do",
+    )
+
+
+def _token_problems(name: str, text: str) -> list[tuple[int, str]]:
+    """The Bash 4 operators and coprocesses text's tokens, and those of each substitution in it, hold, as Bash's
+    lexer reads them, so quoted text and a comment hold none, each with its line."""
+    problems: list[tuple[int, str]] = []
+    previous: Word | Operator | None = None
+    for token in Lexer(text).run():
+        if isinstance(token, Operator) and token.text in BASH_4_OPERATORS:
+            problems.append(_bash_4_problem(name, token.line, token.text))
+        if (
+            isinstance(token, Word)
+            and token.literal == COPROCESS
+            and (previous is None or isinstance(previous, Operator) or previous.literal in COMMAND_OPENERS)
+        ):
+            problems.append(_bash_4_problem(name, token.line, COPROCESS))
+        if isinstance(token, (Word, HereDocument)):
+            for substitution in token.substitutions:
+                problems += _token_problems(name, substitution)
+        # A here-document's body stands after the line that opened it, so the token before the next word is the
+        # word or operator before it.
+        previous = previous if isinstance(token, HereDocument) else token
+    return problems
+
+
+def shell_portability_problems(root: Path, files: list[Path]) -> list[str]:
+    """Each Bash 4 form, and each option only GNU's utilities read, in a tracked shell script outside tests/fixtures,
+    whose scenarios hold Linux-only scripts on purpose, read through bash_syntax as Bash reads them: what macOS's own
+    /bin/bash 3.2 and its BSD utilities refuse or read differently.
+
+    Limits, each a form no repository script writes: a Bash 4 feature outside BASH_4_EXPANSION, BASH_4_OPERATORS,
+    BASH_4_BUILTINS, and BASH_4_DECLARATION_LETTERS, such as a negative array subscript, `[[ -v NAME ]]`, or `wait -n`,
+    is not read; a form in a here-document is named at the line of the command it feeds; a `${ }` expansion nested in
+    another's default is read as written, even inside quotes Bash removes; a GNU-only option outside GNU_ONLY_OPTIONS
+    is not read, nor one in a script eval, a trap, or a shell's -c runs, nor one a word only running settles, which is
+    passed."""
+    problems: list[str] = []
+    scripts = sorted(
+        (
+            path
+            for path in files
+            if is_shell_script(path) and not under(path.relative_to(root).as_posix(), ("tests/fixtures",))
+        ),
+        key=lambda path: path.relative_to(root).as_posix(),
+    )
+    if not scripts:
+        return ["could not measure: no shell script was given, so no Bash was read for macOS's Bash and tools"]
+    for path in scripts:
+        name = path.relative_to(root).as_posix()
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as error:
+            problems.append(f"{name} cannot be read ({error.strerror or error}), so its Bash cannot be judged")
+            continue
+        except UnicodeDecodeError:
+            problems.append(f"{name} is not UTF-8 text, so its Bash cannot be judged")
+            continue
+        try:
+            commands = every_command(text)
+            found = _token_problems(name, text)
+        except BashSyntaxError as error:
+            problems.append(f"{name} holds Bash validation cannot read ({error}), so its forms cannot be judged")
+            continue
+        for command in commands:
+            found += _bash_4_command_problems(name, command)
+            if isinstance(command, Simple):
+                words = command_words(command)
+                found += _utility_problems(name, command.line, words) if words else []
+        problems += [problem for _, problem in sorted(found, key=lambda found_at: found_at[0])]
+    return problems
+
+
 class ShellTargetsPolicies(unittest.TestCase):
     def test_every_markdown_fence_is_closed(self) -> None:
         self.assertEqual([], unclosed_fence_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
@@ -854,6 +1075,9 @@ class ShellTargetsPolicies(unittest.TestCase):
         # Pinned against the names the port renders, not the deployer's own constant.
         self.assertEqual({"PYTHON": frozenset({"python", "python3"})}, config.INTERPRETER_VARIABLES)
         self.assertEqual("python" if platform_support.WINDOWS else "python3", platform_support.PYTHON)
+
+    def test_shell_scripts_use_no_bash_4_form_and_no_option_only_gnu_s_utilities_read(self) -> None:
+        self.assertEqual([], shell_portability_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
 
     def test_no_shell_presence_test_reads_another_kind_as_missing(self) -> None:
         self.assertEqual([], shell_presence_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))

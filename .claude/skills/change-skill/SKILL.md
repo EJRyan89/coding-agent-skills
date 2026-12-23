@@ -4,7 +4,7 @@ description: >-
   Procedure for adding or changing a skill in this repository, shipped under skills/ or repository-only under
   .claude/skills: its SKILL.md, scripts, metadata, or documentation. Use it when asked to add, create, change, fix,
   or extend a skill here. Not for deployer-only, repository-tool, or documentation-only changes.
-allowed-tools: ["Bash(python -B .claude/skills/change-skill/scripts/change_skill.py *)", "PowerShell(python -B .claude/skills/change-skill/scripts/change_skill.py *)", "Bash(python -B .claude/skills/implement-change/scripts/lessons_patterns.py *)", "PowerShell(python -B .claude/skills/implement-change/scripts/lessons_patterns.py *)", "Bash(python tools/new_skill.py *)", "PowerShell(python tools/new_skill.py *)", "Bash(python tools/skill_shims.py --write)", "PowerShell(python tools/skill_shims.py --write)", "Bash(python tools/skill_reference.py --write)", "PowerShell(python tools/skill_reference.py --write)", "Bash(python tools/skill_reference.py)", "PowerShell(python tools/skill_reference.py)", "Bash(python tools/runtime_prompts.py --write)", "PowerShell(python tools/runtime_prompts.py --write)", "Bash(python -B tests/run_validation.py *)", "PowerShell(python -B tests/run_validation.py *)"]
+allowed-tools: ["Bash(python -B .claude/skills/change-skill/scripts/change_skill.py *)", "PowerShell(python -B .claude/skills/change-skill/scripts/change_skill.py *)", "Bash(python -B .claude/skills/implement-change/scripts/pull_request.py *)", "PowerShell(python -B .claude/skills/implement-change/scripts/pull_request.py *)", "Bash(python -B .claude/skills/implement-change/scripts/fix_brief.py *)", "PowerShell(python -B .claude/skills/implement-change/scripts/fix_brief.py *)", "Bash(python -B .claude/skills/implement-change/scripts/lessons_patterns.py *)", "PowerShell(python -B .claude/skills/implement-change/scripts/lessons_patterns.py *)", "Bash(python tools/new_skill.py *)", "PowerShell(python tools/new_skill.py *)", "Bash(python tools/skill_shims.py --write)", "PowerShell(python tools/skill_shims.py --write)", "Bash(python tools/skill_reference.py --write)", "PowerShell(python tools/skill_reference.py --write)", "Bash(python tools/skill_reference.py)", "PowerShell(python tools/skill_reference.py)", "Bash(python tools/runtime_prompts.py --write)", "PowerShell(python tools/runtime_prompts.py --write)", "Bash(python tools/audit_rules.py --write)", "PowerShell(python tools/audit_rules.py --write)", "Bash(python tools/reader_outputs.py --write)", "PowerShell(python tools/reader_outputs.py --write)", "Bash(python -B tests/run_validation.py *)", "PowerShell(python -B tests/run_validation.py *)"]
 ---
 
 # Adding or changing a skill
@@ -19,23 +19,17 @@ python -B .claude/skills/change-skill/scripts/change_skill.py section "<title>"
 
 It prints `SECTION "<document>" <first>-<last> <heading>`, then the section. When no single heading matches the title, it prints `HEADING <line> <heading>` for each heading of the document before a last line `FAILED <reason>`: run it again with the title from that listing. Any other `FAILED <reason>` line is a stop to report.
 
-A repository skill, under `.claude/skills/<name>/`, meets the shipped standard but has no `deploy-meta` entry, `docs/skills.md` section, or README row; its shim `.agents/skills/<name>/SKILL.md` carries the same frontmatter, and `tools/skill_shims.py` writes it.
+A repository skill, under `.claude/skills/<name>/`, meets the shipped standard but has no `deploy-meta` entry, `docs/skills.md` section, or README row; its shim `.agents/skills/<name>/SKILL.md` carries the same frontmatter.
 
 ## 1. Plan the skill
 
-A skill change never passes the size gate's "no design choice remains" lightly, so plan it. Read the skill's `SKILL.md`, its `deploy-meta/<name>.json`, its scripts and their tests, and its section in `docs/skills.md`. Before planning, list the `docs/lessons.md` patterns those files and the ones the change adds meet, naming each from the top of the repository:
-
-```bash
-python -B .claude/skills/implement-change/scripts/lessons_patterns.py '<path>' '<path>'
-```
-
-Read each pattern a `PATTERN` line names from its catalogue line, with the files and forms its fields give, follow its rule and call the helper its **Use** names, and name the patterns that apply in the plan; search by hand for each `UNREAD` file and `UNSEARCHED` form, and report a last line `FAILED <reason>`. In the plan settle, with the user where it is a real choice:
+A skill change never passes the size gate's "no design choice remains" lightly, so plan it. Read the skill's `SKILL.md`, its `deploy-meta/<name>.json`, its scripts and their tests, and its section in `docs/skills.md`. List the `docs/lessons.md` patterns those files, and the ones the change adds, meet, and name the patterns that apply in the plan. For a change that resolves an issue, `implement-change`'s fix brief lists them, `python -B .claude/skills/implement-change/scripts/fix_brief.py '<issue>' --path '<path>'`; otherwise its lessons lister does, `python -B .claude/skills/implement-change/scripts/lessons_patterns.py '<path>' '<path>'`, with each file named from the top of the repository. Read the lines each prints as `implement-change` says. In the plan settle, with the user where it is a real choice:
 
 - **Arguments**: the `argument-hint`, in the notation "Reading the argument syntax" in `docs/skills.md` explains, and what the skill does without them.
 - **Who starts it**: `disable-model-invocation: true` for a skill that deletes, deploys, or otherwise acts on the user's behalf; `user-invocable: false` too for a hidden dependency. Never set either on a skill another skill invokes by name ("Files" in `docs/adding-a-skill.md`).
 - **What it runs**: only standard commands or tools from `deployer/tools.py`, declared in `tools` ("Commands skills may run"), each granted as "Granting tools" describes.
 - **What it needs**: `required_vars` for every `{{TOKEN}}` it uses, and nothing more ("Template values").
-- **Scripts versus prose**: anything deterministic belongs in a tested script under `scripts/`, with prose kept for judgment and confirmations. A fence in an executable language is at most five lines, and a fence names the skill's scripts through the skill-directory variable ("Paths to a skill's own files").
+- **Scripts versus prose**: anything deterministic belongs in a tested script under `scripts/`, with prose kept for judgment and confirmations. An executable-language fence in Markdown is at most five lines, and a fence names the skill's scripts through the skill-directory variable ("Paths to a skill's own files").
 - **Description**: what the skill does and when to use it ("Description"). Claude Code loads every model-invocable description into every session, so keep it short.
 
 ## 2. Scaffold a new skill
@@ -56,7 +50,7 @@ python tools/new_skill.py "<name>" --repository --description "<description>"
 
 ## 3. Implement test first
 
-Write the failing test, then make it pass:
+Write the failing test and see it fail, then make it pass. A documentation-only change is exempt, and a fix that departs from that order says why under `## Validation` in its pull request body ("Validation" in `docs/implementing-changes.md`):
 
 - A script's regression suite lives beside it under `scripts/`, named `test_*` or one of the other patterns in "Validation".
 - A `{{TOKEN}}` in Bash or PowerShell needs a rendered execution fixture in `tests/deployer/` whose values contain spaces and other allowed punctuation.
@@ -73,7 +67,7 @@ Once the change is in place, name what it owes. This reads the files changed sin
 python -B .claude/skills/change-skill/scripts/change_skill.py gates
 ```
 
-- Run the command of each `REGENERATE` line: `python tools/skill_reference.py --write`, then `python tools/skill_reference.py` without `--write`, which prints a `STALE <part>` line for each part still missing: write the hand-written part it names (below); `python tools/skill_shims.py --write`, which prints `WROTE <path>` for each shim file it writes and a `STALE <file>` line for a stray shim or file it leaves, which you delete as the line says; or `python tools/runtime_prompts.py --write`, which prints a `STALE <sample>` line for each sample it could not bring current. Validation fails while a reference, shim, or sample is stale.
+- Run the command of each `REGENERATE` line: `python tools/skill_reference.py --write`, then `python tools/skill_reference.py` without `--write`, which prints a `STALE <part>` line for each part still missing: write the hand-written part it names (below); `python tools/skill_shims.py --write`, which prints `WROTE <path>` for each shim file it writes and a `STALE <file>` line for a stray shim or file it leaves, which you delete as the line says; `python tools/runtime_prompts.py --write`, which prints a `STALE <sample>` line for each sample it could not bring current; `python tools/audit_rules.py --write`, which prints `WROTE <copy>` for each copy of audit-skill's rules it writes and a `STALE <problem>` line for each copy still not current; or `python tools/reader_outputs.py --write`, which prints `MOVED <summary>` for each record it wrote again, which the pull request body explains on a `Reader output` line as `implement-change` says, and a `STALE <problem>` line for each record still not current; a `REFUSED` line is a record's content, a refusal the reader is recorded making, never a line the tool prints to act on. Validation fails while a reference, shim, sample, copy, or record is stale.
 - Update the hand-written part of the skill's section in `docs/skills.md` to match what shipped: what each argument means, what it does without them, and an example.
 - A new skill, or bundle, gets a row in the "Included skills" table in `README.md`, linking its section in `docs/skills.md`.
 - A code-review skill's configuration or records belong in `docs/code-review-operations.md`.
@@ -81,14 +75,15 @@ python -B .claude/skills/change-skill/scripts/change_skill.py gates
 
 ## 5. Verify
 
-Run the local checks "Validation" in `docs/implementing-changes.md` names for the files the change touches, and get them green; continuous integration runs the full suite, and `implement-change`'s `local_checks.py` runs before every push, its selection reduced for a wide change. Those are the skill's suites one at a time, `tests/deployer/test_rendering_locking.py` among them for a shipped skill, each new regression test with the fix reverted, and, for a changed script, ruff and the type check of its `scripts/`:
+Run the local checks "Validation" in `docs/implementing-changes.md` names for the files the change touches, and get them green: the skill's suites one at a time, `tests/deployer/test_rendering_locking.py` among them for a shipped skill, and, for a changed script, ruff and the type checks it reaches, which `implement-change`'s `pull_request.py type-checks` names, running the `RUN` line it prints as printed:
 
 ```bash
 python -B tests/run_validation.py -k '<suite path>'
-python -B tests/run_validation.py -k ruff -k '*mypy*<skill folder>/scripts*'
+python -B tests/run_validation.py -k ruff
+python -B .claude/skills/implement-change/scripts/pull_request.py type-checks --base "origin/main"
 ```
 
-Never skip, weaken, or suppress a check to get there. The title and body checks run before the pull request, as `implement-change` says.
+Never skip, weaken, or suppress a check to get there.
 
 Then read the whole diff once more for personal paths, organization names, and generated artifacts, and leave no scratch file in the worktree and no background command running.
 
@@ -100,10 +95,10 @@ A `GATE evaluate-skill <name> trigger` line is owed whenever it appears: the ski
 
 ## 6. Audit the cost
 
-Validation checks the contract; `audit-skill` judges what the change costs: token footprint, deterministic work left to prose, delegation, and the `model`, `allowed-tools`, and listing frontmatter. From the worktree, run `audit-skill <name>` for each `GATE audit-skill` line, and check its `Scope`: `locate` reports `SCOPE source` for `skills/<name>` here and `SCOPE project-claude` for `.claude/skills/<name>`, never the deployed copy.
+From the worktree, run `audit-skill <name>` for each `GATE audit-skill` line, and check its `Scope`: `locate` reports `SCOPE source` for `skills/<name>` here and `SCOPE project-claude` for `.claude/skills/<name>`, never the deployed copy.
 
 `audit-skill` is a shipped skill, so it runs from your deployment under `~/.claude/skills`, not from this checkout. If it is not deployed, or reports another scope because the deployed copy predates this behavior, deploy from the hub on an up-to-date `main` and rerun it, or skip the audit and say why in the pull request. Resolve every MUST FIX before opening the pull request and rerun validation if that changed anything. A SUGGESTION may stay, but the pull request body names each one left and why.
 
 ## 7. Open the pull request
 
-Open it as `implement-change` does, with the rebase, the typed title, and the body from the template, opening the pull request with its `pull_request.py open` command, and name each issue the change resolves in its own `Closes #<number>` line, which its `draft --closes` writes. Put the `runtime-canary` result, the `evaluate-skill` run with its table, and any SUGGESTION left from the audit in the body. A change to a shipped skill's arguments, status lines, or exit codes is a contract change that no check compares, so state it under `## Upgrade note` as "Contract files" in `docs/implementing-changes.md` says.
+Open it as `implement-change` does, with the rebase, the typed title, and the body from the template, opening the pull request with its `pull_request.py open` command, and name each issue the change resolves in its own `Closes #<number>` line, which its `draft --closes` writes. Put the `runtime-canary` result, the `evaluate-skill` run with its table, and any SUGGESTION left from the audit in the body. A change to a shipped skill's arguments, status lines, or exit codes is a contract change that no check compares, so state it under `## Upgrade note` as "Contract files" in `docs/implementing-changes.md` says; a repository skill's are no contract item, and its entry says `Contract: none` (`docs/upgrade-notes.md`).

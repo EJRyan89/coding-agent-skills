@@ -396,6 +396,19 @@ def check_holder(paths: Paths, probe: ProcessProbe = platform_support.process_st
         raise os_error(exc, READ_THE_RECORD) from exc
 
 
+def held_now(paths: Paths) -> bool:
+    """Whether another process holds the file lock at this moment, tried once without the wait check_holder makes, for
+    the dry run's re-check once it has read the home. What check_holder refuses in the lock file's place, and a stat
+    or open that fails, are refused with the same lines."""
+    try:
+        _lock_file_of_its_kind(paths)
+        return file_lock.held_elsewhere(paths.lock_file)
+    except file_lock.FileLockError as exc:
+        raise _unlockable(paths, exc) from exc
+    except OSError as exc:
+        raise os_error(exc, OPEN_THE_LOCK) from exc
+
+
 def _take_file_lock(paths: Paths) -> int:
     """Take the file lock, waiting LOCK_WAIT_SECONDS for another holder, or refuse naming the holder. Its kind is
     judged and whether another process holds it is asked first, as the dry run does both, so anything but a regular

@@ -62,7 +62,7 @@ import whole_number
 from console import INTERRUPTED_EXIT, INTERRUPTED_LINE, failed_line, run_main
 from flat_text import single_line
 from github_client import GitHubError
-from path_containment import resolved_path, within
+from path_containment import overlaps, resolved_path
 from review_archive import archive_head, commit_record, pull_records
 from review_batches import (
     MAX_PREPARE_PULLS,
@@ -207,6 +207,11 @@ from review_runtime import (
     stamp_source_snapshot,
     write_adapter_request,
 )
+
+# Each gather catches its own module's SearchError, so the shared-path search raises that module's, by its own name.
+from review_shared_paths import SHARED_PATH_LEADS, SharedPathLeads
+from review_shared_paths import SearchError as SharedPathSearchError
+from review_shared_paths import gather as gather_shared_paths
 from review_snapshot import (
     ChangeRead,
     PullDiff,
@@ -221,6 +226,7 @@ from review_snapshot import (
 from review_source import source_commands
 from review_specialists import (
     CitedFileError,
+    adds_file,
     assemble,
     build_plan,
     generic_instructions_hashes,
@@ -389,14 +395,16 @@ def _write_request(
     unreviewed_suffixes: tuple[str, ...] = (),
     closing_issues: tuple[list[dict[str, Any]], int] | None = None,
     ci: tuple[dict[str, Any], CiResults] | None = None,
+    leads: SharedPathLeads | None = None,
     binaries: Mapping[str, BinaryFacts | None] | None = None,
 ) -> None:
     """The adapter request, whose unavailable sources include every changed path whose change no reviewer could be
     given whole, which is then no unreviewed file, and beside it the file of the pull request's description, which is
     never prompt text, and, when `closing_issues` gives them with how many GitHub links, the file of the closing
     issues, which is never prompt text either, and, when `ci` gives the file and account `given_ci_results` writes
-    of the head's check runs, the file of them. `binaries` holds the facts `_binary_facts` gathered for each
-    unreviewed file, which the coverage holds under BINARY_FACTS when there is any."""
+    of the head's check runs, the file of them. `leads`, the change's shared-path leads, are written under
+    SHARED_PATH_LEADS when they name a lead or a candidate the run left unchecked. `binaries` holds the facts
+    `_binary_facts` gathered for each unreviewed file, which the coverage holds under BINARY_FACTS when there is any."""
     body = pull.get("body", "")
     body_path = request_path.parent / PULL_REQUEST_BODY_FILE
     atomic_write_text(body_path, given_body(body))
@@ -437,7 +445,34 @@ def _write_request(
     }
     if given := {path: (binaries or {}).get(path) for path in coverage["unreviewed_files"]}:
         coverage[BINARY_FACTS] = given
+    if leads is not None and (leads["leads"] or leads["unchecked"]):
+        request[SHARED_PATH_LEADS] = leads
     write_adapter_request(request_path, request)
+
+
+def _shared_path_leads(
+    parsed: Mapping[str, Mapping[str, Any]],
+    *,
+    reviewed: set[str] | None,
+    gaps: Collection[str],
+    source: Path,
+    checkout: Path | None,
+    repository: str,
+    head: str,
+) -> SharedPathLeads:
+    """The change's shared-path leads, from the files a reviewer is given whole: on an incremental re-review only those
+    changed since the last review, and never one the snapshot could not hold, whose function no reviewer can read.
+    Callers are searched as `source-search` searches the head: in the checkout's commit when the snapshot is lazy."""
+
+    def search(pattern: str) -> tuple[list[tuple[str, str, str]], bool]:
+        try:
+            return search_source(checkout, source, pattern, repository=repository, commit=head)
+        except RuntimeContractError as exc:
+            raise SharedPathSearchError(str(exc)) from exc
+
+    blocks = {path: entry["block"] for path, entry in parsed.items() if path not in gaps}
+    added = {path for path, block in blocks.items() if adds_file(block)}
+    return gather_shared_paths(blocks, new_files=added, reviewed=reviewed, search=search)
 
 
 def _binary_facts(
@@ -554,7 +589,7 @@ def _guidance_root(config: dict[str, Any], run: Path) -> Path | None:
         places.append(("the archive's mirror", Path(config["local_mirror_root"])))
     for what, other in places:
         held = resolved_path(other)
-        if within(root, held) or within(held, root):
+        if overlaps(configured, other):
             raise PipelineError(
                 f"language_guidance_root {configured} overlaps {what}, {held}; keep the guidance in a folder outside it"
             )
@@ -1093,6 +1128,15 @@ def _prepare_run(
             gaps=gaps,
             unreviewed_suffixes=review.unreviewed_suffixes,
             ci=None if read is None else given_ci_results(read),
+            leads=_shared_path_leads(
+                parsed,
+                reviewed=review_files,
+                gaps=gaps,
+                source=source,
+                checkout=repository_path if lazy else None,
+                repository=repository,
+                head=head,
+            ),
             binaries=_binary_facts(
                 review,
                 parsed,

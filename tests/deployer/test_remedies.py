@@ -181,7 +181,8 @@ class SourceRemedyTests(RemedyTestCase):
             "runtime_support, where present, must name each of claude-code, codex, and copilot-cli once: either "
             '"full", or an object {"level": "partial" or "none", "needs": [capabilities], "reason": "<one line>"}, '
             "where a partial names at least one need. Known capabilities: agent-delegation, workflow, "
-            'fail-closed-agent-hooks, user-only-start, sandbox-network. See "Metadata" in docs/adding-a-skill.md.',
+            'fail-closed-agent-hooks, user-only-start, sandbox-network, git-bash. See "Metadata" in '
+            "docs/adding-a-skill.md.",
         )
 
 
@@ -515,6 +516,12 @@ class RefusalStepTests(RemedyTestCase):
                 lambda: self.make_skill("alpha", "Fence fixture\n\n```bash\necho open"),
                 "ERROR: Unclosed Bash code fence in alpha/SKILL.md",
                 "Close the fence with the characters that open it, then retry.",
+            ),
+            (
+                lambda: self.make_skill("alpha", "Fence fixture\n\n```bash\necho hi\r```\n\nAfter."),
+                "ERROR: A Bash code fence in alpha/SKILL.md is closed only after a lone carriage return: a reader "
+                "that ends a line at a line feed alone reads it as never closed",
+                "End each line of the source with LF or CRLF, not a lone CR, then retry.",
             ),
         )
         for arrange, message, step in cases:
