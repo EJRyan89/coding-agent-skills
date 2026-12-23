@@ -1316,7 +1316,10 @@ or removed fails validation until its pattern follows it.
   `skills/audit-ai-config/scripts/test_mcp_handshake.py::test_a_request_the_server_never_reads_fails_within_the_timeout_and_the_server_is_stopped`,
   and `skills/update-coding-agent-skills/scripts/test_remote_refs.py::test_the_git_directory_lookup_after_an_answered_failure_keeps_the_callers_time_limit`
   with `skills/update-coding-agent-skills/scripts/test_remote_refs.py::test_a_failure_git_did_not_answer_makes_no_further_git_call`,
-  which hold the lookup made while a failure is classified to the caller's limit, and to the failures it can change
+  which hold the lookup made while a failure is classified to the caller's limit, and to the failures it can change;
+  and, for a workflow job whose later steps run after a failure, such as a run record's upload,
+  `tests/validation/test_workflows.py::test_a_job_with_a_step_run_after_a_failure_bounds_every_step_within_its_own_limit`,
+  which holds every step to a limit of its own, the limits together inside the job's
 - **Search for:** `deadline` or `time_left` in a module whose functions start a process with a fixed `timeout=` while a
   caller holds a deadline; a loop that looks at the clock once per item while
   each item's work starts processes; a deadline set after work it promises to bound has begun; a loop that gathers
