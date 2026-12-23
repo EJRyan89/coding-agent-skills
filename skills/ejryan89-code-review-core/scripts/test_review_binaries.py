@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import review_binaries
 from review_binaries import Deletion
+from test_git_client import signed_commit
 
 ADDED = (
     "diff --git a/native/Foo.Interop.dll b/native/Foo.Interop.dll\nnew file mode 100644\nindex 0000000..1111111\n"
@@ -245,19 +246,7 @@ def test_the_checkout_route_names_a_signed_deletion_by_its_commit_where_the_log_
     base = git(tmp_path, "rev-parse", "HEAD")
     git(tmp_path, "rm", "-q", "Foo.dll")
     tree = git(tmp_path, "write-tree")
-    signed = (
-        f"tree {tree}\nparent {base}\nauthor a <a@example.com> 1700000000 +0000\n"
-        "committer a <a@example.com> 1700000000 +0000\n"
-        "gpgsig -----BEGIN SSH SIGNATURE-----\n U1NIU0lH\n -----END SSH SIGNATURE-----\n\nremove Foo\n"
-    )
-    removed = subprocess.run(
-        ["git", "hash-object", "-t", "commit", "-w", "--stdin"],
-        cwd=tmp_path,
-        input=signed,
-        check=True,
-        capture_output=True,
-        encoding="utf-8",
-    ).stdout.strip()
+    removed = signed_commit(tmp_path, tree, base, "remove Foo")
     assert "No signature" in git(tmp_path, "log", "-1", "--format=%H", removed), "the setting shows signatures"
     answers = review_binaries.checkout_deletions(tmp_path, base, removed, ["Foo.dll"])
     assert answers == {"Foo.dll": Deletion("yes", removed)}

@@ -8,6 +8,7 @@ import errno
 import inspect
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -641,10 +642,30 @@ AWKWARD_NAMES = ("line\nbreak.py", "modülé.py")
 
 
 def plumbing(root: Path, *arguments: str, data: bytes = b"") -> str:
-    """What a git plumbing command run in `root` prints, given `data` as its stdin, stripped."""
+    """What a git plumbing command run in `root` prints, given `data` as its stdin, stripped. A command git fails
+    raises an AssertionError naming what git printed on stderr, which a CalledProcessError leaves out."""
     identity = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com"]
-    done = subprocess.run(["git", "-C", str(root), *identity, *arguments], input=data, capture_output=True, check=True)
+    done = subprocess.run(["git", "-C", str(root), *identity, *arguments], input=data, capture_output=True, check=False)
+    if done.returncode != 0:
+        raise AssertionError(f"git {' '.join(arguments)} exited {done.returncode}: {done.stderr.decode('utf-8')}")
     return done.stdout.decode("utf-8").strip()
+
+
+# The header of a commit signed with SSH, which no program verifies here, so a log that shows signatures prints a line
+# about it before the commit.
+SSH_SIGNATURE = "gpgsig -----BEGIN SSH SIGNATURE-----\n U1NIU0lH\n -----END SSH SIGNATURE-----\n"
+
+
+def signed_commit(root: Path, tree: str, parent: str, message: str) -> str:
+    """Write, in `root`, a commit of `tree` on `parent` with `message` that carries SSH_SIGNATURE, and return it.
+
+    The object is given to git as bytes, since text written to a process's stdin on Windows ends each line with a
+    carriage return, which git refuses in a commit's headers."""
+    body = (
+        f"tree {tree}\nparent {parent}\nauthor a <a@example.com> 1700000000 +0000\n"
+        f"committer a <a@example.com> 1700000000 +0000\n{SSH_SIGNATURE}\n{message}\n"
+    )
+    return plumbing(root, "hash-object", "-t", "commit", "-w", "--stdin", data=body.encode("utf-8"))
 
 
 def awkward_history(root: Path) -> tuple[str, str]:
@@ -660,6 +681,34 @@ def awkward_history(root: Path) -> tuple[str, str]:
         parents = [option for commit in commits for option in ("-p", commit)]
         commits.append(plumbing(root, "commit-tree", tree, *parents, "-m", "commit"))
     return commits[0], commits[1]
+
+
+class FixtureTests(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="git-client-fixture-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        plumbing(self.root, "init", "--quiet")
+
+    def test_a_signed_commit_is_written_as_given_with_no_carriage_return_on_any_platform(self) -> None:
+        tree = plumbing(self.root, "mktree")
+        parent = plumbing(self.root, "commit-tree", tree, "-m", "start")
+        commit = signed_commit(self.root, tree, parent, "Fix a thing (#2)")
+        written = subprocess.run(
+            ["git", "-C", str(self.root), "cat-file", "commit", commit], capture_output=True, check=True
+        ).stdout
+        self.assertNotIn(b"\r", written)
+        self.assertEqual(
+            f"tree {tree}\nparent {parent}\nauthor a <a@example.com> 1700000000 +0000\n"
+            f"committer a <a@example.com> 1700000000 +0000\n{SSH_SIGNATURE}\nFix a thing (#2)\n".encode(),
+            written,
+        )
+
+    def test_a_command_git_refuses_names_what_git_printed(self) -> None:
+        with self.assertRaisesRegex(
+            AssertionError, r"git hash-object -t commit -w --stdin exited 128: (?s:.*)malformed"
+        ):
+            plumbing(self.root, "hash-object", "-t", "commit", "-w", "--stdin", data=b"tree nothing\r\n\nm\n")
 
 
 class NulListingTests(unittest.TestCase):

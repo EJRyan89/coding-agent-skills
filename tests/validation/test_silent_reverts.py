@@ -27,6 +27,7 @@ import silent_reverts
 import text_lines
 from git_client import MISSING_GIT, GitError, GitResult
 from silent_reverts import Revert, declarations, find_reverts, silent_revert_problems
+from test_git_client import signed_commit
 from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
 from test_text_reading import LINE_HELPERS, assert_reads_per_character
 from validation_support import REPOSITORY_ROOT
@@ -248,20 +249,7 @@ class SilentRevertFixture(unittest.TestCase):
         self.git("add", "-A")
         tree = self.git("write-tree")
         parent = self.git("rev-parse", "HEAD")
-        body = (
-            f"tree {tree}\nparent {parent}\nauthor a <a@example.com> 1700000000 +0000\n"
-            "committer a <a@example.com> 1700000000 +0000\n"
-            "gpgsig -----BEGIN SSH SIGNATURE-----\n U1NIU0lH\n -----END SSH SIGNATURE-----\n\n"
-            f"{message}\n"
-        )
-        written = subprocess.run(
-            ["git", "-C", str(self.root), "hash-object", "-t", "commit", "-w", "--stdin"],
-            input=body,
-            check=True,
-            capture_output=True,
-            encoding="utf-8",
-        )
-        commit = written.stdout.strip()
+        commit = signed_commit(self.root, tree, parent, message)
         self.git("update-ref", "refs/heads/main", commit)
         self.git("reset", "-q", "--hard", commit)
         return commit

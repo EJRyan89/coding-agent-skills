@@ -27,6 +27,7 @@ import text_lines
 from fixture_template import FixtureTemplate, remove_tree, repository_shape
 from github_client import CommandResult, GitHubClient
 from markdown_sections import markdown_section
+from test_git_client import signed_commit
 from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
 from test_text_reading import LINE_HELPERS, assert_reads_per_character
 
@@ -432,20 +433,7 @@ class RangeEntriesTests(FixtureRepository):
         self.git("add", ".")
         tree = self.git("write-tree").strip()
         parent = self.git("rev-parse", "HEAD").strip()
-        body = (
-            f"tree {tree}\nparent {parent}\nauthor a <a@example.com> 1700000000 +0000\n"
-            "committer a <a@example.com> 1700000000 +0000\n"
-            "gpgsig -----BEGIN SSH SIGNATURE-----\n U1NIU0lH\n -----END SSH SIGNATURE-----\n\n"
-            f"{subject}\n"
-        )
-        written = subprocess.run(
-            ["git", "-C", str(self.root), "hash-object", "-t", "commit", "-w", "--stdin"],
-            input=body,
-            check=True,
-            capture_output=True,
-            encoding="utf-8",
-        )
-        commit = written.stdout.strip()
+        commit = signed_commit(self.root, tree, parent, subject)
         self.git("reset", "-q", "--hard", commit)
         return commit
 
