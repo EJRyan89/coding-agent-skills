@@ -1124,7 +1124,9 @@ class CommandLineTests(unittest.TestCase):
         data = json.loads("\n".join(lines))
         self.assertEqual(1, code)
         self.assertEqual(("unconfigured", 1), (data["authority"], data["exitCode"]))
-        self.assertEqual({"repository", "authority", "scopeStatus", "exitCode", "findings", "review"}, set(data))
+        self.assertEqual(
+            {"repository", "root", "authority", "scopeStatus", "exitCode", "findings", "review"}, set(data)
+        )
 
     def test_a_json_report_is_printed_as_format_json_writes_it_with_nothing_after(self) -> None:
         (self.root / ".git").mkdir()
@@ -3162,9 +3164,12 @@ class OutputFormatTests(unittest.TestCase):
 
     def test_json_output_is_two_space_indented_in_its_fields_order_with_text_past_ascii_kept(self) -> None:
         # references/report-schema.md documents the report, which a person reads, so its bytes are fixed.
-        result = dataclasses.replace(audit.audit(self.root), repository="C:/caf\u00e9", findings=[], review=[])
+        result = dataclasses.replace(
+            audit.audit(self.root), repository="caf\u00e9", root="C:/caf\u00e9", findings=[], review=[]
+        )
         self.assertEqual(
-            '{\n  "repository": "C:/caf\u00e9",\n  "authority": "conforming",\n  "scopeStatus": '
+            '{\n  "repository": "caf\u00e9",\n  "root": "C:/caf\u00e9",\n'
+            '  "authority": "conforming",\n  "scopeStatus": '
             + json.dumps(result.scope_status)
             + ',\n  "exitCode": 0,\n  "findings": [],\n  "review": []\n}\n',
             audit.format_json(result),
@@ -3241,7 +3246,7 @@ class OutputFormatTests(unittest.TestCase):
     def test_json_output_has_no_summary(self) -> None:
         data = json.loads(audit.format_json(audit.audit(self.root)))
         self.assertEqual(
-            {"repository", "authority", "scopeStatus", "exitCode", "findings", "review"},
+            {"repository", "root", "authority", "scopeStatus", "exitCode", "findings", "review"},
             set(data),
         )
         self.assertNotIn("SUMMARY", audit.format_json(audit.audit(self.root)))
@@ -5466,6 +5471,7 @@ class ReportSchemaReferenceTests(unittest.TestCase):
     def _example(self) -> audit.AuditResult:
         return audit.AuditResult(
             repository="{repo_name}",
+            root="{repo_root}",
             authority="conforming",
             scope_status="independently-derived",
             findings=[
@@ -10840,3 +10846,88 @@ def test_a_frontmatter_entry_is_matched_as_the_lazy_pattern_matched_it() -> None
                 method,
                 line,
             )
+
+
+class RootSearchTests(unittest.TestCase):
+    """Without --root, the engine audits the repository holding the folder it starts in: the nearest folder, that one
+    or one above it, whose .git is a checkout's. A .git that leads out, or that cannot be examined, stops the search
+    there, never passing to a folder above it, and with none the run fails naming the folder it started in."""
+
+    @override
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.repo = Path(self.temp.name).resolve() / "repo with spaces"
+        (self.repo / ".git").mkdir(parents=True)
+        self.deeper = self.repo / "src" / "deep"
+        self.deeper.mkdir(parents=True)
+        self.addCleanup(os.chdir, Path.cwd())
+
+    def _main(self, start: Path, *arguments: str) -> tuple[int, list[str]]:
+        os.chdir(start)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), mock.patch.object(sys, "argv", ["audit_ai_config.py", *arguments]):
+            code = audit.main()
+        return code, output.getvalue().splitlines()
+
+    def test_a_run_started_below_the_repository_audits_it_and_the_json_names_its_root(self) -> None:
+        # Before, the root defaulted to the folder the run started in, so a session in a subfolder was refused and the
+        # skill asked git for the top level first.
+        self.assertEqual((self.repo, None), audit.enclosing_checkout(self.deeper))
+        self.assertEqual((self.repo, None), audit.enclosing_checkout(self.repo))
+        code, lines = self._main(self.deeper, "--json")
+        report = json.loads("\n".join(lines))
+        self.assertEqual("repo with spaces", report["repository"])
+        self.assertEqual(str(self.repo), report["root"])
+        self.assertEqual(report["exitCode"], code)
+
+    def test_the_nearest_checkout_is_the_one_audited(self) -> None:
+        inner = self.repo / "vendor" / "inner"
+        (inner / "lib").mkdir(parents=True)
+        (inner / ".git").write_text("gitdir: ../../.git/modules/inner\n", encoding="utf-8")
+        self.assertEqual((inner, None), audit.enclosing_checkout(inner / "lib"))
+
+    def test_a_git_that_leads_out_stops_the_search_where_it_is(self) -> None:
+        middle = self.repo / "middle"
+        outside = _outside_folder(self)
+        _link_directory(outside, middle / ".git")
+        (middle / "sub").mkdir()
+        refusal = (
+            f"{middle} is not a Git repository the audit reads: its .git is a link that leads out of the repository, "
+            "which the audit does not follow"
+        )
+        self.assertEqual((middle, refusal), audit.enclosing_checkout(middle / "sub"))
+        self.assertEqual((1, [f"FAILED {refusal}"]), self._main(middle / "sub", "--relay"))
+
+    def test_a_git_that_cannot_be_examined_stops_the_search_where_it_is(self) -> None:
+        error = PermissionError(errno.EACCES, "injected: the .git cannot be examined")
+        anything_at = audit.anything_at
+
+        def failing(root: Path, path: Path) -> bool:
+            if path == self.repo / "src" / ".git":
+                raise error
+            return anything_at(root, path)
+
+        with mock.patch.object(audit, "anything_at", side_effect=failing):
+            self.assertEqual(
+                (self.repo / "src", f"{self.repo / 'src'} could not be examined for a .git: {error}"),
+                audit.enclosing_checkout(self.deeper),
+            )
+
+    def test_with_no_checkout_in_the_folder_or_above_it_the_run_fails_naming_the_folder(self) -> None:
+        # Every folder is judged to hold no .git, so the result does not depend on what is above the temporary folder.
+        absent = mock.patch.object(
+            audit, "not_a_checkout", side_effect=lambda folder: f"{folder} is not a Git repository (no .git found)"
+        )
+        failed = f"{self.deeper} is in no Git repository (no .git in it or a folder above it)"
+        with absent:
+            self.assertEqual((self.deeper, failed), audit.enclosing_checkout(self.deeper))
+            for output in ("--relay", "--json"):
+                with self.subTest(output=output):
+                    self.assertEqual((1, [f"FAILED {failed}"]), self._main(self.deeper, output))
+
+    def test_a_root_given_is_never_searched_from(self) -> None:
+        self.assertEqual(
+            (1, [f"FAILED {self.repo / 'src'} is not a Git repository (no .git found)"]),
+            self._main(self.repo, "--relay", "--root", str(self.repo / "src")),
+        )

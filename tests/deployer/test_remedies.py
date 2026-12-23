@@ -30,6 +30,7 @@ from harness import (
     forward,
     install_entry,
     journal_line,
+    lock_file_released,
     make_directory_link,
     manual_steps,
     probe_returning,
@@ -1012,7 +1013,7 @@ class LockRemedyTests(RemedyTestCase):
             f"ERROR: Could not make the deployment lock's record: {forward(self.lock_dir)}: Access is denied\n",
             result.output,
         )
-        self.assertFalse(self.paths.lock_file.exists())
+        self.assertTrue(lock_file_released(self.paths.lock_file))
 
     def test_a_record_an_older_deployer_makes_meanwhile_says_to_wait(self) -> None:
         self.fixture()

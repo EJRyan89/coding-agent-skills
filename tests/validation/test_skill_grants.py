@@ -174,29 +174,45 @@ class SkillGrantsFixtures(unittest.TestCase):
 
     def test_tool_grant_policy_holds_a_sessions_grants_to_the_skill_grant_rules(self) -> None:
         # A grant a tool passes with --allowedTools pre-approves its commands for the whole session, so a * that
-        # continues a script's path matches any file named like it there too; a quoted path ends before the *.
+        # continues a script's path matches any file named like it there too; a quoted path ends before the *. The
+        # grants pass as one value, tools.claude_grants.grant_list's, which joins a list of them or a module
+        # function's.
         wildcard = 'python -B "*review_pipeline.py" validate-result --run *'
         exact = '{PYTHON} -B "{folder}review_pipeline.py" validate-result --run *'
+        imported = "from tools.claude_grants import grant_list\n"
         start = 'command = [\n    "claude",\n    "--allowedTools",\n'
         tools = {
-            "wildcard": f"{start}    'Bash({wildcard})',\n    'PowerShell({wildcard})',\n    \"--model\",\n]\n",
+            "wildcard": (
+                f"{imported}{start}    grant_list(['Bash({wildcard})', 'PowerShell({wildcard})']),\n"
+                '    "--model",\n]\n'
+            ),
             "exact": (
+                "from tools import claude_grants\n"
                 "def grants(folder):\n"
                 '    """The grants, each script by its quoted path."""\n'
                 f"    return [f'Bash({exact})', f'PowerShell({exact})']\n"
-                f"{start}    *grants('C:/home/'),\n]\n"
+                f"{start}    claude_grants.grant_list(grants('C:/home/')),\n]\n"
             ),
             "one_shell": f"PYTHON = 'python'\n{start}    f'Bash({exact})',\n]\n",
             "built": (
-                f"COMMANDS = ('{wildcard}',)\nSHELLS = ('Bash', 'PowerShell')\n"
-                f"{start}    *(f'{{tool}}({{command}})' for command in COMMANDS for tool in SHELLS),\n]\n"
+                f"{imported}COMMANDS = ('{wildcard}',)\nSHELLS = ('Bash', 'PowerShell')\n"
+                f"{start}    grant_list(f'{{tool}}({{command}})' for command in COMMANDS for tool in SHELLS),\n]\n"
             ),
             "helper": (
-                "def grants():\n"
+                f"{imported}def grants():\n"
                 "    script = 'review_pipeline.py'\n"
                 "    return [f'Bash(python -B \"{script}\" *)', f'PowerShell(python -B \"{script}\" *)']\n"
-                f"{start}    *grants(),\n]\n"
+                f"{start}    grant_list(grants()),\n]\n"
             ),
+            # Several values, or a starred call that spreads into several, are the form Claude Code stops a launch on.
+            "several": f"{start}    'Read',\n    'Agent',\n    '--model',\n]\n",
+            "spread": f"def grants():\n    return ['Read', 'Agent']\n{start}    *grants(),\n]\n",
+            # A grant_list the module defines itself is not tools.claude_grants', so it joins nothing this reads.
+            "lookalike": f"def grant_list(grants):\n    return ' '.join(grants)\n{start}    grant_list(['Read']),\n]\n",
+            # The option given last, with no value after it, passes nothing.
+            "last": f"{start}]\n",
+            # A grant_list call with any argument but its one list is not the form this reads.
+            "keyword": f"{imported}{start}    grant_list(['Read'], extra=1),\n]\n",
         }
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -206,20 +222,90 @@ class SkillGrantsFixtures(unittest.TestCase):
         def unreadable(tool: str, line: int, source: str) -> str:
             return (
                 f"tools/{tool}.py:{line} passes {source} to --allowedTools, which this policy cannot read as "
-                f"grants; write each grant as a string or an f-string, or return them from a function of the module; "
-                f"see {GRANTS_DOC}"
+                f"grants; write each grant as a string or an f-string, in a list grant_list joins or returned from a "
+                f"function of the module; see {GRANTS_DOC}"
+            )
+
+        def several(tool: str, line: int, sources: str) -> str:
+            return (
+                f"tools/{tool}.py:{line} passes {sources} to --allowedTools as separate values, which Claude Code "
+                f"stops a launch on for some lists; join the grants into one value with "
+                f"tools.claude_grants.grant_list; see {GRANTS_DOC}"
             )
 
         self.assertEqual(
             [
-                unreadable("built", 5, "*(f'{tool}({command})' for command in COMMANDS for tool in SHELLS)"),
-                unreadable("helper", 6, "*grants()"),
+                unreadable("built", 6, "(f'{tool}({command})' for command in COMMANDS for tool in SHELLS)"),
+                unreadable("helper", 7, "grants()"),
+                unreadable("keyword", 4, "grant_list(['Read'], extra=1)"),
+                f"tools/last.py:3 passes no value to --allowedTools; give it the grants as one value with "
+                f"tools.claude_grants.grant_list; see {GRANTS_DOC}",
+                unreadable("lookalike", 5, "grant_list(['Read'])"),
                 f"tools/one_shell.py:4 grants Bash({exact}) in one shell only; see {GRANTS_DOC}",
+                several("several", 3, "'Read', 'Agent'"),
+                several("spread", 5, "*grants()"),
                 *(
-                    f"tools/wildcard.py:3 grants {shell}({wildcard}), whose * continues a path, so it reaches every "
+                    f"tools/wildcard.py:4 grants {shell}({wildcard}), whose * continues a path, so it reaches every "
                     f"skill's scripts through ..; grant each script by name; see {GRANTS_DOC}"
                     for shell in ("Bash", "PowerShell")
                 ),
+            ],
+            found,
+        )
+
+    def test_tool_grant_policy_reads_each_spelling_of_each_tool_option_and_refuses_a_value_fused_to_one(self) -> None:
+        # claude --help lists --allowedTools and --allowed-tools for the grants, --disallowedTools and
+        # --disallowed-tools for the tools a session may not use, and --tools for the built-in tools it has, each
+        # taking its list the same way, so each spelling takes one value; only the grants are held to the pattern
+        # rules, since naming a tool to deny or to have approves nothing. An option fused to its value by = is a form
+        # this does not read, so it is refused rather than passed.
+        wildcard = 'python -B "*review_pipeline.py" validate-result --run *'
+        imported = "from tools.claude_grants import grant_list\n"
+
+        def command(*items: str) -> str:
+            return "command = [\n    'claude',\n" + "".join(f"    {item},\n" for item in items) + "]\n"
+
+        tools = {
+            "hyphenated": imported
+            + command("'--allowed-tools'", f"grant_list(['Bash({wildcard})', 'PowerShell({wildcard})'])"),
+            "fused": command("'--allowedTools=Read'"),
+            "fused_hyphenated": command("f'--allowed-tools={GRANTS}'"),
+            "denied": command("'--disallowedTools'", "'Workflow'", "'--allowedTools'", "'Read'"),
+            "denied_several": command("'--disallowedTools'", "'Workflow'", "'Agent'"),
+            "denied_last": command("'--disallowed-tools'"),
+            "denied_fused": command("'--disallowedTools=Workflow'"),
+            # --tools, the built-in tools a session has, takes its list the same way.
+            "tools_several": command("'--tools'", "'Bash'", "'Read'"),
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(root, {f"tools/{tool}.py": text for tool, text in tools.items()})
+            found = tool_grant_problems(root)
+
+        def fused(tool: str, text: str, option: str) -> str:
+            return (
+                f"tools/{tool}.py:3 passes {text!r} to Claude Code, {option} fused to its value by =, which this "
+                f"policy cannot read; give {option} its one value as the item after it; see {GRANTS_DOC}"
+            )
+
+        self.assertEqual(
+            [
+                fused("denied_fused", "--disallowedTools=Workflow", "--disallowedTools"),
+                f"tools/denied_last.py:3 passes no value to --disallowed-tools; give it the tools as one value with "
+                f"tools.claude_grants.grant_list; see {GRANTS_DOC}",
+                f"tools/denied_several.py:3 passes 'Workflow', 'Agent' to --disallowedTools as separate values, which "
+                f"Claude Code stops a launch on for some lists; join the tools into one value with "
+                f"tools.claude_grants.grant_list; see {GRANTS_DOC}",
+                fused("fused", "--allowedTools=Read", "--allowedTools"),
+                fused("fused_hyphenated", "--allowed-tools={GRANTS}", "--allowed-tools"),
+                *(
+                    f"tools/hyphenated.py:4 grants {shell}({wildcard}), whose * continues a path, so it reaches "
+                    f"every skill's scripts through ..; grant each script by name; see {GRANTS_DOC}"
+                    for shell in ("Bash", "PowerShell")
+                ),
+                f"tools/tools_several.py:3 passes 'Bash', 'Read' to --tools as separate values, which Claude Code "
+                f"stops a launch on for some lists; join the tools into one value with tools.claude_grants.grant_list; "
+                f"see {GRANTS_DOC}",
             ],
             found,
         )
@@ -230,8 +316,9 @@ class SkillGrantsFixtures(unittest.TestCase):
             "broken": "def broken(:\n",
             # A tool after the one that does not parse is still read.
             "wildcard": (
-                f"command = [\n    'claude',\n    '--allowedTools',\n    'Bash({wildcard})',\n"
-                f"    'PowerShell({wildcard})',\n]\n"
+                "from tools.claude_grants import grant_list\n"
+                f"command = [\n    'claude',\n    '--allowedTools',\n    grant_list(['Bash({wildcard})',"
+                f" 'PowerShell({wildcard})']),\n]\n"
             ),
         }
         with tempfile.TemporaryDirectory() as temporary:
@@ -244,7 +331,7 @@ class SkillGrantsFixtures(unittest.TestCase):
             [
                 f"tools/broken.py {raised.exception}",
                 *(
-                    f"tools/wildcard.py:3 grants {shell}({wildcard}), whose * continues a path, so it reaches every "
+                    f"tools/wildcard.py:4 grants {shell}({wildcard}), whose * continues a path, so it reaches every "
                     f"skill's scripts through ..; grant each script by name; see {GRANTS_DOC}"
                     for shell in ("Bash", "PowerShell")
                 ),

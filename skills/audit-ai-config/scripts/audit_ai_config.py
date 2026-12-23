@@ -10,6 +10,9 @@ produced one.
 Usage:
     python audit_ai_config.py [--json | --relay] [--provenance] [--root <path>]
 
+Without --root, the root is the nearest of the working directory and the folders above it that holds a .git, as
+enclosing_checkout finds it; with none, the run fails naming the working directory.
+
 A --root holding `..` is taken by its text, each `..` dropping the name before it, before the repository's reader is
 bound to it. An absolute one is read as written, as a shell's cd reads it. A relative one is first joined to the
 process's working directory, which can differ from a shell's cd when the shell reached its directory through a link:
@@ -233,6 +236,7 @@ class ReviewFile:
 @dataclass
 class AuditResult:
     repository: str = ""
+    root: str = ""
     authority: str = "unknown"
     scope_status: str = "not-applicable"
     findings: list[Finding] = field(default_factory=list)
@@ -5220,7 +5224,7 @@ def examined_root(root: Path) -> Path:
 def audit(root: Path) -> AuditResult:
     """Run all audit checks and return the result."""
     root = examined_root(root)
-    result = AuditResult(repository=root.name)
+    result = AuditResult(repository=root.name, root=str(root))
 
     # Step 1: Inventory
     result.findings.extend(check_inventory(root))
@@ -5472,6 +5476,7 @@ def format_relay(result: AuditResult, sources: dict[str, tuple[Source, ...]] | N
 def format_json(result: AuditResult, sources: dict[str, tuple[Source, ...]] | None = None) -> str:
     output: dict[str, Any] = {
         "repository": result.repository,
+        "root": result.root,
         "authority": result.authority,
         "scopeStatus": _validated_scope_status(result.scope_status),
         "exitCode": result.exit_code,
@@ -5511,7 +5516,26 @@ def not_a_checkout(root: Path) -> str | None:
         checkout = anything_at(root, marker)
     except OSError as error:
         return f"{root} could not be examined for a .git: {error}"
-    return None if checkout else f"{root} is not a Git repository (no .git found)"
+    return None if checkout else f"{root} {NO_CHECKOUT}"
+
+
+# not_a_checkout's reason for a folder with no .git at all, the one reason the search for a repository passes upward.
+NO_CHECKOUT = "is not a Git repository (no .git found)"
+
+
+def enclosing_checkout(start: Path) -> tuple[Path, str | None]:
+    """The repository holding the absolute folder `start`: the nearest of it and the folders above it whose .git is a
+    checkout's, with None; or the folder where the search stopped, with why. Each folder is judged as `--root` is, by
+    not_a_checkout, which reads only its .git entry's own metadata. Only a folder with no .git passes to the one above:
+    a .git that leads out of its folder, or that cannot be examined, stops the search there, since one above may be
+    another repository the user did not mean. With none up to the file system's root, the reason names `start`."""
+    for folder in (start, *start.parents):
+        refusal = not_a_checkout(folder)
+        if refusal is None:
+            return folder, None
+        if refusal != f"{folder} {NO_CHECKOUT}":
+            return folder, refusal
+    return start, f"{start} is in no Git repository (no .git in it or a folder above it)"
 
 
 def main() -> int:
@@ -5536,15 +5560,16 @@ def main() -> int:
     parser.add_argument(
         "--root",
         type=Path,
-        default=Path.cwd(),
-        help="repository root (defaults to current directory)",
+        help="repository root (defaults to the repository holding the current directory)",
     )
     args = parser.parse_args()
-    # A root holding `..` is made absolute with each `..` taken as text before a reader is bound to it, since the reader
-    # refuses a `..` that climbs above its tree; any other spelling is kept as given.
-    root = lexical_absolute(args.root) if ".." in args.root.parts else args.root
-
-    refusal = not_a_checkout(root)
+    if args.root is None:
+        root, refusal = enclosing_checkout(Path.cwd())
+    else:
+        # A root holding `..` is made absolute with each `..` taken as text before a reader is bound to it, since the
+        # reader refuses a `..` that climbs above its tree; any other spelling is kept as given.
+        root = lexical_absolute(args.root) if ".." in args.root.parts else args.root
+        refusal = not_a_checkout(root)
     if refusal is not None:
         print(single_line(f"FAILED {refusal}"))
         return 1

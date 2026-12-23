@@ -1,6 +1,6 @@
 # Audit Policy
 
-What the audit engine checks and why. Each check maps to a function in `scripts/audit_ai_config.py`; the `check` column of a finding names it. `provenance.json` names, for each check, the published page and the passage it rests on, or this source's decision where no page governs it. Agents run the engine rather than repeating these checks by hand. `generated-layout.md` describes the generated files and manifest that the generator scheme's own checks expect.
+What the audit engine checks and why. Each check maps to a function in `scripts/audit_ai_config.py`; the `check` column of a finding names it. `provenance.json` names, for each check, the published page and the passage it rests on, or this source's decision where no page governs it. `generated-layout.md` describes the generated files and manifest that the generator scheme's own checks expect.
 
 ## Contents
 
@@ -13,7 +13,7 @@ What the audit engine checks and why. Each check maps to a function in `scripts/
 
 ## Read-Only Safety Model
 
-The engine never writes, modifies, or deletes files. It does not run generators, tests, hooks, MCP servers, package installers, authentication commands, or autofix modes, and it makes no network requests. All parsing is static. An MCP server can mutate external state even when the audit writes no files, so the handshake in `scripts/mcp_handshake.py` and the generator's `--check` are a separate opt-in step that needs explicit user authorization.
+The engine never writes, modifies, or deletes files. It does not run generators, tests, hooks, MCP servers, package installers, authentication commands, or autofix modes, and it makes no network requests. All parsing is static. Without `--root`, the engine looks for the repository from the folder it was started in, upward: in that folder and each folder above it, it reads only its `.git` entry's own metadata, never a file, until it finds one, and it reads nothing else outside the repository. The handshake in `scripts/mcp_handshake.py` and the generator's `--check` are not part of the engine: an MCP server can mutate external state even when the audit writes no files.
 
 ## Order of Checks
 
