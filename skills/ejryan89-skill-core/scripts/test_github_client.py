@@ -560,6 +560,17 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(("sso_partial", []), (context.exception.kind, sleeper.waits))
         self.assertIn("21955855", str(context.exception))
 
+    def test_an_sso_header_listing_many_organizations_is_one_bounded_line(self) -> None:
+        organizations = ",".join(str(21955855 + index) for index in range(200))
+        stdout = f"HTTP/2.0 200 OK\r\nX-Github-Sso: partial-results; organizations={organizations}\r\n\r\n{{}}"
+        client, _sleeper = client_for(scripted(ok(stdout))[0])
+        with self.assertRaises(GitHubError) as context:
+            client.run(["api", "search/issues?q=x"], headers=True)
+        message = str(context.exception)
+        self.assertTrue(message.startswith("GitHub omitted results from organizations this token is not"), message)
+        self.assertIn("21955855", message)
+        self.assertLessEqual(len(message), REASON_CHARACTERS + len("..."))
+
     def test_a_pacer_sees_every_attempt_in_order(self) -> None:
         events: list[str] = []
 

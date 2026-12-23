@@ -696,8 +696,10 @@ class GitHubClient:
         sso = response.headers.get("x-github-sso", "")
         if "partial-results" in sso.casefold():
             raise GitHubError(
-                "GitHub omitted results from organizations this token is not SSO-authorized for "
-                f"({sso}); authorize the token for SSO and rerun",
+                reason_line(
+                    "GitHub omitted results from organizations this token is not SSO-authorized for "
+                    f"({sso}); authorize the token for SSO and rerun"
+                ),
                 kind="sso_partial",
             )
         if result.returncode != 0:
