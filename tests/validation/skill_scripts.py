@@ -442,6 +442,9 @@ NAMING_OPTIONS = {"printf": "v", "wait": "p"}
 # What opens arithmetic in a word, (( )), $(( )), and $[ ], whose expression Bash evaluates, assignments included.
 ARITHMETIC_OPENERS = ("$((", "$[", "((")
 SOURCE_BUILTINS = frozenset({".", "source"})
+# The builtins a command may bind a variable through, or run a builtin through, which a variable the script assigns
+# one of these names makes a command word name.
+BINDING_BUILTINS = DECLARATION_NAMES | NAMING_BUILTINS | SOURCE_BUILTINS | set(NAMING_OPTIONS) | {"builtin", "command"}
 # Whether the script each shell_commands call reads, or one that runs it as eval or a trap does, binds BASH.
 _BASH_BOUND: list[bool] = []
 
@@ -465,13 +468,17 @@ def binds_running_bash(text: str, read: list[Command]) -> bool:
     program the word names, as bash; no repository script writes any of them: arithmetic that evaluates a variable's
     value as an expression, as `y=BA$s=1; : $((y))`, or a value assigned to a variable declared integer; the operands
     of `[[ ]]`'s arithmetic tests, as -eq; an array subscript, and a substring's offset or length, holding a name
-    only running settles; a printf or wait option word only running settles wholly, as `printf "$format"`; and an
-    ANSI-C string whose escapes spell the name, as `declare $'\\x42ASH'=x`, whose text the grammar does not decode."""
+    only running settles; a printf or wait option word only running settles wholly, as `printf "$format"`; an ANSI-C
+    string whose escapes spell the name, as `declare $'\\x42ASH'=x`, whose text the grammar does not decode; and a
+    builtin named by a variable the script computes or never assigns, as `"$b" "BA$x"` with b from the environment,
+    since failing closed there would refuse every program a variable names, as update.sh's "$PYTHON"; one the script
+    assigns a builtin's name, as `b=read`, binds (_builtin_variables)."""
     if INDIRECTION in text:
         return True
     programs = sum(_running_bash_programs(command) for command in read if isinstance(command, Simple))
     if len(NAMES_RUNNING_BASH.findall(text)) != programs:
         return True
+    builtins = _builtin_variables(read)
     for command in read:
         words = expanded_words(command)
         if any(_computes_in_arithmetic(word.raw) or NAMES_RUNNING_BASH.search(_unquoted(word)) for word in words):
@@ -479,9 +486,21 @@ def binds_running_bash(text: str, read: list[Command]) -> bool:
         bodies = [document.body for document in here_documents(command)]
         if any(_computes_in_arithmetic(body) or NAMES_RUNNING_BASH.search(_unescaped(body)) for body in bodies):
             return True
-        if isinstance(command, Simple) and _simple_binds_running_bash(command):
+        if isinstance(command, Simple) and _simple_binds_running_bash(command, builtins):
             return True
     return False
+
+
+def _builtin_variables(read: list[Command]) -> set[str]:
+    """The variables a script assigns, before a command or as a declaration's argument, a value naming one of the
+    BINDING_BUILTINS, as `b=read`."""
+    named: set[str] = set()
+    for command in (command for command in read if isinstance(command, Simple)):
+        for assignment in (word.assignment for word in command.words if word.assignment is not None):
+            value = assignment.value
+            if all(part.kind == "text" for part in value) and "".join(part.text for part in value) in BINDING_BUILTINS:
+                named.add(assignment.name)
+    return named
 
 
 def _unquoted(word: Word) -> str:
@@ -517,13 +536,18 @@ def _running_bash_programs(command: Simple) -> int:
     return 0
 
 
-def _simple_binds_running_bash(command: Simple) -> bool:
-    """Whether a simple command may bind BASH by a name binds_running_bash cannot read in its text."""
+def _simple_binds_running_bash(command: Simple, builtins: set[str]) -> bool:
+    """Whether a simple command may bind BASH by a name binds_running_bash cannot read in its text, or runs, by a
+    command word that is a variable alone, `$b` or `${b}`, quoted or not, one of `builtins`, which the script assigns
+    a builtin's name."""
     prefix = list(itertools.takewhile(lambda word: word.assignment is not None, command.words))
     words = builtin_words(command.words[len(prefix) :])
     if not words:
         return False
     program = settled_text(words[0])
+    parts = [part for part in words[0].parts if part.kind != "text" or part.text]
+    if program is None and len(parts) == 1 and parts[0].kind == "parameter" and parts[0].text in builtins:
+        return True
     if program in SOURCE_BUILTINS:
         return True
     arguments = words[1:]

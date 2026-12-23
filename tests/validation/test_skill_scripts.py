@@ -1964,6 +1964,11 @@ class SkillScriptsFixtures(unittest.TestCase):
             "declare $'BA'SH=./planted",
             "cat <<EOF\n$(( BA$x = 1 ))\nEOF",
             "cat <<EOF\n${BA\\\nSH:=./planted}\nEOF",
+            'b=read\n$b "BA$x"',
+            "b=source\n$b ./settings.sh",
+            'local b=declare\n"$b" "BA$x=./planted"',
+            'b=printf\n${b} -v "BA$x" %s ./planted',
+            'b=builtin\n$b read "BA$x"',
         ]
         for binder in binders:
             with self.subTest(binder):
@@ -1990,6 +1995,8 @@ class SkillScriptsFixtures(unittest.TestCase):
             "(( i = 1 ))",
             ": $(( 1 + 2 ))",
             'wait -p job "$pid"',
+            'PYTHON=python3\n"$PYTHON" -B x',
+            'b=read\n"$b"x',
             'printf "%s" "$text"',
             'local mode=${entry%% *} kind="$other"',
             'unset "$name"',
