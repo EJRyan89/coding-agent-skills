@@ -8,12 +8,14 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -29,6 +31,7 @@ from job_pool import (
     Terminated,
     TimedOut,
     append_step_summary,
+    program_output,
     run_beside,
     run_jobs,
     run_process,
@@ -672,3 +675,54 @@ class RunnerDefaultEnvironment(unittest.TestCase):
         self.assertIn("suite jobs on 3 workers.", output.getvalue())
         self.assertIn("## Repository validation\n", text)
         self.assertIn("**validation passed**", text)
+
+
+# A program that writes to both streams in turn, each write flushed before the next, and fails.
+BOTH_STREAMS = (
+    "import sys\n"
+    "sys.stdout.write('first on stdout\\n'); sys.stdout.flush()\n"
+    "sys.stderr.write('then on stderr\\n'); sys.stderr.flush()\n"
+    "sys.stdout.write('last on stdout\\n'); sys.stdout.flush()\n"
+    "sys.exit(3)\n"
+)
+
+
+def _times_out(arguments: list[str], timeout: float, *, stdout: Any = None, stderr: Any = None, **_: Any) -> Any:
+    """run_bounded as it ends a program past its limit: what the program wrote is on the streams it was given, and the
+    expiry carries what the runner captured itself."""
+    if stdout is not None:
+        stdout.write(b"wrote before its end\n")
+    raise subprocess.TimeoutExpired(arguments, timeout, output=b"captured out", stderr=b"captured err")
+
+
+class ProgramOutputFixtures(unittest.TestCase):
+    def test_both_streams_come_back_merged_in_the_order_written_with_the_exit_status(self) -> None:
+        result = program_output([sys.executable, "-c", BOTH_STREAMS])
+        self.assertEqual(3, result.returncode)
+        self.assertEqual("first on stdout\nthen on stderr\nlast on stdout\n", result.output.replace("\r\n", "\n"))
+
+    def test_a_program_that_writes_nothing_gives_empty_text(self) -> None:
+        result = program_output([sys.executable, "-c", "pass"])
+        self.assertEqual((0, ""), (result.returncode, result.output))
+
+    def test_a_timeout_names_the_whole_command_and_what_the_program_wrote(self) -> None:
+        command = ["program", "--option", "a value"]
+        limit = job_pool.COMMAND_TIMEOUT_SECONDS
+        with mock.patch.object(job_pool, "run_bounded", side_effect=_times_out), self.assertRaises(TimedOut) as raised:
+            program_output(command)
+        self.assertEqual(
+            f"Command timed out after {limit}s and was ended with every process it started: "
+            "program --option a value\nwrote before its end\n",
+            str(raised.exception),
+        )
+
+    def test_a_timeout_in_run_process_reports_what_the_runner_captured_from_each_stream(self) -> None:
+        command = ["program", "--option", "a value"]
+        limit = job_pool.COMMAND_TIMEOUT_SECONDS
+        with mock.patch.object(job_pool, "run_bounded", side_effect=_times_out), self.assertRaises(TimedOut) as raised:
+            run_process(command)
+        self.assertEqual(
+            f"Command timed out after {limit}s and was ended with every process it started: "
+            "program --option a value\ncaptured out\ncaptured err",
+            str(raised.exception),
+        )
