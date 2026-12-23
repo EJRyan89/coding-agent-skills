@@ -91,6 +91,11 @@ LINES_APART_ALLOWED = {
         "each line a caller passes is one recovery reports on its way through the run, a warning or a failed step's "
         "ERROR line, never a refusal's step; assert_unreconciled holds the run's refusal with its steps"
     ),
+    "RecoveryFailureTests."
+    "test_a_leftover_with_no_record_at_the_deletion_name_fails_no_later_rollback_or_finalization": (
+        "the line held_leftover returns is the warning each run gives on its way past a leftover it cannot read, never "
+        "a refusal's step: the run it is checked in succeeds"
+    ),
     "CheckedRemovalTests.assert_stopped_with": (
         "each line a caller passes is a warning recovery reports on its way through the run, never a refusal's step; "
         "assert_unreconciled holds the run's refusal with its steps"
