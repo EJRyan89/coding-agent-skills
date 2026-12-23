@@ -195,6 +195,33 @@ def test_a_path_not_there_is_failed_since_nothing_is_written_to_read(
     assert capsys.readouterr().out == "FAILED\tnew.py is not there\n"
 
 
+def test_a_path_naming_a_tracked_file_in_another_unicode_form_is_failed_as_the_patterns_lister_refuses_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    composed = "docs/caf\u00e9.md"
+    (tmp_path / "docs").mkdir()
+    (tmp_path / composed).write_text("On Linux, run it.\n", encoding="utf-8")
+    decomposed = "docs/cafe\u0301.md"
+    assert platform_siblings.main([decomposed], tmp_path, lambda: [composed]) == 1
+    assert capsys.readouterr().out == (
+        f"FAILED\t{decomposed} is refused: it names the tracked file {composed} in another case or Unicode form;"
+        " give that\n"
+    )
+
+
+def test_the_tracked_files_are_listed_once_however_many_paths_are_given(tmp_path: Path) -> None:
+    calls: list[int] = []
+
+    def tracked() -> list[str]:
+        calls.append(1)
+        return ["a.md", "b.md"]
+
+    for name in ("a.md", "b.md"):
+        (tmp_path / name).write_text("Nothing here.\n", encoding="utf-8")
+    assert platform_siblings.listing(tmp_path, ["a.md", "b.md"], tracked) == [("NOTHING_PAIRED",)]
+    assert calls == [1]
+
+
 def test_git_s_failure_to_list_the_files_ends_with_failed(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     def refuse() -> list[str]:
         raise GitError("not a git repository")

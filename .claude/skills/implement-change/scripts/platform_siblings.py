@@ -4,7 +4,8 @@ platform-specific code or prose finds the advice macOS would get wrong beside it
     platform_siblings.py [<path> ...]
 
 Each path is a file, written from the top of the repository as lessons_patterns.py takes one: refused as written,
-then read with each `\\` as `/` and a `.` part dropped. With no path, every tracked Python and Markdown file is read,
+then read with each `\\` as `/` and a `.` part dropped, and refused when git does not track it as written but it
+names a tracked file in another case or Unicode form. With no path, every tracked Python and Markdown file is read,
 git's `ls-files` run through ejryan89-skill-core's git_client, but those under `tests/fixtures/`, whose scenarios hold
 Linux-only code on purpose, and `docs/upgrade-notes.md`, whose release sections are a record; a path given is read
 whatever it is. A file that is neither Python nor Markdown holds nothing to pair. It is a lister, never a gate: a
@@ -40,8 +41,9 @@ Every line is one fact, its fields tab-separated:
                                     a Markdown sentence, by its block's first line, the terms it names, and its text
     UNREAD <path> <reason>          a file that is not UTF-8 text, or Python that does not parse: nothing is paired
     NOTHING_PAIRED                  no other line was printed
-    FAILED <reason>                 a path is refused, is not a file, is not there, or cannot be examined or read, or
-                                    git could not list the repository's files
+    FAILED <reason>                 a path is refused, names a tracked file in another spelling, is not a file, is
+                                    not there, or cannot be examined or read, or git could not list the repository's
+                                    files
 
 Exit status:
   0  the siblings were listed, none included
@@ -54,6 +56,7 @@ from __future__ import annotations
 import argparse
 import ast
 import contextlib
+import functools
 import io
 import re
 import sys
@@ -283,12 +286,13 @@ def file_facts(root: Path, name: str) -> list[Fact]:
 def listing(root: Path, names: Sequence[str], tracked: Callable[[], Sequence[str]] | None = None) -> list[Fact]:
     """The fact of every line the lister prints for the paths `names` in the repository at `root`, or, with none, for
     every tracked Python and Markdown file outside SWEEP_EXCLUDED; `tracked` lists the tracked files, git's `ls-files`
-    by default. Refused for a path refused, not a file, not there, or one that cannot be examined or read, and GitError
-    when git cannot list the files."""
+    by default. Refused for a path refused, one that names a tracked file in another spelling, not a file, not there,
+    or one that cannot be examined or read, and GitError when git cannot list the files."""
+    # The tracked files, listed once: each path given is compared with them, and with none they are what is read.
+    lister = functools.cache(tracked or (lambda: GitClient().names(["ls-files"], directory=root)))
     if names:
-        targets = list(dict.fromkeys(target_name(root, name) for name in names))
+        targets = list(dict.fromkeys(target_name(root, name, lister) for name in names))
     else:
-        lister = tracked or (lambda: GitClient().names(["ls-files"], directory=root))
         targets = sorted(
             name
             for name in lister()
