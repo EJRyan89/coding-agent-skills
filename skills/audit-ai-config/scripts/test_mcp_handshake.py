@@ -348,6 +348,12 @@ class HandshakeTests(unittest.TestCase):
 
     @override
     def tearDown(self) -> None:
+        # Windows refuses to delete a folder a process stands in, so a test that changes into the fixture must be
+        # back out before tearDown, which runs before addCleanup's callbacks; POSIX deletes it and would hide this.
+        self.assertFalse(
+            Path.cwd().resolve().is_relative_to(Path(self.temp.name).resolve()),
+            "the test is still in its fixture folder at tearDown",
+        )
         self.temp.cleanup()
 
     def _stdio(self, mode: str, **extra: object) -> dict[str, object]:
@@ -363,6 +369,19 @@ class HandshakeTests(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             code = mcp_handshake.main(["--root", str(self.root), "--timeout", "5", *arguments])
         return code, output.getvalue().splitlines()
+
+    def test_without_root_the_handshake_reads_the_repository_above_the_folder_it_starts_in(self) -> None:
+        # The engine's search, shared: a run started in a subfolder reads the repository's servers.
+        self._write(".mcp.json", "mcpServers", {"docs": self._stdio("ok", cwd="tools")})
+        deeper = self.root / "src" / "deep"
+        deeper.mkdir(parents=True)
+        output = io.StringIO()
+        with contextlib.chdir(deeper), contextlib.redirect_stdout(output):
+            code = mcp_handshake.main(["--timeout", "5"])
+        self.assertEqual(
+            (0, ["HANDSHAKE_OK docs source=.mcp.json protocol=2025-06-18 tools=2"]),
+            (code, output.getvalue().splitlines()),
+        )
 
     def test_successful_handshake_lists_tools_without_calling_one(self) -> None:
         self._write(".mcp.json", "mcpServers", {"docs": self._stdio("ok", cwd="tools")})
