@@ -339,15 +339,18 @@ brace word that eval, a shell's `-c`, a trap, or `env -S` runs, whose first alte
 as `eval {'git push',x}` or `env -S {'git push',x}`, reads its script's first program as the literal `{git`; no
 script here writes either. Nesting is bounded by Python's recursion limit, not a stated depth, so where deeply nested text stops
 being read, more than a hundred levels of subshells or substitutions, depends on the caller's stack. Git, a shell, a wrapper, or `find` named by a path or with `.exe` is the program its file name
-names, matched as written in Bash, so `Git` is no git there, and in any case in PowerShell. One reader does it for validation and for audit-skill's
+names, matched as written in Bash, so `Git` is no git there, and in any case in PowerShell; git's dashed program, `git-<name>`, is read as git runs it, `git <name>` with none of git's own options. One reader does it for validation and for audit-skill's
 runtime-support derivation, ejryan89-skill-core's `git_subcommands.py`, on the parser script in its
 `powershell_commands.py`, and `tests/audit-skill/test_audit_skill_runtime_needs.py` holds the two derivations equal on
 every wrapper. A subcommand no literal names, such as `git "$sub"` or `git $sub`, may be any, one that reaches a
 remote included, so the skill needs network access. So may one that is a glob or a brace expansion, which Bash makes
 other words of, as `git {push,x}` or `git pu?h`, and the git a command may run whose program no reader reads: a
 program's word that is a glob or a brace expansion, as `{git,x} push`, one behind a wrapper option its table does not
-settle or a builtin's use that runs text no reader reads, as `timeout --sig TERM 5 git push` or `source lib.sh`, and
-one a wrapper or `find`'s action runs that no literal names, as `env "$tool" push`. A wrapper's program, or what `&`
+settle or a builtin's use that runs text no reader reads, as `timeout --sig TERM 5 git push` or `source lib.sh`, a
+program no literal names, the command's own as `"$git" push` or `"$@"` or one a wrapper or `find`'s action runs as
+`env "$tool" push`, and a script `eval`, a shell's `-c`, a trap's action, or a PowerShell start-up runs that only
+running settles, as `eval "$(ssh-agent -s)"` or `bash -c "$script"`. A Bash parameter keeps its text, so the script
+`pwsh -Command "$cmd"` gives a start-up is read as the PowerShell `$cmd`, which runs nothing. A wrapper's program, or what `&`
 runs, held in a variable, and a program's word that is a glob or a brace expansion, are programs the policy cannot
 read, and fail the declared-tool policy.
 

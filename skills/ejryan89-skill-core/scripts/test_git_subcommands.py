@@ -373,13 +373,18 @@ def test_a_substitution_in_arithmetic_quoted_or_not_runs(script: str) -> None:
 
 
 # A word only running settles names a subcommand that may be any, and eval or a shell's -c reads none of its text as a
-# script, as Bash would run whatever the substitution prints.
+# script: a script that is such a word alone is a command whose program only running names, which may be git running
+# any subcommand, as Bash would run whatever the substitution prints.
 @pytest.mark.parametrize(
     ("script", "expected"),
     [
-        ('eval "$(ssh-agent -s)"', set()),
-        ('bash -c "$(cat x)"', set()),
-        ("bash -c `cat x`", set()),
+        ('eval "$(ssh-agent -s)"', {UNREAD_WORD}),
+        ("eval \"$(printf 'git push')\"", {UNREAD_WORD}),
+        ('eval "$x"', {UNREAD_WORD}),
+        ('bash -c "$(cat x)"', {UNREAD_WORD}),
+        ("bash -c `cat x`", {UNREAD_WORD}),
+        ('bash -c "$script"', {UNREAD_WORD}),
+        ('sh -c "$1"', {UNREAD_WORD}),
         ('eval git push "$(date)"', {"push"}),
         # A substitution stands in the script eval or a shell's -c runs as one word, the literal text around it read.
         ('eval "git push origin $(git branch --show-current)"', {"push", "branch"}),
@@ -387,17 +392,18 @@ def test_a_substitution_in_arithmetic_quoted_or_not_runs(script: str) -> None:
         ('eval "git push $(git rev-parse HEAD)"', {"push", "rev-parse"}),
         ('eval "git push $((1))"', {"push"}),
         ('eval "cd $(pwd) && git fetch"', {"fetch"}),
-        ('eval "$(printf x); git fetch"', {"fetch"}),
+        # The substitution's output runs as a command whose program only running names.
+        ('eval "$(printf x); git fetch"', {UNREAD_WORD, "fetch"}),
         ("eval \"echo '$(date)'; git fetch\"", {"fetch"}),
         ('bash -c "git push $(date)"', {"push"}),
         ('bash -c "git $(date)"', {UNREAD_WORD}),
         ('eval "git $(date)"', {UNREAD_WORD}),
         # A trap's action no literal holds is read as eval's script is.
-        ('trap "$(cat x)" EXIT', set()),
-        ('trap "$cleanup" EXIT', set()),
+        ('trap "$(cat x)" EXIT', {UNREAD_WORD}),
+        ('trap "$cleanup" EXIT', {UNREAD_WORD}),
         ('trap "git push $(date)" EXIT', {"push"}),
         ('trap "git $(date)" EXIT', {UNREAD_WORD}),
-        ("bash -c $'git push\\n'", set()),
+        ("bash -c $'git push\\n'", {UNREAD_WORD}),
         ('git "$(echo push)"', {UNREAD_WORD}),
         ("git $((1 + 1))", {UNREAD_WORD}),
         # A special parameter or a `${ }` expansion keeps its text, which no literal subcommand matches either.
@@ -578,13 +584,81 @@ def test_a_glob_or_brace_word_is_read_as_one_the_text_does_not_settle(script: st
         ("v='($(git push))'; declare -a b=$v", set()),
         ("env git push", {"push"}),
         ("find . -exec git push \\;", {"push"}),
-        # A command whose own program no literal names is read as running nothing, so a script's `"$@"` needs no
-        # network: reading it as any program is a design question, not this reader's fail-closed fix.
-        ('"$tool" push', set()),
+        # A command whose own program no literal names may be git as well, so a script's `"$@"` needs the network.
+        ('"$tool" push', {UNREAD_WORD}),
     ],
 )
 def test_a_program_no_reader_reads_may_run_any_git_subcommand(script: str, expected: set[str]) -> None:
     assert git_subcommands.bash_git_subcommands(script, no_powershell) == expected
+
+
+# A command whose own program only running names may be git running any subcommand, as one a wrapper runs may; a
+# program whose file name a literal names is that program, whatever folder a part only running settles gives.
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        ('"$git" push', {UNREAD_WORD}),
+        ('git=git; "$git" push origin main', {UNREAD_WORD}),
+        ("$GIT push", {UNREAD_WORD}),
+        ('"$@"', {UNREAD_WORD}),
+        ("`which git` push", {UNREAD_WORD}),
+        ('"$(command -v git)" push', {UNREAD_WORD}),
+        ('A=1 "$tool" --version', {UNREAD_WORD}),
+        ('x=$("$git" fetch)', {UNREAD_WORD}),
+        ('"$HOME/bin/git" push', {"push"}),
+        ('"$dir"/tool push', set()),
+        ('echo "$git" push', set()),
+    ],
+)
+def test_a_command_whose_own_program_only_running_names_may_run_any_git_subcommand(
+    script: str, expected: set[str]
+) -> None:
+    assert git_subcommands.bash_git_subcommands(script, no_powershell) == expected
+
+
+# git runs `git-<name>`, the dashed program git installs for each of its commands, as `git <name>`, with none of git's
+# own options, so a dashed program is read as that subcommand: bare, by a path, with .exe, behind a wrapper, in find's
+# action, and in a script eval or a shell's -c runs. Bash matches its name as written, PowerShell in any case.
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        ("git-fetch origin", {"fetch"}),
+        ("/usr/lib/git-core/git-push origin main", {"push"}),
+        ('"$(git --exec-path)"/git-fetch origin', {"fetch"}),
+        ("git-push.exe origin", {"push"}),
+        ("git-commit -C x -m y", {"commit"}),
+        ("A=1 git-upload-pack x", {"upload-pack"}),
+        ("env git-fetch origin", {"fetch"}),
+        ("find . -exec git-push \\;", {"push"}),
+        ("xargs git-push", {"push"}),
+        ('eval "git-fetch origin"', {"fetch"}),
+        ("bash -c 'git-push origin'", {"push"}),
+        # A parameter keeps its text, as the spaced `git "$x"` reads it, which no literal subcommand matches.
+        ('git-"$x" origin', {"$x"}),
+        ("git-$(date) origin", {UNREAD_WORD}),
+        ("Git-push origin", set()),
+        ("legit-push origin", set()),
+        ("git- push", set()),
+    ],
+)
+def test_a_dashed_git_program_is_read_as_its_git_subcommand(script: str, expected: set[str]) -> None:
+    assert git_subcommands.bash_git_subcommands(script, no_powershell) == expected
+
+
+@pytest.mark.parametrize(
+    ("commands", "expected"),
+    [
+        ([["git-fetch", "origin"]], {"fetch"}),
+        ([["Git-Push.EXE", "origin"]], {"push"}),
+        ([["C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git-fetch.exe"]], {"fetch"}),
+        ([["env", "git-push"]], {"push"}),
+        ([["legit-push"]], set()),
+    ],
+)
+def test_a_dashed_git_program_in_a_powershell_script_is_read_as_its_git_subcommand(
+    commands: list[list[str]], expected: set[str]
+) -> None:
+    assert git_subcommands.powershell_git_subcommands(commands, no_powershell) == expected
 
 
 # A PowerShell command reaches the same wrappers, so one whose program a wrapper option or a word no literal holds
@@ -627,8 +701,8 @@ def test_the_script_a_powershell_start_up_runs_is_read_through_the_powershell_re
     assert read == [script]
 
 
-# A start-up that runs no script, a file, an encoded script, one read from standard input, or one a word that is no
-# literal holds, gives the reader nothing to read.
+# A start-up that runs no script, a file, an encoded script, or one read from standard input, gives the reader nothing
+# to read.
 @pytest.mark.parametrize(
     "words",
     [
@@ -637,13 +711,37 @@ def test_the_script_a_powershell_start_up_runs_is_read_through_the_powershell_re
         ["pwsh", "push.ps1", "git", "push"],
         ["pwsh", "-EncodedCommand", "ZwBpAHQAIABwAHUAcwBoAA=="],
         ["pwsh", "-Command", "-"],
-        ["pwsh", "-Command", UNREAD_WORD],
-        ["pwsh", "-Command", "git", UNREAD_WORD],
-        ["pwsh", UNREAD_WORD, "-Command", "git push"],
     ],
 )
 def test_a_start_up_whose_script_no_reader_sees_gives_no_subcommand(words: list[str]) -> None:
     assert git_subcommands.powershell_git_subcommands([words], no_powershell) == set()
+
+
+# A start-up whose script a word only running settles holds, or one such a word may name, may run git running any
+# subcommand, in a PowerShell script and in Bash alike.
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["pwsh", "-Command", UNREAD_WORD],
+        ["pwsh", "-Command", "git", UNREAD_WORD],
+        ["pwsh", UNREAD_WORD, "-Command", "git push"],
+        ["powershell", UNREAD_WORD],
+    ],
+)
+def test_a_start_up_whose_script_only_running_settles_may_run_any_git_subcommand(words: list[str]) -> None:
+    assert git_subcommands.powershell_git_subcommands([words], no_powershell) == {UNREAD_WORD}
+    line = " ".join('"$(cat x)"' if word == UNREAD_WORD else repr(word) for word in words)
+    assert git_subcommands.bash_git_subcommands(line, no_powershell) == {UNREAD_WORD}
+
+
+def test_a_bash_parameter_a_start_up_runs_is_read_as_the_powershell_text_it_is_written_as() -> None:
+    # The stated limit: a Bash parameter keeps its text, so the script it gives a start-up is read as PowerShell that
+    # names a variable, which runs nothing, as the same text in single quotes is.
+    read: list[str] = []
+    reader = listed({"$cmd": []}, read)
+    assert git_subcommands.bash_git_subcommands('pwsh -Command "$cmd"', reader) == set()
+    assert git_subcommands.bash_git_subcommands("pwsh -Command '$cmd'", reader) == set()
+    assert read == ["$cmd", "$cmd"]
 
 
 # A PowerShell script's commands, as powershell_commands lists them, are read through the same wrappers, find's
@@ -682,13 +780,14 @@ def test_a_powershell_scripts_commands_give_the_git_subcommands_they_run(
 
 
 # A PowerShell command's word that is no literal is read as a Bash command's part only running settles is: a -c script
-# that is that word alone runs nothing this reads, and in eval's script it stands as one word.
+# that is that word alone is a command whose program only running names, which may be git, and in eval's script it
+# stands as one word.
 @pytest.mark.parametrize(
     ("commands", "expected"),
     [
-        ([["bash", "-c", UNREAD_WORD]], set()),
-        ([["sh", "-e", "-c", UNREAD_WORD, "git"]], set()),
-        ([["eval", UNREAD_WORD]], set()),
+        ([["bash", "-c", UNREAD_WORD]], {UNREAD_WORD}),
+        ([["sh", "-e", "-c", UNREAD_WORD, "git"]], {UNREAD_WORD}),
+        ([["eval", UNREAD_WORD]], {UNREAD_WORD}),
         ([["eval", "git", "push", UNREAD_WORD]], {"push"}),
         ([["eval", "git", UNREAD_WORD]], {UNREAD_WORD}),
         ([["env", "bash", "-c", "git push"]], {"push"}),
