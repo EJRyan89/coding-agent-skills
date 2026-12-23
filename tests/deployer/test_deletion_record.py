@@ -11,6 +11,9 @@ import contextlib
 import errno
 import io
 import json
+import os
+import sys
+import unittest
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -18,7 +21,7 @@ from types import SimpleNamespace
 from typing import Any, cast, override
 from unittest import mock
 
-from harness import DeployerTestCase, backup_entry, install_entry
+from harness import DeployerTestCase, backup_entry, install_entry, make_directory_link
 
 from deployer import fsops, hashing, journal, pipeline, platform_support
 from deployer.context import Context
@@ -68,15 +71,15 @@ class DeletionRecordTests(DeployerTestCase):
         return [entry for entry in map(json.loads, lines) if entry["op"] == "delete"]
 
     @contextmanager
-    def at_the_deletion_name(self, act: Callable[[Path], object]) -> Iterator[list[str]]:
-        """Run `act` on the copy once it is at its deletion name, after the second look and before the first unlink,
-        as a writer the second look did not see would act, yielding the warnings settling gives."""
+    def at_the_deletion_name(self, act: Callable[[Path], object], item: str = "alpha") -> Iterator[list[str]]:
+        """Run `act` on the copy of item once it is at its deletion name, after the second look and before the first
+        unlink, as a writer the second look did not see would act, yielding the warnings settling gives."""
         warnings: list[str] = []
         real_move = fsops.move
 
         def move(source: Path, destination: Path) -> None:
             real_move(source, destination)
-            if destination.name.startswith(deletion_name("alpha")):
+            if destination.name.startswith(deletion_name(item)):
                 act(destination)
 
         with mock.patch.object(fsops, "move", move), mock.patch.object(DISK, "warn", side_effect=warnings.append):
@@ -259,6 +262,60 @@ class DeletionRecordTests(DeployerTestCase):
             self.recorded(),
         )
 
+    def file_backup(self) -> tuple[dict[str, Any], Path]:
+        """An unkept transient backup of doc.md, a copy that is one file, its entry, and its deletion name."""
+        self.write(self.skills_dir / "doc.md", "installed doc\n")
+        transient = self.skills_dir / transient_name("doc.md")
+        self.write(transient, PREVIOUS)
+        entry = backup_entry("doc.md", hashing.hash_path(transient), False, RUN)
+        self.journal_file.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+        return entry, self.skills_dir / deletion_name("doc.md")
+
+    def assert_file_copy_kept(self, act: Callable[[Path], object]) -> Path:
+        """Settle doc.md's backup with `act` run on the copy at its deletion name, and check it is kept and named;
+        return the deletion name."""
+        entry, deletion = self.file_backup()
+        with self.at_the_deletion_name(act, "doc.md") as warnings:
+            self.recover(entry)
+        self.assertTrue(os.path.lexists(deletion))
+        self.assertEqual(1, len(warnings), warnings)
+        self.assertIn(f"stays at {self.shown(deletion)}: {self.shown(deletion)} changed or was added", warnings[0])
+        self.assertIn(f"then delete {self.shown(deletion)}", warnings[0])
+        return deletion
+
+    def test_a_file_copy_rewritten_after_the_second_look_is_kept_and_named(self) -> None:
+        deletion = self.assert_file_copy_kept(lambda copy: copy.write_text("written after the look\n", "utf-8"))
+        self.assertEqual("written after the look\n", deletion.read_text(encoding="utf-8"))
+
+    def test_a_file_copy_replaced_by_a_folder_after_the_second_look_is_kept_and_named(self) -> None:
+        def folder(copy: Path) -> None:
+            copy.unlink()
+            self.write(copy / "made.md", PREVIOUS)
+
+        deletion = self.assert_file_copy_kept(folder)
+        self.assertEqual(PREVIOUS, (deletion / "made.md").read_text(encoding="utf-8"))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_file_copy_replaced_by_a_link_to_the_same_bytes_is_kept_and_its_target_untouched(self) -> None:
+        target = self.home / "elsewhere.md"
+        self.write(target, PREVIOUS)
+
+        def link(copy: Path) -> None:
+            copy.unlink()
+            copy.symlink_to(target)
+
+        deletion = self.assert_file_copy_kept(link)
+        self.assertTrue(deletion.is_symlink())
+        self.assertEqual(PREVIOUS, target.read_text(encoding="utf-8"))
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO")
+    def test_a_file_copy_replaced_by_a_fifo_is_kept_and_named_unopened(self) -> None:
+        def fifo(copy: Path) -> None:
+            copy.unlink()
+            os.mkfifo(copy)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+
+        self.assertFalse(self.assert_file_copy_kept(fifo).is_file())
+
     def test_the_dry_run_s_preview_of_a_recorded_deletion_gives_the_recovery_s_warnings(self) -> None:
         entry = self.backup()
         with self.at_the_deletion_name(
@@ -340,3 +397,130 @@ class DeletionRecordTests(DeployerTestCase):
 
     def shown(self, path: Path) -> str:
         return platform_support.normalize(path)
+
+
+class RecordedFolderDeletionTests(DeployerTestCase):
+    """_delete_recorded's walk of a folder copy at its deletion name, each change to it injected through fsops while
+    the walk runs: what changed stops the walk, keeping that path and all it has not deleted yet."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.copy = self.skills_dir / deletion_name("alpha")
+        for relative in ("SKILL.md", "notes.md", "sub/inner.md"):
+            self.write(self.copy / relative, PREVIOUS)
+        self.files = hashing.file_digests(self.copy)
+
+    def deleted_with(self, after: str, act: Callable[[], object]) -> Path | None:
+        """_delete_recorded on DISK, with `act` run once the file named `after` has been unlinked."""
+        real = fsops.remove_file
+
+        def remove_file(path: Path) -> None:
+            real(path)
+            if path.relative_to(self.copy).as_posix() == after:
+                act()
+
+        with mock.patch.object(fsops, "remove_file", remove_file):
+            return journal._delete_recorded(DISK, self.copy, self.files)
+
+    def left(self) -> list[str]:
+        return sorted(path.relative_to(self.copy).as_posix() for path in self.copy.rglob("*"))
+
+    def test_an_unchanged_folder_copy_is_deleted_whole(self) -> None:
+        self.assertIsNone(journal._delete_recorded(DISK, self.copy, self.files))
+        self.assertFalse(os.path.lexists(self.copy))
+
+    def test_a_subfolder_replaced_by_a_file_during_the_walk_stops_it_there(self) -> None:
+        def replaced() -> None:
+            fsops.remove(self.copy / "sub")
+            self.write(self.copy / "sub", PREVIOUS)
+
+        self.assertEqual(self.copy / "sub", self.deleted_with("SKILL.md", replaced))
+        self.assertEqual(["sub"], self.left())
+
+    def test_a_copy_that_is_a_link_to_a_folder_holding_its_files_is_kept_and_its_target_untouched(self) -> None:
+        target = self.home / "elsewhere"
+        fsops.move(self.copy, target)
+        make_directory_link(self.copy, target)
+        self.assertEqual(self.copy, journal._delete_recorded(DISK, self.copy, self.files))
+        self.assertTrue(os.path.lexists(self.copy))
+        self.assertEqual(
+            ["SKILL.md", "notes.md", "sub", "sub/inner.md"],
+            sorted(path.relative_to(target).as_posix() for path in target.rglob("*")),
+        )
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_file_replaced_by_a_link_to_the_same_bytes_stops_the_walk_and_its_target_is_untouched(self) -> None:
+        target = self.home / "elsewhere.md"
+        self.write(target, PREVIOUS)
+        (self.copy / "notes.md").unlink()
+        (self.copy / "notes.md").symlink_to(target)
+        self.assertEqual(self.copy / "notes.md", journal._delete_recorded(DISK, self.copy, self.files))
+        self.assertEqual(["notes.md", "sub", "sub/inner.md"], self.left())
+        self.assertEqual(PREVIOUS, target.read_text(encoding="utf-8"))
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO")
+    def test_a_file_replaced_by_a_fifo_stops_the_walk_unopened(self) -> None:
+        (self.copy / "notes.md").unlink()
+        os.mkfifo(self.copy / "notes.md")  # type: ignore[attr-defined, unused-ignore]  # POSIX only: no os.mkfifo
+        self.assertEqual(self.copy / "notes.md", journal._delete_recorded(DISK, self.copy, self.files))
+        self.assertEqual(["notes.md", "sub", "sub/inner.md"], self.left())
+
+    def test_an_entry_added_once_its_folder_s_files_are_gone_stops_the_folder_s_removal_and_is_named(self) -> None:
+        late = self.copy / "late.md"
+        self.assertEqual(late, self.deleted_with("sub/inner.md", lambda: self.write(late, "added late\n")))
+        self.assertEqual(["late.md"], self.left())
+
+    def test_a_folder_whose_removal_fails_with_nothing_added_raises_that_failure(self) -> None:
+        refused = PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self.copy))
+        real = fsops.remove_empty_folder
+
+        def remove_empty_folder(path: Path) -> None:
+            if path == self.copy:
+                raise refused
+            real(path)
+
+        with mock.patch.object(fsops, "remove_empty_folder", remove_empty_folder), self.assertRaises(OSError) as raised:
+            journal._delete_recorded(DISK, self.copy, self.files)
+        self.assertIs(refused, raised.exception)
+        self.assertEqual([], self.left())
+
+    def test_the_preview_of_an_entry_added_late_gives_the_disk_s_warning(self) -> None:
+        # The preview refuses a missing file's removal and a folder's that holds anything, as the disk does, so a
+        # finish it previews stops where the same finish on disk stops, with the same warning, and changes nothing.
+        journal_file = self.staging_run(RUN) / JOURNAL_FILE
+        record = {"op": "delete", "item": "alpha", "at": deletion_name("alpha"), "files": self.files}
+        journal_file.write_text(json.dumps(record) + "\n", encoding="utf-8")
+        entry = backup_entry("alpha", hashing.hash_path(self.copy), False, RUN)
+        deleting = journal._deleting(self.paths, RUN, cast(journal.BackupEntry, entry))
+        outside, late = self.home / "late.md", self.copy / "late.md"
+
+        def finished(recovery_io: Any) -> list[str]:
+            self.write(outside, "added late\n")
+            real = recovery_io.remove_file
+
+            def remove_file(path: Path) -> None:
+                real(path)
+                if path == self.copy / "sub" / "inner.md":
+                    recovery_io.relocate(outside, late)
+
+            warnings: list[str] = []
+            with (
+                mock.patch.object(recovery_io, "remove_file", remove_file),
+                mock.patch.object(DISK, "warn", side_effect=lambda line: warnings.append(f"  WARNING: {line}")),
+            ):
+                journal._finish_deletion(recovery_io, deleting)
+            return recovery_io.lines if isinstance(recovery_io, PreviewIO) else warnings
+
+        preview = PreviewIO()
+        previewed = finished(preview)
+        self.assertEqual(["SKILL.md", "notes.md", "sub", "sub/inner.md"], self.left())
+        with self.assertRaises(FileNotFoundError):
+            preview.remove_file(self.copy / "missing.md")
+        with self.assertRaises(FileNotFoundError):
+            DISK.remove_file(self.copy / "missing.md")
+        warned = finished(DISK)
+        self.assertEqual(["late.md"], self.left())
+        self.assertEqual(1, len(warned), warned)
+        self.assertIn(f"{platform_support.normalize(late)} changed or was added", warned[0])
+        self.assertEqual(warned, previewed)
