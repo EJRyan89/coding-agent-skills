@@ -37,12 +37,15 @@ run no session makes.
 
 --pr-body names a file holding the pull request's body, whose `## Upgrade note` the upgrade-notes check reads beside
 the notes merged into origin/main since the last tag, and whose `## Forms considered` the forms-considered check holds
-filled for a fix; CI passes the body this way. Without it, the check reads the
-notes in the commit messages since that tag on HEAD, the branch's own included. --pr-title names a file holding the
-pull request's title, which the title check holds to the typed prefix; CI passes it the same way, and without it the
-check passes. Given with no -k, --changed, --full, or --shard, either one limits the run to the checks that judge the
-pull request, PULL_REQUEST_POLICIES, and starts no suite, so the local check of a title and a body is never a full
-run; CI always passes --shard, so its legs select as they would without them.
+filled for a fix; the title-and-body workflow passes the body this way. Without it, the check reads the notes in
+the commit messages since that tag on HEAD, the branch's own included. --pr-title names a file holding the pull
+request's title, which the title check holds to the typed prefix; that workflow passes it the same way, and without
+it the check passes. Given with no -k, --changed, --full, or --shard, either one limits the run to the checks that
+judge the pull request, PULL_REQUEST_POLICIES, starts no suite, and needs none of the validation tools, since those
+checks read text and git alone, so the local check of a title and a body is never a full run, and that workflow's
+job is one such run. --no-pr-checks leaves PULL_REQUEST_POLICIES out of any other run, and is refused beside
+--pr-title or --pr-body: CI's legs pass it on a pull request, whose title and body that workflow judges on each edit,
+since without a body the checks would read the branch's commits in its place.
 
 --shard 2/4 runs the second of four legs, as CI's runners do: once -k or the documentation path has selected the
 policy checks and suite jobs, tests/validation/job_selection.py deals them across the legs the same way on every leg,
@@ -256,14 +259,17 @@ def deal_to_leg(
 class PolicyLoader(unittest.TestLoader):
     """unittest's loader, but for constructing each check that judges the pull request with the one the run names."""
 
-    def __init__(self, pull_request: PullRequest) -> None:
+    def __init__(self, pull_request: PullRequest, *, without_pull_request_checks: bool = False) -> None:
         super().__init__()
         self.pull_request = pull_request
+        self.without_pull_request_checks = without_pull_request_checks
 
     @override
     def loadTestsFromTestCase(self, testCaseClass: type[unittest.TestCase]) -> unittest.TestSuite:
         if not issubclass(testCaseClass, PullRequestChecks):
             return super().loadTestsFromTestCase(testCaseClass)
+        if self.without_pull_request_checks:
+            return self.suiteClass([])
         names = self.getTestCaseNames(testCaseClass)
         return self.suiteClass([testCaseClass(name, self.pull_request) for name in names])
 
@@ -396,6 +402,12 @@ def parse_arguments(argv: list[str] | None, errors: TextIO | None = None) -> arg
         help="a file holding the pull request title, which the title check holds to the typed prefix",
     )
     parser.add_argument(
+        "--no-pr-checks",
+        action="store_true",
+        help="leave the checks that judge the pull request out, as CI's legs do on a pull request, where the title "
+        "and body workflow runs them",
+    )
+    parser.add_argument(
         "--shard",
         type=shard_option,
         metavar="INDEX/COUNT",
@@ -408,6 +420,12 @@ def parse_arguments(argv: list[str] | None, errors: TextIO | None = None) -> arg
         parser.error("argument --pre-push: not allowed with argument -k, which selects by name instead")
     if arguments.full and arguments.patterns:
         parser.error("argument --full: not allowed with argument -k, which selects by name instead")
+    if arguments.no_pr_checks:
+        given = [
+            option for option, path in (("--pr-title", arguments.pr_title), ("--pr-body", arguments.pr_body)) if path
+        ]
+        if given:
+            parser.error(f"argument --no-pr-checks: not allowed with argument {given[0]}, which those checks read")
     for option, path in (("--pr-body", arguments.pr_body), ("--pr-title", arguments.pr_title)):
         problem = file_problem(option, path)
         if problem is not None:
@@ -630,15 +648,19 @@ def main(
     except ValueError as error:
         print(f"run_validation.py: error: {error}", file=errors)
         return 2
-    versions = tool_versions()
-    if report_prerequisite_problems(versions):
+    limited = pull_request_only(arguments)
+    # The pull request checks read text and git alone, so a run of only them needs none of the validation tools, and
+    # the job that runs them on each edit of a pull request installs none.
+    versions = {} if limited else tool_versions()
+    if not limited and report_prerequisite_problems(versions):
         return 2
     started = time.perf_counter()
     patterns = name_patterns(arguments.patterns)
-    loader = PolicyLoader(PullRequest(arguments.pr_body, arguments.pr_title))
+    loader = PolicyLoader(
+        PullRequest(arguments.pr_body, arguments.pr_title), without_pull_request_checks=arguments.no_pr_checks
+    )
     if patterns:
         loader.testNamePatterns = patterns
-    limited = pull_request_only(arguments)
     if limited:
         policies = unittest.TestSuite(loader.loadTestsFromTestCase(check) for check in PULL_REQUEST_POLICIES)
     else:
