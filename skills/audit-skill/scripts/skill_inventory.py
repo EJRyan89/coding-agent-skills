@@ -34,12 +34,13 @@ hooks it runs in every session while enabled in hooks/hooks.json, at the paths e
 locate's NAME may be <plugin>:<skill>, as Claude Code names a plugin's skill, and may be followed by a space and a
 plugin folder: a plugin root, a folder of them as tools/plugin_build.py writes, or Claude Code's plugin cache, searched
 down to PLUGIN_DEPTH folders. A plugin name or folder searches plugins alone; a bare name also searches the plugin cache
-under the home, preferring any other copy to a plugin's. A plugin copy is SCOPE plugin, followed by
-PLUGIN <name> <root>, the name from the plugin's manifest. inventory reports what the copy's plugin carries beside it,
-CARRIED_BY <plugin> and PLUGIN_CARRIES skill|agent <name>, an agent by the namespaced name Claude Code gives it; in a
-source tree that has a marketplace file, it reports CARRIED_BY for each plugin skill_menu plans to carry the skill, or,
-when none does, LEFT_OUT <item> <reason> for each menu item that needs the skill and why no plugin carries it, or
-PLUGINS_UNREADABLE <reason>. scan reads a plugin's agents by their namespaced names and prints
+under the home, preferring any other copy to a plugin's. A plugin copy is SCOPE plugin, followed by PLUGIN <name>
+<root>, the name from the plugin's manifest, which names none when a link stands at it or at the folder holding it,
+something other than a regular file does, or it is larger than the reader's bound. inventory reports what the copy's
+plugin carries beside it, CARRIED_BY <plugin> and PLUGIN_CARRIES skill|agent <name>, an agent by the namespaced name
+Claude Code gives it; in a source tree that has a marketplace file, it reports CARRIED_BY for each plugin skill_menu
+plans to carry the skill, or, when none does, LEFT_OUT <item> <reason> for each menu item that needs the skill and why
+no plugin carries it, or PLUGINS_UNREADABLE <reason>. scan reads a plugin's agents by their namespaced names and prints
 PLUGIN_HOOK <event> <matcher> <program> timeout=<seconds or default> on_failure=<value> for each command hook the
 plugin's hooks file holds, a hook that counts as guarding every agent the plugin carries, since the build moves each
 agent's own hooks there. Every other line measures the plugin's bytes as it measures a deployed copy's.
@@ -118,8 +119,9 @@ Token estimate: ceil(prose_chars / 4 + code_chars / 3), in characters of the UTF
 character of a helper script or data file is code. In Markdown, lines inside fenced code blocks,
 including the fence lines, are code and the rest is prose. A helper script or data file that is not UTF-8 text
 counts 0, since it is measured rather than loaded. A Markdown file the skill loads, its own or one it reads from
-outside its folder, that is not UTF-8 text, or one outside its folder that cannot be examined, prints
-UNREADABLE <path> <reason> instead of a cost, the path relative to the skill folder, and inventory exits 1 after it.
+outside its folder, that is not UTF-8 text, or one outside its folder that cannot be examined or is larger than the
+reader's bound, prints UNREADABLE <path> <reason> instead of a cost, the path relative to the skill folder, and
+inventory exits 1 after it.
 tools and scan read the text itself and no Markdown outside the folder: tools fails on a Markdown file in the folder
 that is not UTF-8 text, and scan on one it is given or that a folder it is given stands for. scan fails too on a script
 whose status lines it compares that is not UTF-8 text, not valid Python or Python nested deeper than its reader
@@ -141,8 +143,9 @@ shortening its listing keeps longest; INTERNAL_LISTED marks internal wording in 
 model-invocable skill in its source tree, TRIGGER_SCENARIO <path> <requests> <near misses> is each scenario.json of the
 skill's folder under TRIGGER_SCENARIOS, the source tree's evaluation scenarios, whose mode is trigger, which judges
 whether the description starts the skill, its near misses being its near_misses and then its unserved requests, as the
-evaluator runs them, TRIGGER_SCENARIO_UNREADABLE <path> <reason> each scenario.json there the
-audit cannot use, the reason naming why, and NO_TRIGGER_SCENARIO <path> names that folder when it holds neither.
+evaluator runs them, TRIGGER_SCENARIO_UNREADABLE <path> <reason> each scenario.json there the audit cannot use, the
+reason naming why, a link at it or at a folder on its way from the source tree among them, and NO_TRIGGER_SCENARIO
+<path> names that folder when it holds neither.
 
 Tool references: a tool counts as used on a line when its exact, case-sensitive name is
   - the start of an inline code span (`Read`, `Grep -l`, `Glob("*")`), outside fenced blocks;
@@ -1129,9 +1132,11 @@ TREE_READ_ALLOWED = {
         "locate's search of the plugin folder the user names, or of Claude Code's plugin cache in the home",
         ("plugin_skill_roots",),
     ),
-    "manifest_name": (
-        "a plugin's manifest, at the plugin root beside a skill folder or one locate searches",
-        ("plugin_of", "plugin_skill_roots"),
+    "examined_json": (
+        "a plugin's manifest, at the plugin root beside a skill folder or one locate searches, or one of the source "
+        "tree's trigger scenarios for the skill, each read refusing a link on its way, anything but a regular file, "
+        "and a file past the read bound",
+        ("manifest_name", "trigger_scenario_lines"),
     ),
     "available_lines": (
         "locate's listing of each skill root, in the home and the repository, when no skill matches",
@@ -1505,9 +1510,28 @@ def utf8_text(data: bytes) -> str | None:
 
 def outside_bytes(path: Path) -> bytes:
     """The bytes of a file outside the skill folder the audit examines, which it reads by design, as TREE_READ_ALLOWED
-    states; a file of the folder is read through its reader."""
+    states, following its links as the runtime does, within `dotnet_solution.read_bounded`'s bound, which refuses as
+    FileRefused anything but a regular file before opening it; a file of the folder is read through its reader."""
     confine(path)
-    return path.read_bytes()
+    return dotnet_solution.read_bounded(path)
+
+
+EXAMINED_LINK = "a link, which a reader of an examined source does not follow"
+
+
+def examined_json(root: Path, path: Path) -> object:
+    """The JSON value of a file under `root`, the examined source or plugin, that the audit reads for a fact about the
+    skill, a plugin's manifest or a trigger scenario, as skill_menu.read_source_file reads source.json: a link at the
+    file or at a folder between `root` and it raises FileRefused, since the source's authors choose what a link
+    reaches; something other than a regular file raises NotAFile before anything opens it, a file larger than
+    `dotnet_solution.READ_LIMIT_BYTES` raises FileRefused, other content raises as json_reader.loads does, and text
+    that is not UTF-8 a UnicodeDecodeError."""
+    confine(path)
+    for place in (path, *path.parents[: len(path.relative_to(root).parts) - 1]):
+        if is_link_or_junction(place):
+            raise FileRefused(place, EXAMINED_LINK)
+    is_present(path)  # NotAFile for a FIFO, socket, device, or folder, before anything opens it
+    return json_reader.loads(dotnet_solution.read_bounded(path).decode("utf-8"))
 
 
 def file_text(reader: TreeReader, path: Path) -> str | None:
@@ -2060,7 +2084,7 @@ def manifest_name(root: Path) -> str | None:
     """A plugin's name, from its manifest, or None when the manifest names none."""
     confine(root / skill_menu.PLUGIN_MANIFEST)
     try:
-        document = json_reader.read_file(root / skill_menu.PLUGIN_MANIFEST)
+        document = examined_json(root, root / skill_menu.PLUGIN_MANIFEST)
     # ValueError covers a decode error, UnicodeError, an over-long integer, and nesting json_reader refuses
     except (OSError, ValueError):
         return None
@@ -2546,7 +2570,11 @@ def outside_lines(directory: Path, texts: dict[str, tuple[str, str]]) -> list[st
                 lines.append(f"OUTSIDE_MISSING {where} {reference}")
                 continue
             if key not in counted:
-                data = outside_bytes(target)
+                try:
+                    data = outside_bytes(target)
+                except OSError as exc:
+                    unreadable[key] = f"UNREADABLE {outside_path(root, target)} {os_reason(exc)}"
+                    continue
                 outside = utf8_text(data)
                 if outside is None:
                     unreadable[key] = f"UNREADABLE {outside_path(root, target)} {NOT_UTF8}"
@@ -2725,9 +2753,9 @@ def trigger_scenario_lines(directory: Path, invocation: str) -> list[str]:
     output = []
     for spec_file in listed_in_folders(scenarios, "scenario.json") if present else []:
         try:
-            spec = json_reader.read_file(spec_file)
+            spec = examined_json(root, spec_file)
         except OSError as exc:
-            output.append(f"TRIGGER_SCENARIO_UNREADABLE {posix(spec_file)} {exc.strerror or exc}")
+            output.append(f"TRIGGER_SCENARIO_UNREADABLE {posix(spec_file)} {os_reason(exc)}")
             continue
         # ValueError covers a decode error, UnicodeError, an over-long integer, and nesting json_reader refuses
         except ValueError as exc:
