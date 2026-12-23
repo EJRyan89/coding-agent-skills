@@ -69,6 +69,7 @@ from workflows import (
     read_workflow,
     required_check_problems,
     shared_pin_problems,
+    step_limit_problems,
     text_workflow_problems,
     token_claim_problems,
     token_claim_read_problems,
@@ -2183,7 +2184,7 @@ class UninstallCheckFixtures(unittest.TestCase):
                     "      - name: Confirm the profile holds nothing from the suite\n        continue-on-error: true\n",
                     1,
                 ),
-                "must set only its name and run",
+                "must set only its name, run, and timeout-minutes",
             ),
             (
                 "the answer piped into the prompt",
@@ -3924,3 +3925,153 @@ def test_a_claim_span_s_markers_open_lines_a_lone_cr_ends() -> None:
     first, after = workflows.TOKEN_CLAIM_SPANS["tests/validation/workflows.py"][:2]
     text = f"a\r{first}\rclaim\r{after}\rz"
     assert workflows._outside_claim_span("tests/validation/workflows.py", text) == f"a\n\n\n{after}\nz"
+
+
+# A job whose last step runs after a failure, with every step under a limit of its own and the limits adding up to the
+# job's 45 minutes less the runner's 5, written here as literals.
+STEP_LIMITS = (
+    "jobs:\n  record:\n    runs-on: windows-latest\n    timeout-minutes: 45\n    steps:\n"
+    "      - name: Check out source\n        timeout-minutes: 2\n        uses: actions/checkout@SHA # v1\n"
+    "      - name: Deploy\n        timeout-minutes: 36\n        run: python deploy.py --all\n"
+    "      - name: Upload the run record\n        if: ${{ !cancelled() }}\n        timeout-minutes: 2\n"
+    "        uses: actions/upload-artifact@SHA # v1\n"
+    "  plain:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Build\n        run: echo build\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("workflow", "problem"),
+    [
+        pytest.param(
+            STEP_LIMITS.replace("        timeout-minutes: 36\n", ""),
+            "ci.yml: the record job's step 'Deploy' sets no timeout-minutes of its own, so a step that hangs there "
+            "runs the job past its limit and the steps after a failure never run",
+            id="a step with no limit",
+        ),
+        pytest.param(
+            STEP_LIMITS.replace(
+                "        timeout-minutes: 2\n        uses: actions/upload", "        uses: actions/upload"
+            ),
+            "ci.yml: the record job's step 'Upload the run record' sets no timeout-minutes of its own",
+            id="the step after a failure with no limit",
+        ),
+        pytest.param(
+            STEP_LIMITS.replace("timeout-minutes: 36", "timeout-minutes: ${{ inputs.minutes }}"),
+            "ci.yml: the record job's step 'Deploy' has timeout-minutes '${{ inputs.minutes }}', not a whole number "
+            "of minutes",
+            id="a limit an expression gives",
+        ),
+        pytest.param(
+            STEP_LIMITS.replace("timeout-minutes: 36", "timeout-minutes: 0"),
+            "ci.yml: the record job's step 'Deploy' has timeout-minutes '0', not a whole number of minutes",
+            id="a zero limit",
+        ),
+        pytest.param(
+            STEP_LIMITS.replace("timeout-minutes: 36", "timeout-minutes: 37"),
+            "ci.yml: the record job's steps' limits add up to 41 minutes, more than its 45 less 5 for the runner's "
+            "own setup and cleanup, so the steps before the last can use up the job's limit",
+            id="limits past the job's",
+        ),
+        pytest.param(
+            STEP_LIMITS.replace("    timeout-minutes: 45\n", ""),
+            "ci.yml: the record job sets no whole-number timeout-minutes, so its steps' limits have no budget to fit",
+            id="a job with no limit",
+        ),
+        pytest.param(
+            STEP_LIMITS.replace("if: ${{ !cancelled() }}", "if: always()").replace("        timeout-minutes: 36\n", ""),
+            "ci.yml: the record job's step 'Deploy' sets no timeout-minutes",
+            id="always()",
+        ),
+        pytest.param(
+            STEP_LIMITS.replace("if: ${{ !cancelled() }}", "if: failure()").replace(
+                "        timeout-minutes: 36\n", ""
+            ),
+            "ci.yml: the record job's step 'Deploy' sets no timeout-minutes",
+            id="failure()",
+        ),
+        pytest.param(
+            STEP_LIMITS.replace("if: ${{ !cancelled() }}", "if: ${{ success() || failure() }}").replace(
+                "        timeout-minutes: 36\n", ""
+            ),
+            "ci.yml: the record job's step 'Deploy' sets no timeout-minutes",
+            id="a condition that names failure() among others",
+        ),
+        # The runner looks a function's name up with StringComparer.OrdinalIgnoreCase, so any case of the name runs.
+        pytest.param(
+            STEP_LIMITS.replace("if: ${{ !cancelled() }}", "if: Always()").replace("        timeout-minutes: 36\n", ""),
+            "ci.yml: the record job's step 'Deploy' sets no timeout-minutes",
+            id="Always()",
+        ),
+        pytest.param(
+            STEP_LIMITS.replace("if: ${{ !cancelled() }}", "if: ${{ !Cancelled() }}").replace(
+                "        timeout-minutes: 36\n", ""
+            ),
+            "ci.yml: the record job's step 'Deploy' sets no timeout-minutes",
+            id="!Cancelled()",
+        ),
+    ],
+)
+def test_a_job_with_a_step_run_after_a_failure_bounds_every_step_within_its_own_limit(
+    workflow: str, problem: str
+) -> None:
+    assert step_limit_problems({"ci.yml": STEP_LIMITS}, {}) == []
+    problems = step_limit_problems({"ci.yml": workflow}, {})
+    assert len(problems) == 1, problems
+    assert problems[0].startswith(problem), problems
+
+
+def test_limits_that_add_up_to_the_budget_exactly_fit_and_a_job_with_no_step_after_a_failure_needs_none() -> None:
+    # STEP_LIMITS adds up to 40, the 45 less 5.
+    assert step_limit_problems({"ci.yml": STEP_LIMITS}, {}) == []
+    unbounded = STEP_LIMITS.replace("        if: ${{ !cancelled() }}\n", "").replace(
+        "        timeout-minutes: 36\n", ""
+    )
+    assert step_limit_problems({"ci.yml": unbounded}, {}) == []
+    # OrdinalIgnoreCase folds no letter outside ASCII onto one inside it, so a long s or a dotless i names no function.
+    for lookalike in ("alway\u017f()", "fa\u0131lure()"):
+        named = unbounded.replace("      - name: Upload", f"      - if: {lookalike}\n        name: Upload")
+        assert lookalike in named
+        assert step_limit_problems({"ci.yml": named}, {}) == [], lookalike
+
+
+def test_a_job_named_with_its_reason_is_not_held_and_a_name_that_matches_no_such_job_is_refused() -> None:
+    unbounded = STEP_LIMITS.replace("        timeout-minutes: 36\n", "")
+    reason = {("ci.yml", "record"): "a later run rebuilds its record"}
+    assert step_limit_problems({"ci.yml": unbounded}, reason) == []
+    # Another file's job of the same name is still held.
+    assert step_limit_problems({"other.yml": unbounded}, reason)[0].startswith("other.yml: the record job's step")
+    assert step_limit_problems({"ci.yml": STEP_LIMITS}, {("ci.yml", "plain"): "never"}) == [
+        "ci.yml: the plain job, named in UNBOUNDED_RECORD_JOBS, has no step that runs after a failure, so its entry "
+        "excuses nothing; remove it"
+    ]
+    assert step_limit_problems({"ci.yml": STEP_LIMITS}, {("gone.yml", "record"): "never"}) == [
+        "gone.yml: the record job, named in UNBOUNDED_RECORD_JOBS, has no step that runs after a failure, so its "
+        "entry excuses nothing; remove it"
+    ]
+
+
+def test_a_posix_deployable_step_keeps_the_limit_of_the_windows_step_of_its_name() -> None:
+    limited = DEPLOYABLE_JOBS.replace(
+        "      - name: Deploy\n        run:", "      - name: Deploy\n        timeout-minutes: 2\n        run:"
+    )
+    assert deployable_posix_problems(limited) == []
+    linux = limited.index("  deployable-linux:")
+    drifted = limited[:linux] + limited[linux:].replace("timeout-minutes: 2", "timeout-minutes: 3")
+    assert deployable_posix_problems(drifted) == [
+        "the deployable-linux job's step 'Deploy' has timeout-minutes '3', not the deployable job's '2'"
+    ]
+    missing = limited[:linux] + limited[linux:].replace("        timeout-minutes: 2\n", "")
+    assert deployable_posix_problems(missing) == [
+        "the deployable-linux job's step 'Deploy' has timeout-minutes None, not the deployable job's '2'"
+    ]
+
+
+def test_the_exact_bash_and_uninstall_steps_take_a_limit_of_their_own() -> None:
+    bash = BASH_JOBS.replace(BASH_STEP, BASH_STEP + "        timeout-minutes: 1\n")
+    assert deployable_bash_problems(bash, (5, 2)) == []
+    uninstall = UNINSTALL_CHECK.replace("        run: |\n", "        timeout-minutes: 1\n        run: |\n")
+    assert uninstall_check_problems(uninstall) == []
+    other = UNINSTALL_CHECK.replace("        run: |\n", "        continue-on-error: true\n        run: |\n", 1)
+    assert uninstall_check_problems(other)[0].endswith(
+        "must set only its name, run, and timeout-minutes, not ['continue-on-error']"
+    )

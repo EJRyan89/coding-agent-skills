@@ -55,6 +55,8 @@ def codex_command(executable: str, clone: Path, report: Path) -> list[str]:
         "-c",
         runtime_canary.CODEX_APPROVAL_POLICY,
         *windows,
+        # The effort has no flag of its own, so it stays a -c override; runtime-command-lines.yml starts this command
+        # line on Codex's latest release, so a release that refuses the key fails there.
         "-c",
         f"model_reasoning_effort={EFFORT}",
         "-C",
