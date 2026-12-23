@@ -255,10 +255,13 @@ def checked(root: Path, path: Path) -> bool:
 
 
 def skip_problems(root: Path, files: list[Path]) -> list[str]:
-    """Each skip or expected-failure marker no SKIP_ALLOWED entry sanctions, each entry that sanctions nothing, and
-    each SKIP_ALLOWED that is not a dictionary of reasons."""
-    problems: list[str] = []
+    """Each skip or expected-failure marker no SKIP_ALLOWED entry sanctions, each entry that sanctions nothing, each
+    SKIP_ALLOWED that is not a dictionary of reasons, and that no Python file was read when none was, since a policy
+    that read nothing found nothing."""
     paths = sorted((path for path in files if checked(root, path)), key=lambda path: path.relative_to(root).as_posix())
+    if not paths:
+        return ["no Python file was read, so the SKIP_ALLOWED policy could not judge anything"]
+    problems: list[str] = []
     for _, name, tree in python_trees(paths, root, problems):
         allowance = module_allowance(tree, ALLOWANCE)
         if allowance is None:

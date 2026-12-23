@@ -1630,3 +1630,45 @@ def test_a_run_of_rebindings_longer_than_the_recursion_limit_is_named_through(at
         policies += [python_checks.json_write_problems] if hops < REBINDING_SQUARE_BOUND else []
         for policy in policies:
             assert isinstance(policy(root, [path]), list), policy.__name__
+
+
+# Each receiver form the reference walk reads a constant attribute through, one hop of a run, as attribute_lookups
+# reads them: an attribute, a getattr call, the object's own lookup method, an attrgetter applied to it, and a lookup in
+# the namespace vars or __dict__ gives.
+LOOKUP_STEPS = {
+    "an attribute": "x{previous}.a",
+    "a getattr call": "getattr(x{previous}, 'a')",
+    "the object's lookup method": "x{previous}.__getattribute__('a')",
+    "an attrgetter": "operator.attrgetter('a')(x{previous})",
+    "a lookup in vars": "vars(x{previous})['a']",
+    "a lookup in __dict__": "x{previous}.__dict__['a']",
+}
+
+
+@pytest.mark.parametrize("step", list(LOOKUP_STEPS))
+def test_a_run_of_lookups_longer_than_the_recursion_limit_is_named_through(step: str) -> None:
+    """The reference walk enters, deepest first, each receiver it reads a constant attribute through, whatever form the
+    lookup takes, so a run of lookups, one statement each, names its call and never overflows the recursion limit."""
+    hops = 300
+    lines = ["import operator", "import subprocess", "x0 = subprocess"]
+    lines += [f"x{hop} = " + LOOKUP_STEPS[step].format(previous=hop - 1) for hop in range(1, hops + 1)]
+    tree = ast.parse("\n".join([*lines, f"x{hops}.run('git')", ""]))
+    call = last_expression(tree)
+    assert isinstance(call, ast.Call)
+    expected = "subprocess" + ".a" * hops + ".run"
+    assert expected in [reference.name for reference in resolved_references(call.func, CallableResolver(tree))]
+
+
+def test_a_run_of_rebindings_that_rebinds_a_name_partway_is_judged_unresolved() -> None:
+    """A run of rebindings that binds one name twice partway leaves its call unnamed, so unresolved asks whether the
+    run reaches an import through every name it is bound from, which it reads without recursing once per binding."""
+    hops = 2000
+    lines = ["import subprocess", "x0 = subprocess"]
+    lines += [f"x{hop} = x{hop - 1}" for hop in range(1, hops + 1)]
+    lines.insert(hops // 2 + 2, f"x{hops // 2} = x{hops // 2 - 1}")
+    tree = ast.parse("\n".join([*lines, f"x{hops}.run('git')", ""]))
+    call = last_expression(tree)
+    assert isinstance(call, ast.Call)
+    resolver = CallableResolver(tree)
+    assert resolver.name(call.func) == ""
+    assert resolver.unresolved(call)

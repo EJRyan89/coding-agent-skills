@@ -187,6 +187,8 @@ class WorkaroundFixtures(unittest.TestCase):
                     "tests/fixtures/repo/test_x.py": later + skipped,
                     "docs/notes.py": later + skipped,
                     "skills/a/scripts/run.sh": later,
+                    # A file the policies read, with no marker, so an empty answer means the others were left out.
+                    "tools/plain.py": "VALUE = 1\n",
                 }
             ),
         )
@@ -1692,18 +1694,27 @@ def test_a_helper_module_is_read_for_the_user_and_not_for_the_mode_it_sets() -> 
     assert user_lines(source) == [f"{SUITE}:2"]
 
 
+NOT_READ_MESSAGE = "no module was read, so the NOT_READ policy could not judge anything"
+CATALOGUE_MESSAGE = "no module was read, so the CATALOGUE_TESTS policy could not judge anything"
+SKIP_MESSAGE = "no Python file was read, so the SKIP_ALLOWED policy could not judge anything"
+
+
 @pytest.mark.parametrize(
-    ("policy", "message"),
+    ("policy", "message", "files"),
     [
-        (not_read_problems, "no module was read, so the NOT_READ policy could not judge anything"),
-        (catalogue_test_problems, "no module was read, so the CATALOGUE_TESTS policy could not judge anything"),
+        (not_read_problems, NOT_READ_MESSAGE, []),
+        (not_read_problems, NOT_READ_MESSAGE, ["tests/test_only.py", "notes.md"]),
+        (catalogue_test_problems, CATALOGUE_MESSAGE, []),
+        (catalogue_test_problems, CATALOGUE_MESSAGE, ["tests/test_only.py", "notes.md"]),
+        (skip_problems, SKIP_MESSAGE, []),
+        (skip_problems, SKIP_MESSAGE, ["tests/fixtures/case/test_only.py", "notes.md"]),
     ],
 )
-@pytest.mark.parametrize("files", [[], ["tests/test_only.py", "notes.md"]])
 def test_a_table_policy_that_read_no_module_says_so(
     policy: Callable[[Path, list[Path]], list[str]], message: str, files: list[str]
 ) -> None:
-    """Given no module it reads, or only files it does not, each table policy says it judged nothing, never a pass."""
+    """Given no module it reads, or only files it does not, each table policy, and the skip policy, says it judged
+    nothing, never a pass."""
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary) / "repository with spaces"
         write_fixture_tree(root, dict.fromkeys(files, "def test_a():\n    pass\n"))

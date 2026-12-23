@@ -116,6 +116,9 @@ METHOD_CALLERS = frozenset({"operator.methodcaller"})
 LOOKUP_METHOD = "__getattribute__"
 # The calls that return an object's namespace, whose subscript by a name reads the attribute, as vars(os)["environ"].
 NAMESPACE_READERS = frozenset({"vars", "builtins.vars"})
+# Each kind of function attribute_lookups reads a lookup by, which _ReferenceWalk._bases reads a value's shape as in
+# turn, one kind at a time, since a function read as one kind is never read as another.
+LOOKUP_READER_KINDS = (ATTRIBUTE_READERS, ATTRIBUTE_GETTERS, METHOD_CALLERS, NAMESPACE_READERS)
 # The attribute that holds an object's namespace, as os.__dict__["environ"] reads os.environ.
 NAMESPACE_ATTRIBUTE = "__dict__"
 # The calls that import a module by its name, as the module's imports resolve them.
@@ -1076,27 +1079,31 @@ class CallableResolver:
         return (
             owner is not None
             and root.id in owner.aliases
-            and (isinstance(call.func, ast.Name) or self._imported(root.id, owner, set()))
+            and (isinstance(call.func, ast.Name) or self._imported(root.id, owner))
         )
 
-    def _imported(self, name: str, scope: _NameScope, read: set[tuple[int, str]]) -> bool:
+    def _imported(self, name: str, scope: _NameScope) -> bool:
         """Whether a name reaches an import through the names its bindings take an attribute of, or are.
 
-        `read` holds each (scope, name) the question has read, so each is read once a question: what a name reaches
-        depends only on the scope that owns it and the name, and the answer is an any, so a name read before either
-        reached no import or is still being read on the path to it, where a cycle reaches nothing it has not already
-        tried; a name that had reached one would have ended the question."""
-        owner = scope.owner(name)
-        if owner is None or (key := (id(owner), name)) in read:
-            return False
-        read.add(key)
-        if name in owner.imports:
-            return True
-        for value in owner.bindings[name]:
-            while isinstance(value, ast.Attribute):
-                value = value.value
-            if isinstance(value, ast.Name) and self._imported(value.id, self.scopes[id(value)], read):
+        It reads the names from a list of its own, never recursing once per binding, and reads each (scope, name) once
+        a question: what a name reaches depends only on the scope that owns it and the name, and the answer is an any,
+        so a name read before reached no import, or is waiting to be read; a name that had reached one would have ended
+        the question."""
+        read: set[tuple[int, str]] = set()
+        pending = [(name, scope)]
+        while pending:
+            name, scope = pending.pop()
+            owner = scope.owner(name)
+            if owner is None or (key := (id(owner), name)) in read:
+                continue
+            read.add(key)
+            if name in owner.imports:
                 return True
+            for value in owner.bindings[name]:
+                while isinstance(value, ast.Attribute):
+                    value = value.value
+                if isinstance(value, ast.Name):
+                    pending.append((value.id, self.scopes[id(value)]))
         return False
 
     def problems(self, path: str, skipped: set[int] | None = None) -> list[str]:
@@ -1450,11 +1457,12 @@ class _ReferenceWalk:
 
     def _enter_deepest_first(self, node: ast.expr, values: list[ast.expr]) -> None:
         """Enter, deepest first, each value not yet entered that a name leads through: each of `values`, which
-        bound_values gives for the expression, then each value it gives for the name each such value's innermost link
-        is, and so on; a value entered already ends its branch. Each read then finds the value its receiver stands for
-        entered, so a run of rebindings, one statement each, as `x2 = x1.a`, never recurses once per binding. What a
-        value names does not depend on the order the walk enters it in, so entering them so names what reading them
-        from the outside in would."""
+        bound_values gives for the expression, then each value it gives for each name a read of such a value asks
+        the names of, as _bases finds them, and so on; a value entered already ends its branch. Each read then finds
+        the value its receiver stands for entered, so a run of rebindings, one statement each, as `x2 = x1.a`,
+        `x2 = getattr(x1, "a")`, or `x2 = vars(x1)["a"]`, never recurses once per binding. What a value names does not
+        depend on the order the walk enters it in, so entering them so names what reading them from the outside in
+        would."""
         met: list[ast.expr] = []
         seen: set[int] = set()
         pending = [(node, values)]
@@ -1465,13 +1473,32 @@ class _ReferenceWalk:
                     continue
                 seen.add(id(value))
                 met.append(value)
-                base: ast.expr | None = value
-                while base is not None and not isinstance(base, ast.Name):
-                    base = _function_link(base)
-                if base is not None and base is not current:
-                    pending.append((base, bound_values(base, self.resolver)))
+                pending += [
+                    (base, bound_values(base, self.resolver)) for base in self._bases(value) if base is not current
+                ]
         for value in reversed(met):
             self._value(value)
+
+    def _bases(self, value: ast.expr) -> list[ast.Name]:
+        """The names a read of a value may reach through the links _enter_chain enters: each name its function link
+        is, or the receiver of any lookup of an attribute by its name its shape may be, and each one theirs lead to,
+        through every link that is an attribute, a call, or a subscript. A lookup is read by its shape alone, as if its
+        function were each kind of reader attribute_lookups knows in turn, since asking what the function names would
+        read the values this enters first; entering a value a read never asks about changes nothing it names."""
+        bases: list[ast.Name] = []
+        links = [value]
+        while links:
+            link = links.pop()
+            if isinstance(link, ast.Name):
+                bases.append(link)
+                continue
+            receivers = [
+                lookup.receiver
+                for readers in LOOKUP_READER_KINDS
+                for lookup in attribute_lookups(link, lambda _, readers=readers: readers)
+            ]
+            links += [inner for inner in (_function_link(link), *receivers) if inner is not None]
+        return bases
 
     def _value(self, value: ast.expr) -> list[Reference]:
         key = id(value)
