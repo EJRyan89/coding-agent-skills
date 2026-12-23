@@ -1254,6 +1254,25 @@ class PlanApplyTests(Fixture):
         self.assertEqual("", git(worktree, "status", "--porcelain"))
         self.assertEqual(local, self.tip("diverged"))
 
+    def test_a_diverged_branch_s_summary_item_separates_its_counts_with_a_semicolon_never_the_item_separator(
+        self,
+    ) -> None:
+        # The row joins its items with ", ", so an item's own counts are joined with "; " and need no quotes.
+        for name, ahead in (("diverged", 1), ("drifted", 2)):
+            self.push_branch(name)
+            self.advance_remotely(name)
+            for _ in range(ahead):
+                self.commit_locally(name)
+        _, applied = self.clean()
+        self.assertEqual(sorted([["diverged", "1", "1"], ["drifted", "2", "1"]]), sorted(facts(applied, "DIVERGED")))
+        summary = "\n".join(fields[0] for fields in facts(applied, "SUMMARY"))
+        self.assertRegex(
+            summary,
+            r"(?m)^  Diverged \(manual\):\s+2 — "
+            r"(diverged \(ahead 1; behind 1\), drifted \(ahead 2; behind 1\)"
+            r"|drifted \(ahead 2; behind 1\), diverged \(ahead 1; behind 1\))$",
+        )
+
     def test_a_branch_checked_out_in_a_worktree_with_changes_is_never_fast_forwarded(self) -> None:
         linked = self.push_branch("feature")
         worktree = self.area / "feature wt"
