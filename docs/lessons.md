@@ -1129,7 +1129,8 @@ or removed fails validation until its pattern follows it.
 - **Use:** `versions:find`, `versions:read`, and `versions:latest`, the one version reader, which reads a version's
   numbers and orders by them; `release_tags:release_order` and `release_tags:highest_release`, a release tag through
   it; `path_keys:path_key`, the one form a path is compared in, which the deployer reaches as
-  `deployer.platform_support:path_key`, with `path_keys:name_key`, a name in its directory, and
+  `deployer.platform_support:path_key`, with `path_keys:name_key`, a name in its directory, `path_keys:name_matches`,
+  a listed name against a glob pattern as its directory compares names, and
   `path_keys:same_parts`, a path against a trusted one, asking only the trusted one's directories;
   `path_keys:opens_as`, whether a folder gives an entry when a program opens a fixed name there, which asks the
   folder's file system rather than any key, and `agent_skills:is_skill_file`, a skill's main file through it;
