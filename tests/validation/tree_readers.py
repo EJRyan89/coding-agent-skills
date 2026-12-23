@@ -5,31 +5,32 @@ lists the tree with git ls-tree and reads each blob with git cat-file, so it hol
 git archive, which writes each file as a checkout would. The row on readers of a commit's tree in docs/design.md's
 Decisions records why both stay. This policy names every place in the repository that runs git archive, ls-tree,
 cat-file, show, grep, diff, diff-tree, diff-index, log, format-patch, or whatchanged, or, in words known to be git's,
-any subcommand NON_READER_SUBCOMMANDS does not name, which gives a checkout's bytes, or names a GitHub endpoint that
-reads a commit's tree, by its module and its scope, with the bytes it promises, and fails on a reader the catalogue does
-not name, on one whose reads no longer give the bytes its entry promises, and on an entry that names no reader, so a
-change to one reader is made with the others in view. archive gives a checkout's bytes, and so does a grep that reads
-the working tree, given --no-index or no revision before `--`, as git reads its options, its pattern, and its revisions,
-and not --cached, the last of each option and its negation deciding; ls-tree gives entries, and so does cat-file given
--e, -s, -t, or --batch-check; any other cat-file, show of blobs, or grep gives the committed bytes. Each of ls-tree,
-cat-file, a show of blobs, and grep gives entries or the committed bytes only given options its catalogue names,
-LS_TREE_OPTIONS, CAT_FILE_OPTIONS, SHOW_BLOB_OPTIONS, or GREP_LONG and GREP_SHORT, each spelled whole, none of them
---filters or --textconv, which apply what a checkout applies; any other option, an abbreviation of a known one included,
-gives a checkout's bytes. A diff's listing gives entries where git writes no patch beside it and every option is one the
-policy knows, --name-only or --name-status, or --raw or the plumbing's default beside only options DIFF_NO_PATCH names;
-a diff's patch gives the committed bytes only where it compares two commits' trees with no textconv or external driver,
-as DIFF_PLUMBING's comment says, never diff-index's, which compares a tree with the index or the working tree, and a
-checkout's bytes in every other shape, one the policy cannot place included: a revision is placed only before `--`, as a
-literal, an f-string that opens with text, or any value between --end-of-options and `--`, where git reads no option and
-no path, and an option word only where DIFF_FLAGS or DIFF_TAKES_NEXT names it, so any other, an abbreviation of a known
-one included, leaves the shape unplaced. Before any reader gives entries or the committed bytes, no word before
---end-of-options, or a grep's `--`, may be an unread starred value or a word whose text opens with `-` after an unread
-part, either of which may be any option. A show is of blobs only where each object it names is a path after its
-revision's `:` outside any `{...}` group, so `HEAD@{10:00}` names a commit; an object that opens with `:` names the
-index's blob, of which a show or a diff gives a checkout's bytes, unless it opens with `:/`, a search of messages, which
-names a commit; of a commit, or of no object, it writes the commit's patch, so it gives entries given only options
-LOG_NO_PATCH names and one of SHOW_FORMATS, which replaces the patch with a listing, the committed bytes given
---no-textconv and --no-ext-diff last and only options the policy knows, and a checkout's bytes otherwise. log and
+any subcommand NON_READER_SUBCOMMANDS does not name, or one of NON_READER_OPTIONS, a non-reader git gives an option that
+writes a patch, given any option it does not name or an unread one, which gives a checkout's bytes, or names a GitHub
+endpoint that reads a commit's tree, by its module and its scope, with the bytes it promises, and fails on a reader the
+catalogue does not name, on one whose reads no longer give the bytes its entry promises, and on an entry that names no
+reader, so a change to one reader is made with the others in view. archive gives a checkout's bytes, and so does a grep
+that reads the working tree, given --no-index or no revision before `--`, as git reads its options, its pattern, and its
+revisions, and not --cached, the last of each option and its negation deciding; ls-tree gives entries, and so does
+cat-file given -e, -s, -t, or --batch-check; any other cat-file, show of blobs, or grep gives the committed bytes. Each
+of ls-tree, cat-file, a show of blobs, and grep gives entries or the committed bytes only given options its catalogue
+names, LS_TREE_OPTIONS, CAT_FILE_OPTIONS, SHOW_BLOB_OPTIONS, or GREP_LONG and GREP_SHORT, each spelled whole, none of
+them --filters or --textconv, which apply what a checkout applies; any other option, an abbreviation of a known one
+included, gives a checkout's bytes. A diff's listing gives entries where git writes no patch beside it and every option
+is one the policy knows, --name-only or --name-status, or --raw or the plumbing's default beside only options
+DIFF_NO_PATCH names; a diff's patch gives the committed bytes only where it compares two commits' trees with no textconv
+or external driver, as DIFF_PLUMBING's comment says, never diff-index's, which compares a tree with the index or the
+working tree, and a checkout's bytes in every other shape, one the policy cannot place included: a revision is placed
+only before `--`, as a literal, an f-string that opens with text, or any value between --end-of-options and `--`, where
+git reads no option and no path, and an option word only where DIFF_FLAGS or DIFF_TAKES_NEXT names it, so any other, an
+abbreviation of a known one included, leaves the shape unplaced. Before any reader gives entries or the committed bytes,
+no word before --end-of-options, or a grep's `--`, may be an unread starred value or a word whose text opens with `-`
+after an unread part, either of which may be any option. A show is of blobs only where each object it names is a path
+after its revision's `:` outside any `{...}` group, so `HEAD@{10:00}` names a commit; an object that opens with `:`
+names the index's blob, of which a show or a diff gives a checkout's bytes, unless it opens with `:/`, a search of
+messages, which names a commit; of a commit, or of no object, it writes the commit's patch, so it gives entries given
+only options LOG_NO_PATCH names and one of SHOW_FORMATS, which replaces the patch with a listing, the committed bytes
+given --no-textconv and --no-ext-diff last and only options the policy knows, and a checkout's bytes otherwise. log and
 whatchanged give entries given only options LOG_NO_PATCH names and a checkout's bytes given any other, a patch's among
 them, and format-patch, which always writes a patch, a checkout's bytes. GitHub's tarball and zipball endpoints and
 github.com's archive downloads give a checkout's bytes, since GitHub builds them as git archive does; its contents,
@@ -77,7 +78,9 @@ Stated limits, each one a fixture in tests/validation/test_tree_readers.py shows
 - A shell's -c script inside a list, and a command in a Markdown fence, are not read.
 - A Bash or PowerShell script's git, and a command a runner runs through a shell, are read by their subcommand alone, as
   followed by an unread run of words, so every reader there gives a checkout's bytes, which fails closed, a cat-file
-  that answers with an object's size and a log's listing among them.
+  that answers with an object's size and a log's listing among them; a non-reader there is read with no words, so one of
+  NON_READER_OPTIONS given an option that writes a patch, as `git status -v`, reads as none, a form no repository script
+  writes.
 - A git a shell function or array runs with the words it is given, as `g() { git -C x "$@"; }`,
   `cmd=(git archive HEAD); "${cmd[@]}"`, `"$GIT" archive`, or `& git @args`, is not read at its callers.
 - A grep whose words one list or tuple literal ends before `--` is read as one over a commit, since a revision may
@@ -491,6 +494,18 @@ NON_READER_SUBCOMMANDS = frozenset(
         "write-tree",
     }
 )
+# The options of the non-readers git gives an option that writes a patch, as `status -v`, `commit -v`, and `-p` on add,
+# checkout, and restore do, each the repository passes, spelled whole: given any other option, an abbreviation, or an
+# unread word before `--`, such a non-reader reads as a checkout's bytes. git gives the other NON_READER_SUBCOMMANDS no
+# option that writes a file's bytes, so they read as none whatever their words; reset and stash, which take -p too, are
+# no non-readers, so words known to be git's read them as a checkout's bytes.
+NON_READER_OPTIONS = {
+    "add": frozenset({"-A", "--force"}),
+    "checkout": frozenset({"-q", "--detach"}),
+    "commit": frozenset({"-m", "--message", "-am", "-q", "--quiet", "--no-verify"}),
+    "restore": frozenset(),
+    "status": frozenset({"--porcelain"}),
+}
 # The word after which git reads every word up to `--` as a revision, never an option, and `--`, after which it reads
 # every word as a path.
 DIFF_ENDS = "--end-of-options"
@@ -656,8 +671,8 @@ def _words(values: Sequence[ast.expr], spliced: Mapping[str, tuple[str, ...]] | 
     """The words a sequence of values gives git, from its first string literal on, with a first word that names the
     git program passed over. A starred name `spliced` holds gives its words, and any other starred value is read as
     UNREAD_SPREAD; an f-string is read as the text it renders, each part it formats read as one word, after
-    UNREAD_PART when it opens with a formatted value or a `-`, which may make it an option; each other value is read
-    as UNREAD_PART."""
+    UNREAD_PART when it opens with a formatted value or a `-`, which may make it an option, unless its text up to an
+    `=` is literal, as `f"--contains={commit}"`, which names that option; each other value is read as UNREAD_PART."""
     words: list[str] = []
     for value in values:
         name = value.value.id if isinstance(value, ast.Starred) and isinstance(value.value, ast.Name) else None
@@ -671,8 +686,10 @@ def _words(values: Sequence[ast.expr], spliced: Mapping[str, tuple[str, ...]] | 
             words.append(UNREAD_SPREAD)
         elif isinstance(value, ast.JoinedStr) and (text := rendered_text(value)) is not None:
             first = value.values[0] if value.values else None
-            opens = isinstance(first, ast.Constant) and isinstance(first.value, str) and not text.startswith("-")
-            words.append(text if opens else UNREAD_PART + text)
+            literal = first.value if isinstance(first, ast.Constant) and isinstance(first.value, str) else None
+            opens = literal is not None and not text.startswith("-")
+            named = literal is not None and literal.startswith("-") and "=" in literal
+            words.append(text if opens or named else UNREAD_PART + text)
         else:
             words.append(UNREAD_PART)
     if words and powershell_program(words[0]) == GIT:
@@ -692,10 +709,11 @@ def _reads(words: Sequence[str], line: int = 0, *, git: bool = False) -> tuple[s
     subcommand = words[index]
     reader = f"{GIT} {subcommand}"
     if subcommand not in READER_SUBCOMMANDS:
-        unlisted = (
-            None if subcommand in NON_READER_SUBCOMMANDS else runtime_support.SUBCOMMAND_NAME.fullmatch(subcommand)
-        )
-        return (reader, CHECKOUT) if git and unlisted is not None else None
+        if not git or runtime_support.SUBCOMMAND_NAME.fullmatch(subcommand) is None:
+            return None
+        if subcommand in NON_READER_OPTIONS:
+            return None if _known_options(words[index + 1 :], NON_READER_OPTIONS[subcommand]) else (reader, CHECKOUT)
+        return None if subcommand in NON_READER_SUBCOMMANDS else (reader, CHECKOUT)
     rest = words[index + 1 :]
     if subcommand == DIFF or subcommand in DIFF_PLUMBING:
         return reader, _diff_gives(subcommand, rest)
@@ -705,14 +723,27 @@ def _reads(words: Sequence[str], line: int = 0, *, git: bool = False) -> tuple[s
         return reader, CHECKOUT
     if subcommand == GREP:
         return reader, _grep_gives(rest, line)
-    before = list(rest[: rest.index(PATHS)]) if PATHS in rest else list(rest)
-    ended = before.index(DIFF_ENDS) if DIFF_ENDS in before else len(before)
-    options = {word.partition("=")[0] for word in before[:ended] if word.startswith("-")}
-    if _unread_options(before[:ended]) or not options <= BLOB_READER_OPTIONS[subcommand]:
+    if not _known_options(rest, BLOB_READER_OPTIONS[subcommand]):
         return reader, CHECKOUT
+    options = set(_option_words(rest))
     if subcommand == "ls-tree" or (subcommand == CAT_FILE and CAT_FILE_ENTRIES & options):
         return reader, ENTRIES
     return reader, COMMITTED
+
+
+def _option_words(words: Sequence[str]) -> list[str]:
+    """The names of the option words before `--` and --end-of-options, each the part before any `=`."""
+    before = list(words[: words.index(PATHS)]) if PATHS in words else list(words)
+    ended = before.index(DIFF_ENDS) if DIFF_ENDS in before else len(before)
+    return [word.partition("=")[0] for word in before[:ended] if word.startswith("-")]
+
+
+def _known_options(words: Sequence[str], known: frozenset[str]) -> bool:
+    """Whether every option word before `--` and --end-of-options is one `known` names, spelled whole, and none there is
+    unread, as `_unread_options` reads one."""
+    before = list(words[: words.index(PATHS)]) if PATHS in words else list(words)
+    ended = before.index(DIFF_ENDS) if DIFF_ENDS in before else len(before)
+    return not _unread_options(before[:ended]) and set(_option_words(words)) <= known
 
 
 def _diff_gives(subcommand: str, words: Sequence[str]) -> str:
@@ -1163,8 +1194,9 @@ def _git_lists(tree: ast.Module) -> set[int]:
 
 def _subcommand_reads(subcommand: str) -> tuple[str, str] | None:
     """The reading of a git a shell runs, read by its subcommand alone, as followed by an unread run of words, so a
-    reader there gives a checkout's bytes."""
-    return _reads([subcommand, UNREAD_SPREAD], git=True)
+    reader there gives a checkout's bytes; a non-reader of NON_READER_SUBCOMMANDS is read with no words, so it reads as
+    none whatever its options, a stated limit."""
+    return _reads([subcommand] if subcommand in NON_READER_SUBCOMMANDS else [subcommand, UNREAD_SPREAD], git=True)
 
 
 def _script_reads(path: Path) -> list[tuple[int, str, str, str]]:

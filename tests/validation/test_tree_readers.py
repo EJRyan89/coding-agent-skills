@@ -493,6 +493,38 @@ class TreeReaderFixtures(TreeReaderCase):
             "a script's subcommands that read no tree": ("sh", "git status --short\ngit rev-parse HEAD", None),
             "a git client's subcommand that reads no tree": ("py", "git.output(['rev-parse', commit])", None),
             "a git client's method that names its own subcommand": ("py", "git.commit_of('main')", None),
+            # A non-reader git gives an option that writes a patch is one only given options NON_READER_OPTIONS names.
+            "a git client's status given -v": ("py", "git.output(['status', '-v'])", CHECKOUT),
+            "a git client's status given -vv": ("py", "git.output(['status', '--porcelain', '-vv'])", CHECKOUT),
+            "a git client's commit given -v": ("py", "git.output(['commit', '-v', '-m', 'x'])", CHECKOUT),
+            "a git client's add given -p": ("py", "git.output(['add', '-p'])", CHECKOUT),
+            "a git client's checkout given -p": ("py", "git.run(['checkout', '-p', 'HEAD'])", CHECKOUT),
+            "a git call's restore given -p": ("py", "git_output('restore', '-p')", CHECKOUT),
+            "a status given an option the policy does not know": (
+                "py",
+                "git.output(['status', '--frobnicate'])",
+                CHECKOUT,
+            ),
+            "a status given an abbreviated option": ("py", "git.output(['status', '--porc'])", CHECKOUT),
+            "a commit given an unread starred value": ("py", "git.output(['commit', *verb, '-m', 'x'])", CHECKOUT),
+            "a status given an option an f-string formats": ("py", "git.output(['status', f'--{mode}'])", CHECKOUT),
+            "the status the repository runs": ("py", "git.output(['status', '--porcelain'])", None),
+            "the add the repository runs": ("py", "git.output(['add', '-A', '--force'])", None),
+            "the checkout the repository runs": ("py", "git.output(['checkout', '-q', '--detach', commit])", None),
+            "the commit the repository runs": ("py", "git.output(['commit', '-q', '--no-verify', '-am', 'x'])", None),
+            "the commit given its message spelled out": (
+                "py",
+                "git.output(['commit', '--quiet', '--message', 'x'])",
+                None,
+            ),
+            "the restore the repository runs": ("py", "git.output(['restore', '--', 'a'])", None),
+            "a commit given a message an f-string formats": ("py", "git.output(['commit', f'--message={mode}'])", None),
+            # git gives the other non-readers no option that writes a file's bytes, so any words leave them none.
+            "a rev-parse given any words": ("py", "git.output(['rev-parse', '--frobnicate', *verb])", None),
+            "a push given an unread starred value": ("py", "git.output(['push', '-q', *verb, 'fork'])", None),
+            # A stated limit: a script's or shell's non-reader is read by its subcommand alone.
+            "a script's status given -v": ("sh", "git status -v", None),
+            "a shell command's add given -p": ("py", "subprocess.run('git add -p', shell=True)", None),
             # A stated limit: a list no git call is given that does not open with git is read only for a subcommand
             # READER_SUBCOMMANDS names.
             "a list no git call is given": ("py", "words = ['blame', commit]", None),
@@ -834,6 +866,8 @@ LOG_SHAPES = {
     "log with no option": ("['log']", ENTRIES),
     "log's names": ("['log', '--name-only', 'main']", ENTRIES),
     "log given an option an f-string formats": ("['log', f'--{path}', 'main']", CHECKOUT),
+    "log's listing given a format an f-string formats": ("['log', f'--format={path}', 'main']", ENTRIES),
+    "log given an option an f-string names before its value": ("['log', f'--{path}=x', 'main']", CHECKOUT),
     "log's listing given an unread starred value": ("['log', '--format=%H', *options, 'main']", CHECKOUT),
     "log of the commits that delete a path": (
         "['log', '--format=%H', '--diff-filter=D', '--no-renames', f'{base}..{head}', '--', path]",
