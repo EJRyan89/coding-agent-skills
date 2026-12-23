@@ -1300,6 +1300,9 @@ POWERSHELL_FORMS = [
     'Write-Host "x"#y\r# after a lone CR\n',
     "Write-Host @'x' # c\n",
     "Write-Host @'  \nbody # no\n'@ # yes\n",
+    "Write-Host @'",
+    "$text = @'\nfunction Fake { 1 }\n# no comment\n",
+    '$text = @"\nfunction Fake { 1 }\n',
 ]
 PWSH_FORMS = """\
 $forms = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('@PAYLOAD@')) | ConvertFrom-Json
@@ -1382,6 +1385,16 @@ class PowerShellBlankTests(unittest.TestCase):
         blanks = " \t\x0b\x0c\x85\xa0\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000"
         self.assertNotIn("Invoke-Helper", self.module._code_text("tests/t.ps1", f"{blanks}# Invoke-Helper"))
         self.assertEqual("Invoke-Helper", self.header(f"{blanks}function{blanks}Invoke-Helper {{"))
+
+    def test_an_unterminated_here_string_runs_to_the_text_s_end(self) -> None:
+        # A here-string whose opener ends the text, and one no closing line ends, each hold the rest of the text, so
+        # a header or a comment after the opener is no header and no comment.
+        for text in ("Write-Host @'", "$text = @'\nfunction Fake { 1 }\n# no comment\n", '$t = @"\nfunction F { }\n'):
+            with self.subTest(text=text):
+                opener = text.index("@")
+                self.assertEqual(len(text), self.module._powershell_string_end(text, opener))
+                self.assertEqual([(opener, len(text), False)], self.module._powershell_spans(text))
+                self.assertEqual([], list(self.module.powershell_headers(text)))
 
     def test_comments_strings_and_function_names_match_pwsh_s_parser_on_each_form(self) -> None:
         from executable_locator import find_program
