@@ -130,6 +130,10 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   reviewer that reaches no changed file never runs, and one with no condition that reaches one, the generic reviewer
   included, runs on every run, so a `not_run` of either fails to load: only a condition a run evaluates decides it.
   The record contract has at least one reviewer run, so a scenario that expects no finding still names its verdict.
+- **A review comment's disposition:** a `comment_disposition` expectation names one of the fixture's review comments,
+  the threads of its `pull.json`, which a run numbers C1, C2, and so on in order, and the disposition the review must
+  give it. It fails to load in a document scenario, whose review answers no comment, and when it names a comment past
+  the fixture's threads.
 - **An expectation on added lines:** a reviewer anchors a finding only on an added line of a file it reviews, so a
   fixture scenario's `finding`, `repeats`, or `no_finding_above`, scoped or not, fails to load when its path, or one
   of its `paths`, holds no added line of the scenario's change, such as a file the change deletes, only removes lines

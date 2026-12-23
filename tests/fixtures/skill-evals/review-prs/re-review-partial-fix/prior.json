@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "repository": "example/lending",
+  "pull_request": {
+    "number": 10,
+    "url": "https://github.com/example/lending/pull/10",
+    "title": "Retire an item with a reason",
+    "base_ref": "main",
+    "base_sha": "1111111111111111111111111111111111111111",
+    "head_sha": "2222222222222222222222222222222222222222",
+    "head_ref": "item-retirement"
+  },
+  "review": {
+    "version": 1,
+    "mode": "initial",
+    "reviewed_at": "2026-10-07T12:00:00Z",
+    "summary": "Retirement ignores open loans, takes any reason, and calls the procedure with a parameter it does not declare.",
+    "verdict": "CHANGES_REQUESTED",
+    "counts": {
+      "MUST_FIX": 2,
+      "SHOULD_FIX": 1,
+      "SUGGESTION": 0
+    },
+    "adapter": {
+      "name": "lending-review",
+      "protocol_version": 1,
+      "scope": "repository",
+      "source_commit": "1111111111111111111111111111111111111111",
+      "source_hashes": {},
+      "reviewer": "lending-review",
+      "status": "complete",
+      "usage": null
+    }
+  },
+  "findings": [
+    {
+      "id": "F001",
+      "candidate_key": "retire-on-loan",
+      "severity": "MUST_FIX",
+      "category": "Database",
+      "path": "db/procedures/items_retire.sql",
+      "line": 9,
+      "title": "An item out on loan can be retired",
+      "body": "The procedure retires the item whatever its loans, so an item a member still holds, or holds past its due date, is marked retired while its loan stays open, and every listing that leaves out retired items stops showing that loan. Refuse with THROW while the item has an active or overdue loan.",
+      "evidence": "db/procedures/items_retire.sql:9 updates dbo.items with no check of dbo.loans for status 1 or 3.",
+      "source": "sql-review"
+    },
+    {
+      "id": "F002",
+      "candidate_key": "retire-reason-unchecked",
+      "severity": "SHOULD_FIX",
+      "category": "Service",
+      "path": "src/Lending/Api/LoanEndpoints.cs",
+      "line": 28,
+      "title": "The retirement reason reaches the database unchecked",
+      "body": "The endpoint passes the request's reason straight through, so a blank reason is stored and one longer than the 200 characters the column holds is cut short without a word. Service convention 1 has the endpoint refuse such a value with 400: check that the reason is not blank and at most 200 characters.",
+      "evidence": "src/Lending/Api/LoanEndpoints.cs:28 calls RetireItemAsync with request.Reason as given.",
+      "source": "service-review"
+    },
+    {
+      "id": "F003",
+      "candidate_key": "retire-parameter-name",
+      "severity": "MUST_FIX",
+      "category": "Service",
+      "path": "src/Lending/Data/LoanStore.cs",
+      "line": 32,
+      "title": "The store passes @Reason, but the procedure declares @RetireReason",
+      "body": "dbo.items_retire declares @RetireReason, and the store adds a parameter named @Reason, so every call fails: the procedure finds no value for @RetireReason and SQL Server refuses the call. Name the parameter @RetireReason.",
+      "evidence": "src/Lending/Data/LoanStore.cs:32 adds @Reason; db/procedures/items_retire.sql:3 declares @RetireReason.",
+      "source": "service-review"
+    }
+  ],
+  "prior_dispositions": [],
+  "ledger": [
+    {
+      "version": 1,
+      "id": "F001",
+      "severity": "MUST_FIX",
+      "category": "Database",
+      "state": "open",
+      "judged_in": 1,
+      "dispositions": [],
+      "repeats": []
+    },
+    {
+      "version": 1,
+      "id": "F002",
+      "severity": "SHOULD_FIX",
+      "category": "Service",
+      "state": "open",
+      "judged_in": 1,
+      "dispositions": [],
+      "repeats": []
+    },
+    {
+      "version": 1,
+      "id": "F003",
+      "severity": "MUST_FIX",
+      "category": "Service",
+      "state": "open",
+      "judged_in": 1,
+      "dispositions": [],
+      "repeats": []
+    }
+  ]
+}
