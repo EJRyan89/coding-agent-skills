@@ -7,8 +7,9 @@ Each path is a file, written from the top of the repository as lessons_patterns.
 then read with each `\\` as `/` and a `.` part dropped, and refused when git does not track it as written but it
 names a tracked file in another case or Unicode form. With no path, every tracked Python and Markdown file is read,
 git's `ls-files` run through ejryan89-skill-core's git_client, but those under `tests/fixtures/`, whose scenarios hold
-Linux-only code on purpose, and `docs/upgrade-notes.md`, whose release sections are a record; a path given is read
-whatever it is. A file that is neither Python nor Markdown holds nothing to pair. It is a lister, never a gate: a
+Linux-only code on purpose, `docs/upgrade-notes.md`, whose release sections are a record, and a tracked file deleted
+from the working tree, which holds nothing to pair; a path given is read whatever it is, and refused when it
+is not there. A file that is neither Python nor Markdown holds nothing to pair. It is a lister, never a gate: a
 Linux-only fact is often right, so the session judges each line, and fixes each real one or names it.
 
 What it pairs:
@@ -259,9 +260,10 @@ def markdown_facts(name: str, text: str) -> list[Fact]:
     return facts
 
 
-def file_facts(root: Path, name: str) -> list[Fact]:
+def file_facts(root: Path, name: str, swept: bool = False) -> list[Fact]:
     """The facts of the file `name`; Refused, naming it, for one that is not a file, is not there, or cannot be
-    examined or read."""
+    examined or read, except that a file the sweep reads, `swept`, that is not there holds nothing to pair: git lists a
+    tracked file deleted from the working tree until the deletion is staged."""
     path = root / name
     try:
         present = file_presence.is_present(path)
@@ -270,6 +272,8 @@ def file_facts(root: Path, name: str) -> list[Fact]:
     except OSError as error:
         raise Refused(f"{name} cannot be examined: {error.strerror or error}") from None
     if not present:
+        if swept:
+            return []
         raise Refused(f"{name} is not there")
     suffix = PurePosixPath(name).suffix.casefold()
     if suffix not in (".py", ".md"):
@@ -285,9 +289,10 @@ def file_facts(root: Path, name: str) -> list[Fact]:
 
 def listing(root: Path, names: Sequence[str], tracked: Callable[[], Sequence[str]] | None = None) -> list[Fact]:
     """The fact of every line the lister prints for the paths `names` in the repository at `root`, or, with none, for
-    every tracked Python and Markdown file outside SWEEP_EXCLUDED; `tracked` lists the tracked files, git's `ls-files`
-    by default. Refused for a path refused, one that names a tracked file in another spelling, not a file, not there,
-    or one that cannot be examined or read, and GitError when git cannot list the files."""
+    every tracked Python and Markdown file outside SWEEP_EXCLUDED that is there; `tracked` lists the tracked files,
+    git's `ls-files` by default. Refused for a path given that is refused, names a tracked file in another spelling,
+    is not a file, or is not there, for a file that cannot be examined or read, and GitError when git cannot list the
+    files."""
     # The tracked files, listed once: each path given is compared with them, and with none they are what is read.
     lister = functools.cache(tracked or (lambda: GitClient().names(["ls-files"], directory=root)))
     if names:
@@ -299,7 +304,7 @@ def listing(root: Path, names: Sequence[str], tracked: Callable[[], Sequence[str
             if PurePosixPath(name).suffix.casefold() in (".py", ".md")
             and not any(posix_within(name, place) for place in SWEEP_EXCLUDED)
         )
-    facts = [fact for name in targets for fact in file_facts(root, name)]
+    facts = [fact for name in targets for fact in file_facts(root, name, swept=not names)]
     return facts or [("NOTHING_PAIRED",)]
 
 

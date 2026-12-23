@@ -195,6 +195,17 @@ def test_a_path_not_there_is_failed_since_nothing_is_written_to_read(
     assert capsys.readouterr().out == "FAILED\tnew.py is not there\n"
 
 
+def test_a_tracked_file_gone_from_the_working_tree_is_skipped_by_the_sweep_and_failed_when_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "guide.md").write_text("On Windows use `python`, on Linux `python3`.\n", encoding="utf-8")
+    tracked = ["docs/gone.md", "docs/guide.md", "tools/gone.py"]
+    assert [fact[1] for fact in platform_siblings.listing(tmp_path, [], lambda: tracked)] == ["docs/guide.md:1"]
+    assert platform_siblings.main(["docs/gone.md"], tmp_path, lambda: tracked) == 1
+    assert capsys.readouterr().out == "FAILED\tdocs/gone.md is not there\n"
+
+
 def test_a_path_naming_a_tracked_file_in_another_unicode_form_is_failed_as_the_patterns_lister_refuses_it(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
