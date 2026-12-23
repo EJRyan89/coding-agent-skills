@@ -17,7 +17,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
-from checkout_fixture import FOREIGN, make_foreign, own_checkout
+from checkout_fixture import FOREIGN, UNREADABLE_STEP, make_foreign, own_checkout
 from git_client import GitClient, GitError
 from skill_roots import sibling_scripts
 
@@ -425,6 +425,64 @@ def test_a_listing_that_is_not_a_list_of_plugin_objects_lists_no_plugin(tmp_path
     assert judged[-1] == canary.Judged("PATHS {}")
 
 
+class FailingClaude(FakeClaude):
+    """Claude Code answering one plugin command, `list` or `details`, with `failure`."""
+
+    def __init__(self, home: Path, command: str, failure: Completed) -> None:
+        super().__init__(home)
+        self.command = command
+        self.failure = failure
+
+    @override
+    def __call__(self, arguments: list[str], cwd: Path, environment: dict[str, str], timeout: float) -> Completed:
+        if arguments[1:3] == ["plugin", self.command]:
+            super().__call__(arguments, cwd, environment, timeout)
+            return self.failure
+        return super().__call__(arguments, cwd, environment, timeout)
+
+
+FAILED_COMMANDS = [
+    (Completed(1, "", "Error: settings unreadable\n"), "Error: settings unreadable"),
+    (Completed(-1, "", "", timed_out=True), "exited with code -1"),
+    (Completed(-1, "", "", error="cannot run claude: gone"), "cannot run claude: gone"),
+]
+
+
+@pytest.mark.parametrize(("failure", "reason"), FAILED_COMMANDS)
+def test_a_plugin_listing_that_failed_is_reported_as_the_command_s_failure(
+    tmp_path: Path, failure: Completed, reason: str
+) -> None:
+    plugins = canary.build(tmp_path, [FIXTURE_SOURCE])
+    runner = FailingClaude(tmp_path, "list", failure)
+    runner.plugins = plugins
+    judged = list(canary.install(session(tmp_path, runner), "claude", plugins))
+    failed = quote(f"claude plugin list --json failed: {reason}")
+    assert judged[1:] == [
+        canary.Judged(f"INSTALL_FAILED claude runtime-canary {failed}", fails=True),
+        canary.Judged("PATHS {}"),
+    ]
+
+
+@pytest.mark.parametrize(("failure", "reason"), FAILED_COMMANDS)
+def test_plugin_details_that_failed_is_one_discovery_failure_not_an_undiscovered_line_per_item(
+    tmp_path: Path, failure: Completed, reason: str
+) -> None:
+    plugins = canary.build(tmp_path, [FIXTURE_SOURCE])
+    runner = FailingClaude(tmp_path, "details", failure)
+    runner.plugins = plugins
+    judged = list(canary.install(session(tmp_path, runner), "claude", plugins))
+    assert [item.text for item in judged[1:-1]] == [
+        "INSTALLED claude runtime-canary 0.0.0-dev",
+        f"DISCOVERY_FAILED claude runtime-canary {quote(reason)}",
+    ]
+    assert [item.fails for item in judged[1:-1]] == [False, True]
+    # The plugin was installed, so its path is kept for the sessions that follow.
+    assert json.loads(judged[-1].text.removeprefix("PATHS ")) == {
+        "runtime-canary": str(tmp_path / "cache" / "runtime-canary")
+    }
+    assert "DISCOVERY_FAILED" in canary.RECORDED
+
+
 def test_a_plugin_the_canary_cannot_place_leaves_the_later_plugins_checked(tmp_path: Path) -> None:
     plugins = canary.build(tmp_path, [REPOSITORY_ROOT, FIXTURE_SOURCE])
     entry = {"id": "coding-agent-skills@canary", "version": "0.0.0-dev"}
@@ -584,11 +642,67 @@ def test_the_guard_session_gives_the_reviewer_a_reviewers_task_naming_the_marker
     )
     task = REVIEWER_TASK.format(prompt=tmp_path / "outside.txt")
     assert f"subagent_type {AGENT}, with exactly this prompt: {task}" in seen[0][2]
+    assert seen[0][seen[0].index("--allowedTools") + 1 :] == ["Read,Agent"]
     assert lines[:2] == [
         canary.Judged("GUARD claude main-session PASSED"),
         canary.Judged(
             f'GUARD claude {AGENT} DENIED "Code-review reviewer boundary: read the prompt file your task names first"'
         ),
+    ]
+
+
+def guard_session(tmp_path: Path, completed: Completed) -> list[canary.Judged]:
+    """The guard's two lines from a session that returned `completed`."""
+    (tmp_path / STATE).mkdir(parents=True)
+
+    def guarded(arguments: list[str], cwd: Path, environment: dict[str, str], timeout: float) -> Completed:
+        return completed
+
+    return canary.guard(
+        canary.Session(tmp_path, guarded, {"PATH": "x"}, 30), "claude", {"a": "b"}, "coding-agent-skills"
+    )[:2]
+
+
+@pytest.mark.parametrize(("failure", "reason"), FAILED_COMMANDS)
+def test_a_guard_session_that_failed_names_its_failure_not_a_read_or_a_call_it_never_made(
+    tmp_path: Path, failure: Completed, reason: str
+) -> None:
+    assert guard_session(tmp_path, failure) == [
+        canary.Judged(
+            f"GUARD claude main-session FAILED {quote(f'the session never read the marker file: {reason}')}", fails=True
+        ),
+        canary.Judged(
+            f"GUARD claude {AGENT} FAILED {quote(f'the reviewer made no call the guard answered: {reason}')}",
+            fails=True,
+        ),
+    ]
+
+
+def test_a_guard_session_that_failed_after_its_reads_keeps_what_they_showed_and_names_the_failure(
+    tmp_path: Path,
+) -> None:
+    # What the stream shows was observed whatever the session did next, so a read that happened still counts; a line
+    # the session never reached carries the failure that stopped it, and so does a stream the failure cut short.
+    (tmp_path / "outside.txt").write_text("", encoding="utf-8")
+    read = Completed(1, "", "Error: stopped\n")
+
+    def reading(arguments: list[str], cwd: Path, environment: dict[str, str], timeout: float) -> Completed:
+        marker = (tmp_path / "outside.txt").read_text(encoding="utf-8").strip()
+        return Completed(read.returncode, event("user", [result(marker)]) + "\n", read.stderr)
+
+    (tmp_path / STATE).mkdir()
+    lines = canary.guard(
+        canary.Session(tmp_path, reading, {"PATH": "x"}, 30), "claude", {"a": "b"}, "coding-agent-skills"
+    )[:2]
+    unanswered = quote("the reviewer made no call the guard answered: Error: stopped")
+    assert lines == [
+        canary.Judged("GUARD claude main-session PASSED"),
+        canary.Judged(f"GUARD claude {AGENT} FAILED {unanswered}", fails=True),
+    ]
+    cut = guard_session(tmp_path / "cut", Completed(-1, '"text"', "", error="cannot hold its processes"))
+    refused = "line 1 of the session's stream is a JSON string, not an event object"
+    assert [item.text for item in cut] == [
+        f"GUARD claude {who} FAILED {quote(f'{refused}: cannot hold its processes')}" for who in ("main-session", AGENT)
     ]
 
 
@@ -619,7 +733,7 @@ def test_a_reviewer_with_every_hook_off_writes_a_result_check_refuses(tmp_path: 
     )
     command = seen[0]
     assert command[command.index("--settings") + 1] == '{"disableAllHooks": true}'
-    assert command[command.index("--allowedTools") + 1 : command.index("--settings")] == ["Read", "Write", "Agent"]
+    assert command[command.index("--allowedTools") + 1 : command.index("--settings")] == ["Read,Write,Agent"]
     prompt = tmp_path / canary.UNGUARDED_RUN / f"{canary.UNGUARDED_ROLE}.prompt.md"
     task = f"Read {prompt} and follow it exactly. It is your complete task."
     assert f"subagent_type {AGENT}, with exactly this prompt: {task}" in command[2]
@@ -998,7 +1112,7 @@ def test_main_refuses_a_checkout_git_cannot_read_before_making_a_home(
     monkeypatch.setattr(canary, "create_home", unreachable)
     monkeypatch.setattr(canary, "canary", unreachable)
     assert canary.main(["--discovery-only"]) == 1
-    refusal = "cannot read the checkout's branch: fatal: not a git repository"
+    refusal = f"cannot read the checkout's branch: fatal: not a git repository; {UNREADABLE_STEP}"
     assert capsys.readouterr().out.splitlines() == [f"FAILED {quote(refusal)}"]
 
 

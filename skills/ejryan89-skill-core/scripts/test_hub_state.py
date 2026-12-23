@@ -16,10 +16,11 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import file_presence
 import git_worktrees
 import hub_state
 import json_writer
-from git_client import GitClient, GitError, GitResult
+from git_client import GitClient, GitError, GitResult, subprocess_runner
 from git_worktrees import Change
 from hub_state import (
     RECORD_NAME,
@@ -62,6 +63,10 @@ class HubTestCase(unittest.TestCase):
 
     def found(self) -> list[Difference]:
         return differences(GitClient(), self.hub, "main")
+
+
+# The AppleDouble header and the bytes after it, as macOS writes a sidecar beside a file on a FAT or exFAT volume.
+SIDECAR_BYTES = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
 
 
 class DifferenceTests(HubTestCase):
@@ -126,6 +131,49 @@ class DifferenceTests(HubTestCase):
             self.assertEqual(
                 [Difference("changed", 'it has 1 uncommitted or untracked path: "a,\ufffd.txt"')], self.found()
             )
+
+    def test_an_untracked_sidecar_macos_writes_is_no_change(self) -> None:
+        (self.hub / "._README.md").write_bytes(SIDECAR_BYTES)
+        self.assertEqual([], self.found())
+
+    def test_each_dot_underscore_file_that_is_no_untracked_sidecar_stays_named(self) -> None:
+        # Only an untracked ._<name> holding the header beside <name> is left out: one with no <name> beside it, one
+        # without the header, and a tracked one, modified, are each still a change to the hub.
+        cases = {
+            "no file beside it": ("._x", SIDECAR_BYTES, "?? ._x"),
+            "no header": ("._README.md", b"not a sidecar\n", "?? ._README.md"),
+        }
+        for case, (name, data, _) in cases.items():
+            with self.subTest(case):
+                (self.hub / name).write_bytes(data)
+                self.assertEqual(
+                    [Difference("changed", f"it has 1 uncommitted or untracked path: {name}")], self.found()
+                )
+                (self.hub / name).unlink()
+        (self.hub / "._README.md").write_bytes(SIDECAR_BYTES)
+        self.git(self.hub, "add", "._README.md")
+        self.git(self.hub, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "sidecar")
+        self.git(self.hub, "push", "-q", "origin", "main")
+        (self.hub / "._README.md").write_bytes(SIDECAR_BYTES + b"changed")
+        self.assertEqual([Difference("changed", "it has 1 uncommitted or untracked path: ._README.md")], self.found())
+
+    def test_a_sidecar_whose_checkout_top_or_folder_cannot_be_read_stays_named(self) -> None:
+        # Where git cannot name the checkout's top, or the sidecar's folder cannot be listed, the name is kept.
+        (self.hub / "._README.md").write_bytes(SIDECAR_BYTES)
+        named = [Difference("changed", "it has 1 uncommitted or untracked path: ._README.md")]
+
+        def run(command: Sequence[str], timeout: float) -> GitResult:
+            if "--show-toplevel" in command:
+                return GitResult(128, "", "fatal: not a git repository")
+            return subprocess_runner(command, timeout)
+
+        with self.subTest("no top"):
+            self.assertEqual(named, differences(GitClient(run), self.hub, "main"))
+        with (
+            self.subTest("unlistable folder"),
+            mock.patch.object(file_presence, "_entries", side_effect=PermissionError),
+        ):
+            self.assertEqual(named, self.found())
 
     def test_an_ignored_file_is_no_change(self) -> None:
         self.commit(self.seed, ".gitignore", "ignored.txt")

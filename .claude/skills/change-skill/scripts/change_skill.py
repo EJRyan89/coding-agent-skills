@@ -65,6 +65,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan8
 
 import file_presence
 import frontmatter
+import git_worktrees
 import json_reader
 from console import run_main
 from file_presence import NotAFile, is_directory, is_present, matching
@@ -509,11 +510,10 @@ def owed(tree: Tree, changed: Iterable[str]) -> Owed:
 
 def print_gates(root: Path, base: str, client: GitClient) -> int:
     commit = output_line(client.output(["merge-base", base, "HEAD"], directory=root))
-    listings = (
-        client.output(["diff", "--name-only", "--no-renames", "-z", commit, "--"], directory=root),
-        client.output(["ls-files", "--others", "--exclude-standard", "-z"], directory=root),
-    )
-    changed = sorted({path for listing in listings for path in listing.split("\0") if path})
+    tracked = client.output(["diff", "--name-only", "--no-renames", "-z", commit, "--"], directory=root)
+    # An untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change.
+    untracked = git_worktrees.untracked_files(client, root)
+    changed = sorted({path for path in tracked.split("\0") if path} | set(untracked))
     print(single_line(f"BASE {flat_text(base)} {commit}"))
     print(single_line(f"CHANGED {len(changed)}"))
     lines = owed(Tree(root, commit, client), changed).lines()

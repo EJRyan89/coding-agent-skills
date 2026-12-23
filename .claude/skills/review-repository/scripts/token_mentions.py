@@ -46,13 +46,18 @@ A hunk header whose line number is not a whole number whole_number reads ends it
 
 It reads the diff through ejryan89-skill-core's unified_diff, as conditions.read_files does, without the place the
 snapshot holds each head at, since it reads no head: a diff with no copy reads nothing of the snapshot. A changed file
-whose path could name a file outside the snapshot gets a `REFUSED <path>: ...` line on stdout.
+whose path could name a file outside the snapshot, which the author writes, such as one holding `?` or `:`, is left
+out, and gets a `REFUSED <path>: a path that could name a file outside the snapshot, so no line it adds was read;
+judge it from the diff` line, first in the file, at most conditions.UNREAD_BYTES of them with an `OMITTED <n> more
+files not read` line for the rest, counted toward MAX_FILE_BYTES; it opens the route as a mention does, so no file
+name keeps a line about the token from the reviewer.
 
 Prints `MENTIONS <found> given=<n>`.
 
 Exit status:
-  0  it wrote at least one mention or COPY line, which opens the route
-  1  no added line mentions the token and the diff copies no file, which closes the route
+  0  it wrote at least one mention, COPY line, or REFUSED line, which opens the route
+  1  every changed file was read, no added line mentions the token, and the diff copies no file, which closes the
+     route
   2  a usage error or a last line FAILED <reason>, which fails the review
 """
 
@@ -76,6 +81,7 @@ from conditions import (
     refusal_line,
     run_condition,
     snapshot_exclusions,
+    unread_lines,
     unset_variables_line,
 )
 from console import run_main
@@ -233,24 +239,25 @@ def copies(files: list[FileDiff], excluded: dict[str, str]) -> list[str]:
     return found
 
 
-def render(found: list[Mention], copied: list[str] | None = None) -> tuple[str, int, int]:
-    """The condition file, how many mentions it gives, and how many COPY lines: each COPY line of `copied` first, then
-    each mention's line and its quoted text, in turn, while MAX_MENTIONS and MAX_FILE_BYTES allow, then an OMITTED
-    line counting the copies and mentions left out."""
+def render(found: list[Mention], copied: list[str] | None = None, refused: str = "") -> tuple[str, int, int]:
+    """The condition file, how many mentions it gives, and how many COPY lines: `refused`, the bounded lines naming
+    each changed file it refused, first, then each COPY line of `copied`, then each mention's line and its quoted
+    text, in turn, while MAX_MENTIONS and MAX_FILE_BYTES, which `refused` counts toward, allow, then an OMITTED line
+    counting the copies and mentions left out."""
     entries = list(copied or [])
     for mention in found[:MAX_MENTIONS]:
         run = f"(added lines {mention.first}-{mention.last})"
         entries.append(
             f"MENTION {dumps(mention.path)}:{mention.line} {mention.what} {run}\nTEXT {dumps(excerpt(mention))}\n"
         )
-    blocks: list[str] = []
-    size = 0
+    blocks: list[str] = [refused] if refused else []
+    size = len(refused.encode("utf-8"))
     for block in entries:
         if size + len(block.encode("utf-8")) > MAX_FILE_BYTES:
             break
         blocks.append(block)
         size += len(block.encode("utf-8"))
-    left_out = len(found) + len(copied or []) - len(blocks)
+    left_out = len(found) + len(copied or []) - len(blocks) + bool(refused)
     if left_out:
         blocks.append(f"OMITTED {left_out}\n")
     given = sum(block.startswith("MENTION ") for block in blocks)
@@ -267,15 +274,14 @@ def _run() -> int:
         return FAILURE_STATUS
     diff = Path(os.environ[DIFF_VARIABLE]).read_bytes().decode("utf-8", errors="replace")
     files, refused = read_files(diff, arguments.source_root)
-    for path in refused:
-        print(refusal_line(path))
     # The snapshot's recorded exclusions are read only when the diff holds a copy, the one entry they change.
     held = any(file.copied_from is not None for file in files)
     found, copied = mentions(files), copies(files, snapshot_exclusions(arguments.source_root) if held else {})
-    if not found and not copied:
+    if not found and not copied and not refused:
         print("MENTIONS 0 given=0")
         return 1
-    written, given, copies_given = render(found, copied)
+    unread = unread_lines([refusal_line(path, "no line it adds was read") for path in refused])
+    written, given, copies_given = render(found, copied, unread)
     if copied:
         print(f"COPIES {len(copied)} given={copies_given}")
     print(f"MENTIONS {len(found)} given={given}")

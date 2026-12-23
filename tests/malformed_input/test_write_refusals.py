@@ -415,7 +415,8 @@ REFUSALS: tuple[Row, ...] = (
         lambda folder: forward(
             raised(DeployError, lambda: deployable_report._write_results(folder / "results.json", [])), folder
         ),
-        f"DeployError: ERROR: Cannot write the results file: <tmp>/results.json: {REASON}",
+        f"DeployError: ERROR: Cannot write the results file: <tmp>/results.json: {REASON}\n"
+        "Check that you can write --results and the folder that holds it, then run the command again.",
     ),
     Row("tools.context_probe.main", DUMPS, _context_probe, (1, "FAILED JsonWriteRefused\n", "")),
     Row("tools.new_skill.main", "tools.new_skill.scaffold", _new_skill(), (2, "", f"FAILED {REASON}\n")),
@@ -513,7 +514,7 @@ REFUSALS: tuple[Row, ...] = (
             printed(
                 FOUND,
                 ("Selected 1 item (1 skill):", "  alpha"),
-                ("Rendered and validated in memory (dry run).",),
+                # The dry run's success line follows its last read of the home, so a refusal there comes first.
                 (f"ERROR: Could not finish the dry run: {REASON}", DEBUG_HINT),
             ),
         ),

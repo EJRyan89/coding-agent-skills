@@ -132,7 +132,8 @@ def job_seconds_from_log(log: str) -> dict[str, dict[str, float]]:
         leg = leg_of(fields[0]) if len(fields) == 3 else None
         found = OK_LINE.match(fields[-1]) if leg else None
         if leg and found:
-            reported[leg[0], found.group(2)].append(float(found.group(1)))
+            # One job's reports, retried or not, are averaged under one label; a suite's shards are summed below.
+            reported[leg[0], RETRY_NOTE.sub("", found.group(2))].append(float(found.group(1)))
     totals: defaultdict[str, defaultdict[str, float]] = defaultdict(lambda: defaultdict(float))
     for (platform, label), seconds in reported.items():
         totals[platform][job_name(label)] += sum(seconds) / len(seconds)

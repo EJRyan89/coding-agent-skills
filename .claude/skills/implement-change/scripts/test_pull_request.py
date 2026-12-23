@@ -6,8 +6,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from types import MappingProxyType
@@ -202,13 +203,25 @@ class BodyCheckTests(unittest.TestCase):
         )
 
     def test_an_empty_list_item_is_read_as_markdown_reads_one(self) -> None:
-        # A no-break space after a dash, or an Arabic-Indic digit, opens no list item, so the line is text; a tab
-        # and a carriage return around a marker leave it empty.
-        for text in ("-\u00a0", "\u0661.", "-1.", "1234567890."):
+        # A no-break space after a dash, or an Arabic-Indic digit, opens no list item, so the line is text, and a tab
+        # before a marker indents it four columns, which makes it indented code; a tab and a carriage return after
+        # a marker leave it empty.
+        for text in ("-\u00a0", "\u0661.", "-1.", "1234567890.", "\t2)\t"):
             body = FILLED.replace("- `tool.py`", f"{text}\n- `tool.py`")
             self.assertEqual([], pull_request.body_problems(body, TEMPLATE), text)
-        body = FILLED.replace("- `tool.py`", "\t2)\t\r\n- `tool.py`")
+        body = FILLED.replace("- `tool.py`", "   2)\t\r\n- `tool.py`")
         self.assertEqual(["PLACEHOLDER 8 an empty list item"], pull_request.body_problems(body, TEMPLATE))
+
+    def test_a_lone_dash_or_a_bare_closes_line_a_code_block_holds_is_code_not_a_placeholder(self) -> None:
+        # changed: each line was tested for a placeholder whatever held it, so a quoted diff's `-` line and a sample's
+        # `Closes #` were refused as placeholders the body did not have.
+        quoted = "The diff:\n\n```diff\n-\n- old\n+ new\nCloses #\n```\n\n    -\n    Closes #\n"
+        body = FILLED.replace("## Upgrade note\n", f"{quoted}\n## Upgrade note\n")
+        self.assertEqual([], pull_request.body_problems(body, TEMPLATE))
+        # A list item's own fence holds code too, and a placeholder outside every block is still named.
+        nested = "- `tool.py`, whose diff is:\n\n  ```diff\n  -\n  ```\n-\n"
+        body = FILLED.replace("- `tool.py`: reads the title from a file.\n", nested)
+        self.assertEqual(["PLACEHOLDER 13 an empty list item"], pull_request.body_problems(body, TEMPLATE))
 
     def test_a_placeholder_is_numbered_where_markdown_ends_a_line(self) -> None:
         # A body saved with lone CRs: each line is read on its own, and numbered as an editor numbers it.
@@ -610,6 +623,8 @@ class DraftCommandTests(Repository):
 
 
 # The job names validation gives the type checks, as literals.
+# The AppleDouble header and the bytes after it, as macOS writes a sidecar beside a file on a FAT or exFAT volume.
+SIDECAR_BYTES = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
 SHARED_JOB = "static type check (mypy deployer, tools, deploy.py, tests, conftest.py)"
 ALPHA_JOB = "static type check (mypy skills/alpha/scripts)"
 EVERY_JOB = "RUN python -B tests/run_validation.py -k 'static type check'"
@@ -673,6 +688,22 @@ class TypeChecksCommandTests(Repository):
             (0, [f"TYPE_CHECK {ALPHA_JOB}", f"RUN python -B tests/run_validation.py -k '{ALPHA_JOB}'"]),
             self.type_checks(),
         )
+
+    def test_an_untracked_sidecar_macos_writes_reaches_no_job_and_any_other_dot_underscore_file_does(self) -> None:
+        (self.root / "skills/alpha/scripts/._run.py").write_bytes(SIDECAR_BYTES)
+        self.assertEqual((0, ["NO_TYPE_CHECK"]), self.type_checks())
+        (self.root / "skills/alpha/scripts/._alone.py").write_bytes(SIDECAR_BYTES)
+        self.assertEqual(
+            (0, [f"TYPE_CHECK {ALPHA_JOB}", f"RUN python -B tests/run_validation.py -k '{ALPHA_JOB}'"]),
+            self.type_checks(),
+        )
+
+    def test_an_untracked_listing_git_cannot_read_is_named_with_the_command_and_git_s_reason(self) -> None:
+        broken = self.failing_git(
+            "ls-files", "-z", "--others", result=GitResult(128, "", "fatal: index file corrupt\n")
+        )
+        code, lines = self.run_script("type-checks", "--base", "origin/main", git_client=broken)
+        self.assertEqual((1, "FAILED git ls-files: fatal: index file corrupt"), (code, lines[-1]))
 
     def test_an_uncommitted_rename_counts_the_folder_it_leaves(self) -> None:
         # Read as a rename, the move would name only where the module went, which no type check reads.
@@ -858,12 +889,35 @@ class CheckCommandTests(Repository):
             self.run_script("check", *files),
         )
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no FIFO a folder can hold")
+    def test_a_title_or_body_file_that_is_not_a_regular_file_is_refused_before_anything_opens_it(self) -> None:
+        # changed: a FIFO in a title or body file's place blocked the open, and a folder reached it.
+        fifo = self.files / "title.fifo"
+        os.mkfifo(fifo)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        folder = self.files / "body folder"
+        folder.mkdir()
+        for title, body, refused, errno_text in ((fifo, self.body, fifo, "22"), (self.title, folder, folder, "21")):
+            with self.subTest(refused=refused.name), released(fifo) as opened:
+                arguments = ["--title-file", str(title), "--body-file", str(body), "--base", "origin/main"]
+                code, lines = self.run_script("check", *arguments)
+                expected = f'FAILED cannot read "{refused}": [Errno {errno_text}] not a file: {str(refused)!r}'
+                self.assertEqual((1, [expected]), (code, lines))
+                self.assertEqual([], opened)
+
     def test_uncommitted_changes_are_counted(self) -> None:
         # A name holding a space is one path, whatever byte the listing ends it with.
         (self.root / "scratch notes.txt").write_text("scratch\n", encoding="utf-8")
         (self.root / "tool.py").write_text("print('changed')\n", encoding="utf-8")
         code, lines = self.run_script("check", *self.files_arguments())
         self.assertEqual((1, "UNCOMMITTED 2"), (code, lines[-1]))
+
+    def test_an_untracked_sidecar_macos_writes_is_not_counted(self) -> None:
+        (self.root / "._tool.py").write_bytes(SIDECAR_BYTES)
+        code, lines = self.run_script("check", *self.files_arguments())
+        self.assertEqual((0, "READY"), (code, lines[-1]))
+        (self.root / "._alone.py").write_bytes(SIDECAR_BYTES)
+        code, lines = self.run_script("check", *self.files_arguments())
+        self.assertEqual((1, "UNCOMMITTED 1"), (code, lines[-1]))
 
     def test_checking_for_uncommitted_changes_never_writes_the_index(self) -> None:
         # A file whose timestamp moved but whose content did not: a status with optional locks refreshes its index
@@ -933,6 +987,30 @@ class CheckCommandTests(Repository):
         git(self.root, "remote", "set-url", "origin", url)
         self.assertEqual(["CLOSES 5", "CLOSES 6", "CLOSES 7", "CLOSES 8"], self.closes_lines())
 
+    def test_a_base_whose_remote_has_more_than_one_url_is_a_failed_line_naming_each(self) -> None:
+        # git fetches from the first URL, while `config --get` answers the last: the fallback read another repository's
+        # issues as the base's own. A URL holding a line break is printed flattened, on the FAILED line's one line.
+        first = git(self.root, "remote", "get-url", "origin")
+        for second, shown in (
+            ("https://github.com/Owner/Repo", "https://github.com/Owner/Repo"),
+            ("https://github.com/Owner/Re\npo", "https://github.com/Owner/Re po"),
+        ):
+            with self.subTest(second=second):
+                git(self.root, "config", "--unset-all", "remote.origin.url")
+                git(self.root, "config", "--add", "remote.origin.url", first)
+                git(self.root, "config", "--add", "remote.origin.url", second)
+                self.title.write_text("fix: resolves #5 and fixes owner/repo#6\n", encoding="utf-8")
+                code, lines = self.run_script("check", *self.files_arguments())
+                self.assertEqual(
+                    (
+                        1,
+                        f"FAILED origin has more than one URL, {first} and {shown}, so which repository it names "
+                        "cannot be told; keep one with git remote set-url origin <url>",
+                    ),
+                    (code, lines[-1]),
+                    lines,
+                )
+
     def test_a_base_whose_remote_names_no_github_repository_names_only_references_that_name_none(self) -> None:
         self.assertEqual(["CLOSES 5", "CLOSES 7"], self.closes_lines())
 
@@ -944,7 +1022,7 @@ class CheckCommandTests(Repository):
                 "FAILED git remote: error: No such remote 'origin'",
             ),
             (
-                ("config", "--get", "remote.origin.url"),
+                ("config", "-z", "--get-all", "remote.origin.url"),
                 GitResult(3, "", "error: could not lock config file\n"),
                 "FAILED git config: error: could not lock config file",
             ),
@@ -1083,6 +1161,23 @@ class OpenCommandTests(Repository):
         self.commit("after the push")
         code, lines = self.run_script("open", *self.files_arguments())
         self.assertEqual((1, "UNPUSHED origin/fix/title"), (code, lines[-1]))
+        self.assertEqual([], self.gh_calls)
+
+    def test_a_branch_pushed_to_a_fork_without_an_upstream_opens_as_gh_finds_it(self) -> None:
+        # changed: CONTRIBUTING's route without push access pushes to `fork` with no `-u`, which leaves no upstream,
+        # so `open` refused every branch pushed that way. gh opens from any remote's branch of its name at HEAD.
+        fork = self.temporary / "fork.git"
+        git(self.temporary, "init", "--quiet", "--bare", str(fork))
+        git(self.root, "remote", "add", "fork", str(fork))
+        git(self.root, "push", "--quiet", "fork", "fix/title")
+        code, lines = self.run_script("open", *self.files_arguments())
+        self.assertEqual((0, "PULL_REQUEST https://github.com/o/r/pull/9"), (code, lines[-1]), lines)
+        self.gh_calls.clear()
+        # A commit the fork's branch does not hold yet is unpushed, named by that branch.
+        (self.root / "tool.py").write_text("print('again')\n", encoding="utf-8")
+        self.commit("after the push")
+        code, lines = self.run_script("open", *self.files_arguments())
+        self.assertEqual((1, "UNPUSHED fork/fix/title"), (code, lines[-1]))
         self.assertEqual([], self.gh_calls)
 
     def test_a_detached_head_has_no_upstream(self) -> None:
@@ -1349,3 +1444,31 @@ def test_a_quiet_git_call_git_cannot_answer_is_labelled_with_its_subcommand() ->
 
     with pytest.raises(pull_request.PullRequestError, match=r"^git symbolic-ref: fatal: bad config$"):
         pull_request.quiet_output(GitClient(run), Path("r"), ["-c", "a=b", "symbolic-ref", "--quiet", "HEAD"])
+
+
+# How often `released` opens the FIFO's writing end, which ends a read blocked opening it.
+RELEASE_INTERVAL = 0.2
+
+
+@contextlib.contextmanager
+def released(fifo: Path) -> Iterator[list[Path]]:
+    """While the block runs, open and close the FIFO's writing end every RELEASE_INTERVAL seconds, so a reader that
+    opens it gets its end of file rather than blocking: code that opens it fails the test's assertions, never hangs it.
+    A nonblocking open of the writing end succeeds only while a reader holds the FIFO open, so the list it gives names
+    the FIFO once the block's code opened it, and stays empty while it never did."""
+    done = threading.Event()
+    opened: list[Path] = []
+
+    def release() -> None:
+        while not done.wait(RELEASE_INTERVAL):
+            with contextlib.suppress(OSError):
+                os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))  # type: ignore[attr-defined, unused-ignore]  # POSIX only
+                opened.append(fifo)
+
+    releaser = threading.Thread(target=release, daemon=True)
+    releaser.start()
+    try:
+        yield opened
+    finally:
+        done.set()
+        releaser.join()

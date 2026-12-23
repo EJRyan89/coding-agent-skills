@@ -19,13 +19,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "validati
 from checkout_fixture import (
     AUTHOR,
     BRANCHES_REFSPEC,
+    DETACHED_STEP,
     FOREIGN,
+    NOT_A_BRANCH_STEP,
+    PULL_REQUEST_STEP,
     PULL_REQUESTS_REFSPEC,
+    UNREADABLE_STEP,
+    UPSTREAM_STEP,
     another_remote,
     follow,
     make_foreign,
     own_checkout,
     push_to_own_fork,
+    repeated_setting_step,
 )
 from git_client import GitClient, GitError, GitResult, subprocess_runner
 from validation_support import CallableResolver
@@ -80,7 +86,10 @@ class CheckoutTests(unittest.TestCase):
         for remote in ("origin", "someone", "https://github.com/someone/fork.git", "."):
             with self.subTest(remote=remote):
                 follow(self.root, self.git, remote, "refs/pull/7/head")
-                self.assertEqual("its branch main follows refs/pull/7/head, a pull request's ref", self.foreign())
+                self.assertEqual(
+                    f"its branch main follows refs/pull/7/head, a pull request's ref; {PULL_REQUEST_STEP}",
+                    self.foreign(),
+                )
 
     def test_a_branch_following_a_branch_of_another_remote_is_refused_naming_the_cause_and_the_way_out(self) -> None:
         # gh pr checkout tracks a fork's pull request as a branch of the fork: under its remote's name when the fork is
@@ -160,15 +169,19 @@ class CheckoutTests(unittest.TestCase):
                 self.assertIsNotNone(reason)
                 self.assertIn("cannot read the checkout's branch", reason or "")
                 self.assertIn("could not lock config file", reason or "")
+                self.assertTrue((reason or "").endswith(f"; {UNREADABLE_STEP}"), reason)
 
     def test_a_head_naming_a_ref_that_is_no_branch_is_refused(self) -> None:
         self.git.output(["tag", "v1"], directory=self.root)
         self.git.output(["symbolic-ref", "HEAD", "refs/tags/v1"], directory=self.root)
-        self.assertEqual("its HEAD names refs/tags/v1, not a branch", self.foreign())
+        self.assertEqual(f"its HEAD names refs/tags/v1, not a branch; {NOT_A_BRANCH_STEP}", self.foreign())
 
     def test_a_detached_head_is_accepted_only_at_a_commit_a_branch_of_origin_holds(self) -> None:
         self.git.output(["checkout", "-q", "--detach", "HEAD"], directory=self.root)
-        self.assertEqual("its HEAD is detached at a commit no branch of origin holds", self.foreign())
+        self.assertEqual(f"its HEAD is detached at a commit no branch of origin holds; {DETACHED_STEP}", self.foreign())
+        # The step it names clears it: the commit put on a branch of the user's own, which follows nothing.
+        self.git.output(["switch", "-q", "-c", "mine"], directory=self.root)
+        self.assertIsNone(self.foreign())
         self.git.output(["checkout", "-q", "--detach", "refs/remotes/origin/main"], directory=self.root)
         self.assertIsNone(self.foreign())
 
@@ -199,7 +212,7 @@ class CheckoutTests(unittest.TestCase):
         self.git.output(["checkout", "-q", "--detach", "refs/remotes/origin/pr/7"], directory=clone)
         self.assertEqual([], checkout_trust.origin_branches_holding_head(self.git, clone))
         self.assertEqual(
-            "its HEAD is detached at a commit no branch of origin holds",
+            f"its HEAD is detached at a commit no branch of origin holds; {DETACHED_STEP}",
             checkout_trust.foreign_checkout(self.git, clone),
         )
         self.git.output(["checkout", "-q", "--detach", "refs/remotes/origin/main"], directory=clone)
@@ -241,7 +254,7 @@ class CheckoutTests(unittest.TestCase):
         for merge in ("refs/merge-requests/7/head", "refs/remotes/origin/pr/7", "refs/tags/v1"):
             with self.subTest(merge=merge):
                 follow(self.root, self.git, "origin", merge)
-                self.assertEqual(f"its branch main follows {merge}, not a branch", self.foreign())
+                self.assertEqual(f"its branch main follows {merge}, not a branch; {UPSTREAM_STEP}", self.foreign())
 
     def add(self, key: str, value: str) -> None:
         self.git.output(["config", "--add", key, value], directory=self.root)
@@ -263,7 +276,7 @@ class CheckoutTests(unittest.TestCase):
                 self.add("branch.main.merge", values[1])
                 self.assertEqual(
                     "the checkout may follow another repository's pull request: its branch main follows"
-                    " refs/pull/7/head, a pull request's ref",
+                    f" refs/pull/7/head, a pull request's ref; {PULL_REQUEST_STEP}",
                     checkout_trust.refusal(checkout_trust.reader(self.root)),
                 )
 
@@ -271,10 +284,12 @@ class CheckoutTests(unittest.TestCase):
         # git reads remote's last value and takes the upstream from merge's first, so neither is read as one value.
         cases = {
             ("branch.main.merge", "refs/heads/topic"): (
-                "its branch main sets branch.main.merge more than once: refs/heads/main, refs/heads/topic"
+                "its branch main sets branch.main.merge more than once: refs/heads/main, refs/heads/topic; "
+                + repeated_setting_step("main", "merge")
             ),
             ("branch.main.remote", "someone"): (
-                "its branch main sets branch.main.remote more than once: origin, someone"
+                "its branch main sets branch.main.remote more than once: origin, someone; "
+                + repeated_setting_step("main", "remote")
             ),
         }
         for (key, value), reason in cases.items():
@@ -287,16 +302,20 @@ class CheckoutTests(unittest.TestCase):
         self.unset_upstream()
         follow(self.root, self.git, "someone", "refs/heads/main")
         self.add("branch.main.remote", "origin")
-        self.assertEqual("its branch main sets branch.main.remote more than once: someone, origin", self.foreign())
+        self.assertEqual(
+            "its branch main sets branch.main.remote more than once: someone, origin; "
+            + repeated_setting_step("main", "remote"),
+            self.foreign(),
+        )
 
     def test_an_empty_or_valueless_merge_setting_is_refused_never_read_as_no_upstream(self) -> None:
         # git takes an empty merge value as an upstream named '', and refuses a valueless one; neither is unset.
         follow(self.root, self.git, "origin", "")
-        self.assertEqual("its branch main follows an empty name, not a branch", self.foreign())
+        self.assertEqual(f"its branch main follows an empty name, not a branch; {UPSTREAM_STEP}", self.foreign())
         self.unset_upstream()
         with (self.root / ".git" / "config").open("a", encoding="utf-8") as config:
             config.write('[branch "main"]\n\tmerge\n')
-        self.assertEqual("its branch main follows an empty name, not a branch", self.foreign())
+        self.assertEqual(f"its branch main follows an empty name, not a branch; {UPSTREAM_STEP}", self.foreign())
 
     def test_a_setting_holding_a_newline_is_read_as_the_one_value_git_reads(self) -> None:
         # One fetch refspec holding a newline is one refspec to git, which writes no ref from it, never two refspecs
@@ -306,7 +325,7 @@ class CheckoutTests(unittest.TestCase):
         self.git.output(["update-ref", "refs/remotes/origin/topic", "HEAD"], directory=self.root)
         self.assertEqual([], checkout_trust.origin_branches_holding_head(self.git, self.root))
         self.git.output(["checkout", "-q", "--detach", "refs/remotes/origin/topic"], directory=self.root)
-        self.assertEqual("its HEAD is detached at a commit no branch of origin holds", self.foreign())
+        self.assertEqual(f"its HEAD is detached at a commit no branch of origin holds; {DETACHED_STEP}", self.foreign())
 
     def test_a_setting_or_head_git_cannot_read_raises_never_read_as_unset(self) -> None:
         refused = GitResult(1, "", "error: could not lock config file .git/config\n")
@@ -341,7 +360,7 @@ class CheckoutTests(unittest.TestCase):
         read = checkout_trust.reader(self.root)
         self.assertIsNone(read())
         follow(self.root, self.git, "origin", "refs/pull/7/head")
-        self.assertEqual("its branch main follows refs/pull/7/head, a pull request's ref", read())
+        self.assertEqual(f"its branch main follows refs/pull/7/head, a pull request's ref; {PULL_REQUEST_STEP}", read())
 
 
 class RefusalTests(unittest.TestCase):
@@ -360,7 +379,8 @@ class RefusalTests(unittest.TestCase):
             raise GitError("fatal: not a git repository")
 
         self.assertEqual(
-            "cannot read the checkout's branch: fatal: not a git repository", checkout_trust.refusal(unreadable)
+            f"cannot read the checkout's branch: fatal: not a git repository; {UNREADABLE_STEP}",
+            checkout_trust.refusal(unreadable),
         )
 
 

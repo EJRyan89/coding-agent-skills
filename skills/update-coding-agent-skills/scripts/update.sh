@@ -41,18 +41,10 @@
 #                    <commit> when the deployer refused to replace a deployment made with `deploy.py --at <ref>`,
 #                    which deployed <commit>, that check did not name: the clone was updated, and nothing was
 #                    deployed
-#   FAILED <reason>  alone, before anything is merged or deployed and with the clone on the branch it was found on: the
-#                    clone is not a repository, or is a folder inside one, main's tree, or origin/main's after the
-#                    fetch, holds no deploy.py at its root, or something other than a regular file there, named with the
-#                    mode git records, whatever branch the clone is on, no ejryan89-skill-core is deployed beside this
-#                    skill, something other than a file stands in the place of the core's script, or that place
-#                    cannot be examined, the operating system's reason following, the temporary directory is one another
-#                    account could rename or cannot be examined, the clone has no main to read the pin with or main's
-#                    tree could not be written out for it, `deploy.py check` printed nothing, printed only its error, or
-#                    named the deployed commit or the pin in a form the update cannot read, so whether the installation
-#                    is pinned is unknown, a git lookup or comparison failed rather than answering, git's own reason
-#                    following, remote_refs.py failed, git failed in the clone rather than at origin, or remote_refs.py
-#                    ended without its result, or another step failed outright
+#   FAILED <reason>  alone, before anything is merged or deployed and with the clone on the branch it was found on: a
+#                    step failed rather than answering, and the reason names the step and why, with Git's or the
+#                    operating system's own words where they failed, such as a clone that is not a repository, a Python
+#                    that cannot start, or WSL's bash given a Windows clone
 # Each list of commits above that git cannot read, or that has no commit to start from, as when check names no deployed
 # commit the clone holds and the clone has no local main, is one UNLISTED <range> <reason> line in its place, after any
 # status line, never an empty list.
@@ -109,6 +101,18 @@ for OPTION in "${@:3}"; do
   esac
 done
 [ -z "$CHANNEL_NEXT" ] || usage
+
+# A Windows deployment renders the clone as a Windows path, which only Git Bash opens. PowerShell's `bash`, the one Codex
+# and Copilot CLI run there, may be WSL's, which cannot open it and would run Linux's Python on it, so the update
+# refuses that pairing before any step and names the shell that runs it.
+if [ -n "${WSL_DISTRO_NAME:-}" ] || [ -e /proc/sys/fs/binfmt_misc/WSLInterop ]; then
+  case "$1" in
+    [A-Za-z]:[\\/]*)
+      echo "FAILED WSL's bash cannot update the Windows clone $1; run update.sh with Git Bash"
+      exit 1
+      ;;
+  esac
+fi
 
 # Another program's output as the update prints it, through ejryan89-skill-core's flat_output.py (FLAT_OUTPUT below), so
 # each character shows as on every line a skill's Python prints: a control character, such as ESC, which starts a
@@ -192,6 +196,24 @@ FLAT_OUTPUT="$CORE_SCRIPTS/flat_output.py"
 require_file "$FLAT_OUTPUT" "no ejryan89-skill-core flat_output.py deployed beside update.sh: $FLAT_OUTPUT" \
   "ejryan89-skill-core flat_output.py beside update.sh at $FLAT_OUTPUT"
 
+# Every later step runs Python, and flat_output.py, which shows another program's text, needs it too, so a Python that
+# cannot start, such as Windows' Microsoft Store placeholder, would hide each step's error behind flat_output.py's
+# failure. The update checks first that it starts, once, before its copy runs, and otherwise stops with the
+# interpreter's own words, shown without Python: each byte outside printable ASCII, such as ESC or a byte of U+202E, as
+# a space, and each run of spaces as one, so no control or invisible character reaches the terminal.
+ascii_line() {
+  printf '%s' "$1" | LC_ALL=C tr -c '[:print:]' ' ' | LC_ALL=C tr -s ' ' | sed -e 's/^ //' -e 's/ $//'
+}
+if [ "${UPDATE_SKILLS_COPY:-}" != "$0" ]; then
+  STARTED_CODE=0
+  STARTED=$("$PYTHON" -B -c '' </dev/null 2>&1 >/dev/null) || STARTED_CODE=$?
+  if [ "$STARTED_CODE" -ne 0 ]; then
+    STARTED=$(ascii_line "$STARTED")
+    echo "FAILED $PYTHON cannot start: it exited $STARTED_CODE${STARTED:+: $STARTED}"
+    exit 1
+  fi
+fi
+
 # Bash keeps its script open while running, and Windows refuses to rename a directory holding an open
 # file, so the deploy below could not back up this skill's own directory. Run from a temporary copy.
 # Every temporary file is named from a template under TMPDIR, as macOS's mktemp, given no template, takes the user's
@@ -239,7 +261,8 @@ if [ "${UPDATE_SKILLS_COPY:-}" != "$0" ]; then
     echo "FAILED cannot copy update.sh to $COPY: $(one_line "$ERROR")"
     exit 1
   fi
-  UPDATE_SKILLS_COPY=$COPY UPDATE_SKILLS_SCRIPTS=$(dirname -- "$0") exec bash "$COPY" "$@"
+  # The copy runs in the bash that runs this script, which PATH may not name, as when it was started by its path.
+  UPDATE_SKILLS_COPY=$COPY UPDATE_SKILLS_SCRIPTS=$(dirname -- "$0") exec "$BASH" "$COPY" "$@"
 fi
 DEPLOY_ERRORS=
 GIT_ERRORS=

@@ -177,6 +177,33 @@ class BodyEntriesTests(unittest.TestCase):
             release_notes.unwrapped("Text\n```\nx\ny\n```\n| a |\n| b |\n> q\n> r"),
         )
 
+    def test_a_heading_wrapped_before_a_list_marker_word_is_read_whole(self) -> None:
+        # A squash commit's message wrapped a heading just before a word that opens a list item, as one release's
+        # commit carried "... above a quoted" and "- or = line" on two lines: the item right below the heading is the
+        # heading's wrapped words, whatever marker opens it, while a field there is the entry's first field.
+        wrapped = (
+            "## Upgrade note\n\n### audit-ai-config names an import on a list item's line above a quoted\n"
+            "- or = line\n\n- Level: patch, a fix.\n- Contract: none.\n"
+        )
+        entries = release_notes.body_entries(wrapped)
+        self.assertEqual(
+            ["audit-ai-config names an import on a list item's line above a quoted - or = line"],
+            [entry.heading for entry in entries],
+        )
+        self.assertEqual({"Level": "patch, a fix.", "Contract": "none."}, entries[0].fields)
+        for marker in ("- or", "* or", "+ or", "1. or", "2) or"):
+            with self.subTest(marker=marker):
+                self.assertEqual([f"### H {marker} more"], release_notes.unwrapped(f"### H\n{marker}\nmore"))
+        for field in ("- Level: patch.", "- Contract: none", "- User action: none.", "- Pull request: #1"):
+            with self.subTest(field=field):
+                self.assertEqual(["### H", field], release_notes.unwrapped(f"### H\n{field}"))
+        unwrapped_field = release_notes.body_entries("## Upgrade note\n\n### H\n- Level: patch.\n- Contract: none.\n")
+        self.assertEqual(
+            [("H", {"Level": "patch.", "Contract": "none."})], [(e.heading, e.fields) for e in unwrapped_field]
+        )
+        # Only the item right below the heading continues it; one after a blank line is the entry's own.
+        self.assertEqual(["### H", "", "- item"], release_notes.unwrapped("### H\n\n- item"))
+
     def test_a_fence_closes_only_at_a_fence_line_markdown_reads_as_its_close(self) -> None:
         # A shorter fence line or one of the other character is the fence's text, and the fence stays open past it.
         for opener, inner in (("````", "```"), ("~~~", "```"), ("```", "~~~")):
