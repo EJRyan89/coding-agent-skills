@@ -23,14 +23,17 @@ POPPLER = (
 )
 
 
-# What a refusal tells the user to install: each provider's floor, and on Linux, where a distribution's Poppler keeps a
-# version below its floor as it backports fixes, the Xpdf command-line tools Xpdf publishes for it.
+# What a refusal tells the user to install: each provider's floor, then nothing on Windows; on macOS, Homebrew's
+# Poppler, which meets its floor; and on Linux, where a distribution's Poppler keeps a version below its floor as it
+# backports fixes, the Xpdf command-line tools Xpdf publishes for it.
 LINUX_HINT = (
     "a distribution's Poppler keeps a version below its floor as it backports fixes, so install the Xpdf command-line "
     "tools from https://www.xpdfreader.com/download.html"
 )
+MACOS_HINT = "Homebrew's Poppler meets its floor, so run brew install poppler"
+PLATFORM_HINT = {"win32": None, "darwin": MACOS_HINT}.get(sys.platform, LINUX_HINT)
 INSTALL = "install Xpdf 4.06 or newer or Poppler 26.10.0 or newer" + (
-    "" if sys.platform == "win32" else f"; {LINUX_HINT}"
+    "" if PLATFORM_HINT is None else f"; {PLATFORM_HINT}"
 )
 # The banner of a distribution's Poppler, which keeps its upstream version while it backports fixes.
 DISTRIBUTION_POPPLER = (
@@ -228,12 +231,12 @@ class SelectPdftotextTests(unittest.TestCase):
 
     else:
 
-        def test_a_distributions_poppler_is_refused_naming_its_version_and_floor_and_the_xpdf_tools(self) -> None:
+        def test_a_distributions_poppler_is_refused_naming_its_version_and_floor_and_this_platform_s_hint(self) -> None:
             with self.assertRaises(pdf_tool.PdfToolRefused) as raised:
                 self.select(["/usr/bin/pdftotext"], {"/usr/bin/pdftotext": (DISTRIBUTION_POPPLER, 0)})
             self.assertEqual(
                 "no supported pdftotext: skipped /usr/bin/pdftotext (Poppler 24.02.0, older than Poppler 26.10.0); "
-                f"install Xpdf 4.06 or newer or Poppler 26.10.0 or newer; {LINUX_HINT}",
+                f"install Xpdf 4.06 or newer or Poppler 26.10.0 or newer; {PLATFORM_HINT}",
                 str(raised.exception),
             )
             self.assertEqual(pdf_tool.PdfIdentity("Poppler", (24, 2, 0)), raised.exception.identity)
@@ -338,6 +341,12 @@ def test_a_poppler_month_is_held_to_twelve_from_its_year_numbered_releases_on(ve
     with pytest.raises(pdf_tool.PdfToolRefused) as raised:
         pdf_tool.parse_banner(POPPLER.format(version=version), 0)
     assert str(raised.value) == reason
+
+
+def test_each_platform_names_its_own_way_to_a_supported_pdftotext() -> None:
+    # Windows needs no word beyond the floors; Homebrew's Poppler meets its floor; a Linux distribution's does not.
+    assert {"win32": None, "darwin": MACOS_HINT, "linux": LINUX_HINT} == pdf_tool.INSTALL_HINTS
+    assert PLATFORM_HINT == pdf_tool.INSTALL_HINT
 
 
 def test_each_provider_the_probe_accepts_has_a_floor() -> None:

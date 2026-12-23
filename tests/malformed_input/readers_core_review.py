@@ -606,8 +606,6 @@ READERS = [
         filename="Example.slnx",
         accepts={
             "bom": "a solution is read whatever its encoding, UTF-8 with or without a byte-order mark among them",
-            "deep_nesting": "a well-formed .slnx with no Project element lists no project, which the reader tells "
-            "apart from one it cannot read",
         },
     ),
     Reader(

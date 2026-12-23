@@ -513,7 +513,7 @@ READERS = [
         _expanded,
         (Refused,),
         accepts=dict.fromkeys(
-            ("empty", "bom", "nul_bytes", "truncated", "long_line"), "text that names no property expands to itself"
+            ("empty", "bom", "nul_bytes", "long_line"), "text that names no property expands to itself"
         ),
         nesting=lambda levels: b"$([MSBuild]::GetPathOfFileAbove('a', " * levels + b"'/repo'" + b"))" * levels,
     ),
