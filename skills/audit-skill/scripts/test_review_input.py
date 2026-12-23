@@ -1197,16 +1197,16 @@ class JudgmentTests(unittest.TestCase):
     hold nothing that names audit-skill's own folder or runs anything."""
 
     REFERENCES = Path(__file__).resolve().parents[1] / "references"
-    BANNER = (
-        "<!-- Copied byte for byte to ejryan89-code-review-core/references/skill-audit/ by tools/audit_rules.py"
-        " --write; edit it here. -->"
-    )
+    COPIES = Path(__file__).resolve().parents[2] / "ejryan89-code-review-core" / "references" / "skill-audit"
 
-    def test_each_copied_file_opens_with_its_banner(self) -> None:
-        for name in ("judgment.md", "delegation-and-model.md"):
-            with self.subTest(name=name):
-                text = (self.REFERENCES / name).read_text(encoding="utf-8")
-                self.assertEqual(self.BANNER, text.splitlines()[0])
+    def test_no_rules_file_or_its_copy_opens_with_a_note_to_its_maintainer(self) -> None:
+        # Every audit and every skill-audit reviewer reads these files whole, so a note about the copy belongs in what
+        # checks it, tools/audit_rules.py, never in the copied bytes.
+        for folder in (self.REFERENCES, self.COPIES):
+            for name in ("judgment.md", "delegation-and-model.md"):
+                with self.subTest(folder=folder.name, name=name):
+                    text = (folder / name).read_text(encoding="utf-8")
+                    self.assertNotIn("<!--", text)
 
     def test_the_rules_hold_no_command_and_no_skill_variable(self) -> None:
         for name in ("judgment.md", "delegation-and-model.md"):

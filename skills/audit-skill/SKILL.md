@@ -7,7 +7,7 @@ allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/skill_inventor
 
 Audit a named agent skill's contract, grants, and cost, and render a bucketed findings report. It writes only its report and findings file, in a new owner-only folder under the temporary directory, and edits nothing else.
 
-The measurements are commands of `skill_inventory.py`, run exactly as shown. Each prints one fact per line, with paths in forward-slash form; a command that cannot finish prints `FAILED <reason>` as its last line, the line naming why: stop and report it, without rerunning the command with a flag the line suggests, such as `--home`. `inventory` is the exception for a Markdown file the skill loads that is not UTF-8 text, or one outside its folder that cannot be examined: it prints an `UNREADABLE` line naming why, measures the rest, and exits 1, as Step 2 says; and `findings` for a line of your report it cannot read, as Step 8 says. Do not re-measure, re-count, or write your own code for anything a command reports. Your job is the judgment the commands cannot make.
+The measurements are commands of `skill_inventory.py`, run exactly as shown. Each prints one fact per line, with paths in forward-slash form; a command that cannot finish prints `FAILED <reason>` as its last line, the line naming why: stop and report it, without rerunning the command with a flag the line suggests, such as `--home`, except where Step 8 says otherwise for `findings`. Do not re-measure, re-count, or write your own code for anything a command reports. Your job is the judgment the commands cannot make.
 
 ## Step 1 — Locate the skill
 
@@ -31,7 +31,7 @@ This command, Step 5's `scan`, Step 7's `tools`, and Step 8's `report` need only
 {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/skill_inventory.py" inventory "<SKILL_DIR>"
 ```
 
-`FILE` lines list every file by category; a `doc` file is Markdown other than the main `SKILL.md`. `TOTAL` lines fill the report's Scope, and so do `DECLARED <kind> <name>` lines (the kinds are `shared`, `skill`, `agent`, `tool`, and `optional-tool`, and `DECLARED agent <name> via <skill>` is an agent a skill dependency declares, installed with this skill), or `DECLARED_UNREADABLE <path>` when the metadata of the skill, or of a skill it depends on, exists but cannot be read, is not JSON, or is not a JSON object whose name lists, such as `skill_deps`, are lists of names. `CARRIED_BY <plugin>` lines, or `LEFT_OUT <item> <reason>` lines for a skill no plugin carries, fill the Scope's plugins, and so do `PLUGIN_CARRIES skill|agent <name>` lines, what a plugin carries beside its copy, such as its own `ejryan89-skill-core`; `PLUGINS_UNREADABLE <reason>` means the source's plugins cannot be planned: report it in the Scope. `NO_MAIN` means the folder lost its `SKILL.md`, and `UNREADABLE <path> <reason>` that a Markdown file it loads cannot be measured: stop and report either. Step 4 judges the rest.
+`FILE` lines list every file by category but the regression suites, which `TOTAL test` counts; a `doc` file is Markdown other than the main `SKILL.md`. `TOTAL` lines fill the report's Scope, and so do `DECLARED <kind> <name>` lines (the kinds are `shared`, `skill`, `agent`, `tool`, and `optional-tool`, and `DECLARED agent <name> via <skill>` is an agent a skill dependency declares, installed with this skill), or `DECLARED_UNREADABLE <path>` when the metadata of the skill, or of a skill it depends on, exists but cannot be read, is not JSON, or is not a JSON object whose name lists, such as `skill_deps`, are lists of names. `CARRIED_BY <plugin>` lines, or `LEFT_OUT <item> <reason>` lines for a skill no plugin carries, fill the Scope's plugins, and so do `PLUGIN_CARRIES skill|agent <name>` lines, what a plugin carries beside its copy, such as its own `ejryan89-skill-core`; `PLUGINS_UNREADABLE <reason>` means the source's plugins cannot be planned: report it in the Scope. `NO_MAIN` means the folder lost its `SKILL.md`, and `UNREADABLE <path> <reason>` that a Markdown file it loads cannot be measured: stop and report either. Step 4 judges the rest.
 
 ## Step 3 — Read what the judgment needs
 
@@ -53,7 +53,7 @@ Judge its lines by `judgment.md`'s Tool-call efficiency section.
 
 ## Step 6 — Agent delegation cost
 
-Judge the delegation lines the measurements print by `judgment.md`'s Agent delegation cost section, which says when to read `${CLAUDE_SKILL_DIR}/references/delegation-and-model.md`. When it names none, the skill delegates nothing and this bucket has no findings.
+Judge the delegation lines the measurements print by `judgment.md`'s Agent delegation cost section, which says when to read `${CLAUDE_SKILL_DIR}/references/delegation-and-model.md`.
 
 ## Step 7 — Model, allowed-tools, and listing
 
@@ -100,7 +100,7 @@ Give the user the report's Overall verdict and Top wins, the `REPORT` path, and 
 
 ## Scope
 - Location: <SKILL_FILE>
-- Inventory: main=<bytes> B, helpers=<count>/<total bytes> B, supporting docs=<count>/<total bytes> B
+- Inventory: main=<bytes> B, helpers=<count>/<total bytes> B, supporting docs=<count>/<total bytes> B, tests=<count>/<total bytes> B (never loaded or deployed)
 - Token estimate (rough; ceil(prose chars / 4 + code chars / 3), not the model's tokenizer):
   - Body ≈ <N> tok
   - Supporting docs ≈ <M> tok

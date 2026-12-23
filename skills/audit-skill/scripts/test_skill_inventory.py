@@ -435,6 +435,7 @@ class InventoryTests(TemporaryTestCase):
                 "FILE main 36 11 SKILL.md",
                 "TOTAL main 1 36 11",
                 "TOTAL helper 1 6 2",
+                "TOTAL test 0 0 0",
                 "TOTAL doc 1 9 3",
                 "TOTAL data 2 9 1",
                 "TOTAL all 5 60 17",
@@ -442,6 +443,22 @@ class InventoryTests(TemporaryTestCase):
             ],
             self.inventory(),
         )
+
+    def test_a_regression_suite_is_counted_apart_from_helpers_with_no_file_line(self) -> None:
+        # A suite runs neither when the skill does nor once deployed, so it gets one total and no FILE line, and the
+        # helper total counts only the scripts the skill runs.
+        write(self.root / "SKILL.md", "---\nname: x\n---\n")
+        write(self.root / "scripts" / "run.py", "x = 1\n")
+        write(self.root / "scripts" / "test_run.py", "x = 12\n")
+        write(self.root / "scripts" / "run-test.sh", "true\n")
+        lines = self.inventory()
+        self.assertEqual(
+            ["FILE helper 6 2 scripts/run.py", "FILE main 16 4 SKILL.md"],
+            [line for line in lines if line.startswith("FILE ")],
+        )
+        self.assertIn("TOTAL helper 1 6 2", lines)
+        self.assertIn("TOTAL test 2 12 5", lines)
+        self.assertIn("TOTAL all 4 34 11", lines)
 
     def structure_flags(self) -> list[str]:
         return [line for line in self.inventory() if line.startswith(("BODY_", "DOC_", "NESTED_"))]

@@ -1,7 +1,8 @@
-<!-- Copied byte for byte to ejryan89-code-review-core/references/skill-audit/ by tools/audit_rules.py --write; edit it here. -->
 # Judgment rules
 
 The rules an audit applies to the lines `skill_inventory.py` prints, by the report bucket each fills, and what each line means.
+
+A file the skill's own text states is a byte-for-byte copy of another skill's file is judged at that source: its lines, and the lines measured from them, draw no finding in the copy's skill.
 
 ## Token footprint
 
@@ -80,7 +81,7 @@ Listing. While `INVOCATION` is `model`, every session in every project loads the
 - `INTERNAL_LISTED` → **MUST FIX**: add `disable-model-invocation: true`, and `user-invocable: false` when users should not start it either.
 - A skill only the user should start (it deletes, deploys, or otherwise acts outside the conversation) with `INVOCATION model` → SUGGESTION: add `disable-model-invocation: true`. First check that no other skill invokes it by name, since that needs model invocation.
 - A long description → SUGGESTION to trim it to what tells the model when to use the skill. Judge by content, not a fixed length.
-- `DESCRIPTION_LEAD <sentence>` is the description's first sentence. Claude Code cuts each listing entry at its character cap and Codex shortens descriptions when the listing passes its budget, so when it names neither what the skill does nor when to use it → SUGGESTION to front-load the key use case and trigger words.
+- `DESCRIPTION_LEAD <sentence>` is the description's first sentence. Claude Code cuts each listing entry at its character cap, and Codex, where its setting lists descriptions, shortens them first when the listing passes its limit, so when it names neither what the skill does nor when to use it → SUGGESTION to put the key use case first.
 - `TRIGGER_SCENARIO <path> <requests> <near misses>`, printed only for a model-invocable skill in its source tree: the scenario whose run judges whether the description starts the skill. Report it in the Scope; it has no finding. `TRIGGER_SCENARIO_UNREADABLE <path> <reason>` is a scenario file the audit cannot use, the line naming why: report it and its reason in the Scope, since its run cannot judge the description until the file is fixed.
 - `NO_TRIGGER_SCENARIO <path>` → SUGGESTION: no scenario judges the description, so an edit that stops the skill starting, or starts it on a near miss, goes unnoticed. Recommend a trigger scenario at that path, requests from the description's "Use it when" clause and near misses from its neighbours', and its evaluation run whenever the description changes.
 

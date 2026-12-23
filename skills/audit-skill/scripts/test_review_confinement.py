@@ -1175,6 +1175,7 @@ class CommandLineTests(SnapshotTestCase):
                 "FILE main 157 40 SKILL.md\n"
                 "TOTAL main 1 157 40\n"
                 "TOTAL helper 2 38 13\n"
+                "TOTAL test 0 0 0\n"
                 "TOTAL doc 0 0 0\n"
                 "TOTAL data 0 0 0\n"
                 "TOTAL all 3 195 53\n"

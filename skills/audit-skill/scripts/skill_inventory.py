@@ -115,6 +115,11 @@ in the snapshot it refuses, and any other refusal ends the measurement it is par
 only where a path is resolved, so a link a stat or an open follows elsewhere is followed; the snapshot a review writes
 holds none.
 
+Categories: inventory prints FILE main|helper|doc|data <bytes> <tokens> <path> for each file and one TOTAL line per
+category. A script whose name is a regression suite's, by ejryan89-skill-core's suite_names, is a test: it runs neither
+with the skill nor once deployed, so TOTAL test counts it and no FILE line names it, and TOTAL helper counts only the
+scripts the skill runs. TOTAL all counts every file.
+
 Token estimate: ceil(prose_chars / 4 + code_chars / 3), in characters of the UTF-8 text. Every
 character of a helper script or data file is code. In Markdown, lines inside fenced code blocks,
 including the fence lines, are code and the rest is prose. A helper script or data file that is not UTF-8 text
@@ -294,6 +299,17 @@ sibling skill's script is that skill's to explain. A skill with no script of its
 these. SCRIPT_MISSING <file> <line> <script> is a command that runs, through ${CLAUDE_SKILL_DIR} or from the repository
 root, a script that does not exist, so nothing it would print is compared.
 
+Agents and settings: each value the AGENT, AGENT_HOOK, and PLUGIN_HOOK lines take from an agent definition or a hooks
+file is printed without its whitespace and control characters, so it stays one field of its line. Limits of the model
+and effort reading, forms no skill in this source writes, each of which sets nothing for its file or key and prints no
+line: in a reference's frontmatter, a quoted key such as "model": opus, or an explicit ? model key, which the
+frontmatter reader refuses with the whole block (in an agent definition the same form is AGENT_UNREADABLE), a value the
+reader refuses, such as model: [haiku] or an anchor in model: &a haiku, and a block it refuses whole; in a JSON data
+file, any other refusal (NaN, Infinity, a number too large for a float, an integer of too many digits, nesting too deep,
+a lone surrogate), a repeat after one of these included, since the reader stops at the first. In a script, an override
+outside one literal is not a repeat: {**a, "model": ...}, dict(a, model=...), and a | b print both values as pins with
+no PINNED_UNREADABLE, and a subscript assignment such as d["model"] = ..., or setdefault, is not read at all.
+
 Runtime needs: in a skill source tree, tools derives what the skill needs through ejryan89-skill-core's
 runtime_support, as repository validation does, and prints RUNTIME_NEEDS <capability> <evidence> for each: grant
 <tool>, user-only, agent <name>, tool <name>, git <subcommand> <script>, or skill <name> for a skill it invokes that
@@ -417,7 +433,7 @@ PLUGIN_DEPTH = 3
 PLUGIN_SCOPE = "plugin"
 SKILLS_FOLDER = "skills"
 HELPER_SUFFIXES = frozenset({".sh", ".bash", ".ps1", ".py", ".js", ".mjs", ".cjs", ".ts"})
-CATEGORIES = ("main", "helper", "doc", "data")
+CATEGORIES = ("main", "helper", "test", "doc", "data")
 # Structure limits from Anthropic's skill authoring best practices
 # (https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices): "Keep SKILL.md body under
 # 500 lines for optimal performance", and "For reference files longer than 100 lines, include a table of contents".
@@ -1611,8 +1627,9 @@ def file_text(reader: TreeReader, path: Path) -> str | None:
 
 def measured(reader: TreeReader, path: Path, kind: str) -> tuple[int, str | None]:
     """The size and UTF-8 text of a file of the folder `reader` is bound to, of the inventory's category `kind`: a
-    helper or data file larger than the reader's bound is sized from its status, through the reader, and counts as no
-    text, since it is measured rather than loaded; a main or doc file is read whole, within the bound, or not at all."""
+    helper, test, or data file larger than the reader's bound is sized from its status, through the reader, and counts
+    as no text, since it is measured rather than loaded; a main or doc file is read whole, within the bound, or not at
+    all."""
     if kind not in ("main", "doc"):
         size = reader.status(path).st_size
         if size > dotnet_solution.READ_LIMIT_BYTES:
@@ -2318,7 +2335,7 @@ def category(relative: Path, directory: Path) -> str:
         return "main"
     suffix = relative.suffix.casefold()
     if suffix in HELPER_SUFFIXES:
-        return "helper"
+        return "test" if is_suite_name(relative.name) else "helper"
     return "doc" if suffix == ".md" else "data"
 
 
@@ -2557,7 +2574,8 @@ def inventory(directory: Path) -> list[str]:
             unreadable.append(f"UNREADABLE {posix(relative)} {NOT_UTF8}")
             continue
         tokens = estimate_tokens(text, kind)
-        lines.append(f"FILE {kind} {size} {tokens} {posix(relative)}")
+        if kind != "test":  # a suite runs neither with the skill nor deployed: its TOTAL line counts it
+            lines.append(f"FILE {kind} {size} {tokens} {posix(relative)}")
         for index, value in enumerate((1, size, tokens)):
             totals[kind][index] += value
         if text is not None:
