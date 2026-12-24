@@ -468,7 +468,7 @@ expect_not_deployed "major stop list from the deployed commit"
 
 # A list git cannot read is an UNLISTED line in place of it.
 begin_case 'major stop list git cannot read'
-failing_git "log --oneline --no-decorate $V71..refs/tags/v8.0.0" 1 "$CLONE" release
+failing_git "log --oneline --no-decorate --no-show-signature $V71..refs/tags/v8.0.0" 1 "$CLONE" release
 expect_status 1 "major stop list git cannot read"
 expect_first_line "MAJOR_UPDATE v7.1.0..v8.0.0" "major stop list git cannot read"
 case "$(printf '%s\n' "$OUTPUT" | sed -n 2p)" in

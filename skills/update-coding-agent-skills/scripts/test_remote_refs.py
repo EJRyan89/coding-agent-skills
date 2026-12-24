@@ -153,6 +153,46 @@ def test_shadows_names_each_shadowing_tag_on_origin(capsys: pytest.CaptureFixtur
     assert run(capsys, "shadows", clone) == (0, "ON_ORIGIN refs/tags/main\nON_ORIGIN refs/tags/origin/main\nCHECKED\n")
 
 
+# On a disk that compares names without case, such as macOS's and Windows', git finds refs/tags/MAIN when it looks up
+# refs/tags/main, so a tag named like a branch in any case shadows it; Windows also takes U+0131, a dotless i, for i.
+@pytest.mark.parametrize("name", ["MAIN", "Origin/Main", "ma\u0131n"])
+def test_shadows_names_a_tag_named_like_a_branch_in_any_case_on_origin_and_in_the_clone(
+    capsys: pytest.CaptureFixture[str], clone: Path, name: str
+) -> None:
+    origin = git("-C", clone, "remote", "get-url", "origin").strip()
+    git("-C", origin, "tag", name, "main")
+    assert run(capsys, "shadows", clone) == (0, f"ON_ORIGIN refs/tags/{name}\nCHECKED\n")
+    git("-C", origin, "tag", "-d", name)
+    git("-C", clone, "tag", name, "main")
+    assert run(capsys, "shadows", clone) == (0, f"IN_CLONE refs/tags/{name}\nCHECKED\n")
+
+
+def test_shadows_names_origins_tags_before_the_clones(capsys: pytest.CaptureFixture[str], clone: Path) -> None:
+    origin = git("-C", clone, "remote", "get-url", "origin").strip()
+    git("-C", origin, "tag", "main", "main")
+    git("-C", clone, "tag", "origin/main", "main")
+    assert run(capsys, "shadows", clone) == (0, "ON_ORIGIN refs/tags/main\nIN_CLONE refs/tags/origin/main\nCHECKED\n")
+
+
+def test_a_clone_whose_tags_git_cannot_list_is_a_failed_line_never_origins_failure(
+    capsys: pytest.CaptureFixture[str], clone: Path
+) -> None:
+    # The clone's tags that cannot be read would otherwise read as no shadowing tag; the failure is the clone's, so it
+    # is never FETCH_FAILED, whatever git's lines say.
+    answered = GitClient.output
+
+    def refuse_listing(git: GitClient, arguments: list[str], **options: object) -> str:
+        if arguments[0] == "for-each-ref":
+            raise GitError("fatal: the remote end hung up unexpectedly")
+        return answered(git, arguments, **options)  # type: ignore[arg-type]  # the options the script passes through
+
+    with mock.patch.object(GitClient, "output", autospec=True, side_effect=refuse_listing):
+        assert run(capsys, "shadows", clone) == (
+            1,
+            "FAILED cannot read the clone's tags: fatal: the remote end hung up unexpectedly\n",
+        )
+
+
 def test_fetch_follows_origin_main_with_its_tags_but_never_a_shadowing_one(
     capsys: pytest.CaptureFixture[str], clone: Path, tmp_path: Path
 ) -> None:
@@ -186,6 +226,30 @@ def test_fetch_follows_origin_main_with_its_tags_but_never_a_shadowing_one(
     assert git("-C", clone, "rev-parse", "refs/remotes/origin/main") == git("-C", seed, "rev-parse", "main")
     tags = git("-C", clone, "for-each-ref", "--format=%(refname)", "refs/tags").split()
     assert tags == ["refs/tags/v1.0.0"]
+
+
+def test_fetch_names_a_shadowing_tag_in_another_case_that_it_brought(
+    capsys: pytest.CaptureFixture[str], clone: Path
+) -> None:
+    # A refspec leaves out a tag by its exact name alone, so a tag origin publishes in another case after the check is
+    # fetched; the fetch names it, so the update stops before anything reads main.
+    origin = git("-C", clone, "remote", "get-url", "origin").strip()
+    git("-C", origin, "tag", "Origin/Main", "main")
+    assert run(capsys, "fetch", clone) == (0, "IN_CLONE refs/tags/Origin/Main\nFETCHED\n")
+
+
+def test_a_fetch_whose_clone_tags_git_cannot_list_is_a_failed_line(
+    capsys: pytest.CaptureFixture[str], clone: Path
+) -> None:
+    answered = GitClient.output
+
+    def refuse_listing(git: GitClient, arguments: list[str], **options: object) -> str:
+        if arguments[0] == "for-each-ref":
+            raise GitError("fatal: cannot read refs", kind="not_repository")
+        return answered(git, arguments, **options)  # type: ignore[arg-type]  # the options the script passes through
+
+    with mock.patch.object(GitClient, "output", autospec=True, side_effect=refuse_listing):
+        assert run(capsys, "fetch", clone) == (1, "FAILED cannot read the clone's tags: fatal: cannot read refs\n")
 
 
 def test_a_missing_origin_is_a_failed_line(capsys: pytest.CaptureFixture[str], clone: Path, tmp_path: Path) -> None:

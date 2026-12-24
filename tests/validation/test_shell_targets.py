@@ -35,6 +35,7 @@ from shell_targets import (
     shell_script_targets,
     shell_token_problems,
     unclosed_fence_problems,
+    unknown_fence_label_problems,
 )
 from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
 from test_text_reading import LINE_HELPERS, assert_reads_per_character
@@ -146,6 +147,33 @@ class ShellTargetsFixtures(unittest.TestCase):
                 [problem.split(" ", 1)[0] for problem in shell_targets.shell_suppression_problems(root, paths)],
             )
             self.assertEqual(["docs/ps.md"], [target.name for target in powershell_targets(root, paths)])
+
+    def test_a_fence_under_a_label_the_deployer_does_not_know_is_reported_by_file_and_line(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            known = "".join(
+                f"```{label}\nx\n```\n"
+                for label in ("bash", "Console", "pwsh", "python", "json", "yaml", "toml", "text", "markdown", "md")
+            )
+            files = {
+                "docs/guide.md": "# Guide\n\n```posh\nGet-Item x\n```\n\n```text\nplain\n```\n",
+                "skills/a/SKILL.md": "```\nuntagged\n```\n~~~Shell-Script\necho\n~~~\n",
+                "docs/known.md": known,
+                "tests/fixtures/review/notes.md": "```posh\nan other tree's fence\n```\n",
+                "docs/notes.txt": "```posh\nnot Markdown\n```\n",
+            }
+            write_fixture_tree(root, files)
+            self.assertEqual(
+                [
+                    "docs/guide.md:3 opens a posh fence, a label the deployer reads as neither a language nor text; "
+                    "label it with the language it holds, or text",
+                    "skills/a/SKILL.md:1 opens a fence with no label, which the deployer reads as neither a language "
+                    "nor text; label it with the language it holds, or text",
+                    "skills/a/SKILL.md:4 opens a Shell-Script fence, a label the deployer reads as neither a language "
+                    "nor text; label it with the language it holds, or text",
+                ],
+                unknown_fence_label_problems(root, [root / name for name in files]),
+            )
 
     def test_missing_shellcheck_fails_the_markdown_shell_check_with_the_install_command(self) -> None:
         with (
@@ -683,6 +711,38 @@ class ShellTargetsFixtures(unittest.TestCase):
                     f"skills/alpha/scripts/short.ps1:1 suppresses a rule with SuppressMessageAttribute{fix}",
                     f"skills/alpha/scripts/wrapped.ps1:2 suppresses a rule with SuppressMessageAttribute{fix}",
                     f"tools/PSScriptAnalyzerSettings.psd1 configures PSScriptAnalyzer{fix}",
+                ],
+                shell_targets.shell_suppression_problems(root, [root / name for name in files]),
+            )
+
+    def test_a_directive_after_code_on_its_line_is_found(self) -> None:
+        # ShellCheck reads a directive after `{`, `then`, or `(` on its line as the next command's.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            directive = "# shellcheck disable=SC2086"
+            files = {
+                "skills/alpha/scripts/brace.sh": f"f() {{ {directive}\n  echo $1\n}}\n",
+                "skills/alpha/scripts/then.sh": f"if true; then {directive}\n  echo $1\nfi\n",
+                "skills/alpha/scripts/subshell.sh": f"( {directive}\n  echo $1\n)\n",
+                "skills/alpha/scripts/tight.sh": "(#shellcheck disable=SC2086\n  echo $1\n)\n",
+                "docs/guide.md": f"```bash\nif true; then {directive}\n  echo $1\nfi\n```\n",
+                # A `#` inside a quoted word opens no comment, but is refused alike, which fails closed.
+                "skills/alpha/scripts/quoted.sh": f'echo "{directive}"\n',
+                "skills/alpha/scripts/clean.sh": 'f() { # shellcheck shell=bash\n  echo "$1"\n}\n',
+            }
+            write_fixture_tree(root, files)
+            fix = "; fix the cause instead"
+            self.assertEqual(
+                [
+                    f"{name} suppresses a rule with a ShellCheck disable directive{fix}"
+                    for name in (
+                        "docs/guide.md:2",
+                        "skills/alpha/scripts/brace.sh:1",
+                        "skills/alpha/scripts/quoted.sh:1",
+                        "skills/alpha/scripts/subshell.sh:1",
+                        "skills/alpha/scripts/then.sh:1",
+                        "skills/alpha/scripts/tight.sh:1",
+                    )
                 ],
                 shell_targets.shell_suppression_problems(root, [root / name for name in files]),
             )
