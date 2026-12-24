@@ -17,8 +17,10 @@ name: Mutation
 # A run nobody can use holds no runners. Closing or merging a pull request starts a run whose concurrency group, the
 # pull request's, cancels the earlier one: the select job and the join skip a close, and its one job, the closed job,
 # does nothing and is not named as the gate, so it reports no verdict. A merge train's select job reads the train's
-# branch from the event payload, never through an expression, selects nothing, since each of its members had its own
-# gate and it adds no lines of its own, and names it in its merge_train output, on which the deal and the join skip.
+# branch, and the repository the branch is in, from the event payload, never through an expression, and counts it a
+# train only when it is a branch of this repository whose name begins `chore/merge-train-`, since anyone can name a
+# fork's branch the same way. It selects nothing, since each of its members had its own gate and it adds no lines of
+# its own, and names it in its merge_train output, on which the deal and the join skip.
 #
 # Each leg step rewrites its record after each mutant and uploads it whatever the step did, its own time limit ending it
 # before the job's would, and the join reads a shard whose step stopped before its end, or left no record, as having

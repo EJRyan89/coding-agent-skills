@@ -50,9 +50,10 @@ makes one it reads. The gate keeps a mutant only when the first line it changes 
 anchored on an expression that starts on an unchanged line, such as removing an argument from a call that opens above
 the change, is left out. A changed module whose changed lines yield no mutant is named in the summary, never left out of
 it. A merge train's select step makes no mutants: when the pull request's head branch, which it reads from the event
-payload GITHUB_EVENT_PATH names, never from an expression, starts with MERGE_TRAIN_BRANCH, it writes an empty selection,
-adds the step output `merge_train=true`, on which the workflow's deal and join skip, and names the train, since each of
-its members had its own gate and it adds no lines of its own.
+payload GITHUB_EVENT_PATH names, never from an expression, is a branch of the base repository and starts with
+MERGE_TRAIN_BRANCH, it writes an empty selection, adds the step output `merge_train=true`, on which the workflow's deal
+and join skip, and names the train, since each of its members had its own gate and it adds no lines of its own. A
+fork's branch named the same way is no train, since anyone can name one.
 
 mutmut's own runner is not used: it records which tests reach a function only inside its pytest process and finds a
 mutant by a module name it derives from the file's path, while the suites here reach most modules through the
@@ -4130,10 +4131,13 @@ def append_step_outputs(environment: Mapping[str, str], outputs: Mapping[str, st
 
 
 def merge_train(environment: Mapping[str, str]) -> str:
-    """The pull request's head branch when it is a merge train's, starting with MERGE_TRAIN_BRANCH, read from the event
-    payload GITHUB_EVENT_PATH names, or empty, as it is outside GitHub Actions, where no payload is named. GitHub writes
-    a pull request's payload for every run, its head branch as text, so a payload that cannot be read, or that holds no
-    head branch as text, stops the select step: it is not the payload of a pull request's run."""
+    """The pull request's head branch when it is a merge train's, a branch of the base repository starting with
+    MERGE_TRAIN_BRANCH, read from the event payload GITHUB_EVENT_PATH names, or empty, as it is outside GitHub Actions,
+    where no payload is named. Anyone can name a fork's branch like a train, and only a collaborator can push a branch
+    to the base repository, so a head in another repository, or in a fork GitHub no longer has, whose repository the
+    payload holds as null, is no train. GitHub writes a pull request's payload for every run, its head branch and each
+    repository's full name as text, so a payload that cannot be read, or that holds none of them as text, stops the
+    select step: it is not the payload of a pull request's run."""
     named = environment.get("GITHUB_EVENT_PATH")
     if not named:
         return ""
@@ -4145,7 +4149,16 @@ def merge_train(environment: Mapping[str, str]) -> str:
     pull_request = READ.json_object(READ.json_object(event, path.name).get("pull_request"), f"{path.name}.pull_request")
     head = READ.json_object(pull_request.get("head"), f"{path.name}.pull_request.head")
     branch = READ.string(head.get("ref"), f"{path.name}.pull_request.head.ref")
-    return branch if branch.startswith(MERGE_TRAIN_BRANCH) else ""
+    base = READ.json_object(pull_request.get("base"), f"{path.name}.pull_request.base")
+    base_repository = READ.json_object(base.get("repo"), f"{path.name}.pull_request.base.repo")
+    base_name = READ.string(base_repository.get("full_name"), f"{path.name}.pull_request.base.repo.full_name")
+    if "repo" not in head:
+        raise READ.fail(f"{path.name}.pull_request.head.repo", "an object or null", "nothing")
+    if head["repo"] is None:
+        return ""
+    head_repository = READ.json_object(head["repo"], f"{path.name}.pull_request.head.repo")
+    head_name = READ.string(head_repository.get("full_name"), f"{path.name}.pull_request.head.repo.full_name")
+    return branch if head_name == base_name and branch.startswith(MERGE_TRAIN_BRANCH) else ""
 
 
 def select_step(gate: Gate, folder: Path, environment: Mapping[str, str]) -> None:

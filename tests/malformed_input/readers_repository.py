@@ -757,7 +757,15 @@ READERS = [
     Reader(
         "tools.mutation_gate.merge_train",
         "json",
-        json.dumps({"action": "ready_for_review", "pull_request": {"head": {"ref": "chore/merge-train-3"}}}).encode(),
+        json.dumps(
+            {
+                "action": "ready_for_review",
+                "pull_request": {
+                    "head": {"ref": "chore/merge-train-3", "repo": {"full_name": "example/project"}},
+                    "base": {"repo": {"full_name": "example/project"}},
+                },
+            }
+        ).encode(),
         _mutation_merge_train,
         (mutation_gate.RecordError,),
         filename="event.json",

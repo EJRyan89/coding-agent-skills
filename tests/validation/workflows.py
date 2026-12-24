@@ -2422,7 +2422,8 @@ MUTATION_SHARD = "${{ matrix.shard }}"
 # job and the join skip a close, and its one job, the closed job, does nothing and is not named as the gate, so it
 # reports no verdict. A merge train's select job selects nothing, since its members each had their own gate and it
 # adds no lines of its own, and names it in its merge_train output, on which the deal and the join skip; it reads the
-# train's branch from the event payload, never through an expression, as GITHUB_FIELDS says.
+# train's branch, and the repository the branch is in, from the event payload, never through an expression, as
+# GITHUB_FIELDS says, and counts only a branch of this repository as a train's.
 MUTATION_TRIGGERS = ["opened", "reopened", "ready_for_review", "closed"]
 MUTATION_SELECT_IF = "${{ !github.event.pull_request.draft && github.event.action != 'closed' }}"
 MUTATION_NOT_TRAIN = "needs.select.outputs.merge_train != 'true'"

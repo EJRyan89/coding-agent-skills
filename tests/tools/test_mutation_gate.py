@@ -8209,10 +8209,14 @@ def test_a_scratch_folder_left_behind_names_its_first_ten_entries_in_order_and_c
     assert listed == f"its entries: {shown}, and 2 more"
 
 
-def train_event(temporary: Path, branch: object) -> dict[str, str]:
+def train_event(temporary: Path, branch: object, head_repository: object = "example/project") -> dict[str, str]:
     """The step's environment on GitHub: its outputs file, and an event payload whose pull request's head branch is
-    `branch`, or that holds no head branch when `branch` is None."""
-    pull_request: dict[str, object] = {"number": 7} if branch is None else {"number": 7, "head": {"ref": branch}}
+    `branch` in `head_repository`, None for a fork GitHub no longer has, and whose base is example/project; the
+    payload holds no head when `branch` is None."""
+    pull_request: dict[str, object] = {"number": 7, "base": {"repo": {"full_name": "example/project"}}}
+    if branch is not None:
+        repository = None if head_repository is None else {"full_name": head_repository}
+        pull_request["head"] = {"ref": branch, "repo": repository}
     event = temporary / "event.json"
     event.write_text(json.dumps({"action": "ready_for_review", "pull_request": pull_request}), encoding="utf-8")
     return {"GITHUB_OUTPUT": str(temporary / "outputs.txt"), "GITHUB_EVENT_PATH": str(event)}
@@ -8259,6 +8263,28 @@ def test_a_pull_request_that_is_no_merge_train_is_selected_as_before(branch: obj
 
 
 @pytest.mark.parametrize(
+    "head_repository",
+    [
+        pytest.param("someone/project", id="a fork"),
+        pytest.param("example/project-fork", id="a fork whose name starts like the base's"),
+        pytest.param("Example/Project", id="the base's name in another case"),
+        pytest.param(None, id="a fork GitHub no longer has"),
+    ],
+)
+def test_a_branch_named_like_a_train_outside_this_repository_is_selected_as_before(head_repository: object) -> None:
+    # Anyone can name a fork's branch like a train, and only a branch of the base repository is one.
+    with tempfile.TemporaryDirectory() as temporary:
+        environment = train_event(Path(temporary), "chore/merge-train-12", head_repository)
+        with (
+            mock.patch.object(Gate, "selection", return_value=deal_selection([1])),
+            mock.patch("sys.stdout", io.StringIO()),
+        ):
+            assert mutation_gate.main(["select", str(Path(temporary) / "handed on")], environment) == 0
+        outputs = Path(environment["GITHUB_OUTPUT"]).read_text(encoding="utf-8")
+    assert outputs == "linux_reach=[1, 2]\nwindows_reach=[]\n"
+
+
+@pytest.mark.parametrize(
     ("payload", "refusal"),
     [
         pytest.param(None, "event.json cannot be read", id="no payload"),
@@ -8269,6 +8295,27 @@ def test_a_pull_request_that_is_no_merge_train_is_selected_as_before(branch: obj
             b'{"pull_request": {"head": {"ref": ["chore/merge-train-3"]}}}',
             "event.json.pull_request.head.ref",
             id="a head branch that is no text",
+        ),
+        pytest.param(
+            b'{"pull_request": {"head": {"ref": "chore/merge-train-3"}, "base": {"repo": {"full_name": "a/b"}}}}',
+            "event.json.pull_request.head.repo",
+            id="no head repository",
+        ),
+        pytest.param(
+            b'{"pull_request": {"head": {"ref": "chore/merge-train-3", "repo": {"full_name": 3}},'
+            b' "base": {"repo": {"full_name": "a/b"}}}}',
+            "event.json.pull_request.head.repo.full_name",
+            id="a head repository whose name is no text",
+        ),
+        pytest.param(
+            b'{"pull_request": {"head": {"ref": "fix/x", "repo": {"full_name": "a/b"}}}}',
+            "event.json.pull_request.base",
+            id="no base",
+        ),
+        pytest.param(
+            b'{"pull_request": {"head": {"ref": "fix/x", "repo": {"full_name": "a/b"}}, "base": {"repo": null}}}',
+            "event.json.pull_request.base.repo",
+            id="a base with no repository",
         ),
     ],
 )

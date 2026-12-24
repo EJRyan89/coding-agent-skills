@@ -2560,6 +2560,13 @@ def test_the_mutation_jobs_make_the_mutants_on_linux_run_both_legs_and_join_them
             id="one pull request's run cancelling another's",
         ),
         pytest.param(
+            MUTATION.replace(
+                "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\n", ""
+            ),
+            "concurrency",
+            id="a close in no group, which cancels nothing",
+        ),
+        pytest.param(
             MUTATION.replace(MUTATION_SELECT_IF, "${{ !github.event.pull_request.draft }}"),
             "select job's if",
             id="a close that makes mutants",
