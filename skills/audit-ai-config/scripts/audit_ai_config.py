@@ -705,12 +705,26 @@ def is_redirecting_agents_md(content: str) -> bool:
 # Check 1: Inventory
 # ---------------------------------------------------------------------------
 
-# Fixed and recursively discovered configuration files.
+# The project configuration Copilot CLI's pages say it loads beside its instructions, agents, skills, and .github MCP
+# servers: its repository settings (the configuration directory reference), its language servers (the LSP servers
+# page), its extensions (its changelog), its repository hook files (the hooks reference), and the skills and MCP
+# servers of a project .copilot folder (its changelog).
+COPILOT_SETTINGS = ".github/copilot/settings.json"
+COPILOT_LSP = ".github/lsp.json"
+COPILOT_EXTENSIONS = ".github/extensions"
+COPILOT_HOOKS = ".github/hooks"
+COPILOT_PROJECT_SKILLS = ".copilot/skills"
+COPILOT_MCP_CONFIG = ".copilot/mcp-config.json"
+COPILOT_SETUP_STEPS = ".github/workflows/copilot-setup-steps.yml"
+
+# Fixed and recursively discovered configuration files. A personal file, CLAUDE.local.md or a settings.local.json, is
+# inventoried as any other: committed, it loads for everyone who clones the repository, and absent, it says nothing.
 INVENTORY_FILES: list[str] = [
     "CLAUDE.md",
     ".claude/CLAUDE.md",
     "CLAUDE.local.md",
     ".claude/settings.json",
+    ".claude/settings.local.json",
     "GEMINI.md",
     "REVIEW.md",
     ".codex/config.toml",
@@ -718,8 +732,12 @@ INVENTORY_FILES: list[str] = [
     ".mcp.json",
     ".github/mcp.json",
     ".vscode/mcp.json",
+    COPILOT_MCP_CONFIG,
+    COPILOT_LSP,
     ".github/copilot-instructions.md",
-    ".github/workflows/copilot-setup-steps.yml",
+    COPILOT_SETTINGS,
+    ".github/copilot/settings.local.json",
+    COPILOT_SETUP_STEPS,
     ".github/ai-config-manifest.json",
 ]
 RECURSIVE_INVENTORY_NAMES: list[str] = ["AGENTS.md", "AGENTS.override.md"]
@@ -732,7 +750,7 @@ GENERATOR_TARGETS = frozenset({"TARGET_RUNTIMES", "TARGET_SURFACES", "TARGET_FEA
 MAINTAINING_SECTION = re.compile(r"Maintaining[ \t]+AI[ \t]+Agent[ \t]+Config", re.IGNORECASE | re.ASCII)
 # The folders whose presence alone a check reads, as the scope a repository's files show reads .codex and .github; the
 # inventory reports one it cannot examine, or a file in its place.
-INVENTORY_FOLDERS: list[str] = [".codex", ".github"]
+INVENTORY_FOLDERS: list[str] = [".codex", ".copilot", ".github"]
 
 
 # The fixed files a check reads with no finding of its own when it cannot read or decode one, or with only a WARNING:
@@ -770,6 +788,7 @@ def check_inventory(root: Path) -> list[Finding]:
             *_inventory_agent_directories(root),
             *_inventory_claude_rules(root),
             *_inventory_codex_folders(root),
+            *_inventory_copilot_folders(root),
             *_inventory_path_instructions(root),
             *_inventory_generator_scripts(root),
             *_inventory_parity_workflows(root),
@@ -921,7 +940,7 @@ def _inventory_skill_directories(root: Path) -> list[Finding]:
     """The skills in each skill folder, and an ERROR for a folder, or a skill's SKILL.md, that cannot be examined or
     listed, or holds the wrong kind."""
     findings: list[Finding] = []
-    for skill_dir in (".claude/skills", ".agents/skills", ".github/skills"):
+    for skill_dir in (".claude/skills", ".agents/skills", ".github/skills", COPILOT_PROJECT_SKILLS):
         d = root / skill_dir
         try:
             if not folder_at(root, d):
@@ -972,6 +991,31 @@ def _inventory_claude_rules(root: Path) -> list[Finding]:
     return [*found, *unread_findings(root, walk), *skipped_folder_findings(root, walk)]
 
 
+def _inventory_copilot_folders(root: Path) -> list[Finding]:
+    """Copilot CLI's repository hook files, the `.json` files directly in .github/hooks its hooks reference names, and
+    its project extensions, each entry directly in .github/extensions, which its changelog names; and an ERROR for
+    either folder that cannot be examined or listed, or has a file in its place, and for each entry in it that cannot
+    be examined."""
+    findings: list[Finding] = []
+    for folder, kind in ((COPILOT_HOOKS, "Copilot hook files"), (COPILOT_EXTENSIONS, "Copilot extensions")):
+        try:
+            if folder == COPILOT_HOOKS:
+                listing = _folder_files(root, folder, "*.json")
+            elif folder_at(root, root / folder):
+                listing = list_directory(root, root / folder)
+            else:
+                continue
+        except OSError as error:
+            findings.append(_unreadable_finding(root, root / folder, error))
+            continue
+        names = [path.name for path in listing.paths]
+        if names:
+            findings.append(_inventory_finding(folder, f"{kind} found: {', '.join(names)}"))
+        findings.extend(outside_link_findings(root, listing))
+        findings.extend(unread_findings(root, listing))
+    return findings
+
+
 def _inventory_codex_folders(root: Path) -> list[Finding]:
     """Codex's custom agents and rules, the files directly in .codex/agents and .codex/rules its pages describe, and
     an ERROR for either folder that cannot be examined or listed, or has a file in its place, and for each entry in it
@@ -979,7 +1023,7 @@ def _inventory_codex_folders(root: Path) -> list[Finding]:
     findings: list[Finding] = []
     for folder, pattern, kind in ((".codex/agents", "*.toml", "Custom agents"), (".codex/rules", "*.rules", "Rules")):
         try:
-            listing = _codex_files(root, folder, pattern)
+            listing = _folder_files(root, folder, pattern)
         except OSError as error:
             findings.append(_unreadable_finding(root, root / folder, error))
             continue
@@ -1739,24 +1783,41 @@ def derive_generator_scope(root: Path) -> tuple[dict[str, list[str]] | None, str
     return None, "manifest-declared-only"
 
 
-# The files and folders under .github that show a repository configures Copilot, for a repository outside the
-# generator scheme, where a .github folder alone, which most repositories hold for their workflows, shows nothing: its
-# instructions, its path-specific instructions, its custom agents and skills, its MCP configuration, and the cloud
-# agent's setup steps.
-COPILOT_SETUP_STEPS = ".github/workflows/copilot-setup-steps.yml"
-COPILOT_FILES = (".github/copilot-instructions.md", ".github/mcp.json", COPILOT_SETUP_STEPS)
-COPILOT_FOLDERS = (".github/agents", ".github/skills")
+# The files and folders that show a repository configures Copilot, for a repository outside the generator scheme,
+# where a .github folder alone, which most repositories hold for their workflows, shows nothing: its instructions, its
+# path-specific instructions, its custom agents and skills, its MCP configuration, the cloud agent's setup steps, and
+# the project configuration Copilot CLI's pages say it loads besides: its repository settings, its language servers,
+# its extensions, its hook files, and the skills and MCP servers of a project .copilot folder. A personal
+# settings.local.json shows no surface on its own, as CLAUDE.local.md shows no Claude Code.
+COPILOT_FILES = (
+    ".github/copilot-instructions.md",
+    ".github/mcp.json",
+    COPILOT_SETUP_STEPS,
+    COPILOT_SETTINGS,
+    COPILOT_LSP,
+    COPILOT_MCP_CONFIG,
+)
+COPILOT_FOLDERS = (".github/agents", ".github/skills", COPILOT_EXTENSIONS, COPILOT_PROJECT_SKILLS)
 
 
 def configures_copilot(root: Path) -> bool:
     """Whether the repository configures Copilot by a file of its own: one of COPILOT_FILES, path-specific instructions,
-    or one of COPILOT_FOLDERS. The inventory reports each of these that cannot be examined."""
+    one of COPILOT_FOLDERS, or a hook file in COPILOT_HOOKS, which a git hook kept there is not. The inventory reports
+    each of these that cannot be examined."""
     instructions = root / ".github/instructions"
     return (
         any(found_file(root, root / name) for name in COPILOT_FILES)
         or any(found_folder(root, root / name) for name in COPILOT_FOLDERS)
         or (found_folder(root, instructions) and bool(walk_files(root, instructions, _is_path_instructions).paths))
+        or _has_copilot_hook_file(root)
     )
+
+
+def _has_copilot_hook_file(root: Path) -> bool:
+    try:
+        return bool(_folder_files(root, COPILOT_HOOKS, "*.json").paths)
+    except OSError:
+        return False  # the inventory reports a hooks folder it cannot list as an ERROR
 
 
 def derive_file_scope(root: Path, *, scheme: bool = True) -> dict[str, list[str]]:
@@ -4898,8 +4959,9 @@ def _codex_hooks(root: Path) -> list[Finding]:
     return findings
 
 
-def _codex_files(root: Path, folder: str, pattern: str) -> Listing:
-    """The files directly in one of Codex's folders that match `pattern`, or none when there is no such folder.
+def _folder_files(root: Path, folder: str, pattern: str) -> Listing:
+    """The files directly in a runtime's folder, one of Codex's or Copilot's hooks folder, that match `pattern`, or
+    none when there is no such folder.
     Raises OSError for one that cannot be examined or listed, or a file in its place, which the inventory reports."""
     directory = root / folder
     if not folder_at(root, directory):
@@ -4911,7 +4973,7 @@ def _codex_agents(root: Path) -> list[Finding]:
     """Each custom agent TOML file: one that does not parse, a required field it lacks, and a session setting it
     sets that Codex ignores there."""
     try:
-        listing = _codex_files(root, CODEX_AGENTS, "*.toml")
+        listing = _folder_files(root, CODEX_AGENTS, "*.toml")
     except OSError:
         return []  # the inventory reports a Codex folder it cannot read as an ERROR
     findings = outside_link_findings(root, listing)
@@ -4945,7 +5007,7 @@ def _codex_rules(root: Path) -> list[Finding]:
     """Each rules file, read as the Starlark it is with Python's parser, which never runs it: one that does not parse,
     and each prefix_rule, whose decision defaults to allow, that lets a command run outside the sandbox."""
     try:
-        listing = _codex_files(root, CODEX_RULES, "*.rules")
+        listing = _folder_files(root, CODEX_RULES, "*.rules")
     except OSError:
         return []  # the inventory reports a Codex folder it cannot read as an ERROR
     findings = outside_link_findings(root, listing)

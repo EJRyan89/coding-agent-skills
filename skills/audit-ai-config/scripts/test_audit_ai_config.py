@@ -653,6 +653,13 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
             (".github/agents/reviewer.agent.md", "---\ndescription: Reviews.\n---\nReview.\n"),
             (".github/skills/demo/SKILL.md", "---\nname: demo\ndescription: A demo.\n---\nDo it.\n"),
             (".github/instructions/python.instructions.md", '---\napplyTo: "**/*.py"\n---\nUse type hints.\n'),
+            # The project configuration Copilot CLI's pages say it loads besides.
+            (".github/hooks/a.json", '{"version": 1, "hooks": {}}\n'),
+            (".github/copilot/settings.json", "{}\n"),
+            (".copilot/skills/demo/SKILL.md", "---\nname: demo\ndescription: A demo.\n---\nDo it.\n"),
+            (".copilot/mcp-config.json", '{"mcpServers": {}}\n'),
+            (".github/lsp.json", '{"lspServers": {}}\n'),
+            (".github/extensions/e/extension.mjs", "export {};\n"),
         ):
             with self.subTest(rel=rel), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
@@ -664,10 +671,52 @@ class LayoutsOutsideTheSchemeTests(unittest.TestCase):
             root = Path(folder)
             _write_fixture(root, {".github/workflows/ci.yml": "on: push\n", ".github/instructions/notes.md": "x\n"})
             self.assertFalse(audit.configures_copilot(root))
+            # A git hook kept in .github/hooks is no hook file of Copilot's, and a personal settings file, inventoried
+            # as CLAUDE.local.md is, shows no Copilot surface on its own, as CLAUDE.local.md shows no Claude Code.
+            for rel in (
+                ".github/hooks/pre-commit",
+                ".github/copilot/settings.local.json",
+                ".claude/settings.local.json",
+            ):
+                with self.subTest(rel=rel):
+                    _write_fixture(root, {rel: "{}\n"})
+                    self.assertFalse(audit.configures_copilot(root))
+                    (root / rel).unlink()
             self.assertEqual({}, audit.derive_file_scope(root, scheme=False))
             self.assertEqual(
                 {"runtimes": [], "surfaces": ["copilot_cli", "code_review"]}, audit.derive_file_scope(root)
             )
+
+    def test_a_repository_configuring_copilot_cli_only_by_its_other_project_files_is_audited_for_it(self) -> None:
+        # Each of these is project configuration Copilot CLI's pages say it loads, and none is one the generator
+        # scheme signals, so the authority stays unconfigured; the scope the files show is Copilot CLI's, where the
+        # audit had found nothing to check.
+        hook = '{"version": 1, "hooks": {"preToolUse": [{"type": "command", "bash": "./check.sh"}]}}\n'
+        result = self._audit(
+            {
+                ".github/hooks/a.json": hook,
+                ".github/copilot/settings.json": "{}\n",
+                ".copilot/skills/x/SKILL.md": "---\nname: x\ndescription: A demo.\n---\nDo it.\n",
+                ".github/lsp.json": '{"lspServers": {}}\n',
+                ".github/extensions/e/extension.mjs": "export {};\n",
+                "README.md": "# Demo\n",
+            }
+        )
+        self.assertEqual("unconfigured", result.authority)
+        _assert_scope_status(self, result, "file-derived")
+        self.assertEqual(
+            {"runtimes": [], "surfaces": ["copilot_cli"]}, audit.derive_file_scope(self.root, scheme=False)
+        )
+        self.assertEqual(
+            [
+                ".github/lsp.json",
+                ".github/copilot/settings.json",
+                ".copilot/skills",
+                ".github/hooks",
+                ".github/extensions",
+            ],
+            [f.path for f in result.findings if f.check == "inventory" and f.severity == "INFO"],
+        )
 
     def test_a_runtime_with_no_instruction_source_is_a_warning_outside_the_scheme(self) -> None:
         skill = "---\nname: demo\ndescription: A demo skill.\n---\nDo it.\n"
@@ -5139,6 +5188,20 @@ INVENTORY_SCENARIOS: dict[str, dict[str, str | bytes]] = {
     "claude_rules_without_markdown": {".claude/rules/notes.txt": "x"},
     "claude_rules_is_a_file": {".claude/rules": "x"},
     "codex_agents_is_a_file": {".codex/agents": "x", ".codex/rules/default.rules": "x"},
+    # The project configuration Copilot CLI's pages say it loads; a file in .github/hooks that is not JSON, such as a
+    # git hook kept there, is no hook file of Copilot's.
+    "copilot_cli_files": {
+        ".github/hooks/a.json": "{}",
+        ".github/hooks/pre-commit": "x",
+        ".github/copilot/settings.json": "{}",
+        ".github/copilot/settings.local.json": "{}",
+        ".copilot/skills/x/SKILL.md": "x",
+        ".copilot/mcp-config.json": "{}",
+        ".github/lsp.json": "{}",
+        ".github/extensions/e/extension.mjs": "x",
+    },
+    "copilot_folders_are_files": {".github/hooks": "x", ".github/extensions": "x"},
+    "copilot_folder_is_a_file": {".copilot": "x"},
     "codex_files": {
         ".codex/hooks.json": "{}",
         ".codex/agents/reviewer.toml": "x",
@@ -5235,6 +5298,7 @@ INVENTORY_EXPECTED: dict[str, list[tuple[str, str, str | None, str]]] = {
         ("INFO", "inventory", ".claude/CLAUDE.md", "Found .claude/CLAUDE.md"),
         ("INFO", "inventory", "CLAUDE.local.md", "Found CLAUDE.local.md"),
         ("INFO", "inventory", ".claude/settings.json", "Found .claude/settings.json"),
+        ("INFO", "inventory", ".claude/settings.local.json", "Found .claude/settings.local.json"),
         ("INFO", "inventory", ".claude/rules", "Rules found: frontend/ui.md, testing.md"),
     ],
     "claude_rules_without_markdown": [],
@@ -5249,6 +5313,22 @@ INVENTORY_EXPECTED: dict[str, list[tuple[str, str, str | None, str]]] = {
         ("INFO", "inventory", ".codex/hooks.json", "Found .codex/hooks.json"),
         ("INFO", "inventory", ".codex/agents", "Custom agents found: explorer.toml, reviewer.toml"),
         ("INFO", "inventory", ".codex/rules", "Rules found: default.rules"),
+    ],
+    "copilot_cli_files": [
+        ("INFO", "inventory", ".copilot/mcp-config.json", "Found .copilot/mcp-config.json"),
+        ("INFO", "inventory", ".github/lsp.json", "Found .github/lsp.json"),
+        ("INFO", "inventory", ".github/copilot/settings.json", "Found .github/copilot/settings.json"),
+        ("INFO", "inventory", ".github/copilot/settings.local.json", "Found .github/copilot/settings.local.json"),
+        ("INFO", "inventory", ".copilot/skills", "Skills found: x"),
+        ("INFO", "inventory", ".github/hooks", "Copilot hook files found: a.json"),
+        ("INFO", "inventory", ".github/extensions", "Copilot extensions found: e"),
+    ],
+    "copilot_folders_are_files": [
+        ("ERROR", "inventory", ".github/hooks", f"{UNREAD} [Errno {errno.ENOTDIR}] not a directory: <path>"),
+        ("ERROR", "inventory", ".github/extensions", f"{UNREAD} [Errno {errno.ENOTDIR}] not a directory: <path>"),
+    ],
+    "copilot_folder_is_a_file": [
+        ("ERROR", "inventory", ".copilot", f"{UNREAD} [Errno {errno.ENOTDIR}] not a directory: <path>"),
     ],
     "recursive_files": [
         ("INFO", "inventory", "AGENTS.md", "Found AGENTS.md"),
@@ -9552,9 +9632,11 @@ class PresenceAnswerTests(unittest.TestCase):
         outside.mkdir()
         _write_fixture(root, {"REVIEW.md": "x", ".mcp.json": "{}"})
         _link_directory(outside, root / ".claude")
-        # .claude/CLAUDE.md and .claude/settings.json lie behind the link, and the files after them are found.
+        # .claude/CLAUDE.md, .claude/settings.json, and .claude/settings.local.json lie behind the link, and the files
+        # after them are found.
         self.assertEqual(
             [
+                ("WARNING", "inventory", ".claude", audit.OUTSIDE_LINK),
                 ("WARNING", "inventory", ".claude", audit.OUTSIDE_LINK),
                 ("WARNING", "inventory", ".claude", audit.OUTSIDE_LINK),
                 ("INFO", "inventory", "REVIEW.md", "Found REVIEW.md"),
