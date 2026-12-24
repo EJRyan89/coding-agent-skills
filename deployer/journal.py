@@ -1301,24 +1301,29 @@ def run_folder_names(paths: Paths) -> frozenset[str]:
 
 @dataclass(frozen=True)
 class DryRunBaseline:
-    """What the dry run found before its preview, which a deployment that runs meanwhile changes: the run folders."""
+    """What the dry run found before its preview, which a deployment that runs meanwhile changes: the digest of the
+    manifest that decided which checkout owns the source, its first read, and the run folders."""
 
+    manifest_digest: str | None
     run_folders: frozenset[str]
 
 
-def dry_run_baseline(paths: Paths) -> DryRunBaseline:
-    """The run folders the dry run found, taken once its lock checks and its preview of pending runs have passed."""
-    return DryRunBaseline(run_folder_names(paths))
+def dry_run_baseline(paths: Paths, owner_read: manifest.Manifest) -> DryRunBaseline:
+    """The manifest the dry run first read, `owner_read`, by its digest, and the run folders it found, taken once its
+    lock checks and its preview of pending runs have passed."""
+    return DryRunBaseline(owner_read.digest, run_folder_names(paths))
 
 
-def refuse_a_deployment_meanwhile(paths: Paths, read: manifest.Manifest, baseline: DryRunBaseline) -> None:
+def refuse_a_deployment_meanwhile(paths: Paths, baseline: DryRunBaseline) -> None:
     """Refuse the dry run when a deployment ran while it read the home, once its last read is done: one holding the
-    lock now, tried once with no wait; a manifest other than the one the preview read, as a deployment that committed
-    meanwhile leaves; or run folders other than the ones it found, as one that started or finished leaves. A deployment
-    replaces the manifest only under the lock, so a replace in flight is refused by the lock first."""
+    lock now, tried once with no wait; a manifest other than its first read, the one that decided which checkout owns
+    the source, as a deployment that committed after that read leaves, whichever of the dry run's later reads it fell
+    between, since each commit records its own run; or run folders other than the ones it found, as one that started
+    or finished leaves. A deployment replaces the manifest only under the lock, so a replace in flight is refused by
+    the lock first."""
     if (
         lock.held_now(paths)
-        or manifest.current_digest(paths.manifest_file) != read.digest
+        or manifest.current_digest(paths.manifest_file) != baseline.manifest_digest
         or run_folder_names(paths) != baseline.run_folders
     ):
         raise DeployError(
