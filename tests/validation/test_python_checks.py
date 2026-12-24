@@ -1603,8 +1603,22 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
             "# fmt: skip",
             "# yapf: disable",
             "# mypy: ignore-errors",
+            # ruff reads a space before or after the colon, so each spelling is refused with one.
+            "# ruff : noqa",
+            "#  flake8 :noqa",
+            "# ruff :\tnoqa",
+            "# ruff : noqa : F401",
+            "# ruff : disable[E501]",
+            "# ruff: isort : skip_file",
+            "# ruff : isort: skip_file",
+            "# isort : off",
+            "# fmt : skip",
+            "# yapf : disable",
+            "# mypy : ignore-errors",
         )
     },
+    # ruff reads no directive without its colon.
+    "a ruff noqa with no colon": _form(python_suppression_problems, "# ruff noqa\nx = 1\n", refused=False),
     # "a `ruff.toml`, `.ruff.toml`, or `pyproject.toml` anywhere but the repository root".
     **{
         f"ruff configured by skills/alpha/{name}": _form(python_suppression_problems, "", f"skills/alpha/{name}")
@@ -2056,6 +2070,16 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
     ),
     "a git listing by its dashed program given -z": _form(
         git_separator_problems, "def f(run):\n    return run(['git-ls-files', '-z'])\n", refused=False
+    ),
+    # "a `log` or `show` given a format where the last of `--no-show-signature` and `--show-signature` the same
+    # reading finds is not the first", the dashed program read as the subcommand git runs it as.
+    "a git log format by its dashed program": _form(
+        git_separator_problems, "def f(run):\n    return run(['git-log', '-z', '--format=%H%x00%s'])\n"
+    ),
+    "a git log format by its dashed program given --no-show-signature": _form(
+        git_separator_problems,
+        "def f(run):\n    return run(['git-log', '-z', '--no-show-signature', '--format=%H%x00%s'])\n",
+        refused=False,
     ),
     # "a path to either or a name ending `.exe`, as `/usr/bin/git` or `git-ls-files.exe`, is not read"
     **{
@@ -5953,6 +5977,16 @@ def listings(client, git_output, root):
     client.output(["log", "-z", "--format=commit %H%x00%s%n"])
     client.output(["log", "--format=%H"])
     client.output(["archive", "--format=tar", "HEAD"])
+    client.output(["log", "-z", "--no-show-signature", "--format=%H%x00%s"])
+    client.output(["show", "-s", "--pretty=format:%H"])
+    client.output(["log", "--format=%H", "--no-show-signature", "main"])
+    client.output(["log", "--format=%H", "--", "--no-show-signature"])
+    client.output(["log", "--oneline"])
+    client.output(["log", "--no-show-signature", "--format=%H", "--show-signature"])
+    client.output(["log", "--grep", "--no-show-signature", "--format=%H"])
+    client.output(["log", "--show-signature", "--no-show-signature", "--format=%H"])
+    client.output(["log", "--no-show-signature", "--grep", "x", "--format=%H"])
+    client.output(["log", "--no-show-signature", "--grep", "--show-signature", "--format=%H"])
 
 
 def sanctioned(client):
@@ -6022,6 +6056,14 @@ def test_git_separator_policy_refuses_a_listing_without_z_and_fields_joined_by_a
             "them with NUL, %00 for for-each-ref or %x00 for log, or state why in GIT_SEPARATOR_ALLOWED"
         )
 
+    def signed(command: str) -> str:
+        return (
+            f"formats a git {command} that git may read without --no-show-signature, so where log.showSignature is set "
+            "git prints a signature check's lines before each commit, inside its first field; pass "
+            "--no-show-signature as an option git reads, after any --show-signature and before any --, or state why "
+            "in GIT_SEPARATOR_ALLOWED"
+        )
+
     assert found == [
         f"{alpha}:2 {listing('diff')}",
         f"{alpha}:3 {listing('status')}",
@@ -6031,6 +6073,13 @@ def test_git_separator_policy_refuses_a_listing_without_z_and_fields_joined_by_a
         f"{alpha}:7 {joined('log', '%x1f')}",
         f"{alpha}:8 {joined('log', '%n')}",
         f"{alpha}:9 {joined('for-each-ref', '%0a')}",
+        f"{alpha}:15 {signed('log')}",
+        f"{alpha}:16 {signed('log')}",
+        f"{alpha}:19 {signed('show')}",
+        f"{alpha}:21 {signed('log')}",
+        f"{alpha}:23 {signed('log')}",
+        f"{alpha}:24 {signed('log')}",
+        f"{alpha}:27 {signed('log')}",
         f"{alpha}: GIT_SEPARATOR_ALLOWED allows stale, which holds nothing it sanctions; remove the entry",
         "tools/broken.py: GIT_SEPARATOR_ALLOWED must map each function, class, or assignment to its reason",
     ]
@@ -6344,7 +6393,8 @@ def test_git_separator_policy_names_what_stopped_its_reading(call: str, reason: 
 
 def test_git_listing_options_hold_what_git_h_lists() -> None:
     # Each valued option as `git <subcommand> -h` lists it, `--[no-]exclude-from <file>` or `-l<n>`, and each flag the
-    # repository's listings put before -z, as -h lists it too.
+    # repository's listings put before -z or --no-show-signature, as -h lists it too, but for log's --no-merges,
+    # --first-parent, and --reverse, revision options -h does not show, which git-log(1) lists as taking no value.
     diff_valued = {"-l", "-O", "-S"}
     log_valued = diff_valued | {"-L", "--decorate-refs", "--decorate-refs-exclude"}
     diff_flags = {"--name-only", "--name-status", "--raw", "--numstat", "--no-renames"}
@@ -6360,7 +6410,7 @@ def test_git_listing_options_hold_what_git_h_lists() -> None:
             grep_valued | {"-e", "-f", "-A", "-B", "-C", "-m"},
             {"--no-color", "--no-column", "-F", "-I", "-l", "-n"},
         ),
-        "log": (log_valued, diff_flags | {"--no-merges"}),
+        "log": (log_valued, diff_flags | {"--first-parent", "--no-merges", "--reverse"}),
         "ls-files": (
             {"-x", "--exclude", "-X", "--exclude-from", "--exclude-per-directory", "--with-tree", "--format"},
             {"--cached", "--exclude-standard", "--others", "-s", "-v"},

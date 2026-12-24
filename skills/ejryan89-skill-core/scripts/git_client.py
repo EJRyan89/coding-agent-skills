@@ -724,6 +724,26 @@ def output_line(output: str) -> str:
     return output.removesuffix("\n")
 
 
+def nul_fields(listing: str, command: str) -> list[str]:
+    """The fields of a git listing that ends every field with NUL, as `-z` and a format joined by NUL make git write
+    one, or a GitError naming `command` when its last field has no NUL after it, as a listing cut short or another
+    program's text has; an empty listing has none. The refusal names the listing by its end, on one bounded line."""
+    fields = listing.split("\0")
+    if fields.pop():
+        raise GitError(f"{command} printed a listing this cannot read: {reason_line(listing, end=True)}")
+    return fields
+
+
+def nul_records(listing: str, width: int, command: str) -> list[tuple[str, ...]]:
+    """The records of a git listing whose every record is `width` fields, each ended with NUL, as a log whose format
+    joins `width` fields with %x00 prints one with `-z`, or a GitError naming `command` when a field has no NUL after
+    it or the fields make no whole number of records, so a record cut short is never paired with the next."""
+    fields = nul_fields(listing, command)
+    if len(fields) % width:
+        raise GitError(f"{command} printed a listing this cannot read: {reason_line(listing, end=True)}")
+    return [tuple(fields[start : start + width]) for start in range(0, len(fields), width)]
+
+
 def command_name(arguments: Sequence[str]) -> str:
     """`git` and the subcommand `arguments` run, past git's own options, the name a failure is labelled with; `git`
     alone when they name none."""
@@ -1238,15 +1258,15 @@ class GitClient:
 
         Runs the command as `output` does with `-z` after its subcommand, so git neither quotes a name holding a
         non-ASCII byte or a newline nor ends a field on a byte a name can hold, and splits on NUL, the one byte git
-        refuses in a name. Fields come in the order git prints them, in the command's own shape: `diff --name-status`
-        gives a status as a field of its own, before its path or a rename's two, while `status --porcelain` gives its
-        two-letter status, a space, and the path in one field, followed by a rename's original path in another.
+        refuses in a name, refusing a listing whose last name no NUL ends (`nul_fields`). Fields come in the order git
+        prints them, in the command's own shape: `diff --name-status` gives a status as a field of its own, before its
+        path or a rename's two, while `status --porcelain` gives its two-letter status, a space, and the path in one
+        field, followed by a rename's original path in another.
         """
         index = subcommand_index(arguments)
         position = len(arguments) if index is None else index + 1
         command = list(arguments) if "-z" in arguments else [*arguments[:position], "-z", *arguments[position:]]
-        listed = self.output(command, directory=directory, timeout=timeout)
-        return listed.removesuffix("\0").split("\0") if listed else []
+        return nul_fields(self.output(command, directory=directory, timeout=timeout), command_name(command))
 
     def rev_parse_paths(
         self, options: Sequence[str], *, directory: str | Path, timeout: float | None = None

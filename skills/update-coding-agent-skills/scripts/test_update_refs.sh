@@ -164,9 +164,9 @@ expect_status 0 "repository variables in any case"
 [ "$(head_of "$OTHER" HEAD)" = "$OTHER_HEAD" ] || fail "repository variables in any case: the other clone moved"
 expect_deployed "repository variables in any case"
 
-# A tag named like a branch the update reads stops it before the fetch, whether origin publishes it or the clone holds
-# it, and never moves main. The tagged commit is not on origin's main, so a tag that stood in for the branch would
-# fast-forward main to it.
+# A tag named like a branch the update reads, in any case, stops it before the fetch, whether origin publishes it or the
+# clone holds it, and never moves main. The tagged commit is not on origin's main, so a tag that stood in for the branch
+# would fast-forward main to it; on a disk that compares names without case, git finds refs/tags/MAIN for main.
 begin_case 'tag shadows a branch'
 SIDE=$(git -C "$SEED" commit-tree -p HEAD -m "not on main" "HEAD^{tree}")
 expect_shadowed() {
@@ -177,7 +177,7 @@ expect_shadowed() {
   [ "$(git -C "$CLONE" rev-parse refs/remotes/origin/main)" = "$FETCHED" ] || fail "$2: fetched anyway"
   expect_not_deployed "$2"
 }
-for NAME in origin/main main; do
+for NAME in origin/main main MAIN Origin/Main; do
   new_clone
   BEFORE=$(git -C "$CLONE" rev-parse refs/heads/main)
   FETCHED=$(git -C "$CLONE" rev-parse refs/remotes/origin/main)
@@ -188,7 +188,7 @@ for NAME in origin/main main; do
   ! git -C "$CLONE" show-ref --verify --quiet "refs/tags/$NAME" || fail "remote tag $NAME: the tag was fetched"
   git_quiet -C "$SEED" push origin ":refs/tags/$NAME"
 done
-for NAME in origin/main main; do
+for NAME in origin/main main MAIN Origin/Main; do
   new_clone
   BEFORE=$(git -C "$CLONE" rev-parse refs/heads/main)
   FETCHED=$(git -C "$CLONE" rev-parse refs/remotes/origin/main)
@@ -208,30 +208,29 @@ run_subject "$CLONE" main
 git_quiet -C "$SEED" push origin ":refs/tags/main"
 expect_shadowed "refs/tags/main on origin"$'\n'"refs/tags/origin/main in the clone" "remote and local tags"
 
-# A shadowing tag origin publishes after the check is not fetched: remote_refs.py runs both calls to origin through
-# ejryan89-skill-core's GitClient, which a Git wrapper here cannot stand in for, so test_remote_refs.py fetches from an
-# origin holding both tags.
+# A shadowing tag origin publishes after the check is not fetched by its exact name, and is named when the fetch
+# brought it in another case: remote_refs.py runs both calls to origin through ejryan89-skill-core's GitClient, which a
+# Git wrapper here cannot stand in for, so test_remote_refs.py fetches from an origin holding such tags, and
+# test_update_installed.sh holds the stop on a fetch that names one.
 
-# A reading Git cannot give is a named failure, never an empty answer: the clone's tags, which would otherwise read as
-# no shadowing tag, and the list of repository-selecting variables, which would otherwise leave every one in place.
+# A reading Git cannot give is a named failure, never an empty answer: the list of repository-selecting variables, which
+# would otherwise leave every one in place. The clone's tags are read by remote_refs.py, whose suite holds that case.
 begin_case 'readings git cannot give'
-for READING in "for-each-ref --format=%(refname) refs/tags/main|FAILED cannot read the clone's tags: " \
-  "rev-parse --local-env-vars|FAILED cannot list git's repository-selecting variables: "; do
-  new_clone
-  FETCHED=$(git -C "$CLONE" rev-parse origin/main)
-  publish "change while git cannot give: ${READING%%|*}"
-  cat >"$WRAPPER/git" <<EOF
+new_clone
+FETCHED=$(git -C "$CLONE" rev-parse origin/main)
+publish "change while git cannot list the repository-selecting variables"
+cat >"$WRAPPER/git" <<EOF
 #!/usr/bin/env bash
 case " \$* " in
-  *" ${READING%%|*} "*) echo "fatal: refused by the test" >&2; exit 128 ;;
+  *" rev-parse --local-env-vars "*) echo "fatal: refused by the test" >&2; exit 128 ;;
 esac
 exec "$(command -v git)" "\$@"
 EOF
-  PATH="$WRAPPER:$PATH" run_subject "$CLONE" main
-  expect_failed "${READING#*|}fatal: refused by the test" "git cannot give ${READING%%|*}"
-  [ "$(git -C "$CLONE" rev-parse origin/main)" = "$FETCHED" ] || fail "git cannot give ${READING%%|*}: fetched"
-  expect_not_deployed "git cannot give ${READING%%|*}"
-done
+PATH="$WRAPPER:$PATH" run_subject "$CLONE" main
+expect_failed "FAILED cannot list git's repository-selecting variables: fatal: refused by the test" \
+  "git cannot list the variables"
+[ "$(git -C "$CLONE" rev-parse origin/main)" = "$FETCHED" ] || fail "git cannot list the variables: fetched"
+expect_not_deployed "git cannot list the variables"
 
 # The commits an update lists after its first line, up to the deployer's output or the CROSSED line, are the given
 # lines exactly.

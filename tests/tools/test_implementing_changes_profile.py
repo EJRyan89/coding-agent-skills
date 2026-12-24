@@ -221,6 +221,18 @@ class ImplementingChangesProfileTest(unittest.TestCase):
                 self.assertIn("origin label", text)
                 self.assertRegex(text, "applies none of (a|the) template's labels")
 
+    def test_each_procedure_that_rules_on_a_surviving_mutant_copies_no_result_into_the_pull_request(self) -> None:
+        # The Mutation gate job's step summary is the record for the head it names, as CLAUDE.md says, so no
+        # procedure asks for a ruling on a mutant anywhere on GitHub.
+        for path in (".github/pull_request_template.md", ".github/CONTRIBUTING.md", "docs/implementing-changes.md"):
+            text = " ".join((REPOSITORY_ROOT / path).read_text(encoding="utf-8").split())
+            with self.subTest(path=path):
+                self.assertIn("copy no result into the pull request", text)
+                self.assertNotIn("Mutation survivors", text)
+        for path in ("docs/lessons.md", "CLAUDE.md", ".claude/skills/implement-change/SKILL.md"):
+            with self.subTest(path=path):
+                self.assertNotIn("Mutation survivors", (REPOSITORY_ROOT / path).read_text(encoding="utf-8"))
+
     def test_step_8_pastes_no_title_into_a_command(self) -> None:
         section = markdown_section(SKILL.read_text(encoding="utf-8"), "## 8. Pull request")
         assert section is not None

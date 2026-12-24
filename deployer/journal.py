@@ -742,7 +742,7 @@ def _delete_backup(io: RecoveryIO, paths: Paths, entry: BackupEntry) -> tuple[Di
 
     A write made through a handle opened before the rename to the checking name, from a working directory inside
     the copy, or while fsops.remove deletes it is not seen by the second look and is deleted with the copy: an open
-    defect, which the 2026-12-05 decision in docs/design.md names, not a limit.
+    defect, which docs/design.md's decision on what a rollback deletes names, not a limit.
     """
     item = entry["item"]
     transient = _item_path(paths, entry, BACKUP_SUFFIX)
@@ -937,7 +937,7 @@ def _delete_checked(io: RecoveryIO, target: Path, checking: Path, deletion: Path
 
     A write made through a handle opened before the rename to the checking name, from a working directory inside
     the copy, or while fsops.remove deletes it is not seen by the second look and is deleted with the copy: an open
-    defect, which the 2026-12-05 decision in docs/design.md names, not a limit.
+    defect, which docs/design.md's decision on what a rollback deletes names, not a limit.
     """
     item = entry["item"]
     _finish_deletion(io, deletion)
