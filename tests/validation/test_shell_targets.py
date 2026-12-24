@@ -698,6 +698,8 @@ class ShellTargetsFixtures(unittest.TestCase):
                 "skills/alpha/scripts/subshell.sh": f"( {directive}\n  echo $1\n)\n",
                 "skills/alpha/scripts/tight.sh": "(#shellcheck disable=SC2086\n  echo $1\n)\n",
                 "docs/guide.md": f"```bash\nif true; then {directive}\n  echo $1\nfi\n```\n",
+                # A `#` inside a quoted word opens no comment, but is refused alike, which fails closed.
+                "skills/alpha/scripts/quoted.sh": f'echo "{directive}"\n',
                 "skills/alpha/scripts/clean.sh": 'f() { # shellcheck shell=bash\n  echo "$1"\n}\n',
             }
             write_fixture_tree(root, files)
@@ -708,6 +710,7 @@ class ShellTargetsFixtures(unittest.TestCase):
                     for name in (
                         "docs/guide.md:2",
                         "skills/alpha/scripts/brace.sh:1",
+                        "skills/alpha/scripts/quoted.sh:1",
                         "skills/alpha/scripts/subshell.sh:1",
                         "skills/alpha/scripts/then.sh:1",
                         "skills/alpha/scripts/tight.sh:1",
