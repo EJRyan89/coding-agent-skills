@@ -5184,9 +5184,10 @@ def git_separator_problems(root: Path, files: list[Path]) -> list[str]:
 
 # A checkout's untracked files are read through git_worktrees' changes or untracked_files, or validation_support's
 # untracked_paths in validation, each of which leaves out the AppleDouble sidecars macOS writes beside each file on a
-# FAT, exFAT, or SMB volume, which no ignore rule names, as ejryan89-skill-core's file_presence.untracked_sidecars finds
-# them. So no other module runs an `ls-files` holding --others or -o, alone or in a bundle of short flags, or a
-# `status` that lists names (--porcelain, --porcelain=<version>, --short, or -s, alone or in a bundle such as -sz)
+# FAT, exFAT, or SMB volume, and the .DS_Store Finder writes into each folder it opens, which no ignore rule names, as
+# ejryan89-skill-core's file_presence.untracked_sidecars finds them. So no other module runs an `ls-files` holding
+# --others or -o, alone or in a bundle of short flags, or a `status` that lists names (--porcelain,
+# --porcelain=<version>, --short, or -s, alone or in a bundle such as -sz)
 # with untracked files shown: the last of -u<mode>, --untracked-files=<mode>, and a bundle ending -u<mode> leaves them
 # shown unless its mode is no. A call is read as the separator policy reads one, its sequence of literal words from
 # the git subcommand on. A function that itself calls file_presence.untracked_sidecars, as a reader that runs git

@@ -50,6 +50,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path, PureWindowsPath
 
 import apple_double
+import ds_store
 import folder_walk
 from device_names import is_reserved_device_name
 from path_containment import resolved_path
@@ -283,16 +284,17 @@ def listed(folder: Path) -> list[Path]:
 
 def untracked_sidecars(root: Path, names: Iterable[str]) -> frozenset[str]:
     """The names among `names`, each a path git lists as untracked, from `root` and in forward slashes, that `listed`
-    leaves out as AppleDouble sidecars: what every reader of a checkout's untracked files drops, so a sidecar macOS
-    writes on a FAT, exFAT, or SMB volume, which no ignore rule names, is no change. A tracked name is never passed,
-    so a sidecar committed by mistake stays a change. Only a name whose last part starts with `._` is examined, each
-    folder is listed once, and a name whose folder cannot be listed, or that its folder no longer holds, is kept, so
-    its own reader reports what it meets."""
+    leaves out as the system's files, AppleDouble sidecars and Finder's `.DS_Store`: what every reader of a checkout's
+    untracked files drops, so a sidecar macOS writes on a FAT, exFAT, or SMB volume, or the store Finder writes into
+    each folder it opens, which no ignore rule names, is no change. A tracked name is never passed, so such a file
+    committed by mistake stays a change. Only a name `may_be_system_file` takes is examined, each folder is listed
+    once, and a name whose folder cannot be listed, or that its folder no longer holds, is kept, so its own reader
+    reports what it meets."""
     folders: dict[str, frozenset[str]] = {}
     found: set[str] = set()
     for name in names:
         folder, _, last = name.rpartition("/")
-        if not last.startswith(apple_double.PREFIX):
+        if not may_be_system_file(name):
             continue
         if folder not in folders:
             try:
@@ -304,6 +306,14 @@ def untracked_sidecars(root: Path, names: Iterable[str]) -> frozenset[str]:
         if last in folders[folder]:
             found.add(name)
     return frozenset(found)
+
+
+def may_be_system_file(name: str) -> bool:
+    """Whether `untracked_sidecars` examines `name`, a path in forward slashes: its last part starts with `._`, as an
+    AppleDouble sidecar's does, or is exactly `.DS_Store`, as Finder's store is. A reader that lists a checkout's
+    untracked names only when one may be dropped asks this, so its rule stays this module's."""
+    last = name.rpartition("/")[2]
+    return last.startswith(apple_double.PREFIX) or last == ds_store.NAME
 
 
 def _without_system_files(entries: list[os.DirEntry[str]]) -> list[os.DirEntry[str]]:

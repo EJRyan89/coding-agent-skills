@@ -860,6 +860,26 @@ class SidecarTests(unittest.TestCase):
         self.assertEqual(frozenset({"._note.md", "._docs", "docs/._inner.md"}), found)
         self.assertEqual(frozenset(), file_presence.untracked_sidecars(self.root, []))
 
+    def test_untracked_sidecars_takes_an_untracked_ds_store_finder_wrote_and_keeps_any_other(self) -> None:
+        # Finder's header, written out rather than taken from ds_store, as git_worktrees' and the .NET skills' readings
+        # of a checkout's untracked files drop it.
+        finders = b"\x00\x00\x00\x01Bud1" + b"\x00" * 16
+        self.plant("note.md", b"text\n")
+        for store in (".DS_Store", "docs/.DS_Store"):
+            self.plant(store, finders)
+        self.plant("own/.DS_Store", b"my own notes, long enough to hold a header\n")
+        self.plant("folder/.DS_Store/inner.md", b"text\n")
+        untracked = [
+            "note.md",
+            ".DS_Store",
+            "docs/.DS_Store",
+            "own/.DS_Store",
+            "folder/.DS_Store/inner.md",
+            "missing/.DS_Store",
+        ]
+        found = file_presence.untracked_sidecars(self.root, untracked)
+        self.assertEqual(frozenset({".DS_Store", "docs/.DS_Store"}), found)
+
     def test_untracked_sidecars_lists_each_folder_once_and_only_for_a_dot_underscore_name(self) -> None:
         for name in ("a.md", "b.md", "docs/c.md"):
             self.plant(name, b"text\n")
