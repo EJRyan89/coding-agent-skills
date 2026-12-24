@@ -164,7 +164,9 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             ".claude/skills/*/SKILL.md",
             "agents/*.md",
             "deploy-meta/*.json",
-            "tests/validation/*.py",
+            # What Validation runs, which the suite reads for a model it must never start: the programs directly under
+            # tests/ and the policies under tests/validation/, which a * crossing folders both takes.
+            "tests/*.py",
             *REVIEW_PIPELINE_MODULES,
         ),
         (CROSS_SKILL_SUITE,),

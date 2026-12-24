@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from skill_roots import sibling_scripts
+from suite_names import is_suite_name
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "validation"))
@@ -160,6 +161,14 @@ def claude_code_grants(pattern: str, command: str, skill: Path) -> bool:
     with `*` standing for any text and no path normalized."""
     filled = pattern.replace("${CLAUDE_SKILL_DIR}", str(skill))
     return re.fullmatch(".*".join(re.escape(part) for part in filled.split("*")), command, re.DOTALL) is not None
+
+
+def validation_programs() -> list[Path]:
+    """What Validation runs: each program directly under tests/, the runner and the known-failure job's among them, and
+    each module beside the policies, the suites aside."""
+    programs = [path for path in sorted((REPOSITORY_ROOT / "tests").glob("*.py")) if not is_suite_name(path.name)]
+    assert REPOSITORY_ROOT / "tests" / "run_validation.py" in programs
+    return [*programs, *sorted((REPOSITORY_ROOT / "tests" / "validation").glob("*.py"))]
 
 
 class CrossSkillContractTests(unittest.TestCase):
@@ -338,10 +347,7 @@ class CrossSkillContractTests(unittest.TestCase):
         template = (REPOSITORY_ROOT / ".github/pull_request_template.md").read_text(encoding="utf-8-sig")
         self.assertIn("the `runtime-canary` lines are below", template)
         # Each run calls a model, so neither the runner nor a policy check may start it.
-        runner = [
-            REPOSITORY_ROOT / "tests/run_validation.py",
-            *sorted((REPOSITORY_ROOT / "tests/validation").glob("*.py")),
-        ]
+        runner = validation_programs()
         self.assertGreater(len(runner), 1)
         for path in runner:
             with self.subTest(path=path.name):
@@ -356,10 +362,7 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn("arguments, status lines, or exit codes", change_skill)
         self.assertTrue((REPOSITORY_ROOT / "tools/skill_evals.py").is_file())
         # Each run calls a model, so neither the runner nor a policy check may start it.
-        runner = [
-            REPOSITORY_ROOT / "tests/run_validation.py",
-            *sorted((REPOSITORY_ROOT / "tests/validation").glob("*.py")),
-        ]
+        runner = validation_programs()
         for path in runner:
             with self.subTest(path=path.name):
                 self.assertNotIn("skill_evals", path.read_text(encoding="utf-8"))
