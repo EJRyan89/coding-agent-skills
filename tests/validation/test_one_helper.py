@@ -866,7 +866,7 @@ class WorkingTreeDiffTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual([], self.problems({"tools/reader.py": text}))
         # A value naming two revisions without `..` in its literal text counts as one, so it is refused.
-        bound = 'RANGE = "a...b"\n\n\ndef f(git, r):\n    return git.output(["diff", "-z", r])\n'
+        bound = 'RANGE = "a...b"\n\n\ndef f(git):\n    return git.output(["diff", "-z", RANGE])\n'
         self.assertEqual(1, len(self.problems({"tools/reader.py": bound})))
 
 

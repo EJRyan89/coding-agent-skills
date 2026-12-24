@@ -118,7 +118,9 @@ def _unchanged(client: GitClient, directory: str | Path, records: list[_Record])
         if record.old_mode == LINK and kind == "link":
             try:
                 text = os.fsencode(reader.link_text(top / record.path))
-            except OSError:
+            except (OSError, ValueError):
+                # Windows' os.readlink raises ValueError for a reparse point that is neither a symbolic link nor a
+                # junction. A link whose text cannot be read is a change, as git listed it.
                 continue
             hashed = output_line(client.output(["hash-object", "--stdin"], directory=top, input_bytes=text))
             if hashed == record.before:

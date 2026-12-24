@@ -11,10 +11,12 @@ import unittest
 from collections.abc import Sequence
 from pathlib import Path
 from typing import override
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from git_client import GitClient, GitError, GitResult
+import working_tree_changes
+from git_client import GitClient, GitError, GitResult, subprocess_runner
 from test_folder_walk import reached, recording
 from working_tree_changes import NO_REFRESH, Change, changed_since
 
@@ -121,6 +123,25 @@ class UnchangedFileTests(RepositoryTestCase):
         with recording(touched):
             self.assertEqual([], self.listed())
         self.assertEqual([], reached(touched, [link], outside))
+
+
+class BatchTests(RepositoryTestCase):
+    def test_touched_files_are_hashed_in_batches_and_no_unchanged_one_is_listed(self) -> None:
+        self.write("changed.txt", b"before\n")
+        self.git(self.repository, "add", ".")
+        self.commit("changed")
+        self.write("changed.txt", b"after\n")
+        self.touch("text.txt", "binary.bin", "other.txt")
+        calls: list[list[str]] = []
+
+        def run(command: Sequence[str], timeout: float, *, input_bytes: bytes | None = None) -> GitResult:
+            calls.append(list(command))
+            return subprocess_runner(command, timeout, input_bytes=input_bytes)
+
+        with mock.patch.object(working_tree_changes, "HASH_BATCH", 2):
+            found = changed_since(GitClient(run, input_runner=run), self.repository, "HEAD")
+        self.assertEqual([Change("M", "changed.txt")], found)
+        self.assertGreater(sum("hash-object" in call for call in calls), 1, calls)
 
 
 class ChangedFileTests(RepositoryTestCase):
@@ -343,6 +364,44 @@ class FailureTests(unittest.TestCase):
                 self.assertEqual([Change("M", "out/a.txt")], changed_since(client, top, "base"))
             self.assertEqual([], reached(touched, [top / "out"], outside))
             self.assertNotIn("hash-object", [word for call in calls for word in call])
+
+    def test_a_hash_object_answer_with_a_count_other_than_the_files_given_fails_the_listing(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("a.txt", "b.txt"):
+                (Path(folder) / name).write_text(f"{name}\n", encoding="utf-8")
+            records = "".join(f":100644 100644 {'1' * 40} {self.ZERO} M\0{name}\0" for name in ("a.txt", "b.txt"))
+            client, _ = answering(
+                {
+                    "diff": GitResult(0, records, ""),
+                    "ls-files": GitResult(0, "", ""),
+                    "rev-parse": GitResult(0, f"{folder}\n", ""),
+                    "hash-object": GitResult(0, f"{'1' * 40}\n", ""),
+                }
+            )
+            with self.assertRaises(GitError) as raised:
+                changed_since(client, folder, "base")
+            self.assertEqual("git hash-object printed 1 objects for 2 files", str(raised.exception))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege Windows withholds by default")
+    def test_a_stat_dirty_link_whose_text_cannot_be_read_is_kept_and_nothing_is_hashed(self) -> None:
+        # Windows' os.readlink raises ValueError for a reparse point that is neither a symbolic link nor a junction,
+        # beside the OSError any platform raises for a link it cannot read. Neither settles that the link is
+        # unchanged, so the record stays listed, failing closed, as folder_walk keeps such a point.
+        for raised in (PermissionError(13, "denied"), ValueError("not a symbolic link")):
+            with self.subTest(type(raised).__name__), tempfile.TemporaryDirectory() as folder:
+                top = Path(folder).resolve()
+                (top / "link").symlink_to("target")
+                record = f":120000 120000 {'1' * 40} {self.ZERO} M\0link\0"
+                client, calls = answering(
+                    {
+                        "diff": GitResult(0, record, ""),
+                        "ls-files": GitResult(0, "", ""),
+                        "rev-parse": GitResult(0, f"{top}\n", ""),
+                    }
+                )
+                with mock.patch.object(working_tree_changes.TreeReader, "link_text", side_effect=raised):
+                    self.assertEqual([Change("M", "link")], changed_since(client, top, "base"))
+                self.assertNotIn("hash-object", [word for call in calls for word in call])
 
     def test_a_hash_git_cannot_take_fails_the_listing(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

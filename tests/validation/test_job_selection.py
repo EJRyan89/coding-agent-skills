@@ -600,6 +600,29 @@ class JobSelectionFixtures(unittest.TestCase):
             self.assertEqual([], changed_paths(root, "main"))
             self.assertEqual(before, index.read_bytes(), "the listing wrote the index")
 
+    def test_a_working_tree_listing_git_cannot_read_fails_naming_what_was_listed_and_git_s_reason(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository with spaces"
+            root.mkdir()
+            for arguments in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "base")):
+                subprocess.run(["git", "-C", str(root), *arguments], check=True, capture_output=True)
+            real = release_notes.CLIENT.runner
+
+            def corrupt(command: list[str], timeout: float) -> GitResult:
+                # Only the working tree's listing fails: the committed leg, from the merge base, reads.
+                if "diff.autoRefreshIndex=false" in command:
+                    return GitResult(128, "", "fatal: index file corrupt\n")
+                return real(command, timeout)
+
+            with (
+                mock.patch.object(release_notes.CLIENT, "runner", corrupt),
+                self.assertRaises(ReleaseNotesError) as raised,
+            ):
+                changed_paths(root, "main")
+            self.assertEqual(
+                "listing the working tree's changes failed: fatal: index file corrupt", str(raised.exception)
+            )
+
     def test_changed_files_are_the_checkouts_whatever_repository_git_dir_names(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             checkout, other = Path(temporary) / "checkout", Path(temporary) / "another repository"
