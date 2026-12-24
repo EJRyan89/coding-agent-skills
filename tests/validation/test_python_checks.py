@@ -46,9 +46,13 @@ from python_checks import (
     BLIND_EXCEPT_CEILING,
     CEILING_REMEDIES,
     CEILINGS,
+    CLAIM_ROOTS,
     FORMAT_ROOTS,
     blind_except_noqa,
     ceiling_noqa,
+    claim_files,
+    claim_omissions,
+    claim_roots,
     comments,
     ctypes_declaration_problems,
     discarded_result_problems,
@@ -117,6 +121,45 @@ VOCABULARY_IMPORTS = (
     "from review_runtime import negotiate_capabilities",
     "from review_vocabularies import LEDGER_STATES, SEVERITY_RANK, LedgerState, Verdict",
 )
+
+
+class ClaimScopeFixtures(unittest.TestCase):
+    def test_the_claim_policies_read_every_validation_program_directly_under_tests(self) -> None:
+        # A program directly under tests/ runs in Validation, as tests/run_validation.py does, so the claims hold it;
+        # a suite beside it, and a suite's support or fixture below tests/, are what claim_omissions leaves out.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            names = [
+                "conftest.py",
+                "deploy.py",
+                "tests/run_validation.py",
+                "tests/known_failure_issues.py",
+                "tests/new_program.py",
+                "tests/test_new_program.py",
+                "tests/deployer/harness.py",
+                "tests/fixtures/sample/module.py",
+                "tests/validation/policy.py",
+            ]
+            for name in names:
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text("VALUE = 1\n", encoding="utf-8")
+            files = [root / name for name in names]
+            self.assertEqual(
+                [
+                    "conftest.py",
+                    "deploy.py",
+                    "tests/known_failure_issues.py",
+                    "tests/new_program.py",
+                    "tests/run_validation.py",
+                    "tests/validation/policy.py",
+                ],
+                [path.relative_to(root).as_posix() for path in claim_files(root, files)],
+            )
+            modules = [name for name in names if not name.startswith("tests/test_")]
+            self.assertEqual(
+                [], scope_problems("the claim policies", modules, claim_roots(root, files), claim_omissions())
+            )
+            self.assertNotIn("tests/run_validation.py", CLAIM_ROOTS)
 
 
 class PythonChecksFixtures(unittest.TestCase):
@@ -2986,8 +3029,8 @@ def test_resolve_policy_names_a_module_it_cannot_read_and_refuses_a_listing_it_r
 def run_claim_policy(
     policy: Callable[[Path, list[Path]], list[str]], allowance: str, source: str, owner: str
 ) -> list[str]:
-    """What a claim policy reports over the claim fixture: `source` in a skill's module, a suite, a tests/ helper, and
-    the claim's owner `owner`, and a tools/ module whose `allowance` maps a scope to an empty reason."""
+    """What a claim policy reports over the claim fixture: `source` in a skill's module, a suite, a suites' helper below
+    tests/, and the claim's owner `owner`, and a tools/ module whose `allowance` maps a scope to an empty reason."""
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         write_fixture_tree(
@@ -2995,7 +3038,7 @@ def run_claim_policy(
             {
                 "skills/alpha/scripts/alpha.py": source,
                 "skills/alpha/scripts/test_alpha.py": source,
-                "tests/helper.py": source,
+                "tests/support/helper.py": source,
                 owner: source,
                 "tools/broken.py": f"{allowance} = {{'scope': ''}}\n",
             },
@@ -3390,7 +3433,7 @@ def test_option_default_policy_refuses_an_empty_default_or_const_on_an_option() 
             {
                 alpha: OPTION_DEFAULT_SOURCE,
                 "skills/alpha/scripts/test_alpha.py": OPTION_DEFAULT_SOURCE,
-                "tests/helper.py": OPTION_DEFAULT_SOURCE,
+                "tests/support/helper.py": OPTION_DEFAULT_SOURCE,
                 "tools/conforming.py": "import argparse\n\nargparse.ArgumentParser().add_argument('--x', const='-')\n",
                 "tools/broken.py": "OPTION_DEFAULT_ALLOWED = {'--x': ''}\n",
             },
@@ -5404,7 +5447,7 @@ def test_discarded_result_policy_refuses_a_runner_result_left_unread() -> None:
     # output raises on a failure, and a run of what is no GitClient is no runner.
     alpha = "skills/alpha/scripts/alpha.py"
     found = run_claim_policy(
-        python_checks.discarded_result_problems, "RESULT_DISCARD_ALLOWED", DISCARD_SOURCE, "tests/x.py"
+        python_checks.discarded_result_problems, "RESULT_DISCARD_ALLOWED", DISCARD_SOURCE, "tests/support/x.py"
     )
     judge = "whose exit status the caller must judge; check it, or state why in RESULT_DISCARD_ALLOWED"
     assert found == [
