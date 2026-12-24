@@ -18,6 +18,7 @@ import ast
 import atexit
 import os
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -506,6 +507,48 @@ def test_the_runner_stops_a_write_in_the_checkout_where_a_folder_the_run_may_wri
         if path.is_dir():
             path.rmdir()
         path.unlink(missing_ok=True)
+
+
+def after_a_stop(cleanup: str, handler: str = "except BaseException:") -> str:
+    """A fixture body whose first start the runner stops, and whose handler that runs on every exception, Stopped
+    among them, runs cleanup before the stop goes on, as a handler that removes what a step made does."""
+    lines = "".join(f"    {line}\n" for line in cleanup.splitlines())
+    again = "    raise\n" if handler.startswith("except") else ""
+    return f"import subprocess\ntry:\n    subprocess.run(['gh'])\n{handler}\n{lines}{again}"
+
+
+@pytest.mark.parametrize("handler", ["except BaseException:", "except:", "finally:"])
+def test_the_runner_stops_a_change_outside_the_run_s_folders_a_handler_makes_after_a_stop(handler: str) -> None:
+    path = REPOSITORY / "never-made-after-a-stop"
+    try:
+        finished, record = fixture_run(after_a_stop(f"Path({str(path)!r}).mkdir()", handler), GIT_EXIT)
+        assert record["stopped"] is not None, finished
+        assert record["stopped"].startswith("started a program"), record
+        assert not path.exists()
+    finally:
+        if path.is_dir():
+            path.rmdir()
+
+
+def test_the_runner_stops_a_program_a_handler_starts_after_a_stop(tmp_path: Path) -> None:
+    # The program would leave a file; the runner judges only its own process, so the file shows the start.
+    marker = tmp_path / "started"
+    cleanup = f"subprocess.run([sys.executable, '-c', {f'open({str(marker)!r}, "w").close()'!r}])"
+    finished, record = fixture_run(after_a_stop(cleanup), GIT_EXIT)
+    assert record["stopped"] is not None, finished
+    assert not marker.exists()
+
+
+def test_the_runner_stops_a_connection_a_handler_opens_after_a_stop() -> None:
+    # A connection the system completes waits for the listener to take it, so a listener with one waiting shows it.
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+        cleanup = f"import socket\nsocket.create_connection(('127.0.0.1', {port}), timeout=1).close()"
+        finished, record = fixture_run(after_a_stop(cleanup), GIT_EXIT)
+        assert record["stopped"] is not None, finished
+        listener.settimeout(0.5)
+        with pytest.raises(TimeoutError):
+            listener.accept()[0].close()
 
 
 @pytest.mark.parametrize(

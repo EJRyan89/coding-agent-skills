@@ -166,8 +166,8 @@ class Run:
             self.reached = True
 
     def hook(self, event: str, arguments: tuple[Any, ...]) -> None:
-        if self.stopped is not None and event != "open":
-            return
+        # Every event is judged after a stop too: a handler for every exception runs while the stop unwinds, and each
+        # start, connection, or write it makes is stopped again, the first stop's reason kept.
         if event in STARTS:
             started = started_program(event, arguments)
             name = Path(started).name.casefold()

@@ -8,7 +8,9 @@ A plugin agent's own `hooks` are ignored, so a plugin runs them from `hooks/hook
 every session; a hook an agent declares must therefore hold to its own agent itself, as the code-review reviewer guard
 does from the `agent_type` of each call. The hooks are read from the subset of YAML they are written in, block
 mappings whose values are scalars, block mappings, or sequences of block mappings, and anything else is refused, as is
-a scalar of digits that are not ASCII digits. A command names a script under the deployed skills
+a scalar of digits that are not ASCII digits and a line indented with anything but spaces, since YAML indents with
+spaces alone and reads a no-break space or another Unicode space as text; only spaces and tabs, YAML's blanks, are
+stripped around a value. A command names a script under the deployed skills
 directory, which a plugin does not have, so each `os.path.expanduser('~/.claude/skills/<path>')` becomes the same path
 under the plugin's root, which Claude Code exports to a plugin hook as CLAUDE_PLUGIN_ROOT; a command that names the
 home's Claude folder any other way, as `$HOME/.claude`, `%USERPROFILE%\\.claude`, or a `.claude` it joins to a home, is
@@ -38,6 +40,9 @@ from skill_menu import PLUGIN_PYTHON, plugin_hook_command
 from text_lines import lines_and_breaks
 
 HOOKS_KEY = "hooks"
+# YAML's blanks, the only characters it strips around a plain scalar; a no-break space and the other Unicode spaces are
+# text to it, and it indents with spaces alone.
+YAML_BLANKS = " \t"
 # The events an agent's own hooks fire on that a plugin's hooks file names otherwise: an agent's `Stop` is the
 # `SubagentStop` of that agent.
 AGENT_EVENTS = {"Stop": "SubagentStop"}
@@ -66,7 +71,10 @@ def _indent(line: str) -> int:
 def _scalar(key: str, inline: str, following: list[str]) -> str | int:
     """A key's scalar value as frontmatter.py reads it, continuation lines included; a number of digits alone, as a
     timeout is, is an integer."""
-    lines = [f"{key}: {inline}", *(f"  {line.strip()}" if line.strip() else "" for line in following)]
+    lines = [
+        f"{key}: {inline}",
+        *(f"  {line.strip(YAML_BLANKS)}" if line.strip(YAML_BLANKS) else "" for line in following),
+    ]
     try:
         value = frontmatter.Frontmatter(lines).string(key)
     except frontmatter.FrontmatterError as exc:
@@ -82,25 +90,33 @@ def _scalar(key: str, inline: str, following: list[str]) -> str | int:
 def _node(lines: list[str], start: int, end: int) -> Node:
     """The block mapping or sequence lines[start:end] hold, all at the indentation of the first."""
     indent = _indent(lines[start])
-    if lines[start].strip().startswith("- "):
+    if lines[start].strip(YAML_BLANKS).startswith("- "):
         items: list[Node] = []
         heads = [index for index in range(start, end) if _indent(lines[index]) == indent]
         for number, head in enumerate(heads):
-            if not lines[head].strip().startswith("- "):
-                raise AgentError(f"hooks: a sequence item and a key share an indentation: {lines[head].strip()}")
+            if not lines[head].strip(YAML_BLANKS).startswith("- "):
+                raise AgentError(
+                    f"hooks: a sequence item and a key share an indentation: {lines[head].strip(YAML_BLANKS)}"
+                )
             tail = heads[number + 1] if number + 1 < len(heads) else end
             # "- key: value" opens a mapping whose first key sits where its "-" was, two columns in.
             items.append(
-                _node([*lines[:head], " " * (indent + 2) + lines[head].strip()[2:], *lines[head + 1 :]], head, tail)
+                _node(
+                    [*lines[:head], " " * (indent + 2) + lines[head].strip(YAML_BLANKS)[2:], *lines[head + 1 :]],
+                    head,
+                    tail,
+                )
             )
         return items
     mapping: dict[str, Node] = {}
-    heads = [index for index in range(start, end) if _indent(lines[index]) == indent and lines[index].strip()]
+    heads = [
+        index for index in range(start, end) if _indent(lines[index]) == indent and lines[index].strip(YAML_BLANKS)
+    ]
     for number, head in enumerate(heads):
         tail = heads[number + 1] if number + 1 < len(heads) else end
-        match = KEY_LINE.fullmatch(lines[head].strip())
+        match = KEY_LINE.fullmatch(lines[head].strip(YAML_BLANKS))
         if match is None or match.group("key") in mapping:
-            raise AgentError(f"hooks: not a key of its own: {lines[head].strip()}")
+            raise AgentError(f"hooks: not a key of its own: {lines[head].strip(YAML_BLANKS)}")
         inline = match.group("value")
         if inline:
             mapping[match.group("key")] = _scalar(match.group("key"), inline, lines[head + 1 : tail])
@@ -122,8 +138,9 @@ def _plugin_command(command: str) -> str:
 
     rewritten = DEPLOYED_SCRIPT.sub(plugin_path, command)
     # The home has many spellings, so a folder named `.claude` is refused under any of them, in any case, which Windows
-    # folds; `.claude-plugin` is not.
-    if re.search(r"\.claude(?![a-z0-9_-])", rewritten, re.IGNORECASE):
+    # folds; `.claude-plugin` is not. Only an ASCII name character, as written, continues the name: under IGNORECASE an
+    # ASCII class would also take the letters that fold to ASCII, such as the Kelvin sign.
+    if re.search(r"\.claude(?!(?-i:[A-Za-z0-9_-]))", rewritten, re.IGNORECASE):
         raise AgentError("hooks: a command names the home's Claude folder other than as a deployed script's path")
     program, _, arguments = rewritten.partition(" ")
     if program != PLUGIN_PYTHON:
@@ -178,6 +195,10 @@ def plugin_agent(text: str) -> tuple[str, dict[str, Node]]:
     )
     if inline or start + 1 == end:
         raise AgentError("hooks: not a block mapping of event names")
+    # A line indented with anything but spaces is not the item or key it reads as once its blanks are stripped.
+    for line in head[start + 1 : end]:
+        if (rest := line.lstrip(" ")) and rest[0].isspace():
+            raise AgentError(f"hooks: a line is indented with a character other than a space: {line.strip()!r}")
     hooks = _commands(_node(head, start + 1, end))
     if not isinstance(hooks, dict):
         raise AgentError("hooks: not a mapping of event names")

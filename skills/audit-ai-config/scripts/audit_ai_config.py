@@ -3578,6 +3578,8 @@ class HookRules:
     if_events: tuple[str, ...] | None
     # Events the page gives no matcher support, which ignore a group's matcher and run its hooks on every occurrence.
     matcherless_events: frozenset[str]
+    # Events the page gives no matcher support without saying what becomes of a matcher set on them.
+    matcher_unstated_events: frozenset[str]
     # Events whose mcp_tool hooks the page says are skipped when the session starts, continues, or resumes.
     launch_skipped_mcp_events: frozenset[str]
 
@@ -3746,6 +3748,7 @@ CLAUDE_HOOKS = HookRules(
             "CwdChanged",
         }
     ),
+    matcher_unstated_events=frozenset(),
     # Events that fire before MCP servers are available: "SessionStart at launch, including with --continue or
     # --resume ... Claude Code skips their mcp_tool hooks without calling the tool"; Setup supports no mcp_tool hook.
     launch_skipped_mcp_events=frozenset({"SessionStart"}),
@@ -3853,6 +3856,15 @@ def hook_problems(rules: HookRules, hooks: Any) -> list[tuple[str, str]]:
                         "WARNING",
                         f"Hook event '{event}' has no matcher support, so {rules.runtime} ignores the matcher "
                         f"{matcher!r} and runs the group's hooks on every {event}",
+                    )
+                )
+            elif matcher not in ("", "*") and event in rules.matcher_unstated_events:
+                problems.append(
+                    (
+                        "WARNING",
+                        f"Hook event '{event}' has no matcher support, and {rules.runtime}'s hooks page does not say "
+                        f"what {rules.runtime} does with the matcher {matcher!r}, so whether the group's hooks run on "
+                        f"every {event} or never is unknown",
                     )
                 )
             for handler in handlers:
@@ -4811,7 +4823,11 @@ CODEX_HOOKS = HookRules(
     background_fields=("async",),
     on_failure_ignored_events=frozenset(),
     if_events=None,
-    matcherless_events=frozenset(),
+    # Matcher patterns: "Only some current Codex events honor matcher". Its table gives these "not supported", noting
+    # "Any configured matcher is ignored for this event".
+    matcherless_events=frozenset({"UserPromptSubmit", "Stop", "Interrupt"}),
+    # The table gives the model-request events "not supported" too, without that note.
+    matcher_unstated_events=frozenset({"PreModelRequest", "PostModelRequest"}),
     launch_skipped_mcp_events=frozenset(),
 )
 # The fields Codex's subagents page requires of a custom agent file, and the session settings it says such a file

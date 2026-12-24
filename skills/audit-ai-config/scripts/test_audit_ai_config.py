@@ -8349,7 +8349,7 @@ class CodexConfigurationTests(unittest.TestCase):
 
     def test_a_hook_handler_is_held_to_the_types_the_hooks_page_lists(self) -> None:
         def hook(event: str = "PreToolUse", /, **fields: Any) -> str:
-            return json.dumps({"hooks": {event: [{"matcher": "Bash", "hooks": [fields]}]}})
+            return json.dumps({"hooks": {event: [{"hooks": [fields]}]}})
 
         cases: dict[str, tuple[str, list[tuple[str, str]]]] = {
             "command": (hook(type="command", command="x", timeout=5), []),
@@ -8528,6 +8528,39 @@ class CodexConfigurationTests(unittest.TestCase):
             ),
         )
 
+    def test_a_matcher_on_a_codex_event_without_matcher_support_is_a_warning(self) -> None:
+        # Matcher patterns: "Only some current Codex events honor matcher". Its table gives UserPromptSubmit, Stop, and
+        # Interrupt as "not supported", noting "Any configured matcher is ignored for this event", and PreModelRequest
+        # and PostModelRequest as "not supported" with no note on what becomes of a matcher.
+        def group(event: str, matcher: str) -> str:
+            hook = {"type": "command", "command": "x", "timeout": 1}
+            return json.dumps({"hooks": {event: [{"matcher": matcher, "hooks": [hook]}]}})
+
+        expected = {
+            event: (
+                f"Hook event '{event}' has no matcher support, so Codex ignores the matcher 'Bash' and runs the "
+                f"group's hooks on every {event}"
+            )
+            for event in ("UserPromptSubmit", "Stop", "Interrupt")
+        } | {
+            event: (
+                f"Hook event '{event}' has no matcher support, and Codex's hooks page does not say what Codex does "
+                f"with the matcher 'Bash', so whether the group's hooks run on every {event} or never is unknown"
+            )
+            for event in ("PreModelRequest", "PostModelRequest")
+        }
+        for event, message in expected.items():
+            with self.subTest(event=event):
+                self.assertEqual(
+                    [("WARNING", "codex-hook", ".codex/hooks.json", None, message)],
+                    codex_rows({".codex/hooks.json": group(event, "Bash")}),
+                )
+                # Every occurrence is what "*" and "" already ask for.
+                for matcher in ("*", ""):
+                    self.assertEqual([], codex_rows({".codex/hooks.json": group(event, matcher)}))
+        # An event that honours matchers draws nothing.
+        self.assertEqual([], codex_rows({".codex/hooks.json": group("PreToolUse", "Bash")}))
+
     def test_claude_code_sets_no_such_limit_on_its_session_end_hooks(self) -> None:
         hooks = {"SessionEnd": [{"hooks": [{"type": "command", "command": "x", "timeout": 30}]}]}
         self.assertEqual([], audit.hook_problems(audit.CLAUDE_HOOKS, hooks))
@@ -8544,6 +8577,7 @@ class CodexConfigurationTests(unittest.TestCase):
                     rules.on_failure_ignored_events,
                     set(rules.if_events or ()),
                     rules.matcherless_events,
+                    rules.matcher_unstated_events,
                     rules.launch_skipped_mcp_events,
                 ):
                     self.assertLessEqual(events, rules.events)
