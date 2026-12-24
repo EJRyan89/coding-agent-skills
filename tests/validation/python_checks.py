@@ -514,17 +514,17 @@ CLAIM_ROOTS = (
 VALIDATION_PROGRAMS = "tests"
 
 
+def is_validation_program(name: str) -> bool:
+    """Whether the repository path `name` is a program Validation runs: a non-test Python module directly under
+    VALIDATION_PROGRAMS."""
+    path = PurePosixPath(name)
+    return path.suffix == ".py" and path.parent.as_posix() == VALIDATION_PROGRAMS and not is_test_script(path)
+
+
 def claim_roots(root: Path, files: list[Path]) -> tuple[str, ...]:
-    """CLAIM_ROOTS and each non-test Python module directly under VALIDATION_PROGRAMS among files."""
+    """CLAIM_ROOTS and each validation program among files."""
     names = [path.relative_to(root).as_posix() for path in files]
-    programs = sorted(
-        name
-        for name in names
-        if name.endswith(".py")
-        and PurePosixPath(name).parent.as_posix() == VALIDATION_PROGRAMS
-        and not is_test_script(PurePosixPath(name))
-    )
-    return (*CLAIM_ROOTS, *programs)
+    return (*CLAIM_ROOTS, *sorted(name for name in names if is_validation_program(name)))
 
 
 def claim_files(root: Path, files: list[Path]) -> list[Path]:
