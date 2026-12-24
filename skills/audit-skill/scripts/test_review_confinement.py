@@ -225,7 +225,7 @@ def drivers() -> dict[str, Callable[[Path], object]]:
         "listed_entries": lambda path: inventory.listed_entries(path, "*"),
         "listed_in_folders": lambda path: inventory.listed_in_folders(path, "scenario.json"),
         "plugin_roots": inventory.plugin_roots,
-        "manifest_name": inventory.manifest_name,
+        "examined_json": lambda path: inventory.examined_json(path, path / ".claude-plugin" / "plugin.json"),
         "available_lines": lambda path: inventory.available_lines("x", [("source", path)]),
         "skill_folders": inventory.skill_folders,
         "dependency_folders": lambda path: inventory.dependency_folders(path / skill, []),
