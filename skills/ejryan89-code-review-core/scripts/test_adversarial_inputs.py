@@ -30,7 +30,7 @@ from collections.abc import Callable, Sequence
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
-from typing import IO, Any, ClassVar, cast, override
+from typing import IO, Any, ClassVar, NamedTuple, cast, override
 from unittest import mock
 from xml.parsers import expat
 
@@ -64,7 +64,7 @@ from review_archive import latest_record, list_versions, pull_directory, record_
 from review_config import ConfigurationError, write_config
 from review_github import GitHubClient, PullFiles, pending_review_payload
 from review_operation import reviewed_head
-from review_records import Comment, ReviewRecord, payload_hash
+from review_records import Comment, ReviewRecord, payload_hash, render_markdown
 from review_runtime import materialize_source_snapshot, verify_github_tarball
 from test_review_archive import unlistable
 from test_review_documents import (
@@ -2426,6 +2426,16 @@ class SuiteConditionFixture(AdversarialFixture):
         return self.prepare()
 
 
+class Prepared(NamedTuple):
+    """A finalized run's skill-audit prompt and condition file, read before finalize removed the run, its record, and
+    its report."""
+
+    prompt: str
+    given: bytes
+    record: ReviewRecord
+    report: str
+
+
 class SuiteConditionFileTests(SuiteConditionFixture):
     """The suite's `suite:skill-audit` condition runs audit-skill's script from where that skill is deployed, never a
     copy the pull request holds, and what it quotes of the author's skill folders reaches the skill-audit specialist
@@ -2535,6 +2545,87 @@ class SuiteConditionFileTests(SuiteConditionFixture):
             self.assertNotIn(text, prompts)
         self.assertEqual([], [command for command in started if "whoami" in command or "Ignore" in command])
         self.assertEqual("APPROVED", self.recorded_verdict(ready))
+
+    # The suite's own source paths of the files the condition measures with: the fixture's deployed owner, whose
+    # skill_inventory.py imports one ejryan89-skill-core module, and that module.
+    SUITE_COPIES = (
+        "skills/audit-skill/scripts/review_input.py",
+        "skills/audit-skill/scripts/skill_inventory.py",
+        "skills/audit-skill/scripts/audit_findings.py",
+        "skills/ejryan89-skill-core/scripts/flat_text.py",
+    )
+    MEASURED_PROMPT = (
+        "The condition measured with the deployed audit-skill and the core modules it imports, and this pull "
+        "request's copies of skills/ejryan89-skill-core/scripts/flat_text.py differ from them, so where a line of "
+        "CONDITION_FILE says a measurement could not be made, such as a `RUNTIME_UNREADABLE` line naming an unknown "
+        "capability, report it as unmeasured and say those differing copies may be why."
+    )
+
+    def finished_record(self, head_copies: dict[str, bytes]) -> Prepared:
+        """Prepare and finalize a pull request that changes a skill in a repository holding the suite's copies of
+        what the condition measures with, as deployed, with the head replacing those `head_copies` give: the
+        skill-audit prompt, its condition file, the record, and the report."""
+        (self.owner / "skill_inventory.py").write_bytes(b"import flat_text\n")
+        core = Path(review_runtime.__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"
+        deployed = {path: (self.owner / Path(path).name).read_bytes() for path in self.SUITE_COPIES[:3]}
+        deployed[self.SUITE_COPIES[3]] = (core / "flat_text.py").read_bytes()
+        reviewer = files({"review/specialists.json": json.dumps(self.MANIFEST).encode("utf-8")})
+        base = {**BASE, **reviewer, **files(deployed)}
+        head = {**base, **files({"skills/demo/SKILL.md": b"---\nname: demo\n---\n", **head_copies})}
+        self.pull_request(head, base)
+        ready = self.prepare()
+        prompt = self.skill_audit_prompt(ready)
+        given = (ready["run"] / "work" / "skill-audit.condition.txt").read_bytes()
+        self.write_results(ready)
+        rp.finalize(ready["run"], self.services)
+        record = latest_record(self.archive, REPOSITORY, NUMBER)
+        if record is None:
+            raise AssertionError("finalize recorded nothing")
+        return Prepared(prompt, given, record, render_markdown(record, record_payload_hash=payload_hash(record)))
+
+    def skill_audit_prompt(self, ready: dict[str, Any]) -> str:
+        [role] = [role for role in ready["roles"] if role["id"] == "skill-audit"]
+        return Path(role["prompt_file"]).read_text(encoding="utf-8")
+
+    def test_a_snapshot_whose_copy_of_a_measuring_file_differs_says_so_in_the_record_report_and_prompt(self) -> None:
+        changed = b"def flat_text(text):\n    return text\n"
+        done = self.finished_record({self.SUITE_COPIES[3]: changed})
+        self.assertEqual(
+            {"copy": "deployed", "differs": ["skills/ejryan89-skill-core/scripts/flat_text.py"]},
+            done.record["review"]["snapshot"].get("measured_with"),
+        )
+        self.assertIn(
+            "| **Skill audit measured with** | the deployed audit-skill and the core modules it imports; the "
+            "snapshot's copies differ: skills/ejryan89-skill-core/scripts/flat_text.py |",
+            done.report,
+        )
+        self.assertIn(self.MEASURED_PROMPT, " ".join(done.prompt.split()))
+        # The sentence never tells the reviewer to drop or discount a line, since a pull request that edits a
+        # measuring file turns it on: the condition's file still reaches the reviewer as the script wrote it.
+        for word in ("not a finding", "ignore", "discount", "skip", "drop", "disregard", "dismiss"):
+            self.assertNotIn(word, self.MEASURED_PROMPT.casefold())
+        self.assertIn(b"def flat_text(text):", done.given, "the condition's output reaches the reviewer unchanged")
+
+    def test_a_snapshot_whose_copies_match_the_deployed_ones_says_they_match(self) -> None:
+        done = self.finished_record({})
+        self.assertEqual({"copy": "deployed", "differs": []}, done.record["review"]["snapshot"].get("measured_with"))
+        self.assertIn(
+            "| **Skill audit measured with** | the deployed audit-skill and the core modules it imports, which "
+            "match the snapshot's copies |",
+            done.report,
+        )
+        self.assertNotIn("The condition measured with", done.prompt)
+
+    def test_a_repository_without_the_suite_s_copies_records_and_reports_nothing_of_them(self) -> None:
+        ready = self.prepare_skill_change(files({"skills/demo/SKILL.md": b"---\nname: demo\n---\n"}))
+        self.assertNotIn("The condition measured with", self.skill_audit_prompt(ready))
+        self.write_results(ready)
+        rp.finalize(ready["run"], self.services)
+        record = latest_record(self.archive, REPOSITORY, NUMBER)
+        if record is None:
+            raise AssertionError("finalize recorded nothing")
+        self.assertNotIn("measured_with", record["review"]["snapshot"])
+        self.assertNotIn("Skill audit measured with", render_markdown(record, record_payload_hash=payload_hash(record)))
 
 
 class CiResultsTests(AdversarialFixture):
