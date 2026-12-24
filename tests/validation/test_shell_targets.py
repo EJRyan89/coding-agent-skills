@@ -250,7 +250,7 @@ class ShellTargetsFixtures(unittest.TestCase):
                     "python -B x.py\n"
                     '{{PYTHON}} -B "x.py"\n'
                     "python3 -c pass\n"
-                    "echo pythonic python.exe ./python\n"
+                    "echo pythonic ./python python.exe.bak\n"
                     "```\n"
                     "\n"
                     "```pwsh\n"
@@ -288,7 +288,7 @@ class ShellTargetsFixtures(unittest.TestCase):
                     "\n"
                     "1. Run `python -B .github/scripts/gen.py --check` from the root, then `python3 -m pip list`.\n"
                     '2. Run `{{PYTHON}} -B "x.py"`, which renders per platform.\n'
-                    "3. Recommend no `python -c`, `python`, `pythonic x`, or `python.exe x.py`.\n"
+                    "3. Recommend no `python -c`, `python`, `pythonic x`, `py -3`, or `python.exe.bak x.py`.\n"
                     "\n"
                     "```text\n"
                     "`python x.py` in a fence is no code span\n"
@@ -305,6 +305,48 @@ class ShellTargetsFixtures(unittest.TestCase):
                     f"`python3 -m pip list`; write {{{{PYTHON}}}}; see {doc}",
                     "skills/alpha/references/guide.md:1 names Python by hand in the code span "
                     f"` python x.py `; write {{{{PYTHON}}}}; see {doc}",
+                ],
+                interpreter_problems(root),
+            )
+
+    def test_every_spelling_of_python_named_by_hand_is_reported(self) -> None:
+        # Python is read by any name an interpreter answers to, in any case and with .exe: python, python3, python3.N,
+        # and py, since a command written with one runs on some machines and not others.
+        spellings = ["python3.12", "Python3", "PYTHON", "python.exe", "Python3.13.EXE", "py -3", "py.exe -3"]
+        fences = "".join(f"```bash\n{spelling} scripts/a.py\n```\n\n" for spelling in spellings)
+        spans = "".join(f"Run `{spelling} scripts/a.py`.\n" for spelling in spellings)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "skills/alpha/SKILL.md": "---\nname: alpha\n"
+                    'allowed-tools: ["Bash(python3.12 -B \\"${CLAUDE_SKILL_DIR}/scripts/*)", '
+                    '"PowerShell(py -3 -B \\"${CLAUDE_SKILL_DIR}/scripts/*)"]\n'
+                    "---\n\n" + fences,
+                    "skills/alpha/references/guide.md": spans,
+                    # Neither a word that only holds a spelling nor a file named after one is the interpreter.
+                    "skills/alpha/references/clean.md": "```bash\nls *.py pyproject.toml happy python.exe.bak\n```\n"
+                    "Run `pyright x` and `pythonw.bak`.\n",
+                },
+            )
+            doc = '"Template values" in docs/adding-a-skill.md'
+            self.assertEqual(
+                [
+                    *(
+                        f"skills/alpha/SKILL.md:{7 + 4 * index} names Python by hand in Bash; write {{{{PYTHON}}}}; "
+                        f"see {doc}"
+                        for index in range(len(spellings))
+                    ),
+                    'skills/alpha/SKILL.md grants Bash(python3.12 -B "${CLAUDE_SKILL_DIR}/scripts/*), which names '
+                    f"Python by hand; write {{{{PYTHON}}}}; see {doc}",
+                    'skills/alpha/SKILL.md grants PowerShell(py -3 -B "${CLAUDE_SKILL_DIR}/scripts/*), which names '
+                    f"Python by hand; write {{{{PYTHON}}}}; see {doc}",
+                    *(
+                        f"skills/alpha/references/guide.md:{index + 1} names Python by hand in the code span "
+                        f"`{spelling} scripts/a.py`; write {{{{PYTHON}}}}; see {doc}"
+                        for index, spelling in enumerate(spellings)
+                    ),
                 ],
                 interpreter_problems(root),
             )
