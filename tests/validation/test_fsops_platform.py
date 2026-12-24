@@ -6,6 +6,7 @@ Each policy fails on a violating input and passes on a conforming one.
 from __future__ import annotations
 
 import ast
+import re
 import sys
 import tempfile
 import unittest
@@ -18,7 +19,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from fsops_platform import (
+    APPENDED_EXTENSION,
     OTHER_PLACE_READS,
+    SKILL_CORE_SEAM,
     TREE_JUDGES,
     TREE_READ_SKILLS,
     TREE_READ_SKILLS_PROBLEM,
@@ -32,6 +35,8 @@ from fsops_platform import (
 )
 from python_checks import indirection_problems
 from validation_support import write_fixture_tree
+
+REPOSITORY = Path(__file__).resolve().parents[2]
 
 
 class FsopsPlatformFixtures(unittest.TestCase):
@@ -983,6 +988,72 @@ class FsopsPlatformFixtures(unittest.TestCase):
                 [f"tools/assumed.py:{line} names {token}{move}" for line, token in expected],
                 platform_code_problems(root),
             )
+
+    def test_an_appended_extension_ends_at_an_ascii_word_character_alone(self) -> None:
+        # Under IGNORECASE, [A-Za-z] would also take the letters that fold to ASCII: the long s, the Kelvin sign, the
+        # dotless i, and the dotted capital I. Those are no word character of the class as written.
+        for after in ("", " --version", "\u017f", "\u212a", "\u0131", "\u0130"):
+            with self.subTest(after=after):
+                match = APPENDED_EXTENSION.match(f".EXE{after}")
+                self.assertIsNotNone(match)
+                assert match is not None
+                self.assertEqual(".EXE", match.group(1))
+        for after in ("s", "K", "_", "1", "cutable"):
+            with self.subTest(after=after):
+                self.assertIsNone(APPENDED_EXTENSION.match(f".exe{after}"))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(root, {"tools/kelvin.py": 'def program(name):\n    return name + ".exe\u212a"\n'})
+            self.assertEqual(
+                ["tools/kelvin.py:2 names .exe; move it behind deployer/platform_support.py"],
+                platform_code_problems(root),
+            )
+
+    def test_platform_policy_reads_skill_core_modules_but_its_suites_and_its_seam_modules(self) -> None:
+        # ejryan89-skill-core holds platform behavior a skill's script needs too, in the seam modules CLAUDE.md names,
+        # which the policy leaves whole as it leaves platform_support, whether or not one names a token; any other of
+        # its modules is held to its own PLATFORM_ALLOWED, and its suites, like tools/' suites under tests/tools/, and
+        # other skills' scripts are not read.
+        core = "skills/ejryan89-skill-core/scripts"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    f"{core}/held.py": "from pathlib import PureWindowsPath\n\nNAME = PureWindowsPath('a').name\n",
+                    f"{core}/sanctioned.py": (
+                        'import sys\n\nPLATFORM_ALLOWED = {"sys.platform": "a reason"}\nWINDOWS = sys.platform == "w"\n'
+                    ),
+                    f"{core}/stale.py": 'PLATFORM_ALLOWED = {"sys.platform": "a reason"}\n',
+                    f"{core}/job_tree.py": "import ctypes\nimport sys\n\nWINDOWS = sys.platform == 'win32'\n",
+                    f"{core}/path_keys.py": "VALUE = 1\n",
+                    f"{core}/test_held.py": "import sys\n\nWINDOWS = sys.platform == 'win32'\n",
+                    "skills/other/scripts/tool.py": "import sys\n\nWINDOWS = sys.platform == 'win32'\n",
+                },
+            )
+            self.assertEqual(
+                [
+                    f"{core}/held.py:1 names pathlib.PureWindowsPath; move it into one of ejryan89-skill-core's seam "
+                    "modules, or state why in its PLATFORM_ALLOWED",
+                    f"{core}/stale.py: PLATFORM_ALLOWED allows sys.platform, which it no longer names",
+                ],
+                platform_code_problems(root),
+            )
+
+    def test_the_skill_core_seam_is_the_exception_list_claude_md_gives(self) -> None:
+        # CLAUDE.md names each ejryan89-skill-core module that holds operating-system behavior a skill's script needs,
+        # such as path_keys.py's case folding, which names no platform token; the policy leaves exactly those whole.
+        text = (REPOSITORY / "CLAUDE.md").read_text(encoding="utf-8")
+        start = text.index("The exceptions are what ejryan89-skill-core holds")
+        end = text.index("A module states a sanctioned exception", start)
+        listed = re.findall(r"`([a-z_]+\.py)`", text[start:end])
+        self.assertTrue(listed)
+        self.assertEqual(sorted(listed), sorted(module.rsplit("/", 1)[1] for module in SKILL_CORE_SEAM))
+
+    def test_the_skill_core_seam_names_modules_that_exist(self) -> None:
+        for module in SKILL_CORE_SEAM:
+            with self.subTest(module=module):
+                self.assertTrue((REPOSITORY / module).is_file(), module)
 
     def test_platform_policy_finds_windows_process_names_variables_ntpath_taskkill_proc_and_dict_keywords(
         self,

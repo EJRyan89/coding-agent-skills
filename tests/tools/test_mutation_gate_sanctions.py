@@ -18,6 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "validation"))
 
+import file_presence
+
 from tools.mutation_gate import is_gate_module, policy_tables, sanction_table
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -45,7 +47,7 @@ def walk_sanction_tables(root: Path) -> tuple[list[str], list[str]]:
     walked: list[str] = []
     unread: list[str] = []
     for folder in GATE_FOLDERS:
-        for path in sorted((root / folder).rglob("*.py")):
+        for path in sorted(file_presence.matching(root / folder, "**/*.py")):
             module = path.relative_to(root).as_posix()
             if not is_gate_module(module):
                 continue

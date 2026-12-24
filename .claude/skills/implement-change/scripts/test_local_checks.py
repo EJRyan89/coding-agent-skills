@@ -28,11 +28,14 @@ import local_checks
 from bounded_process import Finished
 from fixture_template import remove_tree
 from git_client import GitClient, GitError, GitResult, subprocess_runner
+from markdown_sections import markdown_section
 
 # The one Git Bash lookup. This folder's type check runs mypy from the folder, where the deployer is no package.
 from deployer import platform_support  # type: ignore[import-not-found]  # checked from this folder: no deployer
 
 GIT_CONFIG: Mapping[str, str] = MappingProxyType({"init.defaultBranch": "main"})
+# The guide the refusal of an interpreter without the development tools sends a contributor to.
+CONTRIBUTING = Path(__file__).resolve().parents[4] / ".github" / "CONTRIBUTING.md"
 # The literals the script's lines are pinned against, independent of the constants that build them. The interpreter is
 # this one, as Bash reads it quoted; the round trip through Bash holds the quoting itself.
 INTERPRETER = shlex.quote(sys.executable)
@@ -433,6 +436,45 @@ class LocalChecksTests(ClonedRepository):
         self.assertEqual(1, code)
         self.assertEqual(["FAILED cannot fetch main from origin: fatal: unable to access the remote"], lines)
         self.assertEqual([], self.runs)
+
+    def test_an_interpreter_without_a_development_tool_is_refused_before_the_base_is_fetched(self) -> None:
+        fetched: list[Sequence[str]] = []
+
+        def runner(command: Sequence[str], timeout: float) -> GitResult:
+            fetched.extend([command] if "fetch" in command else [])
+            return subprocess_runner(command, timeout)
+
+        with mock.patch.object(local_checks, "DEVELOPMENT_TOOLS", ("pytest", "no_such_development_tool", "mypy")):
+            code, lines = self.run_script(git_client=GitClient(runner=runner))
+        self.assertEqual(1, code)
+        self.assertEqual(
+            [
+                f"FAILED the interpreter {sys.executable} has no no_such_development_tool, which validation runs from "
+                "it; start local_checks.py with the development environment's interpreter, as \"Development "
+                'environment" in .github/CONTRIBUTING.md says'
+            ],
+            lines,
+        )
+        self.assertEqual(([], []), (fetched, self.runs))
+
+    def test_the_development_tools_are_the_ones_validation_runs_from_its_interpreter(self) -> None:
+        self.assertEqual(("pytest", "ruff", "mypy"), local_checks.DEVELOPMENT_TOOLS)
+
+    def test_the_development_environment_puts_its_interpreter_first_on_path_on_macos_and_linux(self) -> None:
+        """The refusal sends a contributor to "Development environment", which on macOS and Linux, where no `python`
+        is provided, has the environment the dependencies go into put first on PATH before a runtime starts, as the
+        repository skills' `python` needs, there and in its Linux subsection."""
+        section = markdown_section(CONTRIBUTING.read_text(encoding="utf-8"), "## Development environment")
+        assert section is not None
+        for words in (
+            "On macOS and Linux, put that environment first on `PATH` before you start Claude Code, Codex, or Copilot",
+            "`source ~/.venvs/coding-agent-skills/bin/activate`",
+            "put `<hub>/.venv/bin` first on `PATH`",
+            "refuses an interpreter that lacks them",
+            "put the environment first on `PATH` before you start a runtime in the checkout",
+        ):
+            with self.subTest(words=words):
+                self.assertIn(words, " ".join(section.split()))
 
     def test_a_base_on_another_remote_is_a_usage_error(self) -> None:
         errors = io.StringIO()

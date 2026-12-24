@@ -326,7 +326,7 @@ def fixture_change(directory: Path, runner: Runner, pull: dict[str, Any] | None 
         store.git("remote", "add", "origin", f"https://github.com/{pull['repository']}.git")
         base = store.commit(directory / "base", "base")
         head = store.commit(directory / "head", "head", parent=base)
-        raw = store.git("diff", *GIT_DIFF_OPTIONS, base, head)
+        raw = store.git("diff", *GIT_DIFF_OPTIONS, "--end-of-options", base, head, "--")
         diff, undecodable = replace_undecodable(raw)
         yield FixtureChange(
             name=pull["repository"],

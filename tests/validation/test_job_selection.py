@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "malformed_input"))
 
 import change_scan
 import executable_locator
+import file_presence
 import job_selection
 import reader_scan
 from git_client import MISSING_GIT, GitError, GitResult
@@ -1059,8 +1060,8 @@ class ChangedSelectionFixtures(unittest.TestCase):
         modules = [
             relative(path)
             for path in [
-                *(REPOSITORY_ROOT / "tests").glob("*.py"),
-                *(REPOSITORY_ROOT / "tests" / "validation").glob("*.py"),
+                *file_presence.matching(REPOSITORY_ROOT / "tests", "*.py"),
+                *file_presence.matching(REPOSITORY_ROOT / "tests" / "validation", "*.py"),
             ]
             if not is_suite_name(path.name)
         ]
@@ -1166,7 +1167,10 @@ class ChangedSelectionFixtures(unittest.TestCase):
             ),
             ("tests/validation", {"tests/test_run_validation.py"}),
         ):
-            modules = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in (REPOSITORY_ROOT / folder).glob("*.py")]
+            modules = [
+                path.relative_to(REPOSITORY_ROOT).as_posix()
+                for path in file_presence.matching(REPOSITORY_ROOT / folder, "*.py")
+            ]
             self.assertTrue(modules)
             for module in modules:
                 with self.subTest(module=module):
@@ -1214,9 +1218,9 @@ class ChangedSelectionFixtures(unittest.TestCase):
         suite = "tests/audit-skill/test_audit_skill_runtime_needs.py"
         folders = [path.parent for path in (REPOSITORY_ROOT / "skills").glob("*/SKILL.md")]
         read = [
-            *(path for folder in folders for path in folder.rglob("*") if path.is_file()),
-            *(REPOSITORY_ROOT / "deploy-meta").glob("*.json"),
-            *(REPOSITORY_ROOT / "agents").glob("*.md"),
+            *(path for folder in folders for path in file_presence.matching(folder, "**/*") if path.is_file()),
+            *file_presence.matching(REPOSITORY_ROOT / "deploy-meta", "*.json"),
+            *file_presence.matching(REPOSITORY_ROOT / "agents", "*.md"),
         ]
         self.assertTrue(any(path.parent.name == "references" for path in read))
         for path in read:
@@ -1265,10 +1269,14 @@ class ChangedSelectionFixtures(unittest.TestCase):
             for path in root.glob("*/SKILL.md")
         ]
         read = [
-            *(path for folder in folders for path in folder.rglob("*") if path.is_file()),
-            *(REPOSITORY_ROOT / "deploy-meta").glob("*.json"),
-            *(REPOSITORY_ROOT / "agents").glob("*.md"),
-            *(path for path in (REPOSITORY_ROOT / "docs" / "runtime-prompts").rglob("*") if path.is_file()),
+            *(path for folder in folders for path in file_presence.matching(folder, "**/*") if path.is_file()),
+            *file_presence.matching(REPOSITORY_ROOT / "deploy-meta", "*.json"),
+            *file_presence.matching(REPOSITORY_ROOT / "agents", "*.md"),
+            *(
+                path
+                for path in file_presence.matching(REPOSITORY_ROOT / "docs" / "runtime-prompts", "**/*")
+                if path.is_file()
+            ),
         ]
         self.assertTrue(any(relative(path).startswith(".claude/skills/") for path in read))
         self.assertTrue(any(relative(path).startswith("docs/runtime-prompts/") for path in read))
@@ -1311,10 +1319,10 @@ class ChangedSelectionFixtures(unittest.TestCase):
             *(
                 path
                 for folder in ("deployer", "tools", "skills", ".claude/skills")
-                for path in (REPOSITORY_ROOT / folder).rglob("*.py")
+                for path in file_presence.matching(REPOSITORY_ROOT / folder, "**/*.py")
             ),
-            *(REPOSITORY_ROOT / "tests").glob("*.py"),
-            *(REPOSITORY_ROOT / "tests" / "validation").glob("*.py"),
+            *file_presence.matching(REPOSITORY_ROOT / "tests", "*.py"),
+            *file_presence.matching(REPOSITORY_ROOT / "tests" / "validation", "*.py"),
         ]
         self.assertTrue(modules)
         for module in modules:
@@ -1339,7 +1347,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
         # The rows are held to each suite's own walk of its folder, read here as they read it.
         for path, suite in FIXTURE_SAMPLES:
             folder = REPOSITORY_ROOT.joinpath(*path.split("/")[:3])
-            fixtures = [found for found in folder.rglob("*") if found.is_file()]
+            fixtures = [found for found in file_presence.matching(folder, "**/*") if found.is_file()]
             self.assertTrue(fixtures, folder)
             for fixture in fixtures:
                 with self.subTest(path=relative(fixture)):
@@ -1392,7 +1400,10 @@ class ChangedSelectionFixtures(unittest.TestCase):
     def test_every_module_the_validation_module_suite_reads_reaches_it(self) -> None:
         # The row is held to the suite's own globs, tests/*.py and tests/validation/*.py.
         suite = "tests/tools/test_mutation_gate_validation_modules.py"
-        modules = [*(REPOSITORY_ROOT / "tests").glob("*.py"), *(REPOSITORY_ROOT / "tests" / "validation").glob("*.py")]
+        modules = [
+            *file_presence.matching(REPOSITORY_ROOT / "tests", "*.py"),
+            *file_presence.matching(REPOSITORY_ROOT / "tests" / "validation", "*.py"),
+        ]
         self.assertTrue(modules)
         for module in modules:
             with self.subTest(module=relative(module)):

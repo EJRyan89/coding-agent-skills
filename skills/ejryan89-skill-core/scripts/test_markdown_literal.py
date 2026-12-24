@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from markdown_literal import markdown_line, markdown_literal, navigation_url
+from markdown_literal import literal_text, markdown_line, markdown_literal, navigation_url
 
 
 def code_points(text: str) -> str:
@@ -42,6 +42,29 @@ class MarkdownLiteralTests(unittest.TestCase):
             "&lt;&#33;&#45;&#45; x &#45;&#45;&gt; &#92;&#124; &#124;",
             markdown_line("<!-- x --> \\| |"),
         )
+
+
+class LiteralTextTests(unittest.TestCase):
+    """literal_text reads back what markdown_literal wrote, so a reader of a table a script wrote compares its text."""
+
+    def test_a_literal_reads_back_as_the_text_it_encodes(self) -> None:
+        for text in (
+            string.punctuation,
+            " \ta  b",
+            "Caf\u00e9 42 \u00fc",
+            "a\nb",
+            "review-prs 8/8, a 1/1",
+            "&amp; &#45; &lt; &#32; &",
+            "<!-- x --> \\| | [a](b) @login",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(text, literal_text(markdown_literal(text)))
+
+    def test_a_line_reads_back_as_the_one_line_it_flattened(self) -> None:
+        self.assertEqual("a <!-- b --> | \\ c", literal_text(markdown_line(" a\n<!-- b -->\r\n| \\ c ")))
+
+    def test_text_holding_no_entity_it_writes_reads_as_itself(self) -> None:
+        self.assertEqual("review-prs 8/8, a \\| b & c", literal_text("review-prs 8/8, a \\| b & c"))
 
 
 class NavigationUrlTests(unittest.TestCase):

@@ -14,7 +14,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from git_client import GitError, output_line
+from flat_text import reason_line
+from git_client import GitError, nul_fields, nul_records, output_line
 from hidden_comments import without_hidden_comments
 from markdown_sections import code_block_lines, code_spans
 from text_lines import text_lines
@@ -83,19 +84,20 @@ def _batches(paths: list[str]) -> Iterable[list[str]]:
     return (paths[start : start + PATH_BATCH] for start in range(0, len(paths), PATH_BATCH))
 
 
-def _raw_entries(tokens: list[str]) -> Iterable[tuple[str, str, str, str]]:
-    """Each (old blob, new blob, status, path) of the NUL-separated --raw entries after a header."""
-    for meta, path in zip(tokens[0::2], tokens[1::2], strict=False):
-        fields = meta.strip().split()
-        if len(fields) == 5 and fields[0].startswith(":"):
-            yield fields[2], fields[3], fields[4], path
+def _raw_entry(meta: str, path: str) -> tuple[str, str, str, str] | None:
+    """The (old blob, new blob, status, path) of one --raw entry, or None for a field that is no entry's."""
+    fields = meta.strip().split()
+    if len(fields) == 5 and fields[0].startswith(":"):
+        return fields[2], fields[3], fields[4], path
+    return None
 
 
 def changed_blobs(root: Path, base: str, head: str) -> dict[str, str]:
     """Each file the head changes against base that it still holds, with the head's blob: a deletion leaves nothing
     to compare."""
     output = _git(root, "diff", "-z", "--no-renames", "--raw", "--no-abbrev", base, head)
-    return {path: new for _, new, status, path in _raw_entries(output.split("\0")) if status != "D" and new != ABSENT}
+    entries = (_raw_entry(meta, path) for meta, path in nul_records(output, 2, "git diff"))
+    return {entry[3]: entry[1] for entry in entries if entry is not None and entry[2] != "D" and entry[1] != ABSENT}
 
 
 def current_blobs(root: Path, ref: str, paths: list[str]) -> dict[str, str]:
@@ -131,6 +133,7 @@ def earlier_states(root: Path, main: str, start: str | None, paths: list[str]) -
             root,
             "log",
             "-z",
+            "--no-show-signature",
             "--first-parent",
             "--diff-merges=first-parent",
             "--no-renames",
@@ -141,14 +144,20 @@ def earlier_states(root: Path, main: str, start: str | None, paths: list[str]) -
             "--",
             *batch,
         )
-        tokens = iter(output.split("\0"))
+        tokens = iter(nul_fields(output, "git log"))
         commit = subject = ""
         for token in tokens:
+            # Each field is ended by NUL, so a token is followed by the field it pairs with; none is a record cut
+            # short.
+            pair = next(tokens, None)
+            if pair is None:
+                raise GitError(f"git log printed a listing this cannot read: {reason_line(output, end=True)}")
             if token.lstrip("\n").startswith(":"):
-                for old, _, _, path in _raw_entries([token.lstrip("\n"), next(tokens, "")]):
-                    states.setdefault(path, []).append((old, commit, subject))
-            elif token:
-                commit, subject = token, next(tokens, "")
+                entry = _raw_entry(token.lstrip("\n"), pair)
+                if entry is not None:
+                    states.setdefault(entry[3], []).append((entry[0], commit, subject))
+            else:
+                commit, subject = token, pair
     return states
 
 
@@ -226,7 +235,7 @@ def silent_revert_problems(root: Path, body: str | None = None) -> list[str]:
             return []
         if body is None:
             merge_base = output_line(_git(root, "merge-base", "HEAD", RELEASE_BRANCH))
-            body = _git(root, "log", "--format=%B", f"{merge_base}..HEAD")
+            body = _git(root, "log", "--no-show-signature", "--format=%B", f"{merge_base}..HEAD")
     except (GitError, ReleaseNotesError) as error:
         return [f"the silent-revert check cannot read the history: {error}"]
     declared = declarations(body)

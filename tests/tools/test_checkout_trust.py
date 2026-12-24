@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "validation"))
 
+import file_presence
 from checkout_fixture import (
     AUTHOR,
     BRANCHES_REFSPEC,
@@ -522,7 +523,7 @@ class EveryDeployerRefusesTests(unittest.TestCase):
     def test_every_tool_reaching_a_canary_home_calls_the_shared_refusal_first(self) -> None:
         sources = {
             path.relative_to(REPOSITORY).as_posix(): path.read_text(encoding="utf-8")
-            for path in sorted((REPOSITORY / "tools").glob("*.py"))
+            for path in file_presence.matching(REPOSITORY / "tools", "*.py")
         }
         self.assertEqual([], unguarded_deployers(sources))
         reaching = {

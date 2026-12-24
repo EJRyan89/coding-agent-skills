@@ -312,9 +312,11 @@ def ratchet_problems(lint: dict[str, Any], blind_excepts: list[str]) -> list[str
 # configuration, such as ignore-errors; ruff's file-level noqa, which it also reads in flake8's spelling; ruff's range
 # suppression, which turns the codes it names off until the comment that turns them on again, the complexity and
 # length ceilings included; an isort skip, which ruff's import rules honor; and the formatter's off and skip markers.
+# Each is refused with any spacing around its colons, since ruff reads a space before a colon as well as after it,
+# which fails closed for the tools that read only one spacing.
 PYTHON_SUPPRESSION = re.compile(
-    r"#\s*(?:mypy:|(?:ruff|flake8):\s*noqa\b|ruff:\s*disable\b|(?:ruff:\s*)?isort:\s*(?:skip_file|off)\b"
-    r"|fmt:\s*(?:off|skip)\b|yapf:\s*disable\b)",
+    r"#\s*(?:mypy\s*:|(?:ruff|flake8)\s*:\s*noqa\b|ruff\s*:\s*disable\b|(?:ruff\s*:\s*)?isort\s*:\s*(?:skip_file|off)\b"
+    r"|fmt\s*:\s*(?:off|skip)\b|yapf\s*:\s*disable\b)",
     re.IGNORECASE,
 )
 # ruff reads its configuration from the nearest of these to each file, so one anywhere but the root's pyproject.toml
@@ -4674,11 +4676,11 @@ GIT_NEGATION = "--no-"
 # as its value, and `flags`, each option that takes none. Each entry is spelled as `git <subcommand> -h` lists it. A
 # valued table is the whole list -h gives, except for the diff and log family, whose -h shows only the common diff
 # options (and log's own): the rest of their valued options, such as --author, --grep, -n, -G, and --output, are
-# unknown here. A flags table holds only the flags the repository's listings put before -z or -q. An option neither
-# table knows, before -z, stops the reading, so the call is refused rather than read as NUL-separated: a git that adds a
-# valued option makes the policy refuse more, never miss, and so does a short option that takes only the rest of its
-# bundle, as grep's -O, or grep's ( and ), which end its options as its pattern would. -z, --null, -q, and --quiet
-# are flags of every listing.
+# unknown here. A flags table holds only the flags the repository's listings put before -z, -q, or
+# --no-show-signature. An option neither table knows, before -z, stops the reading, so the call is refused rather than
+# read as NUL-separated: a git that adds a valued option makes the policy refuse more, never miss, and so does a short
+# option that takes only the rest of its bundle, as grep's -O, or grep's ( and ), which end its options as its pattern
+# would. -z, --null, -q, and --quiet are flags of every listing.
 @dataclass(frozen=True)
 class ListingOptions:
     valued: frozenset[str]
@@ -4701,7 +4703,7 @@ GIT_LISTING_OPTIONS: dict[str, ListingOptions] = {
         GREP_VALUED_LONG | {f"-{letter}" for letter in GREP_VALUED_SHORT},
         frozenset({"--no-color", "--no-column", "-F", "-I", "-l", "-n"}),
     ),
-    "log": ListingOptions(LOG_VALUED, DIFF_FLAGS | {"--no-merges"}),
+    "log": ListingOptions(LOG_VALUED, DIFF_FLAGS | {"--first-parent", "--no-merges", "--reverse"}),
     "ls-files": ListingOptions(
         frozenset({"-x", "--exclude", "-X", "--exclude-from", "--exclude-per-directory", "--with-tree", "--format"}),
         frozenset({"--cached", "--exclude-standard", "--others", "-s", "-v"}),
@@ -4719,6 +4721,12 @@ GIT_OPTIONS_END_AT_ARGUMENT = frozenset({"grep"})
 # beside an error does, is no such command.
 GIT_ARGUMENT_LISTINGS = frozenset({"check-attr", "check-ignore", "grep"})
 GIT_FORMAT_COMMANDS = frozenset({"for-each-ref", "log"})
+# The commands that print a commit's signature check before it where log.showSignature is set, and the option that
+# turns that off; a format given to one is read as fields, so the check's lines would land inside the first. reflog and
+# whatchanged read log.showSignature too, and are not held, since no module runs either.
+GIT_SIGNATURE_COMMANDS = frozenset({"log", "show"})
+GIT_NO_SIGNATURE = "--no-show-signature"
+GIT_SIGNATURE_OPTIONS = frozenset({GIT_NO_SIGNATURE, "--show-signature"})
 # The str methods that, given no separator or characters, or None for them, drop or split on any whitespace,
 # U+00A0 and U+2028 among it, with the keyword each takes its separator or characters by.
 GIT_WHITESPACE_TRIMS = {"lstrip": "chars", "rstrip": "chars", "strip": "chars", "split": "sep", "rsplit": "sep"}
@@ -4823,13 +4831,15 @@ def _git_words(elements: Sequence[ast.expr]) -> tuple[str, list[str | None]] | N
 class _ListingRead(NamedTuple):
     """The options git reads in a listing's words: whether the last of -z and its cancelling --no-null leaves each
     name ended with NUL, whether the last of -q and --no-quiet leaves it printing none, each format a --format or
-    --pretty gives (None for one known only at run time), and, where the reading stopped at a word neither of the
-    listing's tables knows, that word as a message names it."""
+    --pretty gives (None for one known only at run time), where the reading stopped at a word neither of the
+    listing's tables knows, that word as a message names it, and whether the last of --no-show-signature and
+    --show-signature git reads as an option is the first."""
 
     nul: bool
     silent: bool
     formats: list[str | None]
     unknown: str | None
+    unsigned: bool = False
 
 
 def _short_bundle(word: str, table: ListingOptions, nul: bool, silent: bool) -> tuple[bool, bool, bool, bool]:
@@ -4883,7 +4893,7 @@ def _read_listing(command: str, words: Sequence[str | None]) -> _ListingRead:
     stops at the first word GIT_LISTING_OPTIONS does not know as an option, a word known only at run time among them,
     as _stopped_reading reads the rest."""
     table = GIT_LISTING_OPTIONS.get(command, ListingOptions(frozenset(), frozenset()))
-    nul = silent = False
+    nul = silent = unsigned = False
     formats: list[str | None] = []
     index = 0
     while index < len(words):
@@ -4894,23 +4904,25 @@ def _read_listing(command: str, words: Sequence[str | None]) -> _ListingRead:
             if command in GIT_OPTIONS_END_AT_ARGUMENT:
                 break
         elif word is None:
-            return _stopped_reading(nul, silent, formats, words[index:])
+            return _stopped_reading(nul, silent, formats, words[index:], unsigned)
         elif word in GIT_NUL_OPTIONS or word in GIT_NUL_CANCELS:
             nul = word in GIT_NUL_OPTIONS
         elif word in GIT_SILENT_OPTIONS or word in GIT_SILENT_CANCELS:
             silent = word in GIT_SILENT_OPTIONS
+        elif command in GIT_SIGNATURE_COMMANDS and word in GIT_SIGNATURE_OPTIONS:
+            unsigned = word == GIT_NO_SIGNATURE
         elif word.startswith("--"):
             taken = _long_option(word, words[index + 1 : index + 2], table, formats)
             if taken is None:
-                return _stopped_reading(nul, silent, formats, words[index:])
+                return _stopped_reading(nul, silent, formats, words[index:], unsigned)
             index += taken
         elif word not in table.flags:
             nul, silent, takes_next, unknown = _short_bundle(word, table, nul, silent)
             if unknown:
-                return _stopped_reading(nul, silent, formats, words[index:])
+                return _stopped_reading(nul, silent, formats, words[index:], unsigned)
             index += takes_next
         index += 1
-    return _ListingRead(nul, silent, formats, None)
+    return _ListingRead(nul, silent, formats, None, unsigned)
 
 
 def _long_option(
@@ -4931,17 +4943,22 @@ def _long_option(
     return 0 if word in table.flags else None
 
 
-def _stopped_reading(nul: bool, silent: bool, formats: list[str | None], rest: Sequence[str | None]) -> _ListingRead:
+def _stopped_reading(
+    nul: bool, silent: bool, formats: list[str | None], rest: Sequence[str | None], unsigned: bool = False
+) -> _ListingRead:
     """The reading of a listing stopped at `rest`'s first word: no option after it is read as given, since that word
     may take the next as its value; a word from it to `--` that git may read as --no-null or --no-quiet leaves -z or
-    -q as not given, since it may be the option; and each --format or --pretty there is read as a format."""
+    -q as not given, since it may be the option; and each --format or --pretty there is read as a format. A
+    --no-show-signature there is not read as given, and one before it stands unless a word from it to `--` is
+    --show-signature, which git may read as the option."""
     literal = [word for word in rest if word is not None]
     ending = literal.index("--") if "--" in literal else len(literal)
     nul = nul and not any(_may_cancel(word, "null") for word in literal[:ending])
     silent = silent and not any(_may_cancel(word, "quiet") for word in literal[:ending])
     first = rest[0]
     unknown = "a word known only at run time" if first is None else repr(first)
-    return _ListingRead(nul, silent, formats + _tail_formats(rest), unknown)
+    unsigned = unsigned and "--show-signature" not in literal[:ending]
+    return _ListingRead(nul, silent, formats + _tail_formats(rest), unknown, unsigned)
 
 
 def _lists_names(command: str, options: list[str], silent: bool) -> bool:
@@ -4996,7 +5013,20 @@ def _separator_refusal(elements: Sequence[ast.expr]) -> str | None:
                     f"join them with NUL, %00 for for-each-ref or %x00 for log, or state why in "
                     f"{GIT_SEPARATOR_ALLOWANCE}"
                 )
-    return None
+    return _signature_refusal(command, read)
+
+
+def _signature_refusal(command: str, read: _ListingRead) -> str | None:
+    """Why a git command given a format reads a signature check's lines as a field, or None when it is given no format
+    or the last of --no-show-signature and --show-signature git reads as an option, before any `--`, is the first."""
+    if command not in GIT_SIGNATURE_COMMANDS or not read.formats or read.unsigned:
+        return None
+    return (
+        f"formats a git {command} that git may read without {GIT_NO_SIGNATURE}, so where log.showSignature is set "
+        f"git prints a signature check's lines before each commit, inside its first field; pass {GIT_NO_SIGNATURE} as "
+        f"an option git reads, after any --show-signature and before any --, or state why in "
+        f"{GIT_SEPARATOR_ALLOWANCE}"
+    )
 
 
 def _items(node: ast.expr) -> list[ast.expr]:

@@ -27,6 +27,7 @@ from unittest import mock
 import audit_ai_config as audit
 import check_provenance
 import dotnet_solution
+import file_presence
 import flat_text
 import folder_walk
 import link_probe
@@ -8041,10 +8042,122 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
             "Skill is user-only (disable-model-invocation: true), which Codex does not read; without "
             "agents/openai.yaml setting policy.allow_implicit_invocation: false, Codex may invoke it on its own"
         )
+        warns = [("WARNING", ".agents/skills/demo/SKILL.md", warning)]
+        off = "allow_implicit_invocation: false"
         cases: dict[str, tuple[dict[str, str | bytes], list[tuple[str, str, str]]]] = {
             "no policy file": ({}, [("WARNING", ".agents/skills/demo/SKILL.md", warning)]),
             "block policy": ({"agents/openai.yaml": "policy:\n  allow_implicit_invocation: false\n"}, []),
             "flow policy": ({"agents/openai.yaml": "interface: {}\npolicy: {allow_implicit_invocation: false}\n"}, []),
+            "block policy with CRLF line ends": (
+                {"agents/openai.yaml": "policy:\r\n  allow_implicit_invocation: false\r\n"},
+                [],
+            ),
+            "block policy with comments and another key": (
+                {
+                    "agents/openai.yaml": "policy:  # who starts it\n  other: 1\n"
+                    "  allow_implicit_invocation: false  # user\n"
+                },
+                [],
+            ),
+            "nested flow key before the direct one": (
+                {
+                    "agents/openai.yaml": "policy:\n  extra: {allow_implicit_invocation: false}\n"
+                    "  allow_implicit_invocation: true\n"
+                },
+                [("WARNING", ".agents/skills/demo/SKILL.md", warning)],
+            ),
+            "nested block key": (
+                {"agents/openai.yaml": "policy:\n  extra:\n    allow_implicit_invocation: false\n"},
+                [("WARNING", ".agents/skills/demo/SKILL.md", warning)],
+            ),
+            "nested key in a flow policy": (
+                {"agents/openai.yaml": "policy: {extra: {allow_implicit_invocation: false}}\n"},
+                [("WARNING", ".agents/skills/demo/SKILL.md", warning)],
+            ),
+            "commented-out key": (
+                {"agents/openai.yaml": "policy:\n  # allow_implicit_invocation: false\n  other: 1\n"},
+                [("WARNING", ".agents/skills/demo/SKILL.md", warning)],
+            ),
+            "repeated key, which YAML refuses": (
+                {
+                    "agents/openai.yaml": "policy:\n  allow_implicit_invocation: false\n"
+                    "  allow_implicit_invocation: true\n"
+                },
+                [("WARNING", ".agents/skills/demo/SKILL.md", warning)],
+            ),
+            # Whole-document forms a YAML writer emits, each of which settles the key as the plain file does.
+            "document start": ({"agents/openai.yaml": f"---\npolicy:\n  {off}\n"}, []),
+            "document start and end": ({"agents/openai.yaml": f"---\npolicy:\n  {off}\n...\n"}, []),
+            "document start with a comment": ({"agents/openai.yaml": f"--- # metadata\npolicy:\n  {off}\n"}, []),
+            "directive and document start": ({"agents/openai.yaml": f"%YAML 1.2\n---\npolicy:\n  {off}\n"}, []),
+            "leading comment": ({"agents/openai.yaml": f"# Codex metadata\n\npolicy:\n  {off}\n"}, []),
+            "comment between top-level keys": (
+                {"agents/openai.yaml": f"interface:\n  display_name: Demo\n# who starts it\npolicy:\n  {off}\n"},
+                [],
+            ),
+            # Flow mappings of scalars, a comment beside or after them.
+            "flow policy then a comment line": ({"agents/openai.yaml": f"policy: {{{off}}}\n# done\n"}, []),
+            "flow policy with a brace in its comment": (
+                {"agents/openai.yaml": f"policy: {{{off}}} # see {{docs}}\n"},
+                [],
+            ),
+            "flow policy with a value of two words": (
+                {"agents/openai.yaml": f"policy: {{note: two words, {off}}}\n"},
+                [],
+            ),
+            "flow policy with a quoted value holding a comma": (
+                {"agents/openai.yaml": f'policy: {{note: "a, b", {off}}}\n'},
+                [],
+            ),
+            "flow policy with a brace in a quoted value, which the audit does not read": (
+                {"agents/openai.yaml": f'policy: {{note: "{{x}}", {off}}}\n'},
+                warns,
+            ),
+            "flow policy with a trailing comma": ({"agents/openai.yaml": f"policy: {{{off}, }}\n"}, []),
+            "flow policy with a quoted value holding no comma": (
+                {"agents/openai.yaml": f"policy: {{note: 'it''s on', {off}}}\n"},
+                [],
+            ),
+            "flow policy with another item first": ({"agents/openai.yaml": f"policy: {{other: 1, {off}}}\n"}, []),
+            # Spellings that set nothing off: a scalar policy, one written twice, a second document, and lines
+            # YAML refuses below a flow or block policy.
+            "scalar policy": ({"agents/openai.yaml": "policy: on\n"}, warns),
+            "flow policy then an indented line": (
+                {"agents/openai.yaml": f"policy: {{{off}}}\n  more: 1\n"},
+                warns,
+            ),
+            "flow value holding a mapping indicator": (
+                {"agents/openai.yaml": f"policy: {{note: a: b, {off}}}\n"},
+                warns,
+            ),
+            "two policy keys": ({"agents/openai.yaml": f"policy:\n  {off}\npolicy:\n  {off}\n"}, warns),
+            "second document": ({"agents/openai.yaml": f"policy:\n  {off}\n---\npolicy:\n  {off}\n"}, warns),
+            "policy only in a second document": ({"agents/openai.yaml": f"other: 1\n---\npolicy:\n  {off}\n"}, warns),
+            "policy only in a second document after a start": (
+                {"agents/openai.yaml": f"---\nother: 1\n---\npolicy:\n  {off}\n"},
+                warns,
+            ),
+            "policy after a document end": ({"agents/openai.yaml": f"other: 1\n...\npolicy:\n  {off}\n"}, warns),
+            "no top-level policy": ({"agents/openai.yaml": "interface:\n  display_name: Demo\n"}, warns),
+            "empty policy": ({"agents/openai.yaml": "policy:\n"}, warns),
+            "policy whose only key is commented out": ({"agents/openai.yaml": f"policy:\n  # {off}\n"}, warns),
+            "policy holding only a comment": ({"agents/openai.yaml": "policy: # comment\n"}, warns),
+            # Stated limits: forms the audit does not read, which keep the warning.
+            "flow policy over several lines": ({"agents/openai.yaml": f"policy: {{\n  {off}\n}}\n"}, warns),
+            "another top-level key quoted": (
+                {"agents/openai.yaml": f'"interface": {{}}\npolicy:\n  {off}\n'},
+                warns,
+            ),
+            "child indented less than the first": (
+                {"agents/openai.yaml": f"policy:\n    other: 1\n  {off}\n"},
+                warns,
+            ),
+            "child starting with a tab": ({"agents/openai.yaml": f"policy:\n\t{off}\n"}, warns),
+            "child that is no key": ({"agents/openai.yaml": f"policy:\n  - item\n  {off}\n"}, warns),
+            "value continued on the next line": (
+                {"agents/openai.yaml": f"policy:\n  {off}\n    continued\n"},
+                warns,
+            ),
             "policy left on": (
                 {"agents/openai.yaml": "policy:\n  allow_implicit_invocation: true\n"},
                 [("WARNING", ".agents/skills/demo/SKILL.md", warning)],
@@ -8316,7 +8429,7 @@ class CodexConfigurationTests(unittest.TestCase):
 
     def test_a_hook_handler_is_held_to_the_types_the_hooks_page_lists(self) -> None:
         def hook(event: str = "PreToolUse", /, **fields: Any) -> str:
-            return json.dumps({"hooks": {event: [{"matcher": "Bash", "hooks": [fields]}]}})
+            return json.dumps({"hooks": {event: [{"hooks": [fields]}]}})
 
         cases: dict[str, tuple[str, list[tuple[str, str]]]] = {
             "command": (hook(type="command", command="x", timeout=5), []),
@@ -8495,6 +8608,39 @@ class CodexConfigurationTests(unittest.TestCase):
             ),
         )
 
+    def test_a_matcher_on_a_codex_event_without_matcher_support_is_a_warning(self) -> None:
+        # Matcher patterns: "Only some current Codex events honor matcher". Its table gives UserPromptSubmit, Stop, and
+        # Interrupt as "not supported", noting "Any configured matcher is ignored for this event", and PreModelRequest
+        # and PostModelRequest as "not supported" with no note on what becomes of a matcher.
+        def group(event: str, matcher: str) -> str:
+            hook = {"type": "command", "command": "x", "timeout": 1}
+            return json.dumps({"hooks": {event: [{"matcher": matcher, "hooks": [hook]}]}})
+
+        expected = {
+            event: (
+                f"Hook event '{event}' has no matcher support, so Codex ignores the matcher 'Bash' and runs the "
+                f"group's hooks on every {event}"
+            )
+            for event in ("UserPromptSubmit", "Stop", "Interrupt")
+        } | {
+            event: (
+                f"Hook event '{event}' has no matcher support, and Codex's hooks page does not say what Codex does "
+                f"with the matcher 'Bash', so whether the group's hooks run on every {event} or never is unknown"
+            )
+            for event in ("PreModelRequest", "PostModelRequest")
+        }
+        for event, message in expected.items():
+            with self.subTest(event=event):
+                self.assertEqual(
+                    [("WARNING", "codex-hook", ".codex/hooks.json", None, message)],
+                    codex_rows({".codex/hooks.json": group(event, "Bash")}),
+                )
+                # Every occurrence is what "*" and "" already ask for.
+                for matcher in ("*", ""):
+                    self.assertEqual([], codex_rows({".codex/hooks.json": group(event, matcher)}))
+        # An event that honours matchers draws nothing.
+        self.assertEqual([], codex_rows({".codex/hooks.json": group("PreToolUse", "Bash")}))
+
     def test_claude_code_sets_no_such_limit_on_its_session_end_hooks(self) -> None:
         hooks = {"SessionEnd": [{"hooks": [{"type": "command", "command": "x", "timeout": 30}]}]}
         self.assertEqual([], audit.hook_problems(audit.CLAUDE_HOOKS, hooks))
@@ -8511,6 +8657,7 @@ class CodexConfigurationTests(unittest.TestCase):
                     rules.on_failure_ignored_events,
                     set(rules.if_events or ()),
                     rules.matcherless_events,
+                    rules.matcher_unstated_events,
                     rules.launch_skipped_mcp_events,
                 ):
                     self.assertLessEqual(events, rules.events)
@@ -8704,6 +8851,46 @@ class CodexConfigurationTests(unittest.TestCase):
                     "prefix_rule decision must be 'allow', 'prompt', or 'forbidden'",
                 ),
             ],
+            sorted(codex_rows({".codex/rules/default.rules": rules}), key=lambda row: row[3] or 0),
+        )
+
+    def test_a_pattern_given_first_is_read_as_one_given_by_keyword(self) -> None:
+        rules = 'prefix_rule(["rm"])\nprefix_rule(["git", "push"], decision = "prompt")\n'
+        self.assertEqual(
+            [
+                (
+                    "WARNING",
+                    "codex-rule",
+                    ".codex/rules/default.rules",
+                    1,
+                    "prefix_rule allows 'rm' to run outside the sandbox without prompting, for everyone who trusts "
+                    "this project",
+                )
+            ],
+            codex_rows({".codex/rules/default.rules": rules}),
+        )
+
+    def test_a_rule_whose_fields_the_audit_cannot_tell_apart_is_not_read(self) -> None:
+        unread = (
+            "prefix_rule gives a field without a keyword where the audit cannot tell which it is, "
+            "so the rule is not read"
+        )
+        rules = 'prefix_rule(["rm"], "forbidden")\nprefix_rule(*fields)\nprefix_rule(["rm"], pattern = ["ls"])\n'
+        self.assertEqual(
+            [("ERROR", "codex-rule", ".codex/rules/default.rules", line, unread) for line in (1, 2, 3)],
+            sorted(codex_rows({".codex/rules/default.rules": rules}), key=lambda row: row[3] or 0),
+        )
+
+    def test_prefix_rule_used_other_than_by_a_direct_call_is_not_read(self) -> None:
+        unread = "prefix_rule is used other than in a direct call, so the rule it makes is not read"
+        rules = (
+            "allow_it = prefix_rule\n"
+            'allow_it(pattern = ["rm"])\n'
+            "rules = [prefix_rule]\n"
+            'prefix_rule(pattern = ["ls"], decision = "forbidden")\n'
+        )
+        self.assertEqual(
+            [("ERROR", "codex-rule", ".codex/rules/default.rules", line, unread) for line in (1, 3)],
             sorted(codex_rows({".codex/rules/default.rules": rules}), key=lambda row: row[3] or 0),
         )
 
@@ -10501,7 +10688,7 @@ class GeneratorPathTests(unittest.TestCase):
         self.assertEqual([(path, f"Generator script found: {path}") for path in audit.GENERATOR_CANDIDATES], found)
 
     def test_every_reference_that_names_a_generator_path_names_each_one(self) -> None:
-        for reference in sorted((self.SKILL_DIRECTORY / "references").glob("*.md")):
+        for reference in file_presence.matching(self.SKILL_DIRECTORY / "references", "*.md"):
             text = reference.read_text(encoding="utf-8")
             named = [candidate for candidate in audit.GENERATOR_CANDIDATES if f"`{candidate}`" in text]
             with self.subTest(reference=reference.name):
