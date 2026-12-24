@@ -3303,8 +3303,10 @@ MKTEMP_TEMPLATE_OPTIONS = frozenset({"-d", "-q", "--directory", "--quiet"})
 # The words a command runs ejryan89-skill-core's judge of the temporary directory with: the script, named directly or
 # by a variable assigned a value naming it, and its command.
 TEMPORARY_JUDGE = ("private_folder.py", "temporary-directory")
-# An interpreter that runs the judge by its name: python, python3, python3.12, or py.
-PYTHON_PROGRAM = re.compile(r"python(?:3(?:\.\d+)?)?|py", re.IGNORECASE)
+# Each name Python's interpreter answers to, read in any case: python, python3, python3.12, or py. A program that runs
+# the judge is named so, and shell_targets reads Python named by hand in a skill's Markdown by it.
+PYTHON_NAMES = r"python(?:3(?:\.\d+)?)?|py"
+PYTHON_PROGRAM = re.compile(PYTHON_NAMES, re.IGNORECASE)
 TEMPORARY_VARIABLE_WORD = re.compile(r"\$\{?(?:TMPDIR|TEMP|TMP)\b")
 # A path at or below a fixed temporary directory, /tmp or /var/tmp, either also below macOS's /private, where a word, a
 # value, or a string may start it: not inside a name, after a variable, quoted or not, or below another folder.
