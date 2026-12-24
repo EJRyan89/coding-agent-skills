@@ -683,11 +683,12 @@ def scanned_files(root: Path, files: Iterable[Path] | None = None) -> list[Path]
 
 
 def _words(values: Sequence[ast.expr], spliced: Mapping[str, tuple[str, ...]] | None = None) -> list[str]:
-    """The words a sequence of values gives git, from its first string literal on, with a first word that names the
-    git program passed over. A starred name `spliced` holds gives its words, and any other starred value is read as
-    UNREAD_SPREAD; an f-string is read as the text it renders, each part it formats read as one word, after
-    UNREAD_PART when it opens with a formatted value or a `-`, which may make it an option, unless its text up to an
-    `=` is literal, as `f"--contains={commit}"`, which names that option; each other value is read as UNREAD_PART."""
+    """The words a sequence of values gives git, from its first string literal on, with a first word that names the git
+    program passed over, and one that names its dashed program, as git-cat-file, read as its subcommand. A starred name
+    `spliced` holds gives its words, and any other starred value is read as UNREAD_SPREAD; an f-string is read as the
+    text it renders, each part it formats read as one word, after UNREAD_PART when it opens with a formatted value or a
+    `-`, which may make it an option, unless its text up to an `=` is literal, as `f"--contains={commit}"`, which names
+    that option; each other value is read as UNREAD_PART."""
     words: list[str] = []
     for value in values:
         name = value.value.id if isinstance(value, ast.Starred) and isinstance(value.value, ast.Name) else None
@@ -709,6 +710,9 @@ def _words(values: Sequence[ast.expr], spliced: Mapping[str, tuple[str, ...]] | 
             words.append(UNREAD_PART)
     if words and powershell_program(words[0]) == GIT:
         words = words[1:]
+    elif words and (subcommand := git_client.dashed_subcommand(powershell_program(words[0]))) is not None:
+        # git runs its dashed program, git-<name>, as `git <name>`, with none of git's own options before the name.
+        words = [subcommand, *words[1:]]
     return words
 
 
@@ -1183,11 +1187,14 @@ def python_tree_reads(
 
 def _opens_with_git(values: Sequence[ast.expr]) -> bool:
     """Whether a list's or tuple's first item is a string literal that names the git program, as `_words` reads one, as
-    in `subprocess.run(["git", "blame", path])` or `["/usr/bin/git", ...]`, whose words are git's wherever the list is
-    passed; a subscript's, as `Literal["git", ...]`, is a type or an index, never a command, and python_tree_reads
-    passes it over."""
+    in `subprocess.run(["git", "blame", path])`, `["/usr/bin/git", ...]`, or the dashed `["git-blame", ...]`, whose
+    words are git's wherever the list is passed; a subscript's, as `Literal["git", ...]`, is a type or an index, never a
+    command, and python_tree_reads passes it over."""
     first = values[0] if values else None
-    return isinstance(first, ast.Constant) and isinstance(first.value, str) and powershell_program(first.value) == GIT
+    if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+        return False
+    program = powershell_program(first.value)
+    return program == GIT or git_client.dashed_subcommand(program) is not None
 
 
 def _runs_git_words(function: ast.expr) -> bool:

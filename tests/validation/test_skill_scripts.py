@@ -2190,7 +2190,10 @@ class SkillScriptsFixtures(unittest.TestCase):
                 'subprocess.check_output("gh")\n'
                 'client.run(["fetch", "--all"])\n'
                 'which("gh")\n'
-                'print(["github", "gitlab"])\n',
+                'print(["github", "gitlab"])\n'
+                'subprocess.run(["git-fetch", "--all"])\n'
+                'subprocess.run("git-status --short", shell=True)\n'
+                'print(["git-", "gitk"])\n',
                 encoding="utf-8",
             )
             (scripts / "nested" / "helper.py").write_text('run(["git", "status"])\n', encoding="utf-8")
@@ -2214,6 +2217,9 @@ class SkillScriptsFixtures(unittest.TestCase):
                     f"skills/alpha/scripts/tool.py:3 runs gh itself; {gh}; see {doc}",
                     f"skills/alpha/scripts/tool.py:4 runs git itself; {git}; see {doc}",
                     f"skills/alpha/scripts/tool.py:5 runs gh itself; {gh}; see {doc}",
+                    # git runs its dashed program, git-<name>, as `git <name>`.
+                    f"skills/alpha/scripts/tool.py:9 runs git itself; {git}; see {doc}",
+                    f"skills/alpha/scripts/tool.py:10 runs git itself; {git}; see {doc}",
                 ],
                 client_command_problems(mark_skills(root)),
             )

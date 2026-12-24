@@ -52,6 +52,7 @@ from git_client import (
     GLOBAL_VALUE_OPTIONS,
     GREP_VALUED_LONG,
     GREP_VALUED_SHORT,
+    dashed_subcommand,
 )
 from github_client import LIMIT_OPTIONS
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job
@@ -4789,8 +4790,10 @@ def _literal(node: ast.expr) -> object:
 def _git_words(elements: Sequence[ast.expr]) -> tuple[str, list[str | None]] | None:
     """The git subcommand a sequence of arguments starts, and every word after it, None for one known only at run
     time, or None when it starts none: the first string that is not git itself, an option of git's own, or that
-    option's value."""
+    option's value; or, for a first string that names git's dashed program, as git-ls-files, the subcommand git runs
+    it as, with none of git's own options before it."""
     strings = [(element.value if isinstance(element, ast.Constant) else None) for element in elements]
+    first = next((place for place, value in enumerate(strings) if isinstance(value, str)), None)
     index = 0
     while index < len(strings):
         value = strings[index]
@@ -4798,7 +4801,8 @@ def _git_words(elements: Sequence[ast.expr]) -> tuple[str, list[str | None]] | N
             index += 2
             continue
         if isinstance(value, str) and value != "git" and not value.startswith("-"):
-            return value, [later if isinstance(later, str) else None for later in strings[index + 1 :]]
+            dashed = dashed_subcommand(value) if index == first else None
+            return dashed or value, [later if isinstance(later, str) else None for later in strings[index + 1 :]]
         index += 1
     return None
 
@@ -5105,12 +5109,18 @@ class _GitOutputs:
             else:
                 elements.append(argument)
         started = _git_words(elements)
-        # A call names git by its function, or by its first argument: the literal "git", or a name or attribute that
-        # says git, such as `run_tool([git, "--exec-path"])` given the path the locator found.
+        # A call names git by its function, or by its first argument: the literal "git" or a dashed program of git's,
+        # as "git-ls-files", or a name or attribute that says git, such as `run_tool([git, "--exec-path"])` given the
+        # path the locator found.
         first = elements[0] if elements else None
+        literal = _literal(first) if first is not None else None
         named = names_git(node.func) or (
             first is not None
-            and (_literal(first) == "git" or (isinstance(first, ast.Name | ast.Attribute) and names_git(first)))
+            and (
+                literal == "git"
+                or (isinstance(literal, str) and dashed_subcommand(literal) is not None)
+                or (isinstance(first, ast.Name | ast.Attribute) and names_git(first))
+            )
         )
         if started is None:
             # A git call whose subcommand its arguments name only at run time, whatever their shape, as

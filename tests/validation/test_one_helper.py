@@ -790,6 +790,8 @@ class StatusTests(unittest.TestCase):
             "alone after git's options": 'def f(fixture):\n    return fixture.git("--no-pager", "status")\n',
             # An argument list that names the program first reads it as its subcommand.
             "the program named first": 'def f(run):\n    return run(["git", "status"])\n',
+            # One that names git's dashed program reads that program as its subcommand.
+            "the dashed program": 'def f(run):\n    return run(["git-status", "--porcelain"])\n',
         }
         for name, text in limits.items():
             with self.subTest(name):
