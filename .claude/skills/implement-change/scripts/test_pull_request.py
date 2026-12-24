@@ -707,6 +707,13 @@ class TypeChecksCommandTests(Repository):
         code, lines = self.run_script("type-checks", "--base", "origin/main", git_client=broken)
         self.assertEqual((1, "FAILED listing the working tree's changes: fatal: index file corrupt"), (code, lines[-1]))
 
+    def test_a_committed_listing_cut_short_in_its_last_name_fails_rather_than_naming_what_it_was_cut_to(self) -> None:
+        cut = self.failing_git("diff", "-z", "--name-only", result=GitResult(0, "docs/guide.md\0skills/alp", ""))
+        code, lines = self.run_script("type-checks", "--base", "origin/main", git_client=cut)
+        self.assertEqual(1, code)
+        self.assertTrue(lines[-1].startswith("FAILED git diff: git diff printed a listing this cannot read:"), lines)
+        self.assertIn("skills/alp", lines[-1])
+
     def test_a_touched_unchanged_file_is_no_change_and_the_listing_leaves_the_index_as_it_was(self) -> None:
         # changed: the listing ran a working-tree git diff, which refreshes each entry whose stat data moved and
         # writes the index back under its lock, so a commit made in the checkout during the listing failed on it.

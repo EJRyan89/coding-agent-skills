@@ -806,6 +806,23 @@ class ResolveTests(unittest.TestCase):
             self.failed(services=services),
         )
 
+    def test_a_committed_listing_cut_short_in_its_last_name_fails_rather_than_naming_what_it_was_cut_to(self) -> None:
+        self.repository.write("Code.cs")
+        self.repository.commit("code")
+        services = Services()
+        real = services.git.runner
+
+        def run(command: Sequence[str], timeout: float) -> GitResult:
+            # Only the committed leg, from the merge base, is cut short in its last name.
+            if "--name-only" in command:
+                return GitResult(0, "Code.cs\0Cu", "")
+            return real(command, timeout)
+
+        services.git = GitClient(run)
+        reason = self.failed(services=services)
+        self.assertTrue(reason.startswith("git diff printed a listing this cannot read:"), reason)
+        self.assertIn("Cu", reason)
+
     def test_a_failed_fetch_is_reported_on_one_line_and_the_last_fetched_refs_serve(self) -> None:
         services = Services()
         real = services.git.runner

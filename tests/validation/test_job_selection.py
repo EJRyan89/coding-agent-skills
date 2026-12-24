@@ -623,6 +623,28 @@ class JobSelectionFixtures(unittest.TestCase):
                 "listing the working tree's changes failed: fatal: index file corrupt", str(raised.exception)
             )
 
+    def test_a_committed_listing_cut_short_in_its_last_name_fails_rather_than_naming_what_it_was_cut_to(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository with spaces"
+            root.mkdir()
+            for arguments in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "base")):
+                subprocess.run(["git", "-C", str(root), *arguments], check=True, capture_output=True)
+            real = release_notes.CLIENT.runner
+
+            def cut(command: list[str], timeout: float) -> GitResult:
+                # Only the committed leg, from the merge base, is cut short in its last name.
+                if "--name-only" in command:
+                    return GitResult(0, "docs/guide.md\0skills/alp", "")
+                return real(command, timeout)
+
+            with (
+                mock.patch.object(release_notes.CLIENT, "runner", cut),
+                self.assertRaises(ReleaseNotesError) as raised,
+            ):
+                changed_paths(root, "main")
+            self.assertTrue(str(raised.exception).startswith("git diff printed a listing this cannot read:"))
+            self.assertIn("skills/alp", str(raised.exception))
+
     def test_changed_files_are_the_checkouts_whatever_repository_git_dir_names(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             checkout, other = Path(temporary) / "checkout", Path(temporary) / "another repository"

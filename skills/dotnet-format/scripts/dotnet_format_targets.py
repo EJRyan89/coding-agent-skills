@@ -99,7 +99,7 @@ from executable_locator import find_program
 from file_presence import ABSENT, NotAFile, is_present
 from flat_text import fact_line, flat_text, prints_as_is
 from folder_walk import LINKED, LOOP, NESTED_CHECKOUT, followed_inside
-from git_client import GitClient, GitError, GitResult, output_line
+from git_client import GitClient, GitError, GitResult, nul_fields, output_line
 from github_client import GitHubClient, GitHubError, subprocess_runner
 from github_client import Runner as GhRunner
 from name_lists import listed_names
@@ -351,7 +351,10 @@ def git_paths(services: Services, root: Path, *arguments: str) -> list[str]:
     if result.returncode != 0:
         reason = flat_text(result.stderr) or f"exit code {result.returncode}"
         raise Failed(f"git {' '.join(arguments)} failed: {reason}")
-    return [name for name in result.stdout.split("\0") if name]
+    try:
+        return [name for name in nul_fields(result.stdout, f"git {arguments[0]}") if name]
+    except GitError as exc:
+        raise Failed(flat_text(str(exc))) from exc
 
 
 def repository_root(services: Services, cwd: Path) -> Path:

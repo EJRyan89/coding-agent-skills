@@ -17,7 +17,7 @@ from pathlib import Path, PurePosixPath
 import json_reader
 from dealing import deal
 from flat_text import flat_text
-from git_client import GitError
+from git_client import GitError, nul_fields
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job
 from path_containment import posix_within
 from python_checks import static_format_check, static_lint_check, type_check_jobs
@@ -464,10 +464,13 @@ def changed_paths(root: Path, base: str) -> list[str]:
 
     Renames count as a deletion and an addition, so moving a file out of skills/ is still a change to skills/. An
     untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `changed_since` reads
-    them. Raises ReleaseNotesError naming why when git cannot run or cannot tell.
+    them. Raises ReleaseNotesError naming why when git cannot run or cannot tell, or a listing is cut short.
     """
     committed = git_output(root, "diff", "-z", "--name-only", "--no-renames", f"{base}...HEAD")
-    paths = {name for name in committed.split("\0") if name}
+    try:
+        paths = {name for name in nul_fields(committed, "git diff") if name}
+    except GitError as exc:
+        raise ReleaseNotesError(flat_text(str(exc))) from exc
     try:
         paths.update(change.path for change in changed_since(CLIENT, root, "HEAD"))
     except GitError as exc:
