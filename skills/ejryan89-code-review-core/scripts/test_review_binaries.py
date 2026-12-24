@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import review_binaries
 from review_binaries import Deletion
+from test_git_client import signed_commit
 
 ADDED = (
     "diff --git a/native/Foo.Interop.dll b/native/Foo.Interop.dll\nnew file mode 100644\nindex 0000000..1111111\n"
@@ -229,6 +230,26 @@ def test_the_checkout_route_finds_a_binary_the_branch_deleted_and_later_added_ag
     head = git(tmp_path, "rev-parse", "HEAD")
     answers = review_binaries.checkout_deletions(tmp_path, base, head, ["native/Bar.dll", "native/Foo.dll"])
     assert answers == {"native/Bar.dll": Deletion("no", ""), "native/Foo.dll": Deletion("yes", removed)}
+
+
+def test_the_checkout_route_names_a_signed_deletion_by_its_commit_where_the_log_shows_signatures(
+    tmp_path: Path,
+) -> None:
+    # The repository's own configuration, never the user's: log.showSignature makes git print the signature check's
+    # lines before each commit of a log, and the SSH program named here does not exist, so none runs.
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "config", "log.showSignature", "true")
+    git(tmp_path, "config", "gpg.ssh.program", str(tmp_path / "no program here"))
+    (tmp_path / "Foo.dll").write_bytes(b"MZ\0\1")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "base")
+    base = git(tmp_path, "rev-parse", "HEAD")
+    git(tmp_path, "rm", "-q", "Foo.dll")
+    tree = git(tmp_path, "write-tree")
+    removed = signed_commit(tmp_path, tree, base, "remove Foo")
+    assert "No signature" in git(tmp_path, "log", "-1", "--format=%H", removed), "the setting shows signatures"
+    answers = review_binaries.checkout_deletions(tmp_path, base, removed, ["Foo.dll"])
+    assert answers == {"Foo.dll": Deletion("yes", removed)}
 
 
 def test_the_checkout_route_answers_unknown_when_git_cannot_read_the_range(tmp_path: Path) -> None:

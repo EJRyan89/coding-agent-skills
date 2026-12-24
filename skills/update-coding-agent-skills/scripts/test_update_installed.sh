@@ -131,6 +131,24 @@ else:
   expect_not_deployed "$COMMAND failing on its own"
 done
 
+# A tag named like a branch that the fetch brought, as one origin publishes in another case after the check, which no
+# refspec can leave out, stops the update before anything reads main, naming the tag as the clone's.
+begin_case 'fetch brings a shadowing tag'
+new_clone
+BEFORE=$(git -C "$CLONE" rev-parse refs/heads/main)
+publish "change while the fetch brings a shadowing tag"
+INSTALLED_SKILLS="$FIXTURE/installed (fetch brings a shadowing tag)/skills"
+install_update "$INSTALLED_SKILLS"
+printf '%s\n' "$CHECKS" 'else:' '    print("IN_CLONE refs/tags/MAIN")' '    print("FETCHED")' \
+  >"$INSTALLED_SKILLS/update-coding-agent-skills/scripts/remote_refs.py"
+SUBJECT="$INSTALLED_SKILLS/update-coding-agent-skills/scripts/update.sh" run_subject "$CLONE" main
+expect_status 1 "fetch brings a shadowing tag"
+[ "$OUTPUT" = "TAG_SHADOWS_BRANCH"$'\n'"refs/tags/MAIN in the clone" ] ||
+  fail "fetch brings a shadowing tag: expected TAG_SHADOWS_BRANCH and the clone's tag, got: $OUTPUT"
+expect_no_stderr "fetch brings a shadowing tag"
+[ "$(git -C "$CLONE" rev-parse refs/heads/main)" = "$BEFORE" ] || fail "fetch brings a shadowing tag: main moved"
+expect_not_deployed "fetch brings a shadowing tag"
+
 # A release tag that cannot be read after the tags named it, here deleted by a git wrapper just before update.sh reads
 # its commit, is a named failure that ends with git's reason.
 begin_case 'release commit unreadable'
@@ -315,23 +333,27 @@ expect_nothing_run "Python cannot start"
   fail "Python cannot start: temporary copy left behind: $(ls -A "$FIXTURE/python tmp")"
 
 # WSL's bash cannot open a clone named by a Windows path, which is what a Windows deployment renders, so the update
-# refuses it before any step and names Git Bash; the same path outside WSL is read as any other clone path.
+# refuses it before any step and names Git Bash; the same path outside WSL is read as any other clone path. WSL reads
+# only a POSIX-absolute path, with one leading slash, as the clone's own, so it refuses any other: a drive letter, a
+# UNC root, which a deployment from a network share records with two leading slashes, and a relative path.
 case "${OSTYPE:-}" in
   msys* | cygwin*) ;;
   *)
     begin_case 'WSL and a Windows clone'
     mkdir -p "$FIXTURE/wsl tmp"
-    for WINDOWS_CLONE in 'C:\src\coding-agent-skills' 'd:/work/coding agent skills'; do
+    for WINDOWS_CLONE in 'C:\src\coding-agent-skills' 'd:/work/coding agent skills' '//server/share/skills' \
+      '\\server\share\skills' 'coding-agent-skills'; do
+      REFUSAL="FAILED WSL's bash updates only a clone named by an absolute POSIX path, and $WINDOWS_CLONE is not one;"
+      REFUSAL+=" for a Windows clone, run update.sh with Git Bash"
       TMPDIR="$FIXTURE/wsl tmp" WSL_DISTRO_NAME=Ubuntu run_subject "$WINDOWS_CLONE" main
-      expect_failed "FAILED WSL's bash cannot update the Windows clone $WINDOWS_CLONE; run update.sh with Git Bash" \
-        "WSL and a Windows clone"
+      expect_failed "$REFUSAL" "WSL and a Windows clone"
+      [ "$OUTPUT" = "$REFUSAL" ] || fail "WSL and a Windows clone: expected exactly '$REFUSAL', got: $OUTPUT"
       expect_nothing_run "WSL and a Windows clone"
       [ -z "$(ls -A "$FIXTURE/wsl tmp")" ] ||
         fail "WSL and a Windows clone: temporary copy left behind: $(ls -A "$FIXTURE/wsl tmp")"
       # Under WSL's bash the remedy is Git Bash whatever its Python does, so the refusal comes before the Python check.
       TMPDIR="$FIXTURE/wsl tmp" WSL_DISTRO_NAME=Ubuntu PATH="$NO_PYTHON:$PATH" run_subject "$WINDOWS_CLONE" main
-      expect_failed "FAILED WSL's bash cannot update the Windows clone $WINDOWS_CLONE; run update.sh with Git Bash" \
-        "WSL, a Windows clone, and a Python that cannot start"
+      expect_failed "$REFUSAL" "WSL, a Windows clone, and a Python that cannot start"
       if [ -z "${WSL_DISTRO_NAME:-}" ] && [ ! -e /proc/sys/fs/binfmt_misc/WSLInterop ]; then
         run_subject "$WINDOWS_CLONE" main
         case "$OUTPUT" in
@@ -339,6 +361,11 @@ case "${OSTYPE:-}" in
         esac
       fi
     done
+    # The clone's own POSIX path, as WSL names a clone it holds, is updated under WSL as anywhere else.
+    new_clone
+    WSL_DISTRO_NAME=Ubuntu run_subject "$CLONE" main
+    expect_status 0 "WSL and its own clone"
+    expect_deployed "WSL and its own clone"
     ;;
 esac
 
