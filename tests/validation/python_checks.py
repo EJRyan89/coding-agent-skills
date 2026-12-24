@@ -4941,7 +4941,8 @@ def _lists_names(command: str, options: list[str], silent: bool) -> bool:
 def _may_name_listing(option: str, listing: frozenset[str]) -> bool:
     """Whether git may read a word as one of a listing's options: the option, alone or with a value after =, a long
     option that abbreviates one, as `--porc` does `--porcelain`, or a bundle of short options that holds one, as `-sb`
-    holds `-s`. An option known only at run time is not read."""
+    holds `-s`. An option known only at run time is not read as one; in a call that lists names, _read_listing stops
+    at it."""
     name = option.split("=", 1)[0]
     if name in listing:
         return True

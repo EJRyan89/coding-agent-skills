@@ -6056,7 +6056,10 @@ def test_output_split_policy_refuses_a_split_of_any_programs_output_but_at_its_l
         pytest.param('client.output(["worktree", "list", "--porc"])', True, id="worktree list --porc"),
         pytest.param('client.output(["status", "-sb"])', True, id="status -sb"),
         pytest.param('client.output(["status", "-bs"])', True, id="status -bs"),
-        pytest.param('client.output(["status", "--sh"])', True, id="status --sh"),
+        # git refuses a prefix two options share, as --sh and --sho for --short and --show-stash, which is read as a
+        # listing all the same and refused, which fails closed; --shor is the first prefix git reads as --short.
+        pytest.param('client.output(["status", "--sh"])', True, id="status --sh is ambiguous and refused anyway"),
+        pytest.param('client.output(["status", "--shor"])', True, id="status --shor"),
         pytest.param('client.output(["diff", "--name-o", "main"])', True, id="diff --name-o"),
         pytest.param('client.output(["log", "--nu", "main"])', True, id="log --nu"),
         pytest.param('client.output(["show", "--ra", "HEAD"])', True, id="show --ra"),
