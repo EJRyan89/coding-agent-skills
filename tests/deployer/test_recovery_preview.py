@@ -560,7 +560,8 @@ class PreviewIOTests(unittest.TestCase):
             "op": "delete",
             "item": "alpha",
             "at": deletion.name,
-            "files": {"SKILL.md": hashing.file_hash(b"alpha\n")},
+            # SKILL.md's bytes as setUp wrote them, which on Windows end in CRLF.
+            "files": {"SKILL.md": hashing.file_hash((self.alpha / "SKILL.md").read_bytes())},
         }
         journal_file.write_text(json.dumps(record) + "\n", encoding="utf-8")
         (self.root / "late.md").write_text("added late\n", encoding="utf-8")
