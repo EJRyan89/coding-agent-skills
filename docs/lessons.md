@@ -534,7 +534,8 @@ or removed fails validation until its pattern follows it.
   which refuses a records line that is JSON but no record object the same way, and `review_dispatch:_log_entries`,
   which refuses a read log line that is JSON but none of the guard's three entries, a snapshot path, a search, or a
   read of the role's diff, by its line, and `review_batches:load_batch`, which reads a batch file whole before the
-  advance or prepare command uses any field of it.
+  advance or prepare command uses any field of it, and `git_client:nul_records`, which refuses a git listing whose
+  last field no NUL ends or whose fields make no whole records, so a record cut short is never paired with the next.
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_typed_fields.py::FieldReaderTests::test_an_object_holds_its_required_fields_and_no_unknown_one`,
   `tests/malformed_input/test_malformed_input.py::test_each_reader_refuses_or_documents_accepting_each_case`, which
   fails a reader that answers on a field or a list item of another type it does not document taking,
@@ -551,6 +552,7 @@ or removed fails validation until its pattern follows it.
   which gives every key of each journal entry the deployer writes a list, an object, and a number, and
   `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::BatchTests::test_advance_refuses_each_batch_field_of_another_kind_naming_it_with_the_state_unchanged`,
   `skills/ejryan89-code-review-core/scripts/test_review_guard.py::ReadLogTests::test_counting_refuses_a_log_line_that_is_json_of_another_shape_by_its_line`, and
+  `skills/ejryan89-skill-core/scripts/test_git_client.py::NulListingTests::test_nul_records_refuses_a_record_cut_short_or_a_field_no_nul_ends`,
   `tests/malformed_input/test_malformed_input.py::test_every_function_that_calls_a_shared_reader_is_held_reached_pending_or_named_no_reader`,
   which fails a function calling a shared reader that no table holds, no held reader of its own module reaches, and
   neither the pending list nor NOT_READERS, the functions named as no reader with the reason, names, passes a helper
@@ -561,7 +563,8 @@ or removed fails validation until its pattern follows it.
   `member(` or `.get(` followed by `or "<default>"`, `is not None`, or `is None` where the member decides a write,
   such as arming, holding, or a rerun, and an absent member would read as the answer that allows it;
   `rg -n "\.get\([^)]*\)\)? (not )?in [A-Z_{(]"`, a field read from a file tested against a set, a frozenset, or a
-  dictionary before its type is checked, which a list or an object fails with `TypeError` rather than as malformed.
+  dictionary before its type is checked, which a list or an object fails with `TypeError` rather than as malformed;
+  `zip(` with `strict=False`, or `next(` with a default, over the fields of a git listing split on NUL.
 - **Examples:** #1890, #1892, #2054, #2227, #2235, #2292, #2564, #2589, #2701, #2705
 
 ### A reader of another program's language reads it as that program does
@@ -840,9 +843,7 @@ or removed fails validation until its pattern follows it.
   name. A walk whose answer is changed on its way up by what reached it, as a % format or a .format() call cuts a command's
   text, keys what it has read by that change too, and keeps one record for the question rather than a copy at each
   change, whose reads double again with each link. A hit in `validation_support.py`'s `_calls_of` is the accepted
-  per-path walk, which carries a partial's arguments along each path, and a hit in `upgrade_notes.py`'s `_Constants`
-  is accepted too: its answer is the expanded text, so a constant that uses the one before twice doubles the answer
-  itself, and its work is linear in the text it returns. A walk whose answer names the path it took, as
+  per-path walk, which carries a partial's arguments along each path. A walk whose answer names the path it took, as
   an attribute chain does, keeps one answer per binding by the strongly connected group it lies in, as
   `resolved_references` does, since remembering only what it has read leaves its answers depending on the route. The
   per-path walk policy refuses the plain forms, a recursion given `seen | {...}` or a copy of its own parameter, and
@@ -959,6 +960,22 @@ or removed fails validation until its pattern follows it.
   taken before a check the full run takes, such as the lock a preview never acquires but must still judge; an option a
   preview newly accepts, such as `--take-over-source`, whose run makes a check the preview skips, such as `_claim`'s.
 - **Examples:** #2293, #2313, #3377
+
+### A re-check compares with the first read its answer rests on
+
+- **Rule:** A run that holds no lock and looks again for a change made while it read takes what it compares from the
+  first read its answer rests on, never from a later read of the same state.
+- **Why:** A change that lands between the first read and a later one leaves the later read, and every look after it,
+  agreeing, so the run answers from a decision the first read made on a state that is gone.
+- **Use:** `deployer.journal:dry_run_baseline`, which takes the manifest's digest from
+  `deployer.pipeline:_reject_other_checkout`'s read, the dry run's first, the one that decides which checkout owns the
+  source, and `deployer.journal:refuse_a_deployment_meanwhile`, which compares the manifest there at the end with it.
+- **Guard:** `tests/deployer/test_dry_run_race.py::DryRunOwnershipRaceTests`, a takeover from a second checkout, and a
+  rewrite of the manifest, each committed right after the ownership read, each refusing the dry run.
+- **Search for:** a digest, a listing, or a stamp a run without the lock compares at its end, taken from a read other
+  than its first of that state; a second `manifest.load(` in the dry run whose result the re-check compares; a
+  baseline taken after a check that already decided from the same state.
+- **Examples:** #4424
 
 ### A folder whose contents a later step trusts is one no other account can swap
 
@@ -1763,7 +1780,7 @@ or removed fails validation until its pattern follows it.
 - **Search for:** a mutant of a module-level `*_ALLOWED` table in the `Mutation gate` step summary; a gate or audit
   that runs a module's suites on what only a policy under `tests/validation/` reads; a new `*_ALLOWED` name with no
   `*_ALLOWANCE` constant naming it in a policy; a folder of checked code, such as the policies under
-  `tests/validation/`, that `is_gate_module` leaves out; a "Mutation survivors" comment that applied mutants by hand
+  `tests/validation/`, that `is_gate_module` leaves out; a ruling on a survivor whose mutant was applied by hand
   rather than through the gate's `unrun` step.
 - **Examples:** #1933, #1938, #2174
 
@@ -1783,9 +1800,9 @@ or removed fails validation until its pattern follows it.
   `tests/tools/test_mutation_gate.py::test_the_windows_leg_runs_an_importer_of_each_seam_module_claude_md_names`,
   `tests/tools/test_mutation_gate.py::SplitRunFixtures::test_a_mutant_that_survives_the_linux_leg_and_the_windows_leg_kills_reads_as_killed`,
   `tests/validation/test_workflows.py::test_a_mutation_job_off_its_shape_fails`
-- **Search for:** a survivor named "Linux-invisible" or "Windows-only" in a pull request's "Mutation survivors"
-  comment; a gate or canary job with one `runs-on` that judges a module importing `platform_support`, `path_keys`,
-  `link_probe`, or `device_names`; a hand-kept list of modules or suites a platform leg runs.
+- **Search for:** a survivor ruled equivalent as "Linux-invisible" or "Windows-only"; a gate or canary job with one
+  `runs-on` that judges a module importing `platform_support`, `path_keys`, `link_probe`, or `device_names`; a
+  hand-kept list of modules or suites a platform leg runs.
 - **Examples:** #1932, #1948, #1960
 
 ### A local check is the job continuous integration runs, not a cousin of it
