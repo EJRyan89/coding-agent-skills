@@ -509,14 +509,14 @@ What `prepare` could prove about a changed binary the review cannot read, which 
 | `references_unnamed` | integer | with `references` | How many more such files the search found. |
 | `references_complete` | boolean | with `references` | False when the search stopped at its limit of matches, so other files may name it. |
 | `references_unknown` | string | no | Given when the search could not finish: why. It then has no `references`. |
-| `deleted_earlier` | object | no | Given when `change` is `added`: whether a commit of the pull request deleted the path before adding it again. |
+| `deleted_earlier` | object | no | Given when `change` is `added`: whether a commit of the pull request deleted the path before adding it again, a rename that moved the file at the path aside among such deletions, as git reads a commit without rename detection, on the checkout route and the GitHub route alike. |
 
 #### Earlier deletion (`request.coverage.binary_facts.<path>.deleted_earlier`)
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `state` | string | yes | One of `yes`, `no`, or `unknown`. |
-| `detail` | string | yes | For `yes`, the latest commit of the pull request that deleted the path; for `no`, empty; for `unknown`, why: a read failed, GitHub listed only part of the pull request's commits, or the run reached its 30 commit reads. |
+| `detail` | string | yes | For `yes`, the latest commit of the pull request that deleted the path; for `no`, empty; for `unknown`, why: a read failed, a commit's file list among them when GitHub's answer holds no list or one as long as the most it lists, 3,000 files, so it may be cut; GitHub listed only part of the pull request's commits, or only its first page of the commits that touched the path when that page is full; or the run reached its 30 commit reads. |
 
 #### Prior finding (`request.prior_findings[]`)
 

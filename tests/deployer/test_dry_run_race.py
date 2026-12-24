@@ -7,7 +7,9 @@ Each window is injected through the functions the suites already replace, never 
 
 from __future__ import annotations
 
+import contextlib
 import errno
+import io
 import json
 import os
 import sys
@@ -21,7 +23,8 @@ import atomic_file
 import file_lock
 from harness import NO_WAITS, DeployerTestCase, meeting_a_replace
 
-from deployer import manifest, plan, platform_support
+from deployer import journal, manifest, pipeline, plan, platform_support
+from deployer.paths import Paths
 
 RACE_REFUSAL = (
     "ERROR: A deployment ran while this dry run read the home, so this dry run cannot say what the next deployment "
@@ -247,6 +250,71 @@ class DryRunRaceTests(RaceCase):
                 "--dry-run",
                 pattern="A deployment ran while this dry run read the home",
                 changes_home="the test swaps the manifest for bytes that are not UTF-8 during the dry run",
+            )
+        self.assert_refused(result.output)
+
+
+class DryRunOwnershipRaceTests(RaceCase):
+    """A deployment that commits after the dry run decided which checkout owns the source, and before it took its
+    baseline, refuses the dry run: the ownership read is the manifest the re-check compares too."""
+
+    def assert_refused(self, result_output: str) -> None:
+        self.assertIn(RACE_REFUSAL, result_output)
+        self.assertNotIn(RENDERED, result_output)
+        self.assertNotIn("=== DRY RUN ===", result_output)
+
+    def after_the_ownership_read(self, meanwhile: Callable[[], None]) -> Any:
+        """journal.check_manifest_beside_runs, the dry run's first call after its ownership read, preceded once by
+        `meanwhile`; a deployment `meanwhile` runs makes its own calls to it unchanged."""
+        real = journal.check_manifest_beside_runs
+        started: list[bool] = []
+
+        def check(*arguments: Any, **keywords: Any) -> None:
+            if not started:
+                started.append(True)
+                meanwhile()
+            real(*arguments, **keywords)
+
+        return mock.patch.object(journal, "check_manifest_beside_runs", check)
+
+    def test_a_takeover_committed_after_the_ownership_read_refuses_the_dry_run(self) -> None:
+        self.deployed()
+        clone = self.snapshot_source("Second Clone (2)")
+        skill = clone / "skills" / "alpha" / "SKILL.md"
+        skill.write_bytes(skill.read_bytes().replace(b"Alpha", b"Alpha from the second clone"))
+        taken: list[int] = []
+
+        def take_over() -> None:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = pipeline.run(["--all", "--take-over-source"], Paths(clone, self.home), stdin=io.StringIO(""))
+            taken.append(code)
+
+        with self.after_the_ownership_read(take_over):
+            result = self.deploy_fails(
+                "--all",
+                "--dry-run",
+                pattern="A deployment ran while this dry run read the home",
+                changes_home="the second clone takes the source over and commits during the dry run",
+            )
+        self.assertEqual([0], taken)
+        recorded = json.loads(self.paths.manifest_file.read_text(encoding="utf-8"))["sources"]["test/skills"]
+        self.assertTrue(platform_support.same_directory(Path(recorded["source_dir"]), clone))
+        self.assert_refused(result.output)
+
+    def test_a_manifest_rewritten_after_the_ownership_read_refuses_the_dry_run(self) -> None:
+        self.deployed()
+
+        def rewrite() -> None:
+            data = json.loads(self.paths.manifest_file.read_text(encoding="utf-8"))
+            data["last_run_id"] = "20990101T000000Z-00000000"
+            self.paths.manifest_file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+        with self.after_the_ownership_read(rewrite):
+            result = self.deploy_fails(
+                "--all",
+                "--dry-run",
+                pattern="A deployment ran while this dry run read the home",
+                changes_home="the test rewrites the manifest, as a deployment that commits during the dry run does",
             )
         self.assert_refused(result.output)
 
