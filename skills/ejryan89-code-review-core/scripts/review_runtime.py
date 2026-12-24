@@ -630,18 +630,24 @@ def _core_modules(scripts: Iterable[Path]) -> dict[str, Path]:
 
 def suite_copies_differ(reference: str, source_root: Path) -> list[str] | None:
     """The source path, `skills/<skill>/scripts/<file>`, of each file a `suite:<name>` condition measures with whose
-    copy in `source_root`, a pull request's snapshot, is not the same bytes, sorted; None when the snapshot holds no
-    copy of the condition's entry, as in every repository but the suite's own. Only the suite's own file names are
-    compared, the snapshot's bytes are only compared, and a copy that is not a plain file inside the snapshot
-    differs."""
+    copy in `source_root`, a pull request's snapshot, is not the same bytes, sorted; None when nothing stands in the
+    snapshot at any of those paths or at the entry's skill folder, as in every repository but the suite's own. Only
+    the suite's own file names are compared, the snapshot's bytes are only compared, and a copy that is not a plain
+    file inside the snapshot, a link, a folder, or nothing included, differs and is never read, the entry's too, so
+    a pull request that takes the entry away has the rest compared still."""
     root = resolved_path(source_root)
+    copies = {
+        f"skills/{name.removeprefix(SUITE_PROFILE_PREFIX)}": deployed
+        for name, deployed in suite_condition_files(reference).items()
+    }
+    entry_skill = PurePosixPath(next(iter(copies))).parts[:2]
+    places = [*(PurePosixPath(relative).parts for relative in copies), entry_skill]
+    if not any(file_presence.is_occupied(source_root.joinpath(*parts)) for parts in places):
+        return None
     differs: list[str] = []
-    for position, (name, deployed) in enumerate(suite_condition_files(reference).items()):
-        relative = f"skills/{name.removeprefix(SUITE_PROFILE_PREFIX)}"
+    for relative, deployed in copies.items():
         copy = source_root.joinpath(*PurePosixPath(relative).parts)
         held = within(resolved_path(copy), root, strict=True) and is_plain_file(copy)
-        if position == 0 and not held:
-            return None
         if not held or copy.read_bytes() != deployed.read_bytes():
             differs.append(relative)
     return sorted(differs)

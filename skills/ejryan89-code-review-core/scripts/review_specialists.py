@@ -2118,8 +2118,8 @@ def _route_files(
 ) -> tuple[dict[str, list[str]], dict[str, tuple[bytes, int]], dict[str, list[str]]]:
     """Each routed specialist's files, running a condition only for specialists that matched files and the pull
     request's `title`, what each open condition wrote, by condition, from `condition_output`, and, for each suite
-    condition that ran in a snapshot holding the suite's own copies of what it measures with, the source paths of
-    those copies that differ from the deployed files, from `suite_copies_differ`.
+    condition that ran in a snapshot holding the suite's own copies of what it measures with, or any trace of them,
+    the source paths of those copies that differ from the deployed files, from `suite_copies_differ`.
 
     A condition writes its file in a throwaway folder outside `work`, which is read and removed before anything is
     written there, so a condition that fails leaves `work` as empty as it found it."""
@@ -2684,8 +2684,8 @@ def build_plan(
         **({"language_guidance": applied} if (applied := applied_guidance(guidance)) else {}),
         # Only a plan with a file some roles are not given names it.
         **({"restricted": restricted} if (restricted := closing_restriction(request, roles)) else {}),
-        # Only a plan whose suite condition ran in a snapshot holding the suite's own copies of what it measures with
-        # names which of them differ from the deployed files it measured with.
+        # Only a plan whose suite condition ran in a snapshot holding the suite's own copies of what it measures with,
+        # or any trace of them (see `suite_copies_differ`), names which of them differ from the deployed files.
         **(
             {
                 "measured_with": {
