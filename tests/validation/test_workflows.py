@@ -2062,11 +2062,38 @@ class TextWorkflowFixtures(unittest.TestCase):
             ),
             (TEXT_WORKFLOW_FIXTURE.replace(' --pr-body "$RUNNER_TEMP/pull-request-body.md"', ""), script),
             (TEXT_WORKFLOW_FIXTURE.replace(" -v --pr-title", " -v --shard 1/1 --pr-title"), script),
+            # Neither job goes on after an error, at a step or at its own key.
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "        run: python -B tests/pull_request_base.py\n",
+                    "        continue-on-error: true\n        run: python -B tests/pull_request_base.py\n",
+                ),
+                "the base job skips a step or goes on after an error",
+            ),
             (
                 TEXT_WORKFLOW_FIXTURE.replace(
                     "        run: |\n", "        continue-on-error: true\n        run: |\n", 1
                 ),
-                "goes on after an error",
+                "the title-and-body job skips a step or goes on after an error",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "      - name: Check the title and the body\n        run: |\n",
+                    "      - name: Check the title and the body\n        continue-on-error: true\n        run: |\n",
+                ),
+                "the title-and-body job skips a step or goes on after an error",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "    timeout-minutes: 5\n", "    timeout-minutes: 5\n    continue-on-error: true\n"
+                ),
+                "the base job skips a step or goes on after an error",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "    timeout-minutes: 10\n", "    timeout-minutes: 10\n    continue-on-error: true\n"
+                ),
+                "the title-and-body job skips a step or goes on after an error",
             ),
             # The base change read from the pull request's state, not from the event alone.
             (TEXT_WORKFLOW_FIXTURE.replace("  base:\n", "  pull-request-base:\n"), "the workflow's jobs are"),
@@ -2076,6 +2103,22 @@ class TextWorkflowFixtures(unittest.TestCase):
                 "the base job's scripts",
             ),
             (TEXT_WORKFLOW_FIXTURE.replace("      actions: read\n", ""), "the base job's permissions"),
+            # The base check reads GitHub with the run's own read-only token, and with nothing else.
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("        env:\n          GH_TOKEN: ${{ github.token }}\n", ""),
+                "the base job's envs",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("GH_TOKEN: ${{ github.token }}", "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}"),
+                "the base job's envs",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "          GH_TOKEN: ${{ github.token }}\n",
+                    "          GH_TOKEN: ${{ github.token }}\n          GH_REPO: example/other\n",
+                ),
+                "the base job's envs",
+            ),
             (
                 TEXT_WORKFLOW_FIXTURE.replace("      actions: read\n", "      actions: write\n"),
                 "the base job's permissions",

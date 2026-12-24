@@ -215,6 +215,9 @@ def test_times_are_compared_as_times_not_as_text() -> None:
     [
         pytest.param("{", Answers([[]]), "the event payload event.json cannot be read", id="a payload that is no JSON"),
         pytest.param(
+            "[]", Answers([[]]), "FAILED event.json must be an object, found an array", id="a payload that is no object"
+        ),
+        pytest.param(
             {"pull_request": {"head": {"sha": SHA}}, "repository": {"full_name": REPOSITORY}},
             Answers([[]]),
             "event.json.pull_request.number",
@@ -250,6 +253,12 @@ def test_times_are_compared_as_times_not_as_text() -> None:
         ),
         pytest.param(
             payload(),
+            Answers([[base_change("2026-01-02T11:00:00")]]),
+            "an ISO 8601 time with its offset",
+            id="a base change whose time has no offset",
+        ),
+        pytest.param(
+            payload(),
             Answers([[base_change("2026-01-02T11:00:00Z")]], failing=RUNS),
             "HTTP 403",
             id="runs gh cannot read",
@@ -274,6 +283,18 @@ def test_an_answer_that_cannot_be_read_fails_naming_it(event: object, answers: A
     assert len(lines) == 1, lines
     assert lines[0].startswith("FAILED "), lines
     assert reason in lines[0], lines
+
+
+def test_an_event_payload_that_is_not_there_fails_without_asking_github(tmp_path: Path) -> None:
+    answers = Answers([[]])
+    out = io.StringIO()
+    missing = tmp_path / "event.json"
+    environment = {"GITHUB_EVENT_PATH": str(missing)}
+    status = pull_request_base.main([], environment=environment, client=GitHubClient(runner=answers), out=out)
+    assert status == 1
+    (line,) = out.getvalue().splitlines()
+    assert line.startswith("FAILED the event payload event.json cannot be read: "), line
+    assert answers.asked == []
 
 
 def test_no_event_payload_fails_without_asking_github() -> None:
