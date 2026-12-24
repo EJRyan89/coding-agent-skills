@@ -990,7 +990,7 @@ SCOPE_SCRIPT = [
     'echo "macos=$macos" >> "$GITHUB_OUTPUT"',
 ]
 # The scope job as `_mutation_job_shape` reads it: on Linux, with no checkout, no Python, and no env, and one step,
-# SCOPE_SCRIPT, whose id names its output; it reads `contents` alone, as `scope_job_problems` holds.
+# SCOPE_SCRIPT, whose id names its output; its token holds no permission, as `scope_job_problems` holds.
 SCOPE_JOB_SHAPE: dict[str, object] = {
     "name": "Legs to run",
     "needs": None,
@@ -1033,17 +1033,21 @@ def skip_line(job: str, scope: str, runs: str, result: str) -> str:
 
 
 def scope_job_problems(workflow: str) -> list[str]:
-    """Report how validate.yml's scope job departs from SCOPE_JOB_SHAPE and SCOPE_OUTPUTS: it holds no checkout, reads
-    `contents` alone, gives no step the token or any env, and never skips a step or goes on after an error."""
-    job = _mapping(read_workflow(workflow), "jobs", SCOPE_JOB)
+    """Report how validate.yml's scope job departs from SCOPE_JOB_SHAPE and SCOPE_OUTPUTS: it holds no checkout, its
+    token holds no permission, since naming `contents: none` sets every scope it does not name to none, it gives no
+    step the token or any env, and it never skips a step or goes on after an error."""
+    jobs = _mapping(read_workflow(workflow), "jobs")
+    if SCOPE_JOB not in jobs:
+        return [f"validate.yml has no {SCOPE_JOB} job, which says whether the macOS legs run"]
+    job = _mapping(jobs, SCOPE_JOB)
     found = _mutation_job_shape(job)
     problems = [
         f"the {SCOPE_JOB} job's {key} is {found[key]!r}, not {value!r}"
         for key, value in SCOPE_JOB_SHAPE.items()
         if found[key] != value
     ]
-    if job.get("permissions") != {"contents": "read"}:
-        problems.append(f"the {SCOPE_JOB} job's permissions are {job.get('permissions')}, not exactly `contents: read`")
+    if job.get("permissions") != {"contents": "none"}:
+        problems.append(f"the {SCOPE_JOB} job's permissions are {job.get('permissions')}, not exactly `contents: none`")
     if job.get("outputs") != SCOPE_OUTPUTS:
         problems.append(f"the {SCOPE_JOB} job's outputs are {job.get('outputs')}, not {SCOPE_OUTPUTS}")
     if (
@@ -1105,6 +1109,14 @@ def _skip_problems(tree: Node, jobs: tuple[str, ...], skips: Mapping[str, str]) 
     steps = _steps(validate)
     needs = validate.get("needs")
     needed = [needs] if isinstance(needs, str) else needs if isinstance(needs, list) else []
+    workflow_jobs = _mapping(tree, "jobs")
+    for job, scope in skips.items():
+        if job not in jobs:
+            problems.append(f"a skip is named for the {job} job, which is not one of the jobs the check needs")
+        elif job not in workflow_jobs:
+            problems.append(f"the workflow has no {job} job, so a skip is named for nothing")
+        if scope not in workflow_jobs:
+            problems.append(f"the workflow has no {scope} job, which says whether the {job} legs run")
     for job in jobs:
         settings = _mapping(tree, "jobs", job)
         found = settings.get("if")
@@ -3066,7 +3078,8 @@ class WorkflowsPolicies(unittest.TestCase):
         self.assertEqual(
             [], required_check_problems(workflow, ("suite", "linux", "macos", "known-failures"), REQUIRED_SKIPS)
         )
-        # Only the scope job says the macOS legs may skip, from the payload, with no checkout and no token.
+        # Only the scope job says the macOS legs may skip, from the payload, with no checkout, a token that holds no
+        # permission, and no token in its command's environment.
         self.assertEqual([], scope_job_problems(workflow))
 
     def test_validate_workflow_runs_the_whole_run_on_macos(self) -> None:

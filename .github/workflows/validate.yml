@@ -40,9 +40,10 @@ jobs:
     name: Legs to run
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # No checkout and no token: the payload file is all it reads.
+    # No checkout, and its token holds no permission, since naming one scope as none sets every other to none; its
+    # command runs with no token in its environment, and the payload file is all it reads.
     permissions:
-      contents: read
+      contents: none
     outputs:
       macos: ${{ steps.scope.outputs.macos }}
     steps:

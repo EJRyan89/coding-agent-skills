@@ -1141,13 +1141,13 @@ def test_a_required_check_that_lets_a_leg_skip_where_it_is_to_run_fails(drifted:
 
 SCOPE_JOB_TEXT = (
     "jobs:\n  scope:\n    name: Legs to run\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n"
-    "    permissions:\n      contents: read\n    outputs:\n      macos: ${{ steps.scope.outputs.macos }}\n"
+    "    permissions:\n      contents: none\n    outputs:\n      macos: ${{ steps.scope.outputs.macos }}\n"
     "    steps:\n      - name: Say whether the macOS legs run\n        id: scope\n        run: |\n"
     + "".join(f"          {line}\n" for line in SCOPE_SCRIPT)
 )
 
 
-def test_a_scope_job_that_reads_the_payload_with_no_checkout_and_no_token_passes() -> None:
+def test_a_scope_job_that_reads_the_payload_with_no_checkout_and_no_permission_passes() -> None:
     assert scope_job_problems(SCOPE_JOB_TEXT) == []
 
 
@@ -1173,13 +1173,19 @@ def test_a_scope_job_that_reads_the_payload_with_no_checkout_and_no_token_passes
             "sets an env",
             id="a token given to the job",
         ),
+        # Setting one scope to none sets every other to none, so the job's token holds no permission at all.
         pytest.param(
-            SCOPE_JOB_TEXT.replace("      contents: read\n", "      contents: read\n      pull-requests: read\n"),
-            "not exactly `contents: read`",
-            id="more than reading contents",
+            SCOPE_JOB_TEXT.replace("      contents: none\n", "      contents: read\n"),
+            "not exactly `contents: none`",
+            id="reading contents",
         ),
         pytest.param(
-            SCOPE_JOB_TEXT.replace("    permissions:\n      contents: read\n", ""),
+            SCOPE_JOB_TEXT.replace("      contents: none\n", "      contents: none\n      pull-requests: read\n"),
+            "not exactly `contents: none`",
+            id="reading pull requests",
+        ),
+        pytest.param(
+            SCOPE_JOB_TEXT.replace("    permissions:\n      contents: none\n", ""),
             "permissions",
             id="the default token",
         ),
@@ -1209,6 +1215,30 @@ def test_a_scope_job_that_reads_the_payload_with_no_checkout_and_no_token_passes
 def test_a_scope_job_that_reaches_beyond_the_payload_or_skips_by_default_fails(drifted: str, problem: str) -> None:
     problems = scope_job_problems(drifted)
     assert any(problem in found for found in problems), problems
+
+
+def test_a_workflow_with_no_scope_job_fails_the_scope_policy() -> None:
+    assert scope_job_problems("jobs:\n  suite:\n    runs-on: windows-latest\n") == [
+        "validate.yml has no scope job, which says whether the macOS legs run"
+    ]
+
+
+def test_a_required_check_whose_scope_job_is_gone_fails() -> None:
+    drifted = SKIPPING_CHECK.replace("  scope:\n    runs-on: ubuntu-latest\n", "")
+    assert "the workflow has no scope job, which says whether the macos legs run" in required_check_problems(
+        drifted, REQUIRED_PLATFORM_JOBS, REQUIRED_SKIPS
+    )
+
+
+def test_a_skip_for_a_job_the_check_does_not_need_or_the_workflow_lacks_fails() -> None:
+    # A skip named for no job of the check, so nothing holds the job it names.
+    assert required_check_problems(SKIPPING_CHECK, ("suite", "linux"), REQUIRED_SKIPS) == [
+        "a skip is named for the macos job, which is not one of the jobs the check needs"
+    ]
+    drifted = SKIPPING_CHECK.replace("  macos:\n", "  mac:\n")
+    assert "the workflow has no macos job, so a skip is named for nothing" in required_check_problems(
+        drifted, REQUIRED_PLATFORM_JOBS, REQUIRED_SKIPS
+    )
 
 
 def _validate_step_script(job: str, name: str) -> str:
