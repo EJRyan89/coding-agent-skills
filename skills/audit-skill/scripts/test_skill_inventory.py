@@ -4734,6 +4734,18 @@ class SourcePluginTests(SourceTreeTestCase):
         self.assertEqual(1, len(plugins), plugins)
         self.assertTrue(plugins[0].startswith("PLUGINS_UNREADABLE ") and "deploy-meta/x.json" in plugins[0], plugins)
 
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_source_file_that_is_a_link_out_of_the_tree_makes_the_plugins_unreadable(self) -> None:
+        # The examined repository's authors choose what a link reaches, so its source is never read through one.
+        self.source()
+        skill = self.skill("Alpha.\n")
+        outside = write(self.root.parent / "outside.json", json.dumps({"id": "outside/secret"}))
+        (self.root / "source.json").unlink()
+        (self.root / "source.json").symlink_to(outside)
+        plugins = self.plugins(skill)
+        self.assertEqual(1, len(plugins), plugins)
+        self.assertTrue(plugins[0].startswith("PLUGINS_UNREADABLE ") and "a link" in plugins[0], plugins)
+
     def test_a_dependency_list_of_another_kind_makes_the_plugins_unreadable_as_the_metadata_is(self) -> None:
         # The metadata says DECLARED_UNREADABLE, so the plugins cannot be planned either: never a CARRIED_BY that
         # reads the dependencies as none.
@@ -5535,6 +5547,97 @@ def test_a_helper_or_data_file_over_the_readers_bound_is_sized_unread(tmp_path: 
         "FILE helper 58 0 scripts/big.py",
     ]
     assert not [line for line in tools_lines if line.startswith("PINNED_SUBAGENT")]
+
+
+LINK_REASON = "a link, which a reader of an examined source does not follow"
+KIND_REASON = "not a file"
+
+
+def examined_source(tmp_path: Path) -> Path:
+    """A source tree holding the skill `example`, with its metadata, as the readers of an examined source see one."""
+    root = tmp_path / "source"
+    write(root / "deploy-meta" / "example.json", "{}")
+    write(root / "skills" / "example" / "SKILL.md", "---\nname: example\n---\nBody.\n")
+    return root
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+def test_a_plugin_manifest_that_is_a_link_or_at_a_linked_folder_names_no_plugin(tmp_path: Path) -> None:
+    # The examined repository's authors choose what a link reaches, so its manifest is never read through one.
+    outside = write(tmp_path / "outside" / "plugin.json", json.dumps({"name": "secret"}))
+    linked_file = tmp_path / "file"
+    (linked_file / ".claude-plugin").mkdir(parents=True)
+    (linked_file / ".claude-plugin" / "plugin.json").symlink_to(outside)
+    linked_folder = tmp_path / "folder"
+    linked_folder.mkdir()
+    (linked_folder / ".claude-plugin").symlink_to(outside.parent, target_is_directory=True)
+    assert skill_inventory.manifest_name(linked_file) is None
+    assert skill_inventory.manifest_name(linked_folder) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a named pipe is a POSIX file")
+def test_a_plugin_manifest_that_is_a_pipe_names_no_plugin_and_is_never_opened(tmp_path: Path) -> None:
+    # Opening a pipe waits for a writer, so the audit would hang on a manifest the authors made one.
+    (tmp_path / ".claude-plugin").mkdir()
+    os.mkfifo(tmp_path / ".claude-plugin" / "plugin.json")  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+    assert skill_inventory.manifest_name(tmp_path) is None
+
+
+def test_a_plugin_manifest_over_the_readers_bound_names_no_plugin(tmp_path: Path) -> None:
+    write(tmp_path / ".claude-plugin" / "plugin.json", json.dumps({"name": "example", "pad": "x" * 40}))
+    with mock.patch.object(dotnet_solution, "READ_LIMIT_BYTES", 40):
+        assert skill_inventory.manifest_name(tmp_path) is None
+    assert skill_inventory.manifest_name(tmp_path) == "example"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+def test_a_trigger_scenario_that_is_a_link_is_unreadable_naming_the_link(tmp_path: Path) -> None:
+    root = examined_source(tmp_path)
+    outside = write(tmp_path / "outside.json", json.dumps({"mode": "trigger", "requests": [], "near_misses": []}))
+    spec = root / skill_inventory.TRIGGER_SCENARIOS / "example" / "description" / "scenario.json"
+    spec.parent.mkdir(parents=True)
+    spec.symlink_to(outside)
+    assert skill_inventory.trigger_scenario_lines(root / "skills" / "example", "model") == [
+        f"TRIGGER_SCENARIO_UNREADABLE {spec.as_posix()} {LINK_REASON}"
+    ]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a named pipe is a POSIX file")
+def test_a_trigger_scenario_that_is_a_pipe_is_unreadable_and_never_opened(tmp_path: Path) -> None:
+    root = examined_source(tmp_path)
+    spec = root / skill_inventory.TRIGGER_SCENARIOS / "example" / "description" / "scenario.json"
+    spec.parent.mkdir(parents=True)
+    os.mkfifo(spec)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+    assert skill_inventory.trigger_scenario_lines(root / "skills" / "example", "model") == [
+        f"TRIGGER_SCENARIO_UNREADABLE {spec.as_posix()} {KIND_REASON}"
+    ]
+
+
+def test_a_trigger_scenario_over_the_readers_bound_is_unreadable_with_the_readers_reason(tmp_path: Path) -> None:
+    root = examined_source(tmp_path)
+    spec = root / skill_inventory.TRIGGER_SCENARIOS / "example" / "description" / "scenario.json"
+    write(spec, json.dumps({"mode": "trigger", "requests": ["x" * 40], "near_misses": []}))
+    reason = "the file is larger than the reader's bound of 40 bytes, so it is not read"
+    with mock.patch.object(dotnet_solution, "READ_LIMIT_BYTES", 40):
+        assert skill_inventory.trigger_scenario_lines(root / "skills" / "example", "model") == [
+            f"TRIGGER_SCENARIO_UNREADABLE {spec.as_posix()} {reason}"
+        ]
+
+
+def test_an_outside_read_over_the_readers_bound_is_unreadable_with_the_readers_reason(tmp_path: Path) -> None:
+    # A Markdown file the skill names outside its folder is read within the same bound as one inside it.
+    root = examined_source(tmp_path)
+    skill = root / "skills" / "example"
+    write(skill / "SKILL.md", "---\nname: example\n---\nRead `../shared.md`.\n")
+    write(root / "skills" / "shared.md", "x" * 51)
+    reason = "the file is larger than the reader's bound of 50 bytes, so it is not read"
+    with mock.patch.object(dotnet_solution, "READ_LIMIT_BYTES", 50):
+        code, lines, error = run("inventory", str(skill))
+    assert (code, error) == (1, "")
+    assert [line for line in lines if line.startswith(("OUTSIDE", "UNREADABLE", "TOTAL outside"))] == [
+        "TOTAL outside 0 0 0",
+        f"UNREADABLE ../shared.md {reason}",
+    ]
 
 
 def test_a_doc_over_the_readers_bound_fails_with_the_readers_reason(tmp_path: Path) -> None:

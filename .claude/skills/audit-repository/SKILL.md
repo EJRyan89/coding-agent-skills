@@ -74,7 +74,7 @@ python -B .claude/skills/audit-repository/scripts/audit_repository.py duplicates
 
 ## 6. Record
 
-The filed issues are the audit's record, so no milestone gets a line. After a rotation audit, record its area for the tag just released, from a worktree (the script refuses the main checkout), and merge the change through a pull request whose body names the areas both audits read, as `docs/releasing.md` requires: the release audit's areas, its `BRIEF` lines from the earlier run, and the rotation area, the `NEXT` line of this one:
+The filed issues are the audit's record, so no milestone gets a line. After a rotation audit, record its area for the tag just released, and merge the change through a pull request whose body names the areas both audits read, as `docs/releasing.md` requires: the release audit's areas, its `BRIEF` lines from the earlier run, and the rotation area, the `NEXT` line of this one:
 
 ```bash
 python -B .claude/skills/audit-repository/scripts/audit_repository.py rotation --record '<tag>'

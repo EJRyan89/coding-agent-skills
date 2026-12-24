@@ -68,6 +68,28 @@ grep -q "first change" <<<"$OUTPUT" || fail "behind: pulled commit missing"
 grep -q "second change" <<<"$OUTPUT" || fail "behind: pulled commit missing"
 expect_deployed "behind"
 
+# A signed commit pulled into a clone whose own configuration sets log.showSignature is listed on its one line, as git
+# lists it without the setting: the signature check's lines would split the commit's line in two. The signature is an
+# SSH one that the program named here, which does not exist, never checks, so git reports on it without running one.
+begin_case 'behind, signed'
+new_clone
+git -C "$CLONE" config log.showSignature true
+git -C "$CLONE" config gpg.ssh.program "$FIXTURE/no program here"
+printf '%s\n' "signed change" >>"$SEED/notes.txt"
+git_quiet -C "$SEED" add notes.txt
+SIGNED=$(printf 'tree %s\nparent %s\nauthor a <a@example.invalid> 1700000000 +0000\ncommitter a <a@example.invalid> 1700000000 +0000\ngpgsig -----BEGIN SSH SIGNATURE-----\n U1NIU0lH\n -----END SSH SIGNATURE-----\n\nsigned change\n' \
+  "$(git -C "$SEED" write-tree)" "$(git -C "$SEED" rev-parse HEAD)" | git -C "$SEED" hash-object -t commit -w --stdin)
+git_quiet -C "$SEED" update-ref refs/heads/main "$SIGNED"
+git_quiet -C "$SEED" push origin main
+grep -q "No signature" <<<"$(git -C "$CLONE" fetch -q origin && git -C "$CLONE" log -1 --oneline origin/main 2>/dev/null)" ||
+  fail "behind, signed: the clone's setting shows no signature check, so the case tests nothing"
+run_subject "$CLONE" main
+expect_status 0 "behind, signed"
+LISTED=$(git -C "$SEED" log -1 --no-show-signature --oneline --no-decorate "$SIGNED")
+[ "$OUTPUT" != "${OUTPUT#*$'\n'"$LISTED"$'\n'}" ] || fail "behind, signed: '$LISTED' is not listed on its own line: $OUTPUT"
+! grep -q "No signature" <<<"$OUTPUT" || fail "behind, signed: the signature check was listed as a commit: $OUTPUT"
+expect_deployed "behind, signed"
+
 # A clean clone on another branch is switched to main before the fast-forward, and stays there.
 begin_case 'other branch'
 new_clone
