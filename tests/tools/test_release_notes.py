@@ -345,6 +345,44 @@ RELEASE = FixtureTemplate("repository with spaces", build_release)
 HISTORY = FixtureTemplate("repository with spaces", build_history)
 
 
+def pull_command(number: int) -> tuple[str, ...]:
+    """The gh command that reads one pull request, written out here, not taken from the module under test."""
+    return ("gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{number}")
+
+
+def pull_bodies(root: Path) -> dict[int, str]:
+    """Each pull request the fixture's squash titles name, with its body: the message below the title, which a squash
+    merge writes from the body. A number two commits name is the newest's, since a test may merge it again."""
+    listed = fixture_git(root, "log", "-z", "--all", "--format=%s%x00%b").split("\0")
+    bodies: dict[int, str] = {}
+    for title, body in zip(listed[0::2], listed[1::2], strict=False):
+        if match := re.search(r"\(#(\d+)\)$", title.strip()):
+            bodies.setdefault(int(match.group(1)), body)
+    return bodies
+
+
+def pulls_client(
+    bodies: Mapping[int, object],
+    answers: Mapping[tuple[str, ...], str] | None = None,
+    asked: list[tuple[str, ...]] | None = None,
+) -> GitHubClient:
+    """A client that answers each pull request in bodies with that body, each command in answers with its answer, and
+    anything else as GitHub answers a pull request it has not: HTTP 404. Each command it is asked is added to asked."""
+
+    def runner(command: Sequence[str]) -> CommandResult:
+        key = tuple(command)
+        if asked is not None:
+            asked.append(key)
+        if answers is not None and key in answers:
+            return CommandResult(0, answers[key], "")
+        for number, body in bodies.items():
+            if key == pull_command(number):
+                return CommandResult(0, json.dumps({"number": number, "body": body}), "")
+        return CommandResult(1, "", "HTTP 404: Not Found")
+
+    return GitHubClient(runner, sleeper=lambda _: None)
+
+
 class FixtureTemplateTests(unittest.TestCase):
     def test_each_copied_repository_matches_a_freshly_built_one(self) -> None:
         for template, build in ((RELEASE, build_release), (HISTORY, build_history)):
@@ -376,10 +414,14 @@ class FixtureRepository(unittest.TestCase):
         remove_tree(self.root)
         HISTORY.copy(self.root)
 
-    def run_main(self, *arguments: str) -> tuple[int, str, str]:
+    def run_main(self, *arguments: str, client: GitHubClient | None = None) -> tuple[int, str, str]:
+        """main on the fixture, with a client that answers each pull request its commits name with the body its
+        squash commit carries, unless the test gives its own."""
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = release_notes.main(list(arguments), root=self.root)
+            code = release_notes.main(
+                list(arguments), root=self.root, client=client or pulls_client(pull_bodies(self.root))
+            )
         return code, out.getvalue(), err.getvalue()
 
 
@@ -693,6 +735,140 @@ class MainTests(FixtureRepository):
 LATE_ENTRY = "### Merged late\n\n- Level: patch. A fix.\n- Contract: none\n- User action: none\n"
 
 
+# A squash commit's upgrade note as GitHub wrapped it, and the pull request body's as its author wrote it: commit
+# aa6fcc9b of this repository, whose reflow dropped the indent of every nested item but the first.
+LAYOUT_HEADING = (
+    "audit-skill reads builtins.SystemExit as SystemExit, and reads more forms of exit it cannot follow as unread"
+)
+WRAPPED_NOTE = """## Upgrade note
+
+### audit-skill reads builtins.SystemExit as SystemExit, and reads more
+forms of exit it cannot follow as unread
+
+- Level: patch, a defect fix with no new printed word or argument.
+- Contract: `audit-skill` `EXIT_UNREAD` and `EXIT_MISMATCH`.
+- User action: none. audit-skill reads `raise builtins.SystemExit(3)` as
+exiting 3. These read as `EXIT_UNREAD` rather than as no exit:
+  - an attribute of an exit call, as `sys.exit.__call__`;
+- a reference to a name from a module outside the scan kept where the
+reader does not follow it, as `run(yaml.safe_load)`;
+- a call, through an import, of a module whose code may keep one of its
+exiting functions in its state, as a decorator registry,
+`functools.singledispatch`'s `@handle.register`, `register("a", three)`,
+`setattr(K, "f", three)`, or a loop over it.
+"""
+AUTHORED_ENTRY = f"""### {LAYOUT_HEADING}
+
+- Level: patch, a defect fix with no new printed word or argument.
+- Contract: `audit-skill` `EXIT_UNREAD` and `EXIT_MISMATCH`.
+- User action: none. audit-skill reads `raise builtins.SystemExit(3)` as exiting 3. These read as `EXIT_UNREAD` \
+rather than as no exit:
+  - an attribute of an exit call, as `sys.exit.__call__`;
+  - a reference to a name from a module outside the scan kept where the reader does not follow it, as \
+`run(yaml.safe_load)`;
+  - a call, through an import, of a module whose code may keep one of its exiting functions in its state, as a \
+decorator registry, `functools.singledispatch`'s `@handle.register`, `register("a", three)`, `setattr(K, "f", three)`, \
+or a loop over it."""
+AUTHORED_NOTE = f"## Upgrade note\n\n{AUTHORED_ENTRY}\n"
+# The entry as the commit alone gives it: each wrapped item joined, and the nested items after the first flattened.
+FLATTENED_ENTRY = f"""### {LAYOUT_HEADING}
+
+- Level: patch, a defect fix with no new printed word or argument.
+- Contract: `audit-skill` `EXIT_UNREAD` and `EXIT_MISMATCH`.
+- User action: none. audit-skill reads `raise builtins.SystemExit(3)` as exiting 3. These read as `EXIT_UNREAD` \
+rather than as no exit:
+  - an attribute of an exit call, as `sys.exit.__call__`;
+- a reference to a name from a module outside the scan kept where the reader does not follow it, as \
+`run(yaml.safe_load)`;
+- a call, through an import, of a module whose code may keep one of its exiting functions in its state, as a \
+decorator registry, `functools.singledispatch`'s `@handle.register`, `register("a", three)`, `setattr(K, "f", three)`, \
+or a loop over it."""
+
+
+def layout_section(entry: str, number: int = 9) -> str:
+    return f"## v0.2.0\n\nLevel: patch.\n\n{entry}\n- Pull request: #{number}\n"
+
+
+class LayoutTests(FixtureRepository):
+    """The section takes each entry's layout from its pull request's body, whose words must be the commit's."""
+
+    def as_committed(self, reason: str) -> str:
+        where = f"commit {self.git('rev-parse', '--short=7', 'HEAD').strip()}'s ## Upgrade note"
+        return f'AS_COMMITTED "{LAYOUT_HEADING}": {where}; {reason}; restore by hand any nesting its lists lost\n'
+
+    def test_an_entry_takes_its_pull_requests_layout_when_only_whitespace_differs(self) -> None:
+        self.commit("Read exits (#9)", body=WRAPPED_NOTE)
+        # A body GitHub serves ends its lines with CRLF.
+        client = pulls_client({9: AUTHORED_NOTE.replace("\n", "\r\n")})
+        self.assertEqual((0, layout_section(AUTHORED_ENTRY), ""), self.run_main("v0.2.0", client=client))
+        code, _, error = self.run_main("v0.2.0", "--write", client=client)
+        self.assertEqual((0, ""), (code, error))
+        self.assertIn(layout_section(AUTHORED_ENTRY), (self.root / NOTES).read_text(encoding="utf-8"))
+
+    def test_what_the_body_holds_outside_the_entry_changes_nothing(self) -> None:
+        self.commit("Read exits (#9)", body=WRAPPED_NOTE)
+        later = "### Added after the merge\n\n- Level: major. Rewritten.\n- Contract: none\n- User action: none\n"
+        body = f"Closes #1\n\n## Changes\n\n- A change.\n\n{AUTHORED_NOTE}\n{later}\n## Validation\n\nTrailing text.\n"
+        self.assertEqual(
+            (0, layout_section(AUTHORED_ENTRY), ""), self.run_main("v0.2.0", client=pulls_client({9: body}))
+        )
+
+    def test_a_body_that_words_the_entry_otherwise_or_lacks_it_leaves_the_commits_entry_and_says_so(self) -> None:
+        self.commit("Read exits (#9)", body=WRAPPED_NOTE)
+        reworded = AUTHORED_NOTE.replace("as exiting 3", "as an exit with 3")
+        differs = self.as_committed(
+            "pull request #9's body words this entry otherwise than its commit, beyond whitespace"
+        )
+        lacks = self.as_committed("pull request #9's body holds no entry with this heading")
+        for body, reason in (
+            (reworded, differs),
+            (AUTHORED_NOTE.replace("reads more forms", "reads other forms"), lacks),
+            ("## Upgrade note\n\nNone\n", lacks),
+            (None, lacks),
+        ):
+            with self.subTest(body=body):
+                client = pulls_client({9: body})
+                self.assertEqual((0, layout_section(FLATTENED_ENTRY), reason), self.run_main("v0.2.0", client=client))
+
+    def test_a_commit_naming_no_pull_request_keeps_its_entry_and_asks_gh_nothing(self) -> None:
+        self.commit("Read exits", body=WRAPPED_NOTE)
+        asked: list[tuple[str, ...]] = []
+        code, printed, error = self.run_main("v0.2.0", client=pulls_client({}, asked=asked))
+        self.assertEqual((0, f"## v0.2.0\n\nLevel: patch.\n\n{FLATTENED_ENTRY}\n", []), (code, printed, asked))
+        self.assertEqual(self.as_committed("its commit's title names no pull request"), error)
+
+    def test_each_pull_request_is_read_once_and_an_entry_written_by_hand_is_not_looked_up(self) -> None:
+        self.history()
+        second = SHARED_ENTRY.format(text="Second.")
+        self.commit("Two entries (#9)", body=f"{WRAPPED_NOTE}\n{second}", change="two")
+        asked: list[tuple[str, ...]] = []
+        code, _, error = self.run_main("v0.2.0", client=pulls_client(pull_bodies(self.root), asked=asked))
+        self.assertEqual((0, ""), (code, error))
+        self.assertEqual([pull_command(9), pull_command(3)], asked)
+
+    def test_a_body_gh_cannot_read_or_that_is_not_the_pull_request_is_an_error_and_writes_nothing(self) -> None:
+        self.commit("Read exits (#9)", body=WRAPPED_NOTE)
+        before = (self.root / NOTES).read_bytes()
+        failing = pulls_client({})
+        code, printed, error = self.run_main("v0.2.0", "--write", client=failing)
+        self.assertEqual((2, ""), (code, printed))
+        self.assertTrue(error.startswith("ERROR: cannot read pull request #9: "), error)
+        self.assertIn("HTTP 404", error)
+        for answer in ("[]", '{"number": 8, "body": ""}', '{"number": 9, "body": 3}', '{"number": 9}', '"text"'):
+            with self.subTest(answer=answer):
+                client = pulls_client({}, {pull_command(9): answer})
+                self.assertEqual(
+                    (
+                        2,
+                        "",
+                        "ERROR: gh answered pull request #9 with something that is not that pull request and its "
+                        "body\n",
+                    ),
+                    self.run_main("v0.2.0", "--write", client=client),
+                )
+        self.assertEqual(before, (self.root / NOTES).read_bytes())
+
+
 class DefectTests(FixtureRepository):
     """A ValueError the module did not raise as its own failure is a defect: it reaches run_main, never an ERROR line
     that reads as a fault of the repository."""
@@ -722,14 +898,17 @@ class DefectTests(FixtureRepository):
 COUNTS_LINE = "Defects fixed: 1 (regression 0, latent 1, hardening 0, no origin label 0). Auditor gaps: 0."
 
 
-def counting_client(items: Sequence[Mapping[str, object]] | None = None) -> GitHubClient:
-    """A client whose milestone v0.2.0 holds the items: by default one fixed latent bug, which counts as COUNTS_LINE."""
+def counting_client(
+    items: Sequence[Mapping[str, object]] | None = None, bodies: Mapping[int, object] | None = None
+) -> GitHubClient:
+    """A client whose milestone v0.2.0 holds the items: by default one fixed latent bug, which counts as COUNTS_LINE;
+    and which answers each pull request in bodies with its body."""
     items = [issue(1, "bug", "latent")] if items is None else items
     answers = {
         tuple(MILESTONES): json.dumps([[milestone("v0.2.0", 7, 0, len(items))]]),
         tuple(ISSUES): json.dumps([list(items)]),
     }
-    return GitHubClient(lambda command: CommandResult(0, answers[tuple(command)], ""), sleeper=lambda _: None)
+    return pulls_client(bodies or {}, answers)
 
 
 @contextlib.contextmanager
@@ -786,7 +965,7 @@ class CheckTests(FixtureRepository):
             code = release_notes.main(
                 ["v0.2.0", "--check", *arguments, "--notes", str(path)],
                 root=self.root,
-                client=client or counting_client(),
+                client=client or counting_client(bodies=pull_bodies(self.root)),
             )
         return code, out.getvalue(), err.getvalue()
 
@@ -836,6 +1015,15 @@ class CheckTests(FixtureRepository):
         self.commit("Carry the late entry (#9)")
         self.git("update-ref", "refs/remotes/origin/main", "main")
         self.assertEqual(0, self.check()[0])
+
+    def test_an_entry_the_section_lacks_is_listed_in_its_pull_requests_layout(self) -> None:
+        self.released_section()
+        self.commit("Read exits (#8)", body=WRAPPED_NOTE, change="late")
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        code, printed, error = self.check(client=counting_client(bodies={8: AUTHORED_NOTE}))
+        self.assertEqual((1, ""), (code, error))
+        self.assertTrue(printed.startswith("BEHIND 1 entry: "), printed)
+        self.assertTrue(printed.endswith(f"\n\n{AUTHORED_ENTRY}\n- Pull request: #8\n"), printed)
 
     def test_a_section_merging_the_entries_that_share_a_heading_into_one_is_current(self) -> None:
         # The release preparer merges the entries a SHARED line names into one entry under their heading.
@@ -894,6 +1082,8 @@ class CheckTests(FixtureRepository):
             (["v0.2.0", "--notes", "notes.md"], "--notes is read only with --check"),
             (["v0.2.0", "--write", "--notes", "notes.md"], "--notes is read only with --check"),
             (["v0.2.0", "--counts", "--notes", "notes.md"], "--notes is read only with --check"),
+            (["v0.2.0", "--attached", "full.md"], "--attached is read only with --check and --notes"),
+            (["v0.2.0", "--write", "--attached", "full.md"], "--attached is read only with --check and --notes"),
         ):
             err = io.StringIO()
             with (
@@ -944,6 +1134,109 @@ class CheckTests(FixtureRepository):
                 self.assertEqual((1, expected, ""), self.check(notes=notes))
         # Blank lines before the heading open nothing else.
         self.assertEqual(0, self.check(notes=f"\n\n{held}")[0])
+
+    def attached_file(self, text: str | bytes) -> Path:
+        """A file of the full release notes the release attaches, beside none of the check's own."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "full notes.md"
+        path.write_bytes(text if isinstance(text, bytes) else text.encode())
+        return path
+
+    def short_body(self, version: str = "v0.2.0", counts: str = COUNTS_LINE) -> str:
+        """A release body as Tagging writes it for notes past GitHub's limit: the heading, the Level and counts lines,
+        and a link to the section at the tag."""
+        link = f"https://github.com/owner/repository/blob/{version}/{NOTES}#v020"
+        return f"## v0.2.0\n\nLevel: minor.\n\n{counts}\n\nThe full notes are attached; the section is at {link}.\n"
+
+    def test_notes_past_githubs_release_body_limit_are_incomplete_and_name_the_way_through(self) -> None:
+        # GitHub refuses a release body past this many characters: "body is too long (maximum is 125000 characters)".
+        self.assertEqual(125000, release_notes.RELEASE_BODY_LIMIT)
+        self.released_section()
+        held = self.held_notes()
+        # Characters, as GitHub counts them, never bytes: each é is two bytes and one character.
+        whole = held + "é" * (125000 - len(held))
+        self.assertEqual(0, self.check(notes=whole)[0])
+        over = (
+            "NOTES_INCOMPLETE the release notes hold 125001 characters, past the 125000 GitHub takes as a release "
+            "body; publish the full notes as an asset and check a short body with --attached\n"
+        )
+        self.assertEqual((1, over, ""), self.check(notes=whole + "é"))
+        # A carriage return is a character of the body gh sends, so Windows line ends count.
+        crlf = whole.replace("\n", "\r\n")
+        self.assertIn("NOTES_INCOMPLETE the release notes hold ", self.check(notes=crlf)[1])
+
+    def test_a_short_body_that_links_the_section_and_whole_attached_notes_are_current(self) -> None:
+        self.released_section()
+        held = self.held_notes()
+        attached = self.attached_file(held + "é" * 125000)
+        self.assertEqual(
+            (
+                0,
+                f"CURRENT ## v0.2.0 in {NOTES} at origin/main holds every upgrade-note entry from v0.1.0 to "
+                "origin/main, the attached release notes open with it and carry the line --counts prints, and the "
+                "release notes link it.\n",
+                "",
+            ),
+            self.check("--attached", str(attached), notes=self.short_body()),
+        )
+
+    def test_a_body_or_attached_notes_that_lack_what_each_must_hold_are_incomplete(self) -> None:
+        self.released_section()
+        held = self.held_notes()
+        body = self.short_body()
+        link = f"/blob/v0.2.0/{NOTES}#"
+        unlinked = (
+            f"NOTES_INCOMPLETE the release notes do not link the ## v0.2.0 section at the tag: no line holds {link}\n"
+        )
+        long_body = (
+            f"NOTES_INCOMPLETE the release notes hold {len(body) + 125000} characters, past the 125000 GitHub takes "
+            "as a release body; keep the heading, the Level and counts lines, and the link in them, and leave the "
+            "entries to the attached notes\n"
+        )
+        lacking_entry = (
+            "NOTES_INCOMPLETE the attached release notes' ## v0.2.0 section lacks the entry ### A skill is added "
+            f"that ## v0.2.0 in {NOTES} at origin/main holds\n"
+        )
+        lacking_level = (
+            "NOTES_INCOMPLETE the release notes' ## v0.2.0 section lacks the line Level: minor. that ## v0.2.0 in "
+            f"{NOTES} at origin/main holds\n"
+        )
+        lacking_counts = (
+            f"NOTES_INCOMPLETE the release notes' ## v0.2.0 section lacks the line --counts prints: {COUNTS_LINE}\n"
+        )
+        for notes, full, expected in (
+            (self.short_body(version="v0.1.0"), held, unlinked),
+            (body.replace(link, "/tree/v0.2.0/docs/"), held, unlinked),
+            (body + "é" * 125000, held, long_body),
+            (body.replace("Level: minor.\n", ""), held, lacking_level),
+            (self.short_body(counts=""), held, lacking_counts),
+            (f"Words first.\n\n{body}", held, "NOTES_INCOMPLETE the release notes do not open with ## v0.2.0\n"),
+            (body, held.replace("### A skill is added", "### Another heading"), lacking_entry),
+            (
+                body,
+                f"Words first.\n\n{held}",
+                "NOTES_INCOMPLETE the attached release notes do not open with ## v0.2.0\n",
+            ),
+        ):
+            with self.subTest(notes=notes[:60], full=full[:60]):
+                self.assertEqual(
+                    (1, expected, ""), self.check("--attached", str(self.attached_file(full)), notes=notes)
+                )
+        # The body is not held to the entries: the attached notes carry them.
+        self.assertEqual(0, self.check("--attached", str(self.attached_file(held)), notes=body)[0])
+
+    def test_attached_notes_that_are_not_a_readable_file_exit_2_naming_them(self) -> None:
+        self.released_section()
+        folder = self.attached_file("").parent / "a folder"
+        folder.mkdir()
+        code, printed, errors = self.check("--attached", str(folder), notes=self.short_body())
+        self.assertEqual(
+            (2, "", f'ERROR: cannot read the attached release notes "{folder}": not a file\n'), (code, printed, errors)
+        )
+        code, printed, errors = self.check("--attached", str(self.attached_file(b"\xff\xfe")), notes=self.short_body())
+        self.assertEqual((2, ""), (code, printed))
+        self.assertTrue(errors.startswith("ERROR: cannot read the attached release notes "), errors)
 
     def test_notes_without_the_level_line_the_section_holds_are_incomplete(self) -> None:
         self.released_section()
@@ -1052,9 +1345,10 @@ class CheckTests(FixtureRepository):
         self.released_section()
         self.commit("Fix late (#8)", body=f"## Upgrade note\n\n{LATE_ENTRY}", change="late")
         self.git("update-ref", "refs/remotes/origin/main", "main")
-        failing = GitHubClient(lambda command: CommandResult(1, "", "unreachable"), sleeper=lambda _: None)
-        code, printed, error = self.check(notes=b"\xff", client=failing)
-        self.assertEqual((1, ""), (code, error))
+        # The missing entry's pull request is read for its layout, and nothing else: no milestone, and no notes.
+        asked: list[tuple[str, ...]] = []
+        code, printed, error = self.check(notes=b"\xff", client=pulls_client(pull_bodies(self.root), asked=asked))
+        self.assertEqual((1, "", [pull_command(8)]), (code, error, asked))
         self.assertTrue(printed.startswith("BEHIND 1 entry: "), printed)
 
 
