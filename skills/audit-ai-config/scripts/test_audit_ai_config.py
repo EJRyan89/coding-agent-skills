@@ -27,6 +27,7 @@ from unittest import mock
 import audit_ai_config as audit
 import check_provenance
 import dotnet_solution
+import file_presence
 import flat_text
 import folder_walk
 import link_probe
@@ -10535,7 +10536,7 @@ class GeneratorPathTests(unittest.TestCase):
         self.assertEqual([(path, f"Generator script found: {path}") for path in audit.GENERATOR_CANDIDATES], found)
 
     def test_every_reference_that_names_a_generator_path_names_each_one(self) -> None:
-        for reference in sorted((self.SKILL_DIRECTORY / "references").glob("*.md")):
+        for reference in file_presence.matching(self.SKILL_DIRECTORY / "references", "*.md"):
             text = reference.read_text(encoding="utf-8")
             named = [candidate for candidate in audit.GENERATOR_CANDIDATES if f"`{candidate}`" in text]
             with self.subTest(reference=reference.name):

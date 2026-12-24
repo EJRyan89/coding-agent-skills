@@ -24,6 +24,7 @@ from skill_roots import sibling_scripts
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
 import atomic_file
+import file_presence
 import review_dispatch
 import review_hosts
 from presence_denial import denied as stat_denied
@@ -112,6 +113,17 @@ class RuntimePromptsTestCase(unittest.TestCase):
             ],
             runtime_prompts.problems(self.root, renderers),
         )
+
+    def test_the_copilot_fixture_holds_no_sidecar_beside_the_pull_fixture_s_files(self) -> None:
+        pull = self.root / "pull"
+        shutil.copytree(runtime_prompts.PULL_FIXTURE, pull, ignore=file_presence.sidecars)
+        beside = next(path for path in file_presence.matching(pull, "**/*") if path.is_file())
+        sidecar = beside.with_name(f"._{beside.name}")
+        sidecar.write_bytes(SIDECAR_BYTES)
+        with mock.patch.object(runtime_prompts, "PULL_FIXTURE", pull):
+            fixture = runtime_prompts.copilot_fixture(self.root / "copilot")
+        self.assertTrue((fixture / beside.relative_to(pull)).is_file())
+        self.assertFalse((fixture / sidecar.relative_to(pull)).exists())
 
     def test_a_prompt_that_still_names_the_temporary_directory_fails_and_leaves_nothing_behind(self) -> None:
         folders: list[Path] = []

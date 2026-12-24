@@ -2317,7 +2317,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 self.assertEqual("suite:design-review", specialist["profile"])
                 changed = [
                     path.relative_to(directory / "head").as_posix()
-                    for path in (directory / "head").rglob("*")
+                    for path in file_presence.matching(directory / "head", "**/*")
                     if path.is_file() and not (directory / "base" / path.relative_to(directory / "head")).is_file()
                 ]
                 self.assertEqual(changed, review_specialists.route(manifest, changed, lambda _: True)["design-review"])
@@ -2363,7 +2363,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
         seen: dict[str, tuple[str, bytes]] = {}
         for name in lending:
             base = REVIEW_PRS / name / "base"
-            for path in sorted(item for item in base.rglob("*") if item.is_file()):
+            for path in (item for item in file_presence.matching(base, "**/*") if item.is_file()):
                 relative = path.relative_to(base).as_posix()
                 first = seen.setdefault(relative, (name, path.read_bytes()))
                 with self.subTest(scenario=name, path=relative):
@@ -2381,7 +2381,9 @@ class ReviewPrsScenarioTests(unittest.TestCase):
         first, again = self.scenarios["planted-defects"].directory, self.scenarios["re-review"].directory
         for tree in ("base", "head"):
             names = sorted(
-                path.relative_to(first / tree).as_posix() for path in (first / tree).rglob("*") if path.is_file()
+                path.relative_to(first / tree).as_posix()
+                for path in file_presence.matching(first / tree, "**/*")
+                if path.is_file()
             )
             for name in names:
                 if tree == "head" and name == "store.go":
@@ -2499,7 +2501,7 @@ def base_of(scenario: Scenario) -> Path:
 
 def design_document(scenario: str) -> Path:
     """The design document a review-prs design scenario's change adds."""
-    (path,) = (REVIEW_PRS / scenario / "head" / "docs" / "design").glob("*.md")
+    (path,) = file_presence.matching(REVIEW_PRS / scenario / "head" / "docs" / "design", "*.md")
     return path.resolve()
 
 
@@ -2794,7 +2796,11 @@ class DocumentStagingTests(unittest.TestCase):
 
 
 def tree_bytes(root: Path) -> dict[str, bytes]:
-    return {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in file_presence.matching(root, "**/*")
+        if path.is_file()
+    }
 
 
 def reviewer_spec(**changes: Any) -> dict[str, Any]:
@@ -2883,6 +2889,23 @@ class ReviewerScenarioTests(unittest.TestCase):
             )
         self.assertEqual([], list(self.copies.iterdir()))
         self.assertEqual(before, tree_bytes(scenario.directory))
+
+    def test_the_copy_holds_no_sidecar_beside_the_scenario_s_files_and_keeps_any_other_dot_underscore_file(
+        self,
+    ) -> None:
+        # The session reviews the copy, so a sidecar macOS wrote into the checkout's scenario would be reviewed too.
+        (committed,) = skill_evals_scenarios.load_scenarios("review-repository", ["untested-change"])
+        directory = self.root / "scenarios" / committed.name
+        shutil.copytree(committed.directory, directory, ignore=file_presence.sidecars)
+        beside = next(path for path in file_presence.matching(directory / "head", "**/*") if path.is_file())
+        sidecars = [directory / "._head", beside.with_name(f"._{beside.name}")]
+        for sidecar in sidecars:
+            sidecar.write_bytes(SIDECAR_BYTES)
+        (directory / "._alone.md").write_bytes(SIDECAR_BYTES)
+        with skill_evals_scenarios.reviewed_fixture(dataclasses.replace(committed, directory=directory)) as fixture:
+            for sidecar in sidecars:
+                self.assertFalse((fixture / sidecar.relative_to(directory)).exists(), sidecar.name)
+            self.assertEqual(SIDECAR_BYTES, (fixture / "._alone.md").read_bytes(), "no alone.md beside it")
 
     def test_the_copy_is_made_in_the_temporary_directory_private_folder_judged(self) -> None:
         # The session reviews the copy, so another account that could swap it would choose what is reviewed.
@@ -3307,8 +3330,8 @@ class ReviewerScenarioTests(unittest.TestCase):
         # Each scoped expectation reaches its reviewer, and each finding and no_finding_above that names paths sits on
         # added lines of its fixture's change.
         scoped = set()
-        for skill_folder in skill_evals_scenarios.SCENARIO_ROOT.iterdir():
-            for folder in skill_folder.iterdir():
+        for skill_folder in file_presence.listed(skill_evals_scenarios.SCENARIO_ROOT):
+            for folder in file_presence.listed(skill_folder):
                 if not (folder / "scenario.json").is_file():
                     continue
                 spec = json.loads((folder / "scenario.json").read_text(encoding="utf-8"))
@@ -3428,7 +3451,7 @@ class ReviewerScenarioTests(unittest.TestCase):
         references = reviewer / "references"
         # A file whose stat fails is still one the run places, so the check of the checkout's files refuses it, naming
         # it as one it cannot examine, never as one the checkout lacks.
-        script = next(path for path in sorted((reviewer / "scripts").iterdir()) if path.suffix == ".py")
+        script = next(path for path in file_presence.listed(reviewer / "scripts") if path.suffix == ".py")
         declared = f"{REVIEWER_FOLDER}/scripts/{script.name}"
         rows: list[tuple[Path, bool, str]] = [
             (references, False, f"case: cannot read {references}: [Errno {errno.EACCES}] Access is denied"),
@@ -6188,7 +6211,12 @@ def test_every_specialist_of_review_repository_is_started_by_a_scenario() -> Non
 def changed_files(fixture: Path) -> list[str]:
     """Each file a fixture's head adds, removes, or changes from its base, by its path in the trees."""
     base, head = fixture / "base", fixture / "head"
-    paths = {path.relative_to(tree).as_posix() for tree in (base, head) for path in tree.rglob("*") if path.is_file()}
+    paths = {
+        path.relative_to(tree).as_posix()
+        for tree in (base, head)
+        for path in file_presence.matching(tree, "**/*")
+        if path.is_file()
+    }
     return sorted(
         path
         for path in paths
@@ -6218,7 +6246,7 @@ def test_only_python_is_held_in_review_repository_s_fixtures_and_every_python_fi
     # Validation lints and type-checks the Python under tests/, each module by its bare name, so a fixture's Python
     # would shadow this repository's module of the same name; held, it is restored only in a run's copy.
     held_ending = skill_evals_scenarios.HELD
-    files = [path for path in REVIEW_REPOSITORY.rglob("*") if path.is_file()]
+    files = [path for path in file_presence.matching(REVIEW_REPOSITORY, "**/*") if path.is_file()]
     assert [path for path in files if path.suffix == ".py"] == []
     held = [path for path in files if path.name.endswith(held_ending)]
     assert REVIEW_REPOSITORY / "write-before-refusal" / "head" / "deployer" / f"install.py{held_ending}" in held
@@ -7880,6 +7908,22 @@ def test_the_committed_synthesis_scenario_fails_a_synthesis_that_misses_a_plante
     assert failures[2:] == [None] * 4
     assert failures[1] is not None
     assert failures[1].startswith("no synthesized recommendation does; it recorded REC-")
+
+
+def test_the_synthesis_run_holds_no_sidecar_beside_the_scenario_s_files(tmp_path: Path) -> None:
+    committed = skill_evals_scenarios.load_scenarios("review-insights", ["synthesis"])[0]
+    directory = tmp_path / "scenarios" / committed.name
+    shutil.copytree(committed.directory, directory, ignore=file_presence.sidecars)
+    beside = next(path for path in file_presence.matching(directory / "archive", "**/*") if path.is_file())
+    sidecars = [directory / "archive" / "._checkout", beside.with_name(f"._{beside.name}")]
+    (directory / "archive" / "checkout").write_bytes(b"")
+    for sidecar in sidecars:
+        sidecar.write_bytes(SIDECAR_BYTES)
+    run = tmp_path / "run"
+    run.mkdir()
+    skill_evals_runs.stage_synthesis(dataclasses.replace(committed, directory=directory), run)
+    assert [sidecar for sidecar in sidecars if (run / sidecar.relative_to(directory)).exists()] == []
+    assert (run / "archive" / "checkout").read_bytes() == b""
 
 
 def test_the_synthesis_fixture_plants_its_signals_in_the_input_and_leaves_the_outside_files_out(tmp_path: Path) -> None:
