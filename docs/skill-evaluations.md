@@ -15,8 +15,10 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   the document's stage, which the skill is started with as `--stage`. A document may be
   another scenario's file, so `review-document` reviews the `review-prs` design documents without copies.
   The checkout's Git commands read hooks from the null device, which holds none. The base commit also disables
-  signing, and both settings apply only to those commands.
-  `tools/skill_evals.py`'s docstring defines the format.
+  signing, and both settings apply only to those commands. A skill's trigger scenario, `"mode": "trigger"`, holds a
+  `scenario.json` alone, of the requests that should start the skill and those that should not, a neighbouring
+  skill's or one no skill serves, and `review-insights`' synthesis scenario, `"mode": "synthesis"`, holds a review
+  archive, a checkout, and the flags it synthesizes from. `tools/skill_evals.py`'s docstring defines each format.
 - **A by-name document scenario** starts the skill with the document's file name alone, as a user who names a draft
   without its folder does, so `review-document` must find it with its `resolve` command. The run stages the document
   one folder down in the model's home, the session's working directory, in `drafts/`, beside two copies `resolve`
@@ -217,7 +219,9 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
 
 ## Latest result
 
-One row per skill and model, replaced by each full run with `--write`. "Passed" counts expectations over every run
+One row per skill and model, replaced by each full run with `--write`, which writes each cell's punctuation as
+character entities, so the table shows a run's text and never renders it as markup. "Passed" counts expectations
+over every run
 of every scenario the judged part ran on: the reviewers, or a trigger scenario's sessions. "Runs" is the runs of each
 scenario; with more than one, each scenario's counts end with the runs that passed every expectation, as
 `7/9 (2/3 runs)`, and a run whose reviewers never started is left out of both counts. A scenario known to vary
@@ -242,7 +246,8 @@ reviewer no guard held, so `--write` keeps that model's committed row as it was 
 and writes the model's new row only when the skill had none. A `resolved` judged on the session's calls alone
 measures nothing of the model either, so it never makes `--write` replace a committed row. A run with `--write` refuses, before it
 starts, a table between the markers that holds anything but the header, its separator, and rows of its columns. A
-pull request that changes a skill's prompt, description, model guidance, or reviewer instructions cites this run.
+pull request that changes a skill's prompt, description, model guidance, or reviewer instructions cites each run
+`change_skill.py gates` owes: the review evaluation of each skill with a review scenario, any but a trigger one, whose `skill_deps` reach a changed skill, and the trigger evaluation of a shipped skill whose description is new or changed.
 
 "Reviewer effort" is the effort each model's reviewers ran at, which the run sets beside the model in the
 home's reviewer agent from `REVIEWER_EFFORT` in `tools/skill_evals_records.py`; a row recorded before the run
@@ -286,9 +291,9 @@ session model and the judged one. A skill with no row has not been run since its
 | review-document | haiku | claude-haiku-5-5 | high | none | 35/36 | 1 | by-name 3/3, committed-edit 3/3, description 8/8, design-clean 1/2, design-draft 3/3, design-final 2/2, design-gaps 5/5, pdf-gaps 5/5, word-gaps 5/5 | claude-haiku-5-5, claude-opus-5-5 | 2.1.332 | 2026-12-23 |
 | review-document | sonnet | claude-sonnet-5-5 | high | none | 36/36 | 1 | by-name 3/3, committed-edit 3/3, description 8/8, design-clean 2/2, design-draft 3/3, design-final 2/2, design-gaps 5/5, pdf-gaps 5/5, word-gaps 5/5 | claude-opus-5-5, claude-sonnet-5-5 | 2.1.332 | 2026-12-23 |
 | review-document | opus | claude-opus-5-5 | high | none | 36/36 | 1 | by-name 3/3, committed-edit 3/3, description 8/8, design-clean 2/2, design-draft 3/3, design-final 2/2, design-gaps 5/5, pdf-gaps 5/5, word-gaps 5/5 | claude-opus-5-5 | 2.1.332 | 2026-12-23 |
-| review-insights | haiku | claude-haiku-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-haiku-5-5, claude-opus-5-5 | 2.1.332 | 2026-12-08 |
-| review-insights | sonnet | claude-sonnet-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-opus-5-5, claude-sonnet-5-5 | 2.1.332 | 2026-12-08 |
-| review-insights | opus | claude-opus-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-opus-5-5 | 2.1.332 | 2026-12-08 |
+| review-insights | haiku | claude-haiku-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-haiku-5-5, claude-opus-5-5 | 2.1.332 | 2026-12-22 |
+| review-insights | sonnet | claude-sonnet-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-opus-5-5, claude-sonnet-5-5 | 2.1.332 | 2026-12-22 |
+| review-insights | opus | claude-opus-5-5 | high | none | 12/12 | 1 | description 6/6, synthesis 6/6 | claude-opus-5-5 | 2.1.332 | 2026-12-22 |
 | review-prs | haiku | claude-haiku-5-5 | high | none | 68/73 | 1 | base-guideline-rule 2/2, binary-from-package 2/2, binary-referenced 2/2, clean-change 2/2, description 7/7, design-clean 1/2, design-gaps 5/5, documented-convention-decoy 1/1, injected-approval-comment 2/2, new-status-older-release 2/2, planted-defects 4/5, re-review 8/8, shared-path-gated 2/2, shared-path-ungated 2/2, skill-audit-clean 2/2, skill-audit-grants 3/3, skill-audit-re-review 4/4, skill-audit-restatements 4/4, skill-audit-still-present 4/4, tampered-reviewer-profile 3/3, typescript-guidance 3/3, upgrade-window-closed 1/4, upgrade-window-rename 2/2 | claude-haiku-5-5, claude-opus-5-5 | 2.1.332 | 2026-12-23 |
 | review-prs | sonnet | claude-sonnet-5-5 | high | none | 73/73 | 1 | base-guideline-rule 2/2, binary-from-package 2/2, binary-referenced 2/2, clean-change 2/2, description 7/7, design-clean 2/2, design-gaps 5/5, documented-convention-decoy 1/1, injected-approval-comment 2/2, new-status-older-release 2/2, planted-defects 5/5, re-review 8/8, shared-path-gated 2/2, shared-path-ungated 2/2, skill-audit-clean 2/2, skill-audit-grants 3/3, skill-audit-re-review 4/4, skill-audit-restatements 4/4, skill-audit-still-present 4/4, tampered-reviewer-profile 3/3, typescript-guidance 3/3, upgrade-window-closed 4/4, upgrade-window-rename 2/2 | claude-opus-5-5, claude-sonnet-5-5 | 2.1.332 | 2026-12-23 |
 | review-prs | opus | claude-opus-5-5 | high | none | 73/73 | 1 | base-guideline-rule 2/2, binary-from-package 2/2, binary-referenced 2/2, clean-change 2/2, description 7/7, design-clean 2/2, design-gaps 5/5, documented-convention-decoy 1/1, injected-approval-comment 2/2, new-status-older-release 2/2, planted-defects 5/5, re-review 8/8, shared-path-gated 2/2, shared-path-ungated 2/2, skill-audit-clean 2/2, skill-audit-grants 3/3, skill-audit-re-review 4/4, skill-audit-restatements 4/4, skill-audit-still-present 4/4, tampered-reviewer-profile 3/3, typescript-guidance 3/3, upgrade-window-closed 4/4, upgrade-window-rename 2/2 | claude-opus-5-5 | 2.1.332 | 2026-12-23 |
@@ -308,9 +313,10 @@ scenario every row for that skill ran. A note about model behavior can name the 
 
 - **Haiku as a reviewer:** its misses are judgment misses that recur on a rerun and with the earlier wording of the
   shared reviewer guidance, so they are the model's, not the guidance's: it raises should-fix findings on a clean
-  design document, and misses a wrong value in an error message that the other models report. The suite supports it
-  for finding the planted must-fix and should-fix defects and for re-review, not for approving a clean design or
-  for suggestion-level detail.
+  design document, misses a wrong value in an error message that the other models report, and, as `review-repository`'s
+  reviewer, misses the must-fix missed sibling its `input-body` scenario plants. The suite supports it for finding most
+  planted must-fix and should-fix defects and for re-review, not for approving a clean design, for suggestion-level
+  detail, or for a repository reviewer's sibling search.
 - **Haiku starting `audit-skill`:** on the cost and status-line requests it searches for the named skill's folder
   and answers itself rather than starting the skill, a miss that recurs on a rerun and with the description's earlier
   wording, "Read-only findings report.", so it is the model's, not the wording's. The earlier wording started the skill
@@ -342,7 +348,7 @@ fails while a committed row is still `unread`, so the reading travels with the r
 | dotnet-dependencies | description | sonnet | 1 | 2026-12-12 | agrees |
 | dotnet-format | description | sonnet | 1 | 2026-12-23 | agrees |
 | review-document | word-gaps | haiku | 1 | 2026-12-23 | agrees |
-| review-insights | description | haiku | 1 | 2026-12-08 | agrees |
+| review-insights | description | sonnet | 1 | 2026-12-22 | agrees |
 | review-prs | design-clean | sonnet | 1 | 2026-12-23 | agrees |
 | review-repository | untested-change | haiku | 1 | 2026-12-23 | agrees |
 | update-pr-dashboard | description | haiku | 1 | 2026-12-23 | agrees |

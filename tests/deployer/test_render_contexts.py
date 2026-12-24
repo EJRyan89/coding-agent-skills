@@ -269,6 +269,38 @@ class FenceTests(unittest.TestCase):
             fence + b"Under plain\n", render.render_file("s/SKILL.md", fence + b"Under {{X}}\n", {"X": "plain"})
         )
 
+    def test_a_token_in_a_fence_under_a_label_the_deployer_does_not_know_is_refused_whatever_its_value(self) -> None:
+        # Other names a reader may run as a shell, PowerShell, Python, or a batch file, an invented label, and none.
+        for label in ("shell-script", "posh", "envrc", "shellsession", "py3", "dosbatch", "winbatch", "frob", ""):
+            for value in ("plain", 'C:/a" ; echo pwned ; "'):
+                with self.subTest(label=label, value=value):
+                    with self.assertRaises(DeployError) as raised:
+                        render.render_file("s/SKILL.md", f'```{label}\ncd "{{{{X}}}}"\n```\n'.encode(), {"X": value})
+                    self.assertEqual(
+                        (
+                            "ERROR: Variable X cannot be substituted into s/SKILL.md: the deployer does not know its "
+                            "fence's label, so it cannot tell whether the fence is run",
+                            "Label the fence bash, powershell, or python if it holds commands, or text if it does not.",
+                        ),
+                        raised.exception.lines,
+                    )
+        fence = b"```posh\nGet-Item .\n```\n"
+        self.assertEqual(
+            fence + b"Under plain\n", render.render_file("s/SKILL.md", fence + b"Under {{X}}\n", {"X": "plain"})
+        )
+
+    def test_a_token_in_a_fence_labelled_as_text_renders_unchanged(self) -> None:
+        for label in ("text", "TXT", "plaintext", "markdown", "md"):
+            with self.subTest(label=label):
+                self.assertEqual(
+                    f"~~~{label}\necho O'Brien\n~~~\n".encode(),
+                    render.render_file("s/SKILL.md", f"~~~{label}\necho {{{{X}}}}\n~~~\n".encode(), {"X": "O'Brien"}),
+                )
+                self.assertEqual([(0, 2, label, "text")], self.fences(f"```{label}\necho\n```"))
+        for label in ("posh", "shell-script", ""):
+            with self.subTest(label=label):
+                self.assertEqual([(0, 2, label, "unknown")], self.fences(f"```{label}\necho\n```"))
+
     def test_an_inner_three_backtick_line_stays_in_a_four_backtick_fence(self) -> None:
         text = b"````text\n```bash\necho {{X}}\n```\n````\n"
         self.assertIn(b"echo O'Brien", render.render_file("s/SKILL.md", text, {"X": "O'Brien"}))

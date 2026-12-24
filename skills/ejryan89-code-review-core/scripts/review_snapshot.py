@@ -211,7 +211,9 @@ def _checkout_diff(
     if not _has_commit(checkout, base, services.git):
         raise PipelineError(f"{over}, and its merge base {base[:12]} is not in {checkout}")
     try:
-        with GitClient().stream(["diff", *GIT_DIFF_OPTIONS, base, head], directory=checkout) as stream:
+        with GitClient().stream(
+            ["diff", *GIT_DIFF_OPTIONS, "--end-of-options", base, head, "--"], directory=checkout
+        ) as stream:
             stream.stdin.close()
             raw = stream.read(MAX_DIFF_BYTES + 1)
             if len(raw) > MAX_DIFF_BYTES:

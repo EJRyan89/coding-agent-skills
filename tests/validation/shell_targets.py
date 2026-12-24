@@ -43,6 +43,7 @@ from command_wrappers import UNREAD_PROGRAM, find_actions, unwrapped
 from job_pool import refuse_termination, run_process
 from path_containment import posix_within
 from shell_home import user_modules_environment
+from skill_scripts import PYTHON_NAMES
 from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts, program_lines
 from toolchain import (
     VALIDATION_FLOORS,
@@ -80,11 +81,14 @@ SHELL_WORD_BREAKS = " \t\n;|&()"
 # back is placed where the value would stand.
 TOKEN_MARKER = re.compile(r"TEMPLATE_TOKEN_([0-9]+)_")
 # Python named by hand, as a word of its own, where a shipped skill writes {{PYTHON}} so that the command renders as the
-# platform names it: python on Windows and python3 elsewhere.
-HAND_WRITTEN_INTERPRETER = re.compile(r"(?<![\w./{}-])python3?(?![\w./}-])")
+# platform names it: python on Windows and python3 elsewhere. Python is read by any name skill_scripts' PYTHON_NAMES
+# gives, in any case and with or without .exe, as `Python3`, `python3.12`, `python.exe`, and `py`, since each runs on
+# some machines and not others.
+HAND_WRITTEN_PYTHON = rf"(?:{PYTHON_NAMES})(?:\.exe)?"
+HAND_WRITTEN_INTERPRETER = re.compile(rf"(?<![\w./{{}}-]){HAND_WRITTEN_PYTHON}(?![\w./}}-])", re.IGNORECASE)
 # An inline code span in a shipped skill's Markdown prose that runs Python named by hand: the interpreter, its options,
 # then what it runs. A span naming the interpreter or an option alone, such as `python -c`, names no command.
-HAND_WRITTEN_SPAN_COMMAND = re.compile(r"\s*python3?(?:\s+-\S*)*\s+[^-\s]")
+HAND_WRITTEN_SPAN_COMMAND = re.compile(rf"\s*{HAND_WRITTEN_PYTHON}(?:\s+-\S*)*\s+[^-\s]", re.IGNORECASE)
 INTERPRETER_DOC = '"Template values" in docs/adding-a-skill.md'
 # A token config.OPTIONAL_VARIABLES lets render empty, quoted as a word of its own. Windows PowerShell 5.1 drops an
 # empty argument, so the option before it takes the next one; joined to its option, as --name="{{TOKEN}}", the
@@ -143,6 +147,34 @@ def unclosed_fence_problems(root: Path, files: list[Path]) -> list[str]:
             f"{name}:{fence.opener + 1} opens a {fence.language or 'plain'} fence it never closes; close it"
             for fence in find_fences(lines)
             if fence.closer is None
+        ]
+    return problems
+
+
+def unknown_fence_label_problems(root: Path, files: list[Path]) -> list[str]:
+    """Report each fence a Markdown file opens under a label the deployer reads as neither a language nor text, and
+    each with no label, outside tests/fixtures, which are other trees.
+
+    The deployer refuses a token in such a fence, and every check that reads fences by their language passes it by,
+    ShellCheck, PSScriptAnalyzer, and the rules for executable fences among them, so a fence a reader runs would reach
+    no check under a label none of them knows.
+    """
+    problems: list[str] = []
+    for path in sorted(files, key=lambda found: found.relative_to(root).as_posix()):
+        name = path.relative_to(root).as_posix()
+        if path.suffix.casefold() != ".md" or name.startswith("tests/fixtures/"):
+            continue
+        lines = LINE_BREAK.split(path.read_text(encoding="utf-8", errors="replace"))
+        problems += [
+            f"{name}:{fence.opener + 1} opens "
+            + (
+                f"a {fence.language} fence, a label the deployer reads"
+                if fence.language
+                else "a fence with no label, which the deployer reads"
+            )
+            + " as neither a language nor text; label it with the language it holds, or text"
+            for fence in find_fences(lines)
+            if render.fence_context(fence) == render.UNKNOWN_FENCE
         ]
     return problems
 
@@ -671,9 +703,15 @@ def static_markdown_shell_check(root: Path = REPOSITORY_ROOT) -> None:
     markdown_shell_check(root, repository_files(root))
 
 
-# A ShellCheck directive that disables a check. The header deployer/render.py adds to the command examples it
-# extracts is the one sanctioned suppression, and it lives in that Python module, never in a Bash file or fence.
-SHELLCHECK_DISABLE = re.compile(r"^[ \t]*#[ \t]*shellcheck[ \t][^\n]*\bdisable[ \t]*=", re.IGNORECASE | re.MULTILINE)
+LANGUAGE_READER_ALLOWED = {
+    "SHELLCHECK_DISABLE": "finds a ShellCheck directive's `#` wherever it stands in a Bash line, which fails closed, "
+    "not a Markdown ATX heading",
+}
+# A ShellCheck directive that disables a check, wherever it stands on its line, since ShellCheck reads one after `{`,
+# `then`, or `(` as the next command's; a `#` that opens no comment, as inside a quoted word, is refused alike, which
+# fails closed. The header deployer/render.py adds to the command examples it extracts is the one sanctioned
+# suppression, and it lives in that Python module, never in a Bash file or fence.
+SHELLCHECK_DISABLE = re.compile(r"#[ \t]*shellcheck[ \t][^\n]*\bdisable[ \t]*=", re.IGNORECASE)
 # PSScriptAnalyzer's suppression attribute, under any of the names PowerShell resolves to it, wherever it stands in an
 # attribute list: first after the bracket, or after another attribute and a comma, on the same line or the next.
 SUPPRESS_MESSAGE = re.compile(r"\bSuppressMessage(?:Attribute)?\s*\(", re.IGNORECASE)
@@ -1064,6 +1102,9 @@ def shell_portability_problems(root: Path, files: list[Path]) -> list[str]:
 class ShellTargetsPolicies(unittest.TestCase):
     def test_every_markdown_fence_is_closed(self) -> None:
         self.assertEqual([], unclosed_fence_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
+
+    def test_every_markdown_fence_carries_a_label_the_deployer_reads(self) -> None:
+        self.assertEqual([], unknown_fence_label_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
 
     def test_shell_tokens_are_quoted_and_executed_by_a_fixture(self) -> None:
         self.assertEqual([], shell_token_problems(REPOSITORY_ROOT))
