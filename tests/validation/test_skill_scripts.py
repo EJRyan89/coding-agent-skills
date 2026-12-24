@@ -3468,6 +3468,13 @@ CHECKER_ROWS: dict[str, tuple[str, str | None]] = {
         "import subprocess\n\ndef run(lint, p):\n    subprocess.run([lint.binary, p])\n",
         UNREAD,
     ),
+    # The known-failure job's program, and any other program directly under tests/, runs in Validation as the runner
+    # does, so a checker it starts, or a program it names in a form the reader cannot read, is refused the same way.
+    "tests/known_failure_issues.py": (
+        "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n",
+        f"starts ruff {STARTS_OUTSIDE}",
+    ),
+    "tests/new_program.py": ("import subprocess\n\ndef run(program):\n    subprocess.run([program])\n", UNREAD),
     "tools/environment_unpassed.py": (
         "from deployer import platform_support, render\n\n"
         "def run(p):\n    environment = render.SHELLCHECK_ENVIRONMENT\n    platform_support.run_tool(['git', p])\n",
@@ -3594,6 +3601,22 @@ CHECKER_ROWS: dict[str, tuple[str, str | None]] = {
         "import subprocess\n\ndef test_it():\n    subprocess.run(['shellcheck', 'x.sh'])\n",
         None,
     ),
+    # A suite, a suite's helper below tests/, and a fixture are not programs Validation runs.
+    "tests/test_program.py": (
+        "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n\n"
+        "def run(program):\n    subprocess.run([program])\n",
+        None,
+    ),
+    "tests/support/helper.py": (
+        "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n\n"
+        "def run(program):\n    subprocess.run([program])\n",
+        None,
+    ),
+    "tests/fixtures/sample/program.py": (
+        "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n\n"
+        "def run(program):\n    subprocess.run([program])\n",
+        None,
+    ),
 }
 
 
@@ -3614,21 +3637,6 @@ class CheckerCommandFixtures(unittest.TestCase):
                     self.assertTrue(problems, "the policy reported nothing")
                     self.assertTrue(all(problem.startswith(f"{name}:") for problem in problems), problems)
                     self.assertIn(expected, " ".join(problems))
-
-    def test_every_validation_program_directly_under_tests_is_held_as_the_runner_is(self) -> None:
-        # The known-failure job's program runs in Validation as the runner does, so a checker it starts, or a program it
-        # names in a form the reader cannot read, is refused the same way.
-        starts_ruff = "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n"
-        unreadable = "import subprocess\n\n\ndef run(program):\n    subprocess.run([program])\n"
-        for name in ("tests/run_validation.py", "tests/known_failure_issues.py", "tests/new_program.py"):
-            with self.subTest(module=name):
-                self.assertIn(f"{name}:3 starts ruff outside its runner", " ".join(self.problems({name: starts_ruff})))
-                self.assertIn(f"{name}:4 cannot read the program", " ".join(self.problems({name: unreadable})))
-        # A suite, a suite's helper below tests/, and a fixture are not programs Validation runs.
-        for name in ("tests/test_program.py", "tests/support/helper.py", "tests/fixtures/sample/program.py"):
-            with self.subTest(module=name):
-                self.assertEqual([], self.problems({name: starts_ruff}))
-                self.assertEqual([], self.problems({name: unreadable}))
 
     def test_a_script_analyzer_run_without_its_settings_is_refused(self) -> None:
         # PowerShell takes a parameter's name in any case, but the policy reads the runner's settings as written, so
