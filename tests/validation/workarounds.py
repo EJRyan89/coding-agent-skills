@@ -1103,6 +1103,8 @@ def user_problems(root: Path, files: list[Path]) -> list[str]:
 # A module states an empty answer that is right beside the code, as EMPTY_LISTING_ALLOWED = {function: reason}, and
 # each repository file a policy reads by its fixed name before its listing as EMPTY_LISTING_SEEDS =
 # {function: (path, ...)}, which the probe copies from the checkout into the throwaway root.
+# Stated limit: a policy that raises on the empty listing leaves this with a note naming it rather than giving a
+# line of its own, so the check fails at the first such policy and reads the ones after it once that is fixed.
 EMPTY_LISTING_ALLOWANCE = "EMPTY_LISTING_ALLOWED"
 EMPTY_LISTING_SEEDS = "EMPTY_LISTING_SEEDS"
 POLICY_SUFFIX = "_problems"
