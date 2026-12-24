@@ -8137,6 +8137,16 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
                 warns,
             ),
             "policy after a document end": ({"agents/openai.yaml": f"other: 1\n...\npolicy:\n  {off}\n"}, warns),
+            "no top-level policy": ({"agents/openai.yaml": "interface:\n  display_name: Demo\n"}, warns),
+            "empty policy": ({"agents/openai.yaml": "policy:\n"}, warns),
+            "policy whose only key is commented out": ({"agents/openai.yaml": f"policy:\n  # {off}\n"}, warns),
+            "policy holding only a comment": ({"agents/openai.yaml": "policy: # comment\n"}, warns),
+            # Stated limits: forms the audit does not read, which keep the warning.
+            "flow policy over several lines": ({"agents/openai.yaml": f"policy: {{\n  {off}\n}}\n"}, warns),
+            "another top-level key quoted": (
+                {"agents/openai.yaml": f'"interface": {{}}\npolicy:\n  {off}\n'},
+                warns,
+            ),
             "child indented less than the first": (
                 {"agents/openai.yaml": f"policy:\n    other: 1\n  {off}\n"},
                 warns,

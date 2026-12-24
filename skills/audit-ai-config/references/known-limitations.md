@@ -14,6 +14,7 @@ The engine reports each limitation below that applies to the audited repository 
 - Codex TOML and workflow YAML use marker-only parity
 - Instruction-layering analysis is incomplete
 - Codex rules are read with Python's parser
+- A Codex policy file is read for one key
 - Copilot configuration is static, not operational
 - Frontmatter is read as simple YAML
 - Copilot projections are only provenance-checked
@@ -72,6 +73,13 @@ reported as a file that does not parse, and a `prefix_rule` whose `pattern` or `
 rather than written as a literal is reported as lacking a literal pattern. A rule that passes a field other than its
 pattern without a keyword, and `prefix_rule` reached through another name or a list, are reported as rules the audit
 does not read, even where Codex makes the rule they name.
+
+## A Codex policy file is read for one key
+
+A user-only skill's `agents/openai.yaml` is read only for `policy.allow_implicit_invocation`, through the
+repository's shared frontmatter reader, so a form that reader refuses leaves the key unread and the `WARNING` stands,
+even where YAML reads the key as `false`. Two such forms are a flow `policy` mapping written over several lines and
+another top-level key that is quoted, as in `"interface": {}`.
 
 ## Copilot configuration is static, not operational
 
