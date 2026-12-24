@@ -4044,7 +4044,9 @@ def script_contract_problems(root: Path) -> list[str]:
     return problems
 
 
-# The command each shared client runs, and the client a skill script runs it through.
+# The command each shared client runs, and the client a skill script runs it through. A program is read as one of them
+# by its name as written, after its path and .exe, so git in another case, as `Git`, is not read as git, a stated
+# limit no repository code writes: it is no declared tool, which skill_command_problems refuses.
 CLIENT_COMMANDS = {"git": "git_client.py's GitClient", "gh": "github_client.py's GitHubClient"}
 CLIENTS_DOC = '"Script results" in docs/adding-a-skill.md'
 
