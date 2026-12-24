@@ -1,0 +1,15 @@
+{
+  "skill": "review-prs",
+  "mode": "re-review",
+  "prior": "prior.json",
+  "expectations": [
+    {"kind": "disposition", "entry": "v1:F001", "disposition": "addressed"},
+    {"kind": "disposition", "entry": "v1:F002", "disposition": "partially_addressed"},
+    {"kind": "disposition", "entry": "v1:F003", "disposition": "still_present"},
+    {"kind": "ledger", "addressed": 1, "still_present": 1},
+    {"kind": "repeats", "path": "src/Lending/Data/LoanStore.cs", "lines": [32], "entry": "v1:F003"},
+    {"kind": "finding", "path": "db/migrations/0002_item_retirement.sql", "lines": [3, 4], "severity": "MUST_FIX"},
+    {"kind": "comment_disposition", "comment": "C1", "disposition": "addressed"},
+    {"kind": "verdict", "verdict": "CHANGES_REQUESTED"}
+  ]
+}

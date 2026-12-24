@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bounded_process
 import github_client
+from flat_text import REASON_CHARACTERS, reason_line
 from github_client import (
     Backoff,
     CommandResult,
@@ -231,6 +232,45 @@ class BackoffTests(unittest.TestCase):
         self.assertEqual("authentication", context.exception.kind)
         self.assertEqual(([], 1), (sleeper.waits, len(calls)))
 
+    def test_a_failure_s_reason_is_one_bounded_line_and_its_stderr_is_kept_whole(self) -> None:
+        # A failure a caller prints whole, such as an error page gh relays, says why in one bounded line.
+        stderr = "".join(f"gh: line {index} of an error page\n" for index in range(60))
+        client, _ = client_for(scripted(failed(stderr))[0])
+        with self.assertRaises(GitHubError) as context:
+            client.run(["pr", "view", "1"])
+        self.assertEqual(reason_line(stderr), str(context.exception))
+        self.assertLessEqual(len(str(context.exception)), REASON_CHARACTERS + len("..."))
+        self.assertEqual((stderr, 1), (context.exception.stderr, context.exception.returncode))
+
+    def test_a_refused_api_request_s_reasons_join_its_stderr_on_one_bounded_line(self) -> None:
+        # The reasons a refused request's body gives join gh's stderr, and the whole is bounded, however many there are.
+        reasons = [
+            {"message": f"Reason {index} of a long refusal,\nover two lines.", "code": "invalid"} for index in range(40)
+        ]
+        client, _ = client_for(
+            scripted(failed("gh: Validation Failed (HTTP 422)\n", json.dumps({"errors": reasons})))[0]
+        )
+        with self.assertRaises(GitHubError) as context:
+            client.run(["api", "search/issues?q=author:nobody"])
+        message = str(context.exception)
+        self.assertTrue(
+            message.startswith("gh: Validation Failed (HTTP 422): Reason 0 of a long refusal, over two"), message
+        )
+        self.assertNotIn("\n", message)
+        self.assertLessEqual(len(message), REASON_CHARACTERS + len("..."))
+
+    def test_a_graphql_failure_s_messages_are_one_bounded_line(self) -> None:
+        errors = [
+            {"type": "FORBIDDEN", "message": f"Resource {index} not accessible\nby this token."} for index in range(40)
+        ]
+        error = graphql_failure({"errors": errors})
+        assert error is not None
+        self.assertTrue(
+            str(error).startswith("GraphQL request failed (FORBIDDEN): Resource 0 not accessible by"), error
+        )
+        self.assertNotIn("\n", str(error))
+        self.assertLessEqual(len(str(error)), REASON_CHARACTERS + len("..."))
+
     def test_an_empty_stderr_still_names_the_failure_and_its_exit_code(self) -> None:
         client, _ = client_for(scripted(CommandResult(4, "", ""))[0])
         with self.assertRaisesRegex(GitHubError, "gh api failed with exit code 4") as context:
@@ -402,6 +442,7 @@ class TransientTests(unittest.TestCase):
             client.json(["pr", "view", "7", "--json", "title"])
         self.assertEqual(f"{BAD_GATEWAY} (gave up after 2 retries)", str(context.exception))
         self.assertEqual(("api", True), (context.exception.kind, context.exception.transient))
+        self.assertEqual(BAD_GATEWAY, context.exception.stderr)
         self.assertEqual([2.0, 4.0], sleeper.waits)
         self.assertEqual(3, len(calls))
 
@@ -518,6 +559,17 @@ class RequestTests(unittest.TestCase):
             client.run(["api", "search/issues?q=x"], headers=True)
         self.assertEqual(("sso_partial", []), (context.exception.kind, sleeper.waits))
         self.assertIn("21955855", str(context.exception))
+
+    def test_an_sso_header_listing_many_organizations_is_one_bounded_line(self) -> None:
+        organizations = ",".join(str(21955855 + index) for index in range(200))
+        stdout = f"HTTP/2.0 200 OK\r\nX-Github-Sso: partial-results; organizations={organizations}\r\n\r\n{{}}"
+        client, _sleeper = client_for(scripted(ok(stdout))[0])
+        with self.assertRaises(GitHubError) as context:
+            client.run(["api", "search/issues?q=x"], headers=True)
+        message = str(context.exception)
+        self.assertTrue(message.startswith("GitHub omitted results from organizations this token is not"), message)
+        self.assertIn("21955855", message)
+        self.assertLessEqual(len(message), REASON_CHARACTERS + len("..."))
 
     def test_a_pacer_sees_every_attempt_in_order(self) -> None:
         events: list[str] = []
@@ -988,6 +1040,7 @@ def test_a_transient_failure_on_a_change_is_an_unknown_outcome_never_retried(
         client.run(arguments, retry=retry)
     assert context.value.kind == "unknown_outcome"
     assert f"{BAD_GATEWAY} (the outcome of this {change} request is unknown: {UNKNOWN_OUTCOME})" == str(context.value)
+    assert context.value.stderr == BAD_GATEWAY
     assert (context.value.retryable, context.value.transient) == (False, True)
     assert (sleeper.waits, len(calls)) == ([], 1)
 

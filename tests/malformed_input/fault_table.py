@@ -1,12 +1,12 @@
 """The shape of the fault table test_faults.py runs: the environment faults, and one driver per command of an entry
 point that the harness runs under them.
 
-An entry point is what tests/validation/exit_tables.py finds: a module whose `__main__` block calls run_main. A
-driver names one of its commands, the arguments that run it in a throwaway fixture, the files of that fixture the
-command reads, which the file faults are placed at one at a time, the files it changes, each of which but the first
-the change faults are placed at, and whether it runs git or gh, which the git and gh faults replace. faults.py gathers
-the drivers, grouped by area in the faults_*.py modules beside it, and names each entry point or command the harness
-cannot drive, with the reason, in FAULTS_NOT_RUN.
+An entry point is what tests/validation/exit_tables.py finds: a module whose `__main__` block calls run_main. A driver
+names one of its commands, the arguments that run it in a throwaway fixture, the files of that fixture the command
+reads, which the file faults are placed at one at a time, the files it changes, each of which but the first, or the one
+file of a command that changes one, the change faults are placed at, and whether it runs git or gh, which the git and gh
+faults replace. faults.py gathers the drivers, grouped by area in the faults_*.py modules beside it, and names each
+entry point or command the harness cannot drive, with the reason, in FAULTS_NOT_RUN.
 """
 
 from __future__ import annotations
@@ -31,8 +31,9 @@ GH_FAILURE = "gh_failure"
 READ_ONLY = "read_only"
 READ_ONLY_FOLDER = "read_only_folder"
 FILE_FAULTS = (UNREADABLE, DIRECTORY, MISSING, LINK_TO_NOTHING, STAT_RAISES)
-# The faults placed at each file a command changes but the first, each one the platform reports before anything is
-# written, so a command that checks every file before its first change refuses with all of them as it found them.
+# The faults placed at each file a command changes but the first, or at its one file, each one the platform reports
+# before anything is written, so a command that checks every file before its first change refuses with all of them as it
+# found them.
 # The read-only folder fault holds on Linux and macOS alone: Windows gives a folder no permission that refuses a change
 # inside it, and its read-only attribute on a folder refuses nothing, so test_faults_unchangeable.py skips it there.
 # It and the unreadable fault are a mode, which stops any user but root, so fault_check.holds leaves their runs out for
@@ -140,14 +141,14 @@ class Driver:
     `entry` is the entry point's path from the repository root, and `command` its subcommand, or "" for one that has
     none. `arguments` are its command line, each formatted with the fixture's `{root}`, `{home}`, `{work}`, and
     `{checkout}`, the copy of this checkout a `from_checkout` driver runs from. `prepare` builds the fixture before each
-    run; `inputs` are the files below the fixture root the command reads, each run under every file fault; `changes`
-    are the files it deletes, renames, or rewrites in place, in the order it changes them, each but the first run under
-    every change fault, and watched with the rest; `git` and `gh` say it runs that program, so it is run under its
-    faults. `not_run` names each fault of its kinds it is not run under, or `<fault> <input>` for one input or changed
-    file alone, with the reason. A driver `from_checkout` runs the entry point's copy in the fixture's checkout, for a
-    command that reads the repository it lies in; `outputs` are the files and folders it would write, beside the home
-    and the work folder, which a refused run leaves as it found them. `inputs`, `changes`, and `outputs` are formatted
-    as the arguments are.
+    run; `inputs` are the files below the fixture root the command reads, each run under every file fault; `changes` are
+    the files it deletes, renames, or rewrites in place, in the order it changes them, each but the first, or the one
+    file of a command that changes one, run under every change fault, and watched with the rest; `git` and `gh` say it
+    runs that program, so it is run under its faults. `not_run` names each fault of its kinds it is not run under, or
+    `<fault> <input>` for one input or changed file alone, with the reason. A driver `from_checkout` runs the entry
+    point's copy in the fixture's checkout, for a command that reads the repository it lies in; `outputs` are the files
+    and folders it would write, beside the home and the work folder, which a refused run leaves as it found them.
+    `inputs`, `changes`, and `outputs` are formatted as the arguments are.
     """
 
     entry: str
@@ -168,8 +169,9 @@ class Driver:
     # the arguments are.
     handed_to_writer: tuple[str, ...] = ()
     # The files the command changes, in the order it changes them, each formatted as the arguments are. Each change
-    # fault is placed at each but the first, one at a time, so a command that changes a file before it checks a later
-    # one is caught, whichever later one it is; an unfaulted run must change every one (test_faults_unchangeable.py).
+    # fault is placed at each but the first, or at the one file of a command that changes one, one at a time, so a
+    # command that changes a file before it checks a later one is caught, whichever later one it is; an unfaulted run
+    # must change every one (test_faults_unchangeable.py).
     changes: tuple[str, ...] = ()
     # Each change fault the command's docstring refuses for the faulted file alone, changing the rest of `changes`,
     # as a fixer that checks each file it may write does: that file must stay as it was, a refusal line name it, and
