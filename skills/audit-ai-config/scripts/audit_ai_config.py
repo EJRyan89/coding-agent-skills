@@ -56,7 +56,7 @@ from collections.abc import Callable, Collection, Iterator
 from dataclasses import asdict, dataclass, field
 from itertools import accumulate, islice, pairwise
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, TypeGuard
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
@@ -82,6 +82,7 @@ from folder_walk import LINKED, LOOP, NESTED_CHECKOUT, SKIPPED_FOLDERS, UNEXAMIN
 from frontmatter import (
     BLANKS,
     COMMENT,
+    KEY,
     NESTED_KEY,
     SEQUENCE_ITEM,
     USER_ONLY_KEY,
@@ -1623,9 +1624,14 @@ def _codex_skill_rules(path: Path, root: Path, rel: str, values: dict[str, Front
     return findings
 
 
-POLICY_BLOCK = re.compile(r"^policy:[ \t]*(?:#.*)?\n((?:[ \t]+.*(?:\n|$)|[ \t]*(?:\n|$))*)", re.MULTILINE)
-POLICY_FLOW = re.compile(r"^policy:[ \t]*\{([^}]*)\}", re.MULTILINE)
-IMPLICIT_FALSE = re.compile(r"(?:^|[\s,{])allow_implicit_invocation:[ \t]*false\b", re.MULTILINE)
+POLICY_KEY = "policy"
+IMPLICIT_KEY = "allow_implicit_invocation"
+# The one value that settles a key as off: YAML's false, written as Codex's skills page writes it, and a comment after.
+SETTLED_FALSE = re.compile(r"false(?:[ \t]+#.*)?")
+# A one-line flow mapping, `{...}` with a comment after it, and each of its items when none holds a bracket, a brace,
+# a quote, or a comment, which is the only flow mapping read: any other is no settled spelling.
+FLOW_MAPPING = re.compile(r"\{(.*)\}(?:[ \t]+#.*)?")
+FLOW_ITEM = re.compile(r"[ \t]*([A-Za-z0-9_][A-Za-z0-9_.-]*)[ \t]*:[ \t]+([^\s,{}\[\]\"'#]+)[ \t]*")
 
 
 def _codex_implicit_invocation(root: Path, policy: Path) -> tuple[bool, str | None]:
@@ -1644,8 +1650,64 @@ def _codex_implicit_invocation(root: Path, policy: Path) -> tuple[bool, str | No
         return True, (
             f"Could not read {CODEX_METADATA} (it is not UTF-8 text), so the skill's invocation policy was not checked"
         )
-    blocks = [match.group(1) for match in (*POLICY_BLOCK.finditer(text), *POLICY_FLOW.finditer(text))]
-    return not any(IMPLICIT_FALSE.search(block) for block in blocks), None
+    return not _implicit_off(text), None
+
+
+def _implicit_off(text: str) -> bool:
+    """Whether the file settles policy's own allow_implicit_invocation key as false: the top-level keys as
+    ejryan89-skill-core's frontmatter reader reads them, then the policy mapping's own keys, never a key nested below
+    one of them or a comment. Any spelling it does not settle, a repeated key, a quoted one, or a flow mapping holding
+    more than plain items among them, reads as on, Codex's default, so the warning stands rather than a pass."""
+    try:
+        following = Frontmatter(text_lines(text)).lines(POLICY_KEY)
+    except FrontmatterError:
+        return False
+    if following is None:
+        return False
+    inline = next(
+        (
+            found.group(2) or ""
+            for line in text_lines(text)
+            if (found := KEY.match(line)) and found.group(1) == POLICY_KEY
+        ),
+        "",
+    )
+    if inline and not inline.startswith("#"):
+        flow = FLOW_MAPPING.fullmatch(inline)
+        if flow is None or any(line.strip(BLANKS) for line in following):
+            return False
+        items = [FLOW_ITEM.fullmatch(item) for item in flow.group(1).split(",")]
+        if not all(items):
+            return False
+        values = [(item.group(1), item.group(2)) for item in items if item]
+        return [value for key, value in values if key == IMPLICIT_KEY] == ["false"]
+    return _block_child_off(following)
+
+
+def _block_child_off(lines: list[str]) -> bool:
+    """Whether a block mapping's lines, as written below its key, give its own allow_implicit_invocation key, once and
+    with no line continuing it, the value false."""
+    content = [line for line in lines if line.strip(BLANKS) and not line.lstrip(" ").startswith("#")]
+    if not content:
+        return False
+    indent = len(content[0]) - len(content[0].lstrip(" "))
+    settled: list[bool] = []
+    continuing = False
+    for line in content:
+        depth = len(line) - len(line.lstrip(" "))
+        if depth < indent or line[depth] in BLANKS:
+            return False
+        if depth > indent:
+            if continuing:
+                return False  # a plain scalar continued on the next line is no boolean
+            continue
+        found = KEY.match(line[indent:])
+        if found is None:
+            return False
+        continuing = found.group(1) == IMPLICIT_KEY
+        if continuing:
+            settled.append(SETTLED_FALSE.fullmatch(found.group(2) or "") is not None)
+    return settled == [True]
 
 
 # Claude Code's sub-agents page: a project agent's name, which need not match its file, is at most 256 characters,
@@ -4956,13 +5018,34 @@ def _codex_rules(root: Path) -> list[Finding]:
         except (OSError, UnicodeError, python_reader.PythonRefused) as error:
             findings.append(Finding("ERROR", "codex-rule", rel, message=f"Could not read or parse: {error}"))
             continue
+        called = {id(node.func) for node in ast.walk(tree) if _is_prefix_rule_call(node)}
         for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "prefix_rule":
+            if _is_prefix_rule_call(node):
                 findings.extend(
                     Finding(severity, "codex-rule", rel, node.lineno, message)
                     for severity, message in _prefix_rule_problems(node)
                 )
+            elif (
+                isinstance(node, ast.Name)
+                and node.id == PREFIX_RULE
+                and isinstance(node.ctx, ast.Load)
+                and id(node) not in called
+            ):
+                findings.append(Finding("ERROR", "codex-rule", rel, node.lineno, PREFIX_RULE_UNCALLED))
     return findings
+
+
+PREFIX_RULE = "prefix_rule"
+# A rule made through another name, a list, or a function the file passes prefix_rule to is one the audit cannot read,
+# so it is never taken for no rule: an alias that allows a command would otherwise pass unseen.
+PREFIX_RULE_UNCALLED = "prefix_rule is used other than in a direct call, so the rule it makes is not read"
+PREFIX_RULE_UNPLACED = (
+    "prefix_rule gives a field without a keyword where the audit cannot tell which it is, so the rule is not read"
+)
+
+
+def _is_prefix_rule_call(node: ast.AST) -> TypeGuard[ast.Call]:
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == PREFIX_RULE
 
 
 def _literal(node: ast.expr | None) -> Any:
@@ -4976,8 +5059,16 @@ def _literal(node: ast.expr | None) -> Any:
 
 
 def _prefix_rule_problems(call: ast.Call) -> list[tuple[str, str]]:
+    """A rule's problems, its pattern read by keyword or as its one positional argument, as Codex accepts it, and its
+    other fields by keyword only."""
     keywords = {keyword.arg: keyword.value for keyword in call.keywords if keyword.arg}
-    pattern = _literal(keywords.get("pattern"))
+    if (
+        len(call.args) > 1
+        or any(isinstance(argument, ast.Starred) for argument in call.args)
+        or (call.args and "pattern" in keywords)
+    ):
+        return [("ERROR", PREFIX_RULE_UNPLACED)]
+    pattern = _literal(keywords["pattern"] if "pattern" in keywords else (call.args[0] if call.args else None))
     decision = _literal(keywords.get("decision")) if "decision" in keywords else "allow"
     if not isinstance(pattern, list) or not pattern:
         return [("ERROR", "prefix_rule needs a non-empty literal pattern list")]

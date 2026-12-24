@@ -69,7 +69,9 @@ Surface resolvers exist for Codex, Copilot CLI/app, JetBrains, cloud agent, code
 Codex writes its rules in Starlark, a Python dialect. The audit reads each `.codex/rules/*.rules` file
 with Python's parser, which never runs it, so a construct Starlark accepts and Python does not is
 reported as a file that does not parse, and a `prefix_rule` whose `pattern` or `decision` is computed
-rather than written as a literal is reported as lacking a literal pattern.
+rather than written as a literal is reported as lacking a literal pattern. A rule that passes a field other than its
+pattern without a keyword, and `prefix_rule` reached through another name or a list, are reported as rules the audit
+does not read, even where Codex makes the rule they name.
 
 ## Copilot configuration is static, not operational
 

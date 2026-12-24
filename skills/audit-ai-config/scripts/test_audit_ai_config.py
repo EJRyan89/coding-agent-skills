@@ -8045,6 +8045,43 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
             "no policy file": ({}, [("WARNING", ".agents/skills/demo/SKILL.md", warning)]),
             "block policy": ({"agents/openai.yaml": "policy:\n  allow_implicit_invocation: false\n"}, []),
             "flow policy": ({"agents/openai.yaml": "interface: {}\npolicy: {allow_implicit_invocation: false}\n"}, []),
+            "block policy with CRLF line ends": (
+                {"agents/openai.yaml": "policy:\r\n  allow_implicit_invocation: false\r\n"},
+                [],
+            ),
+            "block policy with comments and another key": (
+                {
+                    "agents/openai.yaml": "policy:  # who starts it\n  other: 1\n"
+                    "  allow_implicit_invocation: false  # user\n"
+                },
+                [],
+            ),
+            "nested flow key before the direct one": (
+                {
+                    "agents/openai.yaml": "policy:\n  extra: {allow_implicit_invocation: false}\n"
+                    "  allow_implicit_invocation: true\n"
+                },
+                [("WARNING", ".agents/skills/demo/SKILL.md", warning)],
+            ),
+            "nested block key": (
+                {"agents/openai.yaml": "policy:\n  extra:\n    allow_implicit_invocation: false\n"},
+                [("WARNING", ".agents/skills/demo/SKILL.md", warning)],
+            ),
+            "nested key in a flow policy": (
+                {"agents/openai.yaml": "policy: {extra: {allow_implicit_invocation: false}}\n"},
+                [("WARNING", ".agents/skills/demo/SKILL.md", warning)],
+            ),
+            "commented-out key": (
+                {"agents/openai.yaml": "policy:\n  # allow_implicit_invocation: false\n  other: 1\n"},
+                [("WARNING", ".agents/skills/demo/SKILL.md", warning)],
+            ),
+            "repeated key, which YAML refuses": (
+                {
+                    "agents/openai.yaml": "policy:\n  allow_implicit_invocation: false\n"
+                    "  allow_implicit_invocation: true\n"
+                },
+                [("WARNING", ".agents/skills/demo/SKILL.md", warning)],
+            ),
             "policy left on": (
                 {"agents/openai.yaml": "policy:\n  allow_implicit_invocation: true\n"},
                 [("WARNING", ".agents/skills/demo/SKILL.md", warning)],
@@ -8704,6 +8741,46 @@ class CodexConfigurationTests(unittest.TestCase):
                     "prefix_rule decision must be 'allow', 'prompt', or 'forbidden'",
                 ),
             ],
+            sorted(codex_rows({".codex/rules/default.rules": rules}), key=lambda row: row[3] or 0),
+        )
+
+    def test_a_pattern_given_first_is_read_as_one_given_by_keyword(self) -> None:
+        rules = 'prefix_rule(["rm"])\nprefix_rule(["git", "push"], decision = "prompt")\n'
+        self.assertEqual(
+            [
+                (
+                    "WARNING",
+                    "codex-rule",
+                    ".codex/rules/default.rules",
+                    1,
+                    "prefix_rule allows 'rm' to run outside the sandbox without prompting, for everyone who trusts "
+                    "this project",
+                )
+            ],
+            codex_rows({".codex/rules/default.rules": rules}),
+        )
+
+    def test_a_rule_whose_fields_the_audit_cannot_tell_apart_is_not_read(self) -> None:
+        unread = (
+            "prefix_rule gives a field without a keyword where the audit cannot tell which it is, "
+            "so the rule is not read"
+        )
+        rules = 'prefix_rule(["rm"], "forbidden")\nprefix_rule(*fields)\nprefix_rule(["rm"], pattern = ["ls"])\n'
+        self.assertEqual(
+            [("ERROR", "codex-rule", ".codex/rules/default.rules", line, unread) for line in (1, 2, 3)],
+            sorted(codex_rows({".codex/rules/default.rules": rules}), key=lambda row: row[3] or 0),
+        )
+
+    def test_prefix_rule_used_other_than_by_a_direct_call_is_not_read(self) -> None:
+        unread = "prefix_rule is used other than in a direct call, so the rule it makes is not read"
+        rules = (
+            "allow_it = prefix_rule\n"
+            'allow_it(pattern = ["rm"])\n'
+            "rules = [prefix_rule]\n"
+            'prefix_rule(pattern = ["ls"], decision = "forbidden")\n'
+        )
+        self.assertEqual(
+            [("ERROR", "codex-rule", ".codex/rules/default.rules", line, unread) for line in (1, 3)],
             sorted(codex_rows({".codex/rules/default.rules": rules}), key=lambda row: row[3] or 0),
         )
 
