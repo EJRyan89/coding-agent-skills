@@ -20,6 +20,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import command_wrappers
 import skill_scripts
 from call_tables import EVENT_LOOP
 from command_wrappers import UNREAD_PROGRAM
@@ -3652,7 +3653,7 @@ def test_bash_s_options_are_its_manual_s_invocation_letters() -> None:
     # bash's manual, Invocation: the set builtin's single-letter options and -c, -i, -l, -r, -s, and -D, and -o and -O,
     # which take an option's name; its syntax check is -n or -o noexec.
     assert frozenset("abefhkmnptuvxBCEHPT") | frozenset("cilrsD") == skill_scripts.BASH_SHORT_FLAGS
-    assert frozenset({"o", "O"}) == skill_scripts.SHELL_ARGUMENT_LETTERS
+    assert frozenset({"o", "O"}) == command_wrappers.SHELL_ARGUMENT_LETTERS
     assert (skill_scripts.BASH_SYNTAX_CHECK, skill_scripts.BASH_SYNTAX_CHECK_OPTION) == ("n", ("o", "noexec"))
     assert skill_scripts.MYPY_PROGRAMS == ("mypy", "dmypy")
 
