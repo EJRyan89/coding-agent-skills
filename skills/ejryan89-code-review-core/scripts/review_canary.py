@@ -18,7 +18,8 @@ commits both trees, byte for byte, to a throwaway repository whose origin names 
 snapshots the head from that repository's objects as it snapshots a checkout's, with the same exclusions, and reads the
 diff git computes between the two commits as GitHub would serve it. Nothing here calls GitHub. The trees' files are
 committed but for the AppleDouble `._<name>` sidecars macOS writes beside `<name>` on a FAT, exFAT, or SMB volume,
-which ejryan89-skill-core's `apple_double` recognizes and `_tree_files` leaves out.
+which ejryan89-skill-core's `apple_double` recognizes, and the `.DS_Store` Finder writes into each folder it opens,
+which its `folder_walk.is_ds_store_entry` recognizes; `_tree_files` leaves both out.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 
 import apple_double
 import file_presence
+import folder_walk
 import private_folder
 from flat_text import reason_line
 from git_client import GitClient, GitError, Runner, command_name, output_line, output_lines
@@ -197,10 +199,13 @@ def _tree_files(root: Path) -> list[tuple[str, Path]]:
     file or folder has no place in a fixture and is refused. An AppleDouble sidecar beside its file or folder, which
     macOS writes on a FAT, exFAT, or SMB volume on its own and the fixture's author never did, is left out, as
     ejryan89-skill-core's `apple_double.is_sidecar` judges it; any other `._` file, one it cannot read included, stays.
+    So is the `.DS_Store` Finder writes into each folder it opens, as `folder_walk.is_ds_store_entry` judges it; any
+    other `.DS_Store` stays.
 
     Each entry is judged from one stat of its own, without following a link, `DirEntry.stat`, reparse flag included:
     Windows answers it from the folder's listing, and Linux and macOS with one `lstat` per entry. The walk makes no
-    other file-system call per entry, but for opening the header of a `._<name>` file beside `<name>`, and the POSIX
+    other file-system call per entry, but for opening the header of a `._<name>` file beside `<name>` or of a regular
+    file named `.DS_Store`, and the POSIX
     path is built as a string rather than through pathlib."""
     file_presence.require(
         root, FixtureError, f"The fixture has no {root.name}/ tree", f"The fixture's {root.name}/ tree", folder=True
@@ -222,7 +227,7 @@ def _tree_files(root: Path) -> list[tuple[str, Path]]:
             if stat.S_ISDIR(metadata.st_mode):
                 folders.append((relative + "/", entry.path))
             elif stat.S_ISREG(metadata.st_mode):
-                if not apple_double.is_sidecar(path, names):
+                if not apple_double.is_sidecar(path, names) and not folder_walk.is_ds_store_entry(entry):
                     files.append((relative, path))
             else:
                 raise FixtureError(f"The fixture holds a link or special file: {relative}")

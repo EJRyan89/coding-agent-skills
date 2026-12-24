@@ -511,7 +511,8 @@ def owed(tree: Tree, changed: Iterable[str]) -> Owed:
 def print_gates(root: Path, base: str, client: GitClient) -> int:
     commit = output_line(client.output(["merge-base", base, "HEAD"], directory=root))
     tracked = client.output(["diff", "--name-only", "--no-renames", "-z", commit, "--"], directory=root)
-    # An untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change.
+    # An untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume, or .DS_Store Finder writes, is no
+    # change.
     untracked = git_worktrees.untracked_files(client, root)
     changed = sorted({path for path in tracked.split("\0") if path} | set(untracked))
     print(single_line(f"BASE {flat_text(base)} {commit}"))

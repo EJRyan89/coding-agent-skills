@@ -470,7 +470,8 @@ def changed_files(services: Services, root: Path, base: str, emit: Callable[[str
     )
     names |= set(git_paths(services, root, "diff", "-z", "--name-only", "HEAD", "--", "*.cs"))
     untracked = git_paths(services, root, "ls-files", "-z", "--others", "--exclude-standard", "--", "*.cs")
-    # An untracked AppleDouble sidecar macOS writes beside a file on a FAT, exFAT, or SMB volume is no changed file.
+    # An untracked AppleDouble sidecar macOS writes beside a file on a FAT, exFAT, or SMB volume, or .DS_Store Finder
+    # writes, is no changed file.
     names |= set(untracked) - file_presence.untracked_sidecars(root, untracked)
     kept: list[str] = []
     refused_any = False
