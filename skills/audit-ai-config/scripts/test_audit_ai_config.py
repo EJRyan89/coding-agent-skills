@@ -8041,6 +8041,8 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
             "Skill is user-only (disable-model-invocation: true), which Codex does not read; without "
             "agents/openai.yaml setting policy.allow_implicit_invocation: false, Codex may invoke it on its own"
         )
+        warns = [("WARNING", ".agents/skills/demo/SKILL.md", warning)]
+        off = "allow_implicit_invocation: false"
         cases: dict[str, tuple[dict[str, str | bytes], list[tuple[str, str, str]]]] = {
             "no policy file": ({}, [("WARNING", ".agents/skills/demo/SKILL.md", warning)]),
             "block policy": ({"agents/openai.yaml": "policy:\n  allow_implicit_invocation: false\n"}, []),
@@ -8081,6 +8083,63 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
                     "  allow_implicit_invocation: true\n"
                 },
                 [("WARNING", ".agents/skills/demo/SKILL.md", warning)],
+            ),
+            # Whole-document forms a YAML writer emits, each of which settles the key as the plain file does.
+            "document start": ({"agents/openai.yaml": f"---\npolicy:\n  {off}\n"}, []),
+            "document start and end": ({"agents/openai.yaml": f"---\npolicy:\n  {off}\n...\n"}, []),
+            "document start with a comment": ({"agents/openai.yaml": f"--- # metadata\npolicy:\n  {off}\n"}, []),
+            "directive and document start": ({"agents/openai.yaml": f"%YAML 1.2\n---\npolicy:\n  {off}\n"}, []),
+            "leading comment": ({"agents/openai.yaml": f"# Codex metadata\n\npolicy:\n  {off}\n"}, []),
+            "comment between top-level keys": (
+                {"agents/openai.yaml": f"interface:\n  display_name: Demo\n# who starts it\npolicy:\n  {off}\n"},
+                [],
+            ),
+            # Flow mappings of scalars, a comment beside or after them.
+            "flow policy then a comment line": ({"agents/openai.yaml": f"policy: {{{off}}}\n# done\n"}, []),
+            "flow policy with a brace in its comment": (
+                {"agents/openai.yaml": f"policy: {{{off}}} # see {{docs}}\n"},
+                [],
+            ),
+            "flow policy with a value of two words": (
+                {"agents/openai.yaml": f"policy: {{note: two words, {off}}}\n"},
+                [],
+            ),
+            "flow policy with a quoted value holding a comma": (
+                {"agents/openai.yaml": f'policy: {{note: "a, b", {off}}}\n'},
+                [],
+            ),
+            "flow policy with a brace in a quoted value, which the audit does not read": (
+                {"agents/openai.yaml": f'policy: {{note: "{{x}}", {off}}}\n'},
+                warns,
+            ),
+            "flow policy with a trailing comma": ({"agents/openai.yaml": f"policy: {{{off}, }}\n"}, []),
+            "flow policy with a quoted value holding no comma": (
+                {"agents/openai.yaml": f"policy: {{note: 'it''s on', {off}}}\n"},
+                [],
+            ),
+            "flow policy with another item first": ({"agents/openai.yaml": f"policy: {{other: 1, {off}}}\n"}, []),
+            # Spellings that set nothing off: a scalar policy, one written twice, a second document, and lines
+            # YAML refuses below a flow or block policy.
+            "scalar policy": ({"agents/openai.yaml": "policy: on\n"}, warns),
+            "flow policy then an indented line": (
+                {"agents/openai.yaml": f"policy: {{{off}}}\n  more: 1\n"},
+                warns,
+            ),
+            "flow value holding a mapping indicator": (
+                {"agents/openai.yaml": f"policy: {{note: a: b, {off}}}\n"},
+                warns,
+            ),
+            "two policy keys": ({"agents/openai.yaml": f"policy:\n  {off}\npolicy:\n  {off}\n"}, warns),
+            "second document": ({"agents/openai.yaml": f"policy:\n  {off}\n---\npolicy:\n  {off}\n"}, warns),
+            "child indented less than the first": (
+                {"agents/openai.yaml": f"policy:\n    other: 1\n  {off}\n"},
+                warns,
+            ),
+            "child starting with a tab": ({"agents/openai.yaml": f"policy:\n\t{off}\n"}, warns),
+            "child that is no key": ({"agents/openai.yaml": f"policy:\n  - item\n  {off}\n"}, warns),
+            "value continued on the next line": (
+                {"agents/openai.yaml": f"policy:\n  {off}\n    continued\n"},
+                warns,
             ),
             "policy left on": (
                 {"agents/openai.yaml": "policy:\n  allow_implicit_invocation: true\n"},

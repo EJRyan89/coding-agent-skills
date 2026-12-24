@@ -1628,10 +1628,20 @@ POLICY_KEY = "policy"
 IMPLICIT_KEY = "allow_implicit_invocation"
 # The one value that settles a key as off: YAML's false, written as Codex's skills page writes it, and a comment after.
 SETTLED_FALSE = re.compile(r"false(?:[ \t]+#.*)?")
-# A one-line flow mapping, `{...}` with a comment after it, and each of its items when none holds a bracket, a brace,
-# a quote, or a comment, which is the only flow mapping read: any other is no settled spelling.
-FLOW_MAPPING = re.compile(r"\{(.*)\}(?:[ \t]+#.*)?")
-FLOW_ITEM = re.compile(r"[ \t]*([A-Za-z0-9_][A-Za-z0-9_.-]*)[ \t]*:[ \t]+([^\s,{}\[\]\"'#]+)[ \t]*")
+# The lines that open and close a YAML document, each with a comment after it.
+DOCUMENT_START = re.compile(r"---(?:[ \t]+#.*)?")
+DOCUMENT_END = re.compile(r"\.\.\.(?:[ \t]+#.*)?")
+# A one-line flow mapping, `{...}` holding no brace, with a comment after it, which is the only flow mapping read.
+FLOW_MAPPING = re.compile(r"\{([^{}]*)\}(?:[ \t]+#.*)?")
+# One item of it, `key: value` and the comma after it, whose value is a quoted scalar or a plain one of words: a plain
+# scalar that starts with an indicator, holds a bracket or a comment, or holds `: ` is no item read, so the mapping
+# is no settled spelling.
+_PLAIN_CHARACTER = r"(?:(?!:(?:[ \t,]|$))[^\s,\[\]{}#])"
+_FLOW_VALUE = (
+    r"\"(?:[^\"\\]|\\.)*\"|'(?:[^']|'')*'"
+    rf"|(?![&*!|>%@`\"'])(?![?:-](?:[ \t,]|$)){_PLAIN_CHARACTER}+(?:[ \t]+{_PLAIN_CHARACTER}+)*"
+)
+FLOW_ITEM = re.compile(rf"[ \t]*([A-Za-z0-9_][A-Za-z0-9_.-]*)[ \t]*:[ \t]+({_FLOW_VALUE})[ \t]*(?:,|$)")
 
 
 def _codex_implicit_invocation(root: Path, policy: Path) -> tuple[bool, str | None]:
@@ -1654,40 +1664,77 @@ def _codex_implicit_invocation(root: Path, policy: Path) -> tuple[bool, str | No
 
 
 def _implicit_off(text: str) -> bool:
-    """Whether the file settles policy's own allow_implicit_invocation key as false: the top-level keys as
-    ejryan89-skill-core's frontmatter reader reads them, then the policy mapping's own keys, never a key nested below
-    one of them or a comment. Any spelling it does not settle, a repeated key, a quoted one, or a flow mapping holding
-    more than plain items among them, reads as on, Codex's default, so the warning stands rather than a pass."""
+    """Whether the file settles policy's own allow_implicit_invocation key as false: the top-level keys of its one
+    document as ejryan89-skill-core's frontmatter reader reads them, then the policy mapping's own keys, never a key
+    nested below one of them or a comment. Any spelling it does not settle, a repeated key, a quoted one, or a flow
+    mapping holding more than scalars among them, reads as on, Codex's default, so the warning stands rather than a
+    pass."""
+    lines = _document_lines(text)
     try:
-        following = Frontmatter(text_lines(text)).lines(POLICY_KEY)
+        following = Frontmatter(lines).lines(POLICY_KEY)
     except FrontmatterError:
         return False
     if following is None:
         return False
     inline = next(
-        (
-            found.group(2) or ""
-            for line in text_lines(text)
-            if (found := KEY.match(line)) and found.group(1) == POLICY_KEY
-        ),
+        (found.group(2) or "" for line in lines if (found := KEY.match(line)) and found.group(1) == POLICY_KEY),
         "",
     )
     if inline and not inline.startswith("#"):
         flow = FLOW_MAPPING.fullmatch(inline)
-        if flow is None or any(line.strip(BLANKS) for line in following):
+        if flow is None or any(_is_content(line) for line in following):
             return False
-        items = [FLOW_ITEM.fullmatch(item) for item in flow.group(1).split(",")]
-        if not all(items):
-            return False
-        values = [(item.group(1), item.group(2)) for item in items if item]
-        return [value for key, value in values if key == IMPLICIT_KEY] == ["false"]
+        items = _flow_items(flow.group(1))
+        return items is not None and [value for key, value in items if key == IMPLICIT_KEY] == ["false"]
     return _block_child_off(following)
+
+
+def _document_lines(text: str) -> list[str]:
+    """The lines of the file's YAML document: after the directives, comments, and blank lines before a `---` that
+    opens it, and before a `...` that closes it with nothing but comments and blank lines after. Any other marker
+    stays, for the frontmatter reader to refuse as a line of no key."""
+    lines = text_lines(text)
+    start = 0
+    for number, line in enumerate(lines):
+        if DOCUMENT_START.fullmatch(line):
+            start = number + 1
+            break
+        if _is_content(line) and not line.startswith("%"):
+            break
+    end = len(lines)
+    for number in range(len(lines) - 1, start - 1, -1):
+        if _is_content(lines[number]):
+            if DOCUMENT_END.fullmatch(lines[number]):
+                end = number
+            break
+    return lines[start:end]
+
+
+def _is_content(line: str) -> bool:
+    """Whether a YAML line holds more than blanks and a comment."""
+    stripped = line.strip(BLANKS)
+    return bool(stripped) and not stripped.startswith("#")
+
+
+def _flow_items(body: str) -> list[tuple[str, str]] | None:
+    """Each `key: value` of a one-line flow mapping's body, a trailing comma allowed, or None when any part of it is
+    no item FLOW_ITEM reads."""
+    body = body.rstrip(BLANKS)
+    items: list[tuple[str, str]] = []
+    position = 0
+    while position < len(body):
+        found = FLOW_ITEM.match(body, position)
+        if found is None:
+            return None
+        items.append((found.group(1), found.group(2)))
+        position = found.end()
+    return items
 
 
 def _block_child_off(lines: list[str]) -> bool:
     """Whether a block mapping's lines, as written below its key, give its own allow_implicit_invocation key, once and
     with no line continuing it, the value false."""
-    content = [line for line in lines if line.strip(BLANKS) and not line.lstrip(" ").startswith("#")]
+    content = [line for line in lines if _is_content(line)]
     if not content:
         return False
     indent = len(content[0]) - len(content[0].lstrip(" "))
