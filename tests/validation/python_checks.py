@@ -4791,7 +4791,9 @@ def _git_words(elements: Sequence[ast.expr]) -> tuple[str, list[str | None]] | N
     """The git subcommand a sequence of arguments starts, and every word after it, None for one known only at run
     time, or None when it starts none: the first string that is not git itself, an option of git's own, or that
     option's value; or, for a first string that names git's dashed program, as git-ls-files, the subcommand git runs
-    it as, with none of git's own options before it."""
+    it as, with none of git's own options before it. Both are read only as written, a stated limit no repository
+    code meets: a path to either or a name ending .exe, as /usr/bin/git or git-ls-files.exe, is taken for the
+    subcommand, a dashed one as its name with .exe, so it names no listing."""
     strings = [(element.value if isinstance(element, ast.Constant) else None) for element in elements]
     first = next((place for place, value in enumerate(strings) if isinstance(value, str)), None)
     index = 0
@@ -5109,9 +5111,11 @@ class _GitOutputs:
             else:
                 elements.append(argument)
         started = _git_words(elements)
-        # A call names git by its function, or by its first argument: the literal "git" or a dashed program of git's,
-        # as "git-ls-files", or a name or attribute that says git, such as `run_tool([git, "--exec-path"])` given the
-        # path the locator found.
+        # A call names git by its function, or by its first argument: the literal "git", only as written, or a string
+        # that opens with git's dashed prefix, as "git-ls-files", whatever follows it, as "git-update-ref.exe", or a
+        # name or attribute that says git, such as `run_tool([git, "--exec-path"])` given the path the locator found. A
+        # path to git or to a dashed program, or "git.exe", is a stated limit no repository code meets: it names git
+        # only through the call's function.
         first = elements[0] if elements else None
         literal = _literal(first) if first is not None else None
         named = names_git(node.func) or (
