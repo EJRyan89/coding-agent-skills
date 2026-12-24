@@ -233,6 +233,25 @@
       {
         "page": "https://learn.chatgpt.com/docs/agent-configuration/rules",
         "passage": "A project's rules, written in Starlark, live under .codex/rules and load only when the project's .codex layer is trusted."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/hooks-reference",
+        "passage": "Copilot CLI loads a repository's hook files from .github/hooks/*.json in its root, and inline hooks from the top-level hooks field of .github/copilot/settings.json or .github/copilot/settings.local.json."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference",
+        "passage": "Copilot CLI reads a repository's settings from .github/copilot/settings.json, with personal overrides in .github/copilot/settings.local.json, and the cross-tool subset of .claude/settings.json and .claude/settings.local.json."
+      },
+      {
+        "page": "https://docs.github.com/en/copilot/concepts/customizations/lsp-servers",
+        "passage": "Copilot CLI loads a project's language servers from .github/lsp.json in the current repository, ahead of plugins and the user's own."
+      },
+      {
+        "page": "https://raw.githubusercontent.com/github/copilot-cli/main/changelog.md",
+        "passage": "Copilot CLI loads project skills from .copilot/skills/ and MCP servers from .copilot/mcp-config.json in trusted workspaces, and discovers project extensions in .github/extensions."
+      },
+      {
+        "decision": "A personal file, CLAUDE.local.md or a settings.local.json, is inventoried as any other, since committed it loads for everyone who clones the repository, but shows no runtime or surface on its own."
       }
     ],
     "layering": [
