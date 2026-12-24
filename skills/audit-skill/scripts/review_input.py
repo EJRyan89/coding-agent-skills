@@ -1,5 +1,6 @@
 """The skill-audit route's condition: measure each skill folder a pull request changes, held to the review's source
-snapshot, and write the measurements that lie on a line the change adds, for the skill-audit reviewer to judge.
+snapshot, and write the measurements that lie on a line the change adds, with their context, and a skill's context
+alone when the change adds a line to its Markdown, for the skill-audit reviewer to judge.
 
     python -B review_input.py --source-root <snapshot>
 
@@ -170,7 +171,7 @@ FRONTMATTER = "frontmatter"  # the skill's frontmatter
 FRONTMATTER_OR_METADATA = "frontmatter-or-metadata"  # the frontmatter, or deploy-meta/<name>.json
 SKILL_FILE = "skill-file"  # the skill's SKILL.md, whole
 DOCUMENT = "document"  # WORD <count> <path below the skill>, that file whole
-CONTEXT = "context"  # kept beside a kept line of the same skill
+CONTEXT = "context"  # kept beside a kept line of the same skill, or when the change adds a line to its main or a doc
 DROPPED = "dropped"  # never kept
 WITHHELD = "withheld"  # WITHHELD <bucket> <path> <reason>: lines the confinement withheld, reported unaudited
 UNMEASURED = "unmeasured"  # a line saying a file or the skill could not be measured, reported unaudited
