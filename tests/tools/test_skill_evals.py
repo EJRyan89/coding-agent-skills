@@ -2890,6 +2890,23 @@ class ReviewerScenarioTests(unittest.TestCase):
         self.assertEqual([], list(self.copies.iterdir()))
         self.assertEqual(before, tree_bytes(scenario.directory))
 
+    def test_the_copy_holds_no_sidecar_beside_the_scenario_s_files_and_keeps_any_other_dot_underscore_file(
+        self,
+    ) -> None:
+        # The session reviews the copy, so a sidecar macOS wrote into the checkout's scenario would be reviewed too.
+        (committed,) = skill_evals_scenarios.load_scenarios("review-repository", ["untested-change"])
+        directory = self.root / "scenarios" / committed.name
+        shutil.copytree(committed.directory, directory, ignore=file_presence.sidecars)
+        beside = next(path for path in file_presence.matching(directory / "head", "**/*") if path.is_file())
+        sidecars = [directory / "._head", beside.with_name(f"._{beside.name}")]
+        for sidecar in sidecars:
+            sidecar.write_bytes(SIDECAR_BYTES)
+        (directory / "._alone.md").write_bytes(SIDECAR_BYTES)
+        with skill_evals_scenarios.reviewed_fixture(dataclasses.replace(committed, directory=directory)) as fixture:
+            for sidecar in sidecars:
+                self.assertFalse((fixture / sidecar.relative_to(directory)).exists(), sidecar.name)
+            self.assertEqual(SIDECAR_BYTES, (fixture / "._alone.md").read_bytes(), "no alone.md beside it")
+
     def test_the_copy_is_made_in_the_temporary_directory_private_folder_judged(self) -> None:
         # The session reviews the copy, so another account that could swap it would choose what is reviewed.
         (scenario,) = skill_evals_scenarios.load_scenarios("review-repository", ["drifted-guide"])
@@ -7891,6 +7908,22 @@ def test_the_committed_synthesis_scenario_fails_a_synthesis_that_misses_a_plante
     assert failures[2:] == [None] * 4
     assert failures[1] is not None
     assert failures[1].startswith("no synthesized recommendation does; it recorded REC-")
+
+
+def test_the_synthesis_run_holds_no_sidecar_beside_the_scenario_s_files(tmp_path: Path) -> None:
+    committed = skill_evals_scenarios.load_scenarios("review-insights", ["synthesis"])[0]
+    directory = tmp_path / "scenarios" / committed.name
+    shutil.copytree(committed.directory, directory, ignore=file_presence.sidecars)
+    beside = next(path for path in file_presence.matching(directory / "archive", "**/*") if path.is_file())
+    sidecars = [directory / "archive" / "._checkout", beside.with_name(f"._{beside.name}")]
+    (directory / "archive" / "checkout").write_bytes(b"")
+    for sidecar in sidecars:
+        sidecar.write_bytes(SIDECAR_BYTES)
+    run = tmp_path / "run"
+    run.mkdir()
+    skill_evals_runs.stage_synthesis(dataclasses.replace(committed, directory=directory), run)
+    assert [sidecar for sidecar in sidecars if (run / sidecar.relative_to(directory)).exists()] == []
+    assert (run / "archive" / "checkout").read_bytes() == b""
 
 
 def test_the_synthesis_fixture_plants_its_signals_in_the_input_and_leaves_the_outside_files_out(tmp_path: Path) -> None:

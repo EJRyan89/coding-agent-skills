@@ -208,7 +208,7 @@ def stage_synthesis(scenario: Scenario, run: Path) -> list[str]:
     range and the repository. The fixture itself is never written."""
     period, repository = synthesis_scope(scenario)
     for folder in SYNTHESIS_FOLDERS:
-        shutil.copytree(scenario.directory / folder, run / folder)
+        shutil.copytree(scenario.directory / folder, run / folder, ignore=file_presence.sidecars)
     shutil.copyfile(scenario.directory / FLAGS, run / FLAGS)
     json_writer.write(run / SYNTHESIS_CONFIG, synthesis_config(run, repository), indent=2)
     return [*period, repository]
