@@ -1563,8 +1563,7 @@ def decide(
         raise InsightError(f"Decision must be one of: {', '.join(DECISIONS)}")
     if [category, analyzer, synthesized].count(None) != 2:
         raise InsightError("Name exactly one subject: a category, an analyzer, or a synthesized title")
-    if note is not None and not note.strip():
-        raise InsightError("A decision note must not be blank")
+    _refuse_note(note)
     if decision == "accepted":
         # The store an accepted decision resolves flags in is refused before the lock makes its folder; the flags it
         # resolves are read again under the lock, and the store judged again there (_refuse_unchangeable_decision).
@@ -1639,6 +1638,22 @@ def _open_flags(flag_ids: list[str], services: Services) -> tuple[list[str], lis
     return [flag for flag in flag_ids if status[flag] == "open"], [flag for flag in flag_ids if status[flag] != "open"]
 
 
+def _refuse_note(note: str | None) -> None:
+    """Refuse a blank note, and one holding what review_synthesis's UNSAFE_ARGUMENT matches: SKILL.md passes the
+    user's reason back as `--note "<the user's reason>"`, where a shell expands or ends the double quotes at such a
+    character, so one that reached this script was escaped or never expanded, and the same note would not reach it
+    whole every time."""
+    if note is None:
+        return
+    if not note.strip():
+        raise InsightError("A decision note must not be blank")
+    if synthesis_stage.UNSAFE_ARGUMENT.search(note):
+        raise InsightError(
+            f"A decision note must hold no {synthesis_stage.UNSAFE_TEXT}, which the shell expands or ends its double "
+            "quotes at or a line cannot carry; restate the reason without them"
+        )
+
+
 def _resolution_text(resolution: str, note: str | None) -> str:
     return f"{resolution}: {note}" if note else resolution
 
@@ -1703,8 +1718,7 @@ def decide_custom(
     services = services or Services()
     if decision not in DECISIONS:
         raise InsightError(f"Decision must be one of: {', '.join(DECISIONS)}")
-    if note is not None and not note.strip():
-        raise InsightError("A decision note must not be blank")
+    _refuse_note(note)
     if decision == "accepted":
         # The store an accepted decision resolves flags in is refused before the lock makes its folder; the flags it
         # resolves are read again under the lock, and the store judged again there (_refuse_unchangeable_decision).

@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, overload, override
 from unittest import mock
 
+import file_presence
 import pytest
 from harness import REPOSITORY_ROOT, Deployment, Result, deployment, forward, tree_state
 from hypothesis import HealthCheck, configuration, settings
@@ -100,7 +101,7 @@ def hypothesis_files(folder: Path) -> dict[str, tuple[int, int]] | None:
         return None
     return {
         path.relative_to(folder).as_posix(): (path.stat().st_size, path.stat().st_mtime_ns)
-        for path in folder.rglob("*")
+        for path in file_presence.matching(folder, "**/*")
         if path.is_file()
     }
 

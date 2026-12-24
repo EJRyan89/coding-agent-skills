@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -794,6 +795,26 @@ class SidecarTests(unittest.TestCase):
         self.assertEqual(
             sorted(name for name in expected if name.endswith(".md")),
             sorted(self.names(matching(self.root, "*.md"))),
+        )
+
+    def test_sidecars_are_the_names_listed_leaves_out_so_a_copy_holds_none(self) -> None:
+        for name in ("note.md", "plain.md", "docs/inner.md"):
+            self.plant(name, b"text\n")
+        for sidecar in ("._note.md", "._docs", "docs/._inner.md", "._alone.md"):
+            self.plant(sidecar)
+        self.plant("._plain.md", b"plain text, long enough to hold a header\n")
+        self.assertEqual(
+            {"._docs", "._note.md"}, file_presence.sidecars(self.root, [path.name for path in self.root.iterdir()])
+        )
+        self.assertEqual(set(), file_presence.sidecars(self.root, ["note.md", "._alone.md"]))
+        # As shutil.copytree's ignore, folder by folder: the copy holds what listing the original gives.
+        target = tempfile.TemporaryDirectory()
+        self.addCleanup(target.cleanup)
+        copy = Path(target.name) / "copy"
+        shutil.copytree(self.root, copy, ignore=file_presence.sidecars)
+        self.assertEqual(
+            ["._alone.md", "._plain.md", "docs", "docs/inner.md", "note.md", "plain.md"],
+            sorted(path.relative_to(copy).as_posix() for path in copy.rglob("*")),
         )
 
     def test_a_dot_underscore_entry_whose_header_or_metadata_cannot_be_read_is_listed(self) -> None:
