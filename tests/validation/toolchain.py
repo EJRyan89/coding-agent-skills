@@ -17,6 +17,7 @@ import file_presence
 import json_reader
 import json_writer
 from job_pool import Terminated, program_output, refuse_termination, run_process
+from python_command_line import started_operands
 from shell_home import user_modules_environment
 from text_lines import program_lines, text_lines
 from validation_support import REPOSITORY_ROOT, continued_lines, find_fences, markdown_section, repository_files
@@ -386,6 +387,8 @@ def lock_problems(lock: str, inputs: str, shared: Mapping[str, Locked] | None = 
 # A word that runs pip: pip, pip3, or pip3.11, as a name or the last part of a path, with or without .exe, as in
 # `python -m pip`, `pip3`, or `uv pip`.
 PIP_PROGRAM = re.compile(r"(?:.*[/\\])?pip(?:3(?:\.\d+)*)?(?:\.exe)?", re.IGNORECASE)
+# The module Python's -m starts pip as, joined to -m, as `python -mpip`, or as the next word.
+PIP_MODULE = "pip"
 # What ends one command and starts the next on a line, in Bash and PowerShell: a list operator, a pipe, or `;`.
 COMMAND_BREAK = re.compile(r"&&|\|\||[;|&]")
 
@@ -438,16 +441,20 @@ def _runs_install(words: list[str]) -> bool:
 
 def pip_installs(workflow: str) -> list[tuple[int, list[str], str]]:
     """Each command of a workflow that runs pip as an install, as _runs_install reads its words, as the number of its
-    first line, the words after the pip, and the command, however its options and spacing fall, onto however many
-    lines a trailing backslash or backtick continues it, and wherever among the commands a list operator, a pipe, or
-    `;` joins on one line it stands."""
+    first line, the words after the pip, or after the -m that starts it, as started_operands reads one, and the
+    command, however its options and spacing fall, onto however many lines a trailing backslash or backtick continues
+    it, and wherever among the commands a list operator, a pipe, or `;` joins on one line it stands."""
     found: list[tuple[int, list[str], str]] = []
     for number, line in continued_lines(workflow):
         for command in COMMAND_BREAK.split(line):
             words = command.split()
-            for index, word in enumerate(words):
-                if PIP_PROGRAM.fullmatch(word.strip("'\"")) and _runs_install(words[index + 1 :]):
-                    found.append((number, words[index + 1 :], command))
+            unquoted = [word.strip("'\"") for word in words]
+            starts = [index + 1 for index, word in enumerate(unquoted) if PIP_PROGRAM.fullmatch(word)]
+            if (module := started_operands(unquoted, PIP_MODULE)) is not None:
+                starts.append(module)
+            for start in sorted(starts):
+                if _runs_install(words[start:]):
+                    found.append((number, words[start:], command))
                     break
     return found
 
@@ -515,9 +522,10 @@ def checks_hashes(words: list[str], locks: tuple[str, ...]) -> bool:
 
 
 def hash_install_problems(workflow: str, locks: tuple[str, ...]) -> list[str]:
-    """Report each line of a workflow whose pip install does not check hashes, may build a source distribution, or
-    installs anything but a lock: pip must be followed by `install --require-hashes --only-binary :all:` and then only
-    `-r <lock>` for one of `locks`, so a workflow with no locks may run no pip install at all."""
+    """Report each line of a workflow whose pip command, which may resolve or fetch a distribution as pip_installs
+    reads one, does not check hashes, may build a source distribution, or installs anything but a lock: pip must be
+    followed by `install --require-hashes --only-binary :all:` and then only `-r <lock>` for one of `locks`, so a
+    workflow with no locks may run no such pip command at all."""
     return [
         f"line {number} does not install only {list(locks)} with {HASH_CHECKED_INSTALL}: {line.strip()!r}"
         for number, words, line in pip_installs(workflow)

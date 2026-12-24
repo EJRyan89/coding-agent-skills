@@ -371,6 +371,8 @@ def test_a_workflow_installs_only_its_locks_with_hash_checking() -> None:
         pytest.param("python -mpip install ruff", True, id="-mpip install"),
         pytest.param("python -Impip install ruff", True, id="-Impip install"),
         pytest.param("python -Im pip install ruff", True, id="-Im pip install"),
+        pytest.param("python -m pip.__main__ install ruff", True, id="-m pip.__main__ install"),
+        pytest.param("python -mpip --version", False, id="-mpip --version"),
         pytest.param(
             "python -mpip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt",
             False,
@@ -385,6 +387,18 @@ def test_a_workflow_installs_only_its_locks_with_hash_checking() -> None:
         pytest.param("pip --cache-dir d list download", True, id="a resolving word after a listed subcommand"),
         pytest.param("pip --frobnicate list", True, id="a general option pip does not list"),
         pytest.param("pip --cache d list", True, id="an abbreviated general option is read as unlisted"),
+        pytest.param("pip --cache-dir=d frobnicate", True, id="--cache-dir=d before a subcommand pip does not list"),
+        pytest.param("pip -x list", True, id="a short option pip does not list"),
+        pytest.param(
+            "python -m pip install --upgrade pip setuptools wheel", True, id="an install naming pip, reported once"
+        ),
+        pytest.param(
+            "python -mpip --python pip install --require-hashes --only-binary :all: "
+            "-r requirements/requirements-dev.txt",
+            True,
+            id="the first pip the words start is read",
+        ),
+        pytest.param("pip 'list'", False, id="a quoted subcommand"),
         pytest.param("pip --version", False, id="--version"),
         pytest.param("pip list", False, id="list"),
         pytest.param("pip -qq freeze", False, id="-qq freeze"),
