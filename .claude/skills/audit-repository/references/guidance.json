@@ -947,6 +947,12 @@
       ]
     },
     {
+      "url": "https://docs.github.com/en/copilot/concepts/customizations/lsp-servers",
+      "subject": "copilot-cli",
+      "governs": "language servers: the project's .github/lsp.json, which Copilot CLI loads ahead of plugins and the user's own",
+      "read": []
+    },
+    {
       "url": "https://devguide.python.org/versions/",
       "subject": "python",
       "governs": "supported Python versions and the end of life of the Python floor",
