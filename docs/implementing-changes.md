@@ -3,7 +3,7 @@
 This is the implementation profile for this repository. The `implement-change` repository skill
 (`.claude/skills/implement-change/`) carries the generic procedure and reads every repository-specific fact from the
 sections below. `tests/tools/test_implementing_changes_profile.py` fails when a section goes missing or one it does
-not name appears. The skill that adds or changes a shipped skill, `change-skill`, builds on `implement-change`.
+not name appears. The skill that adds or changes a skill, shipped under `skills/` or repository-only under `.claude/skills/`, `change-skill`, builds on `implement-change`.
 
 ## Size gate
 
@@ -84,8 +84,8 @@ Locally, while the change takes shape, run what it directly touches:
    stops exporting. The strict runs are the ones continuous integration fails, so run that line rather than `mypy` on
    a file or the roots together.
 4. Once the title and the body are written, the checks that read them, and only those. Given without `-k`,
-   `--changed`, `--full`, or `--shard`, `--pr-title` and `--pr-body` limit the run to the title, closing-line,
-   upgrade-note, forms-considered, silent-revert, and known-failure closing checks, start no suite, and say so:
+   `--changed`, `--full`, or `--shard`, `--pr-title` and `--pr-body` limit the run to the pull-request checks, the policy classes
+   `PULL_REQUEST_POLICIES` in `tests/run_validation.py` collects, start no suite, and say so:
 
 ```powershell
 python -B tests/run_validation.py --pr-title '<title file>' --pr-body '<body file>'
@@ -206,7 +206,8 @@ with its base needs no local rerun, since continuous integration runs on the res
 
 The gates that call a model never run in continuous integration, so they stay with the author: a change to skill
 paths, `allowed-tools`, runtime adapters, or agents runs the `runtime-canary` repository skill, a change to a skill's
-prompt, description, model guidance, or reviewer instructions runs `evaluate-skill` when the skill has scenarios, and a change to a
+prompt, description, model guidance, or reviewer instructions runs each `evaluate-skill` evaluation `change_skill.py gates` owes,
+the review evaluation of each skill with a review scenario, any but a trigger one, whose `skill_deps` reach a changed skill, and the trigger evaluation of a shipped skill whose description is new or changed, and a change to a
 skill under `skills/` or `.claude/skills/` runs `audit-skill` on it. A canary run that started the real profile's
 installed copy of a skill, which no runtime keeps out of a model's reach, tested nothing: the canary prints it
 `UNCOUNTED`, runs the skill again, and judges only the last run, so the record holds every `UNCOUNTED` line beside the
@@ -547,9 +548,9 @@ issue. It reads them from `--pr-title <file>` and `--pr-body <file>` locally and
 integration, and passes when neither is given. The pull request that does the work removes the
 entry, which the suite then requires, and closes the issue. A run of its own,
 `python -B tests/known_failure_issues.py`, which loads no policy module but `tests/validation/known_failures.py`, whose
-query it runs, asks GitHub, through gh, whether each issue either list
-names is an open issue, and fails one that is not, one that is a pull request, or one gh cannot answer about; it asks
-nothing while both are empty. Continuous integration runs it in a job of its own on every run, the one job whose command is given the
+query it runs, asks GitHub, through gh, whether each issue the known
+failures, `PENDING`, and the fault drivers' `refusal_gaps` name is an open issue, and fails one that is not, one that is
+a pull request, or one gh cannot answer about; it asks nothing while every one of them is empty. Continuous integration runs it in a job of its own on every run, the one job whose command is given the
 run's read-only token, so no suite holds the token; locally it needs gh signed in only while an entry exists.
 
 Before `gh pr create`, run `git fetch origin main` and `git rebase origin/main`: onto `origin/main`, not the local

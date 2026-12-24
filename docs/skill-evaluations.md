@@ -15,8 +15,10 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   the document's stage, which the skill is started with as `--stage`. A document may be
   another scenario's file, so `review-document` reviews the `review-prs` design documents without copies.
   The checkout's Git commands read hooks from the null device, which holds none. The base commit also disables
-  signing, and both settings apply only to those commands.
-  `tools/skill_evals.py`'s docstring defines the format.
+  signing, and both settings apply only to those commands. A skill's trigger scenario, `"mode": "trigger"`, holds a
+  `scenario.json` alone, of the requests that should start the skill and those that should not, a neighbouring
+  skill's or one no skill serves, and `review-insights`' synthesis scenario, `"mode": "synthesis"`, holds a review
+  archive, a checkout, and the flags it synthesizes from. `tools/skill_evals.py`'s docstring defines each format.
 - **A by-name document scenario** starts the skill with the document's file name alone, as a user who names a draft
   without its folder does, so `review-document` must find it with its `resolve` command. The run stages the document
   one folder down in the model's home, the session's working directory, in `drafts/`, beside two copies `resolve`
@@ -242,7 +244,8 @@ reviewer no guard held, so `--write` keeps that model's committed row as it was 
 and writes the model's new row only when the skill had none. A `resolved` judged on the session's calls alone
 measures nothing of the model either, so it never makes `--write` replace a committed row. A run with `--write` refuses, before it
 starts, a table between the markers that holds anything but the header, its separator, and rows of its columns. A
-pull request that changes a skill's prompt, description, model guidance, or reviewer instructions cites this run.
+pull request that changes a skill's prompt, description, model guidance, or reviewer instructions cites each run
+`change_skill.py gates` owes: the review evaluation of each skill with a review scenario, any but a trigger one, whose `skill_deps` reach a changed skill, and the trigger evaluation of a shipped skill whose description is new or changed.
 
 "Reviewer effort" is the effort each model's reviewers ran at, which the run sets beside the model in the
 home's reviewer agent from `REVIEWER_EFFORT` in `tools/skill_evals_records.py`; a row recorded before the run
@@ -308,9 +311,10 @@ scenario every row for that skill ran. A note about model behavior can name the 
 
 - **Haiku as a reviewer:** its misses are judgment misses that recur on a rerun and with the earlier wording of the
   shared reviewer guidance, so they are the model's, not the guidance's: it raises should-fix findings on a clean
-  design document, and misses a wrong value in an error message that the other models report. The suite supports it
-  for finding the planted must-fix and should-fix defects and for re-review, not for approving a clean design or
-  for suggestion-level detail.
+  design document, misses a wrong value in an error message that the other models report, and, as `review-repository`'s
+  reviewer, misses the must-fix missed sibling its `input-body` scenario plants. The suite supports it for finding most
+  planted must-fix and should-fix defects and for re-review, not for approving a clean design, for suggestion-level
+  detail, or for a repository reviewer's sibling search.
 - **Haiku starting `audit-skill`:** on the cost and status-line requests it searches for the named skill's folder
   and answers itself rather than starting the skill, a miss that recurs on a rerun and with the description's earlier
   wording, "Read-only findings report.", so it is the model's, not the wording's. The earlier wording started the skill
