@@ -2373,7 +2373,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 self.assertEqual("suite:design-review", specialist["profile"])
                 changed = [
                     path.relative_to(directory / "head").as_posix()
-                    for path in (directory / "head").rglob("*")
+                    for path in file_presence.matching(directory / "head", "**/*")
                     if path.is_file() and not (directory / "base" / path.relative_to(directory / "head")).is_file()
                 ]
                 self.assertEqual(changed, review_specialists.route(manifest, changed, lambda _: True)["design-review"])
@@ -2419,7 +2419,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
         seen: dict[str, tuple[str, bytes]] = {}
         for name in lending:
             base = REVIEW_PRS / name / "base"
-            for path in sorted(item for item in base.rglob("*") if item.is_file()):
+            for path in (item for item in file_presence.matching(base, "**/*") if item.is_file()):
                 relative = path.relative_to(base).as_posix()
                 first = seen.setdefault(relative, (name, path.read_bytes()))
                 with self.subTest(scenario=name, path=relative):
@@ -2437,7 +2437,9 @@ class ReviewPrsScenarioTests(unittest.TestCase):
         first, again = self.scenarios["planted-defects"].directory, self.scenarios["re-review"].directory
         for tree in ("base", "head"):
             names = sorted(
-                path.relative_to(first / tree).as_posix() for path in (first / tree).rglob("*") if path.is_file()
+                path.relative_to(first / tree).as_posix()
+                for path in file_presence.matching(first / tree, "**/*")
+                if path.is_file()
             )
             for name in names:
                 if tree == "head" and name == "store.go":
@@ -2555,7 +2557,7 @@ def base_of(scenario: Scenario) -> Path:
 
 def design_document(scenario: str) -> Path:
     """The design document a review-prs design scenario's change adds."""
-    (path,) = (REVIEW_PRS / scenario / "head" / "docs" / "design").glob("*.md")
+    (path,) = file_presence.matching(REVIEW_PRS / scenario / "head" / "docs" / "design", "*.md")
     return path.resolve()
 
 
@@ -2850,7 +2852,11 @@ class DocumentStagingTests(unittest.TestCase):
 
 
 def tree_bytes(root: Path) -> dict[str, bytes]:
-    return {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in file_presence.matching(root, "**/*")
+        if path.is_file()
+    }
 
 
 def reviewer_spec(**changes: Any) -> dict[str, Any]:
@@ -2939,6 +2945,23 @@ class ReviewerScenarioTests(unittest.TestCase):
             )
         self.assertEqual([], list(self.copies.iterdir()))
         self.assertEqual(before, tree_bytes(scenario.directory))
+
+    def test_the_copy_holds_no_sidecar_beside_the_scenario_s_files_and_keeps_any_other_dot_underscore_file(
+        self,
+    ) -> None:
+        # The session reviews the copy, so a sidecar macOS wrote into the checkout's scenario would be reviewed too.
+        (committed,) = skill_evals_scenarios.load_scenarios("review-repository", ["untested-change"])
+        directory = self.root / "scenarios" / committed.name
+        shutil.copytree(committed.directory, directory, ignore=file_presence.sidecars)
+        beside = next(path for path in file_presence.matching(directory / "head", "**/*") if path.is_file())
+        sidecars = [directory / "._head", beside.with_name(f"._{beside.name}")]
+        for sidecar in sidecars:
+            sidecar.write_bytes(SIDECAR_BYTES)
+        (directory / "._alone.md").write_bytes(SIDECAR_BYTES)
+        with skill_evals_scenarios.reviewed_fixture(dataclasses.replace(committed, directory=directory)) as fixture:
+            for sidecar in sidecars:
+                self.assertFalse((fixture / sidecar.relative_to(directory)).exists(), sidecar.name)
+            self.assertEqual(SIDECAR_BYTES, (fixture / "._alone.md").read_bytes(), "no alone.md beside it")
 
     def test_the_copy_is_made_in_the_temporary_directory_private_folder_judged(self) -> None:
         # The session reviews the copy, so another account that could swap it would choose what is reviewed.
@@ -3111,6 +3134,28 @@ class ReviewerScenarioTests(unittest.TestCase):
             with self.subTest(source=source, severity=severity):
                 found = record([finding(path, 13, severity, source=source)], "CHANGES_REQUESTED", reviewers=ran)
                 failures = [expected.check(found) for expected in scenario.expectations]
+                self.assertIs(passes, failures == [None] * len(failures), failures)
+
+    def test_the_unnoted_flag_rename_takes_either_label_the_brief_allows_from_the_upgrade_notes_reviewer(self) -> None:
+        # The pull request's upgrade note is `None` over a renamed flag. The brief reads that as no entry naming the
+        # rename (Missing) or as a note that misstates it (Misstated), both SHOULD_FIX, so the scenario judges the
+        # upgrade-notes reviewer's finding, not which of the two labels it carries; another reviewer's passes nothing.
+        (scenario,) = skill_evals_scenarios.load_scenarios("review-repository", ["unnoted-flag-rename"])
+        ran = REVIEW_REPOSITORY_ROLES["unnoted-flag-rename"].split(",")
+        path = "deployer/arguments.py"
+        for source, category, severity, passes in (
+            ("upgrade-notes", "Missing upgrade note", "SHOULD_FIX", True),
+            ("upgrade-notes", "Misstated upgrade note", "SHOULD_FIX", True),
+            ("deployer + upgrade-notes", "Misstated upgrade note", "SHOULD_FIX", True),
+            ("upgrade-notes", "Misstated upgrade note", "SUGGESTION", False),
+            ("deployer", "Missing upgrade note", "SHOULD_FIX", False),
+            ("documentation-drift", "Code-document drift", "MUST_FIX", False),
+        ):
+            with self.subTest(source=source, category=category, severity=severity):
+                raised = finding(path, 12, severity, category=category, source=source)
+                failures = [
+                    expected.check(record([raised], "APPROVED", reviewers=ran)) for expected in scenario.expectations
+                ]
                 self.assertIs(passes, failures == [None] * len(failures), failures)
 
     def test_the_open_spelling_catch_alone_decides_its_scenario(self) -> None:
@@ -3363,8 +3408,8 @@ class ReviewerScenarioTests(unittest.TestCase):
         # Each scoped expectation reaches its reviewer, and each finding and no_finding_above that names paths sits on
         # added lines of its fixture's change.
         scoped = set()
-        for skill_folder in skill_evals_scenarios.SCENARIO_ROOT.iterdir():
-            for folder in skill_folder.iterdir():
+        for skill_folder in file_presence.listed(skill_evals_scenarios.SCENARIO_ROOT):
+            for folder in file_presence.listed(skill_folder):
                 if not (folder / "scenario.json").is_file():
                     continue
                 spec = json.loads((folder / "scenario.json").read_text(encoding="utf-8"))
@@ -3484,7 +3529,7 @@ class ReviewerScenarioTests(unittest.TestCase):
         references = reviewer / "references"
         # A file whose stat fails is still one the run places, so the check of the checkout's files refuses it, naming
         # it as one it cannot examine, never as one the checkout lacks.
-        script = next(path for path in sorted((reviewer / "scripts").iterdir()) if path.suffix == ".py")
+        script = next(path for path in file_presence.listed(reviewer / "scripts") if path.suffix == ".py")
         declared = f"{REVIEWER_FOLDER}/scripts/{script.name}"
         rows: list[tuple[Path, bool, str]] = [
             (references, False, f"case: cannot read {references}: [Errno {errno.EACCES}] Access is denied"),
@@ -4617,6 +4662,20 @@ def outcome(scenario: str, model: str, failure: str | None = None) -> Outcome:
     return Outcome(scenario, model, "verdict APPROVED", failure)
 
 
+def plain(text: str) -> str:
+    """`text` with each table row's cells read back through evaluation_results' cells and joined again, so a test pins
+    a written row by the text it encodes, never by markdown_line's entities."""
+    return "\n".join(
+        line if (found := evaluation_results.cells(line)) is None else f"| {' | '.join(found)} |"
+        for line in text.split("\n")
+    )
+
+
+def plain_rows(*arguments: Any) -> list[str]:
+    """skill_evals_results.result_rows' rows, each read back through plain, so a test pins a row by its text."""
+    return [plain(row) for row in skill_evals_results.result_rows(*arguments)]
+
+
 RESULTS_TEXT = "\n".join(
     [
         "# Skill evaluations",
@@ -4720,17 +4779,65 @@ class ResultsTests(unittest.TestCase):
             outcome("a", "sonnet", failed),
             outcome("b", "sonnet", "no such model"),
         ]
-        rows = skill_evals_results.result_rows(
+        rows = plain_rows(
             "review-prs", scenarios, ["haiku", "sonnet"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8)
         )
         self.assertEqual(
             [
                 "| review-prs | haiku | claude-haiku-4 | high | none | 1/2 | 1 | a 1/1, b 0/1 | claude-opus-5-5 "
                 "| 2.1.291 | 2026-10-08 |",
-                "| review-prs | sonnet | not run | high | none | 0/2 | 1 | no such model \\| here | unknown "
+                "| review-prs | sonnet | not run | high | none | 0/2 | 1 | no such model | here | unknown "
                 "| 2.1.291 | 2026-10-08 |",
             ],
             rows,
+        )
+
+    def test_a_row_reads_back_as_the_text_it_was_written_from_and_replaces_one_written_before(self) -> None:
+        # A not-run reason quoted from a runtime may hold a pipe after a backslash, a line break, and markup: the row's
+        # cells read back as that text on its one line, none renders, and its skill and model match the names, so it
+        # replaces the committed row of the skill and model, written before cells were encoded, and keeps the others.
+        reason = "denied \\| here\r\nsee <!-- x --> [a](b) @login"
+        scenarios = [
+            Scenario(skill="review-prs", name="a", directory=Path("a"), mode="initial", prior=None, expectations=())
+        ]
+        runs: dict[skill_evals_runs.RunKey, skill_evals_runs.Run] = {
+            ("a", "opus", None): skill_evals_runs.Run(None, reason, frozenset(), frozenset(), reason)
+        }
+        (row,) = skill_evals_results.result_rows(
+            "review-prs",
+            scenarios,
+            ["opus"],
+            [outcome("a", "opus", reason)],
+            runs,
+            "2.1.291",
+            datetime.date(2026, 10, 8),
+        )
+        self.assertEqual(
+            [
+                *("review-prs", "opus", "not run", "high", "none", "0/1", "1"),
+                "denied \\| here see <!-- x --> [a](b) @login",
+                *("unknown", "2.1.291", "2026-10-08"),
+            ],
+            evaluation_results.cells(row),
+        )
+        for markup in ("<!--", "](", "@login", "\\|"):
+            self.assertNotIn(markup, row)
+        written = skill_evals_results.replace_results(RESULTS_TEXT, "review-prs", [row])
+        self.assertEqual(
+            [RESULTS_TEXT.split("\n")[5], row, RESULTS_TEXT.split("\n")[7]],
+            evaluation_results.results_table(written)[2],
+        )
+
+    def test_a_sampled_row_marked_read_is_encoded_once(self) -> None:
+        sample = ("re-review-partial-fix", "haiku", 1)
+        unread = skill_evals_results.replace_sample(RESULTS_TEXT, "review-prs", sample, datetime.date(2026, 10, 8))
+        read = skill_evals_results.read_sample(unread, "review-prs", "agrees")
+        self.assertEqual(
+            [
+                ["alpha", "one", "opus", "1", "2026-01-01", "agrees"],
+                ["review-prs", "re-review-partial-fix", "haiku", "1", "2026-10-08", "agrees"],
+            ],
+            [evaluation_results.cells(row) for row in evaluation_results.samples_table(read)[2]],
         )
 
     def test_a_scenario_no_reviewer_ran_on_is_not_run_and_left_out_of_the_count(self) -> None:
@@ -4757,7 +4864,7 @@ class ResultsTests(unittest.TestCase):
             outcome("b", "haiku", "the run recorded no review"),
             outcome("c", "haiku", "the run recorded no review; timed out"),
         ]
-        rows = skill_evals_results.result_rows(
+        rows = plain_rows(
             "review-document", scenarios, ["haiku"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8)
         )
         self.assertEqual(
@@ -4788,9 +4895,7 @@ class ResultsTests(unittest.TestCase):
             for name in "abcd"
             for index in (1, 2, 3)
         ]
-        rows = skill_evals_results.result_rows(
-            "review-prs", scenarios, ["haiku"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8)
-        )
+        rows = plain_rows("review-prs", scenarios, ["haiku"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8))
         self.assertEqual(
             [
                 "| review-prs | haiku | claude-haiku-5-5 | high | none | 7/8 | 3 | a 3/3 (3/3 runs), b 2/3 (2/3 runs), "
@@ -5058,7 +5163,7 @@ class EvaluateTests(unittest.TestCase):
         )
         self.assertIn(
             "| review-prs | clean-change | sonnet | 1 | 2026-10-08 | unread |",
-            evaluation_results.samples_table(self.results.read_text(encoding="utf-8"))[2],
+            evaluation_results.samples_table(plain(self.results.read_text(encoding="utf-8")))[2],
         )
 
     def test_every_session_starts_in_its_model_s_home_made_its_own_git_root_after_the_deployment(self) -> None:
@@ -5259,7 +5364,7 @@ class EvaluateTests(unittest.TestCase):
         )
         self.assertEqual(3, len(reviewers))
         self.assertTrue(self.homes.exists())
-        written = self.results.read_text(encoding="utf-8")
+        written = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn(
             "| review-prs | haiku | claude-haiku-5-5 | high | none | 79/79 | 1 | base-guideline-rule 2/2, "
             "binary-from-package 2/2, binary-referenced 2/2, clean-change 2/2, design-clean 2/2, design-gaps 5/5, "
@@ -5471,7 +5576,7 @@ class EvaluateTests(unittest.TestCase):
             self.output[self.output.index("CITATION END") + 1 :],
         )
         self.assertTrue(self.homes.is_dir())
-        written = self.results.read_text(encoding="utf-8")
+        written = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
         self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/79 |", written)
         self.assertEqual(
@@ -5511,7 +5616,7 @@ class EvaluateTests(unittest.TestCase):
         both = f"the run recorded no review; {refused}"
         self.assertIn(f"NOT_COUNTED clean-change haiku run {json.dumps(both)}", lines)
         self.assertIn(f"FAIL review-prs clean-change haiku verdict APPROVED run {json.dumps(both)}", lines)
-        self.assertIn(f"| {both} |", self.results.read_text(encoding="utf-8"))
+        self.assertIn(f"| {both} |", plain(self.results.read_text(encoding="utf-8")))
 
     def test_a_results_file_that_cannot_be_written_fails_by_name_after_the_run_is_judged(self) -> None:
         with unwritable(self.results):
@@ -5533,7 +5638,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn("REVIEWER haiku none", lines)
         self.assertIn(
             "| review-prs | haiku | not run | high | none | 0/79 | 1 | the run recorded no review |",
-            self.results.read_text(encoding="utf-8"),
+            plain(self.results.read_text(encoding="utf-8")),
         )
 
     def test_a_write_keeps_the_committed_row_of_a_model_no_record_of_which_counted(self) -> None:
@@ -5560,7 +5665,7 @@ class EvaluateTests(unittest.TestCase):
             ["KEPT haiku", "SAMPLE clean-change sonnet", f"WROTE {runtime_canary.forward(self.results)}"],
             self.output[self.output.index("CITATION END") + 1 :],
         )
-        rows = evaluation_results.results_table(self.results.read_text(encoding="utf-8"))[2]
+        rows = evaluation_results.results_table(plain(self.results.read_text(encoding="utf-8")))[2]
         self.assertEqual(
             [
                 RESULTS_TEXT.split("\n")[5],
@@ -5622,7 +5727,7 @@ class EvaluateTests(unittest.TestCase):
             ),
             lines,
         )
-        results = self.results.read_text(encoding="utf-8")
+        results = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn(
             "| review-prs | haiku | not run | high | none | 0/79 | 1 "
             "| the run recorded no review; Claude Code exited with code 1; "
@@ -5711,7 +5816,7 @@ class EvaluateTests(unittest.TestCase):
         status, lines = self.evaluate(["--write", "--jobs", "1"], self.seams(claude), only=["design-gaps"])
         self.assertEqual(0, status, lines)
         self.assertEqual([], [line for line in lines if line.startswith(("NOT_COUNTED ", "FAIL "))])
-        rows = evaluation_results.results_table(self.results.read_text(encoding="utf-8"))[2]
+        rows = evaluation_results.results_table(plain(self.results.read_text(encoding="utf-8")))[2]
         for model in skill_evals_records.MODELS:
             with self.subTest(model=model):
                 self.assertIn(
@@ -5739,7 +5844,7 @@ class EvaluateTests(unittest.TestCase):
             with self.subTest(model=model):
                 effort = frontmatter.read(home / skill_evals_runs.REVIEWER_AGENT).string("effort")
                 self.assertEqual(skill_evals_records.REVIEWER_EFFORT[model], effort)
-        rows = evaluation_results.results_table(self.results.read_text(encoding="utf-8"))[2]
+        rows = evaluation_results.results_table(plain(self.results.read_text(encoding="utf-8")))[2]
         self.assertIn(
             "| review-prs | haiku | claude-haiku-5-5 | high | design-review: effort low | 5/5 | 1 "
             "| design-gaps 5/5 | claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
@@ -5958,7 +6063,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn(
             "| audit-skill | haiku | claude-haiku-5-5 | none | none | 7/9 | 1 | description 7/9 | claude-haiku-5-5 "
             "| 2.1.291 | 2026-10-08 |",
-            self.results.read_text(encoding="utf-8"),
+            plain(self.results.read_text(encoding="utf-8")),
         )
         for arguments, cwd, _ in claude.calls[1:]:
             self.assertEqual(skill_evals_runs.trigger_command("claude.exe", arguments[2], cwd.name), arguments)
@@ -6120,7 +6225,7 @@ def test_a_document_scenario_runs_the_skill_on_its_staged_document(scenario: str
     case.assertEqual([], [line for line in lines if line.startswith("FAIL")])
     if scenario in REVIEW_DOCUMENT_PASSES:
         case.assertIn(REVIEW_DOCUMENT_PASSES[scenario], lines)
-    written = case.results.read_text(encoding="utf-8")
+    written = plain(case.results.read_text(encoding="utf-8"))
     passed = REVIEW_DOCUMENT_EXPECTATIONS[scenario]
     case.assertIn(
         f"| review-document | haiku | claude-haiku-5-5 | high | none | {passed}/{passed} | 1 "
@@ -6212,7 +6317,7 @@ def test_a_repository_reviewer_s_scenarios_run_through_review_prs_on_copies_hold
     case.assertEqual([], [line for line in lines if line.startswith("FAIL")])
     if scenario in REVIEW_REPOSITORY_PASSES:
         case.assertIn(REVIEW_REPOSITORY_PASSES[scenario], lines)
-    written = case.results.read_text(encoding="utf-8")
+    written = plain(case.results.read_text(encoding="utf-8"))
     passed = REVIEW_REPOSITORY_EXPECTATIONS[scenario]
     for model, identifier in skill_evals_records.MODELS.items():
         case.assertIn(
@@ -6248,7 +6353,12 @@ def test_every_specialist_of_review_repository_is_started_by_a_scenario() -> Non
 def changed_files(fixture: Path) -> list[str]:
     """Each file a fixture's head adds, removes, or changes from its base, by its path in the trees."""
     base, head = fixture / "base", fixture / "head"
-    paths = {path.relative_to(tree).as_posix() for tree in (base, head) for path in tree.rglob("*") if path.is_file()}
+    paths = {
+        path.relative_to(tree).as_posix()
+        for tree in (base, head)
+        for path in file_presence.matching(tree, "**/*")
+        if path.is_file()
+    }
     return sorted(
         path
         for path in paths
@@ -6278,7 +6388,7 @@ def test_only_python_is_held_in_review_repository_s_fixtures_and_every_python_fi
     # Validation lints and type-checks the Python under tests/, each module by its bare name, so a fixture's Python
     # would shadow this repository's module of the same name; held, it is restored only in a run's copy.
     held_ending = skill_evals_scenarios.HELD
-    files = [path for path in REVIEW_REPOSITORY.rglob("*") if path.is_file()]
+    files = [path for path in file_presence.matching(REVIEW_REPOSITORY, "**/*") if path.is_file()]
     assert [path for path in files if path.suffix == ".py"] == []
     held = [path for path in files if path.name.endswith(held_ending)]
     assert REVIEW_REPOSITORY / "write-before-refusal" / "head" / "deployer" / f"install.py{held_ending}" in held
@@ -6675,13 +6785,13 @@ def test_the_sample_replaces_the_skill_s_row_unread_and_keeps_the_others_sorted(
         "| alpha | one | opus | 1 | 2026-01-01 | agrees |", "| zeta | one | opus | 1 | 2026-01-01 | agrees |"
     )
     written = skill_evals_results.replace_sample(text, "beta", ("two", "haiku", 2), datetime.date(2026, 10, 8))
-    assert written == samples_text(
+    assert plain(written) == samples_text(
         "| alpha | one | opus | 1 | 2026-01-01 | agrees |",
         "| beta | two | haiku | 2 | 2026-10-08 | unread |",
         "| zeta | one | opus | 1 | 2026-01-01 | agrees |",
     )
     again = skill_evals_results.replace_sample(written, "alpha", ("one", "haiku", None), datetime.date(2026, 10, 9))
-    assert evaluation_results.samples_table(again)[2][0] == "| alpha | one | haiku | 1 | 2026-10-09 | unread |"
+    assert plain(evaluation_results.samples_table(again)[2][0]) == "| alpha | one | haiku | 1 | 2026-10-09 | unread |"
 
 
 def test_the_samples_rows_are_ordered_by_skill_however_a_kept_row_is_spaced() -> None:
@@ -6690,7 +6800,8 @@ def test_the_samples_rows_are_ordered_by_skill_however_a_kept_row_is_spaced() ->
         "|  zeta | one | opus | 1 | 2026-01-01 | agrees |", "|alpha| one | opus | 1 | 2026-01-01 | agrees |"
     )
     written = skill_evals_results.replace_sample(text, "beta", ("two", "haiku", None), datetime.date(2026, 10, 8))
-    assert evaluation_results.samples_table(written)[2] == [
+    kept_first, beta, kept_last = evaluation_results.samples_table(written)[2]
+    assert [kept_first, plain(beta), kept_last] == [
         "|alpha| one | opus | 1 | 2026-01-01 | agrees |",
         "| beta | two | haiku | 1 | 2026-10-08 | unread |",
         "|  zeta | one | opus | 1 | 2026-01-01 | agrees |",
@@ -6719,7 +6830,7 @@ def test_a_reading_marks_the_skill_s_unread_row_once() -> None:
         "| alpha | one | opus | 1 | 2026-01-01 | agrees |", "| beta | two | haiku | 2 | 2026-10-08 | unread |"
     )
     read = skill_evals_results.read_sample(text, "beta", "disagrees")
-    assert read == samples_text(
+    assert plain(read) == samples_text(
         "| alpha | one | opus | 1 | 2026-01-01 | agrees |", "| beta | two | haiku | 2 | 2026-10-08 | disagrees |"
     )
     with pytest.raises(ScenarioError, match="beta's sampled transcript is already read: disagrees"):
@@ -6782,7 +6893,7 @@ def test_sample_read_records_the_reading_in_the_results_file_and_runs_nothing(tm
     with contextlib.redirect_stdout(output):
         status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=seams)
     assert (status, output.getvalue()) == (0, f"WROTE {runtime_canary.forward(results)}\n")
-    assert evaluation_results.samples_table(results.read_text(encoding="utf-8"))[2] == [
+    assert evaluation_results.samples_table(plain(results.read_text(encoding="utf-8")))[2] == [
         "| alpha | one | opus | 1 | 2026-01-01 | agrees |"
     ]
     output = io.StringIO()
@@ -6908,7 +7019,7 @@ def test_sample_read_takes_agrees_or_disagrees_and_nothing_else(tmp_path: Path) 
     )
     with contextlib.redirect_stdout(io.StringIO()):
         assert skill_evals.main(["alpha", "--sample-read", "disagrees"], seams=skill_evals.Seams(results=results)) == 0
-    assert evaluation_results.samples_table(results.read_text(encoding="utf-8"))[2] == [
+    assert evaluation_results.samples_table(plain(results.read_text(encoding="utf-8")))[2] == [
         "| alpha | one | opus | 1 | 2026-01-01 | disagrees |"
     ]
     # The option's entry, the last of the help, whole: its choices and then its help text, read without the wrapping.
@@ -7536,7 +7647,7 @@ def test_a_row_names_each_route_pin_its_scenarios_measured_once() -> None:
     runs: dict[skill_evals_runs.RunKey, skill_evals_runs.Run] = {
         ("a", "haiku", None): skill_evals_runs.Run({}, None, frozenset({"claude-haiku-5-5"}), frozenset())
     }
-    (row,) = skill_evals_results.result_rows(
+    (row,) = plain_rows(
         "review-prs", scenarios[:1], ["haiku"], [outcome("a", "haiku")], runs, "2.1.291", datetime.date(2026, 10, 8)
     )
     assert row == (
@@ -7942,6 +8053,22 @@ def test_the_committed_synthesis_scenario_fails_a_synthesis_that_misses_a_plante
     assert failures[1].startswith("no synthesized recommendation does; it recorded REC-")
 
 
+def test_the_synthesis_run_holds_no_sidecar_beside_the_scenario_s_files(tmp_path: Path) -> None:
+    committed = skill_evals_scenarios.load_scenarios("review-insights", ["synthesis"])[0]
+    directory = tmp_path / "scenarios" / committed.name
+    shutil.copytree(committed.directory, directory, ignore=file_presence.sidecars)
+    beside = next(path for path in file_presence.matching(directory / "archive", "**/*") if path.is_file())
+    sidecars = [directory / "archive" / "._checkout", beside.with_name(f"._{beside.name}")]
+    (directory / "archive" / "checkout").write_bytes(b"")
+    for sidecar in sidecars:
+        sidecar.write_bytes(SIDECAR_BYTES)
+    run = tmp_path / "run"
+    run.mkdir()
+    skill_evals_runs.stage_synthesis(dataclasses.replace(committed, directory=directory), run)
+    assert [sidecar for sidecar in sidecars if (run / sidecar.relative_to(directory)).exists()] == []
+    assert (run / "archive" / "checkout").read_bytes() == b""
+
+
 def test_the_synthesis_fixture_plants_its_signals_in_the_input_and_leaves_the_outside_files_out(tmp_path: Path) -> None:
     scenario = skill_evals_scenarios.load_scenarios("review-insights", ["synthesis"])[0]
     committed = tree_bytes(SYNTHESIS)
@@ -8040,7 +8167,7 @@ def test_a_synthesis_run_starts_review_insights_on_its_range_and_repository_and_
     ]
     # The fixture is copied into each run's folder, never written in place.
     assert not (SYNTHESIS / "summaries").exists()
-    written = case.results.read_text(encoding="utf-8")
+    written = plain(case.results.read_text(encoding="utf-8"))
     assert "| review-insights | haiku | claude-haiku-5-5 | high | none | 6/6 | 1 | synthesis 6/6 |" in written
 
 
@@ -8790,7 +8917,9 @@ def test_a_by_name_run_that_searched_and_recorded_no_review_fails_resolved_as_a_
     assert not [line for line in lines if line.startswith("KEPT ")]
     # No reviewer ran, but the session's judgment counts in the row: the one expectation judged, failed.
     (row,) = [
-        line for line in case.results.read_text(encoding="utf-8").splitlines() if "| review-document | haiku" in line
+        line
+        for line in plain(case.results.read_text(encoding="utf-8")).splitlines()
+        if "| review-document | haiku" in line
     ]
     assert row == (
         "| review-document | haiku | none | high | none | 0/1 | 1 | by-name 0/1 | claude-opus-5-5 | 2.1.291 "
@@ -8906,7 +9035,7 @@ def test_a_row_counts_the_resolved_judgment_of_a_run_that_started_no_reviewer(tm
         ("other", "sonnet", None): run(None, absent, frozenset(), session, absent, "run"),
     }
     outcomes = skill_evals_judging.judge([scenario, other], ["haiku", "sonnet"], skill_evals_runs.runs_source(runs))
-    rows = skill_evals_results.result_rows(
+    rows = plain_rows(
         "demo", [scenario, other], ["haiku", "sonnet"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8)
     )
     assert rows == [
@@ -9149,7 +9278,7 @@ def test_a_write_keeps_a_committed_row_whose_model_only_the_session_s_resolve_ju
         "| review-document | haiku | claude-haiku-5-5 | high | none | 3/3 | 1 | by-name 3/3 | claude-opus-5-5 "
         "| 2.1.291 | 2026-01-01 |"
     )
-    text = case.results.read_text(encoding="utf-8")
+    text = plain(case.results.read_text(encoding="utf-8"))
     header_end = text.index(evaluation_results.RESULTS_HEADER[1]) + len(evaluation_results.RESULTS_HEADER[1])
     case.results.write_text(f"{text[:header_end]}\n{committed}{text[header_end:]}", encoding="utf-8")
     claude = StubClaude(case, review=False, subagent=False)
@@ -9162,7 +9291,9 @@ def test_a_write_keeps_a_committed_row_whose_model_only_the_session_s_resolve_ju
     assert status == 1, lines
     assert f"PASS review-document by-name haiku {BY_NAME_RESOLVED}" in lines
     assert [line for line in lines if line.startswith("KEPT ")] == ["KEPT haiku"]
-    rows = [line for line in case.results.read_text(encoding="utf-8").splitlines() if "| review-document |" in line]
+    rows = [
+        line for line in plain(case.results.read_text(encoding="utf-8")).splitlines() if "| review-document |" in line
+    ]
     assert rows[0] == committed
     assert rows[1].startswith("| review-document | sonnet | none | high | none | 1/1 | 1 | by-name 1/1 |")
 
@@ -9184,9 +9315,7 @@ def test_a_run_judged_only_on_the_session_s_calls_counts_among_the_runs_only_whe
     runs[("named", "haiku", 3)] = run(None, absent, frozenset(), session, absent, "run", [RESOLVE, BUILD])
     runs[("named", "sonnet", 3)] = run(None, absent, frozenset(), session, absent, "run", [shell("ls")])
     outcomes = skill_evals_judging.judge([scenario], ["haiku", "sonnet"], skill_evals_runs.runs_source(runs), 3)
-    rows = skill_evals_results.result_rows(
-        "demo", [scenario], ["haiku", "sonnet"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8)
-    )
+    rows = plain_rows("demo", [scenario], ["haiku", "sonnet"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8))
     assert [row.split(" | ")[7] for row in rows] == ["named 5/5 (2/2 runs)", "named 4/5 (2/3 runs)"]
     # Several runs none of which started a reviewer, each passing resolve on the transcript alone, still say so.
     unreviewed: dict[skill_evals_runs.RunKey, skill_evals_runs.Run] = {
@@ -9194,9 +9323,7 @@ def test_a_run_judged_only_on_the_session_s_calls_counts_among_the_runs_only_whe
         for index in (1, 2, 3)
     }
     outcomes = skill_evals_judging.judge([scenario], ["haiku"], skill_evals_runs.runs_source(unreviewed), 3)
-    (row,) = skill_evals_results.result_rows(
-        "demo", [scenario], ["haiku"], outcomes, unreviewed, "2.1.291", datetime.date(2026, 10, 8)
-    )
+    (row,) = plain_rows("demo", [scenario], ["haiku"], outcomes, unreviewed, "2.1.291", datetime.date(2026, 10, 8))
     assert row.split(" | ")[7] == "named 3/3 (0/0 runs)"
 
 
@@ -9283,9 +9410,7 @@ def test_a_row_gives_a_steady_scenario_s_runs_and_says_which_scenario_varies(tmp
             for index in (1, 2, 3)
         ),
     ]
-    (row,) = skill_evals_results.result_rows(
-        "demo", scenarios, ["haiku"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8)
-    )
+    (row,) = plain_rows("demo", scenarios, ["haiku"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8))
     cells = row.split(" | ")
     assert (cells[5], cells[6], cells[7]) == ("3/4", "1", "steady 1/1, varying 2/3 (2/3 runs; varies)")
     # With every scenario run several times, the Runs cell is the steady scenarios' count.
@@ -9295,9 +9420,7 @@ def test_a_row_gives_a_steady_scenario_s_runs_and_says_which_scenario_varies(tmp
         for index in range(1, 6)
     }
     outcomes = [Outcome(name, "haiku", "verdict APPROVED", None, None, index) for name, _, index in runs]
-    (row,) = skill_evals_results.result_rows(
-        "demo", scenarios, ["haiku"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8)
-    )
+    (row,) = plain_rows("demo", scenarios, ["haiku"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8))
     assert row.split(" | ")[6:8] == ["5", "steady 5/5 (5/5 runs), varying 5/5 (5/5 runs; varies)"]
 
 
@@ -9312,9 +9435,7 @@ def test_a_row_of_every_scenario_marked_counts_their_runs(tmp_path: Path) -> Non
         (name, "haiku", index): run({}, None, reviewer, session) for name in ("first", "second") for index in (1, 2, 3)
     }
     outcomes = [Outcome(name, "haiku", "verdict APPROVED", None, None, index) for name, _, index in runs]
-    (row,) = skill_evals_results.result_rows(
-        "demo", scenarios, ["haiku"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8)
-    )
+    (row,) = plain_rows("demo", scenarios, ["haiku"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8))
     assert row.split(" | ")[6:8] == ["3", "first 3/3 (3/3 runs; varies), second 3/3 (3/3 runs; varies)"]
 
 
@@ -9337,9 +9458,7 @@ def test_a_marked_scenario_s_cell_is_read_back_as_one_measured_scenario(tmp_path
         **{("varying", "haiku", index): run({}, None, reviewer, session) for index in (1, 2, 3)},
     }
     outcomes = [Outcome(name, "haiku", "verdict APPROVED", None, None, index) for name, _, index in runs]
-    rows = skill_evals_results.result_rows(
-        "demo", scenarios, ["haiku"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8)
-    )
+    rows = plain_rows("demo", scenarios, ["haiku"], outcomes, runs, "2.1.291", datetime.date(2026, 10, 8))
     written = skill_evals_results.replace_results(RESULTS_TEXT, "demo", rows)
     assert evaluation_results.measured_scenarios(written, "demo") == {"steady", "varying"}
     by_scenario = rows[0].split(" | ")[7]

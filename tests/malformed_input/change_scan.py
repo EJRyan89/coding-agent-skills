@@ -31,6 +31,7 @@ from reader_scan import REPOSITORY
 
 sys.path.insert(0, str(REPOSITORY / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
 from python_names import import_aliases, qualified_name
 from suite_names import is_suite_name
 
@@ -61,7 +62,7 @@ STEP_MODULES = frozenset({"atomic_file"})
 
 def skill_modules(root: Path = REPOSITORY) -> Iterator[tuple[str, Path]]:
     """Each module of a shipped skill's scripts the scan reads, by its name: the suites and the change step aside."""
-    for path in sorted(root.glob("skills/*/scripts/*.py")):
+    for path in file_presence.matching(root, "skills/*/scripts/*.py"):
         if is_suite_name(path.name) or path.name == "conftest.py" or path.stem in STEP_MODULES:
             continue
         yield path.stem, path

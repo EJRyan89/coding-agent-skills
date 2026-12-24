@@ -224,7 +224,9 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
 
 ## Latest result
 
-One row per skill and model, replaced by each full run with `--write`. "Passed" counts expectations over every run
+One row per skill and model, replaced by each full run with `--write`, which writes each cell's punctuation as
+character entities, so the table shows a run's text and never renders it as markup. "Passed" counts expectations
+over every run
 of every scenario the judged part ran on: the reviewers, or a trigger scenario's sessions. "Runs" is the runs of each
 scenario; with more than one, each scenario's counts end with the runs that passed every expectation, as
 `7/9 (2/3 runs)`, and a run whose reviewers never started is left out of both counts. A scenario known to vary

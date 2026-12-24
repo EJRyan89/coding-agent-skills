@@ -1782,7 +1782,7 @@ def reviewed_fixture(scenario: Scenario) -> Iterator[Path]:
     copy = resolved_path(tempfile.mkdtemp(prefix="skill-evals-fixture-", dir=private_folder.temporary_directory()))
     try:
         fixture = copy / scenario.name
-        shutil.copytree(scenario.directory, fixture)
+        shutil.copytree(scenario.directory, fixture, ignore=file_presence.sidecars)
         for relative in scenario.held:
             held = fixture / relative
             held.rename(held.with_name(held.name.removesuffix(HELD)))

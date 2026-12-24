@@ -2441,6 +2441,21 @@ class AnalyzerRuleTests(unittest.TestCase):
                     self.error("known", tool, rule),
                 )
 
+    def test_a_rule_the_compiler_reads_from_a_key_spelled_outside_ascii_is_one_the_repository_configures(self) -> None:
+        # The compiler lowers the dotted capital I to i, so dotnet_diagnostic.\u0130DE0005.severity configures IDE0005.
+        for spelled in ("\u0130DE0005", "ide0005"):
+            with self.subTest(spelled=spelled):
+                self.assertIn(
+                    "names rule IDE0005, and the repository's .editorconfig or .globalconfig configures ide0005, so",
+                    self.error("known", "T", "IDE0005", tools=(), rules=[spelled]),
+                )
+
+    def test_a_long_s_spelling_of_the_sdk_s_analyzers_is_another_package_that_provides_none_of_its_rules(self) -> None:
+        # NuGet compares package ids ordinally ignoring case, under which a long s is no s.
+        lookalike = "Micro\u017foft.CodeAnalysis.NetAnalyzers"
+        self.assertNotEqual("", self.error("available", "Microsoft.CodeAnalysis.NetAnalyzers", "CA1000", (lookalike,)))
+        self.assertEqual("", self.error("available", "MICROSOFT.CODEANALYSIS.NETANALYZERS", "CA1000", self.TOOLS))
+
     def test_an_unlisted_tool_is_refused_against_the_listed_ones_in_any_case_order_or_none(self) -> None:
         tools = ("Ruff", "bandit")
         self.assertEqual(["Ruff", "bandit"], sorted(tools), "byte order puts the capitalized name first")
