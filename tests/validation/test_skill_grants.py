@@ -1256,6 +1256,41 @@ def test_a_grant_whose_tool_cannot_be_read_is_refused(pattern: str, problem: str
     assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == expected
 
 
+# A grant that runs a path under tools/ other than one tool by name, as a dot segment, a doubled slash, a .. step, or
+# a subfolder spells one, is refused, failing closed, since the shell may run a tool there whose --root the * covers.
+@pytest.mark.parametrize(
+    ("pattern", "script"),
+    [
+        pytest.param("python -B tools/./open.py *", "tools/./open.py", id="a dot segment"),
+        pytest.param("python -B tools//open.py *", "tools//open.py", id="a doubled slash"),
+        pytest.param("python -B tools/../tools/open.py *", "tools/../tools/open.py", id="a .. step"),
+        pytest.param("python -B ./tools/./open.py *", "tools/./open.py", id="./ then a dot segment"),
+        pytest.param("python -B tools/sub/open.py *", "tools/sub/open.py", id="a subfolder"),
+        pytest.param("python -m tools.sub.open *", "tools/sub/open.py", id="a subfolder's module"),
+        pytest.param("python -B tools *", "tools", id="the folder"),
+    ],
+)
+def test_a_grant_of_a_path_under_tools_that_names_no_one_tool_is_refused(
+    pattern: str, script: str, tmp_path: Path
+) -> None:
+    parser = 'import argparse\nparser = argparse.ArgumentParser()\nparser.add_argument("--root")\n'
+    write_fixture_tree(
+        tmp_path,
+        {
+            "tools/open.py": parser,
+            "tools/sub/open.py": parser,
+            ".claude/skills/star/SKILL.md": (
+                f"---\nname: star\nallowed-tools: {json.dumps([f'Bash({pattern})'])}\n---\n"
+            ),
+        },
+    )
+    assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == [
+        f".claude/skills/star/SKILL.md grants Bash({pattern}), whose * may cover {script} --root: it runs {script}, "
+        "a path under tools/ that names no one tool, so which script it runs is not known; grant the tool as "
+        f"python -B tools/<name>.py; see {GRANTS_DOC}"
+    ]
+
+
 # A repository skill's command runs the repository's own tool or test by the same reading, so a grant must cover it.
 @pytest.mark.parametrize(
     ("command", "own"),
@@ -1272,6 +1307,9 @@ def test_a_grant_whose_tool_cannot_be_read_is_refused(pattern: str, problem: str
         pytest.param("python -m pytest tests/b.py", False, id="-m starts another module"),
         pytest.param("python -B scripts/b.py", False, id="a script outside tools and tests"),
         pytest.param("gh pr view", False, id="not Python"),
+        pytest.param("python", False, id="Python alone"),
+        pytest.param("python -m", False, id="-m as the last word"),
+        pytest.param("python --", False, id="-- as the last word"),
     ],
 )
 def test_a_repository_skill_command_runs_its_own_tool_by_any_spelling(command: str, own: bool) -> None:

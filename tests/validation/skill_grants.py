@@ -76,7 +76,9 @@ SUITE_PROFILE_COPIES = "references/suite-profile"
 # its directory, and a repository skill runs the repository's tools and tests from the working tree.
 OWN_SCRIPT_COMMAND = re.compile(r"\$\{CLAUDE_SKILL_DIR\}")
 # The folders whose Python a repository skill runs as the repository's own, by its path or as a module.
-REPOSITORY_SCRIPT_FOLDERS = ("tools", "tests")
+# The folder whose scripts a grant names one by one, each as tools/<name>.py.
+TOOLS_FOLDER = "tools"
+REPOSITORY_SCRIPT_FOLDERS = (TOOLS_FOLDER, "tests")
 # The Windows launcher, which takes a version selector, as -3 or -3.11-64, before Python's own options.
 LAUNCHER = "py"
 # A repository tool a grant runs, and the option that points the tool at another directory than the checkout it runs
@@ -547,7 +549,9 @@ def root_option_problems(root: Path, skill_files: list[Path]) -> list[str]:
     deployer's skills directories included. The script is the one python_start reads the grant running; a grant
     that names a present tools/ script but whose start this does not read, one whose options python_start stops at,
     one that runs the script as its program, or one whose program is not Python, as env, uv run, or nice before it,
-    is refused, since that script may be what it runs."""
+    is refused, since that script may be what it runs; so is one that starts a path under tools/ other than one tool
+    by name, as tools/./x.py, tools//x.py, tools/../tools/x.py, or a subfolder's script, which the shell may run as a
+    tool whose --root the * covers."""
     problems: list[str] = []
     for skill_md in skill_files:
         name = skill_md.relative_to(root).as_posix()
@@ -564,6 +568,12 @@ def root_option_problems(root: Path, skill_files: list[Path]) -> list[str]:
                         f"{_unread_start(words, named, start)}, so which script it runs is not known; grant the tool "
                         f"as python -B {named}; see {GRANTS_DOC}"
                     )
+            elif _in_folders(start.script, (TOOLS_FOLDER,)) and not GRANTED_TOOL.fullmatch(start.script):
+                problems.append(
+                    f"{name} grants {tool}({pattern}), whose * may cover {start.script} {ROOT_OPTION}: it runs "
+                    f"{start.script}, a path under {TOOLS_FOLDER}/ that names no one tool, so which script it runs is "
+                    f"not known; grant the tool as python -B {TOOLS_FOLDER}/<name>.py; see {GRANTS_DOC}"
+                )
             elif (
                 GRANTED_TOOL.fullmatch(start.script)
                 and file_presence.is_present(root / start.script)
