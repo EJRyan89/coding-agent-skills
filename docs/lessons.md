@@ -1779,7 +1779,7 @@ or removed fails validation until its pattern follows it.
 - **Search for:** a mutant of a module-level `*_ALLOWED` table in the `Mutation gate` step summary; a gate or audit
   that runs a module's suites on what only a policy under `tests/validation/` reads; a new `*_ALLOWED` name with no
   `*_ALLOWANCE` constant naming it in a policy; a folder of checked code, such as the policies under
-  `tests/validation/`, that `is_gate_module` leaves out; a "Mutation survivors" comment that applied mutants by hand
+  `tests/validation/`, that `is_gate_module` leaves out; a ruling on a survivor whose mutant was applied by hand
   rather than through the gate's `unrun` step.
 - **Examples:** #1933, #1938, #2174
 
@@ -1799,9 +1799,9 @@ or removed fails validation until its pattern follows it.
   `tests/tools/test_mutation_gate.py::test_the_windows_leg_runs_an_importer_of_each_seam_module_claude_md_names`,
   `tests/tools/test_mutation_gate.py::SplitRunFixtures::test_a_mutant_that_survives_the_linux_leg_and_the_windows_leg_kills_reads_as_killed`,
   `tests/validation/test_workflows.py::test_a_mutation_job_off_its_shape_fails`
-- **Search for:** a survivor named "Linux-invisible" or "Windows-only" in a pull request's "Mutation survivors"
-  comment; a gate or canary job with one `runs-on` that judges a module importing `platform_support`, `path_keys`,
-  `link_probe`, or `device_names`; a hand-kept list of modules or suites a platform leg runs.
+- **Search for:** a survivor ruled equivalent as "Linux-invisible" or "Windows-only"; a gate or canary job with one
+  `runs-on` that judges a module importing `platform_support`, `path_keys`, `link_probe`, or `device_names`; a
+  hand-kept list of modules or suites a platform leg runs.
 - **Examples:** #1932, #1948, #1960
 
 ### A local check is the job continuous integration runs, not a cousin of it

@@ -290,7 +290,7 @@ runs those mutants alone, keeps every outcome CI gave the others, refuses any ot
 the one the mutants were made from, and a run whose gate recorded each mutant as its module's whole text, as an earlier
 release did, which only a new run of the gate replaces, writes its outcomes to `local-<leg>.json` beside the leg's as it goes, and prints
 the join's summary, naming the
-local run beside the leg, which the pull request's "Mutation survivors" comment then rules on as it would a CI run's.
+local run beside the leg, whose survivors are then ruled on as a CI run's are.
 Stopped partway, by Ctrl-C or by the machine, it keeps the outcomes it reached: its suites start in process groups of
 their own, so the interrupt reaches the gate alone and the mutants it was running end as they would have. Run it again
 and it resumes, running only what the stopped run left without a verdict, not run or errored, and its survivors and
@@ -308,9 +308,9 @@ documents or to suites that cannot reach the mutants, carries the verdict, while
 a suite that reaches them, runs the mutants again, as it must to show the kill. The summary of a finished run, or of
 the run a carried verdict names, is the record for the head it names: read it, and for a
 surviving mutant on a line the pull request changed that alters behavior a caller relies on, such as a refusal or a line
-a document or test treats as a contract, add the test that kills it, or name it with why it is equivalent, in the pull
-request's "Mutation survivors" comment once the gate has run, which may be after the merge, since the gate is not a
-required check and runs while the last `Validation` run does. A mutant that only changes text no reader depends on
+a document or test treats as a contract, add the test that kills it, or name it as equivalent, once the gate has run,
+which may be after the merge, since the gate is not a required check and runs while the last `Validation` run does,
+and copy no result into the pull request. A mutant that only changes text no reader depends on
 needs neither, and no kill ratio is copied anywhere.
 mutmut refuses Windows, so the mutants are made on Linux and run on a Linux leg for every module and on a Windows leg,
 which never runs mutmut, for each module whose behavior differs on Windows: `deployer/platform_support.py` and
@@ -566,8 +566,8 @@ session governing the work, marks it ready with `gh pr ready <number>` and arms 
 once, while the last `Validation` run does. A push after that which changes a module the gate mutates gets the gate
 again: mark the pull request a draft and ready again, with `gh pr ready <number> --undo` and then `gh pr ready
 <number>`. A push that only merges the base or changes documents does not need it. Each surviving mutant the summary
-names is ruled on once the gate has run, which may be after the merge, in the pull request's "Mutation survivors"
-comment, as [Validation](#validation) says.
+names is ruled on once the gate has run, which may be after the merge, as [Validation](#validation) says: copy no
+result into the pull request.
 
 ## Documentation
 
@@ -576,7 +576,7 @@ Each fact has one owner; update the owner in the same change.
 | Document | Owns |
 |---|---|
 | `CLAUDE.md` | Architecture, safety rules, validation and pull request rules for every agent runtime, each stated once with a pointer to the section that holds how it is enforced. |
-| `docs/design.md` | Why the repository is built as it is: the trust model, the invariants, and each decision with its reason, date, and source, and what was declined. |
+| `docs/design.md` | Why the repository is built as it is: the trust model, the invariants, and each decision with its reason and source, and what was declined. |
 | `docs/skills.md` | Each skill's reference. Generated blocks come from `python tools/skill_reference.py --write`. |
 | `README.md` | The "Included skills" table and the front-door summary. |
 | `docs/adding-a-skill.md` | The skill contract. |

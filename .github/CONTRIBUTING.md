@@ -258,7 +258,7 @@ The template's sections ask for the problem and the chosen behavior, for a `fix`
 - for a change to a skill's prompt, description, model guidance, or reviewer instructions, each `evaluate-skill` run `change_skill.py gates` owes is cited with its table, and `docs/skill-evaluations.md` holds its result;
 - for a skill change, `audit-skill` audited each changed skill from the source tree with no MUST FIX left, and any SUGGESTION left is named with why;
 - for a contract change, the body's `## Upgrade note` has an entry naming each changed contract item;
-- each surviving mutant the `Mutation gate` job's summary names on a changed line, where the mutation alters behavior a caller relies on, is killed by a new test or named with why it is equivalent, in the pull request's "Mutation survivors" comment once the gate has run, which may be after the merge: it runs when the pull request is marked ready, and its summary is the record of the head it names;
+- each surviving mutant the `Mutation gate` job's summary names on a changed line, where the mutation alters behavior a caller relies on, is killed by a new test or named as equivalent once the gate has run, which may be after the merge, and you copy no result into the pull request: the gate runs when the pull request is marked ready, and its summary is the record of the head it names;
 - documentation is updated in the same change; and
 - the diff is reviewed for personal paths, organization names, credentials, and generated artifacts.
 
