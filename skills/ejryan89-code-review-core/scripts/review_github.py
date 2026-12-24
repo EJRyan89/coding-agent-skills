@@ -27,6 +27,8 @@ from typed_fields import FieldError, FieldReader
 PULL_PAGE_SIZE = 100  # the most GitHub's REST API returns per page
 # The most commits GitHub lists of one pull request; a pull request with more has the rest left off.
 PULL_COMMITS_LISTED = 250
+# The most files GitHub lists of one commit; a commit that changes more has the rest left off.
+COMMIT_FILES_LISTED = 3000
 # The entries GitHub's contents API answers as one object that is not a file, in words: a symbolic link whose target
 # is not a file in the repository, and a submodule.
 NOT_FILE_ENTRIES = {"symlink": "symbolic link", "submodule": "submodule"}
@@ -553,7 +555,8 @@ class GitHubClient:
 
     def list_pull_commit_ids(self, repository: str, number: int) -> tuple[set[str], bool]:
         """The pull request's own commits, and whether GitHub listed them all: it lists at most PULL_COMMITS_LISTED,
-        so a list that long may be cut."""
+        so a list that long may be cut, and a pull request holds at least one commit, so an answer with no page, or
+        with a page that lists none, is not whole either."""
         repository = validate_repository_identity(repository)
         ARGUMENTS.integer(number, "pull number", minimum=1)
         pages = self.api_json(f"repos/{repository}/pulls/{number}/commits?per_page={PULL_PAGE_SIZE}", paginate=True)
@@ -563,22 +566,27 @@ class GitHubClient:
             for index, page in enumerate(listed)
             for place, commit in enumerate(page)
         }
-        return commits, sum(len(page) for page in listed) < PULL_COMMITS_LISTED
+        whole = bool(listed) and all(listed) and sum(len(page) for page in listed) < PULL_COMMITS_LISTED
+        return commits, whole
 
-    def list_path_commit_ids(self, repository: str, head: str, path: str) -> list[str]:
-        """The commits the head reaches that touched `path`, newest first, from GitHub's first page of them."""
+    def list_path_commit_ids(self, repository: str, head: str, path: str) -> tuple[list[str], bool]:
+        """The commits the head reaches that touched `path`, newest first, from GitHub's first page of them, and whether
+        that page holds them all: a full page may be cut."""
         repository = validate_repository_identity(repository)
         ARGUMENTS.hex_digest(head, "head commit", 40, 64)
         answer = self.api_json(
             f"repos/{repository}/commits?sha={head}&path={quote(path, safe='/')}&per_page={PULL_PAGE_SIZE}"
         )
         commits = READ.array(answer, "commits", READ.json_object)
-        return [
+        ids = [
             READ.hex_digest(commit.get("sha"), f"commits[{index}].sha", 40, 64) for index, commit in enumerate(commits)
         ]
+        return ids, len(ids) < PULL_PAGE_SIZE
 
     def removed_paths(self, repository: str, commit: str) -> set[str]:
-        """The paths `commit` deletes, from every page of its files."""
+        """The paths `commit` deletes, from every page of its files: a removed file's, and a renamed file's old path, as
+        git reads a rename without rename detection. A list that may not be whole, with a page that holds no files, no
+        page, or GitHub's COMMIT_FILES_LISTED files, is refused, never read as nothing deleted."""
         repository = validate_repository_identity(repository)
         ARGUMENTS.hex_digest(commit, "commit", 40, 64)
         pages = READ.array(
@@ -586,13 +594,26 @@ class GitHubClient:
             "pages",
             READ.json_object,
         )
+        if not pages:
+            raise GitHubError(f"GitHub answered with no page of commit {commit}'s files", kind="malformed")
         removed: set[str] = set()
+        listed = 0
         for index, page in enumerate(pages):
-            for place, entry in enumerate(READ.array(page.get("files", []), f"pages[{index}].files", READ.json_object)):
+            for place, entry in enumerate(READ.array(page.get("files"), f"pages[{index}].files", READ.json_object)):
+                listed += 1
                 where = f"pages[{index}].files[{place}]"
                 path = READ.repository_path(entry.get("filename"), f"{where}.filename")
-                if READ.string(entry.get("status"), f"{where}.status") == "removed":
+                status = READ.string(entry.get("status"), f"{where}.status")
+                if status == "removed":
                     removed.add(path)
+                elif status == "renamed":
+                    removed.add(READ.repository_path(entry.get("previous_filename"), f"{where}.previous_filename"))
+        if listed >= COMMIT_FILES_LISTED:
+            raise GitHubError(
+                f"GitHub lists at most {COMMIT_FILES_LISTED} files of a commit, so commit {commit}'s list of "
+                f"{listed} may be cut",
+                kind="incomplete",
+            )
         return removed
 
     def get_file_blob(self, repository: str, commit: str, path: str, *, maximum: int) -> tuple[str, bytes | None]:
