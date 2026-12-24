@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -794,6 +795,45 @@ class SidecarTests(unittest.TestCase):
         self.assertEqual(
             sorted(name for name in expected if name.endswith(".md")),
             sorted(self.names(matching(self.root, "*.md"))),
+        )
+
+    def test_sidecars_are_the_names_listed_leaves_out_so_a_copy_holds_none(self) -> None:
+        for name in ("note.md", "plain.md", "docs/inner.md"):
+            self.plant(name, b"text\n")
+        for sidecar in ("._note.md", "._docs", "docs/._inner.md", "._alone.md"):
+            self.plant(sidecar)
+        self.plant("._plain.md", b"plain text, long enough to hold a header\n")
+        self.assertEqual(
+            {"._docs", "._note.md"}, file_presence.sidecars(self.root, [path.name for path in self.root.iterdir()])
+        )
+        self.assertEqual(set(), file_presence.sidecars(self.root, ["note.md", "._alone.md"]))
+        # As shutil.copytree's ignore, folder by folder: the copy holds what listing the original gives.
+        target = tempfile.TemporaryDirectory()
+        self.addCleanup(target.cleanup)
+        copy = Path(target.name) / "copy"
+        shutil.copytree(self.root, copy, ignore=file_presence.sidecars)
+        self.assertEqual(
+            ["._alone.md", "._plain.md", "docs", "docs/inner.md", "note.md", "plain.md"],
+            sorted(path.relative_to(copy).as_posix() for path in copy.rglob("*")),
+        )
+
+    def test_sidecars_take_a_ds_store_finder_wrote_so_a_copy_holds_none_and_keep_any_other(self) -> None:
+        # Finder's header, written out rather than taken from ds_store, so the copy is held to the bytes Finder writes.
+        finders = b"\x00\x00\x00\x01Bud1" + b"\x00" * 16
+        for name in ("note.md", "docs/inner.md"):
+            self.plant(name, b"text\n")
+        for store in (".DS_Store", "docs/.DS_Store"):
+            self.plant(store, finders)
+        self.plant("own/.DS_Store", b"my own notes, long enough to hold a header\n")
+        self.assertEqual({".DS_Store"}, file_presence.sidecars(self.root, [path.name for path in self.root.iterdir()]))
+        self.assertEqual(set(), file_presence.sidecars(self.root / "own", [".DS_Store"]))
+        target = tempfile.TemporaryDirectory()
+        self.addCleanup(target.cleanup)
+        copy = Path(target.name) / "copy"
+        shutil.copytree(self.root, copy, ignore=file_presence.sidecars)
+        self.assertEqual(
+            ["docs", "docs/inner.md", "note.md", "own", "own/.DS_Store"],
+            sorted(path.relative_to(copy).as_posix() for path in copy.rglob("*")),
         )
 
     def test_a_dot_underscore_entry_whose_header_or_metadata_cannot_be_read_is_listed(self) -> None:

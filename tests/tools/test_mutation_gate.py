@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "validation"))
 
+import file_presence
 import skill_roots
 from bounded_process import Finished, run_bounded
 from fixture_template import FixtureTemplate, repository_shape
@@ -7838,7 +7839,7 @@ def unnamed_document() -> str:
     """A document under docs/ that no regression suite names, by path or by its file name, chosen as the tests run so
     that this suite, which would otherwise name it, does not reach it."""
     suites = regression_suites(REPOSITORY)
-    for document in sorted((REPOSITORY / "docs").glob("*.md")):
+    for document in file_presence.matching(REPOSITORY / "docs", "*.md"):
         name = document.relative_to(REPOSITORY).as_posix()
         if not suites_naming([name], suites):
             return name
