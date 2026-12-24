@@ -3960,7 +3960,7 @@ def test_encoding_policy_refuses_text_io_that_names_no_encoding() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         # A skill's module, its suite, and a suites' support module are all read: suites are what drift by version.
-        names = ["skills/alpha/scripts/alpha.py", "skills/alpha/scripts/test_alpha.py", "tests/helper.py"]
+        names = ["skills/alpha/scripts/alpha.py", "skills/alpha/scripts/test_alpha.py", "tests/support/helper.py"]
         write_fixture_tree(
             root,
             {
@@ -5395,16 +5395,24 @@ def test_ctypes_policy_refuses_a_foreign_function_called_undeclared() -> None:
     # Declared, CloseHandle passes; with neither declaration, it lacks both.
     restype = "    kernel32.CloseHandle.restype = wintypes.BOOL\n"
     declared = CTYPES_SOURCE.replace(CLOSE_HANDLE_ARGUMENTS, f"{CLOSE_HANDLE_ARGUMENTS}{restype}")
-    assert run_claim_policy(python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", declared, "tests/x.py")[
-        :2
-    ] == [
+    # The whole report, so a fixture module the claim policies read by mistake fails it.
+    stale = f"{alpha}: CTYPES_ALLOWED allows stale, which holds nothing it sanctions; remove the entry"
+    broken = "tools/broken.py: CTYPES_ALLOWED must map each function, class, or assignment to its reason"
+    owner = "tests/support/x.py"
+    assert run_claim_policy(python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", declared, owner) == [
         f"{alpha}:18 calls GetCurrentProcessId through ctypes with no restype {passes}",
         f"{alpha}:19 calls GetForegroundWindow through ctypes with no restype {passes}",
+        stale,
+        broken,
     ]
     undeclared = CTYPES_SOURCE.replace(CLOSE_HANDLE_ARGUMENTS, "")
-    assert run_claim_policy(python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", undeclared, "tests/x.py")[
-        0
-    ] == (f"{alpha}:15 calls CloseHandle through ctypes with no argtypes or restype {passes}")
+    assert run_claim_policy(python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", undeclared, owner) == [
+        f"{alpha}:15 calls CloseHandle through ctypes with no argtypes or restype {passes}",
+        f"{alpha}:16 calls GetCurrentProcessId through ctypes with no restype {passes}",
+        f"{alpha}:17 calls GetForegroundWindow through ctypes with no restype {passes}",
+        stale,
+        broken,
+    ]
 
 
 DISCARD_SOURCE = """\
@@ -6826,10 +6834,13 @@ def test_ctypes_policy_refuses_a_foreign_function_referenced_undeclared(body: st
 
 def test_ctypes_policy_names_the_declarations_a_held_function_lacks() -> None:
     held = "import ctypes\n\n\ndef f():\n    lib = ctypes.WinDLL('k')\n    return lib.Probe\n"
-    assert run_claim_policy(python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", held, "tests/x.py")[0] == (
+    assert run_claim_policy(
+        python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", held, "tests/support/x.py"
+    ) == [
         "skills/alpha/scripts/alpha.py:6 hands out Probe through ctypes, which any caller may call with arguments, "
-        "with no argtypes or restype assigned in the module; assign both, or state why in CTYPES_ALLOWED"
-    )
+        "with no argtypes or restype assigned in the module; assign both, or state why in CTYPES_ALLOWED",
+        "tools/broken.py: CTYPES_ALLOWED must map each function, class, or assignment to its reason",
+    ]
 
 
 OUTPUT_IMPORTS = "import json\nimport subprocess\n\nfrom text_lines import program_lines, text_lines\n\n\n"
