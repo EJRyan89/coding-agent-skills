@@ -36,7 +36,9 @@ NO_OPTIONAL_LOCKS = "--no-optional-locks"
 # files from it, and fail it with --ignored, so the untracked-files mode is named rather than taken from the user's
 # configuration.
 STATUS_ARGUMENTS = ("status", "--porcelain", "-z", "--untracked-files=normal")
-# The listing of every untracked file git does not ignore, named from the checkout's top wherever it runs.
+# The listing of the untracked files git does not ignore, each named from the checkout's top by --full-name. It ends
+# at `--` and names no pathspec: `untracked_files` adds each one it reads, prefixed with TOP, or TOP alone for every
+# file, so what it covers does not depend on the folder git runs in.
 UNTRACKED_ARGUMENTS = ("ls-files", "-z", "--others", "--exclude-standard", "--full-name", "--")
 # The pathspec magic that reads a pattern from the checkout's top, wherever in it git runs; alone, the whole checkout.
 TOP = ":(top)"
