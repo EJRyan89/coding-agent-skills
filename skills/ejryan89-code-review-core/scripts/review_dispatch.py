@@ -98,6 +98,7 @@ from review_specialists import (
     quoted_path,
     verify_generic_instructions,
 )
+from review_vocabularies import guard_runs
 from skill_roots import plugin_name
 from snapshot_manifest import configured_exclusions, snapshot_sources
 from text_lines import program_lines
@@ -524,12 +525,6 @@ def diff_reads(run: Path, state: RunState) -> dict[str, DiffRead | None]:
 
 # What a refused role's reviewer does instead of the agent: work the review inline, where the seal holds it.
 UNGUARDED_REMEDY = "prepare the review again with --inline"
-
-
-def guard_runs(runtime: str, dispatch: str) -> bool:
-    """Whether the reviewer guard holds a run's roles: only on Claude Code, to a role dispatched as a native subagent,
-    one by one or by a Workflow. An inline role, the Copilot CLI host, and a Codex subagent run no guard."""
-    return runtime == "claude-code" and dispatch == "subagents"
 
 
 def unguarded_roles(run: Path, state: RunState, roles: Sequence[str]) -> dict[str, str]:
