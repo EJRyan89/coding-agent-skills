@@ -40,6 +40,24 @@ TEMPLATE: Path | None = None
 T = TypeVar("T")
 # The reason an offer whose name does not survive one line is preserved instead, given the flattened name.
 UNNAMEABLE = "not offered: the name {} holds a character a fact line cannot carry, so no confirmation could name it"
+# The reason an offer whose name a double-quoted argument does not keep is preserved instead, given the name as a list
+# shows it and what it holds.
+UNQUOTABLE = (
+    "not offered: the name {} holds {}, which a command cannot pass back in double quotes, so no confirmation could "
+    "name it"
+)
+# Each character Bash or PowerShell does not keep inside double quotes, with the name a refusal gives it: both expand a
+# dollar sign and a backtick and end the quotes at a double quote, PowerShell at a curly one too, and Bash reads a
+# backslash before another or before the closing quote as an escape.
+QUOTE_BREAKING = (
+    ("$", "a dollar sign"),
+    ("`", "a backtick"),
+    ('"', "a double quote"),
+    ("\u201c", "a curly double quote"),
+    ("\u201d", "a curly double quote"),
+    ("\u201e", "a curly double quote"),
+    ("\\", "a backslash"),
+)
 
 
 # The settings conftest.py adds to the global configuration of every home this suite's git runs in.
@@ -973,12 +991,14 @@ class PlanApplyTests(Fixture):
         self.assertIsNone(self.tip("cached-gone"))
         self.assertIsNotNone(self.tip("secret-gone"))
         summary = "\n".join(fields[0] for fields in facts(applied, "SUMMARY"))
-        self.assertIn(
-            f"  Worktrees removed:       1 — {removed_path} (cached-gone; deleted 2 regenerable paths: "
-            ".pytest_cache/, __pycache__/)",
-            summary,
+        # Each item holds ", ", so the row quotes it whole.
+        removed = json.dumps(
+            f"{removed_path} (cached-gone; deleted 2 regenerable paths: .pytest_cache/, __pycache__/)",
+            ensure_ascii=False,
         )
-        self.assertIn(f"  Preserved:               1 — secret-gone: {preserved_reason}", summary)
+        self.assertIn(f"  Worktrees removed:       1 — {removed}", summary)
+        preserved = json.dumps(f"secret-gone: {preserved_reason}", ensure_ascii=False)
+        self.assertIn(f"  Preserved:               1 — {preserved}", summary)
 
     def test_local_only_branches_wait_for_confirmation(self) -> None:
         git(self.clone, "branch", "local-merged", "main")
@@ -1234,6 +1254,25 @@ class PlanApplyTests(Fixture):
         self.assertEqual("", git(worktree, "status", "--porcelain"))
         self.assertEqual(local, self.tip("diverged"))
 
+    def test_a_diverged_branch_s_summary_item_separates_its_counts_with_a_semicolon_never_the_item_separator(
+        self,
+    ) -> None:
+        # The row joins its items with ", ", so an item's own counts are joined with "; " and need no quotes.
+        for name, ahead in (("diverged", 1), ("drifted", 2)):
+            self.push_branch(name)
+            self.advance_remotely(name)
+            for _ in range(ahead):
+                self.commit_locally(name)
+        _, applied = self.clean()
+        self.assertEqual(sorted([["diverged", "1", "1"], ["drifted", "2", "1"]]), sorted(facts(applied, "DIVERGED")))
+        summary = "\n".join(fields[0] for fields in facts(applied, "SUMMARY"))
+        self.assertRegex(
+            summary,
+            r"(?m)^  Diverged \(manual\):\s+2 — "
+            r"(diverged \(ahead 1; behind 1\), drifted \(ahead 2; behind 1\)"
+            r"|drifted \(ahead 2; behind 1\), diverged \(ahead 1; behind 1\))$",
+        )
+
     def test_a_branch_checked_out_in_a_worktree_with_changes_is_never_fast_forwarded(self) -> None:
         linked = self.push_branch("feature")
         worktree = self.area / "feature wt"
@@ -1262,7 +1301,7 @@ class PlanApplyTests(Fixture):
         self.assertEqual((current, current), (self.tip("topic"), git(self.clone, "rev-parse", "HEAD")))
         summary = "\n".join(fields[0] for fields in facts(applied, "SUMMARY"))
         self.assertIn("  Branches fast-forwarded: 0\n", summary)
-        self.assertIn(f"  Dirty worktrees skipped: 1 — {worktree.as_posix()} (feature, 1 changed)\n", summary)
+        self.assertIn(f"  Dirty worktrees skipped: 1 — {worktree.as_posix()} (feature; 1 changed)\n", summary)
         self.assertIn(
             f"  Fast-forward skipped:    2 — feature (behind 1; worktree {worktree.as_posix()} has 1 uncommitted "
             f"change), topic (behind 2; worktree {self.clone.as_posix()} has 1 uncommitted change)",
@@ -1844,7 +1883,8 @@ class SweepTests(SweepFixture):
         else:
             # Elsewhere an argument carries the decoded name back as Git's own bytes, so git finds the ref, a
             # branch that was never pushed, but a confirmation could only name it by the replacement character.
-            self.assertIn(f"  Preserved:               1 — caf�: {UNNAMEABLE.format('caf�')}", self.summary(lines))
+            preserved = json.dumps(f"caf�: {UNNAMEABLE.format('caf�')}", ensure_ascii=False)
+            self.assertIn(f"  Preserved:               1 — {preserved}", self.summary(lines))
         self.assertEqual([], facts(lines, "CONFIRM_LOCAL"), "a name that does not survive the line is never offered")
         plan = json.loads((self.root / "plans" / "my repo.json").read_text(encoding="utf-8"))
         self.assertEqual(["caf\udce9"], [branch["name"] for branch in plan["branches"]], "the plan keeps Git's bytes")
@@ -1910,6 +1950,18 @@ class SweepTests(SweepFixture):
         )
         self.assertEqual([300.0, 300.0], timeouts)
 
+    def test_a_branch_whose_name_double_quotes_do_not_keep_is_never_offered(self) -> None:
+        # Git allows a dollar sign and a backtick in a branch name; a shell would expand either in --branch "<branch>".
+        named = (("feature$HOME", "a dollar sign"), ("feature`id`", "a backtick"))
+        for name, _ in named:
+            git(self.clone, "branch", name, "main")
+        code, lines = self.sweep(None, "my repo")
+        self.assertEqual(0, code, lines)
+        self.assertEqual([], facts(lines, "CONFIRM_LOCAL"), "a confirmation could not name either")
+        # Each reason holds ", ", so the row quotes each item whole.
+        preserved = ", ".join(json.dumps(f"{name}: {UNQUOTABLE.format(name, what)}") for name, what in named)
+        self.assertIn(f"  Preserved:               2 — {preserved}", self.summary(lines))
+
     def test_a_branch_named_with_a_unicode_line_separator_is_planned_and_every_repository_reported(self) -> None:
         self.make_clone("other repo")
         name = "odd\u2028name"
@@ -1920,7 +1972,8 @@ class SweepTests(SweepFixture):
         self.assertEqual([[f"{root}/my repo", "cleaned"], [f"{root}/other repo", "quiet"]], facts(lines, "REPO"))
         block = self.blocks(lines)["my repo"]
         self.assertEqual([], facts(block, "CONFIRM_LOCAL"), "a confirmation could not name it")
-        self.assertIn(f"  Preserved:               1 — odd name: {UNNAMEABLE.format('odd name')}", self.summary(block))
+        preserved = json.dumps(f"odd name: {UNNAMEABLE.format('odd name')}")
+        self.assertIn(f"  Preserved:               1 — {preserved}", self.summary(block))
         self.assertTrue(all("\u2028" not in line for line in lines), "every fact stays on one line")
         plan = json.loads((self.root / "plans" / "my repo.json").read_text(encoding="utf-8"))
         self.assertEqual([name], [branch["name"] for branch in plan["branches"]])
@@ -2399,6 +2452,51 @@ class UnitTests(CleanupTestCase):
             "<REPO_NAME>: These directories in the worktree area are no longer Git worktrees, and Git tracks none of"
             " their files. They cannot be recovered once deleted. Delete or keep each?",
             question.group(1),
+        )
+
+    def test_an_offer_whose_name_double_quotes_do_not_keep_is_preserved_naming_what_it_holds(self) -> None:
+        # The agent passes an offered name back as --branch "<branch>" or --path "<path>".
+        for character, what in QUOTE_BREAKING:
+            for kind in ("CONFIRM_LOCAL", "UNMERGED", "CONFIRM_DETACHED", "ORPHAN"):
+                with self.subTest(character=ascii(character), kind=kind):
+                    name = f"/r/feature{character}HOME"
+                    plan: dict[str, Any] = {"events": []}
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        self.assertFalse(rc.offer_line(plan, kind, name, "0123abcd"))
+                    self.assertEqual(
+                        [["PRESERVED", name, UNQUOTABLE.format(rc.shown(name), what)]], plan["events"], kind
+                    )
+        plan = {"events": []}
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(rc.offer_line(plan, "CONFIRM_LOCAL", "feature/it's-fine", "/r/wt$1"))
+        self.assertEqual([["CONFIRM_LOCAL", "feature/it's-fine", "/r/wt$1"]], plan["events"], "only the name goes back")
+
+    def test_a_summary_row_quotes_each_item_that_holds_its_separator_or_a_double_quote(self) -> None:
+        # A path, a branch, or a reason can hold ", ", which would otherwise read as the end of its item.
+        row = rc.summary_row(
+            "Orphans (kept)", ["/r/Worktrees/repo/x, y", "/r/Worktrees/repo/z", 'say "hi"', "a,b; c", "fine"]
+        )
+        self.assertEqual(
+            '  Orphans (kept):          5 — "/r/Worktrees/repo/x, y", /r/Worktrees/repo/z, "say \\"hi\\"", '
+            "a,b; c, fine",
+            row,
+        )
+        self.assertEqual(
+            '  Preserved:               1 — "done: kept, since it moved"',
+            rc.summary_row("Preserved", ["done: kept, since it moved"]),
+        )
+        self.assertEqual("  Preserved:               0", rc.summary_row("Preserved", []))
+
+    def test_a_backslash_after_a_regenerable_directory_names_a_file_beside_it_never_one_inside_it(self) -> None:
+        # Git separates a path's folders with a slash on every platform; elsewhere than Windows a backslash is an
+        # ordinary file-name character, so this names one ignored file beside the cache, never one inside it.
+        root = Path(tempfile.mkdtemp(prefix="repo cleanup holders ")).resolve()
+        self.addCleanup(remove_tree, root)
+        (root / "__pycache__").mkdir()
+        entries = (cleanup_policy.Regenerable(("__pycache__",), ()),)
+        self.assertEqual([], rc.regenerable_holders("__pycache__\\notes.env", str(root), entries))
+        self.assertEqual(
+            [(entries[0], "__pycache__")], rc.regenerable_holders("__pycache__/notes.env", str(root), entries)
         )
 
     def test_release_branches_and_worktrees_under_a_release_directory_are_protected(self) -> None:
