@@ -88,6 +88,11 @@ FENCE_LANGUAGES: dict[str, frozenset[str]] = {
 SHELL_FENCES = FENCE_LANGUAGES["shell"] | FENCE_LANGUAGES["fish"] | FENCE_LANGUAGES["cmd"]
 POWERSHELL_FENCES = FENCE_LANGUAGES["powershell"]
 EXECUTABLE_FENCES = frozenset(label for labels in FENCE_LANGUAGES.values() for label in labels)
+# The labels of a fence that is read and never run: a fence of data, by the format it holds, and a fence of text. A
+# reader that judges fences by their label reads any label none of these tables names, and a fence with none, as one
+# it does not know, never as text: the deployer refuses a token in such a fence, and validation refuses the fence.
+DATA_FENCES: dict[str, str] = {"yaml": "yaml", "yml": "yaml", "json": "json", "toml": "toml"}
+TEXT_FENCES = frozenset({"text", "txt", "plaintext", "markdown", "md"})
 
 
 @dataclass(frozen=True)

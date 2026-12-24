@@ -426,17 +426,18 @@ is written in the results file as not run with a fixed
 phrase for its first reason, such as `timed out after 1800 seconds` or `denied 2 commands`, which names no path of the
 machine; the FAIL lines and the transcript keep the whole reason. --write reads the results table strictly before any
 run: the header, its separator, then rows of the header's columns, each naming a skill, and nothing else between the
-markers. Every other skill's row is written back as it was. A row's Runs cell is the runs of each scenario not marked
-as varying, or of every scenario when each is, and with more than one, each scenario's counts in By scenario end with
-the runs that passed every expectation, of the runs judged, as the citation's cells do; a marked scenario's always do,
-ending `; varies` inside the parentheses, as `2/3 (2/3 runs; varies)`, in the citation's cells too, a separator no
+markers. Every other skill's row is written back as it was. Each cell is written through ejryan89-skill-core's
+markdown_line, so no text a run recorded adds a cell or renders as markup, and evaluation_results reads it back as the
+text it encodes, as it reads a row written before cells were encoded. A row's Runs cell is the runs of each scenario not
+marked as varying, or of every scenario when each is, and with more than one, each scenario's counts in By scenario end
+with the runs that passed every expectation, of the runs judged, as the citation's cells do; a marked scenario's always
+do, ending `; varies` inside the parentheses, as `2/3 (2/3 runs; varies)`, in the citation's cells too, a separator no
 cell splits on; a run none of whose judged part ran, reviewers or a trigger scenario's sessions, is left out of both
-counts, as a scenario none of whose runs held a judgment is `not run`, except a by-name run's
-`resolved` judged on the session's calls alone, which counts as that run's one expectation, and makes a model none of
-whose reviewers ran a row whose Model ID is `none`. Such a run counts among the scenario's runs only when that
-`resolved` failed, as a run that failed, so a run that measured nothing of the reviewers never counts as one that
-passed. Several runs none of which counts read `(0/0 runs)`, so the cell still says the scenario ran several
-times.
+counts, as a scenario none of whose runs held a judgment is `not run`, except a by-name run's `resolved` judged on the
+session's calls alone, which counts as that run's one expectation, and makes a model none of whose reviewers ran a row
+whose Model ID is `none`. Such a run counts among the scenario's runs only when that `resolved` failed, as a run that
+failed, so a run that measured nothing of the reviewers never counts as one that passed. Several runs none of which
+counts read `(0/0 runs)`, so the cell still says the scenario ran several times.
 
 Exit status:
   0  no FAIL, FAILED, or DEPLOY_FAILED line

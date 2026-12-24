@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "validation"))
 
+import file_presence
 from repository_hygiene import PROFILE
 
 from tools import captured_samples
@@ -67,7 +68,9 @@ def recorded() -> dict[str, dict[str, object]]:
 
 
 def test_every_sample_has_its_provenance_and_every_provenance_its_sample() -> None:
-    files = {path.relative_to(CAPTURED).as_posix() for path in CAPTURED.rglob("*") if path.is_file()}
+    files = {
+        path.relative_to(CAPTURED).as_posix() for path in file_presence.matching(CAPTURED, "**/*") if path.is_file()
+    }
     assert files - {PROVENANCE} == set(recorded())
 
 
