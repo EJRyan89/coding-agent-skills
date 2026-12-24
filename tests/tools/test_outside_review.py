@@ -80,14 +80,27 @@ def test_the_copilot_line_keeps_the_session_local_on_each_side_of_the_renamed_fl
     assert after[:3] == ["copilot", "-C", "clone"]
 
 
-def test_the_copilot_line_denies_writes_fetches_and_memory_and_allows_only_git_python_and_rg() -> None:
+def test_the_copilot_line_gives_the_model_only_its_read_tools_and_pre_approves_nothing() -> None:
+    # Any shell grant reaches past the clone: Python runs anything, git can commit with hooks, push, or write a log
+    # with --output, and rg runs a --pre program, each with the user's own files and network. So the model sees only
+    # the built-in tools that read, the shell is denied too, and no request is approved ahead of time, which keeps
+    # every read inside the working directory.
     built = outside_review.copilot_command("copilot", Path("clone"), COPILOT_SYNC_SESSION_VERSION)
-    allowed = [word.split("=", 1)[1] for word in built if word.startswith("--allow-tool=")]
+    start = built.index("--available-tools") + 1
+    end = next(index for index in range(start, len(built)) if built[index].startswith("-"))
+    assert built[start:end] == ["view", "grep", "glob"]
+    assert not [word for word in built if word.startswith(("--allow-tool", "--allow-all", "--add-dir", "--yolo"))]
     denied = [word.split("=", 1)[1] for word in built if word.startswith("--deny-tool=")]
-    assert allowed == ["shell(git:*)", "shell(python:*)", "shell(python3:*)", "shell(rg:*)"]
-    assert denied == ["write", "url", "memory"]
+    assert denied == ["shell", "write", "url", "memory"]
     assert "--no-ask-user" in built
     assert "-p" not in built, "the prompt is read from stdin"
+
+
+def test_the_copilot_line_keeps_the_model_out_of_the_temporary_directory_beside_its_clone() -> None:
+    # The clones sit in a folder under the system temporary directory, which Copilot CLI reads without asking unless
+    # told not to, and which holds other programs' files; the working directory stays readable.
+    built = outside_review.copilot_command("copilot", Path("clone"), COPILOT_SYNC_SESSION_VERSION)
+    assert "--disallow-temp-dir" in built
 
 
 def test_the_copilot_line_turns_off_the_built_in_mcp_servers_and_the_computer_use_server() -> None:

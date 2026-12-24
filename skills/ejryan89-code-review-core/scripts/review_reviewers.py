@@ -43,7 +43,7 @@ from flat_text import flat_text
 from git_client import Runner, subprocess_runner
 from link_destinations import Destination, link_destinations
 from link_targets import Cover, link_spans, link_target
-from markdown_sections import code_spans
+from markdown_sections import code_block_lines, code_spans
 from prose_paths import PROSE_PATH
 from review_config import default_manifest_path
 from review_runtime import (
@@ -62,12 +62,12 @@ from text_lines import text_lines
 # markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
 LANGUAGE_READER_ALLOWED = {
     "_names_agent": (
-        "reads the spans of one line of a reviewer's body; every body line reaches it, a code block's "
-        "included, so a span in an example is read as prose, a stated limit"
+        "reads the spans of one line of a reviewer's body that markdown_sections' code_block_lines reads as prose; "
+        "inspect_skill reads a code block's line with no spans"
     ),
     "_path_tokens": (
-        "reads each span's columns against one body line's bare paths; every body line reaches it, a code "
-        "block's included, so a span in an example is read as prose, a stated limit"
+        "reads each span's columns against the bare paths of one line of a reviewer's body that code_block_lines "
+        "reads as prose; inspect_skill reads a code block's line with no spans"
     ),
 }
 
@@ -154,11 +154,12 @@ def _tool_name(spec: str) -> str:
     return spec.split("(", 1)[0].strip().casefold()
 
 
-def _names_agent(stem: str, line: str) -> bool:
+def _names_agent(stem: str, line: str, *, code: bool = False) -> bool:
     """Whether a line names the agent whose file stem this is.
 
     A plain word such as `review` is also ordinary prose, so it names the agent only in a code span, followed by
     "agent", or on a line that also delegates. Any other name (`db-review`, `SecReview`) is one wherever it appears.
+    A `code` line is a code block's, whose backticks CommonMark reads as text, so it holds no span.
     """
     word = re.compile(rf"(?<![\w-]){re.escape(stem)}(?![\w-])")
     if not word.search(line):
@@ -166,21 +167,23 @@ def _names_agent(stem: str, line: str) -> bool:
     if not PLAIN_WORD.fullmatch(stem):
         return True
     return (
-        any(word.search(span.text) for span in code_spans(line))
+        (not code and any(word.search(span.text) for span in code_spans(line)))
         or any(AGENT_WORD.match(line, match.end()) for match in word.finditer(line))
         or bool(DELEGATION_TEXT.search(line) or DELEGATION_PHRASE.search(line))
     )
 
 
-def _path_tokens(line: str) -> list[tuple[int, int, str]]:
+def _path_tokens(line: str, *, code: bool = False) -> list[tuple[int, int, str]]:
     """Each path a line names, as the column it starts at, the column past its end, and its text: a code span whose
-    whole text is one, and a bare path outside such spans."""
-    spans = [(span.start, span.end, span.text) for span in code_spans(line) if CODE_PATH.fullmatch(span.text)]
-    code = Cover.of([(start, end) for start, end, _ in spans])
+    whole text is one, and a bare path outside such spans. A `code` line, a code block's, holds no span, so its paths
+    are its bare ones."""
+    found = [] if code else code_spans(line)
+    spans = [(span.start, span.end, span.text) for span in found if CODE_PATH.fullmatch(span.text)]
+    covered = Cover.of([(start, end) for start, end, _ in spans])
     bare = [
         (match.start(), match.end(), match.group())
         for match in BARE_PATH.finditer(line)
-        if not code.overlaps(match.start(), match.end())
+        if not covered.overlaps(match.start(), match.end())
     ]
     return sorted(spans + bare)
 
@@ -208,11 +211,12 @@ def inspect_skill(skill: str, text: str, commit: str, repository_files: set[str]
         by_line.setdefault(link.line, []).append(link)
     taken = {line + body_start - 1: Cover.of(link_spans(body[line - 1], links)) for line, links in by_line.items()}
     nothing = Cover.of([])
+    code = {index + body_start for index in code_block_lines(body)}
     for number, line in enumerate(body, start=body_start):
-        named = [stem for stem in agents if _names_agent(stem, line)]
+        named = [stem for stem in agents if _names_agent(stem, line, code=number in code)]
         if DELEGATION_TEXT.search(line) or named:
             evidence.append((number, flat_text(line)[:160]))
-        for start, end, written in _path_tokens(line):
+        for start, end, written in _path_tokens(line, code=number in code):
             if taken.get(number, nothing).overlaps(start, end):
                 continue
             token = written.split("#", 1)[0].removeprefix("./")

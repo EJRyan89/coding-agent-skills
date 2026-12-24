@@ -130,7 +130,8 @@ class ExecuteTests(unittest.TestCase):
             (source, "reject_linked_worktree"): None,
             (lock, "acquire"): held,
             (lock, "check_holder"): None,
-            (pipeline, "_reject_other_checkout"): None,
+            # The manifest the ownership check read, which the dry run hands its baseline.
+            (pipeline, "_reject_other_checkout"): "owner read",
             (journal, "check_manifest_beside_runs"): None,
             # The one return, a list of pending runs, is wrapped as journaled_runs' is.
             (journal, "pending_runs"): [[]],
@@ -243,7 +244,7 @@ class ExecuteTests(unittest.TestCase):
                     "pending_runs(paths(home), replaced=True)",
                     "check_holder(paths(home), probe)",
                     "stop_for_pending_recovery([])",
-                    "dry_run_baseline(paths(home))",
+                    "dry_run_baseline(paths(home), 'owner read')",
                     "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None, "
                     "baseline='baseline')",
                 ],
@@ -371,7 +372,7 @@ class ExecuteTests(unittest.TestCase):
                     *self.prepared(),
                     *self.dry_run_checks(),
                     "stop_for_pending_recovery([])",
-                    "dry_run_baseline(paths(home))",
+                    "dry_run_baseline(paths(home), 'owner read')",
                     "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None, "
                     "baseline='baseline')",
                 ],
@@ -388,7 +389,7 @@ class ExecuteTests(unittest.TestCase):
 
     def test_a_dry_run_that_fails_names_the_dry_run(self) -> None:
         stopped = [*self.prepared(), *self.dry_run_checks(), "stop_for_pending_recovery([])"]
-        baseline = "dry_run_baseline(paths(home))"
+        baseline = "dry_run_baseline(paths(home), 'owner read')"
         deploy = "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None, baseline='baseline')"
         cases: list[tuple[dict[str, Any], int, list[str], list[str]]] = [
             (
