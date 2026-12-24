@@ -137,19 +137,15 @@ def is_build_file(path: str, globs: Iterable[str] = ()) -> bool:
     return any(fnmatch.fnmatchcase(name, pattern.lower()) for pattern in (*BINARY_REFERENCE_GLOBS, *globs))
 
 
-def _upper(char: str) -> str:
-    """A character's one-character upper case, as Windows compares a file's name ignoring case: itself when Unicode's
-    upper case of it is several characters, as ß's SS is."""
-    upper = char.upper()
-    return upper if len(upper) == 1 else char
-
-
 def case_forms(char: str) -> list[str]:
     """The characters a file's name may hold in place of `char` and still name the same file on Windows, which
-    compares names ignoring case one character for one: `char`'s lower and upper case, each when it is one character
-    whose upper case is `char`'s own, and `char` itself, in that order."""
-    forms = (char.lower(), char.upper(), char)
-    return list(dict.fromkeys(form for form in forms if len(form) == 1 and _upper(form) == _upper(char)))
+    compares names ignoring case one character for one, by its upper-case table: `char`'s lower, upper, and title
+    case, each when it is one character, and `char` itself, in that order. So ß is never SS, while ᾀ is ᾈ, its title
+    case, as the table maps it. Every character the table equates with `char` is among them, and some it keeps apart,
+    as S for the long s and I for the dotless i, which the table leaves as themselves: a form too many only names one
+    more build file for the reviewer to read, while one too few would hide a file that names the binary."""
+    forms = (char.lower(), char.upper(), char.title(), char)
+    return list(dict.fromkeys(form for form in forms if len(form) == 1))
 
 
 def search_pattern(path: str) -> str:

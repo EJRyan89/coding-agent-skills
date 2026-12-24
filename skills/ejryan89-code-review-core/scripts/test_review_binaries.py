@@ -340,11 +340,38 @@ def test_the_search_pattern_matches_the_name_in_any_case_as_windows_build_files_
         ("İ.dll", ["İ.dll"], ["i.dll", "I.dll"]),
         ("café.dll", ["café.dll", "CAFÉ.DLL", "Café.Dll"], ["cafe.dll", "caf.dll"]),
         ("ǅ.dll", ["ǅ.dll", "ǆ.dll", "Ǆ.dll"], ["d.dll", "DŽ.dll"]),
+        # Windows' upper-case table maps a Greek letter with a subscript iota onto its title case, one character, though
+        # Unicode's upper case of it is two: so ᾀ and ᾈ name one file.
+        ("\u1f80.dll", ["\u1f80.dll", "\u1f88.dll"], ["\u1f00.dll", "\u1f08\u0399.dll"]),
+        ("\u1f88.dll", ["\u1f88.dll", "\u1f80.dll"], ["\u1f08.dll"]),
+        ("\u1ff3.dll", ["\u1ff3.dll", "\u1ffc.dll"], ["\u03c9.dll"]),
     ],
 )
 def test_the_search_pattern_matches_a_name_by_its_one_character_case_forms_only(
     name: str, same: list[str], other: list[str]
 ) -> None:
+    pattern = review_binaries.search_pattern(f"native/{name}")
+    for spelling in same:
+        assert re.fullmatch(pattern, spelling), spelling
+    for spelling in other:
+        assert not re.fullmatch(pattern, spelling), spelling
+
+
+@pytest.mark.parametrize(
+    ("name", "same", "other"),
+    [
+        ("\u017f.dll", ["\u017f.dll", "S.dll"], ["s.dll"]),
+        ("s.dll", ["s.dll", "S.dll"], ["\u017f.dll"]),
+        ("\u0131.dll", ["\u0131.dll", "I.dll"], ["i.dll"]),
+        ("i.dll", ["i.dll", "I.dll"], ["\u0131.dll", "\u0130.dll"]),
+    ],
+)
+def test_the_search_pattern_matches_more_than_windows_equates_for_the_long_s_and_the_dotless_i(
+    name: str, same: list[str], other: list[str]
+) -> None:
+    # Windows' upper-case table maps neither the long s nor the dotless i, so it keeps each apart from S and from I,
+    # while Unicode upper-cases them to S and I. The search matches those too: a match it need not make only names
+    # one more build file for the reviewer to read, while one it missed would say no build file names the binary.
     pattern = review_binaries.search_pattern(f"native/{name}")
     for spelling in same:
         assert re.fullmatch(pattern, spelling), spelling
