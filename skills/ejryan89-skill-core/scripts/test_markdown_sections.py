@@ -20,12 +20,14 @@ import text_lines
 from bash_syntax import awaits_more
 from markdown_sections import (
     ATX_HEADING,
+    DATA_FENCES,
     EXECUTABLE_FENCES,
     FENCE_LANGUAGES,
     FENCE_OPENER,
     HTML_COMMENT,
     POWERSHELL_FENCES,
     SHELL_FENCES,
+    TEXT_FENCES,
     CodeSpan,
     CodeSpanReader,
     ListItem,
@@ -493,6 +495,12 @@ class FenceLanguageTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertIn(label, EXECUTABLE_FENCES)
         self.assertTrue(all(label == label.casefold() for label in labels), "labels are compared casefolded")
+
+    def test_a_label_read_and_never_run_is_data_or_text_and_no_language_s(self) -> None:
+        self.assertEqual({"yaml": "yaml", "yml": "yaml", "json": "json", "toml": "toml"}, DATA_FENCES)
+        self.assertEqual(frozenset({"text", "txt", "plaintext", "markdown", "md"}), TEXT_FENCES)
+        self.assertEqual(set(), (set(DATA_FENCES) | TEXT_FENCES) & EXECUTABLE_FENCES)
+        self.assertEqual(set(), set(DATA_FENCES) & TEXT_FENCES)
 
 
 def fences(text: str) -> list[tuple[int, int | None, str, int, list[str]]]:
