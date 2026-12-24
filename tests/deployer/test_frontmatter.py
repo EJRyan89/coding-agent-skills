@@ -532,6 +532,32 @@ class DocumentTests(unittest.TestCase):
         with self.assertRaisesRegex(FrontmatterError, "line 1 holds U\\+000C"):
             frontmatter.parse("---\x0c\nname: a\n---\nBody.\n")
 
+    def test_a_document_s_text_keeps_every_line_break_as_written(self) -> None:
+        # Path.read_text's universal newlines would turn the lone CR into a line feed, so the refusal never fired.
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "With Spaces", "SKILL.md")
+            path.parent.mkdir()
+            for written, expected in (
+                (b"---\rname: a\r\n---\nBody.\r", "---\rname: a\r\n---\nBody.\r"),
+                (b"\xef\xbb\xbf---\nname: a\n---\n", "---\nname: a\n---\n"),
+            ):
+                with self.subTest(written=written):
+                    path.write_bytes(written)
+                    self.assertEqual(expected, frontmatter.document_text(path))
+            path.write_bytes(b"---\nname: a\r---\n")
+            with self.assertRaises(FrontmatterError) as raised:
+                frontmatter.document_lines(frontmatter.document_text(path))
+            self.assertIn("frontmatter line 2 ends with a carriage return alone", str(raised.exception))
+
+    def test_a_document_that_cannot_be_read_or_decoded_raises_as_path_read_text_does(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "SKILL.md")
+            path.write_bytes(b"---\nname: \xff\n---\n")
+            with self.assertRaises(UnicodeDecodeError):
+                frontmatter.document_text(path)
+            with self.assertRaises(FileNotFoundError):
+                frontmatter.document_text(Path(folder, "missing.md"))
+
     def test_a_frontmatter_line_a_lone_carriage_return_ends_is_refused(self) -> None:
         # YAML and Claude Code break a line at a lone CR, but Codex splits a SKILL.md's lines at LF and CRLF alone and
         # finds no frontmatter in such a file, so it is refused rather than read as one runtime reads it.
@@ -554,9 +580,10 @@ class DocumentTests(unittest.TestCase):
                     ("document_lines", lambda text=text: frontmatter.document_lines(text)),
                 ):
                     with self.subTest(line=number, reader=name):
-                        with self.assertRaises(FrontmatterError) as raised:
+                        with self.assertRaises(frontmatter.LoneCarriageReturnError) as raised:
                             reader()
-                        self.assertEqual(expected, str(raised.exception))
+                        self.assertEqual((expected, number), (str(raised.exception), raised.exception.line))
+                        self.assertIsInstance(raised.exception, FrontmatterError)
 
     def test_a_lone_carriage_return_outside_the_frontmatter_is_read_as_a_break(self) -> None:
         # The body is Markdown, which CommonMark breaks at a lone CR as YAML does; a document with no frontmatter, or

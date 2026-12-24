@@ -454,7 +454,7 @@ def interpreter_problems(root: Path) -> list[str]:
         if path.name != "SKILL.md":
             continue
         try:
-            grants = frontmatter.parse(path.read_text(encoding="utf-8")).value("allowed-tools")
+            grants = frontmatter.parse(frontmatter.document_text(path)).value("allowed-tools")
         except frontmatter.FrontmatterError:
             continue
         problems += [

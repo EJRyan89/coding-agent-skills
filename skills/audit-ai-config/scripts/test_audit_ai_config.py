@@ -7675,6 +7675,30 @@ class ClaudeCodeConfigurationTests(unittest.TestCase):
             ),
         )
 
+    def test_a_rule_whose_frontmatter_line_a_lone_cr_ends_is_not_checked_and_given_no_scope(self) -> None:
+        # The memory page states no line-ending rule, and loads a rule whose frontmatter it cannot parse as one with no
+        # paths, so whether Claude Code reads the paths here is unknown: no scope is claimed either way, and the
+        # Codex reason, which does not read .claude/rules, is not given.
+        self.assertEqual(
+            [
+                (
+                    "ERROR",
+                    "claude-memory",
+                    f".claude/rules/{name}.md",
+                    f"Frontmatter line {number} ends with a carriage return alone, and the memory page does not say "
+                    "how Claude Code reads one, so whether the rule loads at launch or by its paths was not checked; "
+                    "end the line with LF or CRLF",
+                )
+                for name, number in (("closing", 3), ("opening", 1))
+            ],
+            claude_code_rows(
+                {
+                    ".claude/rules/opening.md": b"---\rpaths:\n  - src/**\n---\n\nUse REST.\n",
+                    ".claude/rules/closing.md": b"---\npaths: [src/**]\n---\rUse REST.\n",
+                }
+            ),
+        )
+
     def test_a_dot_claude_md_is_the_one_the_behavioral_checks_read(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -8035,6 +8059,15 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
             ],
             [row for row in runtime_rows(files, SKILL_CHECKS) if row[1] == "claude-skill"],
         )
+
+    def test_a_claude_skill_whose_frontmatter_line_a_lone_cr_ends_is_not_judged_for_an_argument_hint(self) -> None:
+        # Its frontmatter is refused, so its argument-hint was never read: the skill is read as written, where
+        # universal newlines would hand the body check a frontmatter closed after the CR made a line feed.
+        files: dict[str, str | bytes] = {
+            ".claude/skills/lone/SKILL.md": b'---\nname: lone\rdescription: d\nargument-hint: "<pr>"\n---\n'
+            b"$ARGUMENTS\n",
+        }
+        self.assertEqual([], [row for row in runtime_rows(files, SKILL_CHECKS) if row[1] == "claude-skill"])
 
     def test_a_user_only_codex_skill_needs_the_policy_file_that_stops_implicit_invocation(self) -> None:
         warning = (

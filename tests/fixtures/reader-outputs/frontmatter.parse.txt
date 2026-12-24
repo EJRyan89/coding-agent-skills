@@ -211,6 +211,10 @@ REFUSED FrontmatterError: "frontmatter delimiter on line 1 holds U+000C, which Y
 "disable-model-invocation": "TRUE"
 == value: a repeated key
 "name": REFUSED FrontmatterError: "name appears more than once"
+== a lone CR ending the opening delimiter
+REFUSED FrontmatterError: "frontmatter line 1 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
+== a lone CR ending the closing delimiter
+REFUSED FrontmatterError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == #3730 U+00A0 after a sequence item's indentation
 "key": REFUSED FrontmatterError: "key: a plain value starting with U+00A0, a blank YAML reads as text, is not supported"
 == #3730 U+00A0 after a folded line's indentation

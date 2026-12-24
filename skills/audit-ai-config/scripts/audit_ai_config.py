@@ -87,6 +87,7 @@ from frontmatter import (
     USER_ONLY_KEY,
     Frontmatter,
     FrontmatterError,
+    LoneCarriageReturnError,
     document_lines,
     is_delimiter,
     user_only_value,
@@ -362,6 +363,16 @@ def found_folder(root: Path, path: Path) -> bool:
         return folder_at(root, path)
     except OSError:
         return False
+
+
+def read_written_or_none(root: Path, path: Path) -> str | None:
+    """The file's text with each line break as written, decoded as read_text decodes it, or None when it cannot be read
+    or decoded: the text a frontmatter is read from, where read_text's normalized line endings would make a lone
+    carriage return, which ejryan89-skill-core's reader refuses, a line feed first."""
+    try:
+        return read_bytes(root, path).decode("utf-8-sig")
+    except (OSError, UnicodeError):
+        return None
 
 
 def read_text_or_none(root: Path, path: Path) -> str | None:
@@ -1547,7 +1558,7 @@ def _agent_skill_rules(path: Path, root: Path, skill_dir: str) -> list[Finding]:
 
 def _claude_skill_rules(root: Path, path: Path, rel: str, values: dict[str, FrontmatterValue]) -> list[Finding]:
     """A skill that reads $ARGUMENTS without the argument-hint Claude Code shows during autocomplete."""
-    text = read_text_or_none(root, path)  # _validate_skill reports a skill it cannot read
+    text = read_written_or_none(root, path)  # _validate_skill reports a skill it cannot read
     reads_arguments = text is not None and any("$ARGUMENTS" in line for line in _skill_body(text))
     if not reads_arguments or _text(values, "argument-hint").strip():
         return []
@@ -4713,6 +4724,26 @@ def _claude_rules(root: Path) -> list[Finding]:
 
 
 def _rule_scope(root: Path, path: Path, rel: str, text: str) -> list[Finding]:
+    """Whether a rule loads at launch or by the globs its paths frontmatter lists. A frontmatter line a lone carriage
+    return ends is reported unchecked: the memory page states no line-ending rule and loads a rule whose frontmatter
+    it cannot parse as one with no paths, so whether Claude Code reads those paths is unknown, and Codex, whose
+    reading the frontmatter reader's refusal names, does not read .claude/rules."""
+    written = read_written_or_none(root, path)
+    try:
+        document_lines(written or "")
+    except LoneCarriageReturnError as error:
+        return [
+            Finding(
+                "ERROR",
+                "claude-memory",
+                rel,
+                message=f"Frontmatter line {error.line} ends with a carriage return alone, and the memory page does "
+                "not say how Claude Code reads one, so whether the rule loads at launch or by its paths was not "
+                "checked; end the line with LF or CRLF",
+            )
+        ]
+    except FrontmatterError:
+        pass  # _frontmatter reports it
     if not text.startswith("---"):
         values: dict[str, FrontmatterValue] = {}
         problems: list[Finding] = []

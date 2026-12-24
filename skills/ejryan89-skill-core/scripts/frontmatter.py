@@ -27,10 +27,13 @@ frontmatter line holding a character YAML does not allow in a stream at all, suc
 frontmatter is parsed. A frontmatter line a carriage return alone ends, either delimiter included, is refused as the
 document's lines are split: YAML and Claude Code break the line there, but Codex splits a SKILL.md's lines at LF and
 CRLF alone and finds no frontmatter in such a file, so a reader that read it would answer for one runtime only. A
-document's lines are split by `document_lines`, the one producer of the DocumentLines `split` takes, so every reader of
-a document's frontmatter refuses such a file; `read` decodes the file's bytes as they are, without the universal
-newlines that would turn the carriage return into a line feed first. A delimiter is `---` followed by nothing but spaces
-and tabs, as YAML reads a document marker, and one holding a character YAML forbids is refused as it is found.
+document's lines are split by `document_lines`, the one producer of the DocumentLines `split` takes, which raises a
+LoneCarriageReturnError naming the line. So every reader of a document's frontmatter refuses such a file given its text
+as written, which `document_text` reads and `read` reads through: the bytes decoded as they are, where Path.read_text's
+universal newlines would turn the carriage return into a line feed first. Validation refuses a module that hands
+`document_lines` or `parse` a read_text(), or a name its scope binds to one. A delimiter is `---` followed by nothing
+but spaces and tabs, as YAML reads a document marker, and one holding a character YAML forbids is refused as it is
+found.
 
 This is the one reader. ejryan89-skill-core is the home of the repository's shared modules, so skill scripts, the
 deployer, the repository tools, and the tests all import it from here as `frontmatter`.
@@ -103,10 +106,29 @@ class FrontmatterError(ValueError):
     """The frontmatter, or the value of a key that was read, is not in a form this reader supports."""
 
 
+class LoneCarriageReturnError(FrontmatterError):
+    """A frontmatter line, either delimiter included, a carriage return alone ends: `line` is its number, from 1."""
+
+    def __init__(self, line: int) -> None:
+        super().__init__(
+            f"frontmatter line {line} ends with a carriage return alone, which Codex does not read as a line break; "
+            "end the line with LF or CRLF"
+        )
+        self.line = line
+
+
 # What `document_lines`, `split`, `parse`, `read`, and a `Frontmatter`'s readers raise on bad content.
 CONTENT_ERRORS: tuple[type[Exception], ...] = (FrontmatterError,)
 # The functions that raise CONTENT_ERRORS on content.
 CONTENT_READERS = ("document_lines", "split", "parse", "read")
+
+
+def document_text(path: Path) -> str:
+    """A Markdown file's text as written, decoded as UTF-8 with an optional byte-order mark, as `read` decodes it:
+    never through `Path.read_text`, whose universal newlines turn a lone carriage return into a line feed before
+    `document_lines` could refuse it. A file that cannot be read raises its OSError, and one that is not UTF-8 its
+    UnicodeDecodeError, as `Path.read_text` raises them."""
+    return path.read_bytes().decode("utf-8-sig")
 
 
 def document_lines(text: str) -> DocumentLines:
@@ -114,7 +136,7 @@ def document_lines(text: str) -> DocumentLines:
     CRLF, as `text_lines` splits them; FrontmatterError when a line of its frontmatter, either delimiter included, ends
     with a carriage return alone, which YAML and Claude Code read as a break and Codex does not. A document whose
     frontmatter is never closed, or has none, has none for any runtime, and a lone carriage return in its body is
-    CommonMark's break, so neither is refused here."""
+    CommonMark's break, so neither is refused here. The refusal is a LoneCarriageReturnError, naming the line."""
     lines, breaks = lines_and_breaks(text)
     try:
         found = _delimited(lines)
@@ -123,10 +145,7 @@ def document_lines(text: str) -> DocumentLines:
     if found is not None:
         for number, end in enumerate(breaks[: found[1]], start=1):
             if end == "\r":
-                raise FrontmatterError(
-                    f"frontmatter line {number} ends with a carriage return alone, which Codex does not read as a line "
-                    "break; end the line with LF or CRLF"
-                )
+                raise LoneCarriageReturnError(number)
     return DocumentLines(lines)
 
 
@@ -269,7 +288,7 @@ def read(path: Path) -> Frontmatter:
     """The frontmatter of a UTF-8 Markdown file, which must have one; a file that cannot be read or decoded, such as
     a directory in its place, raises FrontmatterError too."""
     try:
-        text = path.read_bytes().decode("utf-8-sig")
+        text = document_text(path)
     except OSError as error:
         raise FrontmatterError(f"{path} cannot be read: {error.strerror or error}") from error
     except UnicodeError as error:

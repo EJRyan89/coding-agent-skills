@@ -651,7 +651,7 @@ def reviewer_agents(home: Path) -> dict[str, Any]:
     guard. Raise AgentError when the agent has anything the definition would drop or cannot carry."""
     path = home / REVIEWER_AGENT
     try:
-        lines = frontmatter.document_lines(path.read_text(encoding="utf-8"))
+        lines = frontmatter.document_lines(frontmatter.document_text(path))
         found = frontmatter.split(lines)
         if found is None:
             raise AgentError("it has no frontmatter")

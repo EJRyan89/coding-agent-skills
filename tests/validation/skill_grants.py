@@ -459,7 +459,11 @@ def root_option_problems(root: Path, skill_files: list[Path]) -> list[str]:
     problems: list[str] = []
     for skill_md in skill_files:
         name = skill_md.relative_to(root).as_posix()
-        found = frontmatter.split(frontmatter.document_lines(skill_md.read_text(encoding="utf-8")))
+        try:
+            found = frontmatter.split(frontmatter.document_lines(frontmatter.document_text(skill_md)))
+        except frontmatter.FrontmatterError as error:
+            problems.append(f"{name}: its frontmatter cannot be read: {error}")
+            continue
         document = frontmatter.Frontmatter(found[0] if found else [])
         for tool, pattern in skill_inventory.allowed_entries(document.value("allowed-tools")):
             match = GRANTED_TOOL.match(pattern or "")

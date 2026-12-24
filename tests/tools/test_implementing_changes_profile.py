@@ -233,7 +233,7 @@ class ImplementingChangesProfileTest(unittest.TestCase):
         self.assertNotIn("gh pr create", section)
 
     def test_skill_body_names_no_repository_command(self) -> None:
-        lines = frontmatter.document_lines(SKILL.read_text(encoding="utf-8"))
+        lines = frontmatter.document_lines(frontmatter.document_text(SKILL))
         found = frontmatter.split(lines)
         if found is None:
             self.fail("implement-change has no frontmatter")

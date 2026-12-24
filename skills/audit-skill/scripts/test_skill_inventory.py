@@ -659,6 +659,24 @@ class ToolsTests(TemporaryTestCase):
         lines = self.tools("---\r\nallowed-tools: Read\r\n---\nBody.\rUse Bash here.\r")
         self.assertIn("ALLOWED Read", lines)
 
+    def test_each_other_frontmatter_reader_meets_a_lone_cr_ending_a_frontmatter_line_as_its_contract_says(self) -> None:
+        text = "---\nmodel: opus\rallowed-tools: Read\n---\nBody.\n"
+        # A profile's pins: a frontmatter the reader refuses sets nothing.
+        self.assertEqual(([], []), skill_inventory.markdown_settings(self.root / "profile.md", text))
+        # Lines already split find where the body starts, and only that: `tools` refuses the frontmatter.
+        self.assertEqual(4, skill_inventory.body_start(text_lines(text)))
+        # A skill's own needs read its frontmatter as written, so the refusal fails the derivation, naming the line.
+        folder = self.root / "lone skill"
+        folder.mkdir()
+        (folder / "SKILL.md").write_bytes(text.encode())
+        with self.assertRaises(skill_inventory.InputError) as raised:
+            skill_inventory.own_needs(folder)
+        self.assertEqual(
+            f"cannot read {(folder / 'SKILL.md').as_posix()}: frontmatter line 2 ends with a carriage return alone, "
+            "which Codex does not read as a line break; end the line with LF or CRLF",
+            str(raised.exception),
+        )
+
     def test_allowed_tools_formats_and_model(self) -> None:
         cases = {
             'allowed-tools: ["Bash", "Read"]\nmodel: "haiku"': ["MODEL haiku", "ALLOWED Bash", "ALLOWED Read"],

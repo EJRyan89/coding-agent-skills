@@ -613,6 +613,16 @@ class RepositoryTests(unittest.TestCase):
             SKILL,
             FakeGit({SKILL: b"caf\xe9\n"}),
         )
+        # Read as git printed it, so a frontmatter line a lone CR ends reaches the frontmatter reader, which refuses it.
+        self.raises(
+            f"The review skill {SKILL} has frontmatter that cannot be read: frontmatter line 2 ends with a carriage "
+            "return alone, which Codex does not read as a line break; end the line with LF or CRLF",
+            inspect_configured_skill,
+            CHECKOUT,
+            COMMIT,
+            SKILL,
+            FakeGit({SKILL: "---\ntools: Read\r---\nApply `docs/rules.md`.\n", "docs/rules.md": "Rules\n"}),
+        )
         self.raises(
             f"Declared reviewer file is not a regular file: {SKILL}",
             inspect_configured_skill,
