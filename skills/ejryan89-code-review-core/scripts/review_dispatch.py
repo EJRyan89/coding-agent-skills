@@ -88,6 +88,7 @@ from review_runtime import (
 )
 from review_specialists import (
     GENERIC_INSTRUCTIONS_KEY,
+    AnalyzerListingError,
     CitedFileError,
     CitedSource,
     SpecialistError,
@@ -265,9 +266,11 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
                 role["id"]: f"Finding {finding['candidate_key']} at {finding['path']}:{finding['line']} is not on a "
                 "file the pull request changes; take the path from a `diff --git` header in DIFF_FILE"
             }
-    if (error := entrypoint_analyzer_error(run, result["findings"])) is not None:
-        return {role["id"]: error}
-    return {}
+    try:
+        error = entrypoint_analyzer_error(run, result["findings"])
+    except AnalyzerListingError as exc:
+        raise PipelineError(f"{step} could not read the run's analyzer listing: {exc}") from exc
+    return {} if error is None else {role["id"]: error}
 
 
 def _entrypoint_result(identity: str, path: Path) -> tuple[Any, str | None]:

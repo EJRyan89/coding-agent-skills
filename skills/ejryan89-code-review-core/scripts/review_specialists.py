@@ -20,6 +20,7 @@ import tempfile
 import textwrap
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from functools import partial
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any, NamedTuple
@@ -194,6 +195,10 @@ class CitedSource(NamedTuple):
 
 class SpecialistError(ValueError):
     pass
+
+
+class AnalyzerListingError(SpecialistError):
+    """An entrypoint run's analyzer listing that cannot be read or is not the object prepare writes."""
 
 
 class SpecialistFieldError(FieldError, SpecialistError):
@@ -1090,6 +1095,8 @@ ANALYZERS = "analyzers.json"
 # An entrypoint run's analyzer listing: the plan's analyzer fields, which a specialists run keeps in its plan and an
 # entrypoint run, which has none, keeps beside its inventory, for its result's check.
 ANALYZER_LISTING = "analyzer-listing.json"
+# How a refusal of the listing's fields names it.
+LISTING_PATH = "analyzer-listing"
 
 # A specialist's account of each failing check run its CI results list, which only a role given a failing run has.
 CI_DISPOSITIONS_FIELD = """,
@@ -2384,17 +2391,9 @@ def write_entrypoint_analyzers(run: Path, source_root: Path, snapshot: Mapping[s
 
 def entrypoint_analyzer_error(run: Path, findings: Sequence[Mapping[str, Any]]) -> str | None:
     """Why an entrypoint result's analyzer coverage is refused against its run's listing, judged as a specialist's is,
-    or None. A run prepared before the listing was written has none, and its coverage is held only to the field's
-    shape, as it was then."""
-    path = entrypoint_analyzers_file(run).with_name(ANALYZER_LISTING)
-    if not file_presence.is_present(path):
-        return None
-    listing = read_json(path)
-    listed = _analyzer_listing(
-        listing["analyzer_tools"],
-        listing["analyzer_rules"],
-        truncated=listing.get("analyzer_rules_truncated", False),
-    )
+    or None. Prepare writes the listing for every entrypoint run, so a listing that cannot be read, absent included,
+    or that is not the object prepare writes, raises AnalyzerListingError, which no retry of the reviewer can fix."""
+    listed = _entrypoint_listing(entrypoint_analyzers_file(run).with_name(ANALYZER_LISTING))
     for index, finding in enumerate(findings):
         if "analyzer" not in finding:
             continue
@@ -2404,6 +2403,34 @@ def entrypoint_analyzer_error(run: Path, findings: Sequence[Mapping[str, Any]]) 
         if error is not None:
             return f"Finding {finding['candidate_key']} analyzer {error}"
     return None
+
+
+def _entrypoint_listing(path: Path) -> _Listed:
+    """The listing an entrypoint run's `work/analyzer-listing.json` holds, or AnalyzerListingError naming why it cannot
+    be read or is not the object prepare writes."""
+    try:
+        value = read_json(path)
+    except PersistenceError as exc:
+        raise AnalyzerListingError(f"{ANALYZER_LISTING} cannot be read: {exc}") from exc
+    try:
+        listing = READ.json_object(
+            value,
+            LISTING_PATH,
+            required=("analyzer_tools", "analyzer_rules"),
+            optional=("analyzer_rules_truncated",),
+        )
+        tools = READ.array(
+            listing["analyzer_tools"], f"{LISTING_PATH}.analyzer_tools", partial(READ.string, empty=True)
+        )
+        rules = READ.array(
+            listing["analyzer_rules"], f"{LISTING_PATH}.analyzer_rules", partial(READ.string, empty=True)
+        )
+        truncated = READ.boolean(
+            listing.get("analyzer_rules_truncated", False), f"{LISTING_PATH}.analyzer_rules_truncated"
+        )
+    except SpecialistFieldError as exc:
+        raise AnalyzerListingError(str(exc)) from exc
+    return _analyzer_listing(tools, rules, truncated=truncated)
 
 
 def role_diff_file(work: Path, identity: str) -> Path:

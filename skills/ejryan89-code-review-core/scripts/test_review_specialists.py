@@ -2408,7 +2408,7 @@ class EntrypointAnalyzerTests(unittest.TestCase):
         "analyzer": {"coverage": "known", "tool": "StyleCop.Analyzers", "rule": "SA1600"},
     }
 
-    def run_folder(self, listing: dict[str, Any] | None) -> Path:
+    def run_folder(self, listing: object) -> Path:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         run = Path(temporary.name)
@@ -2428,8 +2428,25 @@ class EntrypointAnalyzerTests(unittest.TestCase):
         whole = self.run_folder({"analyzer_tools": [], "analyzer_rules": []})
         self.assertIsNone(rs.entrypoint_analyzer_error(whole, [self.FINDING]))
 
-    def test_a_run_prepared_before_its_listing_holds_coverage_to_its_shape_alone(self) -> None:
-        self.assertIsNone(rs.entrypoint_analyzer_error(self.run_folder(None), [self.FINDING]))
+    def test_a_listing_missing_or_malformed_is_refused_by_name_never_read_as_none(self) -> None:
+        unreadable: dict[str, tuple[object, str]] = {
+            "deleted": (None, r"analyzer-listing\.json cannot be read: "),
+            "no tools": ({"analyzer_rules": []}, r"analyzer-listing.* analyzer_tools"),
+            "no rules": ({"analyzer_tools": []}, r"analyzer-listing.* analyzer_rules"),
+            "not an object": ([], r"analyzer-listing must be an object"),
+            "a tool not a string": ({"analyzer_tools": [1], "analyzer_rules": []}, r"analyzer_tools\[0\]"),
+            "truncated not a boolean": (
+                {"analyzer_tools": [], "analyzer_rules": [], "analyzer_rules_truncated": "yes"},
+                r"analyzer_rules_truncated",
+            ),
+        }
+        for name, (listing, reason) in unreadable.items():
+            with self.subTest(name), self.assertRaisesRegex(rs.AnalyzerListingError, reason):
+                rs.entrypoint_analyzer_error(self.run_folder(listing), [self.FINDING])
+        run = self.run_folder({"analyzer_tools": [], "analyzer_rules": []})
+        (run / "work" / "analyzer-listing.json").write_text("{not json", encoding="utf-8")
+        with self.assertRaisesRegex(rs.AnalyzerListingError, r"analyzer-listing\.json cannot be read: "):
+            rs.entrypoint_analyzer_error(run, [self.FINDING])
 
     def test_a_finding_without_analyzer_is_not_judged(self) -> None:
         run = self.run_folder({"analyzer_tools": [], "analyzer_rules": [], "analyzer_rules_truncated": True})

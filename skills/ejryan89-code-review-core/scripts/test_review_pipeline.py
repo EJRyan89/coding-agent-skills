@@ -5456,6 +5456,18 @@ class CitedPipelineTests(PipelineFixture):
             review_dispatch.validate_result(Path(ready["run"]), "fixture-review"),
         )
 
+    def test_an_entrypoint_run_whose_analyzer_listing_is_gone_fails_the_step_rather_than_skip_the_check(self) -> None:
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        run = Path(ready["run"])
+        (run / "work" / "analyzer-listing.json").unlink()
+        self.analyzed_entrypoint_result(ready, {"coverage": "known", "tool": "ruff", "rule": "E501"})
+        with self.assertRaisesRegex(
+            review_run.PipelineError,
+            r"\Avalidate-result could not read the run's analyzer listing: .*analyzer-listing",
+        ):
+            review_dispatch.validate_result(run, "fixture-review")
+
     def test_an_entrypoint_result_giving_cited_is_refused(self) -> None:
         self.configure(self.repository_reviewer("review/entrypoint.json"))
         ready = self.prepare()
