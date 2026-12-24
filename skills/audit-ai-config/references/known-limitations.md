@@ -91,8 +91,7 @@ language servers in `.github/lsp.json`, its extensions in `.github/extensions`, 
 the MCP servers of a project `.copilot` folder are inventoried, and show a Copilot
 CLI surface, but no check reads what they hold: a hook Copilot would
 drop and a malformed settings, language-server, or `.copilot/mcp-config.json` file
-pass without a finding. Skills in `.copilot/skills` are checked as Copilot's skills
-are.
+pass without a finding.
 
 ## Frontmatter is read as simple YAML
 

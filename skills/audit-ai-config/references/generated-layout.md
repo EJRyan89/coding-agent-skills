@@ -85,4 +85,4 @@ The generator writes none of the runtimes' own project configuration, so the aud
 | Codex | `.codex/hooks.json`, the `[hooks]` tables of `.codex/config.toml` | Each hook's event, shape, and timeout |
 | Codex | `.codex/agents/*.toml` | Each custom agent's required fields and the session settings it cannot set |
 | Codex | `.codex/rules/*.rules` | Each `prefix_rule`'s pattern and decision |
-| Copilot CLI | `.github/hooks/*.json`, `.github/copilot/settings.json`, `.github/copilot/settings.local.json`, `.github/lsp.json`, `.github/extensions/`, `.copilot/skills/`, `.copilot/mcp-config.json` | Their presence, which the inventory names and which shows a Copilot CLI surface outside the scheme; check 8 reads the skills, and no check reads the others yet |
+| Copilot CLI | `.github/hooks/*.json`, `.github/copilot/settings.json`, `.github/copilot/settings.local.json`, `.github/lsp.json`, `.github/extensions/`, `.copilot/skills/`, `.copilot/mcp-config.json` | Their presence, and the skills in `.copilot/skills`, which check 8 reads |
