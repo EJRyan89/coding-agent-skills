@@ -13,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import dotnet_solution
 import frontmatter
 import skill_menu
 from harness import DEPLOY_COMMAND, REPOSITORY_ROOT, DeployerTestCase, forward
@@ -1273,7 +1274,7 @@ def test_read_menu_and_the_deployers_loader_read_and_refuse_each_menu_field_alik
     root = menu_source(tmp_path / "Source With Spaces", where, key, value)
     paths = Paths(root, tmp_path / "home")
     deployer_reads = reads(lambda: source.discover(paths, source.load_source_id(paths)), DeployError)
-    menu_reads = reads(lambda: skill_menu.read_menu(root), skill_menu.MenuError)
+    menu_reads = reads(lambda: skill_menu.read_menu(root, dotnet_solution.read_bounded), skill_menu.MenuError)
     assert (deployer_reads, menu_reads) == (accepted, accepted)
 
 
@@ -1294,11 +1295,11 @@ SOURCE_FILE_CASES: dict[str, Callable[[Path], None]] = {
 
 @pytest.mark.parametrize("change", sorted(SOURCE_FILE_CASES))
 def test_read_menu_and_the_deployers_loader_read_each_source_file_alike(tmp_path: Path, change: str) -> None:
-    # read_menu reads source.json and deploy-meta/ through skill_menu's read_source_file and is_metadata_file, which
-    # the deployer's loader reads them through too, so audit-skill reads every source the deployer deploys.
+    # read_menu chooses deploy-meta/'s files by skill_menu's is_metadata_file, and reads each file as read_source_file
+    # does but through audit-skill's bounded reader, so audit-skill reads every source the deployer deploys.
     root = menu_source(tmp_path / "Source With Spaces", "bundle", "opt_in", ABSENT)
     SOURCE_FILE_CASES[change](root)
     paths = Paths(root, tmp_path / "home")
     deployer_reads = reads(lambda: source.discover(paths, source.load_source_id(paths)), DeployError)
-    menu_reads = reads(lambda: skill_menu.read_menu(root), skill_menu.MenuError)
+    menu_reads = reads(lambda: skill_menu.read_menu(root, dotnet_solution.read_bounded), skill_menu.MenuError)
     assert (deployer_reads, menu_reads) == (True, True)
