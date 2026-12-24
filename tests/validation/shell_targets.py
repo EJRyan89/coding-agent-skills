@@ -671,9 +671,15 @@ def static_markdown_shell_check(root: Path = REPOSITORY_ROOT) -> None:
     markdown_shell_check(root, repository_files(root))
 
 
-# A ShellCheck directive that disables a check. The header deployer/render.py adds to the command examples it
-# extracts is the one sanctioned suppression, and it lives in that Python module, never in a Bash file or fence.
-SHELLCHECK_DISABLE = re.compile(r"^[ \t]*#[ \t]*shellcheck[ \t][^\n]*\bdisable[ \t]*=", re.IGNORECASE | re.MULTILINE)
+LANGUAGE_READER_ALLOWED = {
+    "SHELLCHECK_DISABLE": "finds a ShellCheck directive's `#` wherever it stands in a Bash line, which fails closed, "
+    "not a Markdown ATX heading",
+}
+# A ShellCheck directive that disables a check, wherever it stands on its line, since ShellCheck reads one after `{`,
+# `then`, or `(` as the next command's; a `#` that opens no comment, as inside a quoted word, is refused alike, which
+# fails closed. The header deployer/render.py adds to the command examples it extracts is the one sanctioned
+# suppression, and it lives in that Python module, never in a Bash file or fence.
+SHELLCHECK_DISABLE = re.compile(r"#[ \t]*shellcheck[ \t][^\n]*\bdisable[ \t]*=", re.IGNORECASE)
 # PSScriptAnalyzer's suppression attribute, under any of the names PowerShell resolves to it, wherever it stands in an
 # attribute list: first after the bracket, or after another attribute and a comma, on the same line or the next.
 SUPPRESS_MESSAGE = re.compile(r"\bSuppressMessage(?:Attribute)?\s*\(", re.IGNORECASE)

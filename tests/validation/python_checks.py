@@ -312,9 +312,11 @@ def ratchet_problems(lint: dict[str, Any], blind_excepts: list[str]) -> list[str
 # configuration, such as ignore-errors; ruff's file-level noqa, which it also reads in flake8's spelling; ruff's range
 # suppression, which turns the codes it names off until the comment that turns them on again, the complexity and
 # length ceilings included; an isort skip, which ruff's import rules honor; and the formatter's off and skip markers.
+# Each is refused with any spacing around its colons, since ruff reads a space before a colon as well as after it,
+# which fails closed for the tools that read only one spacing.
 PYTHON_SUPPRESSION = re.compile(
-    r"#\s*(?:mypy:|(?:ruff|flake8):\s*noqa\b|ruff:\s*disable\b|(?:ruff:\s*)?isort:\s*(?:skip_file|off)\b"
-    r"|fmt:\s*(?:off|skip)\b|yapf:\s*disable\b)",
+    r"#\s*(?:mypy\s*:|(?:ruff|flake8)\s*:\s*noqa\b|ruff\s*:\s*disable\b|(?:ruff\s*:\s*)?isort\s*:\s*(?:skip_file|off)\b"
+    r"|fmt\s*:\s*(?:off|skip)\b|yapf\s*:\s*disable\b)",
     re.IGNORECASE,
 )
 # ruff reads its configuration from the nearest of these to each file, so one anywhere but the root's pyproject.toml
