@@ -41,6 +41,7 @@ from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("audit-skill")))
 
+import file_presence
 import skill_inventory
 from git_client import GitClient
 
@@ -76,8 +77,8 @@ def test_no_cue_fires_once_the_pull_request_moved_the_prose(skill: str) -> None:
 def test_the_corpus_holds_every_cue_and_a_text_on_each_side_of_each_fix() -> None:
     named = {cue for entry in CORPUS["deterministic-prose"].values() for cue in entry["cues"]}
     assert named == PROSE_CUES
-    for folder in (FIXTURES / "deterministic-prose").iterdir():
-        assert sorted(path.name for path in folder.iterdir()) == ["after.md", "before.md"]
+    for folder in file_presence.listed(FIXTURES / "deterministic-prose"):
+        assert [path.name for path in file_presence.listed(folder)] == ["after.md", "before.md"]
 
 
 def disagreements(fixtures: Path, corpus: dict[str, dict[str, object]]) -> list[str]:
