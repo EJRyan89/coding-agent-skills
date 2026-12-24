@@ -1631,6 +1631,8 @@ SETTLED_FALSE = re.compile(r"false(?:[ \t]+#.*)?")
 # The lines that open and close a YAML document, each with a comment after it.
 DOCUMENT_START = re.compile(r"---(?:[ \t]+#.*)?")
 DOCUMENT_END = re.compile(r"\.\.\.(?:[ \t]+#.*)?")
+# Any line that starts or ends a document, with or without content after it.
+DOCUMENT_MARKER = re.compile(r"(?:---|\.\.\.)(?:[ \t].*)?")
 # A one-line flow mapping, `{...}` holding no brace, with a comment after it, which is the only flow mapping read.
 FLOW_MAPPING = re.compile(r"\{([^{}]*)\}(?:[ \t]+#.*)?")
 # One item of it, `key: value` and the comma after it, whose value is a quoted scalar or a plain one of words: a plain
@@ -1670,6 +1672,8 @@ def _implicit_off(text: str) -> bool:
     mapping holding more than scalars among them, reads as on, Codex's default, so the warning stands rather than a
     pass."""
     lines = _document_lines(text)
+    if lines is None:
+        return False
     try:
         following = Frontmatter(lines).lines(POLICY_KEY)
     except FrontmatterError:
@@ -1689,10 +1693,11 @@ def _implicit_off(text: str) -> bool:
     return _block_child_off(following)
 
 
-def _document_lines(text: str) -> list[str]:
+def _document_lines(text: str) -> list[str] | None:
     """The lines of the file's YAML document: after the directives, comments, and blank lines before a `---` that
-    opens it, and before a `...` that closes it with nothing but comments and blank lines after. Any other marker
-    stays, for the frontmatter reader to refuse as a line of no key."""
+    opens it, and before a `...` that closes it with nothing but comments and blank lines after. None when a line
+    between them starts or ends a document, since the file then holds more than one document, or one this reader does
+    not bound, and its policy is no settled spelling."""
     lines = text_lines(text)
     start = 0
     for number, line in enumerate(lines):
@@ -1707,7 +1712,10 @@ def _document_lines(text: str) -> list[str]:
             if DOCUMENT_END.fullmatch(lines[number]):
                 end = number
             break
-    return lines[start:end]
+    document = lines[start:end]
+    if any(DOCUMENT_MARKER.fullmatch(line) for line in document):
+        return None
+    return document
 
 
 def _is_content(line: str) -> bool:

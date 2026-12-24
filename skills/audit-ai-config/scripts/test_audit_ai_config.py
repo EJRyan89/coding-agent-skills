@@ -8131,6 +8131,12 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
             ),
             "two policy keys": ({"agents/openai.yaml": f"policy:\n  {off}\npolicy:\n  {off}\n"}, warns),
             "second document": ({"agents/openai.yaml": f"policy:\n  {off}\n---\npolicy:\n  {off}\n"}, warns),
+            "policy only in a second document": ({"agents/openai.yaml": f"other: 1\n---\npolicy:\n  {off}\n"}, warns),
+            "policy only in a second document after a start": (
+                {"agents/openai.yaml": f"---\nother: 1\n---\npolicy:\n  {off}\n"},
+                warns,
+            ),
+            "policy after a document end": ({"agents/openai.yaml": f"other: 1\n...\npolicy:\n  {off}\n"}, warns),
             "child indented less than the first": (
                 {"agents/openai.yaml": f"policy:\n    other: 1\n  {off}\n"},
                 warns,
