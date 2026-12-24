@@ -387,7 +387,9 @@ def lock_problems(lock: str, inputs: str, shared: Mapping[str, Locked] | None = 
 # A word that runs pip: pip, pip3, or pip3.11, as a name or the last part of a path, with or without .exe, as in
 # `python -m pip`, `pip3`, or `uv pip`.
 PIP_PROGRAM = re.compile(r"(?:.*[/\\])?pip(?:3(?:\.\d+)*)?(?:\.exe)?", re.IGNORECASE)
-# The module Python's -m starts pip as, joined to -m, as `python -mpip`, or as the next word.
+# The module Python's -m starts pip as, joined to -m, as `python -mpip`, or as the next word. A word is read with the
+# quotes that open or close it taken off, not a quote inside it, so `-m"pip"` and `-m'pip'`, which a shell runs as
+# -mpip, start no pip this reads, a stated limit no workflow or fence writes.
 PIP_MODULE = "pip"
 # What ends one command and starts the next on a line, in Bash and PowerShell: a list operator, a pipe, or `;`.
 COMMAND_BREAK = re.compile(r"&&|\|\||[;|&]")

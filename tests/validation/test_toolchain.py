@@ -373,6 +373,9 @@ def test_a_workflow_installs_only_its_locks_with_hash_checking() -> None:
         pytest.param("python -Im pip install ruff", True, id="-Im pip install"),
         pytest.param("python -m pip.__main__ install ruff", True, id="-m pip.__main__ install"),
         pytest.param("python -mpip --version", False, id="-mpip --version"),
+        # A quote inside a word is not removed, a stated limit beside PIP_MODULE.
+        pytest.param('python -m"pip" install ruff', False, id='-m"pip", a stated limit'),
+        pytest.param("python -m'pip' install ruff", False, id="-m'pip', a stated limit"),
         pytest.param(
             "python -mpip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt",
             False,
