@@ -3,7 +3,8 @@ whose rows record each skill's evaluation on each model, the transcript samples 
 rows record as measured.
 
 It reads text and starts nothing: the evaluation runner under tools/, which calls models, writes the tables, and the
-lessons ledger in validation, which must never start one, reads them through this module alone.
+lessons ledger in validation, which must never start one, reads them through this module alone. The runner writes each
+cell through markdown_literal's markdown_line, and `cells` reads it back as the text it encodes.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import re
 
 from flat_text import single_line
+from markdown_literal import literal_text
 from text_lines import LINE_BREAK
 
 RESULTS_BEGIN = "<!-- skill-evals:begin -->"
@@ -25,6 +27,9 @@ NOT_RUN = "not run"
 
 # A table's cell border, a pipe its cell does not escape, and a separator cell, aligned or not.
 CELL_BORDER = re.compile(r"(?<!\\)\|")
+# A pipe a row written before its cells were encoded escaped with a backslash, which an encoded cell never holds, since
+# markdown_line encodes every backslash and pipe.
+ESCAPED_PIPE = re.compile(r"\\\|")
 SEPARATOR_CELL = re.compile(r":?-{3,}:?")
 
 
@@ -33,12 +38,14 @@ class TableError(Exception):
 
 
 def cells(line: str) -> list[str] | None:
-    """A table line's cells, stripped, or None when the line is not one: it starts and ends with a cell border."""
+    """A table line's cells, stripped, each read back as the text it encodes, or None when the line is not one: it
+    starts and ends with a cell border. A cell markdown_line wrote reads as its text, and one of a row written before
+    the cells were encoded, which escaped a pipe with a backslash and nothing else, as the text its writer escaped."""
     stripped = line.strip()
     borders = [match.start() for match in CELL_BORDER.finditer(stripped)]
     if len(borders) < 2 or borders[0] != 0 or borders[-1] != len(stripped) - 1:
         return None
-    return [cell.strip() for cell in CELL_BORDER.split(stripped[1:-1])]
+    return [literal_text(ESCAPED_PIPE.sub("|", cell.strip())) for cell in CELL_BORDER.split(stripped[1:-1])]
 
 
 def read_table(

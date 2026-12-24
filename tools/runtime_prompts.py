@@ -159,7 +159,7 @@ def read_pull_record(path: Path) -> dict[str, Any]:
 def copilot_fixture(directory: Path) -> Path:
     """The pull fixture with a nondelegating trusted entrypoint and an open human comment, for the bounded host."""
     fixture = directory / "fixture"
-    shutil.copytree(PULL_FIXTURE, fixture)
+    shutil.copytree(PULL_FIXTURE, fixture, ignore=file_presence.sidecars)
     manifest = {
         "schema_version": 1,
         "id": "copilot-entrypoint",

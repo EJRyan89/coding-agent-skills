@@ -494,7 +494,10 @@ class SourcesTest(unittest.TestCase):
             [p.pattern for p in patterns if not any(p.search(path) for path in sources)],
             "each pattern routes a declared source",
         )
-        tracked = [path.relative_to(REPOSITORY).as_posix() for path in REPOSITORY.glob("skills/*/scripts/*.py")]
+        tracked = [
+            path.relative_to(REPOSITORY).as_posix()
+            for path in file_presence.matching(REPOSITORY, "skills/*/scripts/*.py")
+        ]
         self.assertEqual(
             sorted(sources),
             sorted(path for path in tracked if any(p.search(path) for p in patterns)),

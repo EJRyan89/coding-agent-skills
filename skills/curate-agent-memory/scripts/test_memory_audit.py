@@ -3994,6 +3994,30 @@ class ResolveTests(unittest.TestCase):
                 self.assertIsNone(result["memory_dir"])
                 self.assertEqual(self.blocked_note("user", "local", local), result["notes"][-1])
 
+    def test_a_local_choice_tracked_under_another_case_is_the_repository_own(self) -> None:
+        # Claude Code asks git with a case-ignoring pathspec, since a disk that ignores case opens the tracked file
+        # under the name it reads. The index entries are written directly, so the test runs on every disk.
+        (self.home / "chosen").mkdir(parents=True)
+        local = self.repo / ".claude" / "settings.local.json"
+        write(local, json.dumps({"autoMemoryDirectory": "~/chosen"}))
+        self.block_reads(self.home / ".claude" / "settings.json")
+        blob = subprocess.run(
+            ["git", "-C", str(self.repo), "hash-object", "-w", str(local)],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+        ).stdout.strip()
+        for tracked in (".claude/SETTINGS.LOCAL.JSON", ".CLAUDE/settings.local.json", ".Claude/Settings.Local.Json"):
+            with self.subTest(tracked=tracked):
+                git("-C", str(self.repo), "update-index", "--add", "--cacheinfo", f"100644,{blob},{tracked}")
+                try:
+                    self.assertTrue(memory_audit.repository_supplied(self.repo, "local"))
+                    result = self.resolve()
+                finally:
+                    git("-C", str(self.repo), "update-index", "--force-remove", tracked)
+                self.assertIsNone(result["memory_dir"])
+                self.assertEqual(self.blocked_note("user", "local", local), result["notes"][-1])
+
     def test_local_settings_through_a_linked_claude_folder_are_the_repository_own(self) -> None:
         # Claude Code counts the file the repository's when .claude is a link, and Node reads a junction as one.
         self.assertFalse(memory_audit.repository_supplied(self.repo, "local"))

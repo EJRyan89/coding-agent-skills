@@ -1718,10 +1718,10 @@ def named_settings_bytes(path: Path) -> bytes | None:
 def repository_supplied(repo: Path, scope: str) -> bool:
     """Whether Claude Code counts a scope's file as supplied by the repository rather than by the user.
 
-    The project's settings.json always is; its settings.local.json is when git tracks it or `.claude` is a symbolic
-    link (https://code.claude.com/docs/en/permissions, "When your local settings file needs trust"), which a junction
-    is too as Node reads one on Windows. When git, or the folder's own metadata, cannot tell, the file counts as the
-    repository's, the answer that never uses a directory Claude Code may ignore.
+    The project's settings.json always is; its settings.local.json is when git tracks it, under its name in any case,
+    or `.claude` is a symbolic link (https://code.claude.com/docs/en/permissions, "When your local settings file needs
+    trust"), which a junction is too as Node reads one on Windows. When git, or the folder's own metadata, cannot
+    tell, the file counts as the repository's, the answer that never uses a directory Claude Code may ignore.
     """
     if scope != "local":
         return scope == "project"
@@ -1732,9 +1732,11 @@ def repository_supplied(repo: Path, scope: str) -> bool:
         pass
     except OSError:
         return True
-    # ls-files lists a tracked file and prints nothing for one git does not track, so only a failure cannot tell.
+    # ls-files lists a tracked file and prints nothing for one git does not track, so only a failure cannot tell. The
+    # pathspec ignores case, as Claude Code's own does, since a disk that ignores case opens a tracked file spelled in
+    # any case under the name the settings are read by.
     try:
-        listed = GitClient().output(["ls-files", "-z", "--", ".claude/settings.local.json"], directory=repo)
+        listed = GitClient().output(["ls-files", "-z", "--", ":(icase).claude/settings.local.json"], directory=repo)
     except GitError as exc:
         return exc.kind != "not_repository"
     return bool(listed)

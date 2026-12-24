@@ -438,3 +438,16 @@ def test_code_files_leaves_out_every_suite_suite_names_names(tmp_path: Path) -> 
     ):
         (scripts / name).write_text("VALUE = 1\n", encoding="utf-8")
     assert [path.name for _, path in reader_scan.code_files(tmp_path)] == ["module.py"]
+
+
+def test_code_files_leaves_out_an_apple_double_sidecar_and_keeps_any_other_dot_underscore_module(
+    tmp_path: Path,
+) -> None:
+    # macOS writes `._module.py` beside module.py on a FAT, exFAT, or SMB volume; a `._` file without the AppleDouble
+    # header, or with no sibling, is the checkout's own.
+    scripts = tmp_path / "skills" / "fixture" / "scripts"
+    scripts.mkdir(parents=True)
+    (scripts / "module.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (scripts / "._module.py").write_bytes(b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02")
+    (scripts / "._own.py").write_text("VALUE = 2\n", encoding="utf-8")
+    assert [path.name for _, path in reader_scan.code_files(tmp_path)] == ["._own.py", "module.py"]
