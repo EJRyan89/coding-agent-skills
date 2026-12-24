@@ -1476,7 +1476,6 @@ COPILOT_PROJECT_SENTENCE = "- makes the isolated workspace a git repository of i
 NOT_IN_THE_SENTENCE = {
     ".github/copilot-instructions.md": "custom instructions, which the host turns off with an option of its own",
     ".github/workflows/copilot-setup-steps.yml": "the cloud agent's setup steps, which Copilot CLI never reads",
-    ".github/copilot/settings.json": "repository settings, which Copilot CLI reads and the sentence does not name",
 }
 # The folders right under .github the snapshot's rule takes for Copilot's that the audit inventories nothing in.
 SNAPSHOT_ONLY = {"prompts": "prompt files, which no Copilot CLI page says it loads from a project"}
@@ -1509,11 +1508,13 @@ class CopilotProjectPathTests(unittest.TestCase):
             for path in paths:
                 if path.endswith("/"):
                     (root / path / "x").mkdir(parents=True)
-                    (root / path / "x" / "SKILL.md").write_text("---\nname: x\ndescription: X.\n---\nX.\n")
-                    (root / path / "a.json").write_text("{}\n")
+                    (root / path / "x" / "SKILL.md").write_text(
+                        "---\nname: x\ndescription: X.\n---\nX.\n", encoding="utf-8"
+                    )
+                    (root / path / "a.json").write_text("{}\n", encoding="utf-8")
                 else:
                     (root / path).parent.mkdir(parents=True, exist_ok=True)
-                    (root / path).write_text("{}\n")
+                    (root / path).write_text("{}\n", encoding="utf-8")
             found = {f.path for f in audit_ai_config.check_inventory(root) if f.severity == "INFO"}
         for path in paths:
             with self.subTest(path=path):
