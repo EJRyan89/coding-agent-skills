@@ -476,7 +476,8 @@ def load(path: Path, *, replaced: bool = False) -> Manifest:
     replace hides for a moment, missing to the check or to the read, is then waited out too, rather than read as no
     manifest or refused. A reader under the lock meets no other deployment's replace, so a missing file is the empty
     manifest at once. The dry run holds no lock either and passes `replaced` too; once it has read the home, it
-    compares `digest` with `current_digest` to refuse a deployment that committed meanwhile."""
+    compares the `digest` of its first load, the one that decided which checkout owns the source, with
+    `current_digest` to refuse a deployment that committed meanwhile."""
     if not state_files.is_present(path, "The manifest", *MANIFEST_REMEDY, replaced=replaced):
         return empty(path)
     text = _read_text(path, replaced)

@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "validation"))
 
+import file_presence
 import git_client
 import git_worktrees
 import path_keys
@@ -500,7 +501,7 @@ class ToolsGitTests(unittest.TestCase):
         # time limit, no prompt turned off, and its own copy of the environment rule.
         found = [
             f"{path.relative_to(REPOSITORY_ROOT).as_posix()}:{line} runs {command} itself"
-            for path in sorted((REPOSITORY_ROOT / "tools").glob("*.py"))
+            for path in file_presence.matching(REPOSITORY_ROOT / "tools", "*.py")
             for reader in [skill_scripts.command_reader(path)]
             for line, command in sorted(
                 {found for node in ast.walk(reader.tree) for found in skill_scripts._client_commands(node, reader)}

@@ -29,7 +29,8 @@ Windows opens.
 AppleDouble `._<name>` sidecars macOS writes beside a file or folder on a FAT, exFAT, or SMB volume, each recognized as
 `folder_walk.is_sidecar_entry` recognizes one: by its sibling in the same listing and its header, read only from a
 regular file, never through a link, a pipe, or a device. Any other `._` entry is the caller's, one whose metadata or
-header cannot be read included, so a `._` file can hide only itself.
+header cannot be read included, so a `._` file can hide only itself. `sidecars` names what `listed` leaves out of a
+folder in the form `shutil.copytree` takes as its `ignore`, so a copy of a tree holds no sidecar.
 
 A stat it cannot make is a fourth answer, that it could not tell, and reaches the caller as the `OSError` the stat
 raised: `Path.is_file`, `os.path.exists`, and `os.path.lexists` return False on every `OSError` from Python 3.14 on,
@@ -276,6 +277,14 @@ def listed(folder: Path) -> list[Path]:
     cannot list, a missing one included, but the AppleDouble sidecars the module names, which are the system's, not
     the folder's. An entry is examined only when its name starts with `._` and its sibling is listed."""
     return sorted(Path(entry.path) for entry in _without_sidecars(_entries(folder)))
+
+
+def sidecars(folder: str | os.PathLike[str], names: Iterable[str]) -> set[str]:
+    """Each of `names`, entries of `folder`, that `listed` leaves out of it as an AppleDouble sidecar, in the form
+    `shutil.copytree` takes as its `ignore`, so a copy of a tree holds what `listed` gives of each of its folders and
+    no sidecar beside them. A folder it cannot list raises as `listed` raises."""
+    kept = {path.name for path in listed(Path(folder))}
+    return {name for name in names if name not in kept}
 
 
 def untracked_sidecars(root: Path, names: Iterable[str]) -> frozenset[str]:

@@ -15,10 +15,10 @@ value or a header starting a comment, and keys the compiler reads as the same, i
 no continuation lines, while setup.cfg and tox.ini keep configparser's, which are real there.
 
 Beside the inventory, `inventory_with_rules` gives the rule IDs those files' `dotnet_diagnostic.<ID>.severity` keys
-configure, shaped as identifiers no longer than a finding's rule and at most MAX_RULES of them, saying when there
-were more; `rule_owners` gives the listed analyzer a rule belongs to by a family the platform fixes; and
-`in_dotnet_build` whether a file is one those keys reach or one of the .NET build's own files. So the
-coverage check can tell a rule the repository already has whatever tool name a reviewer gives it.
+configure, kept as `configured_rule` keeps one, as an identifier no longer than a finding's rule, and at most
+MAX_RULES of them, saying when there were more; `rule_owners` gives the listed analyzer a rule belongs to by a
+family the platform fixes; and `in_dotnet_build` whether a file is one those keys reach or one of the .NET build's
+own files. So the coverage check can tell a rule the repository already has whatever tool name a reviewer gives it.
 """
 
 from __future__ import annotations
@@ -169,7 +169,7 @@ CONFIG_FILES = {
 
 class _Inventory:
     def __init__(self) -> None:
-        self.tools: dict[str, tuple[str, set[str]]] = {}  # casefolded name -> (name as first seen, files)
+        self.tools: dict[str, tuple[str, set[str]]] = {}  # name as NuGet compares it -> (name as first seen, files)
         self.settings: list[dict[str, str]] = []
         self.truncated = False
         # The rule IDs the settings configure, as the compiler lowers them -> as last spelled, up to MAX_RULES; past it
@@ -178,22 +178,22 @@ class _Inventory:
         self.rules_truncated = False
 
     def tool(self, name: str, path: str) -> None:
-        """A tool the repository has, merged with one of the same name in any case: the inventory's own key for a tool
-        whatever its ecosystem, matched against the tool a reviewer names. Stated limit: the key casefolds, so an
-        `Analyzer` item whose file name spells a listed package with a long s merges with it, though NuGet keeps the
-        two apart; a crafted name only, which lists one tool where there are two."""
-        self.tools.setdefault(name.casefold(), (name, set()))[1].add(path)
+        """A tool the repository has, merged with one NuGet's ordinal comparison ignoring case finds the same: the
+        inventory's own key for a tool whatever its ecosystem, matched against the tool a reviewer names, so a long-s
+        spelling of a package is another tool, as it is another package."""
+        self.tools.setdefault(ordinal_fold(name), (name, set()))[1].add(path)
 
     def rule(self, rule: str) -> None:
-        """A rule ID a settings file configures, kept only when it is an ASCII identifier no longer than the rule
-        a finding may name: a key the compiler reads may hold any other text, which no finding could match."""
-        if CONFIGURED_RULE.fullmatch(rule) is None:
+        """A rule ID a settings file configures, kept as `configured_rule` keeps it: a key the compiler reads may hold
+        any other text, which no finding could match."""
+        kept = configured_rule(rule)
+        if kept is None:
             return
-        key = roslyn_lower(rule)
+        key = roslyn_lower(kept)
         if key not in self.rules and len(self.rules) >= MAX_RULES:
             self.rules_truncated = True
             return
-        self.rules[key] = rule
+        self.rules[key] = kept
 
     def setting(self, path: str, text: str) -> None:
         if len(self.settings) >= MAX_SETTINGS:
@@ -453,6 +453,16 @@ def tool_names(value: dict[str, Any]) -> list[str]:
     return [entry["tool"] for entry in value["tools"]]
 
 
+def configured_rule(rule: str) -> str | None:
+    """A configured rule ID as the coverage check keeps it, an ASCII identifier no longer than the rule a finding may
+    name: as spelled when it is one, else as the compiler lowers it when that is one, as `İDE0005` lowers to
+    `ide0005`, which configures IDE0005; else None, a rule no finding could name."""
+    if CONFIGURED_RULE.fullmatch(rule):
+        return rule
+    lowered = roslyn_lower(rule)
+    return lowered if CONFIGURED_RULE.fullmatch(lowered) else None
+
+
 def rule_family(rule: str) -> str | None:
     """A rule ID's family, its letters before its number as the compiler lowers them, or None for a rule that is not
     letters then digits."""
@@ -463,16 +473,16 @@ def rule_family(rule: str) -> str | None:
 def rule_owners(rule: str, listed: Iterable[str]) -> list[str]:
     """The listed analyzers, by their listed names, that a rule belongs to by a family the platform fixes; empty for a
     rule of any other family, or one whose analyzer is not listed. Names are matched without regard to case, as the
-    inventory merges them."""
-    owners = {name.casefold() for name in RULE_FAMILIES.get(rule_family(rule) or "", ())}
-    return sorted((name for name in listed if name.casefold() in owners), key=str.casefold)
+    inventory merges them, as NuGet compares them."""
+    owners = {ordinal_fold(name) for name in RULE_FAMILIES.get(rule_family(rule) or "", ())}
+    return sorted((name for name in listed if ordinal_fold(name) in owners), key=str.casefold)
 
 
 def platform_families(tool: str) -> list[str]:
     """The rule families an analyzer the platform fixes provides, which are the only ones it provides; empty for any
-    other tool. The name is matched without regard to case, as the inventory merges names."""
-    key = tool.casefold()
-    return sorted(family for family, tools in RULE_FAMILIES.items() if key in {name.casefold() for name in tools})
+    other tool. The name is matched without regard to case, as the inventory merges names, as NuGet compares them."""
+    key = ordinal_fold(tool)
+    return sorted(family for family, tools in RULE_FAMILIES.items() if key in {ordinal_fold(name) for name in tools})
 
 
 def in_dotnet_build(path: str) -> bool:

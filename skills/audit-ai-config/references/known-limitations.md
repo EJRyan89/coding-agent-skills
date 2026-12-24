@@ -1,8 +1,5 @@
 # Known Limitations — audit-ai-config
 
-Claude Code, GitHub Copilot, and Codex each reviewed these limitations against the audit engine,
-`scripts/audit_ai_config.py`.
-
 The engine reports each limitation below that applies to the audited repository as an
 `INFO` finding with check `limitation`, when it can detect that it applies.
 
@@ -14,6 +11,7 @@ The engine reports each limitation below that applies to the audited repository 
 - Codex TOML and workflow YAML use marker-only parity
 - Instruction-layering analysis is incomplete
 - Codex rules are read with Python's parser
+- A Codex policy file is read for one key
 - Copilot configuration is static, not operational
 - Frontmatter is read as simple YAML
 - Copilot projections are only provenance-checked
@@ -43,8 +41,7 @@ app, and code review, though a repository on GitHub may not use them; in any oth
 CLI and app are covered only when one of Copilot's own files shows them, and code review never is; and
 JetBrains and VS Code, which only settings and Copilot's own files show, are never covered without a
 manifest. When no file shows a runtime or surface, the
-report is `no-declared-scope`. A future independently trusted configuration artifact could close that
-remaining gap.
+report is `no-declared-scope`.
 
 ## Malformed manifests can produce conforming classification
 
@@ -69,7 +66,16 @@ Surface resolvers exist for Codex, Copilot CLI/app, JetBrains, cloud agent, code
 Codex writes its rules in Starlark, a Python dialect. The audit reads each `.codex/rules/*.rules` file
 with Python's parser, which never runs it, so a construct Starlark accepts and Python does not is
 reported as a file that does not parse, and a `prefix_rule` whose `pattern` or `decision` is computed
-rather than written as a literal is reported as lacking a literal pattern.
+rather than written as a literal is reported as lacking a literal pattern. A rule that passes a field other than its
+pattern without a keyword, and `prefix_rule` reached through another name or a list, are reported as rules the audit
+does not read, even where Codex makes the rule they name.
+
+## A Codex policy file is read for one key
+
+A user-only skill's `agents/openai.yaml` is read only for `policy.allow_implicit_invocation`, through the
+repository's shared frontmatter reader, so a form that reader refuses leaves the key unread and the `WARNING` stands,
+even where YAML reads the key as `false`. Two such forms are a flow `policy` mapping written over several lines and
+another top-level key that is quoted, as in `"interface": {}`.
 
 ## Copilot configuration is static, not operational
 

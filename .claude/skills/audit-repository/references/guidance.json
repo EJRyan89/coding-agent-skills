@@ -532,7 +532,7 @@
     {
       "url": "https://learn.chatgpt.com/docs/hooks",
       "subject": "codex",
-      "governs": "hooks: events, decisions, and failure handling",
+      "governs": "hooks: events, matchers, decisions, and failure handling",
       "read": [
         "v0.9.0",
         "v0.10.0",
