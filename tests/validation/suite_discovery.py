@@ -56,7 +56,13 @@ from memoized_walk import MemoizedWalk
 from module_closure import MODULE_LOADERS
 from option_reader import OptionTable, option_table
 from path_containment import posix_within, relative_within, within, written_refusal
-from python_command_line import INTERPRETER_PROGRAMS, INTERPRETER_VALUE_OPTIONS, interpreter_flag
+from python_command_line import (
+    INTERPRETER_PROGRAMS,
+    INTERPRETER_SHORT_FLAGS,
+    INTERPRETER_VALUE_OPTIONS,
+    interpreter_flag,
+    started_modules,
+)
 from shell_targets import run_bash_suite
 from skill_scripts import INTERPRETER, PATH_METHODS, STANDARD_STREAMS
 from toolchain import find_powershell
@@ -1297,11 +1303,16 @@ def pytest_configuration_problems(root: Path) -> list[str]:
 # The builder of the command the runner starts a Python suite with, which the pytest-root policy reads as a pytest
 # start wherever a suite calls it.
 PYTEST_COMMAND = "suite_discovery.pytest_command"
-# The text of a module that may start pytest: a call of pytest_command, or a command list holding `-m pytest`. The
+# The text of a module that may start pytest: a call of pytest_command, or a command list holding `-m pytest`, as
+# Python reads -m, joined to the module or after short flags behind one dash, as `-mpytest` or `-Bm pytest`. The
 # pytest-root policy reads a suite whose text, or the text of a module it imports, holds one, and follows a call into
 # a module whose text holds one, a stated limit: a function that starts pytest only through a module that names
 # neither is not followed.
-PYTEST_START_TEXT = re.compile(r"""pytest_command|["']-m["']\s*,\s*["']pytest["']""")
+PYTEST_MODULE = "pytest"
+PYTEST_START_TEXT = re.compile(
+    rf"""pytest_command|["']-[{"".join(sorted(INTERPRETER_SHORT_FLAGS))}]*m"""
+    rf"""(?:{PYTEST_MODULE}["']|["']\s*,\s*["']{PYTEST_MODULE}["'])"""
+)
 # The text of a suite that may run a repository script as a program, whose own pytest the policy reads too: the
 # interpreter's name, however the module imports or binds it, and a literal naming a Python file, which the path of a
 # script this policy can read ends with. A suite with neither is not read for a script it starts; one with both is
@@ -1653,6 +1664,20 @@ def script_parser(tree: ast.Module) -> tuple[frozenset[str], bool]:
     return frozenset(options), positional
 
 
+def _pytest_operands(words: list[str | None]) -> int | None:
+    """Where a command list that starts pytest through Python's -m gives pytest its first operand: after the word -m
+    is joined to pytest in, as `-mpytest`, or after the pytest that follows -m's word, as `-m pytest` or `-Bm pytest`,
+    as started_modules reads -m; None when no word starts pytest."""
+    for index in range(len(words)):
+        alone = started_modules(words[index : index + 1])
+        if PYTEST_MODULE in alone:
+            return index + 1
+        # The module a word's -m takes from the next word, leaving out one the next word starts by itself.
+        if PYTEST_MODULE in started_modules(words[index : index + 2]) - started_modules(words[index + 1 : index + 2]):
+            return index + 2
+    return None
+
+
 def _script_positions(items: list[ast.expr]) -> tuple[list[int], str]:
     """Where a command list that opens with the interpreter may name its script, and an option before it that this
     policy does not know: the first item after the interpreter's options, the value an option of
@@ -1875,16 +1900,8 @@ class _PytestRoots:
 
     def _list_start(self, reader: _ModuleReader, display: ast.List | ast.Tuple) -> list[_PytestStart]:
         items = display.elts
-        found = next(
-            (
-                index + 2
-                for index in range(len(items) - 1)
-                if isinstance(first := items[index], ast.Constant)
-                and first.value == "-m"
-                and isinstance(second := items[index + 1], ast.Constant)
-                and second.value == "pytest"
-            ),
-            None,
+        found = _pytest_operands(
+            [item.value if isinstance(item, ast.Constant) and isinstance(item.value, str) else None for item in items]
         )
         if found is None:
             return []

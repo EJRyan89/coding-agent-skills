@@ -3624,6 +3624,23 @@ class CheckerCommandFixtures(unittest.TestCase):
             self.problems({"tests/validation/shell_targets.py": runner}),
         )
 
+    def test_the_runner_s_settings_are_read_in_the_case_written(self) -> None:
+        # PowerShell takes a parameter's name in any case, but the policy reads the runner's settings as written, so
+        # they written in another case are refused, which fails closed.
+        for settings, refused in (("-Settings @{}", False), ("-settings @{}", True), ("-SETTINGS @{}", True)):
+            with self.subTest(settings=settings):
+                runner = f"SCRIPT_ANALYZER_RUN = 'Invoke-ScriptAnalyzer -Path $t {settings} -Severity Warning, Error'\n"
+                problems = self.problems({"tests/validation/shell_targets.py": runner})
+                self.assertEqual(
+                    [
+                        "tests/validation/shell_targets.py: SCRIPT_ANALYZER_RUN runs PSScriptAnalyzer without "
+                        "-Settings @{}, so a settings file beside a target or in the working folder is read"
+                    ]
+                    if refused
+                    else [],
+                    problems,
+                )
+
     def test_a_runner_reached_through_an_alias_the_reader_cannot_resolve_is_refused(self) -> None:
         source = "import subprocess\n\nrunner = subprocess.run if True else None\n\ndef go():\n    runner(['git'])\n"
         problems = self.problems({"tools/alias.py": source})
@@ -3635,7 +3652,7 @@ def test_bash_s_options_are_its_manual_s_invocation_letters() -> None:
     # bash's manual, Invocation: the set builtin's single-letter options and -c, -i, -l, -r, -s, and -D, and -o and -O,
     # which take an option's name; its syntax check is -n or -o noexec.
     assert frozenset("abefhkmnptuvxBCEHPT") | frozenset("cilrsD") == skill_scripts.BASH_SHORT_FLAGS
-    assert frozenset({"o", "O"}) == skill_scripts.BASH_VALUED_LETTERS
+    assert frozenset({"o", "O"}) == skill_scripts.SHELL_ARGUMENT_LETTERS
     assert (skill_scripts.BASH_SYNTAX_CHECK, skill_scripts.BASH_SYNTAX_CHECK_OPTION) == ("n", ("o", "noexec"))
     assert skill_scripts.MYPY_PROGRAMS == ("mypy", "dmypy")
 
@@ -3663,6 +3680,14 @@ def test_bash_s_options_are_its_manual_s_invocation_letters() -> None:
         # Each -o or -O in a bundle takes the next word in turn as its name.
         pytest.param("['bash', '-Oo', 'extglob', 'noexec', 'x.sh']", "starts bash -n", id="bash -Oo extglob noexec"),
         pytest.param("['BASH', '-n', 'x.sh']", "starts bash -n", id="BASH in another case"),
+        # bash's -c is read in a bundle of its letters or after other options, the script its first argument.
+        pytest.param("['bash', '-ec', 'ruff check .']", "starts ruff", id="bash -ec"),
+        pytest.param("['bash', '-e', '-c', 'ruff check .']", "starts ruff", id="bash -e -c"),
+        pytest.param("['bash', '-xc', 'ruff check .']", "starts ruff", id="bash -xc"),
+        pytest.param("['bash', '-o', 'pipefail', '-c', 'mypy .']", "starts mypy", id="bash -o pipefail -c"),
+        pytest.param("['sh', '-ce', 'shellcheck x.sh']", "starts shellcheck", id="sh -ce"),
+        pytest.param("[program, '-ec', 'ruff check .']", "starts ruff", id="unknown program -ec"),
+        pytest.param("['bash', '-ec', 'echo ruff']", None, id="bash -ec naming no checker"),
         # A program known only at run time may be Python or bash, so its words are read as either's.
         pytest.param("[program, '-mruff', 'check']", "starts ruff", id="unknown program -mruff"),
         pytest.param("[program, '-en', 'x.sh']", "starts bash -n", id="unknown program -en"),
