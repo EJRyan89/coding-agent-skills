@@ -310,9 +310,10 @@ def scaffold(
     return [*found, *grant_remaining(root, skill_md.relative_to(root)), *unrun]
 
 
-def _current_reference(root: Path, source: deploy_source.Source) -> str:
-    """The skill reference's text, once it is known to hold every generated block and the reference check can read
-    everything it reads, so a scaffold never stops after writing for want of them."""
+def _current_reference(root: Path, source: deploy_source.Source) -> bytes:
+    """The skill reference's bytes, read once, so a failed scaffold puts it back as it was, its line endings
+    included, once its text is known to hold every generated block and the reference check can read everything it
+    reads, so a scaffold never stops after writing for want of them."""
     reference = root / skill_reference.REFERENCE
     # A path whose stat fails raises, and one of the wrong kind is named so, never reported as one that is not there.
     try:
@@ -321,23 +322,23 @@ def _current_reference(root: Path, source: deploy_source.Source) -> str:
         raise ScaffoldError(f"{skill_reference.REFERENCE.as_posix()} is not a file") from None
     if not present:
         raise ScaffoldError(f"{skill_reference.REFERENCE.as_posix()} does not exist")
+    stored = reference.read_bytes()
     try:
-        document = reference.read_text(encoding="utf-8")
-        skill_reference.regenerate(document, skill_reference.entries(source))
+        skill_reference.regenerate(stored.decode("utf-8").replace("\r\n", "\n"), skill_reference.entries(source))
         skill_reference.problems(root)
     except UnicodeError as exc:
         raise ScaffoldError(f"{skill_reference.REFERENCE.as_posix()} or a file it reads is not UTF-8: {exc}") from exc
-    return document
+    return stored
 
 
-def _remove_scaffold(root: Path, skill_md: Path, meta: Path, reference: str) -> None:
+def _remove_scaffold(root: Path, skill_md: Path, meta: Path, reference: bytes) -> None:
     """Undo a scaffold that failed after it started writing: its two files, its folder, and the reference's update."""
     for path in (skill_md, meta):
         path.unlink(missing_ok=True)
     if skill_md.parent.is_dir() and not any(skill_md.parent.iterdir()):
         skill_md.parent.rmdir()
     path = root / skill_reference.REFERENCE
-    if path.read_text(encoding="utf-8") != reference:
+    if path.read_bytes() != reference:
         atomic_file.replace_tracked(root, skill_reference.REFERENCE, reference)
 
 

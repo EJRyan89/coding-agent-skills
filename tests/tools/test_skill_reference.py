@@ -231,6 +231,32 @@ class SkillReferenceTestCase(unittest.TestCase):
         skill_reference.write(self.root)
         self.assertEqual(lone.replace(b"\r", b"\n"), self.reference.read_bytes())
 
+    def test_write_keeps_the_reference_s_dominant_line_ending_on_every_line(self) -> None:
+        # A reference saved with CRLF, as an editor on Windows may, is regenerated with CRLF, its prose included, as a
+        # mixed one is with the ending most of its lines have. Each is written as bytes, so the test is the same on
+        # every platform.
+        self.written_and_explained()
+        text = self.reference.read_bytes().decode("utf-8").replace("\r\n", "\n")
+        skill_md = self.root / "skills" / "alpha" / "SKILL.md"
+        skill_md.write_bytes(skill_md.read_bytes().replace(b"[--flag X]", b"[--other Y]"))
+        self.reference.write_bytes(text.encode("utf-8"))
+        skill_reference.write(self.root)
+        regenerated = self.reference.read_bytes().decode("utf-8")
+        self.assertNotEqual(text, regenerated)
+        self.assertNotIn("\r", regenerated)
+        crlf = text.replace("\n", "\r\n")
+        first = text.index("\n") + 1
+        for name, stored, ending in (
+            ("crlf", crlf, "\r\n"),
+            ("mostly crlf", text[:first] + crlf[first + 1 :], "\r\n"),
+            ("mostly lf", text.replace("\n", "\r\n", 1), "\n"),
+        ):
+            with self.subTest(name):
+                self.reference.write_bytes(stored.encode("utf-8"))
+                skill_reference.write(self.root)
+                written = self.reference.read_bytes().decode("utf-8")
+                self.assertEqual(regenerated.replace("\n", ending), written)
+
     def test_a_frontmatter_change_makes_the_reference_stale_until_written(self) -> None:
         self.written_and_explained()
         skill_md = self.root / "skills" / "alpha" / "SKILL.md"

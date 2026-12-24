@@ -8,7 +8,8 @@ docs/skills.md holds a generated summary table, a generated runtime support tabl
 skill, headed `` ## `<name>` ``.
 Each section starts with a generated block, built from the skill's SKILL.md frontmatter and deploy-meta, and
 continues with hand-written prose that explains its arguments. --write rewrites only the generated blocks and
-adds missing sections; it never changes the prose or removes a section. Skill sections end the file.
+adds missing sections; it never changes the prose or removes a section. It writes every line with the ending most of
+the reference's lines have, CRLF or LF, so a reference saved with CRLF stays CRLF. Skill sections end the file.
 
 --root DIR works on another checkout of this repository, as the regression suite does. It refuses, as a usage
 error, a directory that does not hold source.json and .claude/skills, or that lies in a skills directory.
@@ -127,15 +128,18 @@ def _needs(source: deploy_source.Source, name: str) -> list[str]:
     return needs
 
 
-def _read(root: Path, path: Path) -> str:
-    """A file the reference is made from or checked against; one that is not UTF-8 is a SkillReferenceError naming it,
-    which ends the run as FAILED rather than as a stale reference."""
+def _stored(root: Path, path: Path) -> str:
+    """A file the reference is made from or checked against, decoded with its line endings as they are; one that is
+    not UTF-8 is a SkillReferenceError naming it, which ends the run as FAILED rather than as a stale reference."""
     try:
-        text = path.read_bytes().decode("utf-8")
+        return path.read_bytes().decode("utf-8")
     except UnicodeError as exc:
         raise SkillReferenceError(f"{path.relative_to(root).as_posix()} is not UTF-8: {exc}") from exc
-    # A file saved with CRLF endings reads as one saved with LF, as read_text read it.
-    return text.replace("\r\n", "\n")
+
+
+def _read(root: Path, path: Path) -> str:
+    """A file as _stored decodes it, saved with CRLF endings reading as one saved with LF, as read_text read it."""
+    return _stored(root, path).replace("\r\n", "\n")
 
 
 def load_source(root: Path) -> deploy_source.Source:
@@ -432,10 +436,14 @@ def problems(root: Path) -> list[str]:
 def write(root: Path) -> None:
     """Regenerate the reference's generated blocks through atomic_file.replace_tracked, which puts it in the place of a
     link at its path and refuses a link at a folder on the way, raising OSError before it writes."""
-    reference = root / REFERENCE
-    document = _read(root, reference)
+    stored = _stored(root, root / REFERENCE)
+    document = stored.replace("\r\n", "\n")
     updated = regenerate(document, entries(load_source(root)))
     if updated != document:
+        # In the ending most of its lines have, so a reference saved with CRLF keeps it on the lines left as they were.
+        crlf = stored.count("\r\n")
+        if crlf > stored.count("\n") - crlf:
+            updated = updated.replace("\n", "\r\n")
         atomic_file.replace_tracked(root, REFERENCE, updated)
 
 

@@ -300,6 +300,23 @@ class NewSkillTestCase(FixtureRepositoryTestCase):
             new_skill.scaffold(self.root, "fresh", "Fresh. Use it when testing.")
         self.assertFalse((self.root / "skills" / "fresh").exists())
 
+    def test_a_scaffold_keeps_a_crlf_reference_crlf(self) -> None:
+        # A reference saved with CRLF gains the new skill's section with CRLF, and its untouched lines keep theirs: the
+        # same scaffold of an LF reference gives the same text with LF.
+        reference = self.root / "docs" / "skills.md"
+        text = reference.read_bytes().decode("utf-8").replace("\r\n", "\n")
+        reference.write_bytes(text.encode("utf-8"))
+        new_skill.scaffold(self.root, "fresh", "Fresh. Use it when testing.")
+        scaffolded = reference.read_bytes().decode("utf-8")
+        self.assertNotIn("\r", scaffolded)
+        self.assertIn("## `fresh`", scaffolded)
+        for path in (self.root / "skills" / "fresh" / "SKILL.md", self.root / "deploy-meta" / "fresh.json"):
+            path.unlink()
+        (self.root / "skills" / "fresh").rmdir()
+        reference.write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+        new_skill.scaffold(self.root, "fresh", "Fresh. Use it when testing.")
+        self.assertEqual(scaffolded.replace("\n", "\r\n").encode("utf-8"), reference.read_bytes())
+
     def test_a_reference_without_a_generated_block_is_refused_before_anything_is_written(self) -> None:
         reference = self.root / "docs" / "skills.md"
         for block in ("summary", "runtime-support"):
@@ -330,15 +347,22 @@ class NewSkillTestCase(FixtureRepositoryTestCase):
 
     def test_a_failure_after_the_reference_was_regenerated_puts_the_reference_back(self) -> None:
         # The reference holds the new skill's section once write has run, so the undo restores it as it was. The
-        # first check, before anything is written, reads the fixture as it is; the second, after the write, fails.
-        before = self.snapshot()
-        checks = [skill_reference.problems(self.root), OSError("disk full")]
-        with (
-            mock.patch.object(skill_reference, "problems", side_effect=checks),
-            self.assertRaisesRegex(OSError, "disk full"),
-        ):
-            new_skill.scaffold(self.root, "fresh", "Fresh. Use it when testing.")
-        self.assertEqual(before, self.snapshot())
+        # first check, before anything is written, reads the fixture as it is; the second, after the write, fails. The
+        # reference is put back byte for byte, its line endings included: one saved with CRLF stays CRLF, though
+        # every read of it folds them, and setUp's text-mode writes give CRLF on Windows alone.
+        reference = self.root / "docs" / "skills.md"
+        text = reference.read_bytes().decode("utf-8").replace("\r\n", "\n")
+        for ending in ("\n", "\r\n"):
+            with self.subTest(ending=ending):
+                reference.write_bytes(text.replace("\n", ending).encode("utf-8"))
+                before = self.snapshot()
+                checks = [skill_reference.problems(self.root), OSError("disk full")]
+                with (
+                    mock.patch.object(skill_reference, "problems", side_effect=checks),
+                    self.assertRaisesRegex(OSError, "disk full"),
+                ):
+                    new_skill.scaffold(self.root, "fresh", "Fresh. Use it when testing.")
+                self.assertEqual(before, self.snapshot())
 
     def test_the_description_limit_and_repository_skill_names_are_refused(self) -> None:
         (self.root / ".claude" / "skills" / "implement-change").mkdir()
