@@ -749,7 +749,7 @@ class LeftoverTests(Fixture):
         self.assertIsNotNone(self.tip("assumed"))
         summary = self.summary(applied)
         self.assertIn("  Dirty worktrees skipped: 2 — ", summary)
-        self.assertIn(f"(skipped, {hidden})", summary)
+        self.assertIn(f"(skipped; {hidden})", summary)
 
     def test_a_confirmed_orphan_whose_area_a_link_now_reaches_is_refused_with_the_reason_and_exits_1(self) -> None:
         stale = self.area / "stale wt"

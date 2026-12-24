@@ -118,6 +118,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     "skills/audit-skill/scripts/audit_findings.py",
     "skills/audit-skill/scripts/review_input.py",
     "skills/audit-skill/scripts/skill_inventory.py",
+    "skills/audit-skill/scripts/test_skill_inventory.py",
     # The review-insights synthesis: its prompt and run.json, and the finding text, guidance passages, and signals
     # it carries into that prompt's input.
     f"{INSIGHTS_SCRIPTS}/review_guidance.py",
@@ -215,6 +216,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/search_boundary.py",
     f"{SKILL_CORE}/test_search_boundary.py",
     f"{SKILL_CORE}/skill_menu.py",
+    f"{SKILL_CORE}/test_skill_menu.py",
     f"{SKILL_CORE}/text_lines.py",
     f"{SKILL_CORE}/tree_reader.py",
     f"{SKILL_CORE}/typed_fields.py",
@@ -1104,10 +1106,23 @@ class ManifestTests(unittest.TestCase):
         profile = (REPOSITORY / SKILL / "references" / "documentation.md").read_text(encoding="utf-8")
         line = next(line for line in profile.splitlines() if line.startswith("Categories:"))
         self.assertIn("`Count or date in prose`", line)
-        for place in ("`docs/design.md`", "`docs/upgrade-notes.md`", "supported-runtimes table"):
+        for place in ("`docs/upgrade-notes.md`", "supported-runtimes table"):
             with self.subTest(place=place):
                 self.assertIn(place, rule)
                 self.assertIn(place, profile)
+        # Git's history records when a decision was made, so docs/design.md owns no date.
+        for name, text in (("CLAUDE.md", rule), ("the profile", profile)):
+            with self.subTest(document=name):
+                self.assertNotIn("decision's date", text)
+
+    def test_the_design_document_states_no_date(self) -> None:
+        # Git's history records when each decision was made and revised, so the page states no date of its own.
+        design = (REPOSITORY / "docs" / "design.md").read_text(encoding="utf-8")
+        decisions = markdown_section(design, "## Decisions")
+        assert decisions is not None
+        header = next(line for line in decisions.splitlines() if line.startswith("| "))
+        self.assertEqual(header, "| Decision | Reason | Source | Held by |")
+        self.assertEqual(re.findall(r"\b20\d\d-[01]\d-[0-3]\d\b", design), [])
 
 
 def drift_route() -> dict[str, Any]:
@@ -2263,7 +2278,11 @@ def test_the_briefs_whose_files_write_records_a_later_run_reads_ask_about_succes
 def test_the_briefs_the_installed_update_reaches_ask_about_the_previous_release_s_copy(name: str) -> None:
     text = " ".join((REPOSITORY / SKILL / "references" / name).read_text(encoding="utf-8").split())
     assert "**The previous release's installed copy.**" in text
-    assert "The test #1607 proposes" in text
+    assert (
+        "`tests/deployer/test_installed_update.py`, which runs the latest release's installed update against a clone"
+        " of the current tree, holds the answer." in text
+    )
+    assert "#1607" not in text
     assert "`Installed copy:`" in text
 
 

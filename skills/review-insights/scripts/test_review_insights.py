@@ -1023,6 +1023,31 @@ class DecideTests(InsightFixture):
         code, out, _ = self.decide(json_path, "REC-001", "Correctness", correctness, "accepted")
         self.assertEqual([f"FLAG_ALREADY_RESOLVED {correctness}", "DECIDED REC-001 accepted"], out.splitlines())
 
+    def test_a_note_holding_what_its_double_quotes_do_not_keep_is_refused_and_nothing_is_decided(self) -> None:
+        # SKILL.md passes the user's reason as --note "<the user's reason>", where Bash and PowerShell expand a dollar
+        # sign and a backtick and end the quotes at a double quote, PowerShell at a curly one too, and Bash reads a
+        # backslash as an escape before some; one that reaches the script was escaped or never expanded, so the note
+        # the user gave is not the one the shell would pass in every case.
+        self.commit("owner/repo", 7, ["Correctness"])
+        json_path, _ = self.report()
+        before = json_path.read_bytes()
+        refusal = (
+            "A decision note must hold no quotes, backticks, dollar signs, backslashes, the line separators U+2028 and "
+            "U+2029, or control characters such as tabs and line breaks, which the shell expands or ends its double "
+            "quotes at or a line cannot carry; restate the reason without them"
+        )
+        for character in ("$", "`", '"', "\u201c", "\u201d", "\u201e", "\\", "\t"):
+            with self.subTest(character=ascii(character)):
+                note = f"Costs {character}5 a run"
+                self.assertFailed(
+                    self.decide(json_path, "REC-001", "Correctness", "none", "rejected", "--note", note), refusal
+                )
+                custom = ("decide-custom", "--report", str(json_path), *self.custom_rules(json_path), "--flags", "none")
+                self.assertFailed(self.run_main(*custom, "deferred", "--note", note), refusal)
+                self.assertEqual(before, json_path.read_bytes(), "nothing is decided")
+        code, _, err = self.decide(json_path, "REC-001", "Correctness", "none", "rejected", "--note", "It's 5 dollars")
+        self.assertEqual(0, code, err)
+
     def test_a_subject_or_note_that_begins_with_a_dash_is_read_as_its_value(self) -> None:
         # A category or an analyzer name is whatever a record holds, and a note whatever the user said.
         self.commit("owner/repo", 7, ["-Style", covered("available", "-Roslyn", "-RS0001")])
@@ -1340,7 +1365,8 @@ class MarkdownLiteralTests(InsightFixture):
             "none",
             "accepted",
             "--note",
-            f"Note {UNTRUSTED}",
+            # A note holds no backslash, which decide refuses, since the shell may read it as an escape.
+            f"Note {UNTRUSTED.replace(' \\', '')}",
         )
         self.assertEqual((0, f"DECIDED {identifier} accepted\n"), (code, out), err)
         # insights.json keeps the record's text: only the Markdown is literal.
@@ -1360,7 +1386,7 @@ class MarkdownLiteralTests(InsightFixture):
             f"### {identifier} — Cat {LITERAL}\n",
             f"Review recurring Cat {LITERAL} findings and decide whether guidance or reviewer rules should change.\n",
             f"| rev {LITERAL} | model {LITERAL} | 1 | 0 | 0 | 0 |\n",
-            f": accepted — Note {LITERAL}\n",
+            f": accepted — Note {LITERAL.replace(' &#92;', '')}\n",
             f"— available: {mention} ({link})\n",
             f"{link}, which owner/repo already has, provides {mention}, but the rule is not enforced.",
             f"- owner/repo#7 v1 F001 Title {LITERAL}\n",

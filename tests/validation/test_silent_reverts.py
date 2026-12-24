@@ -27,6 +27,7 @@ import silent_reverts
 import text_lines
 from git_client import MISSING_GIT, GitError, GitResult
 from silent_reverts import Revert, declarations, find_reverts, silent_revert_problems
+from test_git_client import signed_commit
 from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
 from test_text_reading import LINE_HELPERS, assert_reads_per_character
 from validation_support import REPOSITORY_ROOT
@@ -239,6 +240,58 @@ class SilentRevertFixture(unittest.TestCase):
                 self.commit("fix: unrelated, with a stale a.txt", {"a.txt": "one\n", "b.txt": "bees\n"})
                 [problem] = silent_revert_problems(self.root, "Closes #7\n")
                 self.assertIn(f"before {merged[:12]} (pull request #11: {subject})", problem)
+
+    def signed_commit(self, message: str, files: Mapping[str, str]) -> str:
+        """Commit files on main as a commit object carrying an SSH signature header, which git cannot verify, so a log
+        that shows signatures prints a line about it, and return the commit."""
+        for name, text in files.items():
+            (self.root / name).write_bytes(text.encode())
+        self.git("add", "-A")
+        tree = self.git("write-tree")
+        parent = self.git("rev-parse", "HEAD")
+        commit = signed_commit(self.root, tree, parent, message)
+        self.git("update-ref", "refs/heads/main", commit)
+        self.git("reset", "-q", "--hard", commit)
+        return commit
+
+    def test_a_signed_commit_is_named_by_its_own_name_where_the_log_shows_signatures(self) -> None:
+        # The repository's own configuration, never the user's: log.showSignature makes git print the signature
+        # check's lines before each commit of a log, and the SSH program named here does not exist, so none runs.
+        self.git("config", "log.showSignature", "true")
+        self.git("config", "gpg.ssh.program", str(self.home / "no program here"))
+        self.commit("start (#1)", {"a.txt": "one\n", "b.txt": "bee\n"})
+        merged = self.signed_commit("feat: change a (#11)", {"a.txt": "two\n"})
+        self.assertIn("No signature", self.git("log", "-1", "--format=%H", merged), "the setting shows signatures")
+        self.publish()
+        self.git("checkout", "-q", "-b", "feat/branch")
+        self.commit("fix: unrelated, with a stale a.txt", {"a.txt": "one\n", "b.txt": "bees\n"})
+        problems = silent_revert_problems(self.root, "Closes #7\n")
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(problems[0].startswith(f"a.txt: the pull request returns it to its state before {merged[:12]}"))
+        self.assertIn("(pull request #11: feat: change a (#11))", problems[0])
+
+    def test_a_listing_cut_short_is_refused_never_read_as_fewer_entries(self) -> None:
+        entry = ":100644 100644 " + "1" * 40 + " " + "2" * 40 + " M\0"
+        for listing in (entry, entry + "a.txt", f"{entry}a.txt\0{entry}"):
+            with (
+                self.subTest(listing=listing),
+                mock.patch.object(silent_reverts, "_git", return_value=listing),
+                self.assertRaises(GitError) as raised,
+            ):
+                silent_reverts.changed_blobs(self.root, "base", "head")
+            self.assertTrue(str(raised.exception).startswith("git diff printed a listing this cannot read: "))
+
+    def test_a_log_listing_cut_short_is_refused_never_read_as_fewer_states(self) -> None:
+        commit = "1" * 40
+        entry = ":100644 100644 " + "2" * 40 + " " + "3" * 40 + " M\0"
+        for listing in (f"{commit}\0subject\0\n{entry}", f"{commit}\0subject\0\n{entry}a.txt", f"{commit}\0subject"):
+            with (
+                self.subTest(listing=listing),
+                mock.patch.object(silent_reverts, "_git", return_value=listing),
+                self.assertRaises(GitError) as raised,
+            ):
+                silent_reverts.earlier_states(self.root, "main", None, ["a.txt"])
+            self.assertTrue(str(raised.exception).startswith("git log printed a listing this cannot read: "))
 
     def test_a_git_that_cannot_run_or_finish_is_a_problem_line(self) -> None:
         # The real helper's git missing, or out of time: before and after the check finds origin/main.
