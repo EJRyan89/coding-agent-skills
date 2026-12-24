@@ -4,11 +4,13 @@ name: Pull request title and body
 # forms considered, the silent reverts, and the known failures a closed issue still owes. Branch protection requires
 # this job's check beside Validation. It runs on every event that changes the text and on every push, since the checks
 # also read the branch, and each run reads the text its own event carries in the payload, so the newest run is the
-# verdict on the newest text. Validation does not run on an edit, so an edit of the text never touches its legs. It
-# runs on pull_request, never pull_request_target, so a run from a fork gets no secret and a token that can only
-# read. A branch of this repository can change this job in its own pull request, as it can any workflow, so review
-# of that change is what holds it; as written, the job reads `contents` alone, its pinned actions read with that
-# read-only token as their default, and its command runs with no token in its environment.
+# verdict on the newest text. Validation does not run on an edit, so an edit of the text never touches its legs, and
+# a base change reruns no Validation either, so the base job asks GitHub whether the pull request's base changed after
+# its newest Validation run started, and the title-and-body job fails unless that job succeeded. It runs on
+# pull_request, never pull_request_target, so a run from a fork gets no secret and a token that can only read. A
+# branch of this repository can change these jobs in its own pull request, as it can any workflow, so review of that
+# change is what holds them; as written, the title-and-body job reads `contents` alone, its pinned actions read with
+# that read-only token as their default, and its commands run with no token in their environment.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
@@ -22,13 +24,62 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The one job of this workflow whose command is given the run's token, as GH_TOKEN in its one step that runs
+  # anything, tests/pull_request_base.py, which loads ejryan89-skill-core's modules and none of the policy checks or
+  # suites. It reads the pull request's timeline, for its newest base change, and validate.yml's runs on its head, for
+  # the newest a pull request event started, and fails while that run started before the change. The token reaches that
+  # program, the modules it imports, the Python actions/setup-python installs, gh, which sends it, and this job's pinned
+  # actions, which take it as the default of their `token` input, the checkout's post step running after the check;
+  # nothing else. The checkout takes no input but persist-credentials, so on a pull request, the token reaches the code
+  # the pull request's merge commit holds at those paths. GitHub reads this workflow from that commit too, so a pull
+  # request from a branch of this repository can change the job itself, its permissions included, which the workflow
+  # policy refuses beside this job, not before it; a fork's pull request is given a read-only token whatever it changes.
+  base:
+    name: Pull request base
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No later step needs git's credential, so the checkout stores none for them to read.
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Ask whether the base changed since Validation started
+        env:
+          # gh reads the token from here; this step's command is the only one given it.
+          GH_TOKEN: ${{ github.token }}
+        run: python -B tests/pull_request_base.py
+
+  # Branch protection requires this job's check beside Validation. It runs whatever the base job did, since a required
+  # check skipped with that job would count as passing, and its first step fails unless that job succeeded.
   title-and-body:
     name: Pull request title and body
+    needs: base
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
+      - name: Require the base check to pass
+        env:
+          BASE: ${{ needs.base.result }}
+        run: |
+          if [ "$BASE" != success ]; then
+            echo "::error::The base check did not pass: $BASE."
+            exit 1
+          fi
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,10 +93,11 @@ jobs:
         with:
           python-version: '3.12'
 
-      # A base change does not rerun Validation, so it fails this check until a push, or closing and reopening the
-      # pull request, runs both again against the new base. The title and the body are the author's text, so each
-      # goes from the event payload to a file the checks read, never through an expression into this script, and the
-      # runner runs the checks that judge the pull request alone, with none of the validation tools.
+      # The event that changes the base fails this check at once, and the base job fails every later one until a
+      # push, or closing and reopening the pull request, runs Validation against the new base. The title and the body
+      # are the author's text, so each goes from the event payload to a file the checks read, never through an
+      # expression into this script, and the runner runs the checks that judge the pull request alone, with none of
+      # the validation tools.
       - name: Check the title and the body
         run: |
           if jq -e '.action == "edited" and .changes.base != null' "$GITHUB_EVENT_PATH" > /dev/null; then

@@ -1979,8 +1979,23 @@ class ValidateTextFixtures(unittest.TestCase):
 TEXT_WORKFLOW_FIXTURE = (
     "name: Pull request title and body\n\non:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\n\n"
     "permissions:\n  contents: read\n\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n"
-    "  cancel-in-progress: true\n\njobs:\n  title-and-body:\n    name: Pull request title and body\n"
+    "  cancel-in-progress: true\n\njobs:\n  base:\n    name: Pull request base\n"
+    "    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    permissions:\n      contents: read\n      issues: read\n"
+    "      actions: read\n    steps:\n"
+    "      - name: Check out source\n        uses: actions/checkout@x\n        with:\n"
+    "          persist-credentials: false\n"
+    "      - name: Set up Python\n        uses: actions/setup-python@x\n        with:\n"
+    "          python-version: '3.12'\n"
+    "      - name: Ask whether the base changed since Validation started\n        env:\n"
+    "          GH_TOKEN: ${{ github.token }}\n        run: python -B tests/pull_request_base.py\n\n"
+    "  title-and-body:\n    name: Pull request title and body\n    needs: base\n    if: ${{ !cancelled() }}\n"
     "    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    permissions:\n      contents: read\n    steps:\n"
+    "      - name: Require the base check to pass\n        env:\n          BASE: ${{ needs.base.result }}\n"
+    "        run: |\n"
+    '          if [ "$BASE" != success ]; then\n'
+    '            echo "::error::The base check did not pass: $BASE."\n'
+    "            exit 1\n"
+    "          fi\n"
     "      - name: Check out source\n        uses: actions/checkout@x\n        with:\n"
     "          persist-credentials: false\n          fetch-depth: 0\n"
     "      - name: Set up Python\n        uses: actions/setup-python@x\n        with:\n"
@@ -2021,20 +2036,66 @@ class TextWorkflowFixtures(unittest.TestCase):
             ),
             (TEXT_WORKFLOW_FIXTURE.replace(", edited]", "]"), "runs on pull request events"),
             (TEXT_WORKFLOW_FIXTURE.replace("cancel-in-progress: true", "cancel-in-progress: false"), "concurrency"),
-            (TEXT_WORKFLOW_FIXTURE.replace("  title-and-body:\n", "  text:\n"), "the workflow's jobs are ['text']"),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("  title-and-body:\n", "  text:\n"),
+                "the workflow's jobs are ['base', 'text']",
+            ),
             (TEXT_WORKFLOW_FIXTURE.replace("          fetch-depth: 0\n", ""), "the title-and-body job's checkout"),
-            (TEXT_WORKFLOW_FIXTURE.replace("'3.12'", "'3.x'"), "the title-and-body job's python"),
+            (TEXT_WORKFLOW_FIXTURE.replace("'3.12'", "'3.x'"), "the base job's python"),
             (TEXT_WORKFLOW_FIXTURE.replace("ubuntu-latest", "windows-latest"), "runs-on is 'windows-latest'"),
             (
                 TEXT_WORKFLOW_FIXTURE.replace("      contents: read\n    steps", "      contents: write\n    steps"),
                 "the title-and-body job's permissions",
             ),
-            (TEXT_WORKFLOW_FIXTURE.replace("            exit 1\n", "            exit 0\n"), script),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "            exit 1\n          fi\n      - name: Check out",
+                    "            exit 0\n          fi\n      - name: Check out",
+                ),
+                script,
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "            exit 1\n          fi\n          jq", "            exit 0\n          fi\n          jq"
+                ),
+                script,
+            ),
             (TEXT_WORKFLOW_FIXTURE.replace(' --pr-body "$RUNNER_TEMP/pull-request-body.md"', ""), script),
             (TEXT_WORKFLOW_FIXTURE.replace(" -v --pr-title", " -v --shard 1/1 --pr-title"), script),
             (
-                TEXT_WORKFLOW_FIXTURE.replace("        run: |\n", "        continue-on-error: true\n        run: |\n"),
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "        run: |\n", "        continue-on-error: true\n        run: |\n", 1
+                ),
                 "goes on after an error",
+            ),
+            # The base change read from the pull request's state, not from the event alone.
+            (TEXT_WORKFLOW_FIXTURE.replace("  base:\n", "  pull-request-base:\n"), "the workflow's jobs are"),
+            (TEXT_WORKFLOW_FIXTURE.replace("    name: Pull request base\n", "    name: Base\n"), "the base job's name"),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("run: python -B tests/pull_request_base.py", "run: echo skipped"),
+                "the base job's scripts",
+            ),
+            (TEXT_WORKFLOW_FIXTURE.replace("      actions: read\n", ""), "the base job's permissions"),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("      actions: read\n", "      actions: write\n"),
+                "the base job's permissions",
+            ),
+            (TEXT_WORKFLOW_FIXTURE.replace("    timeout-minutes: 5\n", "    timeout-minutes: 30\n"), "the base job's"),
+            # The required check runs, and fails, when the base job fails or is skipped, since a skipped required check
+            # would count as passing.
+            (TEXT_WORKFLOW_FIXTURE.replace("    needs: base\n", ""), "the title-and-body job's needs"),
+            (TEXT_WORKFLOW_FIXTURE.replace("    if: ${{ !cancelled() }}\n", ""), "the title-and-body job's if"),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("    if: ${{ !cancelled() }}\n", "    if: ${{ always() }}\n"),
+                "the title-and-body job's if",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("BASE: ${{ needs.base.result }}", "BASE: success"),
+                "the title-and-body job's envs",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace('if [ "$BASE" != success ]', 'if [ "$BASE" = failure ]'),
+                script,
             ),
             (
                 TEXT_WORKFLOW_FIXTURE.replace(
@@ -2923,8 +2984,9 @@ def test_a_token_job_given_its_own_permissions_holds_exactly_those() -> None:
     ]
 
 
-def test_the_changelog_watch_alone_is_given_the_token_beside_the_open_issue_query() -> None:
-    # Pinned against literals: the steps given the token, their commands, and the watch job's permissions.
+def test_the_steps_given_the_token_are_the_open_issue_query_the_changelog_watch_and_the_base_check() -> None:
+    # Pinned against literals: the steps given the token, their commands, and the jobs' permissions where they are not
+    # the open-issue query's.
     assert {name: dict(steps) for name, steps in TOKEN_STEPS.items()} == {
         "validate.yml": {
             ("known-failures", "Ask whether each known failure's issue is open"): (
@@ -2936,8 +2998,14 @@ def test_the_changelog_watch_alone_is_given_the_token_beside_the_open_issue_quer
                 'python3 tools/runtime_changelogs.py --summary "$GITHUB_STEP_SUMMARY"'
             )
         },
+        "pull-request-text.yml": {
+            ("base", "Ask whether the base changed since Validation started"): "python -B tests/pull_request_base.py"
+        },
     }
-    assert TOKEN_STEP_PERMISSIONS == {"runtime-changelogs.yml": {"contents": "read"}}
+    assert TOKEN_STEP_PERMISSIONS == {
+        "runtime-changelogs.yml": {"contents": "read"},
+        "pull-request-text.yml": {"contents": "read", "issues": "read", "actions": "read"},
+    }
 
 
 @pytest.mark.parametrize(

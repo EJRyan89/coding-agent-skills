@@ -659,7 +659,9 @@ class PullRequestOnlySelection(unittest.TestCase):
 
     def test_the_title_and_body_job_runs_every_pull_request_check_given_the_body_and_the_title(self) -> None:
         (command,) = [
-            line for line in self.job_lines("pull-request-text.yml", "title-and-body") if "run_validation" in line
+            line
+            for line in self.job_lines("pull-request-text.yml", "title-and-body", "Check the title and the body")
+            if "run_validation" in line
         ]
         program, *argv = shlex.split(command)
         self.assertEqual(["python", "-B", "tests/run_validation.py"], [program, *argv[:2]])
