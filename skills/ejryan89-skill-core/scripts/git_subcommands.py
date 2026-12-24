@@ -18,7 +18,9 @@ PowerShell, which the caller's PowerShellReader lists the commands of, so valida
 a skill's script through powershell_commands.read.
 
 A stated limit: PowerShell's `--%` before a native program's words is read as a literal word, so `env --% git push`
-names no git call.
+names no git call. A shell named by a variable, as `"$BASH"`, is the value its expansion holds: `exec "$BASH"
+<script>` reads as a git that may run any subcommand, which refuses more than it must, and `"$BASH" -c 'git push'`
+reads no git call, a form no script here writes.
 """
 
 from __future__ import annotations
@@ -34,6 +36,12 @@ from command_wrappers import bash_program
 from executable_locator import program_name
 from powershell_commands import UNREAD_WORD
 from powershell_startup import POWERSHELL_PROGRAMS, UnknownWord, startup_command
+
+PLATFORM_ALLOWED = {
+    "pathlib.PureWindowsPath": "a PowerShell command's first word names its program as PowerShell reads a path on "
+    "Windows, where a backslash separates names as a forward slash does, so the program is read by Windows' path rules "
+    "on every platform the script is read on",
+}
 
 # The words of each external command a PowerShell script runs, its program's name first, as
 # powershell_commands.command_words gives them.
