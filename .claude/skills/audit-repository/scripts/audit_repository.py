@@ -1285,7 +1285,9 @@ def construct_of(git: GitClient, repository: Path, commit: str) -> tuple[list[st
     removed: list[str] = []
     added: set[str] = set()
     for batch in pathspec_batches(paths):
-        diff = git_output(git, repository, [*REMOVED_LINES_DIFF, f"{commit}^", commit, "--", *batch])
+        diff = git_output(
+            git, repository, [*REMOVED_LINES_DIFF, "--end-of-options", f"{commit}^", commit, "--", *batch]
+        )
         batch_removed, batch_added = removed_lines(diff)
         removed += batch_removed
         added |= batch_added
