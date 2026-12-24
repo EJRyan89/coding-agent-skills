@@ -20,6 +20,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import command_wrappers
 import skill_scripts
 from call_tables import EVENT_LOOP
 from command_wrappers import UNREAD_PROGRAM
@@ -3615,20 +3616,108 @@ class CheckerCommandFixtures(unittest.TestCase):
                     self.assertIn(expected, " ".join(problems))
 
     def test_a_script_analyzer_run_without_its_settings_is_refused(self) -> None:
-        runner = "SCRIPT_ANALYZER_RUN = 'Invoke-ScriptAnalyzer -Path $t -Severity Warning, Error'\n"
-        self.assertEqual(
-            [
-                "tests/validation/shell_targets.py: SCRIPT_ANALYZER_RUN runs PSScriptAnalyzer without -Settings @{}, "
-                "so a settings file beside a target or in the working folder is read"
-            ],
-            self.problems({"tests/validation/shell_targets.py": runner}),
-        )
+        # PowerShell takes a parameter's name in any case, but the policy reads the runner's settings as written, so
+        # they written in another case are refused, which fails closed, and the exact settings pass.
+        for settings, refused in (
+            ("", True),
+            ("-Settings @{} ", False),
+            ("-settings @{} ", True),
+            ("-SETTINGS @{} ", True),
+        ):
+            with self.subTest(settings=settings):
+                runner = f"SCRIPT_ANALYZER_RUN = 'Invoke-ScriptAnalyzer -Path $t {settings}-Severity Warning, Error'\n"
+                self.assertEqual(
+                    [
+                        "tests/validation/shell_targets.py: SCRIPT_ANALYZER_RUN runs PSScriptAnalyzer without "
+                        "-Settings @{}, so a settings file beside a target or in the working folder is read"
+                    ]
+                    if refused
+                    else [],
+                    self.problems({"tests/validation/shell_targets.py": runner}),
+                )
 
     def test_a_runner_reached_through_an_alias_the_reader_cannot_resolve_is_refused(self) -> None:
         source = "import subprocess\n\nrunner = subprocess.run if True else None\n\ndef go():\n    runner(['git'])\n"
         problems = self.problems({"tools/alias.py": source})
         self.assertTrue(problems)
         self.assertTrue(all(problem.startswith("tools/alias.py:") for problem in problems), problems)
+
+
+def test_bash_s_options_are_its_manual_s_invocation_letters() -> None:
+    # bash's manual, Invocation: the set builtin's single-letter options and -c, -i, -l, -r, -s, and -D, and -o and -O,
+    # which take an option's name; its syntax check is -n or -o noexec.
+    assert frozenset("abefhkmnptuvxBCEHPT") | frozenset("cilrsD") == skill_scripts.BASH_SHORT_FLAGS
+    assert frozenset({"o", "O"}) == command_wrappers.SHELL_ARGUMENT_LETTERS
+    assert (skill_scripts.BASH_SYNTAX_CHECK, skill_scripts.BASH_SYNTAX_CHECK_OPTION) == ("n", ("o", "noexec"))
+    assert skill_scripts.MYPY_PROGRAMS == ("mypy", "dmypy")
+
+
+# A checker start is read as the program that starts it reads its words: Python's -m joined to its module or behind
+# short flags, bash's -n in a bundle of its own letters or as -o noexec, mypy by its package, and PSScriptAnalyzer's
+# command in any case, as PowerShell resolves it. A program known only at run time is read as either, which fails
+# closed.
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        pytest.param("[sys.executable, '-mruff', 'check']", "starts ruff", id="-mruff"),
+        pytest.param("[sys.executable, '-Im', 'ruff', 'check']", "starts ruff", id="-Im ruff"),
+        pytest.param("[sys.executable, '-Bmruff', 'check']", "starts ruff", id="-Bmruff"),
+        pytest.param("[sys.executable, '-I', '-mmypy', '.']", "starts mypy", id="-I -mmypy"),
+        pytest.param("[sys.executable, '-m', 'mypy.dmypy', 'run']", "starts mypy", id="-m mypy.dmypy"),
+        pytest.param("[sys.executable, '-m', 'ruff.__main__', 'check']", "starts ruff", id="-m ruff.__main__"),
+        pytest.param("['dmypy', 'run', '--', '.']", "starts mypy", id="dmypy"),
+        pytest.param("['Ruff', 'check']", "starts ruff", id="Ruff in another case"),
+        pytest.param("['bash', '-en', 'x.sh']", "starts bash -n", id="bash -en"),
+        pytest.param("['bash', '-xn', 'x.sh']", "starts bash -n", id="bash -xn"),
+        pytest.param("['sh', '-ne', 'x.sh']", "starts bash -n", id="sh -ne"),
+        pytest.param("['bash', '-o', 'noexec', 'x.sh']", "starts bash -n", id="bash -o noexec"),
+        pytest.param("['bash', '-eo', 'noexec', 'x.sh']", "starts bash -n", id="bash -eo noexec"),
+        # Each -o or -O in a bundle takes the next word in turn as its name.
+        pytest.param("['bash', '-Oo', 'extglob', 'noexec', 'x.sh']", "starts bash -n", id="bash -Oo extglob noexec"),
+        pytest.param("['BASH', '-n', 'x.sh']", "starts bash -n", id="BASH in another case"),
+        # bash's -c is read in a bundle of its letters or after other options, the script its first argument.
+        pytest.param("['bash', '-ec', 'ruff check .']", "starts ruff", id="bash -ec"),
+        pytest.param("['bash', '-e', '-c', 'ruff check .']", "starts ruff", id="bash -e -c"),
+        pytest.param("['bash', '-xc', 'ruff check .']", "starts ruff", id="bash -xc"),
+        pytest.param("['bash', '-o', 'pipefail', '-c', 'mypy .']", "starts mypy", id="bash -o pipefail -c"),
+        pytest.param("['sh', '-ce', 'shellcheck x.sh']", "starts shellcheck", id="sh -ce"),
+        pytest.param("[program, '-ec', 'ruff check .']", "starts ruff", id="unknown program -ec"),
+        pytest.param("['bash', '-ec', 'echo ruff']", None, id="bash -ec naming no checker"),
+        # A program known only at run time may be Python or bash, so its words are read as either's.
+        pytest.param("[program, '-mruff', 'check']", "starts ruff", id="unknown program -mruff"),
+        pytest.param("[program, '-en', 'x.sh']", "starts bash -n", id="unknown program -en"),
+        pytest.param(
+            "['pwsh', '-NoProfile', '-Command', 'invoke-scriptanalyzer -Path x.ps1']",
+            "runs PSScriptAnalyzer outside",
+            id="invoke-scriptanalyzer",
+        ),
+        pytest.param(
+            "['pwsh', '-Command', 'INVOKE-SCRIPTANALYZER -Path x.ps1']",
+            "runs PSScriptAnalyzer outside",
+            id="INVOKE-SCRIPTANALYZER",
+        ),
+        # Words the starting program does not read as a checker start pass.
+        pytest.param("['git', 'commit', '-am', 'ruff']", None, id="git commit -am ruff"),
+        pytest.param("[sys.executable, '-W', 'mypy', 'x.py']", None, id="-W takes mypy as its value"),
+        pytest.param("['bash', '+n', 'x.sh']", None, id="bash +n"),
+        # bash refuses -onoexec, since -o takes the next word as its name, but the bundle holds n, read as -n.
+        pytest.param("['bash', '-onoexec', 'x.sh']", "starts bash -n", id="bash -onoexec holds n"),
+        pytest.param("['bash', '-e', '-o', 'pipefail', 'x.sh']", None, id="bash -o pipefail"),
+        pytest.param("['bash', '-O', 'noexec', 'x.sh']", None, id="bash -O names a shopt option"),
+        pytest.param("[program, '-NoProfile', '-NonInteractive', '-File', 'x.ps1']", None, id="-NonInteractive"),
+        pytest.param("['mypyc', 'x.py']", "starts mypy", id="mypyc is read as mypy, which fails closed"),
+    ],
+)
+def test_a_checker_start_is_read_as_its_program_reads_its_words(command: str, expected: str | None) -> None:
+    source = f"import subprocess\nimport sys\n\ndef run(program):\n    subprocess.run({command})\n"
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        write_fixture_tree(root, {"tools/start.py": source})
+        problems = skill_scripts.checker_command_problems(root, [root / "tools/start.py"])
+    if expected is None:
+        assert [problem for problem in problems if "cannot read the program" not in problem] == []
+    else:
+        assert any(problem.startswith("tools/start.py:5 ") and expected in problem for problem in problems), problems
 
 
 # The declared-tool policy reads the program Bash's time keyword times past the keyword's options, so a tool a skill

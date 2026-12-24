@@ -32,6 +32,7 @@ from skill_roots import sibling_scripts
 sys.path.insert(0, str(sibling_scripts("audit-skill")))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "validation"))
 
+import file_presence
 import powershell_commands
 import skill_inventory
 import skill_layout
@@ -94,7 +95,11 @@ def primed_readers(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
         *UNNAMED_SUBCOMMAND_SCRIPTS,
         *((name, text + "\n") for name, text in WRAPPED_GIT_PUSHES),
     ]
-    scripts = [path for path in (REPOSITORY / "skills").glob("*/scripts/*") if path.suffix.casefold() in SHELL_SUFFIXES]
+    scripts = [
+        path
+        for path in file_presence.matching(REPOSITORY / "skills", "*/scripts/*")
+        if path.suffix.casefold() in SHELL_SUFFIXES
+    ]
     for index, (name, text) in enumerate(row for row in dict.fromkeys(rows) if row != UNPRIMED_ROW):
         script = root / str(index) / name
         script.parent.mkdir()

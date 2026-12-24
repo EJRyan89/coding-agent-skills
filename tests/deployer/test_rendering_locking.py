@@ -382,7 +382,7 @@ class RenderedExecutableTests(DeployerTestCase):
         self.deploy_from(repository, "--all", "--include", "dotnet")
         # Every skill deploys each of its files but its regression suites, which stay in the source tree.
         left_out = 0
-        for metadata in sorted((REPOSITORY_ROOT / "deploy-meta").glob("*.json")):
+        for metadata in file_presence.matching(REPOSITORY_ROOT / "deploy-meta", "*.json"):
             with self.subTest(skill=metadata.stem):
                 files = sorted(hashing.read_tree(REPOSITORY_ROOT / "skills" / metadata.stem))
                 shipped = [relative for relative in files if not is_suite_name(PurePosixPath(relative).name)]
@@ -433,13 +433,16 @@ class RenderedExecutableTests(DeployerTestCase):
         )
         self.assertNotIn("runtime-compatibility", self.skill_text("review-prs"), "Claude runs skip the shared read")
         owned = self.owned("skills", source_id)
-        self.assertEqual(sorted(path.stem for path in (REPOSITORY_ROOT / "deploy-meta").glob("*.json")), sorted(owned))
+        self.assertEqual(
+            sorted(path.stem for path in file_presence.matching(REPOSITORY_ROOT / "deploy-meta", "*.json")),
+            sorted(owned),
+        )
         # ejryan89-skill-core is a hidden dependency: installed beside its dependents, with no adapter for any runtime.
         self.assertFalse((self.agents_dir / "ejryan89-skill-core").exists())
         # Every entry point finds ejryan89-skill-core where the deployer put it, and prints under a legacy code page.
         entry_points = sorted(
             path.relative_to(REPOSITORY_ROOT / "skills")
-            for path in (REPOSITORY_ROOT / "skills").glob("*/scripts/*.py")
+            for path in file_presence.matching(REPOSITORY_ROOT / "skills", "*/scripts/*.py")
             if not is_suite_name(path.name)
             and re.search(r'^if __name__ == "__main__":', path.read_text(encoding="utf-8"), re.MULTILINE)
         )
