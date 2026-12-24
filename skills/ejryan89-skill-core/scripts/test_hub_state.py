@@ -136,6 +136,13 @@ class DifferenceTests(HubTestCase):
         (self.hub / "._README.md").write_bytes(SIDECAR_BYTES)
         self.assertEqual([], self.found())
 
+    def test_an_untracked_ds_store_finder_wrote_is_no_change_and_any_other_stays_named(self) -> None:
+        # Finder's header, written out rather than taken from ds_store, as Finder writes one into each folder it opens.
+        (self.hub / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1" + b"\x00" * 16)
+        self.assertEqual([], self.found())
+        (self.hub / ".DS_Store").write_bytes(b"my own notes, long enough to hold a header\n")
+        self.assertEqual([Difference("changed", "it has 1 uncommitted or untracked path: .DS_Store")], self.found())
+
     def test_each_dot_underscore_file_that_is_no_untracked_sidecar_stays_named(self) -> None:
         # Only an untracked ._<name> holding the header beside <name> is left out: one with no <name> beside it, one
         # without the header, and a tracked one, modified, are each still a change to the hub.
