@@ -346,9 +346,9 @@ class RecordingGitHub(GitHubClient):
         return set(self.pull_commits[0]), self.pull_commits[1]
 
     @override
-    def list_path_commit_ids(self, repository: str, head: str, path: str) -> list[str]:
+    def list_path_commit_ids(self, repository: str, head: str, path: str) -> tuple[list[str], bool]:
         self.calls.append(("list_path_commit_ids", repository, path))
-        return list(self.path_commits.get(path, []))
+        return list(self.path_commits.get(path, [])), True
 
     @override
     def removed_paths(self, repository: str, commit: str) -> set[str]:

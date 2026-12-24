@@ -206,7 +206,17 @@ def checkout_deletions(
     for path in paths:
         try:
             found = client.output(
-                ["log", "--format=%H", "--diff-filter=D", "--no-renames", f"{base}..{head}", "--", path],
+                # log.showSignature would print a signature check's lines before the commit's name.
+                [
+                    "log",
+                    "--no-show-signature",
+                    "--format=%H",
+                    "--diff-filter=D",
+                    "--no-renames",
+                    f"{base}..{head}",
+                    "--",
+                    path,
+                ],
                 directory=checkout,
             ).split("\n")
         except GitError as exc:
@@ -220,13 +230,14 @@ def github_deletions(
     paths: Sequence[str],
     *,
     pull_commits: Callable[[], tuple[set[str], bool]],
-    path_commits: Callable[[str], list[str]],
+    path_commits: Callable[[str], tuple[list[str], bool]],
     removed_in: Callable[[str], set[str]],
 ) -> dict[str, Deletion]:
     """For each path, the latest commit of the pull request that deleted it, from GitHub. `pull_commits` gives the
     pull request's commits and whether that list is whole, `path_commits` the commits on the head that touched a
-    path, newest first, and `removed_in` the paths a commit deleted. Only the pull request's own commits are read, at
-    most MAX_COMMIT_READS in all; a read past them, a failed read, or a list GitHub cut answers unknown."""
+    path, newest first, and whether that list is whole, and `removed_in` the paths a commit deleted, a renamed file's
+    old path among them. Only the pull request's own commits are read, at most MAX_COMMIT_READS in all; a read past
+    them, a failed read, or a list GitHub cut answers unknown."""
     answers: dict[str, Deletion] = {}
     try:
         own, whole = pull_commits()
@@ -235,7 +246,8 @@ def github_deletions(
     reads = 0
     for path in paths:
         try:
-            touched = [commit for commit in path_commits(path) if commit in own]
+            listed, all_listed = path_commits(path)
+            touched = [commit for commit in listed if commit in own]
             found = None
             for commit in touched:
                 if reads >= MAX_COMMIT_READS:
@@ -251,6 +263,8 @@ def github_deletions(
             answers[path] = Deletion("yes", found)
         elif reads >= MAX_COMMIT_READS and touched:
             answers[path] = Deletion("unknown", f"the review reads at most {MAX_COMMIT_READS} commits (cap)")
+        elif not all_listed:
+            answers[path] = Deletion("unknown", "GitHub lists only part of the commits that touched the file")
         elif not whole:
             answers[path] = Deletion("unknown", "GitHub lists only part of the pull request's commits")
         else:
