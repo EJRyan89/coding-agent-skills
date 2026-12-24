@@ -15,6 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import tree_reader
 import working_tree_changes
 from git_client import GitClient, GitError, GitResult, subprocess_runner
 from test_folder_walk import reached, recording
@@ -399,7 +400,7 @@ class FailureTests(unittest.TestCase):
                         "rev-parse": GitResult(0, f"{top}\n", ""),
                     }
                 )
-                with mock.patch.object(working_tree_changes.TreeReader, "link_text", side_effect=raised):
+                with mock.patch.object(tree_reader.TreeReader, "link_text", side_effect=raised):
                     self.assertEqual([Change("M", "link")], changed_since(client, top, "base"))
                 self.assertNotIn("hash-object", [word for call in calls for word in call])
 
