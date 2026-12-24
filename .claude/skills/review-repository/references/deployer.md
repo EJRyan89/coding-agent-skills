@@ -5,7 +5,7 @@ Your files are the deployer, which writes into the folders every runtime loads s
 Ask of each change:
 
 1. **One write point.** Every filesystem mutation goes through `deployer/fsops.py`. A new `FSOPS_ALLOWED` entry names a throwaway path under the system temporary directory.
-2. **One platform seam.** Operating-system behavior lives in `deployer/platform_support.py`, including behavior that names no platform token: case-folded path comparison, a rename that refuses to replace on Windows only, case-insensitive environment names.
+2. **One platform seam.** Operating-system behavior lives in `deployer/platform_support.py`, including behavior that names no platform token, such as case-insensitive environment names, or in the ejryan89-skill-core seam modules CLAUDE.md lists, where a skill's script needs it too: case-folded path comparison in `path_keys.py`, and the rename that refuses an existing destination on every platform in `refusing_rename.py`.
 3. **Refuse first.** Each new reason to stop is found before the first write, and its test asserts the home is unchanged, not only the message.
 4. **Journal, ownership, lock.** A new change is journaled and put right by the next run; manifest ownership and permanent backups survive it; an interrupt leaves no lock held and prints no traceback.
 5. **The kinds table.** A pass over skills, shared assets, runtime adapters, and agents iterates `deployer/kinds.py`, or says beside it why not. What a preserved skill keeps holds for every kind it depends on.
