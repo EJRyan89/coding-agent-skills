@@ -1270,20 +1270,24 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "skills/repo-cleanup/scripts/new_mod.py",
             ".claude/skills/implement-change/scripts/new_mod.py",
             "tests/validation/new_policy.py",
+            "tests/new_program.py",
         ):
             with self.subTest(path=path):
                 self.assertIn(suite, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
                 direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
                 self.assertIn(suite, {relative(found) for found in direct})
                 self.assertNotIn(suite, reached_suite_patterns([path], whole_tree=False))
-        for path in ("docs/guide.md", "skills/repo-cleanup/SKILL.md", "tests/tools/new_helper.py"):
+        # A helper below tests/ reaches it too, since a pattern whose * crosses folders cannot tell a program directly
+        # under tests/ from one below it.
+        for path in ("docs/guide.md", "skills/repo-cleanup/SKILL.md"):
             with self.subTest(path=path):
                 self.assertNotIn(suite, reached_suite_patterns([path]))
         # The gate's whole suite, which its row does not add, is left to what imports or names a change.
         self.assertNotIn("tests/tools/test_mutation_gate.py", reached_suite_patterns(["skills/a/scripts/new_mod.py"]))
 
     def test_every_module_the_sanction_table_suite_reads_reaches_it(self) -> None:
-        # The row is held to the suite's own walk of its four folders, and the policies' folder, read here as they are.
+        # The row is held to the suite's own walk of its folders, the programs' and the policies' among them, read here
+        # as they are.
         suite = "tests/tools/test_mutation_gate_sanctions.py"
         modules = [
             *(
@@ -1291,6 +1295,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
                 for folder in ("deployer", "tools", "skills", ".claude/skills")
                 for path in (REPOSITORY_ROOT / folder).rglob("*.py")
             ),
+            *(REPOSITORY_ROOT / "tests").glob("*.py"),
             *(REPOSITORY_ROOT / "tests" / "validation").glob("*.py"),
         ]
         self.assertTrue(modules)

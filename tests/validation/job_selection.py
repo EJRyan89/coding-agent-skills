@@ -178,7 +178,7 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         (SOURCE_TREE_AUDIT_SUITE, CORPUS_SUITE),
     ),
     (
-        ("deployer/*.py", "tools/*.py", "skills/*.py", ".claude/skills/*.py", "tests/validation/*.py"),
+        ("deployer/*.py", "tools/*.py", "skills/*.py", ".claude/skills/*.py", "tests/*.py"),
         (SANCTION_TABLE_SUITE,),
     ),
     (("tests/*.py",), (VALIDATION_MODULE_SUITE,)),
