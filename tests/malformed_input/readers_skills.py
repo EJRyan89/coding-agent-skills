@@ -336,6 +336,14 @@ def _manifest_signal(path: Path) -> object:
     return signal, data
 
 
+def _codex_policy(path: Path) -> object:
+    """Whether Codex may invoke a user-only skill on its own, as the audit reads the skill's agents/openai.yaml."""
+    implicit, problem = audit_ai_config._codex_implicit_invocation(path.parents[4], path)
+    if problem:
+        raise Refused(problem)
+    return implicit
+
+
 def _codex_hooks(path: Path) -> object:
     findings = audit_ai_config._codex_hooks(path.parents[1])
     _errors(findings)
@@ -826,6 +834,21 @@ READERS = [
         (Refused,),
         filename=".github/ai-config-manifest.json",
         accepts={"bom": UTF8_SIG},
+    ),
+    Reader(
+        "audit_ai_config._codex_implicit_invocation",
+        "text",
+        b"policy:\n  allow_implicit_invocation: false\n",
+        _codex_policy,
+        (Refused,),
+        filename=".agents/skills/example/agents/openai.yaml",
+        accepts={
+            "bom": UTF8_SIG,
+            "empty": "a file that settles no policy reads as unset, Codex's default, so the user-only warning stands",
+            "nul_bytes": "a line it cannot read leaves the key unsettled, Codex's default, so the warning stands",
+            "truncated": "a key cut short is not the policy's key, so it reads as unset and the warning stands",
+            "long_line": "a line that is no key leaves the policy unsettled, Codex's default, so the warning stands",
+        },
     ),
     Reader(
         "audit_ai_config._codex_hooks",
