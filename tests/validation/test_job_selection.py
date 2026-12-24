@@ -1077,6 +1077,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "skills/repo-cleanup/scripts/new_reader.py",
             ".claude/skills/implement-change/scripts/new_reader.py",
             "tests/validation/new_policy.py",
+            "tests/new_program.py",
         ):
             with self.subTest(path=path):
                 self.assertLessEqual(scans, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})

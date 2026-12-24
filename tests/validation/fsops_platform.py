@@ -233,8 +233,10 @@ PLATFORM_POLICY_MODULE = "tests/validation/fsops_platform.py"
 
 
 def _platform_scanned_files(root: Path) -> list[Path]:
-    """The code that runs on a user's machine or runs validation, other than platform_support itself."""
-    files = [root / "deploy.py", root / "tests" / "run_validation.py", root / "conftest.py"]
+    """The code that runs on a user's machine or runs validation, other than platform_support itself: the validation
+    programs directly under tests/, such as tests/run_validation.py, beside the policies, but not the suites."""
+    files = [root / "deploy.py", root / "conftest.py"]
+    files += [path for path in file_presence.matching(root / "tests", "*.py") if not is_suite_name(path.name)]
     files += [*file_presence.matching(root / "tests" / "validation", "*.py")]
     files += [*file_presence.matching(root / "deployer", "**/*.py"), *file_presence.matching(root / "tools", "**/*.py")]
     return [

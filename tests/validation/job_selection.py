@@ -76,7 +76,9 @@ SCANNED_CODE = (
     "deployer/*.py",
     SKILL_SCRIPTS,
     ".claude/skills/*/scripts/*.py",
-    "tests/validation/*.py",
+    # The validation programs directly under tests/ and the policies under tests/validation/: a * crosses folders, so
+    # this pattern takes every module under tests/ as well.
+    "tests/*.py",
 )
 # The rows that add those suites for any file they read leave them out of the mutation gate's reach, and of the reach
 # that decides whether a later change keeps its verdict: those rows stand for reading a file as text or a syntax tree,
