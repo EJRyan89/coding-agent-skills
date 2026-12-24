@@ -5441,9 +5441,13 @@ def line_split_problems(root: Path, files: list[Path]) -> list[str]:
 # reader is resolved through the module's imports and aliases, as frontmatter or under another name. Text a
 # parameter, an attribute, or any other call gives is not traced to a file, as the line-split policy does not trace
 # it, nor is a name bound from a traced name through a further assignment, nor a helper of the module's own that reads
-# a file with universal newlines or normalizes its line ends, such as audit-ai-config's read_text: the four forms the
-# repository writes where it reads a frontmatter file's text, each moved onto document_text, are a read_text() handed
-# straight over, one bound to a name first, a helper of a module's own, and a parameter its caller read so.
+# a file with universal newlines or normalizes its line ends, such as audit-ai-config's read_text: the forms the
+# repository wrote where it reads a frontmatter file's text, each moved onto document_text, are a read_text() handed
+# straight over, one bound to a name first, a helper of a module's own, and a parameter its caller read so. Nor are a
+# file's read_text lines that reach a delimiter walk of the module's own, which calls no reader for the policy to key
+# on, as audit-ai-config's expected shim walked text_lines(read_text(...)); their text_lines cannot reach split, which
+# takes only the DocumentLines document_lines returns, so mypy refuses that form, and text_lines of read_text is
+# otherwise a body's or a document's read, which a lone CR and a line feed break alike.
 FRONTMATTER_TEXT_READERS = frozenset({"frontmatter.document_lines", "frontmatter.parse"})
 
 

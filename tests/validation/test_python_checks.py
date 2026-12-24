@@ -11077,6 +11077,16 @@ FRONTMATTER_TEXT_FORMS = [
         "    text = path.read_text(encoding='utf-8', newline=None)\n    return lines_of(text)  # read\n",
         id="a name the scope binds to read_text, under an imported alias, is refused",
     ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    text: str = path.read_text()\n"
+        "    return frontmatter.parse(text)  # read\n",
+        id="a name an annotated assignment binds to read_text is refused",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    if text := path.read_text():\n"
+        "        return frontmatter.document_lines(text)  # read\n    return None\n",
+        id="a name an assignment expression binds to read_text is refused",
+    ),
     # Each passes: text read as written, or not traced to a file.
     pytest.param(
         "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(frontmatter.document_text(path))\n",

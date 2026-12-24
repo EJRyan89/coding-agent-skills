@@ -10786,6 +10786,25 @@ def test_an_expected_shim_reads_the_frontmatter_lines_yaml_reads(separator: str,
     assert shim.startswith(f"---\nname: demo\ndescription: d{separator}name: forged\n---\n\n")
 
 
+@pytest.mark.parametrize("number", [1, 2, 3, 4])
+def test_no_shim_is_expected_from_a_canonical_skill_whose_frontmatter_line_a_lone_cr_ends(
+    number: int, tmp_path: Path
+) -> None:
+    # Codex finds no frontmatter in such a file, and its own check reports it, so no shim is built from what Claude Code
+    # alone reads; a lone CR in the body still leaves one.
+    lines = ["---", "name: demo", "description: d", "---", "Body."]
+    skill = tmp_path / ".claude" / "skills" / "demo" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_bytes(
+        "".join(line + ("\r" if index == number else "\n") for index, line in enumerate(lines, 1)).encode()
+    )
+    assert audit._expected_skill_shim(tmp_path, "demo") is None
+    skill.write_bytes(b"---\nname: demo\ndescription: d\n---\nBody.\rMore.\r")
+    shim = audit._expected_skill_shim(tmp_path, "demo")
+    assert shim is not None
+    assert shim.startswith("---\nname: demo\ndescription: d\n---\n\n")
+
+
 @pytest.mark.parametrize("separator", TEXT_SEPARATORS)
 def test_an_instruction_files_length_counts_the_lines_commonmark_reads(separator: str, tmp_path: Path) -> None:
     sources = audit.InstructionSources(*([False] * 8))

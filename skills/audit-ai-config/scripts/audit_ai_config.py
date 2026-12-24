@@ -2313,8 +2313,9 @@ def _expected_skill_shim(
     try:
         if not file_at(root, canonical):
             return None
-        lines = text_lines(read_text(root, canonical))
-    except (OSError, UnicodeError):
+        # As written, so a frontmatter line a lone CR ends, which Codex reads as no frontmatter, builds no shim.
+        lines = document_lines(read_bytes(root, canonical).decode("utf-8-sig"))
+    except (OSError, UnicodeError, FrontmatterError):
         return None  # the .claude/skills checks report a canonical skill they cannot read
     if not lines or lines[0] != "---":
         return None

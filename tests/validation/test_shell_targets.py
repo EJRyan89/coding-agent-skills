@@ -281,6 +281,22 @@ class ShellTargetsFixtures(unittest.TestCase):
                 interpreter_problems(root),
             )
 
+    def test_interpreter_policy_names_a_skill_whose_frontmatter_line_a_lone_cr_ends_rather_than_skip_it(self) -> None:
+        # Its grants cannot be read, so the policy names the refusal, never passes a grant it did not check.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            skill = root / "skills" / "alpha" / "SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.write_bytes(b'---\nname: alpha\rallowed-tools: ["Bash(python x.py)"]\n---\nBody.\n')
+            self.assertEqual(
+                [
+                    "skills/alpha/SKILL.md: its allowed-tools cannot be checked for Python named by hand: frontmatter "
+                    "line 2 ends with a carriage return alone, which Codex does not read as a line break; end the line "
+                    "with LF or CRLF"
+                ],
+                interpreter_problems(root),
+            )
+
     def test_shell_token_policy_detects_unquoted_and_unexecuted_tokens(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
