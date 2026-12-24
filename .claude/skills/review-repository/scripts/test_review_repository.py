@@ -1245,6 +1245,7 @@ class DocumentationDriftTests(unittest.TestCase):
                 f"{SKILL_CORE}/console.py",
                 f"{SKILL_CORE}/device_names.py",
                 f"{SKILL_CORE}/diff_paths.py",
+                f"{SKILL_CORE}/ds_store.py",
                 f"{SKILL_CORE}/exit_status_table.py",
                 f"{SKILL_CORE}/file_presence.py",
                 f"{SKILL_CORE}/flat_text.py",

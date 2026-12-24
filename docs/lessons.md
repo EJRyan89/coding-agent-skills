@@ -1689,8 +1689,8 @@ or removed fails validation until its pattern follows it.
   `folder_walk:is_sidecar_entry`, which applies it to a listed entry that is a regular file by its own metadata, so no
   link, pipe, or device is opened to decide; and `ds_store:is_ds_store`, the one test of the file Finder writes there,
   by its name and its header, which the deployer's tree hash and agents listing apply to a regular file, and
-  `folder_walk:is_ds_store_entry` applies to a listed entry that is a regular file by its own metadata, so every
-  `folder_walk` walk and every `file_presence` listing leaves it out. A checkout's
+  `folder_walk:is_ds_store_entry` applies to a listed entry that is a regular file by its own metadata, so
+  `folder_walk:walk_files`, `file_presence:listed`, and `file_presence:matching` leave it out. A checkout's
   untracked files, which git lists sidecars among, are read through `git_worktrees:changes` or
   `git_worktrees:untracked_files`, or validation's `tests.validation.validation_support:untracked_paths`, each of which drops what
   `file_presence:untracked_sidecars` finds; a tracked file, a sidecar committed by mistake included, stays a change.
