@@ -186,6 +186,16 @@ class ChangeTests(RepositoryTestCase):
         # Read from a folder below the top, whose paths git still gives from the top.
         self.assertEqual(expected, untracked_files(GitClient(), self.repository / "docs"))
 
+    def test_untracked_files_lists_what_each_pathspec_matches_read_from_the_top_but_the_sidecars(self) -> None:
+        (self.repository / "src" / "deep").mkdir(parents=True)
+        for name in ("App.cs", "src/Lib.cs", "src/deep/Inner.cs", "src/notes.txt", "src/._Lib.cs"):
+            (self.repository / name).write_bytes(SIDECAR_BYTES if "._" in name else b"class A {}\n")
+        expected = ["App.cs", "src/Lib.cs", "src/deep/Inner.cs"]
+        self.assertEqual(expected, untracked_files(GitClient(), self.repository, "*.cs"))
+        # Read from a folder below the top, the pathspec still matches from the top.
+        self.assertEqual(expected, untracked_files(GitClient(), self.repository / "src", "*.cs"))
+        self.assertEqual([*expected, "src/notes.txt"], untracked_files(GitClient(), self.repository, "*.cs", "*.txt"))
+
     def test_an_untracked_folder_holding_only_sidecars_is_a_change_to_status_and_none_to_the_file_listing(self) -> None:
         # The sidecar's file is ignored, so the folder holds no untracked file but the sidecar. Status names the
         # folder, never the sidecar, so `changes` keeps it, failing closed; `untracked_files` names the sidecar itself

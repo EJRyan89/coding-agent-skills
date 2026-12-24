@@ -463,7 +463,7 @@ def changed_paths(root: Path, base: str) -> list[str]:
     NUL-separated so a name git would quote is read as itself.
 
     Renames count as a deletion and an addition, so moving a file out of skills/ is still a change to skills/. An
-    untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `untracked_paths` reads
+    untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `changed_since` reads
     them. Raises ReleaseNotesError naming why when git cannot run or cannot tell.
     """
     committed = git_output(root, "diff", "-z", "--name-only", "--no-renames", f"{base}...HEAD")

@@ -422,7 +422,8 @@ def check(
 def changed_files(git: GitClient, top: Path, commit: str) -> list[str]:
     """Each file changed since the merge base with `commit`, committed, uncommitted, or untracked, as a path from `top`
     with `/` between its parts, read NUL-separated so a name git would quote is read as itself. A rename counts as
-    the deletion and the addition, so a module moved out of a root still reaches that root's jobs."""
+    the deletion and the addition, so a module moved out of a root still reaches that root's jobs. An untracked
+    AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `changed_since` reads them."""
     committed = git_output(git, top, ["diff", "-z", "--name-only", "--no-renames", f"{commit}...HEAD"])
     names = {name for name in committed.split("\0") if name}
     try:

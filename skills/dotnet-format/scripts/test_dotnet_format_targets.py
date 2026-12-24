@@ -238,7 +238,7 @@ class Services(targets.Services):
             if command[3] == "fetch":
                 return GitResult(128, "", "")
             result = git_client.subprocess_runner(command, timeout)
-            if command[3] == "ls-files" and "--others" in command:
+            if git_client.subcommand(command[3:]) == "ls-files" and "--others" in command:
                 return GitResult(result.returncode, result.stdout + "".join(f"{name}\0" for name in untracked), "")
             return result
 
@@ -775,7 +775,7 @@ class ResolveTests(unittest.TestCase):
                     real: Callable[[Sequence[str], float], GitResult] = real,
                     stderr: str = stderr,
                 ) -> GitResult:
-                    if arguments[3] == "ls-files":
+                    if git_client.subcommand(arguments[3:]) == "ls-files":
                         return GitResult(128, "", stderr)
                     return real(arguments, timeout)
 
@@ -790,8 +790,8 @@ class ResolveTests(unittest.TestCase):
         stalled = {"fetch"}
 
         def run(command: Sequence[str], timeout: float) -> GitResult:
-            if command[3] in stalled:
-                raise GitError(f"git {command[3]} did not finish within {timeout:g} seconds", kind="timeout")
+            if (name := git_client.subcommand(command[3:])) in stalled:
+                raise GitError(f"git {name} did not finish within {timeout:g} seconds", kind="timeout")
             return real(command, timeout)
 
         services.git = GitClient(run)

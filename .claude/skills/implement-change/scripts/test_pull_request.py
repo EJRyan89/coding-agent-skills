@@ -698,12 +698,14 @@ class TypeChecksCommandTests(Repository):
             self.type_checks(),
         )
 
-    def test_an_untracked_listing_git_cannot_read_is_named_with_the_command_and_git_s_reason(self) -> None:
+    def test_an_untracked_listing_git_cannot_read_is_named_with_what_was_listed_and_git_s_reason(self) -> None:
+        # changed on purpose: the working tree's changes and its untracked files are one listing that writes no index,
+        # whose failure names what it was listing, then git's reason, where it named the git command of the leg.
         broken = self.failing_git(
             "ls-files", "-z", "--others", result=GitResult(128, "", "fatal: index file corrupt\n")
         )
         code, lines = self.run_script("type-checks", "--base", "origin/main", git_client=broken)
-        self.assertEqual((1, "FAILED git ls-files: fatal: index file corrupt"), (code, lines[-1]))
+        self.assertEqual((1, "FAILED listing the working tree's changes: fatal: index file corrupt"), (code, lines[-1]))
 
     def test_a_touched_unchanged_file_is_no_change_and_the_listing_leaves_the_index_as_it_was(self) -> None:
         # changed: the listing ran a working-tree git diff, which refreshes each entry whose stat data moved and

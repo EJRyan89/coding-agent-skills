@@ -147,6 +147,25 @@ class ChangedFileTests(RepositoryTestCase):
     @unittest.skipIf(
         sys.platform == "win32", "Windows checkouts set core.fileMode false, so git reads no executable bit"
     )
+    def test_an_untracked_sidecar_macos_writes_is_no_change_and_any_other_dot_underscore_file_is(self) -> None:
+        # The AppleDouble header and the bytes after it, as macOS writes a sidecar on a FAT or exFAT volume.
+        sidecar = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
+        self.write("._text.txt", sidecar)
+        self.assertEqual([], self.listed())
+        self.write("._alone.txt", sidecar)
+        self.assertEqual([Change("?", "._alone.txt")], self.listed())
+
+    def test_from_a_folder_below_the_top_both_listings_read_each_pathspec_from_the_top(self) -> None:
+        self.write("src/kept.cs", b"class A {}\n")
+        self.git(self.repository, "add", ".")
+        self.commit("source")
+        self.write("src/kept.cs", b"class B {}\n")
+        self.write("new.cs", b"class C {}\n")
+        self.write("src/new.cs", b"class D {}\n")
+        self.write("src/notes.txt", b"notes\n")
+        found = changed_since(GitClient(), self.repository / "src", "HEAD", "*.cs")
+        self.assertEqual([Change("?", "new.cs"), Change("M", "src/kept.cs"), Change("?", "src/new.cs")], found)
+
     def test_a_mode_change_alone_is_listed(self) -> None:
         (self.repository / "text.txt").chmod(0o755)
         self.assertEqual([Change("M", "text.txt")], self.listed())
@@ -247,7 +266,7 @@ def answering(answers: dict[str, GitResult]) -> tuple[GitClient, list[list[str]]
 class FailureTests(unittest.TestCase):
     ZERO = "0" * 40
 
-    def test_the_listing_names_its_no_refresh_setting_before_diff(self) -> None:
+    def test_the_listing_names_its_no_refresh_setting_before_diff_and_reads_each_pathspec_from_the_top(self) -> None:
         client, calls = answering({"diff": GitResult(0, "", ""), "ls-files": GitResult(0, "", "")})
         self.assertEqual([], changed_since(client, "/checkout", "base", "*.py"))
         self.assertEqual(
@@ -264,9 +283,21 @@ class FailureTests(unittest.TestCase):
                     "--no-renames",
                     "base",
                     "--",
-                    "*.py",
+                    ":(top)*.py",
                 ],
-                ["git", "-C", "/checkout", "ls-files", "-z", "--others", "--exclude-standard", "--", "*.py"],
+                [
+                    "git",
+                    "-C",
+                    "/checkout",
+                    "--no-optional-locks",
+                    "ls-files",
+                    "-z",
+                    "--others",
+                    "--exclude-standard",
+                    "--full-name",
+                    "--",
+                    ":(top)*.py",
+                ],
             ],
             calls,
         )

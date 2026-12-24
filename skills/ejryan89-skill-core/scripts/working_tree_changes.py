@@ -15,7 +15,8 @@ git lists them, and so is every other record: a submodule, whose shape can be th
 checked-out commit and never from stat data, and a tracked file now something other than a regular file or a link, such
 as a folder or a FIFO, is a change and is never opened. The result is what git's own refreshing read lists.
 
-Untracked files come from `git ls-files --others --exclude-standard`, which takes no lock, with the status `?`.
+Untracked files come from `git_worktrees.untracked_files`, which takes no lock and leaves out the AppleDouble sidecars
+macOS writes on a FAT, exFAT, or SMB volume, with the status `?`.
 Renames are not found, so a rename is its deletion and its addition. A patch read compares content itself, so a
 caller that reads a patch only puts `NO_REFRESH` before its `diff`.
 
@@ -31,6 +32,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
+import git_worktrees
 from git_client import GitClient, GitError, output_line, output_lines
 from tree_reader import TreeReader, TreeRefused
 
@@ -75,19 +77,17 @@ class _Record:
 
 
 def changed_since(client: GitClient, directory: str | Path, commit: str, *pathspecs: str) -> list[Change]:
-    """Each path in the checkout at `directory` that differs from `commit`, or is untracked, limited to `pathspecs`,
-    sorted by path."""
+    """Each path in the checkout at `directory` that differs from `commit`, or is untracked, named from the checkout's
+    top and limited to `pathspecs`, each read from the top, sorted by path."""
+    scope = [f"{git_worktrees.TOP}{pathspec}" for pathspec in pathspecs]
     listing = client.output(
-        [*NO_REFRESH, "diff", "--raw", "-z", "--no-abbrev", "--no-renames", commit, "--", *pathspecs],
+        [*NO_REFRESH, "diff", "--raw", "-z", "--no-abbrev", "--no-renames", commit, "--", *scope],
         directory=directory,
     )
     records = _records(listing)
     unchanged = _unchanged(client, directory, [record for record in records if record.unhashed()])
     found = [Change(record.status, record.path) for record in records if record.path not in unchanged]
-    untracked = client.output(
-        ["ls-files", "-z", "--others", "--exclude-standard", "--", *pathspecs], directory=directory
-    )
-    found += [Change(UNTRACKED, path) for path in untracked.split("\0") if path]
+    found += [Change(UNTRACKED, path) for path in git_worktrees.untracked_files(client, directory, *pathspecs)]
     return sorted(found, key=lambda change: change.path)
 
 
