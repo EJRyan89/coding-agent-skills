@@ -2325,7 +2325,7 @@ class CopilotConfigurationTests(unittest.TestCase):
 
     def _name_findings(self, name: str) -> dict[str, list[tuple[str, str, str]]]:
         """The findings for a skill named `name` in a folder named review-helper, in each folder a runtime reads."""
-        folders = (".github/skills", ".claude/skills", ".agents/skills")
+        folders = (".github/skills", ".claude/skills", ".agents/skills", ".copilot/skills")
         for folder in folders:
             _write_fixture(self.root, {f"{folder}/review-helper/SKILL.md": f"---\nname: {name}\ndescription: d\n---\n"})
         found = audit.check_copilot_configuration(self.root, {})
@@ -2339,11 +2339,17 @@ class CopilotConfigurationTests(unittest.TestCase):
         # to the directory's name; the Agent Skills specification, which Codex's skills page builds on, requires it.
         codex = "Skill name must match its directory, as the Agent Skills specification Codex builds on requires"
         self.assertEqual(
-            {".github/skills": [], ".claude/skills": [], ".agents/skills": [("ERROR", "codex-skill", codex)]},
+            {
+                ".github/skills": [],
+                ".claude/skills": [],
+                ".agents/skills": [("ERROR", "codex-skill", codex)],
+                ".copilot/skills": [],
+            },
             self._name_findings("reviewer"),
         )
         self.assertEqual(
-            {".github/skills": [], ".claude/skills": [], ".agents/skills": []}, self._name_findings("review-helper")
+            {".github/skills": [], ".claude/skills": [], ".agents/skills": [], ".copilot/skills": []},
+            self._name_findings("review-helper"),
         )
 
     def test_a_name_copilot_cannot_read_is_an_error_in_every_folder_it_reads(self) -> None:
@@ -2353,6 +2359,8 @@ class CopilotConfigurationTests(unittest.TestCase):
         self.assertEqual([lowercase], found[".github/skills"])
         self.assertEqual([lowercase], found[".claude/skills"])
         self.assertIn(lowercase, found[".agents/skills"])
+        # Copilot CLI loads a trusted workspace's .copilot/skills as project skills (its changelog), by its own rules.
+        self.assertEqual([lowercase], found[".copilot/skills"])
 
     def _write_manifest(self, manifest: dict[str, object]) -> None:
         (self.root / ".github/ai-config-manifest.json").write_text(

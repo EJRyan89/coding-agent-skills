@@ -1495,7 +1495,7 @@ def check_copilot_configuration(root: Path, manifest: dict[str, Any], *, scheme:
         for artifact in manifest.get("artifacts", [])
         if isinstance(artifact, dict) and isinstance(artifact.get("path"), str)
     }
-    for skill_dir in (".github/skills", ".claude/skills", ".agents/skills"):
+    for skill_dir in (".github/skills", ".claude/skills", ".agents/skills", COPILOT_PROJECT_SKILLS):
         directory = root / skill_dir
         try:
             if not folder_at(root, directory):
@@ -1516,7 +1516,7 @@ def check_copilot_configuration(root: Path, manifest: dict[str, Any], *, scheme:
             findings.extend(_validate_skill(path, root))
             if skill_dir == ".github/skills":
                 findings.extend(_provenance(root, path, "skill", manifest_paths) if scheme else [])
-            else:
+            elif skill_dir != COPILOT_PROJECT_SKILLS:  # Copilot's own folder, which no other runtime reads
                 findings.extend(_agent_skill_rules(path, root, skill_dir))
     for agent_dir in (".github/agents", ".claude/agents"):
         directory = root / agent_dir

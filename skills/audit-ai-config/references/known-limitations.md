@@ -88,10 +88,11 @@ cannot determine what a particular historical review actually loaded.
 Copilot CLI's repository hook files in `.github/hooks`, its repository settings in
 `.github/copilot/settings.json` and `.github/copilot/settings.local.json`, its
 language servers in `.github/lsp.json`, its extensions in `.github/extensions`, and
-the skills and MCP servers of a project `.copilot` folder are inventoried, and show
-a Copilot CLI surface, but no check reads what they hold: a hook Copilot would
-drop, a malformed settings or language-server file, and a `.copilot/skills` skill's
-frontmatter pass without a finding.
+the MCP servers of a project `.copilot` folder are inventoried, and show a Copilot
+CLI surface, but no check reads what they hold: a hook Copilot would
+drop and a malformed settings, language-server, or `.copilot/mcp-config.json` file
+pass without a finding. Skills in `.copilot/skills` are checked as Copilot's skills
+are.
 
 ## Frontmatter is read as simple YAML
 
