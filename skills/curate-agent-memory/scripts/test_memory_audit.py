@@ -608,6 +608,25 @@ class MemoryAuditTests(unittest.TestCase):
             )
         self.assertFalse(target.exists())
 
+    def test_an_output_spelled_so_a_file_system_merges_it_with_the_memory_directory_is_refused(self) -> None:
+        # APFS opens the long s as s, and a case-insensitive file system PROJECT MEMORIES as project memories, so
+        # either spelling writes into the memory directory the audit reads.
+        memories = self.root / "project memories"
+        write(memories / "MEMORY.md", "")
+        for spelled in ("project memorie\u017f", "PROJECT MEMORIES"):
+            target = self.root / spelled / "report.json"
+            with self.subTest(target=target):
+                self.assertEqual(
+                    (
+                        1,
+                        f"FAILED {target} is inside the memory directory {memories}; omit --output to write a new "
+                        "temporary file\n",
+                        "",
+                    ),
+                    run_main("audit", "--memory-dir", str(memories), "--output", str(target)),
+                )
+                self.assertFalse((memories / "report.json").exists())
+
     def test_a_cited_path_it_cannot_stat_is_unreadable_never_not_found(self) -> None:
         write(self.repo / "tools" / "run.py", "print()\n")
         write(self.memory_dir / "paths.md", memory("paths", "Run `tools/run.py`."))

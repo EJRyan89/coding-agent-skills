@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Opt-in MCP stdio handshake for audit-ai-config: initialize and list tools, never call one.
 
-    python -B mcp_handshake.py --root <repository> [--server NAME] [--timeout SECONDS]
+    python -B mcp_handshake.py [--root <repository>] [--server NAME] [--timeout SECONDS]
+
+Without --root, the repository is the one holding the working directory, as the audit finds it.
 
 A --root holding `..` is taken by its text, each `..` dropping the name before it, as the audit takes it: an absolute
 one is read as written, and a relative one is first joined to the process's working directory, which can differ from a
@@ -53,8 +55,9 @@ configuration or a server supplies is flattened onto it with ejryan89-skill-core
                                         a remote transport, a server without a command, or one a CONFIG_ERROR
                                         refused
     NO_SERVERS                          no config had a CONFIG_ERROR and none declares a server
-    FAILED <reason>                     last line: the root is not a Git repository, its .git could not be
-                                        examined, or no server has the name --server gives
+    FAILED <reason>                     last line: the root is not a Git repository, no folder from the working
+                                        directory up holds one, its .git could not be examined, or no server
+                                        has the name --server gives
 
 Exit status:
   0  no CONFIG_ERROR was printed and no started server failed
@@ -83,6 +86,7 @@ from audit_ai_config import (
     MCP_JSON_FILES,
     codex_mcp_entries,
     declared_type,
+    enclosing_checkout,
     leaves_root,
     not_a_checkout,
     read_mcp_json,
@@ -447,7 +451,9 @@ def _initialize_and_list(session: Session) -> str:
 
 def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument(
+        "--root", type=Path, help="repository root (defaults to the repository holding the current directory)"
+    )
     parser.add_argument("--server", help="handshake only the server with this name")
     parser.add_argument(
         "--timeout",
@@ -456,9 +462,14 @@ def main(arguments: list[str] | None = None) -> int:
         help="seconds per server, from its start to its stop (default 30)",
     )
     args = parser.parse_args(arguments)
-    # A root holding `..` is made absolute, each `..` taken as text, before a reader is bound to it, as the audit's is.
-    given = lexical_absolute(args.root) if ".." in args.root.parts else args.root
-    refusal = not_a_checkout(given)
+    if args.root is None:
+        # The audit's own search for the repository holding the current directory.
+        given, refusal = enclosing_checkout(Path.cwd())
+    else:
+        # A root holding `..` is made absolute, each `..` taken as text, before a reader is bound to it, as the
+        # audit's is.
+        given = lexical_absolute(args.root) if ".." in args.root.parts else args.root
+        refusal = not_a_checkout(given)
     if refusal is not None:
         print(single_line(f"FAILED {refusal}"))
         return 1

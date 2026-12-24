@@ -5,7 +5,8 @@ Usage:
   python tools/skill_shims.py --write   write each missing or stale shim file from its skill's frontmatter
 
 Codex and Copilot CLI find this repository's own skills through .agents/skills/<name>/. A shim folder holds SKILL.md,
-which carries the skill's frontmatter unchanged, the part of SKILL.md a runtime reads before choosing the skill, a
+which carries the skill's frontmatter unchanged, the part of SKILL.md a runtime reads before choosing the skill (Codex,
+by default, its name alone; "Supported surfaces" in docs/codex-support.md), a
 line pointing at the skill as the authoritative workflow, a line saying its commands and paths resolve from the
 repository root, and a line saying a write under .agents needs an approval under Codex's sandbox. Codex reads a
 skill's invocation policy from agents/openai.yaml beside SKILL.md rather than from its frontmatter, so the shim of a
@@ -21,8 +22,9 @@ error, a directory that does not hold source.json and .claude/skills, or that li
 UTF-8 included, ends the run with a FAILED line.
 
 Exit status:
-  0  every shim is current, or --write wrote them
-  1  a STALE line for a missing, stale, or stray shim file, or a last line FAILED <reason>
+  0  every shim is current, with or without --write
+  1  a STALE line for a missing, stale, or stray shim file, --write's for a stray it reports rather than removes, or
+     a last line FAILED <reason>
   2  a usage error, or a FAILED line when a file cannot be read or written
 """
 

@@ -142,8 +142,8 @@
     },
     "gh/run-list.json": {
       "versions": {"gh": "2.104.0"},
-      "captured": "2026-11-24",
-      "how": "The stdout of `gh run list --repo EJRyan89/coding-agent-skills --workflow Validation --commit 037e1e05619f66364418b7e96182a726dced9c45 --event pull_request --json databaseId`, the listing the shepherd's newest_run reads, of the head gh/run-view.json's run ran on, byte for byte."
+      "captured": "2026-12-23",
+      "how": "The stdout of `gh run list --repo EJRyan89/coding-agent-skills --workflow Validation --commit 037e1e05619f66364418b7e96182a726dced9c45 --event pull_request --json databaseId,attempt --limit 21`, the listing the shepherd's head_runs reads, of the head gh/run-view.json's run ran on, byte for byte."
     }
   }
 }

@@ -5,10 +5,12 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
@@ -22,9 +24,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 # The git fixture template and the folder removal the repository-skill and tools suites share.
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tests" / "tools"))
+# The repository's top, for the regeneration tools whose sources the gates name.
+sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 import change_skill
 from fixture_template import FixtureTemplate, remove_tree, repository_shape
+
+# The tools whose sources the gates hold a copy of. This folder's type check runs mypy from the folder, where tools/ is
+# no package.
+from tools import audit_rules, reader_outputs, runtime_prompts  # type: ignore[import-not-found]  # see above
 
 SCRIPT = Path(__file__).resolve().parent / "change_skill.py"
 REPOSITORY = Path(__file__).resolve().parents[4]
@@ -269,6 +277,15 @@ class GateTests(unittest.TestCase):
     def test_nothing_changed_owes_nothing(self) -> None:
         self.assertEqual([], self.gates())
 
+    def test_an_untracked_sidecar_macos_writes_is_no_change_and_any_other_dot_underscore_file_is(self) -> None:
+        # The AppleDouble header and the bytes after it, as macOS writes a sidecar on a FAT or exFAT volume.
+        sidecar = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
+        (self.root / "skills" / "alpha" / "._SKILL.md").write_bytes(sidecar)
+        code, lines = run(["gates", "--base", "main"], self.root)
+        self.assertEqual((0, ["CHANGED 0", "OWED 0"]), (code, lines[1:]), lines)
+        (self.root / "skills" / "alpha" / "._alone.md").write_bytes(sidecar)
+        self.assertEqual(["GATE audit-skill alpha"], self.gates())
+
     def test_a_body_change_owes_the_cost_audit_alone(self) -> None:
         body = skill_text("Alpha does a thing. Use it when asked.", body="Run it twice.\n")
         self.assertEqual(["GATE audit-skill alpha"], self.gates(committed={"skills/alpha/SKILL.md": body}))
@@ -457,6 +474,33 @@ class GateTests(unittest.TestCase):
             self.gates(),
         )
 
+    def test_a_folder_named_like_metadata_is_passed_over_as_the_deployer_passes_over_it(self) -> None:
+        # skills/zeta has no metadata file: a folder in its place is no metadata the deployer reads, so it declares
+        # no agent, and a changed agent owes zeta nothing.
+        write(self.root, {"skills/zeta/SKILL.md": skill_text("Zeta. Use it when asked.")})
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "zeta without metadata")
+        git(self.root, "branch", "-f", "main", "HEAD")
+        (self.root / "deploy-meta" / "zeta.json").mkdir()
+        self.assertNotIn("zeta", change_skill.head_metadata(self.root))
+        self.assertEqual(
+            ["GATE audit-skill gamma", "GATE runtime-canary gamma"],
+            self.gates(uncommitted={"agents/helper.md": "---\nname: helper\n---\n\nHelp more.\n"}),
+        )
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no FIFO a folder can hold")
+    def test_a_fifo_in_place_of_metadata_or_a_scenario_is_refused_before_anything_opens_it(self) -> None:
+        for relative in ("deploy-meta/zeta.json", "tests/fixtures/skill-evals/alpha/review/scenario.json"):
+            with self.subTest(path=relative):
+                fifo = self.root / relative
+                fifo.parent.mkdir(parents=True, exist_ok=True)
+                os.mkfifo(fifo)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+                with released(fifo) as opened:
+                    self.assertIsNone(change_skill.metadata_file(fifo))
+                    if fifo.name == "zeta.json":
+                        self.assertNotIn("zeta", change_skill.head_metadata(self.root))
+                self.assertEqual([], opened)
+
     def test_a_repository_skills_frontmatter_owes_its_shim_and_never_the_canary(self) -> None:
         changed = skill_text("Beta does another thing. Use it when asked.")
         self.assertEqual(
@@ -497,6 +541,35 @@ class GateTests(unittest.TestCase):
             ["REGENERATE python tools/runtime_prompts.py --write"],
             self.gates(uncommitted={"tools/runtime_prompts.py": "pass\n"}),
         )
+
+    def test_a_change_to_audit_skills_rules_or_their_copy_owes_the_copy_written_again(self) -> None:
+        self.assertEqual(
+            ["REGENERATE python tools/audit_rules.py --write"],
+            self.gates(uncommitted={"skills/audit-skill/references/judgment.md": "# Judgment\n\nMore.\n"}),
+        )
+        copy = "skills/ejryan89-code-review-core/references/skill-audit/delegation-and-model.md"
+        self.assertIn("REGENERATE python tools/audit_rules.py --write", self.gates(uncommitted={copy: "Edited.\n"}))
+
+    def test_a_change_to_a_recorded_reader_or_its_forms_owes_the_records_written_again(self) -> None:
+        for path in (
+            "skills/ejryan89-skill-core/scripts/frontmatter.py",
+            "tests/fixtures/reader-outputs/forms/frontmatter.parse.json",
+            "tools/reader_outputs.py",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    ["REGENERATE python tools/reader_outputs.py --write"], self.gates(uncommitted={path: "x = 1\n"})
+                )
+                (self.root / path).unlink()
+        self.assertEqual([], self.gates(uncommitted={"skills/ejryan89-skill-core/scripts/console.py": "x = 1\n"}))
+
+    def test_a_review_repository_scenario_or_its_reviewer_owes_the_samples(self) -> None:
+        scenario = "tests/fixtures/skill-evals/review-repository/open-spelling/pull.json"
+        self.assertEqual(
+            ["REGENERATE python tools/runtime_prompts.py --write"], self.gates(uncommitted={scenario: "{}\n"})
+        )
+        reviewer = ".claude/skills/review-repository/references/specialists.json"
+        self.assertIn("REGENERATE python tools/runtime_prompts.py --write", self.gates(uncommitted={reviewer: "{}\n"}))
 
     def test_a_new_skill_owes_the_reference_the_audit_and_the_canary(self) -> None:
         new = {"skills/delta/SKILL.md": skill_text("Delta. Use it when asked."), "deploy-meta/delta.json": "{}\n"}
@@ -614,6 +687,83 @@ class RuntimePromptSourceTests(unittest.TestCase):
         for module in sorted(name for name in reached if name.startswith("skill_evals")):
             with self.subTest(module=module):
                 self.assertIn(f"tools/{module}.py", change_skill.RUNTIME_PROMPT_SOURCES)
+
+    def test_the_sources_hold_each_repository_reviewer_the_tool_renders_and_its_scenarios(self) -> None:
+        # A repository reviewer's sample is rendered from its scenarios, with the reviewer's own files placed from
+        # this checkout.
+        reviewers = {name for name in runtime_prompts.RENDERERS if (REPOSITORY / ".claude" / "skills" / name).is_dir()}
+        self.assertEqual({"review-repository"}, reviewers)
+        for name in sorted(reviewers):
+            with self.subTest(reviewer=name):
+                self.assertIn(f".claude/skills/{name}/", change_skill.RUNTIME_PROMPT_SOURCES)
+                self.assertIn(f"tests/fixtures/skill-evals/{name}/", change_skill.RUNTIME_PROMPT_SOURCES)
+        self.assertEqual(
+            REPOSITORY / "tests" / "fixtures" / "skill-evals" / "review-repository", runtime_prompts.REVIEWER_SCENARIOS
+        )
+
+
+class RegenerationCatalogueTests(unittest.TestCase):
+    def test_every_regeneration_the_instructions_and_the_contract_name_is_one_the_gates_can_owe(self) -> None:
+        named = {
+            command
+            for document in ("CLAUDE.md", "docs/adding-a-skill.md")
+            for command in re.findall(r"python tools/\w+\.py --write", (REPOSITORY / document).read_text("utf-8"))
+        }
+        self.assertLessEqual(
+            {
+                "python tools/skill_reference.py --write",
+                "python tools/skill_shims.py --write",
+                "python tools/runtime_prompts.py --write",
+                "python tools/audit_rules.py --write",
+                "python tools/reader_outputs.py --write",
+            },
+            named,
+        )
+        self.assertEqual(set(), named - set(change_skill.REGENERATIONS))
+
+    def test_the_audit_rule_sources_are_the_files_the_copy_tool_reads_and_writes(self) -> None:
+        self.assertEqual(
+            {*audit_rules.COPIES, *audit_rules.COPIES.values(), "tools/audit_rules.py"},
+            set(change_skill.AUDIT_RULE_SOURCES),
+        )
+
+    def test_the_reader_output_sources_are_each_recorded_readers_and_the_records_folder(self) -> None:
+        self.assertEqual(
+            {
+                *(source for entry in reader_outputs.RECORDED for source in entry.sources),
+                f"{reader_outputs.RECORDS.as_posix()}/",
+                "tools/reader_outputs.py",
+            },
+            set(change_skill.READER_OUTPUT_SOURCES),
+        )
+
+
+# How often `released` opens the FIFO's writing end, which ends a read blocked opening it.
+RELEASE_INTERVAL = 0.2
+
+
+@contextlib.contextmanager
+def released(fifo: Path) -> Iterator[list[Path]]:
+    """While the block runs, open and close the FIFO's writing end every RELEASE_INTERVAL seconds, so a reader that
+    opens it gets its end of file rather than blocking: code that opens it fails the test's assertions, never hangs it.
+    A nonblocking open of the writing end succeeds only while a reader holds the FIFO open, so the list it gives names
+    the FIFO once the block's code opened it, and stays empty while it never did."""
+    done = threading.Event()
+    opened: list[Path] = []
+
+    def release() -> None:
+        while not done.wait(RELEASE_INTERVAL):
+            with contextlib.suppress(OSError):
+                os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))  # type: ignore[attr-defined, unused-ignore]  # POSIX only
+                opened.append(fifo)
+
+    releaser = threading.Thread(target=release, daemon=True)
+    releaser.start()
+    try:
+        yield opened
+    finally:
+        done.set()
+        releaser.join()
 
 
 @pytest.mark.parametrize(

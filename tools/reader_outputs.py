@@ -178,16 +178,26 @@ CATALOGUE_FLAGS = {
 CATALOGUE_CONSTRUCTORS = {"no constructor": "", "__init__": "    def __init__(self):\n        pass\n"}
 
 
+# A class of one name defined twice, each with a method the other lacks: Python binds the name to the later one.
+CATALOGUE_REDEFINED = (
+    "import unittest\n\n\nclass Twice(unittest.TestCase):\n    def test_earlier(self):\n        pass\n\n\n"
+    "class Twice:\n    def test_later(self):\n        pass\n"
+)
+
+
 def catalogue_grid() -> dict[str, str]:
     return {
-        f"{name}, {base}, {flag}, {constructor}": (
-            f"{CATALOGUE_PREAMBLE}class {name}{base_text}:\n{flag_text}{constructor_text}"
-            "    def test_one(self):\n        pass\n\n\ndef test_top():\n    pass\n"
-        )
-        for name in CATALOGUE_NAMES
-        for base, base_text in CATALOGUE_BASES.items()
-        for flag, flag_text in CATALOGUE_FLAGS.items()
-        for constructor, constructor_text in CATALOGUE_CONSTRUCTORS.items()
+        "a class defined twice": CATALOGUE_REDEFINED,
+        **{
+            f"{name}, {base}, {flag}, {constructor}": (
+                f"{CATALOGUE_PREAMBLE}class {name}{base_text}:\n{flag_text}{constructor_text}"
+                "    def test_one(self):\n        pass\n\n\ndef test_top():\n    pass\n"
+            )
+            for name in CATALOGUE_NAMES
+            for base, base_text in CATALOGUE_BASES.items()
+            for flag, flag_text in CATALOGUE_FLAGS.items()
+            for constructor, constructor_text in CATALOGUE_CONSTRUCTORS.items()
+        },
     }
 
 

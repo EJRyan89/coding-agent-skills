@@ -110,12 +110,12 @@ its own, and starts the next task as each pull request merges. A second session,
 requests on a repeating prompt that runs the
 [`shepherd-pull-requests`](../.claude/skills/shepherd-pull-requests/SKILL.md) repository skill. Its tested script does
 one tick: it fast-forwards the hub, arms squash auto-merge, and merges `main` into one armed behind branch whose
-`Validation` check is green or pending, and whose title and body check is not red, never by a rebase. It updates none while an armed pull request that is current with `main` and
-green or pending merges next, and otherwise the one furthest along in `Validation`, the oldest among equals, leaving
+`Validation` check is green or pending, and whose title and body check is not red, never by a rebase. It updates none while an armed pull request that is current with `main`,
+green or pending, and not blocked by GitHub for anything but its checks merges next, and otherwise the one furthest along in `Validation`, the oldest among equals, leaving
 the other behind branches alone, since an update cancels the run in flight on the branch it updates; it holds every
 update but that pull request's own while one that changes the validation policies or the runner's selection is open.
 It checks that a red run tested the pull request's
-current head before judging it, reruns a failure of the runner or a service once per head, and names every other
+current head before judging it, reruns a failure of the runner or a service once per head, counting every run on it, and names every other
 failure for the session that owns the branch, a red title and body check always among them, since an edit or a push
 fixes it and a rerun never does. Each worktree whose pull request merged is named for the user to retire with
 `repo-cleanup`, run from outside it, judged by the commit it has checked out and never by its branch's name, so a later task on a
@@ -187,7 +187,10 @@ it: ejryan89-skill-core's `hub_state.py`, which the `shepherd-pull-requests` tic
 
 - **The checkout.** The check names each way the hub differs from a clean checkout of `main` at `origin/main`: a
   change or an untracked file, another branch or a detached `HEAD`, a commit `origin/main` lacks, or a commit it
-  holds beyond the hub. The shepherd's tick prints each as a `HUB_DIFFERS` line, but behind, which its `HUB` line
+  holds beyond the hub. An untracked `._<name>` that is a regular file, opens with the AppleDouble header, and
+  stands beside a `<name>` is the sidecar macOS writes on a FAT, exFAT, or SMB volume, and the check does not name
+  it. A tracked one, and an untracked one without the header, without a `<name>` beside it, in a wholly untracked
+  folder, or whose folder or checkout top cannot be read, it still names. The shepherd's tick prints each as a `HUB_DIFFERS` line, but behind, which its `HUB` line
   covers, and `repo-cleanup`'s report each as a `MAIN_DIFFERS` line, from the hub or from a worktree alike.
 - **What every worktree shares.** The hub's git configuration, the hooks in its git directory's `hooks/`, and its
   `info/exclude` and `info/attributes` reach every worktree. The tick keeps a record of them in the hub's git

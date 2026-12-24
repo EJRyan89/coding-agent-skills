@@ -13,15 +13,15 @@ sys.path and its arguments in sys.argv, after it has:
 - made every stat of the fault's path raise PermissionError and its os.path presence checks answer False, for
   that fault;
 - installed an audit hook that stops the run, past any handler the entry point has, when it starts a program other
-  than git or the process probe PROBE_PROGRAMS names, macOS's /bin/ps, opens a network connection, or writes, makes,
-  moves, or removes anything outside the folders the run may write in or inside one it may not, so a run never
+  than git or the process probe PROBE_PROGRAMS names, macOS's /bin/ps, forks, opens a network connection, or writes,
+  makes, moves, or removes anything outside the folders the run may write in or inside one it may not, so a run never
   reaches the real home, the source checkout, a model, or the network;
 - noted each time the run opens, lists, or stats the fault's path, or calls the replaced runner, so the suite knows
   the fault was reached.
 
 It writes the record, `{"exit": <code>, "reached": <bool>, "stopped": <reason or null>}`, and exits with the entry
 point's code, or STOPPED when the hook stopped the run. The other faults, a file that cannot be read, a directory in
-a file's place, and a missing file, are the suite's to place before it starts this file.
+a file's place, a missing file, and a link to nothing, are the suite's to place before it starts this file.
 """
 
 from __future__ import annotations
@@ -45,9 +45,11 @@ STOPPED = 97
 GIT_FAILURE = b"fatal: bad config line 1 in file .git/config\n"
 GH_FAILURE = b"HTTP 422: Validation Failed (https://api.github.com/graphql)\n"
 GIT_EXIT = 128
-# The audit events that start a program, and those that write, make, move, or remove a path, by the argument that
-# names it.
-STARTS = frozenset({"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.startfile"})
+# The audit events that start a program, a fork among them, since os.spawn forks and execs outside Windows, where only
+# the child would see its exec, and those that write, make, move, or remove a path, by the argument that names it.
+STARTS = frozenset(
+    {"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.startfile", "os.fork"}
+)
 WRITES = {
     "os.mkdir": (0,),
     "os.rename": (0, 1),
@@ -98,6 +100,19 @@ def program_of(program: Any, command: Any) -> str:
         words = shlex.split(os.fsdecode(command), posix=False)
         return words[0].strip('"') if words else ""
     return os.fsdecode(command[0]) if command else ""
+
+
+def started_program(event: str, arguments: tuple[Any, ...]) -> str:
+    """The program one of STARTS names, read from that event's own arguments: Popen's `(executable, args, cwd, env)`,
+    os.system's `(command,)`, a command line, os.spawn's `(mode, path, args, env)`, the path first for os.exec,
+    os.posix_spawn, and os.startfile, and none for os.fork, which names no program."""
+    if event == "subprocess.Popen":
+        return program_of(arguments[0], arguments[1])
+    if event == "os.system":
+        return program_of(None, arguments[0])
+    if event == "os.spawn":
+        return program_of(arguments[1], None)
+    return program_of(arguments[0], None) if arguments else ""
 
 
 def forms(path: Any) -> list[str]:
@@ -151,12 +166,10 @@ class Run:
             self.reached = True
 
     def hook(self, event: str, arguments: tuple[Any, ...]) -> None:
-        if self.stopped is not None and event != "open":
-            return
+        # Every event is judged after a stop too: a handler for every exception runs while the stop unwinds, and each
+        # start, connection, or write it makes is stopped again, the first stop's reason kept.
         if event in STARTS:
-            program = arguments[0] if event == "subprocess.Popen" else None
-            command = arguments[1] if event == "subprocess.Popen" else arguments
-            started = program_of(program, command)
+            started = started_program(event, arguments)
             name = Path(started).name.casefold()
             if started not in PROBE_PROGRAMS and not (self.allow_git and name in GIT_NAMES):
                 self.stop(f"started a program: {name or event}")

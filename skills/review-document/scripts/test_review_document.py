@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import runpy
 import shlex
 import shutil
 import stat
@@ -35,6 +36,7 @@ from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
+import console
 import file_presence
 import folder_walk
 import json_reader
@@ -160,6 +162,18 @@ def run_main(*arguments: str, github: GitHubClient | None = None) -> tuple[int, 
     with redirect_stdout(output):
         code = review_document.main(list(arguments), github=github)
     return code, output.getvalue().splitlines()
+
+
+def run_entry(*arguments: str) -> tuple[object, list[str]]:
+    """Run the script as its entry point does, through console.run_main with its failure formatter: the exit code and
+    the lines printed."""
+    output = io.StringIO()
+    with redirect_stdout(output), redirect_stderr(io.StringIO()):
+        try:
+            console.run_main(lambda: review_document.main(list(arguments)), failure=review_document.failed_with_notes)
+        except SystemExit as exited:
+            return exited.code, output.getvalue().splitlines()
+    raise AssertionError("run_main returned instead of exiting")
 
 
 class FailingReader:
@@ -839,11 +853,12 @@ class CheckoutTests(DocumentTestCase):
         with self.assertRaises(GitError):
             review_document.committed_base("plan.md", self.root, client, text=True)
 
-    def test_a_git_failure_keeps_its_kind_and_exit_code_when_reworded(self) -> None:
-        reworded = review_document.git_failure(GitError("fatal: no", kind="not_repository", returncode=128), "read it")
+    def test_a_git_failure_keeps_its_kind_exit_code_and_stderr_when_reworded(self) -> None:
+        failed = GitError("fatal: no", kind="not_repository", returncode=128, stderr="hint: one\nfatal: no\n")
+        reworded = review_document.git_failure(failed, "read it")
         self.assertEqual(
-            ("git could not read it: fatal: no", "not_repository", 128),
-            (str(reworded), reworded.kind, reworded.returncode),
+            ("git could not read it: fatal: no", "not_repository", 128, "hint: one\nfatal: no\n"),
+            (str(reworded), reworded.kind, reworded.returncode, reworded.stderr),
         )
 
     def test_a_branch_with_no_commit_is_looked_up_in_the_checkout(self) -> None:
@@ -1825,11 +1840,8 @@ class PullRequestTests(PipelineTestCase):
         self.assertEqual([f"docs/design/retention.md@{HEAD}"], stub.reads())
         self.assertFalse(self.output.exists())
 
-    def test_a_pull_request_closed_without_being_merged_is_refused_as_the_skill_says_and_a_merged_one_is_read(
-        self,
-    ) -> None:
-        skill = (Path(__file__).resolve().parents[1] / "SKILL.md").read_text(encoding="utf-8")
-        [refusal] = re.findall(r"closed without being merged fails with `(FAILED [^`]+)`", skill)
+    def test_a_pull_request_closed_without_being_merged_is_refused_and_a_merged_one_is_read(self) -> None:
+        refusal = "FAILED Pull request is closed without being merged"
         for merged_at, expected in ((None, (1, [refusal])), ("2026-10-01T00:00:00Z", None)):
             with self.subTest(merged_at=merged_at):
                 stub = self.stub()
@@ -2955,6 +2967,48 @@ class OutputTests(DocumentTestCase):
         self.assertTrue(lines[0].startswith(expected + f"{target}, which could not be removed: "), lines)
         self.assertTrue((target / "fixture").is_dir())
 
+    def test_an_interrupted_or_unexpected_failure_of_a_build_names_each_folder_it_left(self) -> None:
+        # Ctrl+C, or an error main does not expect, still ends with the FAILED line run_main would print, and the
+        # folders the build left, after it; Ctrl+C keeps its exit status of 130.
+        document = self.root / "plan.md"
+        document.write_bytes(b"# Plan\n")
+        denied = PermissionError(errno.EACCES, "Permission denied")
+        for error, code, start in (
+            (KeyboardInterrupt(), 130, "FAILED interrupted"),
+            (RuntimeError("stopped"), 1, "FAILED RuntimeError: stopped"),
+        ):
+            target = self.root / f"kept out {code}"
+            with (
+                self.subTest(error=type(error).__name__),
+                mock.patch.object(review_document, "write_fixture", side_effect=error),
+                mock.patch.object(shutil, "rmtree", side_effect=denied),
+            ):
+                status, lines = run_entry("build", str(document), "--output", str(target))
+                self.assertEqual((code, 1), (status, len(lines)), lines)
+                expected = f"{start}; left {target / 'fixture'}, which could not be removed: Permission denied; left "
+                self.assertTrue(lines[0].startswith(expected + f"{target}, which could not be removed: "), lines)
+
+    def test_the_entry_point_gives_run_main_the_formatter_that_names_the_folders_left(self) -> None:
+        with mock.patch.object(console, "run_main") as runner:
+            runpy.run_path(review_document.__file__, run_name="__main__")
+        runner.assert_called_once()
+        self.assertEqual("failed_with_notes", runner.call_args.kwargs["failure"].__name__)
+
+    def test_an_interrupted_or_unexpected_failure_that_left_nothing_prints_run_main_s_own_line(self) -> None:
+        document = self.root / "plan.md"
+        document.write_bytes(b"# Plan\n")
+        for error, code, line in (
+            (KeyboardInterrupt(), 130, "FAILED interrupted"),
+            (RuntimeError("stopped"), 1, "FAILED RuntimeError: stopped"),
+        ):
+            target = self.root / f"removed {code}"
+            with (
+                self.subTest(error=type(error).__name__),
+                mock.patch.object(review_document, "write_fixture", side_effect=error),
+            ):
+                self.assertEqual((code, [line]), run_entry("build", str(document), "--output", str(target)))
+            self.assertFalse(target.exists())
+
     def test_made_folders_makes_the_folders_below_one_another_program_made_first_and_names_only_its_own(self) -> None:
         # Between the make that finds the parent missing and the parent's own make, another program makes the parent:
         # the folders below it are still made, and only they are the build's.
@@ -3130,6 +3184,8 @@ class OutputTests(DocumentTestCase):
         document = self.root / "plan.md"
         document.write_bytes(b"# Plan\n")
         names = ["out" + chr(0x200D) + "put", "out" + chr(0x3164) + "put", "out" + chr(0x034F) + "put"]
+        # A control character, which UNQUOTABLE leaves to this check: a tab, the rest of C0, and DEL.
+        names += ["out\tput", "out\x01put", "out\x1bput", "out\x1fput", "out\x7fput"]
         if sys.platform != "win32":
             names.append("output ")
         for name in names:
@@ -4224,3 +4280,17 @@ class ResolveTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual((code, expected), (result.returncode, result.stdout.splitlines()), result.stderr)
+
+
+def test_the_refusal_of_a_document_the_pull_request_does_not_change_names_each_changed_document_as_one() -> None:
+    # A changed document's name holding ", " is quoted, so it never reads as two documents to choose from.
+    changes = [
+        review_document.Change("docs/a, b.md", "modified", None),
+        review_document.Change("docs/c.md", "added", None),
+        review_document.Change("src/app.py", "modified", None),
+    ]
+    with pytest.raises(review_document.DocumentError) as raised:
+        review_document.routed_changes(changes, "octo-org/widgets#7", "docs/z.md")
+    assert str(raised.value) == (
+        'docs/z.md is not a document octo-org/widgets#7 changes; name one of: "docs/a, b.md", docs/c.md'
+    )

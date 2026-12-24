@@ -203,6 +203,25 @@ class ParseTests(unittest.TestCase):
         # A label that only resembles the note keeps it.
         self.assertEqual("tests/a.py (retried)", record_job_seconds.job_name("tests/a.py (retried)"))
 
+    def test_a_job_reported_twice_counts_at_its_mean_when_one_report_carries_the_retry_note(self) -> None:
+        # A weekly run's second interpreter reports a job again; when the pool retried one of the two, the reports are
+        # still one job's, so they count at their mean, never added as if they were two of a suite's shards.
+        for retried in ("", " (retried after status 0x80000004)"):
+            with self.subTest(retried=retried):
+                log = "\n".join(
+                    [
+                        f"{LINUX_1}ok   10.0s tests/a.py",
+                        f"{LINUX_2}ok   12.0s tests/a.py{retried}",
+                        f"{LEG_1}ok    4.0s tests/b.py [shard 1/2]",
+                        f"{LATEST}ok    6.0s tests/b.py [shard 1/2]{retried}",
+                        f"{LEG_2}ok    3.0s tests/b.py [shard 2/2]",
+                    ]
+                )
+                self.assertEqual(
+                    {"Linux": {"tests/a.py": 11.0}, "Windows": {"tests/b.py": 8.0}},
+                    record_job_seconds.job_seconds_from_log(log),
+                )
+
     def test_the_table_is_written_in_name_order_whatever_the_order_found(self) -> None:
         text = record_job_seconds.render_table(
             [9, 7],

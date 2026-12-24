@@ -18,7 +18,7 @@ In Claude Code:
 
 From a shell, the same two steps are `claude plugin marketplace add EJRyan89/coding-agent-skills` and `claude plugin install coding-agent-skills@ejryan89 --config "repos_root=<folder>"`. Install `coding-agent-skills-dotnet@ejryan89` the same way.
 
-`coding-agent-skills` asks for one option, `repos_root`: the absolute path of the folder holding your git repositories, which `repo-cleanup` sweeps. `/plugin install` asks for it, and `claude plugin configure coding-agent-skills@ejryan89` shows or changes it. The value is used as typed: unlike the deployer, the plugin checks it against no character allowlist, and `repo-cleanup` refuses only an empty or relative path.
+`coding-agent-skills` asks for one option, `repos_root`: the absolute path of the folder holding your git repositories, which `repo-cleanup` sweeps. `/plugin install` asks for it, and `claude plugin configure coding-agent-skills@ejryan89` shows or changes it. The value is used as typed: unlike the deployer, the plugin checks it against no character allowlist, and `repo-cleanup` refuses only a path that is empty or relative, that leads to nothing or to something other than a folder, or whose stat fails, naming which.
 
 Start a skill with its plugin's name before it, such as `/coding-agent-skills:review-prs`. The prefix keeps these skills apart from another suite's skills of the same name. [Skills](https://github.com/EJRyan89/coding-agent-skills/blob/main/docs/skills.md) describes each skill and its arguments.
 

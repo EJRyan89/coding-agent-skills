@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +22,7 @@ sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
 import review_runtime
 from presence_denial import denied as stat_denied
+from text_lines import program_lines
 
 from tools import audit_rules
 
@@ -33,6 +36,17 @@ RULES = (
     b"--write; edit it here. -->\r\n# Judgment\n\n- **MUST FIX** \xe2\x80\x94 a rule"
 )
 WRITE = "run python tools/audit_rules.py --write"
+PROGRAM = Path(__file__).resolve().parents[2] / "tools" / "audit_rules.py"
+
+
+def start(*argv: str, cwd: Path, encoding: str = "utf-8") -> subprocess.CompletedProcess[bytes]:
+    """The program started as a user's shell starts it: no PYTHONPATH, from a folder outside the checkout, the console
+    encoding `encoding`, and a terminal wide enough that argparse wraps no help line."""
+    environment = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    environment.update(PYTHONIOENCODING=encoding, COLUMNS="200")
+    return subprocess.run(
+        [sys.executable, "-B", str(PROGRAM), *argv], cwd=cwd, env=environment, capture_output=True, check=False
+    )
 
 
 class AuditRulesTestCase(unittest.TestCase):
@@ -185,3 +199,50 @@ class AuditRulesTestCase(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
             audit_rules.main(["--root", str(self.root.parent)])
         self.assertEqual(2, caught.exception.code)
+
+    def test_the_program_starts_without_a_pythonpath_and_writes_the_copies(self) -> None:
+        # Its own two sys.path entries are all it starts with: without the second, ejryan89-skill-core's scripts, the
+        # program stops at `import atomic_file`, where the fault corpus's runner never sees it, since its own
+        # sys.path already holds that folder.
+        started = start("--write", "--root", str(self.root), cwd=self.root.parent)
+        self.assertEqual(b"", started.stderr)
+        self.assertEqual(
+            (0, [f"WROTE {JUDGMENT_COPY}", f"WROTE {DELEGATION_COPY}"]),
+            (started.returncode, program_lines(started.stdout.decode("utf-8"))),
+        )
+        self.assertEqual(RULES, self.read(JUDGMENT_COPY))
+
+    def test_help_names_the_program_s_purpose_and_both_options(self) -> None:
+        started = start("--help", cwd=self.root.parent)
+        self.assertEqual((0, b""), (started.returncode, started.stderr))
+        lines = program_lines(started.stdout.decode("utf-8"))
+        self.assertEqual("usage: audit_rules.py [-h] [--write] [--root DIR]", lines[0])
+        self.assertEqual(
+            "Keep ejryan89-code-review-core's copy of audit-skill's judgment rules in step with audit-skill.", lines[2]
+        )
+        options = [line.split(maxsplit=1) for line in lines if line.startswith("  --")]
+        self.assertEqual(
+            [
+                ["--write", "copy each missing or stale file from audit-skill"],
+                [
+                    "--root",
+                    "DIR work on this checkout of the repository instead: a directory holding source.json and "
+                    ".claude/skills, outside every skills directory",
+                ],
+            ],
+            [[option, " ".join(rest.split())] for option, rest in options],
+        )
+
+    def test_a_refusal_naming_a_path_the_console_cannot_encode_is_written_as_utf_8(self) -> None:
+        # run_main writes the program's output as UTF-8 whatever the console's encoding, so a usage error naming a
+        # folder outside that encoding reads as the folder's name, never as Python's escape of it.
+        elsewhere = self.root.parent / "caf\u00e9"
+        elsewhere.mkdir()
+        started = start("--root", str(elsewhere), cwd=self.root.parent, encoding="ascii")
+        self.assertEqual((2, b""), (started.returncode, started.stdout))
+        last = program_lines(started.stderr.decode("utf-8"))[-1]
+        self.assertEqual(
+            f"audit_rules.py: error: argument --root: {elsewhere} is not a checkout of this repository: it needs a "
+            "source.json file and a .claude/skills directory",
+            last,
+        )

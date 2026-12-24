@@ -231,8 +231,12 @@ def _deploy(
     stdin: TextIO,
     run_id: str | None,
     pin: source_ref.Pin | None = None,
+    *,
+    baseline: journal.DryRunBaseline | None = None,
 ) -> int:
-    data = manifest.load(paths.manifest_file)
+    """Plan the selected items and apply the plan as run `run_id`, or, for the dry run (`run_id` None), print it: then
+    `baseline`, what the dry run found before its preview, is compared once the plan has read the home."""
+    data = manifest.load(paths.manifest_file, replaced=run_id is None)
     # A deployment commits by saving the manifest, which a read-only one refuses, so it is refused here, before the
     # first change, and by the dry run, which answers as the deployment would.
     data.refuse_read_only()
@@ -263,10 +267,8 @@ def _deploy(
         render.reject_unexpanded_tokens(staged)
         render.validate_executables(staged)
         render.refuse_folded_paths(staged, paths.staging_root)
-    print("")
-    if run_id is None:
-        print("Rendered and validated in memory (dry run).")
-    else:
+    if run_id is not None:
+        print("")
         print("Rendered and validated.")
     # Read once the checks have passed and before anything moves, by the dry run too, so a commit git cannot name is
     # refused while nothing has changed, and git runs while no deployed item is half replaced.
@@ -274,6 +276,11 @@ def _deploy(
     # Planned last, after the slow validation, so the destinations it read are the ones the deployment changes.
     entries = plan.build(context, wanted, staged)
     if run_id is None:
+        # The dry run's success line follows its re-check, so a refusal is never printed after it.
+        if baseline is not None:
+            journal.refuse_a_deployment_meanwhile(paths, baseline)
+        print("")
+        print("Rendered and validated in memory (dry run).")
         plan.dry_run(entries)
         if replaced_pin is not None:
             print(f"Would replace {replaced_pin}.")
@@ -297,19 +304,19 @@ def _print_source(src: source.Source, home: Path) -> None:
 RECOVERY_CANCELLED = "Cancelled during recovery; the next deployment finishes recovering before it deploys."
 
 
-def _reject_other_checkout(paths: Paths, source_id: str, take_over: bool, *, dry_run: bool) -> None:
-    """Refuse a checkout other than the one the manifest records for this source, unless the user takes it over.
+def _reject_other_checkout(paths: Paths, source_id: str, take_over: bool, *, dry_run: bool) -> manifest.Manifest:
+    """Refuse a checkout other than the one the manifest records for this source, unless the user takes it over, and
+    give the manifest that decided it, which the dry run's re-check compares with the one it reads last.
 
     Two clones share a source ID and a configuration, so a deployment from the wrong one would silently re-point every
     installed skill at it and remove whatever it lacks. A dry run with the flag says what the deployment would take
     over, and records nothing.
     """
-    entry = manifest.load(paths.manifest_file).source(source_id) or {}
+    read = manifest.load(paths.manifest_file, replaced=dry_run)
+    entry = read.source(source_id) or {}
     recorded = entry.get("source_dir")
-    if not recorded:
-        return
-    if platform_support.same_directory(Path(recorded), paths.source_dir):
-        return
+    if not recorded or platform_support.same_directory(Path(recorded), paths.source_dir):
+        return read
     current = platform_support.normalize(paths.source_dir)
     if not take_over:
         gone = source.checkout_gone(Path(recorded))
@@ -324,9 +331,10 @@ def _reject_other_checkout(paths: Paths, source_id: str, take_over: bool, *, dry
     if dry_run:
         print(f"Would take over source '{source_id}' from {recorded}: {owned}.")
         print(f"This checkout, {current}, would be recorded as their source if a deployment committed.")
-        return
+        return read
     print(f"Taking over source '{source_id}' from {recorded}: {owned}.")
     print(f"This checkout, {current}, is recorded as their source when this deployment commits.")
+    return read
 
 
 def run(
@@ -465,15 +473,17 @@ def _dry_run(
         # preview one, which a recorded checkout refuses below, but one that would take the source over cannot.
         if options.take_over_source:
             source.reject_linked_worktree(paths)
+        # Every read of the manifest waits out another process's replace, since the dry run holds no lock.
         lock.check_holder(paths, probe)
-        _reject_other_checkout(paths, src.source_id, options.take_over_source, dry_run=True)
-        journal.check_manifest_beside_runs(paths)
-        pending = journal.pending_runs(paths)
+        owner_read = _reject_other_checkout(paths, src.source_id, options.take_over_source, dry_run=True)
+        journal.check_manifest_beside_runs(paths, replaced=True)
+        pending = journal.pending_runs(paths, replaced=True)
         # A deployment that took the lock while the preview read would have its own journal judged as interrupted.
         lock.check_holder(paths, probe)
         if report.stop_for_pending_recovery(pending):
             return 0
-        return _deploy(paths, options, src, values, stdin, None, pin)
+        baseline = journal.dry_run_baseline(paths, owner_read)
+        return _deploy(paths, options, src, values, stdin, None, pin, baseline=baseline)
     except (DeployError, OSError, json_writer.JsonWriteRefused, KeyboardInterrupt) as exc:
         return fail(exc, debug, "finish the dry run")
 

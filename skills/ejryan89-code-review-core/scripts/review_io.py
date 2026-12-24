@@ -319,7 +319,13 @@ def _make_folder(folder: Path, made: list[Path]) -> None:
 
 def _remove_made(made: list[Path]) -> None:
     """Remove the folders `_make_folder` made, deepest first, by `rmdir` alone, so a folder another process put
-    something in meanwhile stays, and stop at the first that will not go, since every folder above it holds it."""
+    something in meanwhile stays, and stop at the first that will not go, since every folder above it holds it.
+
+    On Windows nothing is removed, as a release there deletes no lock file (`file_lock.DELETES_AT_RELEASE`): a removed
+    folder's name stays pending while another handle holds it, as a waiter about to make its lock file there may, and
+    that waiter's open would be refused meanwhile. The empty folder stays for the next take."""
+    if not file_lock.DELETES_AT_RELEASE:
+        return
     for folder in reversed(made):
         try:
             folder.rmdir()
@@ -380,7 +386,7 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
     @override
     def __enter__(self) -> ResourceLock:
         """Take the lock; when anything raises before it is taken, remove each folder above the lock directory that
-        this call made, deepest first, and raise that error unchanged."""
+        this call made, deepest first, on Linux and macOS (`_remove_made`), and raise that error unchanged."""
         made: list[Path] = []
         _make_folder(self.directory.parent, made)
         try:
@@ -418,11 +424,11 @@ class ResourceLock(AbstractContextManager["ResourceLock"]):
 
     def _take_file_lock(self) -> int | None:
         """The descriptor holding the file lock, or None while another process holds it, or while the folder the lock
-        file goes in is gone. Another taker that made that folder removes it when its own take fails, as `__enter__`
-        does, once no lock file is left in it, which may come between this take's make and an open: the folder is made
-        again and None returned, so `_take` looks once more within its one deadline, and a removal that races every
-        look ends as the timeout. A refusal that is not `unsupported`, such as ENOLCK or EIO, keeps the `.held` file,
-        and so the folder it sits in (see the class)."""
+        file goes in is gone. On Linux and macOS another taker that made that folder removes it when its own take
+        fails, as `__enter__` does, once no lock file is left in it, which may come between this take's make and an
+        open: the folder is made again and None returned, so `_take` looks once more within its one deadline, and a
+        removal that races every look ends as the timeout. A refusal that is not `unsupported`, such as ENOLCK or EIO,
+        keeps the `.held` file, and so the folder it sits in (see the class)."""
         try:
             return file_lock.take(self.file_lock_path)
         except FileNotFoundError as exc:

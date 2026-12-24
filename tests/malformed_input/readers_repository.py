@@ -338,11 +338,11 @@ def _shepherd_pull_on(head: str) -> object:
 
 
 def _shepherd_judge(path: Path) -> object:
-    return shepherd.judge(_ShepherdGh(path, "run"), "owner/repo", _shepherd_pull_on(SHEPHERD_HEAD))
+    return shepherd.judge(_ShepherdGh(path, "run"), "owner/repo", _shepherd_pull_on(SHEPHERD_HEAD), SHEPHERD_RUN_ID)
 
 
 def _shepherd_runs(path: Path) -> object:
-    return shepherd.newest_run(_ShepherdGh(path, "runs"), "owner/repo", SHEPHERD_HEAD)
+    return shepherd.head_runs(_ShepherdGh(path, "runs"), "owner/repo", SHEPHERD_HEAD)
 
 
 def _shepherd_run_of(path: Path) -> object:
@@ -616,7 +616,6 @@ READERS = [
         filename="example.py",
         accepts={
             "empty": "an empty module defines nothing",
-            "bom": "the parser takes a byte-order mark before a module's first line",
             "long_line": "the case is a valid Python module, which defines nothing",
         },
         # A unary chain long enough to overflow the parser's own stack, which nests far deeper than a Python walk.
@@ -646,12 +645,14 @@ READERS = [
         },
     ),
     Reader(
-        "shepherd_pull_requests.newest_run",
+        "shepherd_pull_requests.head_runs",
         "json",
         SHEPHERD_RUNS,
         _shepherd_runs,
         (shepherd.GitHubError,),
-        accepts={"top_level_list": "an empty listing is a head with no run, whose newest is none"},
+        accepts={
+            "top_level_list": "an empty listing is a head with no run, whose newest is none and which had no rerun"
+        },
     ),
     Reader(
         "shepherd_pull_requests.pull_of",
@@ -945,8 +946,6 @@ READERS = [
         (runtime_changelogs.WatchError,),
         accepts={
             "bom": "GitHub's body is decoded as UTF-8 with an optional byte-order mark",
-            "wrong_type:0": "an item that is not a release object is passed over, as a draft is, and the read_through "
-            "is still found on the page",
             "wrong_type:0.tag_name": "a tag naming no release of numbers is passed over, as a tag of another product "
             "is, and the read_through is still found on the page",
             "wrong_type:0.body": "a body is read as its text, which holds no bullet, so the watch reports the release "

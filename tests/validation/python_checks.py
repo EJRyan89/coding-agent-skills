@@ -898,19 +898,26 @@ def _names_bound_to_modules(tree: ast.Module, path: Path, root: Path, held: froz
     """Each name an import of the module binds to a module, anywhere in it: every name `import x` binds, every name
     `from . import x` binds, and a name `from package import x` binds where `held`, the files the policy is given
     relative to `root`, holds `x` as a module of that package, from the repository's root or the module's own folder
-    for an absolute import, or from the package a relative one names."""
+    for an absolute import, or from the package a relative one names. A relative import is read through
+    validation_support's relative_import_aliases, so one in a module of no package, or one that climbs past the top of
+    its package, binds nothing, as Python refuses both."""
     found: set[str] = set()
+    package = _module_name(root, path).rpartition(".")[0]
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             found.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level:
+            bound = relative_import_aliases(ast.Module(body=[node], type_ignores=[]), package)
+            for name, dotted in bound.items():
+                folder = dotted.replace(".", "/")
+                if node.module is None or f"{folder}.py" in held or f"{folder}/__init__.py" in held:
+                    found.add(name)
         elif isinstance(node, ast.ImportFrom):
-            if node.level and node.module is None:
-                found.update(alias.asname or alias.name for alias in node.names)
-                continue
-            bases = [path.parents[node.level - 1]] if node.level else [root, path.parent]
-            package = (node.module or "").replace(".", "/")
+            package_folder = (node.module or "").replace(".", "/")
             for alias in node.names:
-                folders = [(base / package / alias.name).relative_to(root).as_posix() for base in bases]
+                folders = [
+                    (base / package_folder / alias.name).relative_to(root).as_posix() for base in (root, path.parent)
+                ]
                 if any(f"{folder}.py" in held or f"{folder}/__init__.py" in held for folder in folders):
                     found.add(alias.asname or alias.name)
     return frozenset(found)
@@ -4049,10 +4056,14 @@ def ctypes_declaration_problems(root: Path, files: list[Path]) -> list[str]:
 
 # A process runner returns a result whose exit status its caller must judge, so a call of one is never a bare
 # expression statement, which would read a failure as success. The runners are ejryan89-skill-core's run_bounded, the
-# deployer's run_tool, and GitClient.run; GitClient.output and every GitHubClient method raise on a failure, so they are
-# not among them. A call that is deliberately fire-and-forget states why in a module-level
-# RESULT_DISCARD_ALLOWED = {scope: reason}.
-RESULT_RUNNERS = ("bounded_process.run_bounded", "platform_support.run_tool")
+# deployer's run_tool, validation's program_output, and GitClient.run; GitClient.output and every GitHubClient
+# method raise on a failure, so they are not among them. A call that is deliberately fire-and-forget states why in a
+# module-level RESULT_DISCARD_ALLOWED = {scope: reason}.
+RESULT_RUNNERS = (
+    "bounded_process.run_bounded",
+    "platform_support.run_tool",
+    "job_pool.program_output",
+)
 RESULT_CLIENT = "git_client.GitClient"
 RESULT_CLIENT_METHOD = "run"
 RESULT_DISCARD_ALLOWANCE = "RESULT_DISCARD_ALLOWED"
@@ -5168,6 +5179,123 @@ def git_separator_problems(root: Path, files: list[Path]) -> list[str]:
         ]
         found += _git_output_trims(tree)
         problems += sanctioned_problems(name, tree, GIT_SEPARATOR_ALLOWANCE, sorted(found))
+    return problems
+
+
+# A checkout's untracked files are read through git_worktrees' changes or untracked_files, or validation_support's
+# untracked_paths in validation, each of which leaves out the AppleDouble sidecars macOS writes beside each file on a
+# FAT, exFAT, or SMB volume, which no ignore rule names, as ejryan89-skill-core's file_presence.untracked_sidecars finds
+# them. So no other module runs an `ls-files` holding --others or -o, alone or in a bundle of short flags, or a
+# `status` that lists names (--porcelain, --porcelain=<version>, --short, or -s, alone or in a bundle such as -sz)
+# with untracked files shown: the last of -u<mode>, --untracked-files=<mode>, and a bundle ending -u<mode> leaves them
+# shown unless its mode is no. A call is read as the separator policy reads one, its sequence of literal words from
+# the git subcommand on. A function that itself calls file_presence.untracked_sidecars, as a reader that runs git
+# through a runner of its own does, may list them; that the listing's names reach the filter is not read, a stated
+# limit no module of the repository writes the other side of. A call whose subcommand only run time names lists
+# nothing this reads. A listing that must keep sidecars states why in a module-level UNTRACKED_ALLOWED = {scope:
+# reason}.
+UNTRACKED_HOMES = frozenset(
+    {"skills/ejryan89-skill-core/scripts/git_worktrees.py", "tests/validation/validation_support.py"}
+)
+UNTRACKED_FILTER = "file_presence.untracked_sidecars"
+UNTRACKED_ALLOWANCE = "UNTRACKED_ALLOWED"
+# ls-files' short options that take the rest of their bundle as their value, so a later letter is no flag.
+LS_FILES_VALUED_SHORT = frozenset("xX")
+# status's names-listing options, as GIT_NAME_LISTINGS names them, and the untracked-files option, short and long.
+# The status options that make it list names, each read as git reads a long option, by an abbreviation too: the two
+# formats, and --null (-z), which implies --porcelain=v1 where no other format is given; the default long format lists
+# untracked names only inside text written for people, so a status with none of them is read as listing none.
+STATUS_LISTING_LONG = ("--porcelain", "--short", "--null")
+STATUS_LISTING_SHORT = frozenset("sz")
+# The status short options whose value is the rest of their bundle, as -uno and -M50.
+STATUS_VALUED_SHORT = "uM"
+STATUS_UNTRACKED_LONG = "--untracked-files"
+
+
+def _literal_options(words: Sequence[str | None]) -> list[str]:
+    """The literal words before `--`, which git may read as options."""
+    literal = [word for word in words if word is not None]
+    return literal[: literal.index("--")] if "--" in literal else literal
+
+
+def _lists_others(words: Sequence[str | None]) -> bool:
+    """Whether an ls-files' words hold --others, by its name or an unambiguous abbreviation, or -o in a bundle."""
+    for word in _literal_options(words):
+        if word.startswith("--"):
+            if len(word) > len("--") and "--others".startswith(word):
+                return True
+        elif word.startswith("-"):
+            for letter in word[1:]:
+                if letter in LS_FILES_VALUED_SHORT:
+                    break
+                if letter == "o":
+                    return True
+    return False
+
+
+def _status_shows_untracked(words: Sequence[str | None]) -> bool:
+    """Whether a status' words list names with untracked files shown: a names-listing option given (STATUS_LISTING_LONG
+    or STATUS_LISTING_SHORT, in any bundle before a STATUS_VALUED_SHORT option), and the last untracked-files mode,
+    given, anything but no."""
+    listing = False
+    mode = "normal"
+    for word in _literal_options(words):
+        if word.startswith("--"):
+            name, equals, value = word.partition("=")
+            if any(len(name) > 2 and option.startswith(name) for option in STATUS_LISTING_LONG):
+                listing = True
+            elif len(name) > 2 and STATUS_UNTRACKED_LONG.startswith(name):
+                mode = value if equals else "all"
+        elif word.startswith("-"):
+            bundle = word[1:]
+            valued = next((place for place, letter in enumerate(bundle) if letter in STATUS_VALUED_SHORT), len(bundle))
+            listing = listing or bool(STATUS_LISTING_SHORT & set(bundle[:valued]))
+            if valued < len(bundle) and bundle[valued] == "u":
+                mode = bundle[valued + 1 :] or "all"
+    return listing and mode != "no"
+
+
+def _untracked_refusal(elements: Sequence[ast.expr]) -> str | None:
+    """Why a sequence of arguments lists a checkout's untracked files outside the readings that leave out sidecars."""
+    started = _git_words(elements)
+    if started is None:
+        return None
+    command, words = started
+    if command == "ls-files" and _lists_others(words):
+        listing = "an ls-files --others"
+    elif command == "status" and _status_shows_untracked(words):
+        listing = "a status that lists untracked names"
+    else:
+        return None
+    return (
+        f"lists a checkout's untracked files with {listing}, which names each AppleDouble sidecar macOS writes on a "
+        "FAT, exFAT, or SMB volume as a file; call git_worktrees.changes or git_worktrees.untracked_files, or "
+        f"validation_support.untracked_paths in validation, or {UNTRACKED_FILTER} on the names in the same function, "
+        f"or state why in {UNTRACKED_ALLOWANCE}"
+    )
+
+
+def untracked_listing_problems(root: Path, files: list[Path]) -> list[str]:
+    """Each listing of a checkout's untracked files outside git_worktrees.py and validation_support.py, in a function
+    that does not call file_presence.untracked_sidecars, that no UNTRACKED_ALLOWED entry sanctions."""
+    problems: list[str] = []
+    paths = [path for path in claim_files(root, files) if path.relative_to(root).as_posix() not in UNTRACKED_HOMES]
+    for _, name, tree in python_trees(paths, root, problems):
+        aliases = import_aliases(tree)
+        nodes = list(scoped_nodes(tree.body))
+        filtered = {
+            scope
+            for node, scope in nodes
+            if isinstance(node, ast.Call) and resolves_to(qualified_name(node.func, aliases), UNTRACKED_FILTER)
+        }
+        found = [
+            (node.lineno, scope, refusal)
+            for node, scope in nodes
+            if isinstance(node, ast.Call | ast.List | ast.Tuple)
+            and scope not in filtered
+            and (refusal := _untracked_refusal(node.args if isinstance(node, ast.Call) else node.elts)) is not None
+        ]
+        problems += sanctioned_problems(name, tree, UNTRACKED_ALLOWANCE, sorted(set(found)))
     return problems
 
 
@@ -8569,6 +8697,9 @@ class PythonChecksPolicies(unittest.TestCase):
 
     def test_every_git_listing_and_format_separates_on_nul(self) -> None:
         self.assertEqual([], git_separator_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
+
+    def test_every_untracked_listing_leaves_out_the_sidecars_macos_writes(self) -> None:
+        self.assertEqual([], untracked_listing_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
 
     def test_text_is_split_into_lines_where_its_program_ends_one(self) -> None:
         self.assertEqual([], line_split_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))

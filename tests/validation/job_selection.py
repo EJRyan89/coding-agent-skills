@@ -22,7 +22,7 @@ from python_checks import static_format_check, static_lint_check, type_check_job
 from shell_targets import static_markdown_shell_check, static_powershell_check, static_shell_check
 from suite_discovery import FIXTURE_ROOT, policy_module_files, regression_suites, suite_jobs
 from type_check_roots import DEVELOPMENT_DEPENDENCIES, PYTHON_CHECK_FILES, REPOSITORY_SKILLS
-from validation_support import REPOSITORY_ROOT, UnreadablePython, parse_python, repository_files
+from validation_support import REPOSITORY_ROOT, UnreadablePython, parse_python, repository_files, untracked_paths
 
 from deployer import platform_support
 from tools.release_notes import git_output
@@ -48,7 +48,8 @@ LINT_JOB = "static lint check (ruff check)"
 # folders for a *_ALLOWED table and the policies for the tables they read, and the validation-module suite lists the
 # programs directly under tests/ and the modules beside the policies; the captured-sample suite lists its fixture
 # folder, and every suite and reader table under tests/ for the samples each names; the audit-skill corpus suite lists
-# its fixture folder; and the reader-output suite runs every recorded reader on its forms through
+# its fixture folder and runs audit-skill's scan on the skills its corpus.json names, as the source-tree audit suite
+# does on every skill; and the reader-output suite runs every recorded reader on its forms through
 # tools/reader_outputs.py and reads its records and reproductions, so a change to an ejryan89-skill-core module a reader
 # imports, which the suite's own imports reach only through the tool, runs it.
 ROUTING_SUITE = ".claude/skills/review-repository/scripts/test_review_repository.py"
@@ -120,8 +121,9 @@ REVIEW_PIPELINE_MODULES = tuple(
 # reads each skill's metadata, its dependencies, agents, tools, runtime support, and selection, in the rendering suite
 # and the bundles-and-dependencies suite; the deployer's suites run deploy.py and every module behind it; and the files
 # that set a tool floor are read by the toolchain, upgrade-note, and check suites; and the root conftest.py sets up
-# every Python suite, whose git it isolates and whose shards it deals, and the development dependencies pin the pytest
-# that runs every Python suite; and a suite that reads the whole tree by a walk or a glob, such as the review routing
+# every Python suite, whose git it isolates and whose shards it deals, pyproject.toml holds the options and strict mode
+# pytest runs every Python suite under, and the development dependencies pin the pytest that runs every Python suite;
+# and a suite that reads the whole tree by a walk or a glob, such as the review routing
 # suite, the cross-skill suite, the reader, refusal, and change-places scans, the scans of tools/, the runner's suite
 # for the policy modules, the runtime-needs, source-tree audit, sanction-table, and validation-module suites, and the
 # captured-sample and corpus suites, reads a changed file it never names. --changed adds them, so no contributor has to
@@ -147,7 +149,7 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             "tests/deployer/test_check.py",
         ),
     ),
-    (("conftest.py", *DEVELOPMENT_DEPENDENCIES), ("*.py",)),
+    (("conftest.py", "pyproject.toml", *DEVELOPMENT_DEPENDENCIES), ("*.py",)),
     # The fault corpus runs every entry point as a program, importing none of them.
     (
         ("*.py",),
@@ -173,7 +175,7 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     # The folders the source-tree audit suite globs for skills are the ones skills sit in.
     (
         (*(f"{parent}/*" for parent in SKILL_PARENTS), "deploy-meta/*.json", "agents/*.md", "docs/runtime-prompts/*"),
-        (SOURCE_TREE_AUDIT_SUITE,),
+        (SOURCE_TREE_AUDIT_SUITE, CORPUS_SUITE),
     ),
     (
         ("deployer/*.py", "tools/*.py", "skills/*.py", ".claude/skills/*.py", "tests/validation/*.py"),
@@ -345,12 +347,12 @@ def changed_suites(
     root: Path, paths: list[str], suites: list[Path], files: list[str], *, whole_tree: bool = True
 ) -> list[Path]:
     """The suites a change reaches: a changed suite; a suite that imports a changed module, directly or through
-    others; a suite that names a changed file or one of those importers, by path or by a file name no other file in
-    files has; a suite in the scripts/ of a skill one of them sits in; and the suites CHANGE_REACHES adds, the
-    WHOLE_TREE_SUITES among them only when `whole_tree`, though one that another of those ways reaches stays."""
+    others; a suite that names a changed file or one of those importers, by path or by an end of its path no other
+    path in files ends with; a suite in the scripts/ of a skill one of them sits in; and the suites CHANGE_REACHES
+    adds, the WHOLE_TREE_SUITES among them only when `whole_tree`, though one that another of those ways reaches
+    stays."""
     affected = set(paths) | importers(paths, python_imports(root, files))
-    counts = Counter(name.rsplit("/", 1)[-1] for name in files)
-    named = suites_naming(sorted(affected), suites, frozenset(name for name, count in counts.items() if count > 1))
+    named = suites_naming(sorted(affected), suites, shared_suffixes(files))
     skills = {folder for path in affected if (folder := skill_scripts_folder(path))}
     reached = reached_suite_patterns(paths, whole_tree=whole_tree)
     selected = []
@@ -403,14 +405,14 @@ def pre_push_wide_reason(
 
 def pre_push_direct_suites(root: Path, paths: list[str], suites: list[Path], files: list[str]) -> list[Path]:
     """The suites that read or run a changed file: a changed suite, one that imports a changed module itself, one that
-    names a changed file, by path or by a file name no other file in `files` has, and each suite CHANGE_REACHES adds
+    names a changed file, by path or by an end of its path no other path in `files` ends with, and each suite
+    CHANGE_REACHES adds
     for the change, but for the patterns in PRE_PUSH_LEFT_OUT. A suite that reaches a change only through another
     module, through the skill it shares, or through a PRE_PUSH_LEFT_OUT pattern is left out."""
     changed = {module_name(path) for path in paths if path.endswith(".py")}
     labels = {suite: suite.relative_to(root).as_posix() for suite in suites}
     imports = python_imports(root, labels.values())
-    counts = Counter(name.rsplit("/", 1)[-1] for name in files)
-    named = suites_naming(paths, suites, frozenset(name for name, count in counts.items() if count > 1))
+    named = suites_naming(paths, suites, shared_suffixes(files))
     kept = reached_suite_patterns(paths) - set(PRE_PUSH_LEFT_OUT)
     return [
         suite
@@ -457,24 +459,44 @@ def changed_paths(root: Path, base: str) -> list[str]:
     """Files changed since the merge base with `base`, plus uncommitted and untracked ones, each as git names it, read
     NUL-separated so a name git would quote is read as itself.
 
-    Renames count as a deletion and an addition, so moving a file out of skills/ is still a change to skills/.
-    Raises ReleaseNotesError naming why when git cannot run or cannot tell.
+    Renames count as a deletion and an addition, so moving a file out of skills/ is still a change to skills/. An
+    untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `untracked_paths` reads
+    them. Raises ReleaseNotesError naming why when git cannot run or cannot tell.
     """
     paths: set[str] = set()
     for command in (
         ["diff", "-z", "--name-only", "--no-renames", f"{base}...HEAD"],
         ["diff", "-z", "--name-only", "--no-renames", "HEAD"],
-        ["ls-files", "-z", "--others", "--exclude-standard"],
     ):
         paths.update(name for name in git_output(root, *command).split("\0") if name)
+    paths.update(untracked_paths(root))
     return sorted(paths)
 
 
+def path_ends(path: str) -> list[str]:
+    """Each end of a repository path, a run of its last components, from its file name to the whole path."""
+    parts = path.split("/")
+    return ["/".join(parts[index:]) for index in range(len(parts) - 1, -1, -1)]
+
+
+def shared_suffixes(files: Iterable[str]) -> frozenset[str]:
+    """The ends of a path, as path_ends gives them, that the paths of several of `files` end with."""
+    counts = Counter(end for name in files for end in path_ends(name))
+    return frozenset(end for end, count in counts.items() if count > 1)
+
+
 def suites_naming(paths: list[str], suites: list[Path], shared: frozenset[str] = frozenset()) -> list[Path]:
-    """The suites whose source names a changed file, by path or by file name, unless shared holds the file name, as
-    for a name several files have, such as SKILL.md, which then matches by path alone."""
-    names = {name for path in paths for name in (path, path.rsplit("/", 1)[-1]) if name == path or name not in shared}
-    return [suite for suite in suites if any(name in suite.read_text(encoding="utf-8") for name in names)]
+    """The suites whose source names a changed file, by path or by an end of its path, as path_ends gives them, that
+    shared does not hold: shared_suffixes holds an end several files' paths have, such as SKILL.md or version.txt,
+    which then matches by a longer end alone, such as codex/version.txt for a suite that names a captured sample
+    within the folder it reads."""
+    names = {end for path in paths for end in path_ends(path) if end == path or end not in shared}
+    named = []
+    for suite in suites:
+        source = suite.read_text(encoding="utf-8")
+        if any(name in source for name in names):
+            named.append(suite)
+    return named
 
 
 def name_patterns(patterns: list[str]) -> list[str]:

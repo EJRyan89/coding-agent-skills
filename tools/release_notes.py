@@ -207,22 +207,30 @@ class Commit:
         return f"#{match.group(1)}" if match else None
 
 
+def _runs_on_heading(kind: str, first: str) -> bool:
+    """Whether a block of this kind, whose first line is first, holds a heading's wrapped words when it starts on the
+    line right below the heading: a paragraph does, and a list item does unless it is an entry's field."""
+    return kind == PARAGRAPH or (kind == LIST_ITEM_BLOCK and NOTES_FIELD.fullmatch(first) is None)
+
+
 def unwrapped(block: str) -> list[str]:
     """The block's lines with each hard-wrapped heading, list item, or paragraph joined back into one line.
 
     A squash merge may carry a body wrapped as git and GitHub wrap commit messages, so the lines are read as
     markdown_sections' `blocks` reads them, and the lines of one paragraph or one list item are joined, while every
     other line, a blank one, a code block's, a table row, a quote's, or a thematic break, stays its own. A paragraph
-    that starts on the line right below a heading joins the heading, since a wrapped heading's words run on there.
-    What starts a block, and which list item holds a line, is `blocks`' reading; its limits are this reading's, such as
-    a setext heading's `=` underline joining the line above it, as no upgrade note writes one.
+    or a list item that starts on the line right below a heading joins the heading, since a wrapped heading's words run
+    on there, and the wrap may fall just before a word, such as `-` or `1.`, that opens a list item; an entry's field
+    there is the entry's first field, as an entry with no blank line below its heading writes it, not the heading's
+    words. What starts a block, and which list item holds a line, is `blocks`' reading; its limits are this reading's,
+    such as a setext heading's `=` underline joining the line above it, as no upgrade note writes one.
     """
     raw = [line.rstrip(MARKDOWN_SPACE) for line in LINE_BREAK.split(block.strip(MARKDOWN_SPACE + "\r\n"))]
     lines: list[str | None] = list(raw)
     heading: int | None = None
     for read in blocks(raw):
         start, stop = read.start, read.start + len(read.lines)
-        if read.kind == PARAGRAPH and heading == start - 1:
+        if heading == start - 1 and _runs_on_heading(read.kind, raw[start]):
             start = heading
         if read.kind in JOINED_BLOCKS or start != read.start:
             lines[start] = " ".join([raw[start], *(line.strip(MARKDOWN_SPACE) for line in raw[start + 1 : stop])])

@@ -525,7 +525,8 @@ LEGS = (LINUX_LEG, WINDOWS_LEG)
 # The modules a module's behavior differs on Windows through by design: the platform seam, and the ejryan89-skill-core
 # modules CLAUDE.md names as its exceptions, which find a program, hold a process tree, probe a process, hold every
 # ctypes binding, name a reserved device, probe a link or a junction, key a path by asking each directory on it whether
-# it folds case, hint how to install the PDF tool, hold a file lock, and rename refusing an existing destination.
+# it folds case, hint how to install the PDF tool, hold a file lock, rename refusing an existing destination, wait
+# for a file another process replaces, and place a per-user folder in the runtime or temporary directory.
 PLATFORM_MODULES = frozenset(
     {
         "platform_support",
@@ -539,6 +540,8 @@ PLATFORM_MODULES = frozenset(
         "pdf_tool",
         "file_lock",
         "refusing_rename",
+        "atomic_file",
+        "private_folder",
     }
 )
 # The values Python gives each platform its own of, which PLATFORM_TOKENS does not catalogue, since reading them is
@@ -3529,7 +3532,18 @@ class Gate:
         selected = {}
         for module in modules:
             diff = self.git.output(
-                ["diff", "-U0", "--no-color", f"{self.base}...HEAD", "--", module], directory=self.root
+                [
+                    "diff",
+                    "-U0",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--end-of-options",
+                    f"{self.base}...HEAD",
+                    "--",
+                    module,
+                ],
+                directory=self.root,
             )
             lines = frozenset(changed_lines(diff))
             source = (tree / module).read_bytes().decode("utf-8")

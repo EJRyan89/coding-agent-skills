@@ -100,6 +100,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import re
 import sys
 import tempfile
@@ -411,14 +412,14 @@ ADAPTED_RUNTIME_FACTS = (
     ),
     ("docs/installation.md", "Codex CLI settings, and the PowerShell rows of Requirements and Installing the tools"),
     ("docs/code-review-operations.md", "Inline reviews, on the capabilities the runtime offers a review"),
-    ("deployer/tools.py", "the runtime's Tool and version floor, and CODEX_SANDBOX_PROBE and codex_sandbox_mode"),
+    ("deployer/tools.py", "the runtime's `Tool` and version floor, and `CODEX_SANDBOX_PROBE` and `codex_sandbox_mode`"),
     ("deployer/check.py", "the runtime lines, and the codex sandbox and pwsh command lines it reports"),
-    ("deployer/discovery.py", "parse_copilot, and codex_requests and parse_codex for the app-server skills/list"),
-    ("deployer/verify.py", "how each runtime's listing is judged: adapter_line and expose"),
+    ("deployer/discovery.py", "`parse_copilot`, and `codex_requests` and `parse_codex` for the app-server skills/list"),
+    ("deployer/verify.py", "how each runtime's listing is judged: `adapter_line` and `catalogued`"),
     (".github/workflows/deployable.yml", "the runtime version it installs and the Codex sandbox it writes"),
     (
         "tools/skill_shims.py",
-        "the PROTECTED_WRITES constant and the shim text on how Codex resolves paths and what it protects",
+        "the `PROTECTED_WRITES` constant and the shim text on how Codex resolves paths and what it protects",
     ),
 )
 RUNTIME_FACTS = {
@@ -433,7 +434,7 @@ RUNTIME_FACTS = {
         ("skills/ejryan89-code-review-core/scripts/review_specialists.py", "the reviewer prompt it writes"),
         ("docs/runtime-prompts/", "each prompt a skill's script writes for a subagent"),
         ("docs/adding-a-skill.md", "Description and Granting tools"),
-        ("deployer/render.py", "MAX_DESCRIPTION, the description limit"),
+        ("deployer/render.py", "`MAX_DESCRIPTION`, the description limit"),
         (".claude-plugin/marketplace.json", "each plugin's entry and the archives it pins"),
         ("tools/plugin_build.py", "how a plugin's manifest, skills, agents, and hooks file are assembled"),
         ("docs/design.md", "the reviewer guard's row of the Trust model and the Decisions row on the plugin route"),
@@ -599,7 +600,7 @@ def gh_listing(github: GitHubClient, arguments: Sequence[str], limit: int) -> Li
 def issues_of(payload: Any, what: str) -> list[Issue]:
     """The issues a `gh issue list --json number,title` printed, or AuditError when it printed something else."""
     if not isinstance(payload, list) or not all(
-        isinstance(item, dict) and isinstance(item.get("number"), int) and isinstance(item.get("title"), str)
+        isinstance(item, dict) and type(item.get("number")) is int and isinstance(item.get("title"), str)
         for item in payload
     ):
         raise AuditError(f"gh issue list printed {what} that is not a list of issues with a number and a title")
@@ -1062,7 +1063,7 @@ def write_briefs(briefs: list[tuple[str, str]]) -> list[str]:
         raise AuditError(f"cannot create the briefs directory: {exc}") from exc
     marker = directory / BRIEFS_MARKER
     try:
-        json_writer.write(marker, {"directory": resolved_path(directory).as_posix()})
+        mark(resolved_path(directory))
     except (OSError, json_writer.JsonWriteRefused) as exc:
         raise AuditError(f"cannot write the briefs marker {marker.as_posix()}: {exc}") from exc
     lines = [f'BRIEFS "{directory.as_posix()}"']
@@ -1074,6 +1075,11 @@ def write_briefs(briefs: list[tuple[str, str]]) -> list[str]:
             raise AuditError(f"cannot write the brief {path.as_posix()}: {exc}") from exc
         lines.append(f'BRIEF {name} "{path.as_posix()}"')
     return lines
+
+
+def mark(directory: Path) -> None:
+    """Write the BRIEFS_MARKER that names `directory`, a resolved path, as one this script made."""
+    json_writer.write(directory / BRIEFS_MARKER, {"directory": directory.as_posix()})
 
 
 def changelog_section(changelog: Changelog | None) -> list[str]:
@@ -1194,6 +1200,8 @@ class Fix:
     construct: tuple[str, ...]
     hits: tuple[Hit, ...]
     hits_cut: bool
+    # Whether it removed any line outside its regression suites, which tells why an empty construct is empty.
+    removed: bool
 
 
 def merged_fixes(git: GitClient, repository: Path, base: str, head: str) -> list[tuple[str, str]]:
@@ -1281,10 +1289,11 @@ def searchable(line: str) -> bool:
     return len(line) >= MIN_CONSTRUCT_CHARS and any(char.isalnum() for char in line)
 
 
-def construct_of(git: GitClient, repository: Path, commit: str) -> list[str]:
+def construct_of(git: GitClient, repository: Path, commit: str) -> tuple[list[str], bool]:
     """The lines a fix removed from files that are not regression suites, long enough to search for and not added back
-    anywhere in it, a file it added included, in the order its diff gives them. The pathspecs go to git in batches, so
-    a fix that touched many files stays inside the command line's limit."""
+    anywhere in it, a file it added included, in the order its diff gives them, and whether it removed any line from
+    those files at all. The pathspecs go to git in batches, so a fix that touched many files stays inside the command
+    line's limit."""
     paths = [
         change.path
         for change in changes(git, repository, f"{commit}^", commit)
@@ -1293,7 +1302,9 @@ def construct_of(git: GitClient, repository: Path, commit: str) -> list[str]:
     removed: list[str] = []
     added: set[str] = set()
     for batch in pathspec_batches(paths):
-        diff = git_output(git, repository, [*REMOVED_LINES_DIFF, f"{commit}^", commit, "--", *batch])
+        diff = git_output(
+            git, repository, [*REMOVED_LINES_DIFF, "--end-of-options", f"{commit}^", commit, "--", *batch]
+        )
         batch_removed, batch_added = removed_lines(diff)
         removed += batch_removed
         added |= batch_added
@@ -1301,7 +1312,7 @@ def construct_of(git: GitClient, repository: Path, commit: str) -> list[str]:
     for line in removed:
         if searchable(line) and line not in added and line not in construct:
             construct.append(line)
-    return construct
+    return construct, bool(removed)
 
 
 def pathspec_batches(paths: Sequence[str]) -> list[list[str]]:
@@ -1374,11 +1385,11 @@ def search_construct(git: GitClient, repository: Path, head: str, construct: Seq
 
 
 def sweep_fix(git: GitClient, repository: Path, head: str, commit: str, title: str) -> Fix:
-    construct = construct_of(git, repository, commit)
+    construct, removed = construct_of(git, repository, commit)
     hits, hits_cut = search_construct(git, repository, head, construct)
     number = PULL_NUMBER.search(title)
     pull = whole_number.parse(number.group(1)) if number else None
-    return Fix(commit, title, pull, tuple(construct), tuple(hits), hits_cut)
+    return Fix(commit, title, pull, tuple(construct), tuple(hits), hits_cut, removed)
 
 
 def fix_section(fix: Fix) -> list[str]:
@@ -1386,7 +1397,13 @@ def fix_section(fix: Fix) -> list[str]:
     lines = ["", f"### {short(fix.commit)} ({pull})", "", f"Title: {code_literal(fix.title)}", ""]
     lines.append(f"Read it whole with `git show {fix.commit}`.")
     if not fix.construct:
-        lines += ["", "No removed line was long enough to search for: name the construct from its diff and search."]
+        why = (
+            "Every line it removed outside its regression suites was too short to search for, punctuation, a Python "
+            "import, or one it added back elsewhere"
+            if fix.removed
+            else "It removed no line outside its regression suites"
+        )
+        lines += ["", f"{why}: name the construct from its diff and search."]
         return lines
     lines += ["", "Lines it removed, the construct as it stood:", ""]
     lines += [f"- {code_literal(line)}" for line in fix.construct[:MAX_CONSTRUCT_LINES]]
@@ -1680,7 +1697,8 @@ def duplicates(github: GitHubClient, queries: Sequence[str]) -> list[str]:
 def remove_briefs(directory: Path) -> list[str]:
     """Delete a briefs directory this script made: a BRIEFS_PREFIX directory directly in the temporary directory,
     reached through no link, holding the BRIEFS_MARKER that names it and otherwise only Markdown files. Anything else
-    is refused and left as it is. The marker goes last, so a removal that fails part way can be run again."""
+    is refused and left as it is. The marker goes last, and only once the folder holds nothing else, and it is put back
+    when the folder itself cannot go, so a removal that fails part way can be run again."""
     temporary = resolved_path(tempfile.gettempdir())
     # A folder a stat cannot examine is named so, never as one this script did not make. A plain directory, no link
     # or junction, resolves to a directory.
@@ -1703,8 +1721,18 @@ def remove_briefs(directory: Path) -> list[str]:
             )
         for entry in briefs:
             entry.unlink()
+        # A file written after the listing would stop the folder's removal with the marker already gone.
+        late = [entry.name for entry in resolved.iterdir() if entry != marker]
+        if late:
+            raise AuditError(f"{resolved.as_posix()} holds more than briefs, such as {late[0]}, so it is left as it is")
         marker.unlink()
-        resolved.rmdir()
+        try:
+            resolved.rmdir()
+        except OSError:
+            # Put back, so a rerun still knows the folder as this script's; a failure here leaves the rmdir's reason.
+            with contextlib.suppress(OSError, json_writer.JsonWriteRefused):
+                mark(resolved)
+            raise
     except OSError as exc:
         raise AuditError(f"cannot remove {resolved.as_posix()}: {exc}") from exc
     return [f'REMOVED "{resolved.as_posix()}"']

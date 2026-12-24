@@ -30,6 +30,16 @@ RUNTIMES = ("claude-code", "codex", "copilot-cli")
 # A path into a real profile or home, as a capture names it before its folders are written <temp> and <home>: the
 # private-reference policy's own spellings of one, with no account name allowed.
 MACHINE_PATHS = re.compile(PROFILE, re.IGNORECASE)
+# A path into a temporary folder, as a capture names it before the throwaway folder is written <temp>: macOS's per-user
+# folder under /var/folders, its /private spelling, and /tmp, which Linux, Git Bash, and WSL give, each as a path's
+# start; Windows' own temporary folder; and a hosted runner's job folder, `<drive>:\a\_temp` on Windows, each under
+# any drive spelling. A user's temporary folder on Windows, and a runner's on Linux and macOS, lie in the profile or the
+# home, which MACHINE_PATHS finds.
+DRIVE = r"(?:[A-Za-z]:|(?<![\w.<>])/(?:[A-Za-z]|cygdrive/+[A-Za-z]|mnt/+[A-Za-z]))"
+TEMPORARY_FOLDERS = re.compile(
+    r"(?<![\w.<>])(?:/private)?/(?:var/+folders|tmp)/+(?=\w)"
+    rf"|(?i:{DRIVE}[/\\]+(?:Windows[/\\]+Temp|a[/\\]+_temp)\b)"
+)
 # A credential or an address a capture can carry: a GitHub token by its documented prefixes, an Anthropic or OpenAI
 # key, and an email address, as gh's answers name an author's or the one who armed auto-merge. Stated limits:
 # - a token right after a word character, such as `access_token_ghp_...` or `1ghp_...`, is not found, since the prefix
@@ -71,9 +81,9 @@ def test_the_record_is_read_whole() -> None:
 
 
 @pytest.mark.parametrize("sample", sorted(recorded()))
-def test_no_sample_names_a_machines_profile_or_home(sample: str) -> None:
+def test_no_sample_names_a_machines_profile_home_or_temporary_folder(sample: str) -> None:
     text = (CAPTURED / sample).read_text(encoding="utf-8")
-    assert MACHINE_PATHS.findall(text) == []
+    assert (MACHINE_PATHS.findall(text), TEMPORARY_FOLDERS.findall(text)) == ([], [])
 
 
 @pytest.mark.parametrize("sample", sorted(recorded()))
@@ -190,6 +200,40 @@ def test_a_machines_profile_or_home_is_found(text: str) -> None:
 )
 def test_a_placeholder_is_no_machines_path(text: str) -> None:
     assert MACHINE_PATHS.findall(text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("/var/folders/xy/abc123/T/tmpq", id="macos-temporary-folder"),
+        pytest.param("/private/var/folders/xy/abc123/T/tmpq", id="macos-temporary-folder-private"),
+        pytest.param('"/tmp/tmpq1w2/home"', id="linux-tmp"),
+        pytest.param("/private/tmp/tmpq", id="macos-tmp"),
+        pytest.param("C:\\Windows\\Temp\\tmpq", id="windows-temp"),
+        pytest.param("c:/windows/temp/tmpq", id="windows-temp-lower-case"),
+        pytest.param("/c/Windows/Temp/tmpq", id="git-bash-windows-temp"),
+        pytest.param("/mnt/c/Windows/Temp/tmpq", id="wsl-windows-temp"),
+        pytest.param("D:\\a\\_temp\\tmpq", id="runner-job-temp"),
+        pytest.param("/d/a/_temp/tmpq", id="git-bash-runner-job-temp"),
+    ],
+)
+def test_a_temporary_folder_is_found(text: str) -> None:
+    assert TEMPORARY_FOLDERS.findall(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("<temp>\\home\\.agents", id="placeholder"),
+        pytest.param("<temp>/tmp/x", id="placeholder-then-tmp"),
+        pytest.param("https://example.com/tmp/x", id="url-path"),
+        pytest.param("a.tmp/x", id="file-extension"),
+        pytest.param("D:\\a\\_temporary", id="another-folder"),
+        pytest.param("/tmp", id="bare-folder"),  # noqa: S108 - a text the pattern must not find, no folder used
+    ],
+)
+def test_a_placeholder_or_another_path_is_no_temporary_folder(text: str) -> None:
+    assert TEMPORARY_FOLDERS.findall(text) == []
 
 
 def write_record(top: Path, record: object) -> Path:
@@ -346,7 +390,7 @@ def test_a_suite_names_a_sample_by_its_path_or_its_unique_file_name(source: str,
 
 def test_the_module_imports_on_its_own_from_any_folder(tmp_path: Path) -> None:
     # Isolated, so nothing but what the module puts on sys.path finds the checkout: ejryan89-skill-core's scripts,
-    # whose versions and json_reader are all it imports.
+    # whose calendar_date, json_reader, and versions are all it imports.
     module = REPOSITORY / "tools" / "captured_samples.py"
     program = f"import json, runpy, sys; runpy.run_path({str(module)!r}); print(json.dumps(sys.path[:1]))"
     done = subprocess.run(
