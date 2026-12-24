@@ -14,13 +14,17 @@ Each difference is a kind and a sentence:
     ahead     it is <n> commit(s) ahead of <remote>/<default>
     behind    it is <n> commit(s) behind <remote>/<default>
 
-Each list of paths or setting names, in these kinds and the ones below, gives each as `listed_name` does: a name
-holding a comma, a semicolon, or a double quote, or beginning with "and ", in double quotes with JSON's escapes, as
-repo-cleanup's own lists name one, so it reads as one name and never as the count of the rest.
+Each list of paths or setting names, in these kinds and the ones below, gives each as name_lists' `listed_name` does,
+through `flat_text`: a name holding a comma, a semicolon, or a double quote, or beginning with "and ", in double quotes
+with JSON's escapes, as repo-cleanup's own lists name one, so it reads as one name and never as the count of the rest.
 
 The changed paths are read through git_worktrees.changes, so reading them never refreshes the hub's index or takes
 its lock, which a session committing or a fast-forward in the hub at that moment needs. A checkout git cannot read
-raises GitError with git's reason.
+raises GitError with git's reason. An untracked file named `._<name>` that is a regular file, opens with the
+AppleDouble header `00 05 16 07 00 02 00 00`, and stands beside a `<name>` in its folder, the sidecar macOS writes
+beside a file on a FAT, exFAT, or SMB volume, is not a changed path. A tracked one, modified or not, and an untracked
+one without the header, without a `<name>` beside it, in a wholly untracked folder status names as the folder, or
+whose folder or checkout top cannot be read, are each still a changed path.
 
 The hub's git configuration is shared by every worktree, so a program that writes it can add a hook path or an alias
 that reaches every worktree. The check reads that file's own settings with `git config --local`, not following an
@@ -51,6 +55,8 @@ raises GitError with the reason. Their kinds:
 Only `changes` with `keep`, which the shepherd's tick calls, writes the record; without it, as the shepherd's dry run
 calls it, the record is only read. Its limits:
 
+- A write to the hub of an untracked file shaped as a sidecar, `._<name>` holding the AppleDouble header beside
+  `<name>`, is not named.
 - The record is a detector's memory, not a control: whatever can write the configuration can delete or rewrite the
   record beside it.
 - A setting in a file the configuration includes, the worktree-specific `config.worktree`, or the global or system
@@ -83,7 +89,7 @@ from atomic_file import present_when_replaced
 from file_presence import ABSENT
 from flat_text import flat_text
 from git_client import GitClient, GitError, output_line, output_lines
-from github_client import replace_undecodable
+from name_lists import listed_name, listed_names
 from typed_fields import FieldError, FieldReader
 
 # How many changed paths a difference names before it counts the rest.
@@ -114,19 +120,6 @@ class Difference:
     text: str
 
 
-def listed_name(name: str) -> str:
-    """`name` as a sentence's comma-separated list gives it: as `flat_text` gives it, or, when it holds a comma, a
-    semicolon, or a double quote, or `flat_text` gives it beginning with "and ", in double quotes with JSON's escapes,
-    then as `flat_text` gives that, so no name reads as two, as the end of its clause, or as the count of the rest. Its
-    control characters are JSON's escapes, and its invisible ones the escapes `flat_text` shows, inside the quotes as
-    outside them. Each byte git gave that is not UTF-8, which GitClient decodes with surrogateescape and JSON cannot
-    hold, is U+FFFD inside the quotes, as repo-cleanup's own lists show it."""
-    flat = flat_text(name)
-    if any(mark in name for mark in ',;"') or flat.startswith("and "):
-        return flat_text(json_writer.dumps(replace_undecodable(name)[0], ensure_ascii=False))
-    return flat
-
-
 def plural(count: int, noun: str) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
@@ -147,11 +140,8 @@ def differences(git: GitClient, checkout: Path, branch: str, remote: str = "orig
     found: list[Difference] = []
     paths = [change.path for change in git_worktrees.changes(git, checkout)]
     if paths:
-        named = ", ".join(listed_name(path) for path in paths[:NAMED_PATHS])
-        rest = f", and {len(paths) - NAMED_PATHS} more" if len(paths) > NAMED_PATHS else ""
-        found.append(
-            Difference("changed", f"it has {plural(len(paths), 'uncommitted or untracked path')}: {named}{rest}")
-        )
+        named = listed_names(paths, limit=NAMED_PATHS)
+        found.append(Difference("changed", f"it has {plural(len(paths), 'uncommitted or untracked path')}: {named}"))
     # Exit 1 with nothing on stderr is git's answer that HEAD is detached; any other failure raises with git's reason.
     # HEAD's ref is read by its full name, which --short would give as heads/<branch> beside a tag of the same name.
     ref = output_line(git.quiet_output(["symbolic-ref", "--quiet", "HEAD"], directory=checkout) or "")

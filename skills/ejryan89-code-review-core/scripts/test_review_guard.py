@@ -50,6 +50,7 @@ from test_review_archive import unstatable
 from test_review_io import UNPARSEABLE_JSON
 from test_review_runtime_validation import directory_link
 from test_review_source import CORPUS_PIECES, filled
+from test_review_state import kept_out
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 REAL_LINK = os.link
@@ -215,7 +216,7 @@ class GuardFixture(unittest.TestCase):
     def assert_no_claim(self, message: str = "a denied call claims nothing") -> None:
         """No claim file lies in the claims folder, which a call the guard got as far as judging made, empty and owner
         only, and one it denied before that left unmade."""
-        self.assertEqual([], sorted(self.claims.glob("*")) if self.claims.is_dir() else [], message)
+        self.assertEqual([], sorted(kept_out(self.claims.glob("*"))) if self.claims.is_dir() else [], message)
 
     def assert_denied(self, reason: str | None, text: str = "Code-review reviewer boundary") -> None:
         self.assertIsNotNone(reason)
@@ -3240,7 +3241,7 @@ class ClaimTests(GuardFixture):
         self.claim()
         self.assertEqual(
             sorted([f"{AGENT}.json", live.name, guard.RETIRED_FOLDER]),
-            sorted(path.name for path in self.claims.iterdir()),
+            sorted(path.name for path in kept_out(self.claims.iterdir())),
         )
         self.assertEqual([stale.name], [path.name for path in (self.claims / guard.RETIRED_FOLDER).iterdir()])
 
@@ -3260,7 +3261,9 @@ class ClaimTests(GuardFixture):
         )
         with unstatable(self.other_run / "run.json"):
             self.claim()
-        self.assertEqual(sorted([f"{AGENT}.json", live.name]), sorted(path.name for path in self.claims.iterdir()))
+        self.assertEqual(
+            sorted([f"{AGENT}.json", live.name]), sorted(path.name for path in kept_out(self.claims.iterdir()))
+        )
 
 
 class RunFileReplacedForAMomentTests(GuardFixture):
@@ -3270,7 +3273,9 @@ class RunFileReplacedForAMomentTests(GuardFixture):
 
     def assert_only_retired(self, count: int) -> None:
         """The claims folder holds this agent's claim and the retired folder, which holds `count` claims."""
-        self.assertEqual([f"{AGENT}.json", guard.RETIRED_FOLDER], sorted(path.name for path in self.claims.iterdir()))
+        self.assertEqual(
+            [f"{AGENT}.json", guard.RETIRED_FOLDER], sorted(path.name for path in kept_out(self.claims.iterdir()))
+        )
         self.assertEqual(count, len(list((self.claims / guard.RETIRED_FOLDER).iterdir())))
 
     def test_a_run_whose_run_json_is_hidden_for_a_while_is_found_and_its_first_read_allowed(self) -> None:
@@ -3309,7 +3314,9 @@ class RunFileReplacedForAMomentTests(GuardFixture):
         with hidden_for_a_moment(self.other_run / "run.json", 2) as waits:
             self.claim()
         self.assertEqual(BACK_OFF[:2], waits)
-        self.assertEqual(sorted([f"{AGENT}.json", live.name]), sorted(path.name for path in self.claims.iterdir()))
+        self.assertEqual(
+            sorted([f"{AGENT}.json", live.name]), sorted(path.name for path in kept_out(self.claims.iterdir()))
+        )
 
     def test_claims_whose_run_folder_is_gone_are_pruned_at_once_without_a_wait(self) -> None:
         # Finalize removes a run's folder, and a replace never hides a folder, so the claims of many finished runs
@@ -3634,7 +3641,7 @@ class PruneTests(GuardFixture):
             file_lock.release(descriptor or 0, lock)
         self.claim("sql-review", agent=THIRD_AGENT)
         self.assertFalse(stale.exists())
-        self.assertFalse(lock.exists(), "a prune leaves no lock behind")
+        self.assertEqual([], kept_out(path for path in [lock] if path.exists()), "a prune leaves no lock behind")
 
     def test_a_lock_that_cannot_be_opened_or_is_refused_for_a_while_leaves_the_prune_to_a_later_claim(self) -> None:
         for name, failure in (
@@ -3673,7 +3680,9 @@ class PruneTests(GuardFixture):
         with mock.patch.object(file_lock, "try_lock", side_effect=unsupported):
             self.claim()
         self.assertFalse(stale.exists())
-        self.assertEqual([f"{AGENT}.json", guard.RETIRED_FOLDER], sorted(path.name for path in self.claims.iterdir()))
+        self.assertEqual(
+            [f"{AGENT}.json", guard.RETIRED_FOLDER], sorted(path.name for path in kept_out(self.claims.iterdir()))
+        )
 
     def test_a_copy_a_killed_create_left_is_pruned_once_old_and_a_younger_one_and_its_claim_are_kept(self) -> None:
         # Holds on every platform CI runs, each of which keeps its temporary directory on a file system with hard
@@ -3714,7 +3723,8 @@ class PruneTests(GuardFixture):
         self.assertNotIn(young, opened, "a copy younger than LEFTOVER_COPY_AGE is never opened")
         self.assertIn(unlinked, opened, "an old copy is judged open")
         self.assertEqual(
-            sorted([f"{AGENT}.json", claim.name, young.name]), sorted(path.name for path in self.claims.iterdir())
+            sorted([f"{AGENT}.json", claim.name, young.name]),
+            sorted(path.name for path in kept_out(self.claims.iterdir())),
         )
         self.assertEqual(
             {
@@ -3828,7 +3838,9 @@ class ClaimsFolderTests(GuardFixture):
             self.assert_folder_denied(
                 f"{self.claims} is owned by user id ", "Read", agent=OTHER_AGENT, file_path=self.prompt("sql-review")
             )
-        self.assertEqual([f"{AGENT}.json"], [path.name for path in self.claims.iterdir()], "no claim was written")
+        self.assertEqual(
+            [f"{AGENT}.json"], [path.name for path in kept_out(self.claims.iterdir())], "no claim was written"
+        )
 
     @unittest.skipIf(sys.platform == "win32", "Windows mode bits say nothing about who may write a folder")
     def test_a_claims_folder_its_group_or_anyone_can_write_denies_the_claim_and_every_later_call(self) -> None:
@@ -4528,7 +4540,7 @@ class AttemptMarkTests(GuardFixture):
             reason = guard.decide(self.claim_event(), stops=True)
         self.assertEqual([None], raced, "the untracked claim is made")
         self.assert_denied(reason, "is being claimed, or another reviewer holds it")
-        self.assertEqual([f"{OTHER_AGENT}.json"], sorted(path.name for path in self.claims.glob("*")))
+        self.assertEqual([f"{OTHER_AGENT}.json"], sorted(path.name for path in kept_out(self.claims.glob("*"))))
         self.assertFalse(self.marker().exists(), "the losing claim's marker is removed")
         self.assertEqual(b"", log.read_bytes(), "the winner's log is its own")
 

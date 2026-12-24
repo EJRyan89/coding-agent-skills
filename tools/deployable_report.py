@@ -45,7 +45,7 @@ summary's tool versions name the same Bash and where it was found.
 
 An absent results file starts an empty record. A results file that cannot be read, is not JSON, or does not hold a
 JSON array, and a results file that cannot be written are each an `ERROR:` line naming the file, leaving the file as
-it was.
+it was, and so is a folder items deploy to that cannot be listed; each ends with the step to take, after a space.
 
 Nothing here starts a model.
 
@@ -96,6 +96,14 @@ DEPLOYMENT_COMMANDS = ("verify", "layout", "leftovers")
 PASSED = "PASSED"
 SKIPPED = "SKIPPED"
 FAILED = "FAILED"
+# The step each refusal of the results file, or of a folder items deploy to, ends with, on a line of its own.
+READ_STEP = "Check that --results names a file you can read, then run the command again."
+FOREIGN_STEP = (
+    "The file is not a record this tool wrote: point --results at a new file, or delete this one to start the record "
+    "again."
+)
+WRITE_STEP = "Check that you can write --results and the folder that holds it, then run the command again."
+LIST_STEP = "Check that the folder exists and that you can read it, then run the command again."
 # The exit code of a results file the tool cannot read or write, apart from the 1 a check's failure returns.
 INPUT_ERROR = 2
 CLAUDE = "claude"
@@ -258,7 +266,7 @@ def _root_entries(paths: Paths) -> set[Path]:
                 )
         except OSError as exc:
             where = platform_support.normalize(root)
-            raise DeployError(f"ERROR: Cannot list {where}: {exc}", exit_code=INPUT_ERROR) from exc
+            raise DeployError(f"ERROR: Cannot list {where}: {exc}", LIST_STEP, exit_code=INPUT_ERROR) from exc
     return found
 
 
@@ -409,13 +417,17 @@ def _read_results(path: Path) -> list[dict[str, Any]]:
             return []
         data = json_reader.read_file(path)
     except (OSError, ValueError) as exc:
-        raise DeployError(f"ERROR: Cannot read the results file: {path}: {exc}", exit_code=INPUT_ERROR) from exc
+        # A file that cannot be read is cleared by its reader; one that is not JSON is no record this tool wrote.
+        step = READ_STEP if isinstance(exc, OSError) else FOREIGN_STEP
+        raise DeployError(f"ERROR: Cannot read the results file: {path}: {exc}", step, exit_code=INPUT_ERROR) from exc
     if not isinstance(data, list):
-        raise DeployError(f"ERROR: Results file is not a JSON array: {path}", exit_code=INPUT_ERROR)
+        raise DeployError(f"ERROR: Results file is not a JSON array: {path}", FOREIGN_STEP, exit_code=INPUT_ERROR)
     for item in data:
         problem = _pass_problem(item)
         if problem is not None:
-            raise DeployError(f"ERROR: Results file is malformed: {path}: {problem}", exit_code=INPUT_ERROR)
+            raise DeployError(
+                f"ERROR: Results file is malformed: {path}: {problem}", FOREIGN_STEP, exit_code=INPUT_ERROR
+            )
     return data
 
 
@@ -423,7 +435,9 @@ def _write_results(path: Path, passes: list[dict[str, Any]]) -> None:
     try:
         json_writer.write(path, passes, indent=2, mode=atomic_file.TRACKED_FILE_MODE)
     except (OSError, json_writer.JsonWriteRefused) as exc:
-        raise DeployError(f"ERROR: Cannot write the results file: {path}: {exc}", exit_code=INPUT_ERROR) from exc
+        raise DeployError(
+            f"ERROR: Cannot write the results file: {path}: {exc}", WRITE_STEP, exit_code=INPUT_ERROR
+        ) from exc
 
 
 def _record(results_file: Path, label: str, results: list[RuntimeResult]) -> None:

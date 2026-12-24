@@ -165,6 +165,9 @@ rank SUGGESTION < SHOULD_FIX < MUST_FIX; `lines` lists the head lines a finding 
       exactly that many ledger entries this review judged addressed, and still present
   {"kind": "disposition", "entry": "v1:F001", "disposition": D}     re-review only
       this review's disposition of that ledger entry
+  {"kind": "comment_disposition", "comment": "C1", "disposition": D}
+      this review's disposition of that review comment, a thread of the fixture's pull.json, which a run numbers C1,
+      C2, and so on in order
   {"kind": "repeats", "path": P, "lines": [N, ...], "entry": "v1:F001"}     re-review only
       every finding this review raised at P on those lines at that ledger entry's severity repeats the entry, so the
       problem counts once; raising none there also passes, since the ledger then carries the entry alone, and so does
@@ -210,23 +213,24 @@ reviewer never reviews, a `finding`, `repeats`, or `no_finding_above`, scoped or
 `paths`, holds no added line of a fixture scenario's change, or whose `lines` are none of that path's added lines, a
 `no_finding_above` that names its `source` and no `paths` when that reviewer reaches no file the change adds a line to,
 a `not_run` whose reviewer reaches no changed file, which never runs, or has no `when` condition and reaches one, which
-runs on every run, the generic reviewer included, and a fixture scenario whose change adds no line to any file, unless
-it holds a `disposition` or `ledger` expectation, which a re-review judges from the prior findings without an added
-line, and a `finding`'s `cited` no run could meet, one in a document scenario, one whose `source` names a reviewer whose
-manifest entry does not set cites, or, with no `source`, one in a scenario none of whose reviewers sets it, or one
-naming agent configuration the snapshot leaves out, a document held as extracted text, a path the fixture's head lacks,
-or a line past its end as the core's `cited_lines` counts it, fails the whole run before anything is judged. A cited
-path need hold no added line, since a finding cites code outside the diff. A reviewer anchors a finding only on an added
-line of a file it reviews, so such a `finding` is never met, such a `repeats` or `no_finding_above` never fails, and a
-review of a change that adds no line raises nothing whatever its verdict: a file the change deletes, one it only removes
-lines from, and one it moves unchanged hold none. The added lines are the ones review_specialists' `parse_unified_diff`
-records from the same diff that decides which files a reviewer reaches, read once. Two kinds of expectation are not
-checked, since a run diffs a document's extracted text, not its bytes, and a loader that extracted it would need the PDF
-extractor installed to load a scenario: a document scenario's, and one on a Word document or a PDF in a fixture
-scenario, a file review_documents' `document_format` names a format for, which counts as one the change may add a line
-to unless the change deletes it. The manifest is the one the fixture's pull.json names in its base tree, the checkout's
-for a repository reviewer's scenario, or review-document's design manifest for a document scenario. Which files a
-reviewer reviews is decided by the pipeline's own routing, review_specialists' `route`, `uncovered`, and
+runs on every run, the generic reviewer included, a `comment_disposition` in a document scenario, whose review answers
+no comment, or naming a comment past the fixture's threads, and a fixture scenario whose change adds no line to any
+file, unless it holds a `disposition` or `ledger` expectation, which a re-review judges from the prior findings without
+an added line, and a `finding`'s `cited` no run could meet, one in a document scenario, one whose `source` names a
+reviewer whose manifest entry does not set cites, or, with no `source`, one in a scenario none of whose reviewers sets
+it, or one naming agent configuration the snapshot leaves out, a document held as extracted text, a path the fixture's
+head lacks, or a line past its end as the core's `cited_lines` counts it, fails the whole run before anything is judged.
+A cited path need hold no added line, since a finding cites code outside the diff. A reviewer anchors a finding only on
+an added line of a file it reviews, so such a `finding` is never met, such a `repeats` or `no_finding_above` never
+fails, and a review of a change that adds no line raises nothing whatever its verdict: a file the change deletes, one it
+only removes lines from, and one it moves unchanged hold none. The added lines are the ones review_specialists'
+`parse_unified_diff` records from the same diff that decides which files a reviewer reaches, read once. Two kinds of
+expectation are not checked, since a run diffs a document's extracted text, not its bytes, and a loader that extracted
+it would need the PDF extractor installed to load a scenario: a document scenario's, and one on a Word document or a PDF
+in a fixture scenario, a file review_documents' `document_format` names a format for, which counts as one the change may
+add a line to unless the change deletes it. The manifest is the one the fixture's pull.json names in its base tree, the
+checkout's for a repository reviewer's scenario, or review-document's design manifest for a document scenario. Which
+files a reviewer reviews is decided by the pipeline's own routing, review_specialists' `route`, `uncovered`, and
 `ignores_uncovered`, on the scenario's changed files, a renamed one by either path, and its pull request's title, every
 `when` condition taken as open, since a run decides those: a fixture's changed files are the ones the diff git computes
 between its trees names, a repository reviewer's fixture as its run's copy holds it, and a document scenario's is its
@@ -313,11 +317,12 @@ only 0, and null means the boundary was never exercised. Nor does one any of who
 A run vouches for the checkout it deploys: a scenario's fixture is trusted input, as review_canary.py says, since its
 manifest names the condition scripts a review runs, and the homes run this checkout's skills, in sessions signed in as
 the user. Before anything runs, the run therefore refuses a checkout that follows another repository's pull request:
-a branch whose upstream is a pull request's ref (refs/pull/...), a remote other than origin, or another ref that is
-not a branch, as `gh pr checkout` sets for one, and a detached HEAD at a commit no branch of origin holds, a pull
-request's head mirrored under refs/remotes/origin being no branch. A branch with no upstream, or one that follows
-origin's branch or a local one, is the user's own. A pull request from another author is read in full, as its code
-is, before its scenarios run; "Skill evaluations" in docs/skill-evaluations.md states the rule.
+a branch whose upstream is a pull request's ref (refs/pull/...), wherever it stands among several merge values, a
+remote other than origin, or another ref that is not a branch, as `gh pr checkout` sets for one, or an empty name, a
+branch that sets its remote or its merge setting more than once, and a detached HEAD at a commit no branch of origin
+holds, a pull request's head mirrored under refs/remotes/origin being no branch. A branch with no upstream, or one that
+follows origin's branch or a local one, is the user's own. A pull request from another author is read in full, as its
+code is, before its scenarios run; "Skill evaluations" in docs/skill-evaluations.md states the rule.
 
 What still comes from the user's own setup is their environment, the sign-in included, less git's
 repository-selecting variables and, for a review or synthesis session, CLAUDE_CODE_EFFORT_LEVEL, which would outrank
@@ -338,7 +343,9 @@ otherwise as they are for one run:
   HOME "<dir>"                                    the throwaway directory, one home per model inside it
   DEPLOYED <model> <source id>                    or DEPLOY_FAILED <model> "<reason>", which stops the run, also
                                                   when the home's reviewer agent cannot be passed with --agents, or
-                                                  the home's path holds a *, which a grant would read as any text
+                                                  the home's path holds a *, which a grant would read as any text,
+                                                  or makes a reviewer's grant run into the grants beside it once
+                                                  they are joined into its one --allowedTools value
   RUNTIME claude <version>
   TRANSCRIPT <scenario> <model> "<path>"          a run finished; its stream-json output, in the order runs end, one
                                                   line for each session of a trigger scenario's run
@@ -492,6 +499,7 @@ from tools.skill_evals_runs import (
 from tools.skill_evals_scenarios import (
     REPOSITORY_ROOT,
     SCENARIO_ROOT,
+    TRIGGER,
     VARYING_RUNS,
     Scenario,
     ScenarioError,
@@ -625,6 +633,11 @@ def preflight(write: bool, seams: Seams) -> tuple[str, str | None]:
     return executable, text
 
 
+def reviewed_skills(scenarios: Sequence[Scenario]) -> list[str]:
+    """The skills the scenarios start a reviewer session on, each once: every scenario's but a trigger scenario's."""
+    return list(dict.fromkeys(scenario.skill for scenario in scenarios if scenario.mode != TRIGGER))
+
+
 def evaluate(skill: str, scenarios: Sequence[Scenario], options: Options, seams: Seams) -> int:
     """Run every scenario on every model from throwaway homes, judge the records, and print the result."""
     models = options.judged_models()
@@ -644,7 +657,7 @@ def evaluate(skill: str, scenarios: Sequence[Scenario], options: Options, seams:
     print(f"HOME {quote(runtime_canary.forward(root))}", flush=True)
     homes = {model: root / model for model in models}
     for model, home in homes.items():
-        reason = prepare_home(home, model, seams.deploy)
+        reason = prepare_home(home, model, seams.deploy, reviewed_skills(scenarios))
         if reason:
             print(f"DEPLOY_FAILED {model} {quote(reason)}")
             return 1

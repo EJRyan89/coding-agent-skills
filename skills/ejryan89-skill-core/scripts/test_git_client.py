@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bounded_process
 import executable_locator
 import git_client
+from flat_text import REASON_CHARACTERS, reason_line
 from git_client import GitClient, GitError, GitErrorKind, GitResult, classify_failure
 from job_tree import GroupTree, JobTree, TreeNotEnded
 from process_identity import process_status
@@ -122,6 +123,27 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(
             ("git", 1, "error: boom"), (context.exception.kind, context.exception.returncode, str(context.exception))
         )
+
+    def test_a_failure_s_reason_is_one_bounded_line_and_its_stderr_is_kept_whole(self) -> None:
+        # A failure a caller prints whole, such as one from an unreadable checkout, says why in one bounded line; the
+        # classifiers still read every line git wrote.
+        stderr = "".join(f"error: line {index} of a long failure\n" for index in range(60))
+        for call in ("output", "quiet_output"):
+            runner, _calls = scripted(GitResult(1, "", stderr))
+            with self.subTest(call=call), self.assertRaises(GitError) as context:
+                getattr(GitClient(runner), call)(["fetch"])
+            self.assertEqual(reason_line(stderr), str(context.exception))
+            self.assertLessEqual(len(str(context.exception)), REASON_CHARACTERS + len("..."))
+            self.assertEqual((stderr, 1), (context.exception.stderr, context.exception.returncode))
+
+    def test_a_local_fault_past_the_bounded_reason_is_still_read_as_local(self) -> None:
+        stderr = "".join(f"hint: padding line {index} before the fault\n" for index in range(40))
+        stderr += "fatal: Unable to create '/srv/clone/.git/shallow.lock': File exists.\n"
+        runner, _calls = scripted(GitResult(128, "", stderr))
+        with self.assertRaises(GitError) as context:
+            GitClient(runner).output(["fetch"])
+        self.assertNotIn("shallow.lock", str(context.exception))
+        self.assertFalse(context.exception.origin_failed(None))
 
     def test_an_empty_stderr_still_names_the_command_and_its_exit_code(self) -> None:
         runner, _calls = scripted(GitResult(5, "", ""))
@@ -321,6 +343,7 @@ class ClientTests(unittest.TestCase):
             GitClient(runner).file_at("HEAD", "a file", directory="d")
         self.assertEqual("HEAD:a file: fatal: not a git repository: '.git'", str(context.exception))
         self.assertEqual(("not_repository", 128), (context.exception.kind, context.exception.returncode))
+        self.assertEqual("fatal: not a git repository: '.git'\n", context.exception.stderr)
         self.assertEqual(["git", "-C", "d", "cat-file", "blob", name], calls[1][0])
 
     def test_a_blob_failure_with_nothing_on_stderr_names_cat_file_and_its_exit_code(self) -> None:
@@ -430,6 +453,7 @@ class ClientTests(unittest.TestCase):
                 message, (kind, returncode) = refusal
                 self.assertEqual(message, str(context.exception))
                 self.assertEqual((kind, returncode), (context.exception.kind, context.exception.returncode))
+                self.assertEqual(listed.stderr if returncode else None, context.exception.stderr)
         runner, calls = scripted(GitResult(1, "", ""), GitResult(1, "", ""), GitResult(1, "", ""))
         self.assertIsNone(GitClient(runner).ref_commit("refs/heads/main", directory="d"), "absent")
         self.assertEqual(
@@ -450,6 +474,7 @@ class ClientTests(unittest.TestCase):
             GitClient(runner).ref_commit("refs/heads/main", directory="d")
         self.assertEqual("git show-ref: fatal: bad config line 1", str(context.exception))
         self.assertEqual(("git", 128), (context.exception.kind, context.exception.returncode))
+        self.assertEqual("fatal: bad config line 1\n", context.exception.stderr)
 
     def test_classifier_reads_literal_git_stderr(self) -> None:
         self.assertEqual("not_repository", classify_failure(NOT_A_REPOSITORY))
@@ -531,9 +556,8 @@ class TransientTests(unittest.TestCase):
         with self.assertRaises(GitError) as context:
             client.output(["ls-remote", "origin"])
         self.assertEqual(("git", 128), (context.exception.kind, context.exception.returncode))
-        self.assertEqual(
-            "fatal: the remote end hung up unexpectedly\n(gave up after 2 retries)", str(context.exception)
-        )
+        self.assertEqual("fatal: the remote end hung up unexpectedly (gave up after 2 retries)", str(context.exception))
+        self.assertEqual(HUNG_UP + "(gave up after 2 retries)\n", context.exception.stderr)
 
     def test_transient_words_the_remote_or_a_hook_printed_do_not_make_a_failure_transient(self) -> None:
         # A commit message quoted by a reference-transaction hook and a line the server sent hold the words; git's

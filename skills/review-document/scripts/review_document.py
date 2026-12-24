@@ -40,6 +40,7 @@ Exit status:
   1  a last line FAILED <reason>, from resolve, an UNSEARCHED line for what it could not search, or, from report,
      an UNREPORTED line for a run it could not report
   2  a usage error
+  130  interrupted, as by Ctrl+C: a last line FAILED interrupted, naming after it each folder a build left
 
 For a path, the head is the file as it is on disk, refused over the MAX_CHANGED_FILE_BYTES the snapshot reads of a
 changed file. The base is the version committed at HEAD when the file lies in a git checkout and is committed there,
@@ -147,13 +148,14 @@ import json_reader
 import json_writer
 import private_folder
 from atomic_file import TRACKED_FILE_MODE, create_bytes
-from console import run_main
+from console import INTERRUPTED_EXIT, INTERRUPTED_LINE, failed_line, run_main
 from double_quotes import QUOTE_BREAKS
 from flat_text import flat_text, prints_as_is, single_line
 from folder_walk import BOUNDED, UNEXAMINED, UNLISTABLE, Walk, is_hidden
 from git_client import GitClient, GitError, output_line
 from github_client import GitHubError
 from link_probe import is_plain_file
+from name_lists import listed_names
 from path_containment import resolved_path, within
 from path_keys import name_key
 from review_batches import load_run_list
@@ -194,7 +196,8 @@ REPORT_NAME = "report.md"
 RESOLVE_FOLDER_LIMIT = 10_000
 # What a double-quoted argument does not keep as it is in Bash or PowerShell, so an output directory whose path holds
 # one cannot be named in the PREPARE_ARGUMENTS line: each of skill-core's QUOTE_BREAKS, and a backslash, which Bash
-# reads inside double quotes as an escape before some characters.
+# reads inside double quotes as an escape before some characters. A line break and every other control character
+# are refused beside it in refuse_unquotable, by its line check and prints_as_is.
 UNQUOTABLE = frozenset(QUOTE_BREAKS) | {"\\"}
 # The fields of a fixture's pull.json a record keeps under its pull_request, which together name the reviewed document.
 REVIEWED_FIELDS = ("number", "title", "base_ref", "head_ref")
@@ -460,8 +463,8 @@ def tracked_name(relative: str, reader: TreeReader, git: GitClient) -> tuple[str
 
 
 def git_failure(exc: GitError, doing: str) -> GitError:
-    """A git command's failure, keeping its class and exit code, said as what could not be done."""
-    return GitError(f"git could not {doing}: {exc}", kind=exc.kind, returncode=exc.returncode)
+    """A git command's failure, keeping its class, exit code, and git's whole stderr, said as what could not be done."""
+    return GitError(f"git could not {doing}: {exc}", kind=exc.kind, returncode=exc.returncode, stderr=exc.stderr)
 
 
 def unborn(checkout: Path, git: GitClient) -> bool:
@@ -1014,7 +1017,7 @@ def routed_changes(changes: list[Change], selector: str, wanted: str | None) -> 
     wanted = wanted.replace("\\", "/")
     chosen = [change for change in routed if change.path == wanted]
     if not chosen:
-        named = ", ".join(change.path for change in routed)
+        named = listed_names(change.path for change in routed)
         raise DocumentError(f"{wanted} is not a document {selector} changes; name one of: {named}")
     return chosen
 
@@ -1410,6 +1413,19 @@ def build_command(args: argparse.Namespace, git: GitClient | None, github: GitHu
     return build(Path(args.path), args.base, args.output, git or GitClient(), args.stage)
 
 
+def left_notes(exc: BaseException) -> str:
+    """The notes output_root added to a failure, each folder the build left, as the end of its FAILED line, or "" for
+    none."""
+    notes = getattr(exc, "__notes__", [])
+    return f"; {flat_text('; '.join(notes))}" if notes else ""
+
+
+def failed_with_notes(exc: BaseException) -> str:
+    """The FAILED line run_main prints for an exception main does not expect, `console.failed_line`'s, followed by the
+    folders the build left, which run_main's own line would not name."""
+    return failed_line(exc) + left_notes(exc)
+
+
 def main(
     arguments: list[str] | None = None,
     git: GitClient | None = None,
@@ -1430,9 +1446,13 @@ def main(
     except (DocumentError, ConfigurationError, PipelineError, PersistenceError, GitError, GitHubError, OSError) as exc:
         print(f"FAILED {flat_text('; '.join([str(exc), *getattr(exc, '__notes__', [])]))}")
         return 1
+    except KeyboardInterrupt as exc:
+        # run_main's own lines name nothing output_root notes on a build's failure: each folder the build left.
+        print(flat_text(f"{INTERRUPTED_LINE}{left_notes(exc)}"))
+        return INTERRUPTED_EXIT
     print("\n".join(single_line(line) for line in lines))
     return 1 if any(line.startswith(("UNSEARCHED ", "UNREPORTED ")) for line in lines) else 0
 
 
 if __name__ == "__main__":
-    run_main(main)
+    run_main(main, failure=failed_with_notes)

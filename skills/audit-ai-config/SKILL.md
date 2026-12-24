@@ -1,7 +1,7 @@
 ---
 name: audit-ai-config
 description: "Read-only assessment of a repository's AI agent configuration for Claude Code, Codex, and Copilot that reports findings and never writes files. Use it when asked to audit or check a repository's agent instructions or setup, not to create or change them."
-allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/audit_ai_config.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/audit_ai_config.py\" *)", "Bash(git rev-parse --show-toplevel)", "PowerShell(git rev-parse --show-toplevel)", "Read", "AskUserQuestion"]
+allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/audit_ai_config.py\" *)", "PowerShell({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/audit_ai_config.py\" *)", "Read", "AskUserQuestion"]
 ---
 
 # Audit AI Agent Configuration
@@ -10,11 +10,13 @@ Assess a repository's AI agent configuration across Claude Code, Codex, and Copi
 
 ## 1. Run the engine
 
-Confirm the target is a Git repository (`git rev-parse --show-toplevel`); if it is not, ask the user with `AskUserQuestion` which repository to audit. Then run, from anywhere:
+Run it; it audits the Git repository holding the current folder, or the one `--root "<repository>"` names when the user names another:
 
 ```bash
-{{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/audit_ai_config.py" --relay --root "<repository root>"
+{{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/audit_ai_config.py" --relay
 ```
+
+`FAILED <folder> is in no Git repository (no .git in it or a folder above it)` means the current folder is in none: ask the user with `AskUserQuestion` which repository to audit, and run it again with `--root` naming it. Every later run of the engine or the handshake takes the same `--root`, if one was given.
 
 Relay its lines as printed: they are the repository's name (`REPOSITORY`), the authority (`AUTHORITY`), the scope status (`SCOPE`), the result, the `SUMMARY` counts per severity and of `INFO` findings per check, and a `FINDING` line, tab-separated as severity, check, path, line, and message, for every `ERROR` and `WARNING` finding, every `limitation` finding, which names a documented limitation that applies to this repository, and every `layering` finding, which names a surface's effective sources; then a `REVIEW` line for each file step 2 reads, and an `UNREVIEWED` line, tab-separated as path and reason, for each source it must not open. Run it again without `--relay` for the full Markdown report, which lists every `INFO` finding too, only when the user asks for those; it writes each path's and message's punctuation as character entities, such as `&#46;` for `.`. Use `--json` instead of `--relay` when the user wants machine-readable output. Add `--provenance` when they ask why a finding holds or what guidance a check follows: the relay then adds a `SOURCE` line, tab-separated as check, page or `decision`, and passage, for each check its findings name, naming the published page and the passage the check rests on, or this source's decision where no page governs it. Cite that source beside the finding.
 
@@ -44,15 +46,15 @@ Label these as your assessment, separate from the engine's findings, and do not 
 
 Only when the user explicitly authorizes it for a trusted repository, because both commands execute repository-controlled code:
 
-1. Run the generator the engine found, in read-only mode, never `--write`: `{{PYTHON}} -B "<path>" --check` from the repository root, where `<path>` is the `path` of the first finding whose message begins `Generator script found:` in the engine's `--json` report, which carries it as written. Without that finding there is no generator to run; say so.
+1. Run the generator the engine found, in read-only mode, never `--write`: `{{PYTHON}} -B "<path>" --check` from the folder the engine's `--json` report names as `root`, where `<path>` is the `path` of the first finding whose message begins `Generator script found:` in the engine's `--json` report, which carries it as written. Without that finding there is no generator to run; say so.
 2. Handshake each stdio MCP server, which starts it, sends `initialize` and `tools/list`, and stops it without invoking a tool:
 
    ```bash
-   {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/mcp_handshake.py" --root "<repository root>"
+   {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/mcp_handshake.py"
    ```
 
    The skill does not pre-approve this command, because it starts commands the repository configures, so the user approves it when it runs.
 
-   It prints `HANDSHAKE_OK <name> source=<files> protocol=<version> tools=<count|none>`, `HANDSHAKE_FAILED <name> source=<files> <reason>`, or `SKIPPED <name> source=<files> transport=<transport>` (remote transports, or a server without a command or refused) per server, or `NO_SERVERS`. `CONFIG_ERROR <file> <reason>` means that file could not be read, so none of its servers was checked, or one server in it is malformed or would start outside the repository while the others ran: report it as a failure, never as "no servers". `CONFIG_WARNING <file> <reason>` names an entry that is not a server, or a `.mcp.json` or `.github/mcp.json` without its `mcpServers` key: report it as a warning. Report each `HANDSHAKE_FAILED`, whatever its reason, as that server's failure. Pass `--server <name>` to start only one; `FAILED no MCP server named <name>` means none has that name. A last line `FAILED <root> is not a Git repository (no .git found)`, `FAILED <root> is not a Git repository the audit reads: its .git is a link that leads out of the repository, which the audit does not follow`, or `FAILED <root> could not be examined for a .git: <error>` means the root was refused, so no server was started. `FAILED interrupted` means the run was stopped, and `FAILED <type>: <message>`, or `FAILED <type>` for an error with no message, that it failed in a way the script does not expect; any of these can follow server lines already printed, which still stand. Report each of these last lines as the handshake's failure, quoting it, and claim no cause it does not name.
+   It prints `HANDSHAKE_OK <name> source=<files> protocol=<version> tools=<count|none>`, `HANDSHAKE_FAILED <name> source=<files> <reason>`, or `SKIPPED <name> source=<files> transport=<transport>` (remote transports, or a server without a command or refused) per server, or `NO_SERVERS`. `CONFIG_ERROR <file> <reason>` means that file could not be read, so none of its servers was checked, or one server in it is malformed or would start outside the repository while the others ran: report it as a failure, never as "no servers". `CONFIG_WARNING <file> <reason>` names an entry that is not a server, or a `.mcp.json` or `.github/mcp.json` without its `mcpServers` key: report it as a warning. Report each `HANDSHAKE_FAILED`, whatever its reason, as that server's failure. Pass `--server <name>` to start only one; `FAILED no MCP server named <name>` means none has that name. A last line `FAILED <root> is not a Git repository (no .git found)`, `FAILED <folder> is in no Git repository (no .git in it or a folder above it)`, `FAILED <root> is not a Git repository the audit reads: its .git is a link that leads out of the repository, which the audit does not follow`, or `FAILED <root> could not be examined for a .git: <error>` means the root was refused, so no server was started. `FAILED interrupted` means the run was stopped, and `FAILED <type>: <message>`, or `FAILED <type>` for an error with no message, that it failed in a way the script does not expect; any of these can follow server lines already printed, which still stand. Report each of these last lines as the handshake's failure, quoting it, and claim no cause it does not name.
 
 Report the results as additional findings.
