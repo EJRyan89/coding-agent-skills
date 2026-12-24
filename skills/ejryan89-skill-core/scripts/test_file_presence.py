@@ -879,6 +879,15 @@ class SidecarTests(unittest.TestCase):
         self.assertEqual(["own/.DS_Store"], self.names(file_presence.listed(self.root / "own")))
         self.assertEqual(["own/.DS_Store"], self.names(matching(self.root, "**/.DS_Store")))
 
+    def test_a_ds_store_whose_metadata_cannot_be_read_is_listed_and_matched(self) -> None:
+        # Finder's header, written out rather than taken from ds_store, so only the raised metadata read keeps it.
+        self.plant("note.md", b"text\n")
+        self.plant(".DS_Store", b"\x00\x00\x00\x01Bud1" + b"\x00" * 16)
+        # An entry whose own metadata cannot be read, as `folder_walk.is_ds_store_entry` raises for one.
+        with mock.patch.object(folder_walk, "is_ds_store_entry", side_effect=PermissionError(13, "Permission denied")):
+            self.assertEqual([".DS_Store", "note.md"], self.names(file_presence.listed(self.root)))
+            self.assertEqual([".DS_Store"], self.names(matching(self.root, "**/.DS_Store")))
+
     def test_untracked_sidecars_are_the_untracked_names_listed_leaves_out(self) -> None:
         for name in ("note.md", "docs/inner.md", "plain.md"):
             self.plant(name, b"text\n")
