@@ -25,8 +25,9 @@ a word, as `git "$sub"` reads the subcommand `$sub`, which may be any; where it 
 `pwsh -Command "$cmd"`, its text is not the script Bash hands the start-up, so that script may run any subcommand too,
 while `pwsh -Command '$cmd'` runs the PowerShell `$cmd`, which runs nothing.
 
-Stated limit: PowerShell's `--%` before a native program's words is read as a literal word, so `env --% git push`
-names no git call.
+A stated limit: PowerShell's `--%` before a native program's words is read as a literal word, so `env --% git push`
+names no git call. A shell named by a variable, as `"$BASH"`, is a program only running names, so `exec "$BASH"
+<script>` and `"$BASH" -c 'git push'` each read as a git that may run any subcommand, which refuses more than it must.
 """
 
 from __future__ import annotations
@@ -43,6 +44,12 @@ from command_wrappers import bash_program
 from executable_locator import program_name
 from powershell_commands import UNREAD_WORD
 from powershell_startup import POWERSHELL_PROGRAMS, UnknownWord, startup_command
+
+PLATFORM_ALLOWED = {
+    "pathlib.PureWindowsPath": "a PowerShell command's first word names its program as PowerShell reads a path on "
+    "Windows, where a backslash separates names as a forward slash does, so the program is read by Windows' path rules "
+    "on every platform the script is read on",
+}
 
 # The prefix of the dashed program git installs for each of its commands, as git-fetch, which git runs `git fetch` as.
 DASHED_GIT = "git-"

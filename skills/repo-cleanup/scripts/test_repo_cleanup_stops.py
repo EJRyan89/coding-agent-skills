@@ -330,3 +330,38 @@ class StopAndRefusalTests(SweepFixture):
                 # Moved out of the swept folder rather than deleted, since Windows will not delete git's read-only
                 # object files.
                 clone.rename(self.repos.parent / f"swept {index}")
+
+    def test_a_repository_whose_path_double_quotes_do_not_keep_fails_before_anything_runs_in_it(self) -> None:
+        # The agent passes the printed REPO back as --skip-checkout "<repo>" and --aborted "<repo>", and the plan file
+        # named for it as --plan "<plan file>", where a shell would expand or end the quotes.
+        names = [("dollar$HOME repo", "a dollar sign"), ("tick`id` repo", "a backtick")]
+        names.append(("curly\u201cquoted\u201d repo", "a curly double quote"))
+        if sys.platform != "win32":  # Windows names no folder holding a double quote or a backslash.
+            names += [('plain"quoted" repo', "a double quote"), ("back\\slash repo", "a backslash")]
+        for index, (name, what) in enumerate(names):
+            with self.subTest(name=ascii(name)):
+                clone = self.make_clone(name)
+                touched: list[Sequence[str]] = []
+
+                def git_runner(
+                    command: Sequence[str], timeout: float, clone: Path = clone, touched: list[Sequence[str]] = touched
+                ) -> GitResult:
+                    if str(clone) in command or clone.as_posix() in command:
+                        touched.append(command)
+                    return git_client.subprocess_runner(command, timeout)
+
+                code, lines = self.sweep(rc.Services(git=GitClient(git_runner), gh=self.github))
+                self.assertEqual(1, code, lines)
+                path = clone.as_posix()
+                self.assertIn([path, "error"], facts(lines, "REPO"))
+                self.assertEqual(
+                    [
+                        [
+                            f"the repository path {path} holds {what}, which a command cannot pass back in double "
+                            "quotes as its REPO or its plan file; nothing ran in it"
+                        ]
+                    ],
+                    facts(self.blocks(lines)[name], "ERROR"),
+                )
+                self.assertEqual([], touched)
+                clone.rename(self.repos.parent / f"quoted {index}")
