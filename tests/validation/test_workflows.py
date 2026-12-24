@@ -34,8 +34,10 @@ from workflows import (
     PINNED_TOOL_LINES,
     POWERSHELL_PACKAGE_LINES,
     PULL_REQUEST_CODE_STATEMENT,
+    REQUIRED_SKIPS,
     RETIRED_TOKEN_CLAIMS,
     SAME_REPOSITORY_STATEMENT,
+    SCOPE_SCRIPT,
     TEXT_WORKFLOW,
     TOKEN_CLAIM_OMISSIONS,
     TOKEN_CLAIM_SPANS,
@@ -68,7 +70,10 @@ from workflows import (
     powershell_package_problems,
     read_workflow,
     required_check_problems,
+    scope_job_problems,
     shared_pin_problems,
+    skip_condition,
+    skip_line,
     step_limit_problems,
     text_workflow_problems,
     token_claim_problems,
@@ -83,6 +88,8 @@ from workflows import (
     verify_log_problems,
     workflow_guard_problems,
 )
+
+from deployer import platform_support
 
 
 class WorkflowsFixtures(unittest.TestCase):
@@ -1029,6 +1036,278 @@ class RequiredCheckFixtures(unittest.TestCase):
 def test_a_required_check_that_passes_without_every_platform_fails(drifted: str, problem: str) -> None:
     problems = required_check_problems(drifted, REQUIRED_PLATFORM_JOBS)
     assert any(problem in found for found in problems), problems
+
+
+# The required check with the macOS legs waiting on the scope job, which says whether they are to run, and the check
+# reading its result and output to let them skip.
+SKIP_CONDITION = skip_condition("macos", "scope")
+SKIPPING_CHECK = (
+    REQUIRED_CHECK.replace("  suite:\n", "  scope:\n    runs-on: ubuntu-latest\n  suite:\n")
+    .replace("    runs-on: macos-latest\n", f"    runs-on: macos-latest\n    needs: scope\n    if: {SKIP_CONDITION}\n")
+    .replace("    needs: [suite, linux, macos]\n", "    needs: [scope, suite, linux, macos]\n")
+    .replace(
+        "          MACOS: ${{ needs.macos.result }}\n",
+        "          MACOS: ${{ needs.macos.result }}\n          SCOPE: ${{ needs.scope.result }}\n"
+        "          MACOS_RUNS: ${{ needs.scope.outputs.macos }}\n",
+    )
+    .replace('          test "$MACOS" = success\n', f"          {skip_line('macos', 'SCOPE', 'MACOS_RUNS', 'MACOS')}\n")
+)
+
+
+def test_a_required_check_that_lets_the_macos_legs_skip_on_a_pull_requests_own_run_passes() -> None:
+    assert required_check_problems(SKIPPING_CHECK, REQUIRED_PLATFORM_JOBS, REQUIRED_SKIPS) == []
+
+
+def test_the_macos_legs_skip_only_where_the_scope_job_succeeded_and_wrote_false() -> None:
+    assert REQUIRED_SKIPS == {"macos": "scope"}
+    assert SKIP_CONDITION == "${{ !cancelled() && needs.scope.outputs.macos != 'false' }}"
+    assert skip_line("macos", "SCOPE", "MACOS_RUNS", "MACOS") == (
+        'if [ "$SCOPE" = success ] && [ "$MACOS_RUNS" = false ] && [ "$MACOS" = skipped ]; then echo "The macos '
+        'legs skipped, as a pull request\'s own run skips them"; else test "$MACOS" = success; fi'
+    )
+
+
+@pytest.mark.parametrize(
+    ("drifted", "problem"),
+    [
+        # Main's workflow before the legs skipped: a pull request's own run waits for macOS runners.
+        pytest.param(REQUIRED_CHECK, "the macos job runs with no condition", id="the macos legs on every run"),
+        # A scope job that failed writes no output, so a condition that needs it true skips the legs on a train.
+        pytest.param(
+            SKIPPING_CHECK.replace(
+                f"    if: {SKIP_CONDITION}\n", "    if: ${{ !cancelled() && needs.scope.outputs.macos == 'true' }}\n"
+            ),
+            "the macos job runs if",
+            id="skipped where the scope job failed",
+        ),
+        # Without a status function, a scope job that failed skips the legs on main.
+        pytest.param(
+            SKIPPING_CHECK.replace(
+                f"    if: {SKIP_CONDITION}\n", "    if: ${{ needs.scope.outputs.macos != 'false' }}\n"
+            ),
+            "the macos job runs if",
+            id="skipped where the scope job did not succeed",
+        ),
+        pytest.param(
+            SKIPPING_CHECK.replace("    needs: scope\n", ""),
+            "the macos job needs None, not the scope job alone",
+            id="the macos legs wait on no scope",
+        ),
+        pytest.param(
+            SKIPPING_CHECK.replace("    needs: [scope, suite, linux, macos]\n", "    needs: [suite, linux, macos]\n"),
+            "the validate job does not need the scope job",
+            id="the check does not wait on the scope",
+        ),
+        # The check lets the legs skip on any run, main's included.
+        pytest.param(
+            SKIPPING_CHECK.replace('[ "$SCOPE" = success ] && [ "$MACOS_RUNS" = false ] && ', ""),
+            "lets the macos job skip only where the scope job succeeded and wrote false",
+            id="a skip passes on main",
+        ),
+        pytest.param(
+            SKIPPING_CHECK.replace('[ "$SCOPE" = success ] && ', ""),
+            "lets the macos job skip only where the scope job succeeded and wrote false",
+            id="a skip passes where the scope job failed",
+        ),
+        pytest.param(
+            SKIPPING_CHECK.replace('[ "$MACOS_RUNS" = false ]', '[ "$MACOS_RUNS" != true ]'),
+            "lets the macos job skip only where the scope job succeeded and wrote false",
+            id="an empty output lets the legs skip",
+        ),
+        pytest.param(
+            SKIPPING_CHECK.replace("          MACOS_RUNS: ${{ needs.scope.outputs.macos }}\n", ""),
+            "reads the macos job's result with the scope job's result and output",
+            id="the check reads no output",
+        ),
+        pytest.param(
+            SKIPPING_CHECK.replace("          SCOPE: ${{ needs.scope.result }}\n", ""),
+            "reads the macos job's result with the scope job's result and output",
+            id="the check reads no scope result",
+        ),
+        pytest.param(
+            SKIPPING_CHECK.replace(
+                "    runs-on: ubuntu-latest\n  macos:",
+                f"    runs-on: ubuntu-latest\n    if: {SKIP_CONDITION}\n  macos:",
+            ),
+            "the linux job runs only if",
+            id="the linux legs skip too",
+        ),
+    ],
+)
+def test_a_required_check_that_lets_a_leg_skip_where_it_is_to_run_fails(drifted: str, problem: str) -> None:
+    problems = required_check_problems(drifted, REQUIRED_PLATFORM_JOBS, REQUIRED_SKIPS)
+    assert any(problem in found for found in problems), problems
+
+
+SCOPE_JOB_TEXT = (
+    "jobs:\n  scope:\n    name: Legs to run\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n"
+    "    permissions:\n      contents: read\n    outputs:\n      macos: ${{ steps.scope.outputs.macos }}\n"
+    "    steps:\n      - name: Say whether the macOS legs run\n        id: scope\n        run: |\n"
+    + "".join(f"          {line}\n" for line in SCOPE_SCRIPT)
+)
+
+
+def test_a_scope_job_that_reads_the_payload_with_no_checkout_and_no_token_passes() -> None:
+    assert scope_job_problems(SCOPE_JOB_TEXT) == []
+
+
+@pytest.mark.parametrize(
+    ("drifted", "problem"),
+    [
+        pytest.param(
+            SCOPE_JOB_TEXT.replace(
+                "    steps:\n",
+                "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+                "        with:\n          persist-credentials: false\n",
+            ),
+            "the scope job's checkout",
+            id="a checkout",
+        ),
+        pytest.param(
+            SCOPE_JOB_TEXT.replace("        id: scope\n", "        id: scope\n        env:\n          GH_TOKEN: x\n"),
+            "the scope job's envs",
+            id="a token given to the step",
+        ),
+        pytest.param(
+            SCOPE_JOB_TEXT.replace("    timeout-minutes: 5\n", "    timeout-minutes: 5\n    env:\n      GH_TOKEN: x\n"),
+            "sets an env",
+            id="a token given to the job",
+        ),
+        pytest.param(
+            SCOPE_JOB_TEXT.replace("      contents: read\n", "      contents: read\n      pull-requests: read\n"),
+            "not exactly `contents: read`",
+            id="more than reading contents",
+        ),
+        pytest.param(
+            SCOPE_JOB_TEXT.replace("    permissions:\n      contents: read\n", ""),
+            "permissions",
+            id="the default token",
+        ),
+        # The branch read through an expression, pasted into the script.
+        pytest.param(
+            SCOPE_JOB_TEXT.replace('"$GITHUB_EVENT_PATH"', '<<< "${{ toJSON(github.event) }}"'),
+            "the scope job's scripts",
+            id="the payload through an expression",
+        ),
+        pytest.param(
+            SCOPE_JOB_TEXT.replace("          macos=true\n", "          macos=false\n"),
+            "the scope job's scripts",
+            id="the legs skipped by default",
+        ),
+        pytest.param(
+            SCOPE_JOB_TEXT.replace("      macos: ${{ steps.scope.outputs.macos }}\n", "      macos: 'false'\n"),
+            "the scope job's outputs",
+            id="an output the script does not write",
+        ),
+        pytest.param(
+            SCOPE_JOB_TEXT.replace("        id: scope\n", "        id: scope\n        continue-on-error: true\n"),
+            "goes on after an error",
+            id="a step that goes on after an error",
+        ),
+    ],
+)
+def test_a_scope_job_that_reaches_beyond_the_payload_or_skips_by_default_fails(drifted: str, problem: str) -> None:
+    problems = scope_job_problems(drifted)
+    assert any(problem in found for found in problems), problems
+
+
+def _validate_step_script(job: str, name: str) -> str:
+    """The script of validate.yml's step `name` in `job`, as the workflow holds it."""
+    workflow = read_workflow((REPOSITORY_ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8"))
+    assert isinstance(workflow, dict)
+    jobs = workflow["jobs"]
+    assert isinstance(jobs, dict)
+    settings = jobs[job]
+    assert isinstance(settings, dict)
+    steps = settings["steps"]
+    assert isinstance(steps, list)
+    (step,) = [step for step in steps if isinstance(step, dict) and step.get("name") == name]
+    assert isinstance(step, dict)
+    return str(step["run"])
+
+
+def _bash(script: str, environment: dict[str, str], tmp_path: Path) -> subprocess.CompletedProcess[bytes]:
+    """`script` run as Actions runs a bash step: errexit and pipefail, and no profile."""
+    path = tmp_path / "step.sh"
+    path.write_text(script, encoding="utf-8")
+    return subprocess.run(
+        [str(platform_support.find_bash()), "--noprofile", "--norc", "-eo", "pipefail", str(path)],
+        env=environment,
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+
+
+# The scope job's result, its output, and the macOS legs' result, against whether the check passes: it lets a skip
+# pass only where the scope job succeeded and wrote false, a pull request's own run, and requires success anywhere
+# else, where the output reads true or anything but false, an empty or unset reading included, or the scope job failed.
+@pytest.mark.parametrize(
+    ("scope", "runs", "macos", "passes"),
+    [
+        pytest.param("success", "false", "skipped", True, id="skipped on a pull request's own run"),
+        pytest.param("success", "false", "success", True, id="run anyway on a pull request's own run"),
+        pytest.param("success", "true", "success", True, id="passed on a merge train or main"),
+        pytest.param("failure", "", "success", True, id="run where the scope job failed"),
+        pytest.param("success", "false", "failure", False, id="failed on a pull request's own run"),
+        pytest.param("success", "false", "cancelled", False, id="cancelled on a pull request's own run"),
+        pytest.param("success", "true", "skipped", False, id="skipped on a merge train or main"),
+        pytest.param("success", "true", "cancelled", False, id="cancelled on main"),
+        pytest.param("success", "", "skipped", False, id="skipped with an empty output"),
+        pytest.param("success", None, "skipped", False, id="skipped with no output"),
+        pytest.param("failure", "false", "skipped", False, id="skipped where the scope job failed"),
+    ],
+)
+def test_the_required_check_lets_the_macos_legs_skip_only_on_a_pull_requests_own_run(
+    scope: str, runs: str | None, macos: str, passes: bool, tmp_path: Path
+) -> None:
+    environment = {key: value for key, value in os.environ.items() if key != "MACOS_RUNS"}
+    environment |= {"WINDOWS": "success", "LINUX": "success", "ISSUES": "success", "MACOS": macos, "SCOPE": scope}
+    if runs is not None:
+        environment["MACOS_RUNS"] = runs
+    finished = _bash(_validate_step_script("validate", "Require every leg to pass"), environment, tmp_path)
+    assert (finished.returncode == 0) == passes, finished.stdout + finished.stderr
+
+
+# The event and its payload, against what the scope job writes: false only for a pull request whose head branch is
+# named, text, and not a merge train's; true for every other event and payload, one jq cannot read included.
+@pytest.mark.parametrize(
+    ("event", "payload", "output"),
+    [
+        pytest.param("pull_request", {"pull_request": {"head": {"ref": "fix/a"}}}, "false", id="a pull request"),
+        pytest.param(
+            "pull_request", {"pull_request": {"head": {"ref": "chore/merge-train-12"}}}, "true", id="a merge train"
+        ),
+        pytest.param(
+            "pull_request",
+            {"pull_request": {"head": {"ref": "fix/chore/merge-train-1"}}},
+            "false",
+            id="a train's name inside",
+        ),
+        pytest.param("push", {"ref": "refs/heads/main"}, "true", id="a push to main"),
+        pytest.param("push", {"pull_request": {"head": {"ref": "fix/a"}}}, "true", id="a push carrying a pull request"),
+        pytest.param("schedule", {}, "true", id="the schedule"),
+        pytest.param("workflow_dispatch", {"ref": "refs/heads/fix/a"}, "true", id="a dispatch"),
+        pytest.param("pull_request", {"pull_request": {"head": {"ref": ""}}}, "true", id="an empty head branch"),
+        pytest.param("pull_request", {"pull_request": {"head": {}}}, "true", id="no head branch"),
+        pytest.param("pull_request", {"pull_request": {"head": {"ref": 12}}}, "true", id="a head branch not text"),
+        pytest.param("pull_request", {}, "true", id="no pull request"),
+        pytest.param("pull_request", "not json", "true", id="a payload jq cannot read"),
+        pytest.param("pull_request", None, "true", id="no payload"),
+    ],
+)
+def test_the_scope_job_says_the_macos_legs_skip_only_on_a_pull_requests_own_run(
+    event: str, payload: object, output: str, tmp_path: Path
+) -> None:
+    event_path = tmp_path / "event.json"
+    if payload is not None:
+        event_path.write_text(payload if isinstance(payload, str) else json.dumps(payload), encoding="utf-8")
+    outputs = tmp_path / "outputs"
+    environment = dict(os.environ)
+    environment |= {"GITHUB_EVENT_NAME": event, "GITHUB_EVENT_PATH": str(event_path), "GITHUB_OUTPUT": str(outputs)}
+    finished = _bash(_validate_step_script("scope", "Say whether the macOS legs run"), environment, tmp_path)
+    assert finished.returncode == 0, finished.stdout + finished.stderr
+    assert outputs.read_text(encoding="utf-8") == f"macos={output}\n"
 
 
 VERIFY_LOGS = (
