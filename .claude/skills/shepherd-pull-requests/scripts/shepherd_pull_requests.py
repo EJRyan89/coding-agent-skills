@@ -1062,7 +1062,10 @@ def own_history(git: GitClient, top: Path, heads: Sequence[str], base: str | Non
             f"git does not hold {REMOTE}'s {BASE} {short(base)}, so a merged head's own commits cannot be told "
             f"from {BASE}'s; fetch {REMOTE} in the hub"
         )
-    listing = git.output(["rev-list", "--parents", "--ignore-missing", *heads, "--not", base], directory=top)
+    # Each head after --end-of-options, so none is read as an option; ^base excludes what base reaches, as --not does.
+    listing = git.output(
+        ["rev-list", "--parents", "--ignore-missing", "--end-of-options", *heads, f"^{base}"], directory=top
+    )
     return {commit: parents for commit, *parents in (line.split() for line in output_lines(listing) if line)}
 
 

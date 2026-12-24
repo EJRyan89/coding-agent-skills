@@ -260,8 +260,8 @@ class ScratchGitHub(GitHubClient):
         return set(git_text(self.server, "rev-list", f"{self.base}..{self.head}").split()), True
 
     @override
-    def list_path_commit_ids(self, repository: str, head: str, path: str) -> list[str]:
-        return git_text(self.server, "rev-list", head, "--", path).split()
+    def list_path_commit_ids(self, repository: str, head: str, path: str) -> tuple[list[str], bool]:
+        return git_text(self.server, "rev-list", head, "--", path).split(), True
 
     @override
     def removed_paths(self, repository: str, commit: str) -> set[str]:
