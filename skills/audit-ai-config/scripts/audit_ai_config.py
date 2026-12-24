@@ -87,6 +87,7 @@ from frontmatter import (
     USER_ONLY_KEY,
     Frontmatter,
     FrontmatterError,
+    document_lines,
     is_delimiter,
     user_only_value,
 )
@@ -1081,11 +1082,14 @@ def _frontmatter(root: Path, path: Path) -> tuple[dict[str, FrontmatterValue], l
     """
     rel = path.as_posix()
     try:
-        lines = text_lines(read_text(root, path))
+        # As written, without read_text's normalized line endings, so a lone carriage return reaches document_lines.
+        text = read_bytes(root, path).decode("utf-8-sig")
     except (OSError, UnicodeError) as error:
         return {}, [Finding("ERROR", "copilot-config", rel, message=f"Could not read: {error}")]
-    # A delimiter is judged as ejryan89-skill-core's reader and YAML judge one: `---` and spaces or tabs alone.
+    # A delimiter is judged as ejryan89-skill-core's reader and YAML judge one: `---` and spaces or tabs alone; and a
+    # frontmatter line a lone carriage return ends, which Codex reads as no break, is refused as that reader refuses it.
     try:
+        lines = document_lines(text)
         if not lines or not is_delimiter(lines[0], 1):
             return {}, [Finding("ERROR", "copilot-config", rel, message="Missing YAML frontmatter")]
         end = next((index for index in range(1, len(lines)) if is_delimiter(lines[index], index + 1)), None)
@@ -1561,8 +1565,8 @@ def _claude_skill_rules(root: Path, path: Path, rel: str, values: dict[str, Fron
 def _skill_body(text: str) -> list[str]:
     """The lines after a skill's frontmatter, as ejryan89-skill-core's reader finds where it closes: all of them when
     there is no frontmatter, and none when the frontmatter never closes, which _validate_skill reports."""
-    lines = text_lines(text)
     try:
+        lines = document_lines(text)
         parts = split_frontmatter(lines)
     except FrontmatterError:
         return []

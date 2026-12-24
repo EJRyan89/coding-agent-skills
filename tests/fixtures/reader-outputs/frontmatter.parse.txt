@@ -120,23 +120,23 @@ REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
 == U+0085 alone on a line inside a value
 REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
 == CR before a key
-"name": "x"
+REFUSED FrontmatterError: "frontmatter line 2 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR after a key's colon
-REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
+REFUSED FrontmatterError: "frontmatter line 2 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR before a comment
-"name": "x"
+REFUSED FrontmatterError: "frontmatter line 2 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR before a value's dash
-"name": ["x"]
+REFUSED FrontmatterError: "frontmatter line 2 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR leading a continued line
-REFUSED FrontmatterError: "frontmatter line 3 is not a 'key: value' line"
+REFUSED FrontmatterError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR after a continued line's indentation
-REFUSED FrontmatterError: "frontmatter line 3 is not a 'key: value' line"
+REFUSED FrontmatterError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR leading a sequence item
-"tags": ["a"]
+REFUSED FrontmatterError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR after a sequence item's indentation
-"tags": ["a"]
+REFUSED FrontmatterError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR indenting a block scalar's line
-REFUSED FrontmatterError: "frontmatter line 3 is not a 'key: value' line"
+REFUSED FrontmatterError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR alone on a line inside a value
 "description": "a\nb"
 == form feed before a key

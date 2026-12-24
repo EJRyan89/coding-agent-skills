@@ -91,7 +91,7 @@ def literal_int(path: Path, name: str) -> int:
 def frontmatter_and_body(text: str) -> tuple[str, str]:
     """A Markdown document's frontmatter and the body after it, split where ejryan89-skill-core's one reader splits
     them."""
-    lines = text.splitlines()
+    lines = skill_frontmatter.document_lines(text)
     found = skill_frontmatter.split(lines)
     if found is None:
         raise AssertionError("the document has no frontmatter")

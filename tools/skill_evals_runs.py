@@ -31,7 +31,7 @@ from git_client import NO_HOOKS, GitClient, GitError
 from review_archive import ArchiveError, latest_record, list_versions
 from review_io import PersistenceError
 from search_boundary import CLAUDE_INSTRUCTIONS_AND_MEMORY_OFF_VARIABLES
-from text_lines import LINE_BREAK, text_lines
+from text_lines import LINE_BREAK
 
 from deployer import fsops, tools
 from deployer.platform_support import PYTHON
@@ -651,7 +651,7 @@ def reviewer_agents(home: Path) -> dict[str, Any]:
     guard. Raise AgentError when the agent has anything the definition would drop or cannot carry."""
     path = home / REVIEWER_AGENT
     try:
-        lines = text_lines(path.read_text(encoding="utf-8"))
+        lines = frontmatter.document_lines(path.read_text(encoding="utf-8"))
         found = frontmatter.split(lines)
         if found is None:
             raise AgentError("it has no frontmatter")

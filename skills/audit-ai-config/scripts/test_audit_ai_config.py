@@ -10791,6 +10791,38 @@ def test_a_frontmatter_delimiter_is_judged_as_yaml_judges_a_document_marker(
     assert values == ({} if expected else {"name": "demo", "description": "Demo."})
 
 
+@pytest.mark.parametrize("number", [1, 2, 3, 4])
+def test_a_frontmatter_line_a_lone_carriage_return_ends_is_refused_as_codex_reads_no_frontmatter(
+    number: int, tmp_path: Path
+) -> None:
+    # Codex splits a SKILL.md at LF and CRLF alone, so the file is read as written, never with its CR made an LF.
+    lines = ["---", "name: demo", "description: Demo.", "---", "Body."]
+    skill = tmp_path / ".github" / "skills" / "demo" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_bytes(
+        "".join(line + ("\r" if index == number else "\n") for index, line in enumerate(lines, 1)).encode()
+    )
+    values, found = audit._frontmatter(tmp_path, skill)
+    assert (values, [(finding.line, finding.message) for finding in found]) == (
+        {},
+        [
+            (
+                None,
+                f"Invalid YAML frontmatter: frontmatter line {number} ends with a carriage return alone, which Codex "
+                "does not read as a line break; end the line with LF or CRLF",
+            )
+        ],
+    )
+
+
+def test_a_lone_carriage_return_in_a_skill_s_body_leaves_its_frontmatter_read(tmp_path: Path) -> None:
+    skill = tmp_path / ".github" / "skills" / "demo" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_bytes(b"---\r\nname: demo\r\ndescription: Demo.\n---\nBody.\rMore.\r")
+    values, found = audit._frontmatter(tmp_path, skill)
+    assert (sorted(values), found) == (["description", "name"], [])
+
+
 # The frontmatter entry pattern as it was written before it read a run of whitespace once, the oracle its new spelling
 # is held to: its lazy value, tried one character longer at a time, read the rest of a run inside it again at each step.
 QUADRATIC_FRONTMATTER_ENTRY = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*?)[ \t]*$")

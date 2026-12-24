@@ -24,8 +24,13 @@ never parsed, so a skill or agent may carry hooks or other structured settings t
 indented with a tab, which YAML forbids anywhere, is refused when the frontmatter is parsed. Lines break only where YAML
 1.2 breaks them, at CR, LF, and CRLF, as `text_lines` splits them, so a line separator in a value is text, and a
 frontmatter line holding a character YAML does not allow in a stream at all, such as a form feed, is refused when the
-frontmatter is parsed. A delimiter is `---` followed by nothing but spaces and tabs, as YAML reads a document marker,
-and one holding a character YAML forbids is refused as it is found.
+frontmatter is parsed. A frontmatter line a carriage return alone ends, either delimiter included, is refused as the
+document's lines are split: YAML and Claude Code break the line there, but Codex splits a SKILL.md's lines at LF and
+CRLF alone and finds no frontmatter in such a file, so a reader that read it would answer for one runtime only. A
+document's lines are split by `document_lines`, the one producer of the DocumentLines `split` takes, so every reader of
+a document's frontmatter refuses such a file; `read` decodes the file's bytes as they are, without the universal
+newlines that would turn the carriage return into a line feed first. A delimiter is `---` followed by nothing but spaces
+and tabs, as YAML reads a document marker, and one holding a character YAML forbids is refused as it is found.
 
 This is the one reader. ejryan89-skill-core is the home of the repository's shared modules, so skill scripts, the
 deployer, the repository tools, and the tests all import it from here as `frontmatter`.
@@ -35,11 +40,15 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import NewType
 
 import json_reader
-from text_lines import text_lines
+from text_lines import lines_and_breaks
 
 Value = str | list[str] | None
+# A document's lines as `document_lines` splits them, having refused a frontmatter line a lone carriage return ends:
+# the only lines `split` reads.
+DocumentLines = NewType("DocumentLines", list[str])
 
 DELIMITER = "---"
 # The key whose value true, in any case, lets only the user start a skill; user_only is its one reading.
@@ -97,11 +106,37 @@ class FrontmatterError(ValueError):
 # What `split`, `parse`, `read`, and a `Frontmatter`'s readers raise on bad content.
 CONTENT_ERRORS: tuple[type[Exception], ...] = (FrontmatterError,)
 # The functions that raise CONTENT_ERRORS on content.
-CONTENT_READERS = ("split", "parse", "read")
+CONTENT_READERS = ("document_lines", "split", "parse", "read")
 
 
-def split(lines: list[str]) -> tuple[list[str], int] | None:
+def document_lines(text: str) -> DocumentLines:
+    """A document's lines, each without its break, split where YAML 1.2 and CommonMark break a line, at CR, LF, and
+    CRLF, as `text_lines` splits them; FrontmatterError when a line of its frontmatter, either delimiter included, ends
+    with a carriage return alone, which YAML and Claude Code read as a break and Codex does not. A document whose
+    frontmatter is never closed, or has none, has none for any runtime, and a lone carriage return in its body is
+    CommonMark's break, so neither is refused here."""
+    lines, breaks = lines_and_breaks(text)
+    try:
+        found = _delimited(lines)
+    except FrontmatterError:
+        found = None  # split refuses it, as it refuses a frontmatter never closed.
+    if found is not None:
+        for number, end in enumerate(breaks[: found[1]], start=1):
+            if end == "\r":
+                raise FrontmatterError(
+                    f"frontmatter line {number} ends with a carriage return alone, which Codex does not read as a line "
+                    "break; end the line with LF or CRLF"
+                )
+    return DocumentLines(lines)
+
+
+def split(lines: DocumentLines) -> tuple[list[str], int] | None:
     """The frontmatter lines and the index of the first body line, or None when there is no frontmatter."""
+    return _delimited(lines)
+
+
+def _delimited(lines: list[str]) -> tuple[list[str], int] | None:
+    """The frontmatter lines and the index of the first body line of `lines`, or None when there is no frontmatter."""
     if not lines or not is_delimiter(lines[0], 1):
         return None
     for index in range(1, len(lines)):
@@ -226,7 +261,7 @@ def user_only_value(value: object) -> bool:
 
 def parse(text: str) -> Frontmatter:
     """The frontmatter of a Markdown document; an empty one when the document has none."""
-    found = split(text_lines(text))
+    found = split(document_lines(text))
     return Frontmatter(found[0] if found else [])
 
 
@@ -234,12 +269,12 @@ def read(path: Path) -> Frontmatter:
     """The frontmatter of a UTF-8 Markdown file, which must have one; a file that cannot be read or decoded, such as
     a directory in its place, raises FrontmatterError too."""
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        text = path.read_bytes().decode("utf-8-sig")
     except OSError as error:
         raise FrontmatterError(f"{path} cannot be read: {error.strerror or error}") from error
     except UnicodeError as error:
         raise FrontmatterError(f"{path} is not UTF-8: {error}") from error
-    found = split(text_lines(text))
+    found = split(document_lines(text))
     if found is None:
         raise FrontmatterError("no frontmatter")
     return Frontmatter(found[0])

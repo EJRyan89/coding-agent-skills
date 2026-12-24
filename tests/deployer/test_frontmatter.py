@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 import frontmatter
 from frontmatter import FrontmatterError
+from text_lines import text_lines
 
 from deployer import render, source
 
@@ -21,6 +22,11 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
 def parse(block: str) -> frontmatter.Frontmatter:
     return frontmatter.parse(f"---\n{block}\n---\nBody.\n")
+
+
+def split_lines(lines: list[str]) -> tuple[list[str], int] | None:
+    """`frontmatter.split` of lines given as a list, as `document_lines` would split a document into them."""
+    return frontmatter.split(frontmatter.DocumentLines(lines))
 
 
 class HomeTests(unittest.TestCase):
@@ -488,27 +494,27 @@ class RefusalTests(unittest.TestCase):
 
 class DocumentTests(unittest.TestCase):
     def test_split_finds_the_body(self) -> None:
-        self.assertEqual((["name: a"], 3), frontmatter.split(["---", "name: a", "---", "Body."]))
-        self.assertIsNone(frontmatter.split(["Body only."]))
-        self.assertIsNone(frontmatter.split([]))
+        self.assertEqual((["name: a"], 3), split_lines(["---", "name: a", "---", "Body."]))
+        self.assertIsNone(split_lines(["Body only."]))
+        self.assertIsNone(split_lines([]))
         with self.assertRaisesRegex(FrontmatterError, "not closed"):
-            frontmatter.split(["---", "name: a"])
+            split_lines(["---", "name: a"])
 
     def test_the_delimiter_is_three_hyphens_and_yaml_whitespace_alone(self) -> None:
         # YAML ends a document marker at a space, a tab, or the line's end; str.rstrip also stripped a vertical tab, a
         # form feed, the file, group, and record separators, U+0085, U+2028, and U+2029, so each passed for one.
-        self.assertEqual((["name: a"], 3), frontmatter.split(["--- \t", "name: a", "---\t ", "Body."]))
-        self.assertEqual((["name: a"], 3), frontmatter.split(["---\r", "name: a", "---\r", "Body."]))
-        self.assertIsNone(frontmatter.split(["---x", "name: a", "---"]))
+        self.assertEqual((["name: a"], 3), split_lines(["--- \t", "name: a", "---\t ", "Body."]))
+        self.assertEqual((["name: a"], 3), split_lines(["---\r", "name: a", "---\r", "Body."]))
+        self.assertIsNone(split_lines(["---x", "name: a", "---"]))
         for separator in ("\x85", "\u2028", "\u2029"):
             with self.subTest(separator=f"U+{ord(separator):04X}"):
-                self.assertIsNone(frontmatter.split([f"---{separator}", "name: a", "---", "Body."]))
+                self.assertIsNone(split_lines([f"---{separator}", "name: a", "---", "Body."]))
                 self.assertEqual(
                     (["name: a", f"---{separator}", "more: b"], 5),
-                    frontmatter.split(["---", "name: a", f"---{separator}", "more: b", "---", "Body."]),
+                    split_lines(["---", "name: a", f"---{separator}", "more: b", "---", "Body."]),
                 )
                 with self.assertRaisesRegex(FrontmatterError, "not closed"):
-                    frontmatter.split(["---", "name: a", f"--- {separator}", "Body."])
+                    split_lines(["---", "name: a", f"--- {separator}", "Body."])
 
     def test_a_character_yaml_forbids_on_a_delimiter_line_is_refused(self) -> None:
         for character in ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x00"):
@@ -518,13 +524,51 @@ class DocumentTests(unittest.TestCase):
             ):
                 with self.subTest(character=f"U+{ord(character):04X}", line=number):
                     with self.assertRaises(FrontmatterError) as raised:
-                        frontmatter.split(lines)
+                        split_lines(lines)
                     self.assertEqual(
                         f"frontmatter delimiter on line {number} holds U+{ord(character):04X}, which YAML forbids",
                         str(raised.exception),
                     )
         with self.assertRaisesRegex(FrontmatterError, "line 1 holds U\\+000C"):
             frontmatter.parse("---\x0c\nname: a\n---\nBody.\n")
+
+    def test_a_frontmatter_line_a_lone_carriage_return_ends_is_refused(self) -> None:
+        # YAML and Claude Code break a line at a lone CR, but Codex splits a SKILL.md's lines at LF and CRLF alone and
+        # finds no frontmatter in such a file, so it is refused rather than read as one runtime reads it.
+        lines = ["---", "name: a", "description: b", "---", "Body.", ""]
+        for number in range(1, 5):
+            ends = ["\n"] * (len(lines) - 1)
+            ends[number - 1] = "\r"
+            text = "".join(line + end for line, end in zip(lines, ends, strict=False)) + lines[-1]
+            expected = (
+                f"frontmatter line {number} ends with a carriage return alone, which Codex does not read as a line "
+                "break; end the line with LF or CRLF"
+            )
+            with tempfile.TemporaryDirectory() as temporary:
+                path = Path(temporary) / "With Spaces" / "SKILL.md"
+                path.parent.mkdir()
+                path.write_bytes(text.encode())
+                for name, reader in (
+                    ("parse", lambda text=text: frontmatter.parse(text)),
+                    ("read", lambda path=path: frontmatter.read(path)),
+                    ("document_lines", lambda text=text: frontmatter.document_lines(text)),
+                ):
+                    with self.subTest(line=number, reader=name):
+                        with self.assertRaises(FrontmatterError) as raised:
+                            reader()
+                        self.assertEqual(expected, str(raised.exception))
+
+    def test_a_lone_carriage_return_outside_the_frontmatter_is_read_as_a_break(self) -> None:
+        # The body is Markdown, which CommonMark breaks at a lone CR as YAML does; a document with no frontmatter, or
+        # one never closed, has no frontmatter for any runtime.
+        for text, keys in (
+            ("---\nname: a\n---\nBody.\rMore.\r", ["name"]),
+            ("---\r\nname: a\r\n---\r\nBody.\r", ["name"]),
+            ("Body.\rMore.\r---\rname: a\r---\r", []),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(keys, frontmatter.parse(text).keys())
+                self.assertEqual(text_lines(text), frontmatter.document_lines(text))
 
     def test_a_line_breaks_only_where_yaml_breaks_one(self) -> None:
         # str.splitlines also breaks at U+0085, U+2028, and U+2029, which YAML 1.2 reads as text, so a key after one
@@ -587,7 +631,7 @@ class DocumentTests(unittest.TestCase):
             with self.assertRaisesRegex(FrontmatterError, "cannot be read"):
                 frontmatter.read(path)
             with (
-                mock.patch.object(Path, "read_text", side_effect=PermissionError(13, "Permission denied")),
+                mock.patch.object(Path, "read_bytes", side_effect=PermissionError(13, "Permission denied")),
                 self.assertRaises(FrontmatterError) as raised,
             ):
                 frontmatter.read(path)

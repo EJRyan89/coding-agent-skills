@@ -202,7 +202,7 @@ def render(logical: str, content: bytes, variables: list[str]) -> bytes:
     # Lines end where YAML ends one, at CR, LF, and CRLF, so a delimiter after a lone CR closes the frontmatter.
     lines, breaks = lines_and_breaks(text)
     try:
-        head = frontmatter.split(lines) if suffix == ".md" else None
+        head = frontmatter.split(frontmatter.document_lines(text)) if suffix == ".md" else None
     except frontmatter.FrontmatterError:
         head = None
     if head is None:

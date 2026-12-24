@@ -279,7 +279,7 @@ def frontmatter_block(text: str | None) -> list[str] | None:
     if text is None:
         return None
     try:
-        found = frontmatter.split(text_lines(text))
+        found = frontmatter.split(frontmatter.document_lines(text))
     except frontmatter.FrontmatterError:
         return text_lines(text)
     return found[0] if found else []
@@ -290,7 +290,7 @@ def frontmatter_value(text: str | None, key: str) -> object:
     if text is None:
         return None
     try:
-        found = frontmatter.split(text_lines(text))
+        found = frontmatter.split(frontmatter.document_lines(text))
         return frontmatter.Frontmatter(found[0]).value(key) if found else None
     except frontmatter.FrontmatterError:
         return UNREADABLE

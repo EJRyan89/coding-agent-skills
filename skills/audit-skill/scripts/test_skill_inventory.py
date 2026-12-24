@@ -635,6 +635,30 @@ class ToolsTests(TemporaryTestCase):
         self.assertEqual(0, code, error)
         return lines
 
+    def test_a_frontmatter_line_a_lone_carriage_return_ends_fails_the_audit(self) -> None:
+        # Codex reads no frontmatter in such a file, so the audit fails rather than read it as Claude Code alone does.
+        lines = ["---", "name: a", "description: Run.", "---", "Body."]
+        for number in range(1, 5):
+            with self.subTest(line=number):
+                text = "".join(line + ("\r" if index == number else "\n") for index, line in enumerate(lines, 1))
+                skill = write(self.root / "SKILL.md", text)
+                code, printed, error = run("tools", str(skill))
+                self.assertEqual(
+                    (
+                        1,
+                        "",
+                        [
+                            f"FAILED {skill.as_posix()}: frontmatter line {number} ends with a carriage return "
+                            "alone, which Codex does not read as a line break; end the line with LF or CRLF"
+                        ],
+                    ),
+                    (code, error, printed[-1:]),
+                )
+
+    def test_a_lone_carriage_return_in_the_body_is_a_line_break(self) -> None:
+        lines = self.tools("---\r\nallowed-tools: Read\r\n---\nBody.\rUse Bash here.\r")
+        self.assertIn("ALLOWED Read", lines)
+
     def test_allowed_tools_formats_and_model(self) -> None:
         cases = {
             'allowed-tools: ["Bash", "Read"]\nmodel: "haiku"': ["MODEL haiku", "ALLOWED Bash", "ALLOWED Read"],

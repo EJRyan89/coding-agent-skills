@@ -95,7 +95,6 @@ from dotnet_solution import FileRefused
 from flat_text import single_line
 from path_containment import posix_within
 from removed_statements import added_lines
-from text_lines import text_lines
 from unified_diff import FileDiff, read_files
 
 # The variables a review sets for a condition.
@@ -501,7 +500,7 @@ def _state(folder: str, added: set[str]) -> str:
 def frontmatter_lines(root: Path, folder: str) -> range:
     """The frontmatter's lines of the skill's SKILL.md, its delimiters included, or none."""
     text = skill_inventory.require_text(root / folder / "SKILL.md", skill_inventory.SnapshotReader(root / folder))
-    found = frontmatter.split(text_lines(text))
+    found = frontmatter.split(frontmatter.document_lines(text))
     return range(1, found[1] + 1) if found is not None else range(0)
 
 

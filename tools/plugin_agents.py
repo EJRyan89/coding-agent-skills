@@ -157,7 +157,7 @@ def plugin_agent(text: str) -> tuple[str, dict[str, Node]]:
     an agent without hooks comes back as it is, with none."""
     # Lines end where YAML ends one, at CR, LF, and CRLF, and each kept line keeps the break it was written with.
     lines, breaks = lines_and_breaks(text)
-    found = frontmatter.split(lines)
+    found = frontmatter.split(frontmatter.document_lines(text))
     if found is None:
         return text, {}
     head, _ = found
