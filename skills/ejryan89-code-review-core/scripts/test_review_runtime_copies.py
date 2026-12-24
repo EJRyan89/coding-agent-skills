@@ -1,5 +1,6 @@
-"""suite_copies_differ, pinned: which of a pull request's snapshot copies of the files the skill-audit condition
-measures with differ from the deployed ones, each copy judged by its place before any read."""
+"""suite_condition_files and suite_copies_differ, pinned: the core modules the skill-audit condition measures with,
+followed through every import from either core, and which of a pull request's snapshot copies of those files differ
+from the deployed ones, each copy judged by its place before any read."""
 
 from __future__ import annotations
 
@@ -112,3 +113,44 @@ class SuiteCopiesDifferTests(unittest.TestCase):
         shutil.rmtree(self.source / "skills")
         self.source.mkdir(exist_ok=True)
         self.assertIsNone(self.differs())
+
+
+class SuiteConditionCoreModuleTests(unittest.TestCase):
+    """The core modules a suite condition's scripts import, directly or through a module of either core, each taken
+    from the first core that has it, as the owner's sys.path finds it, by its `suite:` reference, sorted."""
+
+    def test_every_core_module_the_owner_reaches_is_named_once_from_the_first_core_holding_it(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        owner = root / "deployed skills" / "audit-skill" / "scripts"
+        owner.mkdir(parents=True)
+        (owner / "review_input.py").write_bytes(b"import os\n")
+        # A standard-library module and a name no core holds are skipped.
+        (owner / "skill_inventory.py").write_bytes(b"import json\nimport alpha\n")
+        (owner / "audit_findings.py").write_bytes(b"import nowhere_to_be_found\n")
+        review_core, skill_core = root / "review core", root / "skill core"
+        modules = {
+            review_core / "alpha.py": b"import beta\n",
+            review_core / "shared.py": b"# the code-review core's\n",
+            # Reached only through alpha, a module of the other core.
+            skill_core / "beta.py": b"import shared\n",
+            skill_core / "shared.py": b"# the skill core's\n",
+        }
+        for path, text in modules.items():
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(text)
+        cores = (("ejryan89-code-review-core", review_core), ("ejryan89-skill-core", skill_core))
+        with (
+            mock.patch.object(skill_roots, "SKILLS_ROOT", root / "deployed skills"),
+            mock.patch.object(review_runtime, "SUITE_CORES", cores),
+        ):
+            files = review_runtime.suite_condition_files("suite:skill-audit")
+        self.assertEqual(
+            [
+                ("suite:ejryan89-code-review-core/scripts/alpha.py", review_core / "alpha.py"),
+                ("suite:ejryan89-code-review-core/scripts/shared.py", review_core / "shared.py"),
+                ("suite:ejryan89-skill-core/scripts/beta.py", skill_core / "beta.py"),
+            ],
+            [(name, path) for name, path in files.items() if not name.startswith("suite:audit-skill/")],
+        )
