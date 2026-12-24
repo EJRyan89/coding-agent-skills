@@ -1797,6 +1797,9 @@ COPILOT_FILES = (
     COPILOT_LSP,
     COPILOT_MCP_CONFIG,
 )
+# .github/prompts is not among them: GitHub's prompt-file tutorial says prompt files are only available in VS Code,
+# Visual Studio, and JetBrains IDEs, so none shows Copilot CLI
+# (https://docs.github.com/en/copilot/tutorials/customization-library/prompt-files/your-first-prompt-file).
 COPILOT_FOLDERS = (".github/agents", ".github/skills", COPILOT_EXTENSIONS, COPILOT_PROJECT_SKILLS)
 
 
