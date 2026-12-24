@@ -120,23 +120,23 @@ REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
 == U+0085 alone on a line inside a value
 REFUSED FrontmatterError: "frontmatter line 2 is not a 'key: value' line"
 == CR before a key
-REFUSED FrontmatterError: "frontmatter line 2 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
+REFUSED LoneCarriageReturnError: "frontmatter line 2 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR after a key's colon
-REFUSED FrontmatterError: "frontmatter line 2 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
+REFUSED LoneCarriageReturnError: "frontmatter line 2 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR before a comment
-REFUSED FrontmatterError: "frontmatter line 2 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
+REFUSED LoneCarriageReturnError: "frontmatter line 2 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR before a value's dash
-REFUSED FrontmatterError: "frontmatter line 2 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
+REFUSED LoneCarriageReturnError: "frontmatter line 2 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR leading a continued line
-REFUSED FrontmatterError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
+REFUSED LoneCarriageReturnError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR after a continued line's indentation
-REFUSED FrontmatterError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
+REFUSED LoneCarriageReturnError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR leading a sequence item
-REFUSED FrontmatterError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
+REFUSED LoneCarriageReturnError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR after a sequence item's indentation
-REFUSED FrontmatterError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
+REFUSED LoneCarriageReturnError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR indenting a block scalar's line
-REFUSED FrontmatterError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
+REFUSED LoneCarriageReturnError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == CR alone on a line inside a value
 "description": "a\nb"
 == form feed before a key
@@ -212,9 +212,9 @@ REFUSED FrontmatterError: "frontmatter delimiter on line 1 holds U+000C, which Y
 == value: a repeated key
 "name": REFUSED FrontmatterError: "name appears more than once"
 == a lone CR ending the opening delimiter
-REFUSED FrontmatterError: "frontmatter line 1 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
+REFUSED LoneCarriageReturnError: "frontmatter line 1 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == a lone CR ending the closing delimiter
-REFUSED FrontmatterError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
+REFUSED LoneCarriageReturnError: "frontmatter line 3 ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or CRLF"
 == #3730 U+00A0 after a sequence item's indentation
 "key": REFUSED FrontmatterError: "key: a plain value starting with U+00A0, a blank YAML reads as text, is not supported"
 == #3730 U+00A0 after a folded line's indentation
