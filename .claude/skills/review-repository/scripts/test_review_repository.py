@@ -252,6 +252,9 @@ OUTSIDE_THE_BOUNDARY = {
         "blanks those comments only to read CLAUDE.md's headings"
     ),
     f"{SKILL_CORE}/frontmatter.py": "reads the frontmatter of a reviewer skill from the trusted commit",
+    f"{SKILL_CORE}/module_closure.py": (
+        "reads the imports of the deployed suite's own scripts, which review_runtime hashes, never a snapshot file"
+    ),
     f"{SKILL_CORE}/link_destinations.py": (
         "reads link destinations in text it is given, opening and starting nothing; each importer judges the path"
     ),

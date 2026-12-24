@@ -223,7 +223,9 @@ class CrossSkillContractTests(unittest.TestCase):
                 "    importlib.import_module(module)\n"
                 "print(json.dumps({name: getattr(module, '__file__', None) for name, module in sys.modules.items()}))\n"
             )
-            run = subprocess.run([sys.executable, "-B", "-c", program], capture_output=True, text=True, check=True)
+            run = subprocess.run(
+                [sys.executable, "-B", "-c", program], capture_output=True, encoding="utf-8", check=True
+            )
             loaded = {
                 f"suite:{cores[folder]}/scripts/{module}.py"
                 for module, location in json.loads(run.stdout).items()
