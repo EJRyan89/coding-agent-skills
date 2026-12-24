@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import git_worktrees
-from git_client import GitClient, GitError, output_line, output_lines
+from git_client import GitClient, GitError, nul_fields, output_line, output_lines
 from tree_reader import TreeReader, TreeRefused
 
 # Turns off the index refresh a working-tree diff otherwise writes back under the index's lock.
@@ -78,7 +78,8 @@ class _Record:
 
 def changed_since(client: GitClient, directory: str | Path, commit: str, *pathspecs: str) -> list[Change]:
     """Each path in the checkout at `directory` that differs from `commit`, or is untracked, named from the checkout's
-    top and limited to `pathspecs`, each read from the top, sorted by path."""
+    top and limited to `pathspecs`, each read from the top, sorted by path. A GitError when either listing is cut short,
+    its last field with no NUL after it, or a record does not read as git's raw form."""
     scope = [f"{git_worktrees.TOP}{pathspec}" for pathspec in pathspecs]
     listing = client.output(
         [*NO_REFRESH, "diff", "--raw", "-z", "--no-abbrev", "--no-renames", commit, "--", *scope],
@@ -92,7 +93,7 @@ def changed_since(client: GitClient, directory: str | Path, commit: str, *pathsp
 
 
 def _records(listing: str) -> list[_Record]:
-    fields = listing.removesuffix("\0").split("\0") if listing else []
+    fields = nul_fields(listing, "git diff")
     if len(fields) % 2:
         raise GitError(f"unreadable diff record: {fields[-1]!r} names no path")
     records: list[_Record] = []

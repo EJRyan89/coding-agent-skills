@@ -336,6 +336,15 @@ class FailureTests(unittest.TestCase):
                     changed_since(client, "/checkout", "base")
                 self.assertIn("diff record", str(raised.exception))
 
+    def test_a_listing_cut_short_in_its_last_path_raises_rather_than_listing_the_path_it_was_cut_to(self) -> None:
+        whole = f":100644 100644 {'1' * 40} {'2' * 40} M\0src/kept.py\0"
+        for listing in (whole[:-1], whole + f":100644 100644 {'1' * 40} {'2' * 40} M\0src/cut"):
+            with self.subTest(listing):
+                client, _ = answering({"diff": GitResult(0, listing, ""), "ls-files": GitResult(0, "", "")})
+                with self.assertRaises(GitError) as raised:
+                    changed_since(client, "/checkout", "base")
+                self.assertIn("git diff printed a listing this cannot read", str(raised.exception))
+
     def test_a_submodule_entry_in_the_unhashed_shape_is_kept_and_nothing_is_hashed(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             # A regular file where the submodule's folder was, so only the mode can keep it from being hashed.
