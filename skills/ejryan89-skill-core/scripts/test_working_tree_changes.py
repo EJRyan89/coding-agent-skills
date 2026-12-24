@@ -56,7 +56,11 @@ class RepositoryTestCase(unittest.TestCase):
         for name in names:
             path = self.repository / name
             moved = path.lstat().st_mtime + 7
-            os.utime(path, (moved, moved), follow_symlinks=False)
+            if os.utime in os.supports_follow_symlinks:
+                os.utime(path, (moved, moved), follow_symlinks=False)
+            else:
+                # Windows' os.utime cannot set a link's own times, and no test there touches a link.
+                os.utime(path, (moved, moved))
 
     def index(self) -> bytes:
         return (self.repository / ".git" / "index").read_bytes()
@@ -166,9 +170,6 @@ class ChangedFileTests(RepositoryTestCase):
         )
         self.assertEqual(self.refreshing(), [change.path for change in found])
 
-    @unittest.skipIf(
-        sys.platform == "win32", "Windows checkouts set core.fileMode false, so git reads no executable bit"
-    )
     def test_an_untracked_sidecar_macos_writes_is_no_change_and_any_other_dot_underscore_file_is(self) -> None:
         # The AppleDouble header and the bytes after it, as macOS writes a sidecar on a FAT or exFAT volume.
         sidecar = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
@@ -188,6 +189,9 @@ class ChangedFileTests(RepositoryTestCase):
         found = changed_since(GitClient(), self.repository / "src", "HEAD", "*.cs")
         self.assertEqual([Change("?", "new.cs"), Change("M", "src/kept.cs"), Change("?", "src/new.cs")], found)
 
+    @unittest.skipIf(
+        sys.platform == "win32", "Windows checkouts set core.fileMode false, so git reads no executable bit"
+    )
     def test_a_mode_change_alone_is_listed(self) -> None:
         (self.repository / "text.txt").chmod(0o755)
         self.assertEqual([Change("M", "text.txt")], self.listed())
