@@ -11,7 +11,6 @@ Finding format, severities, and output modes for the audit engine.
 - Ordering
 - Output Formats: Markdown (default), Relay (for the skill), JSON (for CI integration)
 - Manual-Verification Warnings
-- No Remediation
 
 ## Report Envelope
 
@@ -199,7 +198,3 @@ These are emitted per surface when static validation is insufficient:
 | Copilot CLI/app, cloud agent, or code review targeted | Repository settings, organization policy, authentication, model availability, runtime enablement, and actual use cannot be verified statically |
 | Code review targeted | Instructions, agents, and skills come from the PR head; this is not a trusted-base or trusted-ref review contract |
 | Generator scope is not safely derivable | Editable manifest scope can suppress checks; report is `manifest-declared-only` |
-
-## No Remediation
-
-`generated-layout.md` describes the generated files the checks expect.

@@ -81,6 +81,6 @@ The generator writes none of the runtimes' own project configuration, so the aud
 | Claude Code | `.claude/agents/**/*.md` | Each subagent's `name` and `description`, and its tools, model, and hooks |
 | Codex | `.agents/skills/*/agents/openai.yaml` | Whether a user-only skill sets `policy.allow_implicit_invocation: false` |
 | Codex | `.codex/config.toml` | Its `approval_policy`, `default_permissions` beside `sandbox_mode` or `[sandbox_workspace_write]`, and the keys Codex reads only from user-level config |
-| Codex | `.codex/hooks.json`, the `[hooks]` tables of `.codex/config.toml` | Each hook's event, shape, and timeout |
+| Codex | `.codex/hooks.json`, the `[hooks]` tables of `.codex/config.toml` | Each hook's event, shape, matcher, and timeout |
 | Codex | `.codex/agents/*.toml` | Each custom agent's required fields and the session settings it cannot set |
 | Codex | `.codex/rules/*.rules` | Each `prefix_rule`'s pattern and decision |
