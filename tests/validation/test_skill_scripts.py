@@ -3616,22 +3616,16 @@ class CheckerCommandFixtures(unittest.TestCase):
                     self.assertIn(expected, " ".join(problems))
 
     def test_a_script_analyzer_run_without_its_settings_is_refused(self) -> None:
-        runner = "SCRIPT_ANALYZER_RUN = 'Invoke-ScriptAnalyzer -Path $t -Severity Warning, Error'\n"
-        self.assertEqual(
-            [
-                "tests/validation/shell_targets.py: SCRIPT_ANALYZER_RUN runs PSScriptAnalyzer without -Settings @{}, "
-                "so a settings file beside a target or in the working folder is read"
-            ],
-            self.problems({"tests/validation/shell_targets.py": runner}),
-        )
-
-    def test_the_runner_s_settings_are_read_in_the_case_written(self) -> None:
         # PowerShell takes a parameter's name in any case, but the policy reads the runner's settings as written, so
-        # they written in another case are refused, which fails closed.
-        for settings, refused in (("-Settings @{}", False), ("-settings @{}", True), ("-SETTINGS @{}", True)):
+        # they written in another case are refused, which fails closed, and the exact settings pass.
+        for settings, refused in (
+            ("", True),
+            ("-Settings @{} ", False),
+            ("-settings @{} ", True),
+            ("-SETTINGS @{} ", True),
+        ):
             with self.subTest(settings=settings):
-                runner = f"SCRIPT_ANALYZER_RUN = 'Invoke-ScriptAnalyzer -Path $t {settings} -Severity Warning, Error'\n"
-                problems = self.problems({"tests/validation/shell_targets.py": runner})
+                runner = f"SCRIPT_ANALYZER_RUN = 'Invoke-ScriptAnalyzer -Path $t {settings}-Severity Warning, Error'\n"
                 self.assertEqual(
                     [
                         "tests/validation/shell_targets.py: SCRIPT_ANALYZER_RUN runs PSScriptAnalyzer without "
@@ -3639,7 +3633,7 @@ class CheckerCommandFixtures(unittest.TestCase):
                     ]
                     if refused
                     else [],
-                    problems,
+                    self.problems({"tests/validation/shell_targets.py": runner}),
                 )
 
     def test_a_runner_reached_through_an_alias_the_reader_cannot_resolve_is_refused(self) -> None:
