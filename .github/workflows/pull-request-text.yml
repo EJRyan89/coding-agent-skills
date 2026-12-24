@@ -77,6 +77,8 @@ jobs:
         run: |
           if [ "$BASE" != success ]; then
             echo "::error::The base check did not pass: $BASE."
+            echo "======================================================================"
+            echo "FAILED Pull request base"
             exit 1
           fi
 

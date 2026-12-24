@@ -1994,6 +1994,8 @@ TEXT_WORKFLOW_FIXTURE = (
     "        run: |\n"
     '          if [ "$BASE" != success ]; then\n'
     '            echo "::error::The base check did not pass: $BASE."\n'
+    '            echo "======================================================================"\n'
+    '            echo "FAILED Pull request base"\n'
     "            exit 1\n"
     "          fi\n"
     "      - name: Check out source\n        uses: actions/checkout@x\n        with:\n"
@@ -2140,6 +2142,8 @@ class TextWorkflowFixtures(unittest.TestCase):
                 TEXT_WORKFLOW_FIXTURE.replace('if [ "$BASE" != success ]', 'if [ "$BASE" = failure ]'),
                 script,
             ),
+            # The gate names the base check where the shepherd reads a failing check's name.
+            (TEXT_WORKFLOW_FIXTURE.replace('            echo "FAILED Pull request base"\n', ""), script),
             (
                 TEXT_WORKFLOW_FIXTURE.replace(
                     "        run: |\n", "        if: github.event.action != 'edited'\n        run: |\n"

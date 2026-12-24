@@ -3,8 +3,10 @@ Validation run started."""
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -15,9 +17,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests" / "validation"))
 
+import workflows
 from github_client import CommandResult, GitHubClient
 
+from deployer import platform_support
 from tests import pull_request_base
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -59,6 +64,7 @@ PROBE = (
     "if getattr(module, '__file__', None))\n"
     "print('\\n'.join(sorted(file.relative_to(root).as_posix() for file in files if file.is_relative_to(root))))\n"
 )
+SHEPHERD = REPOSITORY_ROOT / ".claude" / "skills" / "shepherd-pull-requests" / "scripts" / "shepherd_pull_requests.py"
 REPOSITORY = "example/project"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 TIMELINE = f"repos/{REPOSITORY}/issues/7/timeline?per_page=100"
@@ -318,3 +324,41 @@ def test_any_argument_is_a_usage_error_before_github_is_asked(
     assert raised.value.code == 2
     assert "unrecognized arguments" in capsys.readouterr().err
     assert answers.asked == []
+
+
+def shepherd_check(log: str) -> str | None:
+    """The check the shepherd names a red title and body check by, read from a job log as its judge_text reads it."""
+    sys.path.insert(0, str(SHEPHERD.parent))
+    specification = importlib.util.spec_from_file_location(SHEPHERD.stem, SHEPHERD)
+    assert specification is not None
+    assert specification.loader is not None
+    shepherd = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(shepherd)
+    check: str | None = shepherd.first_failing_check(shepherd.log_lines(log))
+    return check
+
+
+@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
+def test_a_base_check_that_did_not_pass_is_named_by_the_shepherd(result: str) -> None:
+    # The required job's gate step, read from the workflow as it runs, fails while the base job did not pass, and its
+    # log names the base check where the shepherd reads a failing check's name, so its DEFECT line names it too.
+    tree = workflows.read_workflow(
+        (REPOSITORY_ROOT / ".github" / "workflows" / "pull-request-text.yml").read_text(encoding="utf-8")
+    )
+    steps = workflows._steps(workflows._mapping(tree, "jobs", "title-and-body"))
+    (gate,) = [step for step in steps if step.get("name") == "Require the base check to pass"]
+    script = gate["run"]
+    assert isinstance(script, str), gate
+    bash = platform_support.find_bash()
+    if bash is None:
+        pytest.fail("Bash is a validation prerequisite")
+    completed = subprocess.run(
+        [bash, "-e", "-c", script],
+        env={**os.environ, "BASE": result},
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert completed.returncode == 1, completed
+    assert f"::error::The base check did not pass: {result}." in completed.stdout.splitlines()
+    assert shepherd_check(completed.stdout) == "Pull request base"

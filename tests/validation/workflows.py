@@ -1119,6 +1119,9 @@ TEXT_CONCURRENCY = {"group": "${{ github.workflow }}-${{ github.ref }}", "cancel
 TEXT_BASE_GATE = [
     'if [ "$BASE" != success ]; then',
     'echo "::error::The base check did not pass: $BASE."',
+    # The runner's rule and FAILED line, from which the shepherd names a failing check, so its DEFECT line names this.
+    'echo "======================================================================"',
+    'echo "FAILED Pull request base"',
     "exit 1",
     "fi",
 ]
