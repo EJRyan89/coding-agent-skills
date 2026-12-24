@@ -296,8 +296,8 @@ AUDIT_QUESTIONS = (
         "does the previous release's installed copy, which runs this deployer from the fast-forwarded clone, behave "
         "with it, and does each way out the documents name work for that first update? A route only the new copy can "
         "take is a finding, and the upgrade note must name the way past it, as the installed copy whose advice to "
-        "rerun with --unpin repeated its stop over a user's pin showed; the test #1607 proposes, the latest release's "
-        "installed update run against a newer clone, is what holds the answer",
+        "rerun with --unpin repeated its stop over a user's pin showed; tests/deployer/test_installed_update.py, "
+        "which runs the latest release's installed update against a clone of the current tree, holds the answer",
     ),
 )
 # A release or rotation finding's fields: the shared ones, and the question that found it.
@@ -1285,7 +1285,9 @@ def construct_of(git: GitClient, repository: Path, commit: str) -> tuple[list[st
     removed: list[str] = []
     added: set[str] = set()
     for batch in pathspec_batches(paths):
-        diff = git_output(git, repository, [*REMOVED_LINES_DIFF, f"{commit}^", commit, "--", *batch])
+        diff = git_output(
+            git, repository, [*REMOVED_LINES_DIFF, "--end-of-options", f"{commit}^", commit, "--", *batch]
+        )
         batch_removed, batch_added = removed_lines(diff)
         removed += batch_removed
         added |= batch_added

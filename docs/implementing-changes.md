@@ -3,7 +3,7 @@
 This is the implementation profile for this repository. The `implement-change` repository skill
 (`.claude/skills/implement-change/`) carries the generic procedure and reads every repository-specific fact from the
 sections below. `tests/tools/test_implementing_changes_profile.py` fails when a section goes missing or one it does
-not name appears. The skill that adds or changes a shipped skill, `change-skill`, builds on `implement-change`.
+not name appears. The skill that adds or changes a skill, shipped under `skills/` or repository-only under `.claude/skills/`, `change-skill`, builds on `implement-change`.
 
 ## Size gate
 
@@ -84,8 +84,8 @@ Locally, while the change takes shape, run what it directly touches:
    stops exporting. The strict runs are the ones continuous integration fails, so run that line rather than `mypy` on
    a file or the roots together.
 4. Once the title and the body are written, the checks that read them, and only those. Given without `-k`,
-   `--changed`, `--full`, or `--shard`, `--pr-title` and `--pr-body` limit the run to the title, closing-line,
-   upgrade-note, forms-considered, silent-revert, and known-failure closing checks, start no suite, and say so:
+   `--changed`, `--full`, or `--shard`, `--pr-title` and `--pr-body` limit the run to the pull-request checks, the policy classes
+   `PULL_REQUEST_POLICIES` in `tests/run_validation.py` collects, start no suite, and say so:
 
 ```powershell
 python -B tests/run_validation.py --pr-title '<title file>' --pr-body '<body file>'
@@ -206,7 +206,8 @@ with its base needs no local rerun, since continuous integration runs on the res
 
 The gates that call a model never run in continuous integration, so they stay with the author: a change to skill
 paths, `allowed-tools`, runtime adapters, or agents runs the `runtime-canary` repository skill, a change to a skill's
-prompt, description, model guidance, or reviewer instructions runs `evaluate-skill` when the skill has scenarios, and a change to a
+prompt, description, model guidance, or reviewer instructions runs each `evaluate-skill` evaluation `change_skill.py gates` owes,
+the review evaluation of each skill with a review scenario, any but a trigger one, whose `skill_deps` reach a changed skill, and the trigger evaluation of a shipped skill whose description is new or changed, and a change to a
 skill under `skills/` or `.claude/skills/` runs `audit-skill` on it. A canary run that started the real profile's
 installed copy of a skill, which no runtime keeps out of a model's reach, tested nothing: the canary prints it
 `UNCOUNTED`, runs the skill again, and judges only the last run, so the record holds every `UNCOUNTED` line beside the
@@ -290,7 +291,7 @@ runs those mutants alone, keeps every outcome CI gave the others, refuses any ot
 the one the mutants were made from, and a run whose gate recorded each mutant as its module's whole text, as an earlier
 release did, which only a new run of the gate replaces, writes its outcomes to `local-<leg>.json` beside the leg's as it goes, and prints
 the join's summary, naming the
-local run beside the leg, which the pull request's "Mutation survivors" comment then rules on as it would a CI run's.
+local run beside the leg, whose survivors are then ruled on as a CI run's are.
 Stopped partway, by Ctrl-C or by the machine, it keeps the outcomes it reached: its suites start in process groups of
 their own, so the interrupt reaches the gate alone and the mutants it was running end as they would have. Run it again
 and it resumes, running only what the stopped run left without a verdict, not run or errored, and its survivors and
@@ -308,9 +309,9 @@ documents or to suites that cannot reach the mutants, carries the verdict, while
 a suite that reaches them, runs the mutants again, as it must to show the kill. The summary of a finished run, or of
 the run a carried verdict names, is the record for the head it names: read it, and for a
 surviving mutant on a line the pull request changed that alters behavior a caller relies on, such as a refusal or a line
-a document or test treats as a contract, add the test that kills it, or name it with why it is equivalent, in the pull
-request's "Mutation survivors" comment once the gate has run, which may be after the merge, since the gate is not a
-required check and runs while the last `Validation` run does. A mutant that only changes text no reader depends on
+a document or test treats as a contract, add the test that kills it, or name it as equivalent, once the gate has run,
+which may be after the merge, since the gate is not a required check and runs while the last `Validation` run does,
+and copy no result into the pull request. A mutant that only changes text no reader depends on
 needs neither, and no kill ratio is copied anywhere.
 mutmut refuses Windows, so the mutants are made on Linux and run on a Linux leg for every module and on a Windows leg,
 which never runs mutmut, for each module whose behavior differs on Windows: `deployer/platform_support.py` and
@@ -548,9 +549,9 @@ issue. It reads them from `--pr-title <file>` and `--pr-body <file>` locally and
 integration, and passes when neither is given. The pull request that does the work removes the
 entry, which the suite then requires, and closes the issue. A run of its own,
 `python -B tests/known_failure_issues.py`, which loads no policy module but `tests/validation/known_failures.py`, whose
-query it runs, asks GitHub, through gh, whether each issue either list
-names is an open issue, and fails one that is not, one that is a pull request, or one gh cannot answer about; it asks
-nothing while both are empty. Continuous integration runs it in a job of its own on every run, the one job whose command is given the
+query it runs, asks GitHub, through gh, whether each issue the known
+failures, `PENDING`, and the fault drivers' `refusal_gaps` name is an open issue, and fails one that is not, one that is
+a pull request, or one gh cannot answer about; it asks nothing while every one of them is empty. Continuous integration runs it in a job of its own on every run, the one job whose command is given the
 run's read-only token, so no suite holds the token; locally it needs gh signed in only while an entry exists.
 
 Before `gh pr create`, run `git fetch origin main` and `git rebase origin/main`: onto `origin/main`, not the local
@@ -566,8 +567,8 @@ session governing the work, marks it ready with `gh pr ready <number>` and arms 
 once, while the last `Validation` run does. A push after that which changes a module the gate mutates gets the gate
 again: mark the pull request a draft and ready again, with `gh pr ready <number> --undo` and then `gh pr ready
 <number>`. A push that only merges the base or changes documents does not need it. Each surviving mutant the summary
-names is ruled on once the gate has run, which may be after the merge, in the pull request's "Mutation survivors"
-comment, as [Validation](#validation) says.
+names is ruled on once the gate has run, which may be after the merge, as [Validation](#validation) says: copy no
+result into the pull request.
 
 ## Documentation
 
@@ -576,7 +577,7 @@ Each fact has one owner; update the owner in the same change.
 | Document | Owns |
 |---|---|
 | `CLAUDE.md` | Architecture, safety rules, validation and pull request rules for every agent runtime, each stated once with a pointer to the section that holds how it is enforced. |
-| `docs/design.md` | Why the repository is built as it is: the trust model, the invariants, and each decision with its reason, date, and source, and what was declined. |
+| `docs/design.md` | Why the repository is built as it is: the trust model, the invariants, and each decision with its reason and source, and what was declined. |
 | `docs/skills.md` | Each skill's reference. Generated blocks come from `python tools/skill_reference.py --write`. |
 | `README.md` | The "Included skills" table and the front-door summary. |
 | `docs/adding-a-skill.md` | The skill contract. |

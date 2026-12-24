@@ -39,8 +39,8 @@ INSTALLED_SCRIPT = SKILLS / UPDATE / "scripts" / "update.sh"
 SOURCE = json.loads((REPOSITORY_ROOT / "source.json").read_text("utf-8"))
 # How a user pins the installed release by hand: with the tag's short name, or with its commit.
 PIN_FORMS = ("tag", "commit")
-# A path the script reaches in the clone, as it names one: "$CLONE/<path>". The update decision of 2026-10-22 in
-# docs/design.md states the one such path, deploy.py, and test_update_installed.sh holds the current script to it.
+# A path the script reaches in the clone, as it names one: "$CLONE/<path>". docs/design.md's decision on what the update
+# runs from the clone states the one such path, deploy.py, and test_update_installed.sh holds the current script to it.
 CLONE_PATH = re.compile(r"\$\{?CLONE\}?/([^\"'`)\s]+)")
 # Generous: a deployment of every skill, twice per update, on a slow runner.
 DEADLINE = 600

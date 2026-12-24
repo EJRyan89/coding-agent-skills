@@ -256,7 +256,7 @@ EXPRESSION_TOKEN = re.compile(
 READ_ONLY_SCOPES = frozenset({"read", "none"})
 # The one form in which a sanctioned step is given the token, for gh, and the permissions of a job that holds one:
 # reading the checkout and the issues, so the known-failure check can ask whether each entry's issue is open. A pinned
-# contract value of the 2026-10-29 decision in docs/design.md on what validation may reach.
+# contract value of docs/design.md's decision on what validation may reach.
 CREDENTIAL_VARIABLE = "GH_TOKEN"
 CREDENTIAL_VALUE = "${{ github.token }}"
 TOKEN_JOB_PERMISSIONS = {"contents": "read", "issues": "read"}
@@ -605,7 +605,7 @@ TOKEN_STEP_PERMISSIONS: dict[str, dict[str, str]] = {"runtime-changelogs.yml": {
 # NO_STORED_CREDENTIAL's: the pull request's merge commit, from which GitHub also reads the workflow, so the program the
 # step starts, every module it imports, and the job itself are the pull request's own, and only a fork's pull request is
 # held to a read-only token. docs/design.md's row on what validation may reach and the comment directly above the job
-# each state both, in these words. Pinned contract values of the 2026-11-01 refinement of that row.
+# each state both, in these words. Pinned contract values of that row.
 PULL_REQUEST_CODE_STATEMENT = (
     "on a pull request, the token reaches the code the pull request's merge commit holds at those paths"
 )

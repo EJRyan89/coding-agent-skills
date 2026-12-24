@@ -3539,7 +3539,18 @@ class Gate:
         selected = {}
         for module in modules:
             diff = self.git.output(
-                ["diff", "-U0", "--no-color", f"{self.base}...HEAD", "--", module], directory=self.root
+                [
+                    "diff",
+                    "-U0",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--end-of-options",
+                    f"{self.base}...HEAD",
+                    "--",
+                    module,
+                ],
+                directory=self.root,
             )
             lines = frozenset(changed_lines(diff))
             source = (tree / module).read_bytes().decode("utf-8")
