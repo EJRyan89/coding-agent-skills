@@ -2403,9 +2403,6 @@ class PytestScriptRootPolicy(unittest.TestCase):
     def test_the_interpreters_options_are_read_from_its_documented_catalogue_and_an_unknown_one_is_named(
         self,
     ) -> None:
-        # Python's command-line documentation: -c, -m, -W, -X, and --check-hash-based-pycs take a separate value.
-        self.assertEqual(frozenset({"-W", "-X", "--check-hash-based-pycs"}), suite_discovery.INTERPRETER_VALUE_OPTIONS)
-        self.assertEqual(("-m", "-c"), suite_discovery.INTERPRETER_PROGRAMS)
         for options in ('"--check-hash-based-pycs", "always"', '"-IB"', '"-Wdefault", "-Xdev"', '"-OO", "--version"'):
             source = self.BARE + textwrap.dedent(
                 f"""\

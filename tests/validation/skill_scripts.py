@@ -82,6 +82,7 @@ from python_checks import (
     reaches,
     sanctioned_problems,
 )
+from python_command_line import started_modules
 from python_names import TYPE_PARAMETERS
 from skill_roots import SKILL_CORE
 from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts, text_lines
@@ -4128,11 +4129,21 @@ CHECKER_SETTINGS = {
     "MYPY_ENVIRONMENT": ("mypy", "tests/validation/toolchain.py"),
 }
 CHECKER_PROGRAMS = frozenset({"shellcheck", "ruff", "mypy"})
+# mypy's package installs other programs that run its checks, dmypy, its daemon, and mypyc among them, and holds its
+# daemon as the module mypy.dmypy; each program named mypy-anything or dmypy is read as mypy, which fails closed.
+MYPY_PROGRAMS = ("mypy", "dmypy")
 # The checkers whose Python packages would run them in this process, past their runners and the settings they keep
 # out, and the one import of either outside a regression suite: the locator of the ruff program, which runs nothing.
 CHECKER_PACKAGES = frozenset({"mypy", "ruff"})
 CHECKER_IMPORTS = frozenset({("tests/validation/toolchain.py", "find_ruff")})
 SHELL_PROGRAMS = frozenset({"bash", "sh"})
+# bash's single-letter options, as its manual's Invocation section gives them: the letters of the set builtin, and -c,
+# -i, -l, -r, -s, and -D, which take no value, behind one dash in any bundle, and -o and -O, which take the next word
+# as an option's name. Its syntax check is -n, or -o noexec.
+BASH_SHORT_FLAGS = frozenset("abefhkmnptuvxBCEHPTcilrsD")
+BASH_VALUED_LETTERS = frozenset("oO")
+BASH_SYNTAX_CHECK = "n"
+BASH_SYNTAX_CHECK_OPTION = ("o", "noexec")
 # The one place a PowerShell script may run PSScriptAnalyzer, and the settings it must pass so that no settings file
 # beside a target or in the working folder is read.
 SCRIPT_ANALYZER_RUNNER = ("tests/validation/shell_targets.py", "SCRIPT_ANALYZER_RUN")
@@ -4161,23 +4172,55 @@ def _shell_text(node: ast.expr) -> str | None:
     return None
 
 
+def _checker_named(name: str) -> str | None:
+    """The checker of CHECKER_PROGRAMS a program or a module names, in any case, without .exe, and by its top package,
+    as `Ruff` and `mypy.dmypy` do, with every program of MYPY_PROGRAMS's names read as mypy; or None."""
+    top = platform_support.program_name(name).casefold().split(".")[0]
+    if top.startswith(MYPY_PROGRAMS):
+        return "mypy"
+    return top if top in CHECKER_PROGRAMS else None
+
+
+def _runs_bash_syntax_check(words: Sequence[str | None]) -> bool:
+    """Whether bash, given these words, may only check their script's syntax: -n alone or in a bundle of its letters, as
+    -en, or -o in such a bundle, as -eo, whose name, the next word or one after it, is noexec."""
+    for index, word in enumerate(words):
+        if word is None or not word.startswith("-") or word.startswith("--"):
+            continue
+        letters = word[1:]
+        if not letters or not set(letters) <= BASH_SHORT_FLAGS | BASH_VALUED_LETTERS:
+            continue
+        if BASH_SYNTAX_CHECK in letters:
+            return True
+        named = words[index + 1 : index + 1 + sum(letter in BASH_VALUED_LETTERS for letter in letters)]
+        valued = [letter for letter in letters if letter in BASH_VALUED_LETTERS]
+        if any(pair == BASH_SYNTAX_CHECK_OPTION for pair in zip(valued, named, strict=False)):
+            return True
+    return False
+
+
 def started_checkers(reader: CommandReader, call: ast.Call) -> set[str]:
-    """Each checker of CHECKER_RUNNERS a runner call may start: by the program it names, as `python -m ruff` or `-m
-    mypy` names one, as `bash -n` or `sh -n`, or in a script a shell is handed with -c, an f-string's included; and
-    UNREAD_BASH for Bash it hands a shell that the grammar refuses, which may start any."""
+    """Each checker of CHECKER_RUNNERS a runner call may start: by the program it names, in any case, as `ruff` or
+    `dmypy` names one, by the module Python's -m starts, as `-m ruff`, `-mruff`, or `-Im mypy` names one, as bash's
+    syntax check, `bash -n`, `sh -en`, or `bash -o noexec`, or in a script a shell is handed with -c, an f-string's
+    included; and UNREAD_BASH for Bash it hands a shell that the grammar refuses, which may start any. A program known
+    only at run time may be Python or a shell, so its words are read as either's, which fails closed."""
     programs = {name for _, name in reader.started(call)}
-    found = {name for name in programs if name in CHECKER_PROGRAMS or name.startswith(UNREAD_BASH)}
+    found = {name for name in programs if name.startswith(UNREAD_BASH)}
+    found |= {checker for name in programs if (checker := _checker_named(name)) is not None}
+    shells = {platform_support.program_name(name).casefold() for name in programs} & SHELL_PROGRAMS
     for argument in reader._command_arguments(call):
         if isinstance(argument, Unreadable):
             continue
         words = _literal_words(argument)
-        if "-n" in words and (programs & SHELL_PROGRAMS or not programs):
+        if (shells or not programs) and _runs_bash_syntax_check(words):
             found.add("bash -n")
-        found |= {module for word, module in itertools.pairwise(words) if word == "-m" and module in CHECKER_PROGRAMS}
+        found |= {checker for module in started_modules(words) if (checker := _checker_named(module)) is not None}
         if isinstance(argument, (ast.List, ast.Tuple)) and len(argument.elts) > 2 and words[1] == "-c":
             script = _shell_text(argument.elts[2])
             started = shell_commands(script) if script is not None else set()
-            found |= {name for name in started if name in CHECKER_PROGRAMS or name.startswith(UNREAD_BASH)}
+            found |= {name for name in started if name.startswith(UNREAD_BASH)}
+            found |= {checker for name in started if (checker := _checker_named(name)) is not None}
     return found
 
 
@@ -4196,6 +4239,10 @@ def checker_command_problems(root: Path, files: list[Path]) -> list[str]:
     names a runner's settings; each PSScriptAnalyzer run written outside SCRIPT_ANALYZER_RUNNER, and that runner without
     SCRIPT_ANALYZER_SETTINGS; and, under READABLE_COMMAND_ROOTS, each command whose program the reader cannot read where
     the module's COMMANDS_ALLOWED does not say why.
+
+    A start is read as its program reads its words, as started_checkers says, and PSScriptAnalyzer's command in any
+    case, as PowerShell resolves it. The runner's SCRIPT_ANALYZER_SETTINGS is read in the case written, so the runner
+    written with `-settings @{}` is refused, which fails closed.
 
     It holds an honest new caller, not code written to pass it: a name built at run time from pieces, such as
     "Invoke-Script" + "Analyzer", a `-c` script or a `-n` joined from strings, or `-m ruff` spread from a variable,
@@ -4295,7 +4342,9 @@ def _script_analyzer_problems(reader: CommandReader, name: str) -> list[str]:
     for node in ast.walk(reader.tree):
         text = node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
         # A string that is the command's name alone names it, as this policy does, and runs nothing.
-        if SCRIPT_ANALYZER_COMMAND not in text or text == SCRIPT_ANALYZER_COMMAND:
+        # PowerShell resolves a command's name in any case, so the name is read case-folded.
+        folded = text.casefold()
+        if SCRIPT_ANALYZER_COMMAND.casefold() not in folded or folded == SCRIPT_ANALYZER_COMMAND.casefold():
             continue
         if (name, reader.scope_names.get(id(node), MODULE_SCOPE)) == SCRIPT_ANALYZER_RUNNER:
             texts.append(text)
