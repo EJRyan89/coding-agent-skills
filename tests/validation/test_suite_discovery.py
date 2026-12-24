@@ -1676,6 +1676,10 @@ class PytestRootPolicy(unittest.TestCase):
             ('[sys.executable, "-mpytest", suite]', True),
             ('[sys.executable, "-Bm", "pytest", suite]', True),
             ("[sys.executable, '-IBmpytest', suite]", True),
+            ('[sys.executable, "-m", "pytest.__main__", suite]', True),
+            ('[sys.executable, "-mpytest.__main__", suite]', True),
+            ('[sys.executable, "-m", "pytest_cov", suite]', False),
+            ('[sys.executable, "-mpytest_cov", suite]', False),
             ('["git", "commit", "-am", "pytest"]', False),
             ('[sys.executable, "-W", "pytest", suite]', False),
         ):
@@ -1716,6 +1720,19 @@ class PytestRootPolicy(unittest.TestCase):
                     folder = tempfile.mkdtemp()
                     suite = Path(folder) / "test_child.py"
                     subprocess.run([sys.executable, "-IBmpytest", str(suite), "-q"], check=True)  # start
+                """,
+            # A module is read by its top package, as pytest.__main__ starts pytest.
+            "an argument list holding -m pytest.__main__": """\
+                def test_runs() -> None:
+                    folder = tempfile.mkdtemp()
+                    suite = Path(folder) / "test_child.py"
+                    subprocess.run([sys.executable, "-m", "pytest.__main__", "-q", str(suite)], check=True)  # start
+                """,
+            "an argument list holding -mpytest.__main__": """\
+                def test_runs() -> None:
+                    folder = tempfile.mkdtemp()
+                    suite = Path(folder) / "test_child.py"
+                    subprocess.run([sys.executable, "-mpytest.__main__", str(suite)], check=True)  # start
                 """,
             "a pytest.ini written only after the start": """\
                 def test_runs() -> None:

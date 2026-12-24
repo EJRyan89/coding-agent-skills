@@ -44,3 +44,9 @@ def started_modules(words: Sequence[str | None]) -> set[str]:
         if module:
             modules.add(module)
     return modules
+
+
+def started_packages(words: Sequence[str | None]) -> set[str]:
+    """The top package of each module started_modules reads, the package Python imports first, so `-m pytest.__main__`
+    starts pytest and `-m mypy.dmypy` mypy: the one reading by which a policy names what a -m starts."""
+    return {module.split(".")[0] for module in started_modules(words)}

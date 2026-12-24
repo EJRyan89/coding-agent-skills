@@ -60,3 +60,17 @@ def test_an_option_is_a_flag_when_it_takes_no_separate_value(option: str, flag: 
 )
 def test_started_modules_reads_m_as_the_interpreter_does(words: list[str | None], modules: set[str]) -> None:
     assert python_command_line.started_modules(words) == modules
+
+
+@pytest.mark.parametrize(
+    ("words", "packages"),
+    [
+        pytest.param(["python", "-m", "pytest.__main__"], {"pytest"}, id="a submodule's package"),
+        pytest.param(["python", "-mmypy.dmypy"], {"mypy"}, id="a joined submodule's package"),
+        pytest.param(["python", "-m", "pytest"], {"pytest"}, id="a package"),
+        pytest.param(["python", "-m", "pytest_cov"], {"pytest_cov"}, id="a package of its own"),
+        pytest.param(["python", "-m", None], set(), id="a module known only at run time"),
+    ],
+)
+def test_started_packages_reads_each_module_by_its_top_package(words: list[str | None], packages: set[str]) -> None:
+    assert python_command_line.started_packages(words) == packages

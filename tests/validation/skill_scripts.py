@@ -83,7 +83,7 @@ from python_checks import (
     reaches,
     sanctioned_problems,
 )
-from python_command_line import started_modules
+from python_command_line import started_packages
 from python_names import TYPE_PARAMETERS
 from skill_roots import SKILL_CORE
 from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts, text_lines
@@ -4216,7 +4216,7 @@ def started_checkers(reader: CommandReader, call: ast.Call) -> set[str]:
         words = _literal_words(argument)
         if (shells or not programs) and _runs_bash_syntax_check(words):
             found.add("bash -n")
-        found |= {checker for module in started_modules(words) if (checker := _checker_named(module)) is not None}
+        found |= {checker for package in started_packages(words) if (checker := _checker_named(package)) is not None}
         # A word known only at run time is read where it stands as a word that is no option, so the script a -c
         # runs may be an f-string.
         index = shell_script_index(["" if word is None else word for word in words[1:]])
@@ -4248,8 +4248,11 @@ def checker_command_problems(root: Path, files: list[Path]) -> list[str]:
     case, as PowerShell resolves it. The runner's SCRIPT_ANALYZER_SETTINGS is read in the case written, so the runner
     written with `-settings @{}` is refused, which fails closed.
 
-    A checker a launcher starts, as `uvx ruff`, `pipx run mypy`, or `uv run ruff`, is not named, a stated limit, since
-    no repository code starts one.
+    Stated limits, each a form no repository code writes: a checker a launcher starts, as `uvx ruff`, `pipx run mypy`,
+    or `uv run ruff`, is not named; nor is a syntax check by a shell other than bash and sh, as `dash -n` or `zsh -n`,
+    nor a `bash -n` inside the script a shell's -c runs. mypy's stub tools, `stubtest` and `stubgen`, are no check of
+    the repository under its settings and are not named as programs; `-m mypy.stubtest` is read by its top package as
+    mypy and refused, which fails closed.
 
     It holds an honest new caller, not code written to pass it: a name built at run time from pieces, such as
     "Invoke-Script" + "Analyzer", a `-c` script or a `-n` joined from strings, or `-m ruff` spread from a variable,

@@ -61,7 +61,7 @@ from python_command_line import (
     INTERPRETER_SHORT_FLAGS,
     INTERPRETER_VALUE_OPTIONS,
     interpreter_flag,
-    started_modules,
+    started_packages,
 )
 from shell_targets import run_bash_suite
 from skill_scripts import INTERPRETER, PATH_METHODS, STANDARD_STREAMS
@@ -1304,14 +1304,15 @@ def pytest_configuration_problems(root: Path) -> list[str]:
 # start wherever a suite calls it.
 PYTEST_COMMAND = "suite_discovery.pytest_command"
 # The text of a module that may start pytest: a call of pytest_command, or a command list holding `-m pytest`, as
-# Python reads -m, joined to the module or after short flags behind one dash, as `-mpytest` or `-Bm pytest`. The
+# Python reads -m, joined to the module or after short flags behind one dash, as `-mpytest` or `-Bm pytest`, and by
+# the module's top package, as `-m pytest.__main__`. The
 # pytest-root policy reads a suite whose text, or the text of a module it imports, holds one, and follows a call into
 # a module whose text holds one, a stated limit: a function that starts pytest only through a module that names
 # neither is not followed.
 PYTEST_MODULE = "pytest"
 PYTEST_START_TEXT = re.compile(
     rf"""pytest_command|["']-[{"".join(sorted(INTERPRETER_SHORT_FLAGS))}]*m"""
-    rf"""(?:{PYTEST_MODULE}["']|["']\s*,\s*["']{PYTEST_MODULE}["'])"""
+    rf"""(?:{PYTEST_MODULE}(?:\.[\w.]*)?["']|["']\s*,\s*["']{PYTEST_MODULE}(?:\.[\w.]*)?["'])"""
 )
 # The text of a suite that may run a repository script as a program, whose own pytest the policy reads too: the
 # interpreter's name, however the module imports or binds it, and a literal naming a Python file, which the path of a
@@ -1667,13 +1668,14 @@ def script_parser(tree: ast.Module) -> tuple[frozenset[str], bool]:
 def _pytest_operands(words: list[str | None]) -> int | None:
     """Where a command list that starts pytest through Python's -m gives pytest its first operand: after the word -m
     is joined to pytest in, as `-mpytest`, or after the pytest that follows -m's word, as `-m pytest` or `-Bm pytest`,
-    as started_modules reads -m; None when no word starts pytest."""
+    as started_packages reads -m, by the module's top package, as `-m pytest.__main__`; None when no word starts
+    pytest."""
     for index in range(len(words)):
-        alone = started_modules(words[index : index + 1])
+        alone = started_packages(words[index : index + 1])
         if PYTEST_MODULE in alone:
             return index + 1
         # The module a word's -m takes from the next word, leaving out one the next word starts by itself.
-        if PYTEST_MODULE in started_modules(words[index : index + 2]) - started_modules(words[index + 1 : index + 2]):
+        if PYTEST_MODULE in started_packages(words[index : index + 2]) - started_packages(words[index + 1 : index + 2]):
             return index + 2
     return None
 
