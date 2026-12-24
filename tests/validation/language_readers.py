@@ -72,6 +72,7 @@ from validation_support import (
     REPOSITORY_ROOT,
     CallableResolver,
     is_test_script,
+    nothing_read,
     python_trees,
     repository_files,
     scope_problems,
@@ -271,7 +272,7 @@ def language_reader_problems(root: Path, files: list[Path]) -> list[str]:
     file was read when none was, since a policy that read nothing found nothing."""
     read = reader_files(root, files)
     if not read:
-        return ["no Python file was read, so the language reader policy could not judge anything"]
+        return [nothing_read("Python file", "language reader")]
     problems: list[str] = []
     for _, name, tree in python_trees(read, root, problems):
         found = [

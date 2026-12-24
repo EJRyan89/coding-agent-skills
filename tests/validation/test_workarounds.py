@@ -11,8 +11,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -23,12 +24,15 @@ import catalogue_tests
 import python_reader
 import test_catalogue_tests
 from suite_discovery import PYTEST_ENVIRONMENT, PYTEST_INI, pytest_base, pytest_command
-from validation_support import write_fixture_tree
+from validation_support import nothing_read, write_fixture_tree
 from workarounds import (
     catalogue_test_problems,
     clock_problems,
+    empty_listing_problems,
     later_comment_problems,
+    listing_policies,
     not_read_problems,
+    policy_modules,
     skip_problems,
     user_problems,
 )
@@ -1734,3 +1738,153 @@ def test_a_table_policy_that_read_no_module_says_so(
         root = Path(temporary) / "repository with spaces"
         write_fixture_tree(root, dict.fromkeys(files, "def test_a():\n    pass\n"))
         assert policy(root, [root / name for name in files]) == [message]
+
+
+# The empty-listing policy calls each policy over a listing of files with an empty listing in a throwaway root.
+def _module(name: str, **members: object) -> ModuleType:
+    """A policy module named name holding members, each function one the module defines."""
+    module = ModuleType(name)
+    for key, value in members.items():
+        if callable(value):
+            value.__module__ = name
+        setattr(module, key, value)
+    return module
+
+
+def _passes(root: Path, files: list[Path]) -> list[str]:
+    return []
+
+
+def _refuses(root: Path, files: list[Path]) -> list[str]:
+    return [] if files else [nothing_read("file", "fixture")]
+
+
+def _raises(root: Path, files: list[Path]) -> list[str]:
+    raise ValueError("no listing")
+
+
+def _reads_configuration(root: Path, files: Sequence[Path] | None = None) -> list[str]:
+    return [f"{(root / 'pyproject.toml').read_text(encoding='utf-8').strip()} explains nothing"]
+
+
+def _three(root: Path, files: list[Path], strict: bool) -> list[str]:
+    return []
+
+
+def _named(path: Path, files: list[Path]) -> list[str]:
+    return []
+
+
+def _root_only(root: Path) -> list[str]:
+    return []
+
+
+def _words(root: Path, words: list[str]) -> list[str]:
+    return []
+
+
+def _iterable(root: Path, files: Iterable[Path] | None = None, *, limit: int = 1) -> list[str]:
+    return []
+
+
+@pytest.mark.parametrize(
+    ("members", "expected"),
+    [
+        pytest.param(
+            {"a_problems": _passes},
+            ["fixture.a_problems answers an empty listing with no problem"],
+            id="an empty success",
+        ),
+        pytest.param(
+            {"a_problems": _iterable},
+            ["fixture.a_problems answers an empty listing with no problem"],
+            id="an iterable listing with defaults",
+        ),
+        pytest.param({"a_problems": _refuses}, [], id="a refusal"),
+        pytest.param(
+            {"a_problems": _reads_configuration, "EMPTY_LISTING_SEEDS": {"a_problems": ("pyproject.toml",)}},
+            [],
+            id="a fixed file it reads, seeded",
+        ),
+        pytest.param(
+            {"a_problems": _passes, "EMPTY_LISTING_ALLOWED": {"a_problems": "an empty listing is right"}},
+            [],
+            id="an empty success sanctioned",
+        ),
+        pytest.param(
+            {"a_problems": _refuses, "EMPTY_LISTING_ALLOWED": {"a_problems": "stale"}},
+            ["fixture: EMPTY_LISTING_ALLOWED names a_problems, which refuses an empty listing"],
+            id="a stale allowance",
+        ),
+        pytest.param(
+            {"a_problems": _refuses, "EMPTY_LISTING_ALLOWED": {"b_problems": "stale"}},
+            ["fixture: EMPTY_LISTING_ALLOWED names b_problems, which is no policy over a listing of files"],
+            id="an allowance of no policy",
+        ),
+        pytest.param(
+            {"a_problems": _refuses, "EMPTY_LISTING_SEEDS": {"a_problems": ("missing.toml",)}},
+            ["fixture: EMPTY_LISTING_SEEDS names 'missing.toml' for a_problems, which is missing"],
+            id="a seed that is no file",
+        ),
+        pytest.param(
+            {"a_problems": _refuses, "EMPTY_LISTING_SEEDS": {"a_problems": ("tools",)}},
+            ["fixture: EMPTY_LISTING_SEEDS names 'tools' for a_problems, which is not a file"],
+            id="a seed that is a folder",
+        ),
+        pytest.param(
+            {"a_problems": _refuses, "EMPTY_LISTING_SEEDS": {"b_problems": ("pyproject.toml",)}},
+            ["fixture: EMPTY_LISTING_SEEDS names b_problems, which is no policy over a listing of files"],
+            id="a seed of no policy",
+        ),
+        pytest.param(
+            {
+                "a_problems": _three,
+                "b_problems": _named,
+                "c_problems": _root_only,
+                "d_problems": _words,
+                "listing": _passes,
+            },
+            [],
+            id="functions that are no policy over a listing",
+        ),
+    ],
+)
+def test_a_policy_that_passes_an_empty_listing_is_refused(
+    members: dict[str, object], expected: list[str], tmp_path: Path
+) -> None:
+    write_fixture_tree(tmp_path, {"pyproject.toml": "mypy_path", "tools/x.py": ""})
+    problems = empty_listing_problems(tmp_path, [_module("fixture", **members)])
+    assert len(problems) == len(expected), problems
+    assert all(problem.startswith(start) for problem, start in zip(problems, expected, strict=True)), problems
+
+
+@pytest.mark.parametrize(
+    ("policy", "error"),
+    [
+        pytest.param(_raises, ValueError, id="a raise"),
+        pytest.param(_reads_configuration, FileNotFoundError, id="a fixed file it reads, not seeded"),
+    ],
+)
+def test_a_policy_that_raises_on_an_empty_listing_fails_the_check_by_its_name(
+    policy: Callable[..., list[str]], error: type[Exception], tmp_path: Path
+) -> None:
+    write_fixture_tree(tmp_path, {"pyproject.toml": "mypy_path"})
+    with pytest.raises(error) as raised:
+        empty_listing_problems(tmp_path, [_module("fixture", a_problems=policy)])
+    assert raised.value.__notes__ == [
+        "fixture.a_problems raised on an empty listing in a throwaway root; name each repository file it reads by a "
+        "fixed name in EMPTY_LISTING_SEEDS"
+    ]
+
+
+def test_a_policy_another_module_defines_is_not_called_as_this_one_s() -> None:
+    borrowed = _module("other", a_problems=_passes)
+    fixture = ModuleType("fixture")
+    fixture.a_problems = borrowed.a_problems  # type: ignore[attr-defined]  # a module imports another's policy
+    assert listing_policies(fixture) == []
+
+
+def test_the_policies_called_are_the_runner_s_policy_modules() -> None:
+    names = {module.__name__ for module in policy_modules(REPOSITORY_ROOT)}
+    assert {"python_checks", "workarounds", "skill_grants", "shell_targets"} <= names
+    assert "run_validation" not in names

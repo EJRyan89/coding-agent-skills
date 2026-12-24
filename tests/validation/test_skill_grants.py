@@ -9,6 +9,7 @@ import json
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -1126,3 +1127,42 @@ def test_a_grant_is_read_from_the_frontmatter_lines_yaml_reads(separator: str, t
             root_option_problems(tmp_path, repository_skill_files(tmp_path))
     else:
         assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == []
+
+
+# A policy whose own filter keeps nothing of its listing says it could judge nothing, rather than passing as a clean
+# listing does; the file each row lists is one its policy's filter leaves out, and None lists nothing.
+@pytest.mark.parametrize(
+    ("policy", "kept_out", "line"),
+    [
+        pytest.param(
+            skill_grants.skill_grant_problems,
+            None,
+            "no skill's SKILL.md was read, so the skill grant policy could not judge anything",
+            id="skill grant",
+        ),
+        pytest.param(
+            skill_grants.status_line_problems,
+            None,
+            "no skill's SKILL.md was read, so the status line policy could not judge anything",
+            id="status line",
+        ),
+        pytest.param(
+            skill_grants.description_problems,
+            None,
+            "no skill's SKILL.md was read, so the description policy could not judge anything",
+            id="description",
+        ),
+        pytest.param(
+            skill_grants.root_option_problems,
+            None,
+            "no repository skill's SKILL.md was read, so the --root grant policy could not judge anything",
+            id="root option",
+        ),
+    ],
+)
+def test_a_policy_whose_filter_keeps_nothing_of_its_listing_says_so(
+    policy: Callable[[Path, list[Path]], list[str]], kept_out: str | None, line: str, tmp_path: Path
+) -> None:
+    if kept_out is not None:
+        write_fixture_tree(tmp_path, {kept_out: "x = 1\n"})
+    assert policy(tmp_path, [] if kept_out is None else [tmp_path / kept_out]) == [line]

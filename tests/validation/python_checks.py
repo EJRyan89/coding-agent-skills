@@ -96,6 +96,7 @@ from validation_support import (
     literal_lookups,
     module_allowance,
     module_imports,
+    nothing_read,
     parse_source,
     path_order,
     place_key,
@@ -327,6 +328,8 @@ RUFF_CONFIGURATION_FILES = frozenset({"ruff.toml", ".ruff.toml", "pyproject.toml
 def python_suppression_problems(root: Path, files: list[Path]) -> list[str]:
     """Each comment that turns a Python check off beyond one finding on its line, and each ruff configuration file
     other than the root's pyproject.toml."""
+    if not any(path.suffix == ".py" or path.name in RUFF_CONFIGURATION_FILES for path in files):
+        return [nothing_read("Python file or ruff configuration", "Python suppression")]
     found: list[str] = []
     for path in sorted(files, key=lambda path: path.relative_to(root).as_posix()):
         name = path.relative_to(root).as_posix()
@@ -400,10 +403,16 @@ def type_check_skipped_problems(root: Path, files: list[Path]) -> list[str]:
     """Each Python file under a root mypy checks that it would pass over: one in a folder named like a cache, an
     installed package, or a Node module, or in a folder whose name starts with a dot, which mypy never reads."""
     skill_scripts = skill_script_directories(root)
+    checked = [
+        (path, checked_from)
+        for path in sorted(files, key=lambda path: path.relative_to(root).as_posix())
+        if path.suffix == ".py" and (checked_from := type_check_root(root, path, skill_scripts)) is not None
+    ]
+    if not checked:
+        return [nothing_read("Python file under a root mypy checks", "type-check-skipped")]
     problems: list[str] = []
-    for path in sorted(files, key=lambda path: path.relative_to(root).as_posix()):
-        checked_from = type_check_root(root, path, skill_scripts) if path.suffix == ".py" else None
-        if checked_from is None or path == checked_from:
+    for path, checked_from in checked:
+        if path == checked_from:
             continue
         relative = relative_within(path.parent, checked_from)
         skipped = [
@@ -425,6 +434,10 @@ def imports_a_sibling(path: Path, tree: ast.Module) -> bool:
         file_presence.is_present(path.parent / f"{found.module.split('.')[0]}.py", other_is_absent=True)
         for found in module_imports(tree)
     )
+
+
+# mypy_path_problems reads pyproject.toml by its name before its listing, so the empty-listing probe gives it a copy.
+EMPTY_LISTING_SEEDS = {"mypy_path_problems": ("pyproject.toml",)}
 
 
 def mypy_path_problems(root: Path, files: list[Path]) -> list[str]:
@@ -713,6 +726,8 @@ def process_environment_problems(root: Path, files: list[Path]) -> list[str]:
     neither a without_repository_variables call nor a name its function binds only to one."""
     problems: list[str] = []
     paths = [path for path in claim_files(root, files) if path.relative_to(root).as_posix() != PROCESS_RUNNER]
+    if not paths:
+        return [nothing_read("non-test Python module under the claim roots", "process environment")]
     for _, name, tree in python_trees(paths, root, problems):
         resolver = CallableResolver(tree)
         starts = [
@@ -775,6 +790,8 @@ def link_test_problems(root: Path, files: list[Path]) -> list[str]:
     is_junction, or isjunction, or a read of st_file_attributes, which holds the reparse-point half of the test."""
     problems: list[str] = []
     paths = [path for path in claim_files(root, files) if path.relative_to(root).as_posix() != LINK_PROBE]
+    if not paths:
+        return [nothing_read("non-test Python module under the claim roots", "link test")]
     for _, name, tree in python_trees(paths, root, problems):
         aliases = import_aliases(tree)
         found = [
@@ -843,8 +860,11 @@ def _empty_string(node: ast.expr) -> bool:
 def option_default_problems(root: Path, files: list[Path]) -> list[str]:
     """Each add_argument that gives an option the default "" or the const "" and no OPTION_DEFAULT_ALLOWED entry
     sanctions, then each entry that sanctions nothing, and an allowance that is no dictionary of reasons."""
+    claimed = claim_files(root, files)
+    if not claimed:
+        return [nothing_read("non-test Python module under the claim roots", "option default")]
     problems: list[str] = []
-    for _, name, tree in python_trees(claim_files(root, files), root, problems):
+    for _, name, tree in python_trees(claimed, root, problems):
         allowed = module_allowance(tree, OPTION_DEFAULT_ALLOWANCE)
         if allowed is None:
             problems.append(f"{name}: {OPTION_DEFAULT_ALLOWANCE} must map each option to its reason")
@@ -950,7 +970,7 @@ def resolve_problems(root: Path, files: list[Path]) -> list[str]:
     ]
     if not paths:
         # No module read is no evidence that none resolves a path outside path_containment.
-        return ["could not measure: no module under the roots the resolve policy reads was given, so none was read"]
+        return [nothing_read("module under the roots it reads", "resolve")]
     held = frozenset(path.relative_to(root).as_posix() for path in files)
     for path, name, tree in python_trees(paths, root, problems):
         aliases, imported = import_aliases(tree), _names_bound_to_modules(tree, path, root, held)
@@ -2523,6 +2543,8 @@ def presence_problems(root: Path, files: list[Path]) -> list[str]:
     missing, that no PRESENCE_ALLOWED entry sanctions."""
     problems: list[str] = []
     paths = [path for path in claim_files(root, files) if path.relative_to(root).as_posix() not in PRESENCE_HOMES]
+    if not paths:
+        return [nothing_read("non-test Python module under the claim roots", "presence")]
     for _, name, tree in python_trees(paths, root, problems):
         aliases = import_aliases(tree)
         found = [
@@ -2789,8 +2811,11 @@ def _reasonless_failures(tree: ast.Module, aliases: dict[str, str]) -> Iterator[
 def reason_problems(root: Path, files: list[Path]) -> list[str]:
     """Each message that names a command's exit status without the reason it gave, and each handler of a failed read
     that answers with a message dropping the error's reason, that no REASON_ALLOWED entry sanctions."""
+    claimed = claim_files(root, files)
+    if not claimed:
+        return [nothing_read("non-test Python module under the claim roots", "reason")]
     problems: list[str] = []
-    for _, name, tree in python_trees(claim_files(root, files), root, problems):
+    for _, name, tree in python_trees(claimed, root, problems):
         aliases = import_aliases(tree)
         found = [
             (getattr(node, "lineno", 0), scope, f"{refusal}, or state why in {REASON_ALLOWANCE}")
@@ -2836,6 +2861,8 @@ def json_parse_problems(root: Path, files: list[Path]) -> list[str]:
     JSON_PARSE_ALLOWED entry sanctions."""
     problems: list[str] = []
     paths = [path for path in claim_files(root, files) if path.relative_to(root).as_posix() != JSON_READER]
+    if not paths:
+        return [nothing_read("non-test Python module under the claim roots", "json parse")]
     for _, name, tree in python_trees(paths, root, problems):
         aliases = import_aliases(tree)
         found = [
@@ -3196,6 +3223,8 @@ def int_parse_problems(root: Path, files: list[Path]) -> list[str]:
     function the module gives an add_argument as its type, that no INT_PARSE_ALLOWED entry sanctions."""
     problems: list[str] = []
     paths = [path for path in claim_files(root, files) if path.relative_to(root).as_posix() != WHOLE_NUMBER_READER]
+    if not paths:
+        return [nothing_read("non-test Python module under the claim roots", "int parse")]
     use = (
         "call ejryan89-skill-core's whole_number.argument, or seconds_option.positive_seconds for a time, as the "
         f"option's type, or state why in {INT_PARSE_ALLOWANCE}"
@@ -3508,7 +3537,7 @@ def json_write_problems(root: Path, files: list[Path]) -> list[str]:
     paths = [path for path in claim_files(root, files) if path.relative_to(root).as_posix() != JSON_WRITER]
     if not paths:
         # No module read is no evidence that none writes JSON outside the writer.
-        return [f"could not measure: no module the claims read was given, so no {JSON_DUMPS} write was looked for"]
+        return [nothing_read("module the claims read", f"{JSON_DUMPS} write")]
     remedy = (
         "; call ejryan89-skill-core's json_writer, the one writer of JSON, which refuses NaN and a lone surrogate at "
         f"the write, or state why in {JSON_WRITE_ALLOWANCE}"
@@ -3640,7 +3669,7 @@ def encoding_problems(root: Path, files: list[Path]) -> list[str]:
     paths = [path for path in files if path.suffix == ".py" and under(path.relative_to(root).as_posix(), FORMAT_ROOTS)]
     if not paths:
         # No module read is no evidence that every text open names its encoding.
-        return ["could not measure: no Python under the format roots was given, so no text open was looked for"]
+        return [nothing_read("Python file under the format roots", "encoding")]
     remedy = (
         " without an encoding, which reads the locale's before Python 3.15 and UTF-8 from it; pass encoding=, "
         f'"locale" where the locale\'s is meant, or state why in {ENCODING_ALLOWANCE}'
@@ -3985,10 +4014,13 @@ def ctypes_declaration_problems(root: Path, files: list[Path]) -> list[str]:
     """Each call of a ctypes foreign function whose module does not assign that library's function both argtypes and
     restype, argtypes excepted for a function every call gives no arguments, and each foreign function the module hands
     out other than by calling it without both, that no CTYPES_ALLOWED entry sanctions."""
+    claimed = claim_files(root, files)
+    if not claimed:
+        return [nothing_read("non-test Python module under the claim roots", "ctypes declaration")]
     problems: list[str] = []
     models = [
         (name, tree, _ForeignLibraries(tree, CallableResolver(tree)))
-        for _, name, tree in python_trees(claim_files(root, files), root, problems)
+        for _, name, tree in python_trees(claimed, root, problems)
     ]
     inherited = _InheritedLibraries(models)
     for name, tree, libraries in models:
@@ -4209,8 +4241,11 @@ def _discarded_runner(call: ast.Call, resolver: CallableResolver, clients: _GitC
 def discarded_result_problems(root: Path, files: list[Path]) -> list[str]:
     """Each expression statement that discards a process runner's result, which no RESULT_DISCARD_ALLOWED entry
     sanctions."""
+    claimed = claim_files(root, files)
+    if not claimed:
+        return [nothing_read("non-test Python module under the claim roots", "discarded result")]
     problems: list[str] = []
-    trees = [(name, tree) for _, name, tree in python_trees(claim_files(root, files), root, problems)]
+    trees = [(name, tree) for _, name, tree in python_trees(claimed, root, problems)]
     classes = git_client_classes(trees)
     for name, tree in trees:
         resolver = CallableResolver(tree)
@@ -4543,8 +4578,11 @@ def _may_name_status(name: ast.expr) -> bool:
 
 def git_status_problems(root: Path, files: list[Path]) -> list[str]:
     """Each read of a git result's exit status outside git_client.py that no GIT_STATUS_ALLOWED entry sanctions."""
+    claimed = claim_files(root, files)
+    if not claimed:
+        return [nothing_read("non-test Python module under the claim roots", "git status")]
     problems: list[str] = []
-    trees = [(name, tree) for _, name, tree in python_trees(claim_files(root, files), root, problems)]
+    trees = [(name, tree) for _, name, tree in python_trees(claimed, root, problems)]
     producers = git_result_producers(trees)
     classes = git_client_classes(trees)
     for name, tree in trees:
@@ -4587,8 +4625,11 @@ def names_gh_limit(word: str) -> bool:
 
 def gh_limit_problems(root: Path, files: list[Path]) -> list[str]:
     """Each `--limit` a module passes gh outside github_client.py that no GH_LIMIT_ALLOWED entry sanctions."""
+    claimed = claim_files(root, files)
+    if not claimed:
+        return [nothing_read("non-test Python module under the claim roots", "gh limit")]
     problems: list[str] = []
-    for _, name, tree in python_trees(claim_files(root, files), root, problems):
+    for _, name, tree in python_trees(claimed, root, problems):
         if name == GH_LIMIT_OWNER:
             continue
         found = [
@@ -5189,8 +5230,11 @@ def _git_output_trims(tree: ast.Module) -> list[tuple[int, str, str]]:
 def git_separator_problems(root: Path, files: list[Path]) -> list[str]:
     """Each name listing without -z, each git format whose fields a byte other than NUL joins, and each trim or split
     of git's output on any whitespace, outside git_client.py, that no GIT_SEPARATOR_ALLOWED entry sanctions."""
+    claimed = claim_files(root, files)
+    if not claimed:
+        return [nothing_read("non-test Python module under the claim roots", "git separator")]
     problems: list[str] = []
-    for _, name, tree in python_trees(claim_files(root, files), root, problems):
+    for _, name, tree in python_trees(claimed, root, problems):
         if name == GIT_SEPARATOR_OWNER:
             continue
         # GitClient.names adds -z itself, so neither its call nor a list it is given is read.
@@ -5310,6 +5354,8 @@ def untracked_listing_problems(root: Path, files: list[Path]) -> list[str]:
     that does not call file_presence.untracked_sidecars, that no UNTRACKED_ALLOWED entry sanctions."""
     problems: list[str] = []
     paths = [path for path in claim_files(root, files) if path.relative_to(root).as_posix() not in UNTRACKED_HOMES]
+    if not paths:
+        return [nothing_read("non-test Python module under the claim roots", "untracked listing")]
     for _, name, tree in python_trees(paths, root, problems):
         aliases = import_aliases(tree)
         nodes = list(scoped_nodes(tree.body))
@@ -5448,8 +5494,11 @@ def _line_split(node: ast.Call, bound: frozenset[str]) -> str | None:
 def line_split_problems(root: Path, files: list[Path]) -> list[str]:
     """Each splitlines() of anything but plain bytes, and each split at "\\n" of text an author writes, outside
     text_lines.py, that no LINE_SPLIT_ALLOWED entry sanctions."""
+    claimed = claim_files(root, files)
+    if not claimed:
+        return [nothing_read("non-test Python module under the claim roots", "line split")]
     problems: list[str] = []
-    for _, name, tree in python_trees(claim_files(root, files), root, problems):
+    for _, name, tree in python_trees(claimed, root, problems):
         if name == LINE_SPLIT_OWNER:
             continue
         authored = _authored_names(tree)
@@ -6066,10 +6115,13 @@ def output_split_problems(root: Path, files: list[Path]) -> list[str]:
     """Each split of a program's output at a character other than a line feed, outside text_lines.py and
     git_client.py, that no OUTPUT_SPLIT_ALLOWED entry sanctions, and each OUTPUT_SOURCES entry that names no function
     or one no call reads."""
+    claimed = claim_files(root, files)
+    if not claimed:
+        return [nothing_read("non-test Python module under the claim roots", "output split")]
     problems: list[str] = []
     modules = {
         name: (tree, CallableResolver(tree))
-        for _, name, tree in python_trees(claim_files(root, files), root, problems)
+        for _, name, tree in python_trees(claimed, root, problems)
         if name not in OUTPUT_SPLIT_OWNERS
     }
     outputs = _module_outputs(modules)
@@ -6242,8 +6294,11 @@ def _built_fact_words(tree: ast.Module, constants: Mapping[str, ast.expr]) -> se
 def fact_split_problems(root: Path, files: list[Path]) -> list[str]:
     """Each split of a fact line the module builds, read back into fields after a startswith() test of its word, that
     no FACT_SPLIT_ALLOWED entry sanctions."""
+    claimed = claim_files(root, files)
+    if not claimed:
+        return [nothing_read("non-test Python module under the claim roots", "fact split")]
     problems: list[str] = []
-    for _, name, tree in python_trees(claim_files(root, files), root, problems):
+    for _, name, tree in python_trees(claimed, root, problems):
         # The value of each name the module's top level binds once, which a startswith() given the name tests.
         constants = {
             bound: values[0] for bound, values in _module_values(tree).items() if len(values) == 1 and values[0]
@@ -6432,8 +6487,11 @@ def _returncode_beside_none(node: ast.Compare, errors: set[str], bound: set[str]
 def git_answered_problems(root: Path, files: list[Path]) -> list[str]:
     """Each read of a GitError's returncode that takes no exit code for git not running, outside git_client.py, that
     no GIT_ANSWERED_ALLOWED entry sanctions."""
+    claimed = claim_files(root, files)
+    if not claimed:
+        return [nothing_read("non-test Python module under the claim roots", "git answered")]
     problems: list[str] = []
-    for _, name, tree in python_trees(claim_files(root, files), root, problems):
+    for _, name, tree in python_trees(claimed, root, problems):
         if name == GIT_STATUS_OWNER:
             continue
         reads = _none_returncode_reads(tree, import_aliases(tree))
@@ -6541,8 +6599,11 @@ def _unbounded_time_option(call: ast.Call, resolver: CallableResolver) -> tuple[
 def time_option_problems(root: Path, files: list[Path]) -> list[str]:
     """Each add_argument that reads an option naming a time with type=float or type=int, which no TIME_OPTION_ALLOWED
     entry sanctions."""
+    claimed = claim_files(root, files)
+    if not claimed:
+        return [nothing_read("non-test Python module under the claim roots", "time option")]
     problems: list[str] = []
-    for _, name, tree in python_trees(claim_files(root, files), root, problems):
+    for _, name, tree in python_trees(claimed, root, problems):
         resolver = CallableResolver(tree)
         found = [
             (

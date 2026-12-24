@@ -61,6 +61,7 @@ from validation_support import (
     find_fences,
     is_shell_script,
     is_test_script,
+    nothing_read,
     prose_code_spans,
     python_trees,
     relative,
@@ -131,17 +132,27 @@ def _shell_units(path: Path) -> list[tuple[str, int, str]]:
     ]
 
 
+def markdown_read(root: Path, path: Path) -> bool:
+    """Whether the fence policies read a file: Markdown outside tests/fixtures, which are other trees."""
+    return path.suffix.casefold() == ".md" and not path.relative_to(root).as_posix().startswith("tests/fixtures/")
+
+
 def unclosed_fence_problems(root: Path, files: list[Path]) -> list[str]:
     """Report each fence a Markdown file opens and never closes, outside tests/fixtures, which are other trees.
 
     One left open runs to the end of what holds it, so GitHub shows the rest of the file as code and every reader of
     fences reads it as the fence's body, which is rarely what its author meant.
     """
+    read = [
+        path
+        for path in sorted(files, key=lambda found: found.relative_to(root).as_posix())
+        if markdown_read(root, path)
+    ]
+    if not read:
+        return [nothing_read("Markdown file outside tests/fixtures", "unclosed fence")]
     problems: list[str] = []
-    for path in sorted(files, key=lambda found: found.relative_to(root).as_posix()):
+    for path in read:
         name = path.relative_to(root).as_posix()
-        if path.suffix.casefold() != ".md" or name.startswith("tests/fixtures/"):
-            continue
         lines = LINE_BREAK.split(path.read_text(encoding="utf-8", errors="replace"))
         problems += [
             f"{name}:{fence.opener + 1} opens a {fence.language or 'plain'} fence it never closes; close it"
@@ -159,11 +170,16 @@ def unknown_fence_label_problems(root: Path, files: list[Path]) -> list[str]:
     ShellCheck, PSScriptAnalyzer, and the rules for executable fences among them, so a fence a reader runs would reach
     no check under a label none of them knows.
     """
+    read = [
+        path
+        for path in sorted(files, key=lambda found: found.relative_to(root).as_posix())
+        if markdown_read(root, path)
+    ]
+    if not read:
+        return [nothing_read("Markdown file outside tests/fixtures", "unknown fence label")]
     problems: list[str] = []
-    for path in sorted(files, key=lambda found: found.relative_to(root).as_posix()):
+    for path in read:
         name = path.relative_to(root).as_posix()
-        if path.suffix.casefold() != ".md" or name.startswith("tests/fixtures/"):
-            continue
         lines = LINE_BREAK.split(path.read_text(encoding="utf-8", errors="replace"))
         problems += [
             f"{name}:{fence.opener + 1} opens "
@@ -719,16 +735,25 @@ SUPPRESS_MESSAGE = re.compile(r"\bSuppressMessage(?:Attribute)?\s*\(", re.IGNORE
 SHELL_CONFIGURATION_FILES = frozenset({".shellcheckrc", "shellcheckrc", "psscriptanalyzersettings.psd1"})
 
 
+# The files whose shell units the suppression policy reads.
+SHELL_SUPPRESSION_SUFFIXES = frozenset({".sh", ".bash", ".ps1", ".md"})
+
+
 def shell_suppression_problems(root: Path, files: list[Path]) -> list[str]:
     """Each ShellCheck disable directive in a Bash file or a Markdown Bash fence, each SuppressMessageAttribute in a
     .ps1 file or a Markdown PowerShell fence, and each ShellCheck or PSScriptAnalyzer configuration file."""
+    if not any(
+        path.name.casefold() in SHELL_CONFIGURATION_FILES or path.suffix.casefold() in SHELL_SUPPRESSION_SUFFIXES
+        for path in files
+    ):
+        return [nothing_read("shell, PowerShell, or Markdown file or shell check configuration", "shell suppression")]
     found: list[str] = []
     for path in sorted(files, key=lambda path: path.relative_to(root).as_posix()):
         name = path.relative_to(root).as_posix()
         if path.name.casefold() in SHELL_CONFIGURATION_FILES:
             found.append(f"{name} configures {'ShellCheck' if 'shellcheck' in path.name else 'PSScriptAnalyzer'}")
             continue
-        if path.suffix.casefold() not in {".sh", ".bash", ".ps1", ".md"}:
+        if path.suffix.casefold() not in SHELL_SUPPRESSION_SUFFIXES:
             continue
         for context, start, text in _shell_units(path):
             pattern, what = (
@@ -856,7 +881,7 @@ def shell_presence_problems(root: Path, files: list[Path]) -> list[str]:
         key=lambda path: path.relative_to(root).as_posix(),
     )
     if not scripts:
-        return ["could not measure: no skill's Bash script was given, so no presence test was read"]
+        return [nothing_read("skill's Bash script", "shell presence")]
     for path in scripts:
         name = path.relative_to(root).as_posix()
         try:
@@ -1073,7 +1098,7 @@ def shell_portability_problems(root: Path, files: list[Path]) -> list[str]:
         key=lambda path: path.relative_to(root).as_posix(),
     )
     if not scripts:
-        return ["could not measure: no shell script was given, so no Bash was read for macOS's Bash and tools"]
+        return [nothing_read("shell script", "macOS shell portability")]
     for path in scripts:
         name = path.relative_to(root).as_posix()
         try:

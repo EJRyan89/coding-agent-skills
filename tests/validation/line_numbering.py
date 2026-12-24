@@ -59,6 +59,7 @@ from python_checks import COMPREHENSIONS, LINE_SPLIT_OWNER, claim_files, resolve
 from validation_support import (
     REPOSITORY_ROOT,
     import_aliases,
+    nothing_read,
     python_trees,
     qualified_name,
     repository_files,
@@ -312,7 +313,7 @@ def line_numbering_problems(root: Path, files: list[Path]) -> list[str]:
     sanctions, and that no module was read when none was, since a policy that read nothing found nothing."""
     read = claim_files(root, files)
     if not read:
-        return ["no Python module was read, so the line-numbering policy could not judge anything"]
+        return [nothing_read("Python module", "line-numbering")]
     problems: list[str] = []
     for _, name, tree in python_trees(read, root, problems):
         problems += sanctioned_problems(name, tree, LINE_COUNT_ALLOWANCE, list(_found(name, tree)))

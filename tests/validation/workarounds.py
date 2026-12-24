@@ -91,20 +91,26 @@ from __future__ import annotations
 
 import ast
 import functools
+import importlib
 import inspect
 import re
+import shutil
 import stat
+import tempfile
 import unittest
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
+from types import ModuleType
 
 import catalogue_tests
+import file_presence
 import python_reader
 from duplication import DUPLICATION_ROOTS
 from memoized_walk import MemoizedWalk
 from path_containment import posix_within
 from python_checks import FORMAT_ROOTS, ISSUE_REFERENCE_EXCLUDED, file_comments
 from python_names import type_parameter_names
+from suite_discovery import policy_module_files
 from suite_names import is_suite_name
 from validation_support import (
     MODULE_SCOPE,
@@ -113,6 +119,7 @@ from validation_support import (
     import_aliases,
     is_test_script,
     module_allowance,
+    nothing_read,
     python_trees,
     qualified_name,
     repository_files,
@@ -260,7 +267,7 @@ def skip_problems(root: Path, files: list[Path]) -> list[str]:
     that read nothing found nothing."""
     paths = sorted((path for path in files if checked(root, path)), key=lambda path: path.relative_to(root).as_posix())
     if not paths:
-        return ["no Python file was read, so the SKIP_ALLOWED policy could not judge anything"]
+        return [nothing_read("Python file", ALLOWANCE)]
     problems: list[str] = []
     for _, name, tree in python_trees(paths, root, problems):
         allowance = module_allowance(tree, ALLOWANCE)
@@ -302,7 +309,7 @@ def not_read_problems(root: Path, files: list[Path]) -> list[str]:
     that no module was read when none was, since a policy that read nothing found nothing."""
     modules = table_modules(root, files)
     if not modules:
-        return ["no module was read, so the NOT_READ policy could not judge anything"]
+        return [nothing_read("module", NOT_READ_TABLE)]
     problems: list[str] = []
     for _, name, tree in python_trees(modules, root, problems):
         if module_allowance(tree, NOT_READ_TABLE) is None:
@@ -341,7 +348,7 @@ def catalogue_test_problems(root: Path, files: list[Path]) -> list[str]:
     no module was read when none was, since a policy that read nothing found nothing."""
     modules = table_modules(root, files)
     if not modules:
-        return ["no module was read, so the CATALOGUE_TESTS policy could not judge anything"]
+        return [nothing_read("module", CATALOGUE_TESTS_TABLE)]
     problems: list[str] = []
     suites = {path.relative_to(root).as_posix() for path in files if path.suffix == ".py" and is_suite_name(path.name)}
     for _, name, tree in python_trees(modules, root, problems):
@@ -474,7 +481,7 @@ def later_comment_problems(root: Path, files: list[Path]) -> list[str]:
     since a policy that read nothing found nothing."""
     paths = sorted((path for path in files if checked(root, path)), key=lambda path: path.relative_to(root).as_posix())
     if not paths:
-        return ["no Python file was read, so the later-comment policy could not judge anything"]
+        return [nothing_read("Python file", "later-comment")]
     problems: list[str] = []
     for path in paths:
         name = path.relative_to(root).as_posix()
@@ -768,6 +775,10 @@ def _holds_a_duration(node: ast.AST, reading: _ClockReading, kinds: dict[str, st
 INDIRECTION_ALLOWED = {
     "_message_position": "reads the signature of the unittest.TestCase assertion a call names, to find where it "
     "takes its message, and runs no code by its name",
+    "policy_modules": "imports each policy module by the name POLICY_MODULES gives it in the runner, the module the "
+    "runner itself imports, so the empty-listing policy calls the policies the runner runs",
+    "listing_policies": "reads the functions a policy module defines, which the empty-listing policy exists to call",
+    "_module_table": "reads a policy module's own EMPTY_LISTING_ALLOWED or EMPTY_LISTING_SEEDS table by its name",
 }
 
 
@@ -820,7 +831,7 @@ def clock_problems(root: Path, files: list[Path]) -> list[str]:
     was read when none was."""
     paths = [path for path, _ in runner_files(root, files)]
     if not paths:
-        return ["no suite or helper module was read, so the clock policy could not judge anything"]
+        return [nothing_read("suite or helper module", "clock")]
     problems: list[str] = []
     for _, name, tree in python_trees(paths, root, problems):
         problems += [
@@ -1064,7 +1075,7 @@ def user_problems(root: Path, files: list[Path]) -> list[str]:
         (path, suite) for path, suite in runner_files(root, files) if path.relative_to(root).as_posix() != PROBE_HOME
     ]
     if not read:
-        return ["no suite or helper module was read, so the user policy could not judge anything"]
+        return [nothing_read("suite or helper module", "user")]
     problems: list[str] = []
     suites = {path for path, suite in read if suite}
     for path, name, tree in python_trees([path for path, _ in read], root, problems):
@@ -1081,6 +1092,118 @@ def user_problems(root: Path, files: list[Path]) -> list[str]:
                 f"{PROBE}, or set a mode every user is refused or granted alike"
                 for line, mode in mode_denials(tree, resolver)
             ]
+    return problems
+
+
+# A policy over a listing of files reads what its own filter keeps of it, and one whose filter kept nothing found
+# nothing, so it says so in place of the pass a clean listing gets. Each module-level function of a policy module
+# whose name ends _problems, whose first parameter is root, whose second is a list, Sequence, or Iterable of Path, and
+# whose every later parameter has a default is called with an empty listing in a throwaway root. A policy that takes
+# only root walks the repository itself and is not called, nor one whose listing names no Path in its annotation.
+# A module states an empty answer that is right beside the code, as EMPTY_LISTING_ALLOWED = {function: reason}, and
+# each repository file a policy reads by its fixed name before its listing as EMPTY_LISTING_SEEDS =
+# {function: (path, ...)}, which the probe copies from the checkout into the throwaway root.
+EMPTY_LISTING_ALLOWANCE = "EMPTY_LISTING_ALLOWED"
+EMPTY_LISTING_SEEDS = "EMPTY_LISTING_SEEDS"
+POLICY_SUFFIX = "_problems"
+PATH_LISTING = re.compile(
+    r"(?:list|(?:collections\.abc\.|typing\.)?(?:Sequence|Iterable))\[(?:pathlib\.)?Path\](?: \| None)?"
+)
+
+
+def policy_modules(root: Path) -> list[ModuleType]:
+    """The policy modules the runner runs in its own process, from POLICY_MODULES in the runner, each imported by its
+    name, as the runner imports it."""
+    return [importlib.import_module(path.stem) for path in policy_module_files(root)[1:]]
+
+
+def _annotation(annotation: object) -> str:
+    return annotation if isinstance(annotation, str) else repr(annotation)
+
+
+def listing_policies(module: ModuleType) -> list[tuple[str, Callable[..., object]]]:
+    """Each policy over a listing of files that a module defines, by its name, in the module's order."""
+    found: list[tuple[str, Callable[..., object]]] = []
+    for name, value in vars(module).items():
+        if not (name.endswith(POLICY_SUFFIX) and inspect.isfunction(value) and value.__module__ == module.__name__):
+            continue
+        parameters = list(inspect.signature(value).parameters.values())
+        if (
+            len(parameters) >= 2
+            and parameters[0].name == "root"
+            and PATH_LISTING.fullmatch(_annotation(parameters[1].annotation))
+            and all(parameter.default is not inspect.Parameter.empty for parameter in parameters[2:])
+        ):
+            found.append((name, value))
+    return found
+
+
+def _empty_listing_answer(root: Path, policy: Callable[..., object], seeds: Iterable[str]) -> object:
+    """What a policy answers an empty listing with, in a throwaway root that holds only its seeds."""
+    with tempfile.TemporaryDirectory(prefix="empty-listing-") as temporary:
+        probe = Path(temporary)
+        for seed in seeds:
+            (probe / seed).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(root / seed, probe / seed)
+        return policy(probe, [])
+
+
+def _module_table(module: ModuleType, table: str) -> dict[str, object]:
+    value = vars(module).get(table, {})
+    return value if isinstance(value, dict) else {}
+
+
+def empty_listing_problems(root: Path, modules: Iterable[ModuleType] | None = None) -> list[str]:
+    """Each policy over a listing of files, in the runner's policy modules or the modules given, that answers an empty
+    listing with no problem, the answer a listing it read in full and found clean gets, unless its module's
+    EMPTY_LISTING_ALLOWED states why, and each entry of either table that sanctions nothing. A policy that raises
+    there raises out of this, with a note naming it, so the check fails rather than passes."""
+    problems: list[str] = []
+    for module in policy_modules(root) if modules is None else modules:
+        allowed = _module_table(module, EMPTY_LISTING_ALLOWANCE)
+        seeds = _module_table(module, EMPTY_LISTING_SEEDS)
+        policies = dict(listing_policies(module))
+        where = module.__name__
+        for name, policy in policies.items():
+            named = seeds.get(name, ())
+            files = [named] if isinstance(named, str) else list(named) if isinstance(named, tuple | list) else []
+            refusals = [
+                (
+                    seed,
+                    "is no repository path" if not isinstance(seed, str) else file_presence.refusal_reason(root / seed),
+                )
+                for seed in files
+            ]
+            refused = next(((seed, reason) for seed, reason in refusals if reason is not None), None)
+            if refused is not None:
+                problems.append(f"{where}: {EMPTY_LISTING_SEEDS} names {refused[0]!r} for {name}, which {refused[1]}")
+                continue
+            try:
+                answer = _empty_listing_answer(root, policy, files)
+            except Exception as error:
+                # A raise is no answer; it fails the check, naming the policy, rather than passing for one.
+                error.add_note(
+                    f"{where}.{name} raised on an empty listing in a throwaway root; name each repository file it "
+                    f"reads by a fixed name in {EMPTY_LISTING_SEEDS}"
+                )
+                raise
+            if answer == [] and name not in allowed:
+                problems.append(
+                    f"{where}.{name} answers an empty listing with no problem, as it answers a listing it read and "
+                    "found clean; return validation_support.nothing_read once its filter keeps nothing, or state why "
+                    f"in {EMPTY_LISTING_ALLOWANCE}"
+                )
+            elif answer != [] and name in allowed:
+                problems.append(
+                    f"{where}: {EMPTY_LISTING_ALLOWANCE} names {name}, which refuses an empty listing, so the entry "
+                    "sanctions nothing"
+                )
+        problems += [
+            f"{where}: {table} names {name}, which is no policy over a listing of files"
+            for table, entries in ((EMPTY_LISTING_ALLOWANCE, allowed), (EMPTY_LISTING_SEEDS, seeds))
+            for name in entries
+            if name not in policies
+        ]
     return problems
 
 
@@ -1102,3 +1225,6 @@ class WorkaroundPolicies(unittest.TestCase):
 
     def test_repository_suites_read_no_user_and_set_no_mode_only_another_user_is_refused_unguarded(self) -> None:
         self.assertEqual([], user_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
+
+    def test_repository_policies_refuse_an_empty_listing_rather_than_pass_it(self) -> None:
+        self.assertEqual([], empty_listing_problems(REPOSITORY_ROOT))

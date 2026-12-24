@@ -13,6 +13,7 @@ from python_checks import FORMAT_ROOTS, sanctioned_problems
 from validation_support import (
     REPOSITORY_ROOT,
     import_aliases,
+    nothing_read,
     python_source,
     python_trees,
     qualified_name,
@@ -183,7 +184,7 @@ def literal_escape_problems(root: Path, files: list[Path]) -> list[str]:
     found nothing."""
     read = escape_files(root, files)
     if not read:
-        return ["no Python file was read, so the literal policy could not judge anything"]
+        return [nothing_read("Python file", "literal")]
     problems: list[str] = []
     for path, name, tree in python_trees(read, root, problems):
         lines = [line.encode("utf-8") for line in python_source(path).split("\n")]

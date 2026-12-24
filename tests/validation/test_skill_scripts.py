@@ -3590,9 +3590,10 @@ CHECKER_ROWS: dict[str, tuple[str, str | None]] = {
         "NAME = 'Invoke-ScriptAnalyzer'\n",
         None,
     ),
+    # A suite is no module the policy reads, so a listing of one alone says it read nothing.
     "tests/validation/test_expected.py": (
         "import subprocess\n\ndef test_it():\n    subprocess.run(['shellcheck', 'x.sh'])\n",
-        None,
+        "no Python module was read, so the checker command policy could not judge anything",
     ),
 }
 
@@ -3610,6 +3611,8 @@ class CheckerCommandFixtures(unittest.TestCase):
                 problems = self.problems({name: source})
                 if expected is None:
                     self.assertEqual([], problems)
+                elif expected.startswith("no Python module was read"):
+                    self.assertEqual([expected], problems)
                 else:
                     self.assertTrue(problems, "the policy reported nothing")
                     self.assertTrue(all(problem.startswith(f"{name}:") for problem in problems), problems)
