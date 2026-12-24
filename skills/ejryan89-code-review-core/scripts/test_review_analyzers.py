@@ -360,6 +360,13 @@ class InventoryTests(unittest.TestCase):
         paths = self.write({"App.csproj": f"<Project><ItemGroup>{references}</ItemGroup></Project>"})
         self.assertEqual(["ASYNCFIXER", "Foo.ANALYSER"], tool_names(inventory(self.root, paths)))
 
+    def test_analyzer_items_merge_only_as_nuget_compares_their_names(self) -> None:
+        # A long s is no s to NuGet's ordinal comparison, so these are two tools, while another ASCII case is one.
+        items = ("a/A\u017fyncFixer.dll", "b/AsyncFixer.dll", "c/ASYNCFIXER.dll")
+        analyzers = "".join(f'<Analyzer Include="{item}" />' for item in items)
+        paths = self.write({"App.csproj": f"<Project><ItemGroup>{analyzers}</ItemGroup></Project>"})
+        self.assertEqual(["A\u017fyncFixer", "AsyncFixer"], tool_names(inventory(self.root, paths)))
+
     def test_namespaced_legacy_properties_are_read(self) -> None:
         paths = self.write(
             {
@@ -823,6 +830,21 @@ class InventoryTests(unittest.TestCase):
         )
         self.assertEqual(ConfiguredRules(["QQ3000"], truncated=False), configured)
 
+    def test_a_rule_id_is_kept_when_the_compiler_lowers_it_to_an_identifier_and_kept_as_it_lowers_it(self) -> None:
+        # The compiler lowers the dotted capital I to i and the Kelvin sign to k, so these keys configure IDE0005 and
+        # KB1000; each is kept in the form the compiler reads it, so the plan holds ASCII identifiers alone.
+        paths = self.write(
+            {
+                ".editorconfig": (
+                    "[*.cs]\ndotnet_diagnostic.\u0130DE0005.severity = warning\n"
+                    "dotnet_diagnostic.\u212aB1000.severity = warning\n"
+                    "dotnet_diagnostic.\u017fA1000.severity = warning\n"
+                )
+            }
+        )
+        configured = inventory_with_rules(self.root, paths)[1]
+        self.assertEqual(ConfiguredRules(["ide0005", "kb1000"], truncated=False), configured)
+
     def test_configured_rules_are_not_capped_with_the_settings(self) -> None:
         lines = "".join(f"dotnet_diagnostic.CA{index:04d}.severity = none\n" for index in range(MAX_SETTINGS + 5))
         result, configured = inventory_with_rules(
@@ -892,10 +914,13 @@ class RuleOwnerTests(unittest.TestCase):
             with self.subTest(rule=rule):
                 self.assertEqual([], rule_owners(rule, self.LISTED))
         self.assertEqual([], rule_owners("IDE0005", ["Microsoft.CodeAnalysis.NetAnalyzers"]))
+        # NuGet keeps a long-s spelling of the platform's package apart from it, so it owns none of its rules.
+        self.assertEqual([], rule_owners("CA1000", ["Micro\u017foft.CodeAnalysis.NetAnalyzers"]))
 
     def test_an_analyzer_the_platform_fixes_provides_its_own_families_alone(self) -> None:
         self.assertEqual(["ca"], platform_families("Microsoft.CodeAnalysis.NetAnalyzers"))
         self.assertEqual(["ca"], platform_families("MICROSOFT.CODEANALYSIS.NETANALYZERS"), "named in any case")
+        self.assertEqual([], platform_families("Micro\u017foft.CodeAnalysis.NetAnalyzers"), "NuGet's other package")
         self.assertEqual(["ide"], platform_families("Microsoft.CodeAnalysis.CSharp.CodeStyle"))
         self.assertEqual(["ide"], platform_families("Microsoft.CodeAnalysis.VisualBasic.CodeStyle"))
         for tool in ("StyleCop.Analyzers", "Roslyn", "Microsoft.CodeAnalysis.CSharp", "ruff", ""):
