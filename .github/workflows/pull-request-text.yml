@@ -104,6 +104,8 @@ jobs:
         run: |
           if jq -e '.action == "edited" and .changes.base != null' "$GITHUB_EVENT_PATH" > /dev/null; then
             echo "::error::The base changed, which reruns no Validation: push, or close and reopen the pull request."
+            echo "======================================================================"
+            echo "FAILED Pull request base"
             exit 1
           fi
           jq -j '.pull_request.title // ""' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pull-request-title.txt"

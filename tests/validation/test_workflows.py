@@ -2006,6 +2006,8 @@ TEXT_WORKFLOW_FIXTURE = (
     '          if jq -e \'.action == "edited" and .changes.base != null\' "$GITHUB_EVENT_PATH" > /dev/null; then\n'
     '            echo "::error::The base changed, which reruns no Validation: push, or close and reopen the pull '
     'request."\n'
+    '            echo "======================================================================"\n'
+    '            echo "FAILED Pull request base"\n'
     "            exit 1\n"
     "          fi\n"
     '          jq -j \'.pull_request.title // ""\' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pull-request-title.txt"\n'
@@ -2142,8 +2144,13 @@ class TextWorkflowFixtures(unittest.TestCase):
                 TEXT_WORKFLOW_FIXTURE.replace('if [ "$BASE" != success ]', 'if [ "$BASE" = failure ]'),
                 script,
             ),
-            # The gate names the base check where the shepherd reads a failing check's name.
-            (TEXT_WORKFLOW_FIXTURE.replace('            echo "FAILED Pull request base"\n', ""), script),
+            # The gate and the refusal of a base change each name the base check where the shepherd reads a failing
+            # check's name.
+            (TEXT_WORKFLOW_FIXTURE.replace('            echo "FAILED Pull request base"\n', "", 1), script),
+            (
+                "".join(TEXT_WORKFLOW_FIXTURE.rsplit('            echo "FAILED Pull request base"\n', 1)),
+                script,
+            ),
             (
                 TEXT_WORKFLOW_FIXTURE.replace(
                     "        run: |\n", "        if: github.event.action != 'edited'\n        run: |\n"

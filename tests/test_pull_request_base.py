@@ -3,7 +3,6 @@ Validation run started."""
 
 from __future__ import annotations
 
-import importlib.util
 import io
 import json
 import os
@@ -18,9 +17,11 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests" / "validation"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests" / "malformed_input"))
 
 import workflows
 from github_client import CommandResult, GitHubClient
+from reader_table import module_at
 
 from deployer import platform_support
 from tests import pull_request_base
@@ -328,37 +329,54 @@ def test_any_argument_is_a_usage_error_before_github_is_asked(
 
 def shepherd_check(log: str) -> str | None:
     """The check the shepherd names a red title and body check by, read from a job log as its judge_text reads it."""
-    sys.path.insert(0, str(SHEPHERD.parent))
-    specification = importlib.util.spec_from_file_location(SHEPHERD.stem, SHEPHERD)
-    assert specification is not None
-    assert specification.loader is not None
-    shepherd = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(shepherd)
+    shepherd = module_at(SHEPHERD)
     check: str | None = shepherd.first_failing_check(shepherd.log_lines(log))
     return check
 
 
-@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
-def test_a_base_check_that_did_not_pass_is_named_by_the_shepherd(result: str) -> None:
-    # The required job's gate step, read from the workflow as it runs, fails while the base job did not pass, and its
-    # log names the base check where the shepherd reads a failing check's name, so its DEFECT line names it too.
+def text_step(name: str) -> str:
+    """The script of the title-and-body job's step by its name, read from the workflow as it runs."""
     tree = workflows.read_workflow(
         (REPOSITORY_ROOT / ".github" / "workflows" / "pull-request-text.yml").read_text(encoding="utf-8")
     )
     steps = workflows._steps(workflows._mapping(tree, "jobs", "title-and-body"))
-    (gate,) = [step for step in steps if step.get("name") == "Require the base check to pass"]
-    script = gate["run"]
-    assert isinstance(script, str), gate
+    (step,) = [found for found in steps if found.get("name") == name]
+    script = step["run"]
+    assert isinstance(script, str), step
+    return script
+
+
+def bash_run(script: str, environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """The script run as GitHub runs a step's, under Bash with -e."""
     bash = platform_support.find_bash()
     if bash is None:
         pytest.fail("Bash is a validation prerequisite")
-    completed = subprocess.run(
+    return subprocess.run(
         [bash, "-e", "-c", script],
-        env={**os.environ, "BASE": result},
+        env={**os.environ, **environment},
         capture_output=True,
         encoding="utf-8",
         check=False,
     )
+
+
+@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
+def test_a_base_check_that_did_not_pass_is_named_by_the_shepherd(result: str) -> None:
+    # The required job's gate step fails while the base job did not pass, and its log names the base check where the
+    # shepherd reads a failing check's name, so its DEFECT line names it too.
+    completed = bash_run(text_step("Require the base check to pass"), {"BASE": result})
     assert completed.returncode == 1, completed
     assert f"::error::The base check did not pass: {result}." in completed.stdout.splitlines()
+    assert shepherd_check(completed.stdout) == "Pull request base"
+
+
+def test_the_refusal_of_a_base_change_is_named_by_the_shepherd() -> None:
+    # The checking step refuses the edit that changes the base before it reads the text. Its branch is run alone, the
+    # lines between its jq test and its fi, so no jq is needed, and its log names the base check as the gate's does.
+    lines = text_step("Check the title and the body").splitlines()
+    (opening,) = [index for index, line in enumerate(lines) if line.startswith("if jq ") and ".changes.base" in line]
+    closing = lines.index("fi", opening)
+    completed = bash_run("\n".join(lines[opening + 1 : closing]), {})
+    assert completed.returncode == 1, completed
+    assert completed.stdout.splitlines()[0].startswith("::error::The base changed"), completed
     assert shepherd_check(completed.stdout) == "Pull request base"

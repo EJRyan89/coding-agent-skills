@@ -1134,6 +1134,9 @@ TEXT_BASE_CHECK = "python -B tests/pull_request_base.py"
 TEXT_SCRIPT = [
     'if jq -e \'.action == "edited" and .changes.base != null\' "$GITHUB_EVENT_PATH" > /dev/null; then',
     'echo "::error::The base changed, which reruns no Validation: push, or close and reopen the pull request."',
+    # The runner's rule and FAILED line, as TEXT_BASE_GATE prints them, so the shepherd's DEFECT line names the check.
+    'echo "======================================================================"',
+    'echo "FAILED Pull request base"',
     "exit 1",
     "fi",
     'jq -j \'.pull_request.title // ""\' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pull-request-title.txt"',
