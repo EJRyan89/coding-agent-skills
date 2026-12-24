@@ -19,9 +19,11 @@ a file, the folder's entries, a source ID, a list of names, and bundles, which t
 a well-formed source says, and fails on what names no skill or cannot be read at all, a list of names of another kind
 included. A null list of names or null bundles is none to both, as an absent one is, a byte-order mark before a file's
 JSON is passed over, and an entry of deploy-meta/ that is no file, such as a folder named like a skill's metadata, is
-passed over. Links are the stated exception: the loader refuses a link for source.json, at deploy-meta/, or anywhere in
-it before it reads through one, while read_menu, like audit-skill's read_metadata through read_source_file, follows
-one, since both write a report and deploy nothing.
+passed over. read_menu and audit-skill's read_metadata read a repository the skill examines, whose authors choose
+what a link reaches and how much a file holds, so they read through read_examined_file: a link at source.json, at
+deploy-meta/, or at a file in it is refused as the loader refuses one, and each file is read by the byte reader the
+caller passes, audit-skill's bounded one. The deployer's loader reads through read_source_file, and this module imports
+no bounded reader of its own, since every process that loads the deployer's source reader loads this module too.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from typing import Protocol
 
 import file_presence
 import json_reader
+import link_probe
 
 # What each template value becomes in a plugin, which has no deployer to render it. A plugin is one tree for every
 # platform, so the interpreter is the command the deployer renders on Windows, and the plugin's README states that it
@@ -267,28 +270,73 @@ def carriers(menu: Menu, skill: str) -> tuple[list[str], dict[str, str]]:
     return [], reasons or {skill: NO_ITEM}
 
 
+# Reads a file's bytes for read_examined_file, raising an OSError for one it refuses.
+ReadBytes = Callable[[Path], bytes]
+LINK_REFUSED = "a link, which the source's loader refuses, so it is not followed"
+
+
+class LinkRefused(OSError):
+    """A link or junction read_examined_file and read_menu do not follow: `path`, the link, and `reason`, which the
+    message joins as `<path> cannot be read: <reason>`, as a refusal of audit-skill's bounded reader does."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"{path} cannot be read: {LINK_REFUSED}")
+        self.path = path
+        self.reason = LINK_REFUSED
+
+
+def _refuse_links(path: Path) -> None:
+    """Refuse a link or junction at a source file or, for a metadata file, at the deploy-meta/ folder holding it, as
+    LinkRefused: the places the deployer's loader refuses one."""
+    places = (path, path.parent) if path.parent.name == METADATA_FOLDER else (path,)
+    for place in places:
+        if link_probe.is_link_or_junction(place):
+            raise LinkRefused(place)
+
+
+def _refusal(exc: OSError) -> str:
+    """Why a read was refused, without the path a refusal's own message holds: the `reason` a refusal states, as
+    LinkRefused and audit-skill's bounded reader do, or else the system's error text."""
+    reason = getattr(exc, "reason", None)
+    return reason if isinstance(reason, str) else exc.strerror or str(exc)
+
+
 def read_source_file(path: Path) -> object:
-    """The JSON value source.json or a deploy-meta/ file holds, as the deployer's loader, read_menu, and audit-skill's
-    read_metadata all read one: UTF-8 with or without a leading byte-order mark, since a person edits these files and
-    an editor may save one with it. It raises as json_reader.read_file does, and follows a link: the deployer's loader
-    refuses a link before it calls this, and read_menu and read_metadata, which deploy nothing, follow one."""
+    """The JSON value source.json or a deploy-meta/ file holds, as the deployer's loader reads one: UTF-8 with or
+    without a leading byte-order mark, since a person edits these files and an editor may save one with it. It raises
+    as json_reader.read_file does, and follows a link: the deployer's loader refuses a link before it calls this, and
+    read_menu and audit-skill's read_metadata read through read_examined_file instead."""
     return json_reader.read_file(path, byte_order_mark=True)
+
+
+def read_examined_file(path: Path, read_bytes: ReadBytes) -> object:
+    """The JSON value source.json or a deploy-meta/ file holds in a repository the caller examines, read as
+    read_source_file reads it, with a leading byte-order mark passed over, but refusing what that repository's authors
+    choose: a link at the file or at its deploy-meta/ folder raises LinkRefused, something other than a regular file
+    raises file_presence.NotAFile before anything opens it, and `read_bytes` reads the file, raising as it refuses one,
+    such as audit-skill's bounded reader for a file past its bound; other content raises as json_reader.loads does,
+    and text that is not UTF-8 a UnicodeDecodeError."""
+    _refuse_links(path)
+    file_presence.is_present(path)  # NotAFile for a FIFO, socket, device, or folder, before anything opens it
+    return json_reader.loads(read_bytes(path).decode("utf-8-sig"))
 
 
 def is_metadata_file(entry: Path) -> bool:
     """Whether an entry of deploy-meta/ that a listing found is a metadata file, as the deployer's loader and read_menu
     both choose them: a regular file, followed through a link. Anything else, such as a folder named like a skill's
     metadata, is passed over, and a stat that fails raises its OSError, so a metadata file is never dropped unread.
-    The deployer refuses a link at deploy-meta/ or anywhere in it before it asks, so a link is followed only by
-    audit-skill's readers, read_menu here and read_metadata through read_source_file, which write a report and deploy
-    nothing."""
+    The deployer refuses a link at deploy-meta/ or anywhere in it before it asks, and read_menu refuses a link at the
+    entry or at deploy-meta/ before it asks."""
     return file_presence.is_present(entry, other_is_absent=True)
 
 
-def _json_object(path: Path) -> dict[str, object]:
+def _json_object(path: Path, read_bytes: ReadBytes) -> dict[str, object]:
     try:
-        document = read_source_file(path)
-    except (OSError, UnicodeError, ValueError) as exc:
+        document = read_examined_file(path, read_bytes)
+    except OSError as exc:
+        raise MenuError(f"{path.as_posix()} cannot be read: {_refusal(exc)}") from exc
+    # ValueError covers a decode error, UnicodeError, and what json_reader refuses
+    except ValueError as exc:
         raise MenuError(f"{path.as_posix()} cannot be read: {exc}") from exc
     if not isinstance(document, dict):
         raise MenuError(f"{path.as_posix()} is not a JSON object")
@@ -369,28 +417,34 @@ def _read_bundles(menu: SourceMenu, path: Path, value: object) -> None:
 
 
 def _metadata_files(folder: Path) -> list[Path]:
-    """The metadata files of deploy-meta/ at `folder`, as is_metadata_file chooses them, in path order. A folder it
-    cannot list, something other than a folder there included, and an entry whose stat fails, such as a link to
-    itself, are each a MenuError naming that path, as _json_object refuses a file it cannot read, so MenuError is the
-    one refusal read_menu raises."""
+    """The metadata files of deploy-meta/ at `folder`, as is_metadata_file chooses them, in path order. A link or
+    junction at the folder, refused before it is listed, so one holding no metadata never reads as a source with no
+    skills, a folder it cannot list, something other than a folder there included, and an entry whose stat fails,
+    such as a link to itself, are each a MenuError naming that path, as _json_object refuses a file it cannot read, so
+    MenuError is the one refusal read_menu raises. Nothing at `folder` lists as nothing, as the deployer's loader
+    reads it."""
     try:
+        if file_presence.is_occupied(folder) and link_probe.is_link_or_junction(folder):
+            raise LinkRefused(folder)
         found = file_presence.matching(folder, "*.json")
     except OSError as exc:
-        raise MenuError(f"{folder.as_posix()} cannot be listed: {exc}") from exc
+        raise MenuError(f"{folder.as_posix()} cannot be listed: {_refusal(exc)}") from exc
     files = []
     for path in found:
         try:
+            _refuse_links(path)
             chosen = is_metadata_file(path)
         except OSError as exc:
-            raise MenuError(f"{path.as_posix()} cannot be read: {exc}") from exc
+            raise MenuError(f"{path.as_posix()} cannot be read: {_refusal(exc)}") from exc
         if chosen:
             files.append(path)
     return files
 
 
-def read_menu(root: Path) -> SourceMenu:
-    """The menu of the source tree at root: its ID and bundles from source.json, and each skill's from its metadata."""
-    document = _json_object(root / SOURCE_FILE)
+def read_menu(root: Path, read_bytes: ReadBytes) -> SourceMenu:
+    """The menu of the source tree at root: its ID and bundles from source.json, and each skill's from its metadata,
+    each file read by read_examined_file through `read_bytes`."""
+    document = _json_object(root / SOURCE_FILE, read_bytes)
     source_id = document.get("id")
     if not isinstance(source_id, str) or not SOURCE_ID_PATTERN.fullmatch(source_id):
         raise MenuError(f"{(root / SOURCE_FILE).as_posix()} names no source ID of the form <owner>/<repository>")
@@ -400,7 +454,7 @@ def read_menu(root: Path) -> SourceMenu:
         )
     menu = SourceMenu(source_id)
     for path in _metadata_files(root / METADATA_FOLDER):
-        menu.skills[path.stem] = _entry(path, _json_object(path))
+        menu.skills[path.stem] = _entry(path, _json_object(path, read_bytes))
     _read_bundles(menu, root / SOURCE_FILE, document.get("bundles"))
     named = [*(name for entry in menu.skills.values() for name in entry.skill_deps), *menu.skill_bundle]
     unknown = sorted({name for name in named if name not in menu.skills})

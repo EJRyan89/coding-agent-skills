@@ -1,8 +1,5 @@
 # Known Limitations — audit-ai-config
 
-Claude Code, GitHub Copilot, and Codex each reviewed these limitations against the audit engine,
-`scripts/audit_ai_config.py`.
-
 The engine reports each limitation below that applies to the audited repository as an
 `INFO` finding with check `limitation`, when it can detect that it applies.
 
@@ -43,8 +40,7 @@ app, and code review, though a repository on GitHub may not use them; in any oth
 CLI and app are covered only when one of Copilot's own files shows them, and code review never is; and
 JetBrains and VS Code, which only settings and Copilot's own files show, are never covered without a
 manifest. When no file shows a runtime or surface, the
-report is `no-declared-scope`. A future independently trusted configuration artifact could close that
-remaining gap.
+report is `no-declared-scope`.
 
 ## Malformed manifests can produce conforming classification
 

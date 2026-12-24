@@ -146,7 +146,7 @@ jobs:
             Install-Module PSScriptAnalyzer -RequiredVersion $env:PSSCRIPTANALYZER_VERSION -Scope CurrentUser -Force -ErrorAction Stop
           }
 
-      # ruff, mypy, pytest, and every package they need, at the hashes of their lock, which
+      # ruff, mypy, pytest, hypothesis, and every package they need, at the hashes of their lock, which
       # docs/dependency-updates.md owns and Dependabot reviews.
       - name: Install development dependencies
         shell: pwsh
