@@ -11,11 +11,10 @@ Finding format, severities, and output modes for the audit engine.
 - Ordering
 - Output Formats: Markdown (default), Relay (for the skill), JSON (for CI integration)
 - Manual-Verification Warnings
-- No Remediation
 
 ## Report Envelope
 
-The Markdown, relay, and JSON reports include repository `authority` plus `scopeStatus`.
+The Markdown, relay, and JSON reports include repository `authority` plus `scopeStatus`. The JSON report also names the repository's folder, `repository`, and its absolute path as the engine resolved it, `root`.
 `scopeStatus` is one of these values:
 
 - `independently-derived` when literal generator target declarations were read and statically compared to the
@@ -65,8 +64,7 @@ the exit code, which `ERRORS` and `INCONCLUSIVE` share:
 | (usage text on stderr) | `2` | A usage error: arguments the engine rejects |
 
 A run that leaves something unjudged must not return `0`. `ERROR` findings take precedence over `INCONCLUSIVE`, since
-the checks that found them ran. JSON output has no `RESULT` line: `exitCode` `1` with an `ERROR` finding means `ERRORS`,
-and without one `INCONCLUSIVE`.
+the checks that found them ran.
 
 ## Ordering
 
@@ -121,7 +119,7 @@ tab characters where the table says so, in this order.
 | `RESULT` | The result, space-separated, as the Markdown report's |
 | `SUMMARY` | The counts, space-separated, as the Markdown report's, every one printed |
 | `FINDING` | Severity, check, path, line, and message, tab-separated, for every `ERROR` and `WARNING` finding and every `limitation` and `layering` finding, the `layering` ones naming each surface's effective sources, in the report's order; the other `INFO` findings are counted by the `SUMMARY` lines alone |
-| `REVIEW` | The path of a file the skill's step 2 reads, tab-separated: each source a runtime or surface in scope loads, as check 7 of `audit-policy.md` lists them, a folder by the files its walk finds, sorted by path |
+| `REVIEW` | The path of a file the skill's step 2 reads, tab-separated, as check 7 of `audit-policy.md` lists them, sorted by path |
 | `UNREVIEWED` | The path and the reason, tab-separated, for each such source that step 2 must not open: one behind a link that leads out of the repository, which the runtime loads but the audit does not follow, one with a step on its path that cannot be examined, one the engine's own read refuses, as one that is not a regular file or is past the reader's bound, or one whose path would not print as it is, in the same order as the `REVIEW` lines |
 | `SOURCE` | With `--provenance`, the check, its page or `decision`, and the passage, tab-separated, a line per source of each check the findings name |
 
@@ -129,13 +127,14 @@ A path, a message, and the repository's name are text the audited repository con
 ejryan89-skill-core's `flat_text.fact_line`: a control character or line break in it, such as a newline, becomes a
 space, and each run of whitespace one space, so each fact stays on its line, and each character that renders as
 nothing, such as a bidirectional override, a zero-width space, or a variation selector, is shown as its escape, such as
-`\u202e`; its punctuation stays as it is, never a character entity. The full Markdown report, with every `INFO` finding, is the default output.
+`\u202e`; its punctuation stays as it is, never a character entity.
 
 ### JSON (for CI integration)
 
 ```json
 {
   "repository": "{repo_name}",
+  "root": "{repo_root}",
   "authority": "conforming",
   "scopeStatus": "independently-derived",
   "exitCode": 1,
@@ -199,7 +198,3 @@ These are emitted per surface when static validation is insufficient:
 | Copilot CLI/app, cloud agent, or code review targeted | Repository settings, organization policy, authentication, model availability, runtime enablement, and actual use cannot be verified statically |
 | Code review targeted | Instructions, agents, and skills come from the PR head; this is not a trusted-base or trusted-ref review contract |
 | Generator scope is not safely derivable | Editable manifest scope can suppress checks; report is `manifest-declared-only` |
-
-## No Remediation
-
-The audit never fixes findings. Remediation is a manual fix; `generated-layout.md` describes the generated files the checks expect.

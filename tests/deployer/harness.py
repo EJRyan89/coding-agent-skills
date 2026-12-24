@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import atomic_file
+import file_lock
 import file_presence
 
 from deployer import cli, configure, fsops, journal, pipeline, platform_support
@@ -137,6 +138,42 @@ def remove_directory_link(link: Path) -> None:
 # Path.read_bytes as the harness found it: the comparison of a source or a home reads each file through this, so a test
 # that makes the deployer's read of a file fail, as UnreadableFileTests do, never fails the harness's own read of it.
 _READ_BYTES = Path.read_bytes
+
+
+# How tree_state records an empty regular file.
+EMPTY_FILE = f"file {hashlib.sha256(b'').hexdigest()}"
+
+
+def lock_file_released(lock_file: Path) -> bool:
+    """Whether the deployment lock's file is as a release leaves it: gone where a release deletes it
+    (`file_lock.DELETES_AT_RELEASE`), and otherwise gone or an empty regular file, as a release on Windows keeps it."""
+    try:
+        status = os.lstat(lock_file)
+    except FileNotFoundError:
+        return True
+    return not file_lock.DELETES_AT_RELEASE and stat.S_ISREG(status.st_mode) and status.st_size == 0
+
+
+def lock_entries(paths: Paths) -> list[Path]:
+    """Each `.deploy.lock*` entry in the deployer's folder, sorted, less a lock file as a release keeps it
+    (`lock_file_released`)."""
+    return sorted(
+        path
+        for path in paths.deployer_dir.glob(".deploy.lock*")
+        if not (path == paths.lock_file and lock_file_released(path))
+    )
+
+
+def without_kept_lock_file(home: Path, before: dict[str, str], after: dict[str, str]) -> dict[str, str]:
+    """`after`, a home's tree_state after a run, less the one change a refusal may leave there: the empty file a
+    release keeps at the deployment lock's path where it deletes none (`file_lock.DELETES_AT_RELEASE`), as on Windows,
+    when `before` had nothing there. Content, anything but a regular file, or a file there before stays a change."""
+    if file_lock.DELETES_AT_RELEASE:
+        return after
+    kept = Paths(home, home).lock_file.relative_to(home).as_posix()
+    if kept in before or after.get(kept) != EMPTY_FILE:
+        return after
+    return {path: state for path, state in after.items() if path != kept}
 
 
 def tree_state(root: Path, unreadable: Mapping[Path, str] | None = None) -> dict[str, str]:
@@ -564,7 +601,8 @@ class Deployment:
         """Every run preserves its source; a nonzero exit preserves its home unless it states why it changes it."""
         assert source_before == tree_state(source, unreadable), f"the deployment changed its source:\n{result.output}"
         if result.code != 0 and not changes_home:
-            assert home_before == tree_state(home, unreadable), f"the refusal changed the home:\n{result.output}"
+            home_after = without_kept_lock_file(home, home_before, tree_state(home, unreadable))
+            assert home_before == home_after, f"the refusal changed the home:\n{result.output}"
 
     def run_command(
         self,

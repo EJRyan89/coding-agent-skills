@@ -1603,8 +1603,22 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
             "# fmt: skip",
             "# yapf: disable",
             "# mypy: ignore-errors",
+            # ruff reads a space before or after the colon, so each spelling is refused with one.
+            "# ruff : noqa",
+            "#  flake8 :noqa",
+            "# ruff :\tnoqa",
+            "# ruff : noqa : F401",
+            "# ruff : disable[E501]",
+            "# ruff: isort : skip_file",
+            "# ruff : isort: skip_file",
+            "# isort : off",
+            "# fmt : skip",
+            "# yapf : disable",
+            "# mypy : ignore-errors",
         )
     },
+    # ruff reads no directive without its colon.
+    "a ruff noqa with no colon": _form(python_suppression_problems, "# ruff noqa\nx = 1\n", refused=False),
     # "a `ruff.toml`, `.ruff.toml`, or `pyproject.toml` anywhere but the repository root".
     **{
         f"ruff configured by skills/alpha/{name}": _form(python_suppression_problems, "", f"skills/alpha/{name}")
@@ -5913,6 +5927,16 @@ def listings(client, git_output, root):
     client.output(["log", "-z", "--format=commit %H%x00%s%n"])
     client.output(["log", "--format=%H"])
     client.output(["archive", "--format=tar", "HEAD"])
+    client.output(["log", "-z", "--no-show-signature", "--format=%H%x00%s"])
+    client.output(["show", "-s", "--pretty=format:%H"])
+    client.output(["log", "--format=%H", "--no-show-signature", "main"])
+    client.output(["log", "--format=%H", "--", "--no-show-signature"])
+    client.output(["log", "--oneline"])
+    client.output(["log", "--no-show-signature", "--format=%H", "--show-signature"])
+    client.output(["log", "--grep", "--no-show-signature", "--format=%H"])
+    client.output(["log", "--show-signature", "--no-show-signature", "--format=%H"])
+    client.output(["log", "--no-show-signature", "--grep", "x", "--format=%H"])
+    client.output(["log", "--no-show-signature", "--grep", "--show-signature", "--format=%H"])
 
 
 def sanctioned(client):
@@ -5982,6 +6006,14 @@ def test_git_separator_policy_refuses_a_listing_without_z_and_fields_joined_by_a
             "them with NUL, %00 for for-each-ref or %x00 for log, or state why in GIT_SEPARATOR_ALLOWED"
         )
 
+    def signed(command: str) -> str:
+        return (
+            f"formats a git {command} that git may read without --no-show-signature, so where log.showSignature is set "
+            "git prints a signature check's lines before each commit, inside its first field; pass "
+            "--no-show-signature as an option git reads, after any --show-signature and before any --, or state why "
+            "in GIT_SEPARATOR_ALLOWED"
+        )
+
     assert found == [
         f"{alpha}:2 {listing('diff')}",
         f"{alpha}:3 {listing('status')}",
@@ -5991,6 +6023,13 @@ def test_git_separator_policy_refuses_a_listing_without_z_and_fields_joined_by_a
         f"{alpha}:7 {joined('log', '%x1f')}",
         f"{alpha}:8 {joined('log', '%n')}",
         f"{alpha}:9 {joined('for-each-ref', '%0a')}",
+        f"{alpha}:15 {signed('log')}",
+        f"{alpha}:16 {signed('log')}",
+        f"{alpha}:19 {signed('show')}",
+        f"{alpha}:21 {signed('log')}",
+        f"{alpha}:23 {signed('log')}",
+        f"{alpha}:24 {signed('log')}",
+        f"{alpha}:27 {signed('log')}",
         f"{alpha}: GIT_SEPARATOR_ALLOWED allows stale, which holds nothing it sanctions; remove the entry",
         "tools/broken.py: GIT_SEPARATOR_ALLOWED must map each function, class, or assignment to its reason",
     ]
@@ -6068,6 +6107,75 @@ def test_git_separator_policy_reads_every_name_listing_its_catalogue_names(call:
         write_fixture_tree(root, {"skills/alpha/scripts/alpha.py": source})
         found = python_checks.git_separator_problems(root, sorted(root.rglob("*.py")))
     assert [problem.split(" ", 1)[0] for problem in found] == (["skills/alpha/scripts/alpha.py:2"] if refused else [])
+
+
+# Each listing of a checkout's untracked files, which names the AppleDouble sidecars macOS writes as files, refused
+# outside the two readings that leave them out; and the listings of none, which pass.
+@pytest.mark.parametrize(
+    ("call", "refused"),
+    [
+        pytest.param('client.output(["ls-files", "--others", "--exclude-standard", "-z"])', True, id="--others"),
+        pytest.param('client.output(["ls-files", "-z", "--oth"])', True, id="--others abbreviated"),
+        pytest.param('subprocess.run(["git", "ls-files", "-oz"])', True, id="-o in a bundle"),
+        pytest.param('git.output(["status", "--porcelain", "-z"])', True, id="status --porcelain"),
+        pytest.param('git.output(["status", "--porcelain=v2", "-z"])', True, id="status --porcelain=v2"),
+        pytest.param('git.output(["status", "-sz"])', True, id="status -sz"),
+        pytest.param('git.output(["status", "-sb", "-z"])', True, id="status -sb"),
+        pytest.param('git.output(["status", "--short", "-uall", "-z"])', True, id="status -uall"),
+        pytest.param('git.output(["status", "-z", "-uno", "-s", "-unormal"])', True, id="a later mode shows them"),
+        pytest.param('git.output(["status", "-z"])', True, id="status -z implies porcelain"),
+        pytest.param('git.output(["status", "-bz"])', True, id="status -bz"),
+        pytest.param('git.output(["status", "-zb"])', True, id="status -zb"),
+        pytest.param('git.output(["status", "--null"])', True, id="status --null"),
+        pytest.param('git.output(["status", "--nul"])', True, id="status --null abbreviated"),
+        pytest.param('git.output(["status", "-Msz"])', False, id="-M takes sz as its value"),
+        pytest.param('git.output(["status", "-zuno"])', False, id="-z with no untracked files"),
+        pytest.param('git.output(["status", "--porcelain", "--untracked-files=no", "-z"])', False, id="no mode"),
+        pytest.param('git.output(["status", "--porcelain", "-uno", "-z"])', False, id="-uno"),
+        pytest.param('git.output(["status", "-szuno"])', False, id="-uno ending a bundle"),
+        pytest.param('git.output(["status"])', False, id="status lists no names"),
+        pytest.param('client.output(["ls-files", "--cached", "-z"])', False, id="ls-files --cached"),
+        pytest.param('client.output(["ls-files", "-xo", "-z"])', False, id="-x takes o as its value"),
+        pytest.param('client.output(["ls-files", "-z", "--", "--others"])', False, id="a path after --"),
+    ],
+)
+def test_untracked_listing_policy_refuses_each_listing_of_untracked_names(call: str, refused: bool) -> None:
+    source = f"import subprocess\n\n\ndef listing(client, git):\n    {call}\n"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"tools/alpha.py": source})
+        found = python_checks.untracked_listing_problems(root, [root / "tools" / "alpha.py"])
+    assert [problem.split(" ", 1)[0] for problem in found] == (["tools/alpha.py:5"] if refused else [])
+
+
+def test_untracked_listing_policy_passes_the_homes_a_filtering_function_and_a_sanctioned_listing() -> None:
+    listing = 'client.output(["ls-files", "--others", "--exclude-standard", "-z"])'
+    files = {
+        "skills/ejryan89-skill-core/scripts/git_worktrees.py": f"def untracked_files(client):\n    return {listing}\n",
+        "tests/validation/validation_support.py": f"def untracked_paths(client):\n    return {listing}\n",
+        "skills/alpha/scripts/filtered.py": (
+            "import file_presence\n\n\ndef names(client, root):\n"
+            f'    listed = {listing}.split("\\0")\n'
+            "    return set(listed) - file_presence.untracked_sidecars(root, listed)\n"
+        ),
+        "skills/alpha/scripts/renamed.py": (
+            "from file_presence import untracked_sidecars as sidecars\n\n\ndef names(client, root):\n"
+            f'    listed = {listing}.split("\\0")\n    return set(listed) - sidecars(root, listed)\n'
+        ),
+        "tools/allowed.py": (
+            'UNTRACKED_ALLOWED = {"seen": "reads untracked files that are never a change", "stale": "nothing"}\n\n\n'
+            f"def seen(client):\n    return {listing}\n\n\ndef other(client):\n    return {listing}\n"
+        ),
+    }
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, files)
+        found = python_checks.untracked_listing_problems(root, sorted(root / name for name in files))
+    assert [problem.split(" ", 1)[0] for problem in found] == ["tools/allowed.py:9", "tools/allowed.py:"]
+    assert (
+        found[1]
+        == "tools/allowed.py: UNTRACKED_ALLOWED allows stale, which holds nothing it sanctions; remove the entry"
+    )
 
 
 # A name listing's words read as git reads them: an option's value is never read as -z, --null, -q, or
@@ -6232,7 +6340,8 @@ def test_git_separator_policy_names_what_stopped_its_reading(call: str, reason: 
 
 def test_git_listing_options_hold_what_git_h_lists() -> None:
     # Each valued option as `git <subcommand> -h` lists it, `--[no-]exclude-from <file>` or `-l<n>`, and each flag the
-    # repository's listings put before -z, as -h lists it too.
+    # repository's listings put before -z or --no-show-signature, as -h lists it too, but for log's --no-merges,
+    # --first-parent, and --reverse, revision options -h does not show, which git-log(1) lists as taking no value.
     diff_valued = {"-l", "-O", "-S"}
     log_valued = diff_valued | {"-L", "--decorate-refs", "--decorate-refs-exclude"}
     diff_flags = {"--name-only", "--name-status", "--raw", "--numstat", "--no-renames"}
@@ -6248,7 +6357,7 @@ def test_git_listing_options_hold_what_git_h_lists() -> None:
             grep_valued | {"-e", "-f", "-A", "-B", "-C", "-m"},
             {"--no-color", "--no-column", "-F", "-I", "-l", "-n"},
         ),
-        "log": (log_valued, diff_flags | {"--no-merges"}),
+        "log": (log_valued, diff_flags | {"--first-parent", "--no-merges", "--reverse"}),
         "ls-files": (
             {"-x", "--exclude", "-X", "--exclude-from", "--exclude-per-directory", "--with-tree", "--format"},
             {"--cached", "--exclude-standard", "--others", "-s", "-v"},

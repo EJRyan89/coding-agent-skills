@@ -107,9 +107,10 @@ git branch -D '<kind>/<name>'
 
 When many tasks run at once, one session orchestrates: it plans the work, starts a session per task in a worktree of
 its own, and starts the next task as each pull request merges. A second session, in the hub, shepherds the pull
-requests on a repeating prompt that runs the
-[`shepherd-pull-requests`](../.claude/skills/shepherd-pull-requests/SKILL.md) repository skill. Its tested script does
-one tick: it fast-forwards the hub, arms squash auto-merge, and merges `main` into one armed behind branch whose
+requests with the [`shepherd-pull-requests`](../.claude/skills/shepherd-pull-requests/SKILL.md) repository skill, one
+tick each time the user starts it. A repeating prompt cannot start it: the skill sets `disable-model-invocation`, so a
+scheduled task that fires with it as its prompt does not run it
+([Skills](https://code.claude.com/docs/en/skills)). Its tested script does one tick: it fast-forwards the hub, arms squash auto-merge, and merges `main` into one armed behind branch whose
 `Validation` check is green or pending, and whose title and body check is not red, never by a rebase. It updates none while an armed pull request that is current with `main`,
 green or pending, and not blocked by GitHub for anything but its checks merges next, and otherwise the one furthest along in `Validation`, the oldest among equals, leaving
 the other behind branches alone, since an update cancels the run in flight on the branch it updates; it holds every
@@ -187,7 +188,10 @@ it: ejryan89-skill-core's `hub_state.py`, which the `shepherd-pull-requests` tic
 
 - **The checkout.** The check names each way the hub differs from a clean checkout of `main` at `origin/main`: a
   change or an untracked file, another branch or a detached `HEAD`, a commit `origin/main` lacks, or a commit it
-  holds beyond the hub. The shepherd's tick prints each as a `HUB_DIFFERS` line, but behind, which its `HUB` line
+  holds beyond the hub. An untracked `._<name>` that is a regular file, opens with the AppleDouble header, and
+  stands beside a `<name>` is the sidecar macOS writes on a FAT, exFAT, or SMB volume, and the check does not name
+  it. A tracked one, and an untracked one without the header, without a `<name>` beside it, in a wholly untracked
+  folder, or whose folder or checkout top cannot be read, it still names. The shepherd's tick prints each as a `HUB_DIFFERS` line, but behind, which its `HUB` line
   covers, and `repo-cleanup`'s report each as a `MAIN_DIFFERS` line, from the hub or from a worktree alike.
 - **What every worktree shares.** The hub's git configuration, the hooks in its git directory's `hooks/`, and its
   `info/exclude` and `info/attributes` reach every worktree. The tick keeps a record of them in the hub's git

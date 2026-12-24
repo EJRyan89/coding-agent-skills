@@ -206,6 +206,19 @@ class LocateTests(TemporaryTestCase):
             lines[1:],
         )
 
+    def test_the_stop_naming_two_copies_reads_each_path_as_one(self) -> None:
+        # A copy whose path holds ", " is quoted on the STOP line, so it never reads as two paths.
+        self.repo = self.root / "repo, two"
+        user = write(self.user_skills / "alpha" / "SKILL.md", "x")
+        project = write(self.repo / ".claude" / "skills" / "alpha" / "SKILL.md", "y")
+        code, lines, _ = self.locate("alpha", "--repo", str(self.repo))
+        self.assertEqual(1, code)
+        self.assertEqual(
+            f"STOP ambiguous skill name 'alpha' — found at: {user.as_posix()}, \"{project.as_posix()}\"."
+            " Rename one or delete the duplicate.",
+            lines[-1],
+        )
+
     def test_a_shim_that_points_to_the_project_skill_is_that_skill(self) -> None:
         pointer = "Read and follow `../../../.claude/skills/alpha/SKILL.md` as the authoritative workflow.\n"
         write(self.repo / ".agents" / "skills" / "alpha" / "SKILL.md", pointer)
@@ -4531,6 +4544,18 @@ class SourcePluginTests(SourceTreeTestCase):
         self.assertEqual(1, len(plugins), plugins)
         self.assertTrue(plugins[0].startswith("PLUGINS_UNREADABLE ") and "deploy-meta/x.json" in plugins[0], plugins)
 
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_source_file_that_is_a_link_out_of_the_tree_makes_the_plugins_unreadable(self) -> None:
+        # The examined repository's authors choose what a link reaches, so its source is never read through one.
+        self.source()
+        skill = self.skill("Alpha.\n")
+        outside = write(self.root.parent / "outside.json", json.dumps({"id": "outside/secret"}))
+        (self.root / "source.json").unlink()
+        (self.root / "source.json").symlink_to(outside)
+        plugins = self.plugins(skill)
+        self.assertEqual(1, len(plugins), plugins)
+        self.assertTrue(plugins[0].startswith("PLUGINS_UNREADABLE ") and "a link" in plugins[0], plugins)
+
     def test_a_dependency_list_of_another_kind_makes_the_plugins_unreadable_as_the_metadata_is(self) -> None:
         # The metadata says DECLARED_UNREADABLE, so the plugins cannot be planned either: never a CARRIED_BY that
         # reads the dependencies as none.
@@ -5334,6 +5359,97 @@ def test_a_helper_or_data_file_over_the_readers_bound_is_sized_unread(tmp_path: 
     assert not [line for line in tools_lines if line.startswith("PINNED_SUBAGENT")]
 
 
+LINK_REASON = "a link, which a reader of an examined source does not follow"
+KIND_REASON = "not a file"
+
+
+def examined_source(tmp_path: Path) -> Path:
+    """A source tree holding the skill `example`, with its metadata, as the readers of an examined source see one."""
+    root = tmp_path / "source"
+    write(root / "deploy-meta" / "example.json", "{}")
+    write(root / "skills" / "example" / "SKILL.md", "---\nname: example\n---\nBody.\n")
+    return root
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+def test_a_plugin_manifest_that_is_a_link_or_at_a_linked_folder_names_no_plugin(tmp_path: Path) -> None:
+    # The examined repository's authors choose what a link reaches, so its manifest is never read through one.
+    outside = write(tmp_path / "outside" / "plugin.json", json.dumps({"name": "secret"}))
+    linked_file = tmp_path / "file"
+    (linked_file / ".claude-plugin").mkdir(parents=True)
+    (linked_file / ".claude-plugin" / "plugin.json").symlink_to(outside)
+    linked_folder = tmp_path / "folder"
+    linked_folder.mkdir()
+    (linked_folder / ".claude-plugin").symlink_to(outside.parent, target_is_directory=True)
+    assert skill_inventory.manifest_name(linked_file) is None
+    assert skill_inventory.manifest_name(linked_folder) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a named pipe is a POSIX file")
+def test_a_plugin_manifest_that_is_a_pipe_names_no_plugin_and_is_never_opened(tmp_path: Path) -> None:
+    # Opening a pipe waits for a writer, so the audit would hang on a manifest the authors made one.
+    (tmp_path / ".claude-plugin").mkdir()
+    os.mkfifo(tmp_path / ".claude-plugin" / "plugin.json")  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+    assert skill_inventory.manifest_name(tmp_path) is None
+
+
+def test_a_plugin_manifest_over_the_readers_bound_names_no_plugin(tmp_path: Path) -> None:
+    write(tmp_path / ".claude-plugin" / "plugin.json", json.dumps({"name": "example", "pad": "x" * 40}))
+    with mock.patch.object(dotnet_solution, "READ_LIMIT_BYTES", 40):
+        assert skill_inventory.manifest_name(tmp_path) is None
+    assert skill_inventory.manifest_name(tmp_path) == "example"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+def test_a_trigger_scenario_that_is_a_link_is_unreadable_naming_the_link(tmp_path: Path) -> None:
+    root = examined_source(tmp_path)
+    outside = write(tmp_path / "outside.json", json.dumps({"mode": "trigger", "requests": [], "near_misses": []}))
+    spec = root / skill_inventory.TRIGGER_SCENARIOS / "example" / "description" / "scenario.json"
+    spec.parent.mkdir(parents=True)
+    spec.symlink_to(outside)
+    assert skill_inventory.trigger_scenario_lines(root / "skills" / "example", "model") == [
+        f"TRIGGER_SCENARIO_UNREADABLE {spec.as_posix()} {LINK_REASON}"
+    ]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a named pipe is a POSIX file")
+def test_a_trigger_scenario_that_is_a_pipe_is_unreadable_and_never_opened(tmp_path: Path) -> None:
+    root = examined_source(tmp_path)
+    spec = root / skill_inventory.TRIGGER_SCENARIOS / "example" / "description" / "scenario.json"
+    spec.parent.mkdir(parents=True)
+    os.mkfifo(spec)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+    assert skill_inventory.trigger_scenario_lines(root / "skills" / "example", "model") == [
+        f"TRIGGER_SCENARIO_UNREADABLE {spec.as_posix()} {KIND_REASON}"
+    ]
+
+
+def test_a_trigger_scenario_over_the_readers_bound_is_unreadable_with_the_readers_reason(tmp_path: Path) -> None:
+    root = examined_source(tmp_path)
+    spec = root / skill_inventory.TRIGGER_SCENARIOS / "example" / "description" / "scenario.json"
+    write(spec, json.dumps({"mode": "trigger", "requests": ["x" * 40], "near_misses": []}))
+    reason = "the file is larger than the reader's bound of 40 bytes, so it is not read"
+    with mock.patch.object(dotnet_solution, "READ_LIMIT_BYTES", 40):
+        assert skill_inventory.trigger_scenario_lines(root / "skills" / "example", "model") == [
+            f"TRIGGER_SCENARIO_UNREADABLE {spec.as_posix()} {reason}"
+        ]
+
+
+def test_an_outside_read_over_the_readers_bound_is_unreadable_with_the_readers_reason(tmp_path: Path) -> None:
+    # A Markdown file the skill names outside its folder is read within the same bound as one inside it.
+    root = examined_source(tmp_path)
+    skill = root / "skills" / "example"
+    write(skill / "SKILL.md", "---\nname: example\n---\nRead `../shared.md`.\n")
+    write(root / "skills" / "shared.md", "x" * 51)
+    reason = "the file is larger than the reader's bound of 50 bytes, so it is not read"
+    with mock.patch.object(dotnet_solution, "READ_LIMIT_BYTES", 50):
+        code, lines, error = run("inventory", str(skill))
+    assert (code, error) == (1, "")
+    assert [line for line in lines if line.startswith(("OUTSIDE", "UNREADABLE", "TOTAL outside"))] == [
+        "TOTAL outside 0 0 0",
+        f"UNREADABLE ../shared.md {reason}",
+    ]
+
+
 def test_a_doc_over_the_readers_bound_fails_with_the_readers_reason(tmp_path: Path) -> None:
     # A Markdown file the skill loads is read whole or not at all, and the reader's own reason names why.
     skill = tmp_path / "skill"
@@ -5746,6 +5862,28 @@ def test_each_path_refusal_names_the_wrong_kind_never_as_not_found(tmp_path: Pat
         assert (1, [f"FAILED not a file: {file.as_posix()}, {other.as_posix()}"]) == run("scan", str(file), str(other))[
             :2
         ]
+
+
+def test_each_path_a_scan_refusal_lists_reads_as_one_path(tmp_path: Path) -> None:
+    # A path holding ", " is quoted, so "a, b.md" never reads as two paths, "a" and "b.md".
+    odd, plain = tmp_path / "a, b.md", tmp_path / "c.md"
+    assert run("scan", str(odd), str(plain))[:2] == (
+        1,
+        [f'FAILED file not found: "{odd.as_posix()}", {plain.as_posix()}'],
+    )
+    odd.write_text("Odd.\n", encoding="utf-8")
+    plain.write_text("Plain.\n", encoding="utf-8")
+    real = Path.stat
+    pipe = os.stat_result((0o010644, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+
+    def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        return pipe if path in (odd, plain) else real(path, follow_symlinks=follow_symlinks)
+
+    with mock.patch.object(Path, "stat", autospec=True, side_effect=stat):
+        assert run("scan", str(odd), str(plain))[:2] == (
+            1,
+            [f'FAILED not a file: "{odd.as_posix()}", {plain.as_posix()}'],
+        )
 
 
 # The characters str.splitlines breaks a line at and text_lines, as YAML 1.2 and CommonMark, does not.

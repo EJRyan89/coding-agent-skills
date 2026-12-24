@@ -63,12 +63,12 @@ import git_client
 import git_worktrees
 import hub_state
 import json_reader
-import json_writer
 import pr_status
 import private_folder
 from atomic_file import replace_bytes, replace_text
 from cleanup_policy import Policy, Regenerable
 from console import run_main
+from double_quotes import QUOTE_BREAKS
 from flat_text import prints_as_is, single_line
 from git_client import GitClient, GitResult
 from git_worktrees import Worktree
@@ -76,6 +76,7 @@ from github_client import GitHubClient, GitHubError, replace_undecodable, subpro
 from github_client import Runner as GhRunner
 from github_remote import github_repository
 from link_probe import is_link_or_junction, is_plain_directory, is_plain_file
+from name_lists import listed_name, quoted
 from path_containment import refused_in, relative_within, within
 from path_keys import name_key, path_key
 from skill_roots import skills_directory_holding
@@ -197,6 +198,9 @@ REPOSITORY_AREA = (".claude", "worktrees")
 # What a clean linked worktree becomes, by its branch's planned action: removed, offered, or else kept.
 WORKTREE_ACTIONS = {"remove-worktree": "remove", "remove-worktree-ask": "remove", "ask-remove-worktree": "ask"}
 SUMMARY_WIDTH = 25
+# What a value the agent passes back inside double quotes may not hold, each with the name a refusal gives it:
+# skill-core's QUOTE_BREAKS, and a backslash, which Bash reads as an escape before another or before the closing quote.
+PASSED_BACK_BREAKS = {**QUOTE_BREAKS, "\\": "a backslash"}
 # The file in a sweep's plans directory naming each repository a sweep there reported, its state, and its plan file,
 # so the report covers every repository, those no plan was made for included. No plan file is named like it: plan
 # files end in .json.
@@ -1229,23 +1233,42 @@ def record(plan: dict[str, Any], kind: str, *fields: Any) -> None:
 
 def offer_line(plan: dict[str, Any], kind: str, *fields: Any) -> bool:
     """Record an offer the user answers by naming its first fields back, unless a name in it does not survive being
-    printed on one line: a confirmation could then only name it by its flattened form, which names nothing.
+    printed on one line, since a confirmation could then only name it by its flattened form, which names nothing, or
+    the first field, the name passed back, holds what a double-quoted argument does not keep, as quote_break says.
 
-    Such an offer is a PRESERVED fact instead, naming the first field by its flattened form with the reason. False
-    then.
+    Such an offer is a PRESERVED fact instead, naming the first field with the reason. False then.
     """
     altered = next((str(field) for field in fields if one_line(field) != str(field)), None)
-    if altered is None:
-        record(plan, kind, *fields)
-        return True
-    record(
-        plan,
-        "PRESERVED",
-        fields[0],
-        f"not offered: the name {one_line(altered)} holds a character a fact line cannot carry, so no confirmation "
-        "could name it",
-    )
-    return False
+    if altered is not None:
+        record(
+            plan,
+            "PRESERVED",
+            fields[0],
+            f"not offered: the name {one_line(altered)} holds a character a fact line cannot carry, so no "
+            "confirmation could name it",
+        )
+        return False
+    if (held := quote_break(str(fields[0]))) is not None:
+        record(
+            plan,
+            "PRESERVED",
+            fields[0],
+            f"not offered: the name {shown(str(fields[0]))} holds {held}, which a command cannot pass back in double "
+            "quotes, so no confirmation could name it",
+        )
+        return False
+    record(plan, kind, *fields)
+    return True
+
+
+def quote_break(value: str) -> str | None:
+    """What `value` holds that a double-quoted argument does not keep, named as a refusal names it, or None.
+
+    The agent passes an offered name, a REPO, and a plan file back inside double quotes, as SKILL.md's commands show,
+    where Bash and PowerShell end the quotes or expand what follows at each of skill-core's QUOTE_BREAKS, and Bash reads
+    a backslash before another or before the closing quote as an escape.
+    """
+    return next((name for character, name in PASSED_BACK_BREAKS.items() if character in value), None)
 
 
 def events(plan: dict[str, Any], kind: str) -> list[list[str]]:
@@ -1378,9 +1401,10 @@ def regenerable_holders(path: str, worktree: str, entries: tuple[Regenerable, ..
 
     The directory counts only when it and every directory from the worktree down to it is a plain directory, so
     nothing outside the worktree is reached through it, and, when its entry names projects, one of them sits beside
-    it to rebuild it from.
+    it to rebuild it from. Git separates a path's folders with a slash on every platform, so the path is split there
+    alone: elsewhere than Windows a backslash is a character of a file's name, never a folder's end.
     """
-    parts = [part for part in path.replace(chr(92), "/").split("/") if part]
+    parts = [part for part in path.split("/") if part]
     holders: list[tuple[Regenerable, str]] = []
     for start in range(len(parts)):
         for entry in entries:
@@ -1440,13 +1464,11 @@ def tracked_below(services: Services, worktree: str, directory: str) -> bool:
 
 
 def shown(name: str) -> str:
-    """`name` as a list in a printed line gives it: as it is, or, when it holds a comma, a semicolon, or a double quote,
-    or begins with "and ", in double quotes with JSON's escapes, so no name reads as two, as the end of its clause, or
-    as the count `named` gives of the rest. Each byte Git gave that is not UTF-8 is U+FFFD in either form, as
-    `one_line` prints it."""
-    if any(mark in name for mark in ',;"') or name.startswith("and "):
-        return json_writer.dumps(replace_undecodable(name)[0], ensure_ascii=False)
-    return name
+    """`name` as a list in a printed line gives it, as skill-core's `listed_name` gives it as it is: in double quotes
+    with JSON's escapes when it holds a comma, a semicolon, or a double quote, or begins with "and ", so no name reads
+    as two, as the end of its clause, or as the count `named` gives of the rest, and otherwise as it is, for `one_line`
+    keeps its spaces. Each byte Git gave that is not UTF-8 is U+FFFD in either form, as `one_line` prints it."""
+    return listed_name(name, str)
 
 
 def listed(names: list[str]) -> str:
@@ -2121,7 +2143,11 @@ def confirm(plan_path: str, names: list[str], services: Services, force: bool) -
 
 
 def summary_row(label: str, items: list[str], suffix: str = "") -> str:
-    value = f"{len(items)} — {', '.join(items)}{suffix}" if items else "0"
+    """The row a summary prints for `label`: the count, then the items, comma-separated, each holding the separator or
+    a double quote in double quotes with JSON's escapes, as `quoted` gives it, so a path, branch, or reason holding
+    ", " never reads as two items."""
+    shown_items = [quoted(item) if ", " in item or '"' in item else item for item in items]
+    value = f"{len(items)} — {', '.join(shown_items)}{suffix}" if items else "0"
     return f"  {(label + ':').ljust(SUMMARY_WIDTH - 1)} {value}"
 
 
@@ -2147,9 +2173,9 @@ def summary_items(plan: dict[str, Any]) -> dict[str, list[str]]:
         fields[0] for fields in events(plan, "ORPHAN") if not any(same_path(fields[0], path) for path in removed_paths)
     ]
     dirty = [
-        f"{entry['path']} ({entry['branch']}, {entry['action'].split(':')[1]} changed)"
+        f"{entry['path']} ({entry['branch']}; {entry['action'].split(':')[1]} changed)"
         if entry["action"].startswith("dirty:")
-        else f"{entry['path']} ({entry['branch']}, {entry['detail']})"
+        else f"{entry['path']} ({entry['branch']}; {entry['detail']})"
         for entry in plan["worktrees"]
         if entry["action"].startswith("dirty:") or entry["action"] == "held"
     ]
@@ -2171,7 +2197,7 @@ def summary_items(plan: dict[str, Any]) -> dict[str, list[str]]:
         "Branches fast-forwarded": [fields[0] for fields in events(plan, "FF")],
         "Fast-forward skipped": skipped,
         "Diverged (manual)": [
-            f"{name} (ahead {ahead}, behind {behind})" for name, ahead, behind in events(plan, "DIVERGED")
+            f"{name} (ahead {ahead}; behind {behind})" for name, ahead, behind in events(plan, "DIVERGED")
         ],
         "Dirty worktrees skipped": dirty,
         "PR status unverified": unknown,
@@ -2341,6 +2367,11 @@ def refuse_unprintable(root: str) -> None:
         raise CleanupError(
             f"the repository path {root!r} holds a character a line shows only as a space or an escape, or ends in "
             "whitespace a line drops, so the REPO printed would name another folder; nothing ran in it"
+        )
+    if (held := quote_break(root)) is not None:
+        raise CleanupError(
+            f"the repository path {root} holds {held}, which a command cannot pass back in double quotes as its REPO "
+            "or its plan file; nothing ran in it"
         )
 
 

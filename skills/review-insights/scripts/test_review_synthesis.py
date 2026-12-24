@@ -40,6 +40,7 @@ from test_review_archive import unstatable
 from test_review_config import PI_HOST_REFUSAL, pi_session_refusal
 from test_review_insights import DECIDED_AT, LINE_BREAKS, LITERAL, MARKUP, UNTRUSTED, InsightFixture, covered, record
 from test_review_io import REPEATED_KEY_JSON, REPEATED_KEY_REASON, STEERED_KEY
+from test_review_state import kept_out
 
 # The command name the skills' scripts write for Python into the commands they hand an agent.
 PYTHON = "python" if sys.platform == "win32" else "python3"
@@ -574,7 +575,7 @@ class UnquotableSynthesisTests(SynthesisFixture):
             "holds a dollar sign, which its self-check's double quotes do not keep in Bash and PowerShell", result[1]
         )
         self.assertEqual([], list(self.temporary.iterdir()), "no run is staged")
-        self.assertEqual([], [path for path in summary.rglob("*") if path.is_file()], "no report is written")
+        self.assertEqual([], kept_out(path for path in summary.rglob("*") if path.is_file()), "no report is written")
 
     def test_a_path_the_self_check_s_quotes_cannot_keep_is_refused_before_any_run_folder_is_made(self) -> None:
         # The run's result lies in a folder the temporary directory holds, so a temporary directory whose path the
@@ -2673,3 +2674,12 @@ class PiSessionTests(SynthesisFixture):
 
     def test_the_services_read_the_process_environment_by_default(self) -> None:
         self.assertIs(os.environ, ri.Services().environ)
+
+
+def test_a_target_outside_the_guidance_set_names_each_guidance_file_as_one() -> None:
+    # A guidance file whose path holds ", " is quoted, so it never reads as two guidance files to choose from.
+    checker = rs._Checker({"refs": [], "open_flags": [], "guidance": {"owner/repo": ["docs/a, b.md", "CLAUDE.md"]}})
+    checker.target("recommendations[0].target", "edit", {"repository": "owner/repo", "path": "README.md"})
+    assert checker.problems == [
+        "recommendations[0].target path 'README.md' is not a guidance file of owner/repo (\"docs/a, b.md\", CLAUDE.md)"
+    ]

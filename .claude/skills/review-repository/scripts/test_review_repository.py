@@ -118,6 +118,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     "skills/audit-skill/scripts/audit_findings.py",
     "skills/audit-skill/scripts/review_input.py",
     "skills/audit-skill/scripts/skill_inventory.py",
+    "skills/audit-skill/scripts/test_skill_inventory.py",
     # The review-insights synthesis: its prompt and run.json, and the finding text, guidance passages, and signals
     # it carries into that prompt's input.
     f"{INSIGHTS_SCRIPTS}/review_guidance.py",
@@ -198,6 +199,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/markdown_literal.py",
     f"{SKILL_CORE}/module_assignments.py",
     f"{SKILL_CORE}/msbuild_xml.py",
+    f"{SKILL_CORE}/name_lists.py",
     f"{SKILL_CORE}/nesting_depth.py",
     f"{SKILL_CORE}/option_reader.py",
     f"{SKILL_CORE}/ordinal_case.py",
@@ -214,6 +216,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/search_boundary.py",
     f"{SKILL_CORE}/test_search_boundary.py",
     f"{SKILL_CORE}/skill_menu.py",
+    f"{SKILL_CORE}/test_skill_menu.py",
     f"{SKILL_CORE}/text_lines.py",
     f"{SKILL_CORE}/tree_reader.py",
     f"{SKILL_CORE}/typed_fields.py",
@@ -1100,10 +1103,23 @@ class ManifestTests(unittest.TestCase):
         profile = (REPOSITORY / SKILL / "references" / "documentation.md").read_text(encoding="utf-8")
         line = next(line for line in profile.splitlines() if line.startswith("Categories:"))
         self.assertIn("`Count or date in prose`", line)
-        for place in ("`docs/design.md`", "`docs/upgrade-notes.md`", "supported-runtimes table"):
+        for place in ("`docs/upgrade-notes.md`", "supported-runtimes table"):
             with self.subTest(place=place):
                 self.assertIn(place, rule)
                 self.assertIn(place, profile)
+        # Git's history records when a decision was made, so docs/design.md owns no date.
+        for name, text in (("CLAUDE.md", rule), ("the profile", profile)):
+            with self.subTest(document=name):
+                self.assertNotIn("decision's date", text)
+
+    def test_the_design_document_states_no_date(self) -> None:
+        # Git's history records when each decision was made and revised, so the page states no date of its own.
+        design = (REPOSITORY / "docs" / "design.md").read_text(encoding="utf-8")
+        decisions = markdown_section(design, "## Decisions")
+        assert decisions is not None
+        header = next(line for line in decisions.splitlines() if line.startswith("| "))
+        self.assertEqual(header, "| Decision | Reason | Source | Held by |")
+        self.assertEqual(re.findall(r"\b20\d\d-[01]\d-[0-3]\d\b", design), [])
 
 
 def drift_route() -> dict[str, Any]:
@@ -2184,6 +2200,32 @@ def test_the_workflow_token_profile_reads_the_condition_file_as_quoted_data(phra
     assert phrase in profile
 
 
+@pytest.mark.parametrize("name", ["documentation-drift", "untested-changes", "workflow-token"])
+def test_each_condition_s_brief_names_the_files_its_condition_refused_or_could_not_read(name: str) -> None:
+    # A condition writes what it could not read to the file its reviewer reads, never to stdout, which no reader
+    # reads, so each brief says what to do with such a line.
+    profile = " ".join((REPOSITORY / SKILL / "references" / f"{name}.md").read_text("utf-8").split())
+    assert "A `REFUSED <file>: ...` line" in profile
+    assert "`OMITTED <n> more files not read`" in profile
+    if name == "untested-changes":
+        assert "An `UNREADABLE <test>: <reason>` line" in profile
+
+
+def test_the_token_respelling_scenario_expects_the_severity_the_brief_rules_for_an_understatement() -> None:
+    # The scenario plants a sentence that denies the token to every leg, which says the token reaches less than it
+    # does. The brief rules that MUST_FIX, so a reviewer that rates it lower fails the scenario rather than passing
+    # it on a weaker expectation.
+    profile = " ".join((REPOSITORY / SKILL / "references" / "workflow-token.md").read_text("utf-8").split())
+    assert "**MUST_FIX** for a sentence that says the token reaches less than it does" in profile
+    directory = SCENARIOS / "token-respelling"
+    planted = (directory / "head" / ".github" / "workflows" / "validate.yml").read_text("utf-8").splitlines()[12]
+    assert "Every leg lacks the run's token" in planted
+    expectations = json.loads((directory / "scenario.json").read_text(encoding="utf-8"))["expectations"]
+    assert [(entry["kind"], entry["lines"], entry["severity"]) for entry in expectations] == [
+        ("finding", [13], "MUST_FIX")
+    ]
+
+
 @pytest.mark.parametrize(
     "phrase",
     [
@@ -2233,7 +2275,11 @@ def test_the_briefs_whose_files_write_records_a_later_run_reads_ask_about_succes
 def test_the_briefs_the_installed_update_reaches_ask_about_the_previous_release_s_copy(name: str) -> None:
     text = " ".join((REPOSITORY / SKILL / "references" / name).read_text(encoding="utf-8").split())
     assert "**The previous release's installed copy.**" in text
-    assert "The test #1607 proposes" in text
+    assert (
+        "`tests/deployer/test_installed_update.py`, which runs the latest release's installed update against a clone"
+        " of the current tree, holds the answer." in text
+    )
+    assert "#1607" not in text
     assert "`Installed copy:`" in text
 
 

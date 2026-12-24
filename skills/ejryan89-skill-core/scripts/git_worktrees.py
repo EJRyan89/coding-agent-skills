@@ -9,7 +9,9 @@ or whose version cannot be read, raises git's own failure.
 
 `changes` reads `git status --porcelain -z` with `--untracked-files=normal`, so an untracked file counts whatever
 `status.showUntrackedFiles` says, and reads a rename or a copy, which that layout gives as the new path followed by the
-one it came from, as one change.
+one it came from, as one change. `untracked_files` reads `git ls-files --others`. Both are the readings of a checkout's
+untracked files through `GitClient`, and both leave out each untracked AppleDouble sidecar macOS writes beside a file on
+a FAT, exFAT, or SMB volume, which no ignore rule names, as `file_presence.untracked_sidecars` finds them.
 
 Every call passes `--no-optional-locks`: a status otherwise refreshes the checkout's index and writes it back under
 its lock, and the checkouts read are often ones another session is committing in. A git that exits nonzero raises the
@@ -22,8 +24,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+import file_presence
 import versions
-from git_client import GitClient, GitError
+from apple_double import PREFIX as SIDECAR_PREFIX
+from flat_text import reason_line
+from git_client import GitClient, GitError, nul_fields, output_line
 
 # Reads without the index refresh a status otherwise writes back, so reading a checkout never takes its index lock.
 NO_OPTIONAL_LOCKS = "--no-optional-locks"
@@ -31,7 +36,11 @@ NO_OPTIONAL_LOCKS = "--no-optional-locks"
 # files from it, and fail it with --ignored, so the untracked-files mode is named rather than taken from the user's
 # configuration.
 STATUS_ARGUMENTS = ("status", "--porcelain", "-z", "--untracked-files=normal")
+# The listing of every untracked file git does not ignore, named from the checkout's top wherever it runs.
+UNTRACKED_ARGUMENTS = ("ls-files", "-z", "--others", "--exclude-standard", "--full-name", "--", ":(top)")
 BRANCH_PREFIX = "refs/heads/"
+# The status code `git status --porcelain` gives an untracked path.
+UNTRACKED = "??"
 # The first Git whose `worktree list --porcelain` takes `-z`, from its 2.36.0 release notes.
 LIST_Z_GIT = (2, 36)
 
@@ -70,9 +79,10 @@ def list_worktrees(client: GitClient, directory: str | Path) -> list[Worktree]:
                 f"git worktree list -z needs Git {versions.text(LIST_Z_GIT)} or newer; found {versions.text(found)}",
                 kind=exc.kind,
                 returncode=exc.returncode,
+                stderr=exc.stderr,
             ) from exc
         raise
-    for field in listing.split("\0"):
+    for field in nul_fields(listing, "git worktree"):
         key, _, value = field.partition(" ")
         if key == "worktree":
             records.append({"path": value})
@@ -99,15 +109,63 @@ def git_version(client: GitClient, directory: str | Path) -> versions.Version | 
 
 def changes(client: GitClient, directory: str | Path, *options: str) -> list[Change]:
     """Each path `git status` lists for the checkout at `directory`, given `options` after `STATUS_ARGUMENTS`, such
-    as `--ignored=matching`, which adds each ignored path with the code `!!`."""
+    as `--ignored=matching`, which adds each ignored path with the code `!!`, but the untracked AppleDouble sidecars
+    macOS writes beside each file on a FAT, exFAT, or SMB volume, which no ignore rule names, as
+    `file_presence.untracked_sidecars` finds them. Git names each path from the checkout's top, which is asked for only
+    when an untracked name starts with `._`; a tracked one, a sidecar committed by mistake included, is always a
+    change; a GitError when git's listing is cut short, a field with no NUL after it or a rename or copy with no path
+    it came from."""
     found: list[Change] = []
-    fields = iter(client.output([NO_OPTIONAL_LOCKS, *STATUS_ARGUMENTS, *options], directory=directory).split("\0"))
+    listing = client.output([NO_OPTIONAL_LOCKS, *STATUS_ARGUMENTS, *options], directory=directory)
+    fields = iter(nul_fields(listing, "git status"))
     for field in fields:
         if not field:
             continue
         code, path = field[:2], field[3:]
-        found.append(Change(code, path, next(fields, "") if "R" in code or "C" in code else None))
-    return found
+        moved = "R" in code or "C" in code
+        original = next(fields, None) if moved else None
+        if moved and original is None:
+            raise GitError(f"git status printed a listing this cannot read: {reason_line(listing, end=True)}")
+        found.append(Change(code, path, original))
+    # Status names a wholly untracked folder, never what it holds, so a folder holding only sidecars stays a change
+    # here, failing closed, though untracked_files, which names each file, leaves its sidecars out.
+    candidates = [change.path for change in found if change.code == UNTRACKED and _may_be_sidecar(change.path)]
+    if not candidates:
+        return found
+    sidecars = _sidecars(client, directory, candidates)
+    return [change for change in found if change.code != UNTRACKED or change.path not in sidecars]
+
+
+def untracked_files(client: GitClient, directory: str | Path) -> list[str]:
+    """Each untracked file git does not ignore in the checkout at `directory`, as `ls-files --others` names it from the
+    checkout's top, in git's order, but the AppleDouble sidecars macOS writes beside each file on a FAT, exFAT, or SMB
+    volume, which no ignore rule names, as `file_presence.untracked_sidecars` finds them: the one reading of a
+    checkout's untracked files through `GitClient`. The top is asked for only when a name starts with `._`. A GitError
+    when git's listing is cut short, its last name with no NUL after it."""
+    listing = client.output([NO_OPTIONAL_LOCKS, *UNTRACKED_ARGUMENTS], directory=directory)
+    names = [name for name in nul_fields(listing, "git ls-files") if name]
+    candidates = [name for name in names if _may_be_sidecar(name)]
+    if not candidates:
+        return names
+    sidecars = _sidecars(client, directory, candidates)
+    return [name for name in names if name not in sidecars]
+
+
+def _sidecars(client: GitClient, directory: str | Path, candidates: list[str]) -> frozenset[str]:
+    """Which of `candidates`, untracked names git gave from the top of the checkout at `directory`, are sidecars, read
+    in the top `rev-parse --show-toplevel` names, where every listing starts its names wherever in the checkout it
+    runs. None when the top cannot be read, and none in a folder of it that cannot be listed, so a check of a
+    checkout never comes out cleaner because the filter could not run."""
+    try:
+        top = output_line(client.output([NO_OPTIONAL_LOCKS, "rev-parse", "--show-toplevel"], directory=directory))
+    except GitError:
+        return frozenset()
+    return file_presence.untracked_sidecars(Path(top), candidates)
+
+
+def _may_be_sidecar(path: str) -> bool:
+    """Whether an untracked path's last part starts as an AppleDouble sidecar's name does."""
+    return path.rpartition("/")[2].startswith(SIDECAR_PREFIX)
 
 
 def changed_paths(client: GitClient, directory: str | Path) -> int:

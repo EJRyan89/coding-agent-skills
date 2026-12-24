@@ -11,6 +11,7 @@ from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 
 import file_presence
+import whole_number
 from flat_text import invisible
 from markdown_sections import blocks, find_fences
 from python_checks import MYPY_CACHE_VARIABLE
@@ -253,7 +254,7 @@ EXPRESSION_TOKEN = re.compile(
 READ_ONLY_SCOPES = frozenset({"read", "none"})
 # The one form in which a sanctioned step is given the token, for gh, and the permissions of a job that holds one:
 # reading the checkout and the issues, so the known-failure check can ask whether each entry's issue is open. A pinned
-# contract value of the 2026-10-29 decision in docs/design.md on what validation may reach.
+# contract value of docs/design.md's decision on what validation may reach.
 CREDENTIAL_VARIABLE = "GH_TOKEN"
 CREDENTIAL_VALUE = "${{ github.token }}"
 TOKEN_JOB_PERMISSIONS = {"contents": "read", "issues": "read"}
@@ -602,7 +603,7 @@ TOKEN_STEP_PERMISSIONS: dict[str, dict[str, str]] = {"runtime-changelogs.yml": {
 # NO_STORED_CREDENTIAL's: the pull request's merge commit, from which GitHub also reads the workflow, so the program the
 # step starts, every module it imports, and the job itself are the pull request's own, and only a fork's pull request is
 # held to a read-only token. docs/design.md's row on what validation may reach and the comment directly above the job
-# each state both, in these words. Pinned contract values of the 2026-11-01 refinement of that row.
+# each state both, in these words. Pinned contract values of that row.
 PULL_REQUEST_CODE_STATEMENT = (
     "on a pull request, the token reaches the code the pull request's merge commit holds at those paths"
 )
@@ -1569,6 +1570,12 @@ def deployable_posix_problems(workflow: str, job: str = "deployable-linux") -> l
     found = [str(step.get("name")) for step in _steps(posix)]
     if found != expected:
         problems.append(f"the {job} job's steps are {found}, expected {expected}")
+    limits = {str(step.get("name")): step.get("timeout-minutes") for step in _steps(windows)}
+    problems.extend(
+        f"the {job} job's step {name!r} has timeout-minutes {limit!r}, not the deployable job's {limits[name]!r}"
+        for step in _steps(posix)
+        if (name := str(step.get("name"))) in limits and (limit := step.get("timeout-minutes")) != limits[name]
+    )
     return problems
 
 
@@ -1647,7 +1654,7 @@ DEPLOYABLE_BASH_INSTALLS: dict[str, tuple[str, ...]] = {
 # them.
 DEPLOYABLE_BASH_STEP = "Check the Bash the deployer finds"
 DEPLOYABLE_TOOLS_STEP = "Verify the tools in a fresh shell"
-DEPLOYABLE_BASH_STEP_KEYS = frozenset({"name", "run", "shell"})
+DEPLOYABLE_BASH_STEP_KEYS = frozenset({"name", "run", "shell", "timeout-minutes"})
 DEPLOYABLE_BASH_STEP_SHELLS = {"deployable": "pwsh", "deployable-linux": "bash", "deployable-macos": "bash"}
 DEPLOYABLE_PWSH_EXIT = "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"
 
@@ -2193,6 +2200,11 @@ UNINSTALL_CHECKS = {
 }
 
 
+# The keys each of the uninstall check's steps may set: its time limit beside its name and script, which
+# step_limit_problems requires of every deployable step.
+UNINSTALL_STEP_KEYS = frozenset({"name", "run", "timeout-minutes"})
+
+
 def _script_lines(step: dict[str, Node]) -> list[str]:
     """A step's run script as its lines, stripped, without blank lines and comments."""
     lines = [line.strip() for line in text_lines(str(step.get("run", "")))]
@@ -2219,12 +2231,112 @@ def uninstall_check_problems(workflow: str) -> list[str]:
             step = steps[position] if 0 <= position < len(steps) else {}
             if step.get("name") != name:
                 problems.append(f"{job}: the step {where} {UNINSTALL_STEP!r} is not {name!r}")
-            elif set(step) != {"name", "run"}:
-                problems.append(
-                    f"{job}: {name!r} must set only its name and run, not {sorted(set(step) - {'name', 'run'})}"
-                )
+            elif extra := sorted(set(step) - UNINSTALL_STEP_KEYS):
+                problems.append(f"{job}: {name!r} must set only its name, run, and timeout-minutes, not {extra}")
             elif _script_lines(step) != lines:
                 problems.append(f"{job}: {name!r} must run exactly {lines}")
+    return problems
+
+
+# A step's `if` that runs it once an earlier step failed, or whatever the earlier steps did: a status function's call in
+# a GitHub Actions expression, whose parentheses an expression may write with blanks inside. The runner's expression
+# parser finds a function by its name with StringComparer.OrdinalIgnoreCase, which takes the name in any case and
+# folds no letter outside ASCII onto it, as a long s or a dotless i, so the pattern ignores case in ASCII alone.
+AFTER_FAILURE = re.compile(r"\b(?:always|cancelled|failure)\(\s*\)", re.IGNORECASE | re.ASCII)
+LANGUAGE_READER_ALLOWED = {
+    "AFTER_FAILURE": "reads a status function's call in a GitHub Actions expression, such as always(), not a Bash "
+    "function header",
+}
+# Minutes of a job's limit that no step's own limit may take: the runner's job setup and post steps run inside the
+# job's limit and under no step's.
+RUNNER_MARGIN_MINUTES = 5
+WHOLE_MINUTES = re.compile(r"[1-9][0-9]*")
+# The jobs with a step that runs after a failure that step_limit_problems does not hold, by workflow and job: why a
+# step the job's own limit keeps from running loses nothing a later run needs.
+UNBOUNDED_RECORD_JOBS: dict[tuple[str, str], str] = {
+    ("mutation.yml", "reach-linux"): (
+        "a reach shard that left no record reads as having measured nothing, so the deal takes its suites as the "
+        "leg's, as an unmeasured suite is, and every run measures its reach afresh"
+    ),
+    ("mutation.yml", "reach-windows"): (
+        "a reach shard that left no record reads as having measured nothing, so the deal takes its suites as the "
+        "leg's, as an unmeasured suite is, and every run measures its reach afresh"
+    ),
+    ("mutation.yml", "linux"): (
+        "the join reads a shard that left no record as stopped before its first mutant, its mutants not run, and "
+        "names the stopped step, and every run makes and runs its mutants afresh"
+    ),
+    ("mutation.yml", "windows"): (
+        "the join reads a shard that left no record as stopped before its first mutant, its mutants not run, and "
+        "names the stopped step, and every run makes and runs its mutants afresh"
+    ),
+}
+
+
+def _runs_after_failure(job: dict[str, Node]) -> bool:
+    return any(AFTER_FAILURE.search(str(step.get("if", ""))) for step in _steps(job))
+
+
+def step_limit_problems(
+    workflows: Mapping[str, str], unbounded: Mapping[tuple[str, str], str] = UNBOUNDED_RECORD_JOBS
+) -> list[str]:
+    """Hold each job of `workflows`, by file name: its text, that has a step run after a failure, unless `unbounded`
+    names it with its reason: every step sets a whole number of minutes as its own `timeout-minutes`, those included,
+    and the limits add up to at most the job's less RUNNER_MARGIN_MINUTES. A job past its own limit runs no later
+    step, so a step that hangs with no limit of its own, or after earlier steps took the rest of the job's time,
+    leaves the steps after a failure, such as a run record's upload, unrun. A job's own `if` is not read: a job the
+    limit stops ends as failed, and a later job that runs after a failure still runs. An `unbounded` entry that names
+    no such job is refused, so none outlives its job. Not held, a stated limit no workflow here writes: a job that
+    calls a reusable workflow, which has no steps of its own to read, and work after a failure that only an action's
+    own post step does, which no step's `if` names."""
+    problems: list[str] = []
+    held: set[tuple[str, str]] = set()
+    for workflow, text in workflows.items():
+        for job, settings in _mapping(read_workflow(text), "jobs").items():
+            if isinstance(settings, dict) and _runs_after_failure(settings):
+                held.add((workflow, job))
+                if (workflow, job) not in unbounded:
+                    problems.extend(_step_limit_problems(f"{workflow}: the {job} job", settings))
+    problems.extend(
+        f"{workflow}: the {job} job, named in UNBOUNDED_RECORD_JOBS, has no step that runs after a failure, so its "
+        "entry excuses nothing; remove it"
+        for workflow, job in sorted(set(unbounded) - held)
+    )
+    return problems
+
+
+def _whole_minutes(value: Node) -> int | None:
+    """The minutes a `timeout-minutes` value sets, a whole number from one up, or None for any other value."""
+    if not isinstance(value, str) or not WHOLE_MINUTES.fullmatch(value):
+        return None
+    return whole_number.parse(value)
+
+
+def _step_limit_problems(where: str, job: dict[str, Node]) -> list[str]:
+    limit = job.get("timeout-minutes")
+    job_minutes = _whole_minutes(limit)
+    if job_minutes is None:
+        return [f"{where} sets no whole-number timeout-minutes, so its steps' limits have no budget to fit"]
+    problems: list[str] = []
+    total = 0
+    for index, step in enumerate(_steps(job)):
+        name = str(step.get("name", f"step {index + 1}"))
+        minutes = step.get("timeout-minutes")
+        if minutes is None:
+            problems.append(
+                f"{where}'s step {name!r} sets no timeout-minutes of its own, so a step that hangs there runs the "
+                "job past its limit and the steps after a failure never run"
+            )
+        elif (step_minutes := _whole_minutes(minutes)) is None:
+            problems.append(f"{where}'s step {name!r} has timeout-minutes {minutes!r}, not a whole number of minutes")
+        else:
+            total += step_minutes
+    budget = job_minutes - RUNNER_MARGIN_MINUTES
+    if not problems and total > budget:
+        problems.append(
+            f"{where}'s steps' limits add up to {total} minutes, more than its {limit} less {RUNNER_MARGIN_MINUTES} "
+            "for the runner's own setup and cleanup, so the steps before the last can use up the job's limit"
+        )
     return problems
 
 
@@ -2662,6 +2774,11 @@ class WorkflowsPolicies(unittest.TestCase):
     def test_every_deployable_job_deploys_on_a_bash_it_proves_meets_validations_bash_floor(self) -> None:
         workflow = (REPOSITORY_ROOT / ".github/workflows/deployable.yml").read_text(encoding="utf-8")
         self.assertEqual([], deployable_bash_problems(workflow, VALIDATION_FLOORS[platform_support.BASH_NAME]))
+
+    def test_every_job_with_a_step_run_after_a_failure_bounds_every_step_within_its_own_limit(self) -> None:
+        directory = REPOSITORY_ROOT / WORKFLOWS_DIRECTORY
+        texts = {name: (directory / name).read_text(encoding="utf-8") for name in WORKFLOW_GUARDS}
+        self.assertEqual([], step_limit_problems(texts))
 
     def test_every_deployable_job_runs_the_programs_its_verify_step_found_with_no_later_change_to_path(self) -> None:
         workflow = (REPOSITORY_ROOT / ".github/workflows/deployable.yml").read_text(encoding="utf-8")

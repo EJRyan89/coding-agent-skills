@@ -312,9 +312,11 @@ def ratchet_problems(lint: dict[str, Any], blind_excepts: list[str]) -> list[str
 # configuration, such as ignore-errors; ruff's file-level noqa, which it also reads in flake8's spelling; ruff's range
 # suppression, which turns the codes it names off until the comment that turns them on again, the complexity and
 # length ceilings included; an isort skip, which ruff's import rules honor; and the formatter's off and skip markers.
+# Each is refused with any spacing around its colons, since ruff reads a space before a colon as well as after it,
+# which fails closed for the tools that read only one spacing.
 PYTHON_SUPPRESSION = re.compile(
-    r"#\s*(?:mypy:|(?:ruff|flake8):\s*noqa\b|ruff:\s*disable\b|(?:ruff:\s*)?isort:\s*(?:skip_file|off)\b"
-    r"|fmt:\s*(?:off|skip)\b|yapf:\s*disable\b)",
+    r"#\s*(?:mypy\s*:|(?:ruff|flake8)\s*:\s*noqa\b|ruff\s*:\s*disable\b|(?:ruff\s*:\s*)?isort\s*:\s*(?:skip_file|off)\b"
+    r"|fmt\s*:\s*(?:off|skip)\b|yapf\s*:\s*disable\b)",
     re.IGNORECASE,
 )
 # ruff reads its configuration from the nearest of these to each file, so one anywhere but the root's pyproject.toml
@@ -4657,11 +4659,11 @@ GIT_NEGATION = "--no-"
 # as its value, and `flags`, each option that takes none. Each entry is spelled as `git <subcommand> -h` lists it. A
 # valued table is the whole list -h gives, except for the diff and log family, whose -h shows only the common diff
 # options (and log's own): the rest of their valued options, such as --author, --grep, -n, -G, and --output, are
-# unknown here. A flags table holds only the flags the repository's listings put before -z or -q. An option neither
-# table knows, before -z, stops the reading, so the call is refused rather than read as NUL-separated: a git that adds a
-# valued option makes the policy refuse more, never miss, and so does a short option that takes only the rest of its
-# bundle, as grep's -O, or grep's ( and ), which end its options as its pattern would. -z, --null, -q, and --quiet
-# are flags of every listing.
+# unknown here. A flags table holds only the flags the repository's listings put before -z, -q, or
+# --no-show-signature. An option neither table knows, before -z, stops the reading, so the call is refused rather than
+# read as NUL-separated: a git that adds a valued option makes the policy refuse more, never miss, and so does a short
+# option that takes only the rest of its bundle, as grep's -O, or grep's ( and ), which end its options as its pattern
+# would. -z, --null, -q, and --quiet are flags of every listing.
 @dataclass(frozen=True)
 class ListingOptions:
     valued: frozenset[str]
@@ -4684,7 +4686,7 @@ GIT_LISTING_OPTIONS: dict[str, ListingOptions] = {
         GREP_VALUED_LONG | {f"-{letter}" for letter in GREP_VALUED_SHORT},
         frozenset({"--no-color", "--no-column", "-F", "-I", "-l", "-n"}),
     ),
-    "log": ListingOptions(LOG_VALUED, DIFF_FLAGS | {"--no-merges"}),
+    "log": ListingOptions(LOG_VALUED, DIFF_FLAGS | {"--first-parent", "--no-merges", "--reverse"}),
     "ls-files": ListingOptions(
         frozenset({"-x", "--exclude", "-X", "--exclude-from", "--exclude-per-directory", "--with-tree", "--format"}),
         frozenset({"--cached", "--exclude-standard", "--others", "-s", "-v"}),
@@ -4702,6 +4704,12 @@ GIT_OPTIONS_END_AT_ARGUMENT = frozenset({"grep"})
 # beside an error does, is no such command.
 GIT_ARGUMENT_LISTINGS = frozenset({"check-attr", "check-ignore", "grep"})
 GIT_FORMAT_COMMANDS = frozenset({"for-each-ref", "log"})
+# The commands that print a commit's signature check before it where log.showSignature is set, and the option that
+# turns that off; a format given to one is read as fields, so the check's lines would land inside the first. reflog and
+# whatchanged read log.showSignature too, and are not held, since no module runs either.
+GIT_SIGNATURE_COMMANDS = frozenset({"log", "show"})
+GIT_NO_SIGNATURE = "--no-show-signature"
+GIT_SIGNATURE_OPTIONS = frozenset({GIT_NO_SIGNATURE, "--show-signature"})
 # The str methods that, given no separator or characters, or None for them, drop or split on any whitespace,
 # U+00A0 and U+2028 among it, with the keyword each takes its separator or characters by.
 GIT_WHITESPACE_TRIMS = {"lstrip": "chars", "rstrip": "chars", "strip": "chars", "split": "sep", "rsplit": "sep"}
@@ -4806,13 +4814,15 @@ def _git_words(elements: Sequence[ast.expr]) -> tuple[str, list[str | None]] | N
 class _ListingRead(NamedTuple):
     """The options git reads in a listing's words: whether the last of -z and its cancelling --no-null leaves each
     name ended with NUL, whether the last of -q and --no-quiet leaves it printing none, each format a --format or
-    --pretty gives (None for one known only at run time), and, where the reading stopped at a word neither of the
-    listing's tables knows, that word as a message names it."""
+    --pretty gives (None for one known only at run time), where the reading stopped at a word neither of the
+    listing's tables knows, that word as a message names it, and whether the last of --no-show-signature and
+    --show-signature git reads as an option is the first."""
 
     nul: bool
     silent: bool
     formats: list[str | None]
     unknown: str | None
+    unsigned: bool = False
 
 
 def _short_bundle(word: str, table: ListingOptions, nul: bool, silent: bool) -> tuple[bool, bool, bool, bool]:
@@ -4866,7 +4876,7 @@ def _read_listing(command: str, words: Sequence[str | None]) -> _ListingRead:
     stops at the first word GIT_LISTING_OPTIONS does not know as an option, a word known only at run time among them,
     as _stopped_reading reads the rest."""
     table = GIT_LISTING_OPTIONS.get(command, ListingOptions(frozenset(), frozenset()))
-    nul = silent = False
+    nul = silent = unsigned = False
     formats: list[str | None] = []
     index = 0
     while index < len(words):
@@ -4877,23 +4887,25 @@ def _read_listing(command: str, words: Sequence[str | None]) -> _ListingRead:
             if command in GIT_OPTIONS_END_AT_ARGUMENT:
                 break
         elif word is None:
-            return _stopped_reading(nul, silent, formats, words[index:])
+            return _stopped_reading(nul, silent, formats, words[index:], unsigned)
         elif word in GIT_NUL_OPTIONS or word in GIT_NUL_CANCELS:
             nul = word in GIT_NUL_OPTIONS
         elif word in GIT_SILENT_OPTIONS or word in GIT_SILENT_CANCELS:
             silent = word in GIT_SILENT_OPTIONS
+        elif command in GIT_SIGNATURE_COMMANDS and word in GIT_SIGNATURE_OPTIONS:
+            unsigned = word == GIT_NO_SIGNATURE
         elif word.startswith("--"):
             taken = _long_option(word, words[index + 1 : index + 2], table, formats)
             if taken is None:
-                return _stopped_reading(nul, silent, formats, words[index:])
+                return _stopped_reading(nul, silent, formats, words[index:], unsigned)
             index += taken
         elif word not in table.flags:
             nul, silent, takes_next, unknown = _short_bundle(word, table, nul, silent)
             if unknown:
-                return _stopped_reading(nul, silent, formats, words[index:])
+                return _stopped_reading(nul, silent, formats, words[index:], unsigned)
             index += takes_next
         index += 1
-    return _ListingRead(nul, silent, formats, None)
+    return _ListingRead(nul, silent, formats, None, unsigned)
 
 
 def _long_option(
@@ -4914,17 +4926,22 @@ def _long_option(
     return 0 if word in table.flags else None
 
 
-def _stopped_reading(nul: bool, silent: bool, formats: list[str | None], rest: Sequence[str | None]) -> _ListingRead:
+def _stopped_reading(
+    nul: bool, silent: bool, formats: list[str | None], rest: Sequence[str | None], unsigned: bool = False
+) -> _ListingRead:
     """The reading of a listing stopped at `rest`'s first word: no option after it is read as given, since that word
     may take the next as its value; a word from it to `--` that git may read as --no-null or --no-quiet leaves -z or
-    -q as not given, since it may be the option; and each --format or --pretty there is read as a format."""
+    -q as not given, since it may be the option; and each --format or --pretty there is read as a format. A
+    --no-show-signature there is not read as given, and one before it stands unless a word from it to `--` is
+    --show-signature, which git may read as the option."""
     literal = [word for word in rest if word is not None]
     ending = literal.index("--") if "--" in literal else len(literal)
     nul = nul and not any(_may_cancel(word, "null") for word in literal[:ending])
     silent = silent and not any(_may_cancel(word, "quiet") for word in literal[:ending])
     first = rest[0]
     unknown = "a word known only at run time" if first is None else repr(first)
-    return _ListingRead(nul, silent, formats + _tail_formats(rest), unknown)
+    unsigned = unsigned and "--show-signature" not in literal[:ending]
+    return _ListingRead(nul, silent, formats + _tail_formats(rest), unknown, unsigned)
 
 
 def _lists_names(command: str, options: list[str], silent: bool) -> bool:
@@ -4979,7 +4996,20 @@ def _separator_refusal(elements: Sequence[ast.expr]) -> str | None:
                     f"join them with NUL, %00 for for-each-ref or %x00 for log, or state why in "
                     f"{GIT_SEPARATOR_ALLOWANCE}"
                 )
-    return None
+    return _signature_refusal(command, read)
+
+
+def _signature_refusal(command: str, read: _ListingRead) -> str | None:
+    """Why a git command given a format reads a signature check's lines as a field, or None when it is given no format
+    or the last of --no-show-signature and --show-signature git reads as an option, before any `--`, is the first."""
+    if command not in GIT_SIGNATURE_COMMANDS or not read.formats or read.unsigned:
+        return None
+    return (
+        f"formats a git {command} that git may read without {GIT_NO_SIGNATURE}, so where log.showSignature is set "
+        f"git prints a signature check's lines before each commit, inside its first field; pass {GIT_NO_SIGNATURE} as "
+        f"an option git reads, after any --show-signature and before any --, or state why in "
+        f"{GIT_SEPARATOR_ALLOWANCE}"
+    )
 
 
 def _items(node: ast.expr) -> list[ast.expr]:
@@ -5179,6 +5209,123 @@ def git_separator_problems(root: Path, files: list[Path]) -> list[str]:
         ]
         found += _git_output_trims(tree)
         problems += sanctioned_problems(name, tree, GIT_SEPARATOR_ALLOWANCE, sorted(found))
+    return problems
+
+
+# A checkout's untracked files are read through git_worktrees' changes or untracked_files, or validation_support's
+# untracked_paths in validation, each of which leaves out the AppleDouble sidecars macOS writes beside each file on a
+# FAT, exFAT, or SMB volume, which no ignore rule names, as ejryan89-skill-core's file_presence.untracked_sidecars finds
+# them. So no other module runs an `ls-files` holding --others or -o, alone or in a bundle of short flags, or a
+# `status` that lists names (--porcelain, --porcelain=<version>, --short, or -s, alone or in a bundle such as -sz)
+# with untracked files shown: the last of -u<mode>, --untracked-files=<mode>, and a bundle ending -u<mode> leaves them
+# shown unless its mode is no. A call is read as the separator policy reads one, its sequence of literal words from
+# the git subcommand on. A function that itself calls file_presence.untracked_sidecars, as a reader that runs git
+# through a runner of its own does, may list them; that the listing's names reach the filter is not read, a stated
+# limit no module of the repository writes the other side of. A call whose subcommand only run time names lists
+# nothing this reads. A listing that must keep sidecars states why in a module-level UNTRACKED_ALLOWED = {scope:
+# reason}.
+UNTRACKED_HOMES = frozenset(
+    {"skills/ejryan89-skill-core/scripts/git_worktrees.py", "tests/validation/validation_support.py"}
+)
+UNTRACKED_FILTER = "file_presence.untracked_sidecars"
+UNTRACKED_ALLOWANCE = "UNTRACKED_ALLOWED"
+# ls-files' short options that take the rest of their bundle as their value, so a later letter is no flag.
+LS_FILES_VALUED_SHORT = frozenset("xX")
+# status's names-listing options, as GIT_NAME_LISTINGS names them, and the untracked-files option, short and long.
+# The status options that make it list names, each read as git reads a long option, by an abbreviation too: the two
+# formats, and --null (-z), which implies --porcelain=v1 where no other format is given; the default long format lists
+# untracked names only inside text written for people, so a status with none of them is read as listing none.
+STATUS_LISTING_LONG = ("--porcelain", "--short", "--null")
+STATUS_LISTING_SHORT = frozenset("sz")
+# The status short options whose value is the rest of their bundle, as -uno and -M50.
+STATUS_VALUED_SHORT = "uM"
+STATUS_UNTRACKED_LONG = "--untracked-files"
+
+
+def _literal_options(words: Sequence[str | None]) -> list[str]:
+    """The literal words before `--`, which git may read as options."""
+    literal = [word for word in words if word is not None]
+    return literal[: literal.index("--")] if "--" in literal else literal
+
+
+def _lists_others(words: Sequence[str | None]) -> bool:
+    """Whether an ls-files' words hold --others, by its name or an unambiguous abbreviation, or -o in a bundle."""
+    for word in _literal_options(words):
+        if word.startswith("--"):
+            if len(word) > len("--") and "--others".startswith(word):
+                return True
+        elif word.startswith("-"):
+            for letter in word[1:]:
+                if letter in LS_FILES_VALUED_SHORT:
+                    break
+                if letter == "o":
+                    return True
+    return False
+
+
+def _status_shows_untracked(words: Sequence[str | None]) -> bool:
+    """Whether a status' words list names with untracked files shown: a names-listing option given (STATUS_LISTING_LONG
+    or STATUS_LISTING_SHORT, in any bundle before a STATUS_VALUED_SHORT option), and the last untracked-files mode,
+    given, anything but no."""
+    listing = False
+    mode = "normal"
+    for word in _literal_options(words):
+        if word.startswith("--"):
+            name, equals, value = word.partition("=")
+            if any(len(name) > 2 and option.startswith(name) for option in STATUS_LISTING_LONG):
+                listing = True
+            elif len(name) > 2 and STATUS_UNTRACKED_LONG.startswith(name):
+                mode = value if equals else "all"
+        elif word.startswith("-"):
+            bundle = word[1:]
+            valued = next((place for place, letter in enumerate(bundle) if letter in STATUS_VALUED_SHORT), len(bundle))
+            listing = listing or bool(STATUS_LISTING_SHORT & set(bundle[:valued]))
+            if valued < len(bundle) and bundle[valued] == "u":
+                mode = bundle[valued + 1 :] or "all"
+    return listing and mode != "no"
+
+
+def _untracked_refusal(elements: Sequence[ast.expr]) -> str | None:
+    """Why a sequence of arguments lists a checkout's untracked files outside the readings that leave out sidecars."""
+    started = _git_words(elements)
+    if started is None:
+        return None
+    command, words = started
+    if command == "ls-files" and _lists_others(words):
+        listing = "an ls-files --others"
+    elif command == "status" and _status_shows_untracked(words):
+        listing = "a status that lists untracked names"
+    else:
+        return None
+    return (
+        f"lists a checkout's untracked files with {listing}, which names each AppleDouble sidecar macOS writes on a "
+        "FAT, exFAT, or SMB volume as a file; call git_worktrees.changes or git_worktrees.untracked_files, or "
+        f"validation_support.untracked_paths in validation, or {UNTRACKED_FILTER} on the names in the same function, "
+        f"or state why in {UNTRACKED_ALLOWANCE}"
+    )
+
+
+def untracked_listing_problems(root: Path, files: list[Path]) -> list[str]:
+    """Each listing of a checkout's untracked files outside git_worktrees.py and validation_support.py, in a function
+    that does not call file_presence.untracked_sidecars, that no UNTRACKED_ALLOWED entry sanctions."""
+    problems: list[str] = []
+    paths = [path for path in claim_files(root, files) if path.relative_to(root).as_posix() not in UNTRACKED_HOMES]
+    for _, name, tree in python_trees(paths, root, problems):
+        aliases = import_aliases(tree)
+        nodes = list(scoped_nodes(tree.body))
+        filtered = {
+            scope
+            for node, scope in nodes
+            if isinstance(node, ast.Call) and resolves_to(qualified_name(node.func, aliases), UNTRACKED_FILTER)
+        }
+        found = [
+            (node.lineno, scope, refusal)
+            for node, scope in nodes
+            if isinstance(node, ast.Call | ast.List | ast.Tuple)
+            and scope not in filtered
+            and (refusal := _untracked_refusal(node.args if isinstance(node, ast.Call) else node.elts)) is not None
+        ]
+        problems += sanctioned_problems(name, tree, UNTRACKED_ALLOWANCE, sorted(set(found)))
     return problems
 
 
@@ -8580,6 +8727,9 @@ class PythonChecksPolicies(unittest.TestCase):
 
     def test_every_git_listing_and_format_separates_on_nul(self) -> None:
         self.assertEqual([], git_separator_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
+
+    def test_every_untracked_listing_leaves_out_the_sidecars_macos_writes(self) -> None:
+        self.assertEqual([], untracked_listing_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
 
     def test_text_is_split_into_lines_where_its_program_ends_one(self) -> None:
         self.assertEqual([], line_split_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))

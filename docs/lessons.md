@@ -534,7 +534,8 @@ or removed fails validation until its pattern follows it.
   which refuses a records line that is JSON but no record object the same way, and `review_dispatch:_log_entries`,
   which refuses a read log line that is JSON but none of the guard's three entries, a snapshot path, a search, or a
   read of the role's diff, by its line, and `review_batches:load_batch`, which reads a batch file whole before the
-  advance or prepare command uses any field of it.
+  advance or prepare command uses any field of it, and `git_client:nul_records`, which refuses a git listing whose
+  last field no NUL ends or whose fields make no whole records, so a record cut short is never paired with the next.
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_typed_fields.py::FieldReaderTests::test_an_object_holds_its_required_fields_and_no_unknown_one`,
   `tests/malformed_input/test_malformed_input.py::test_each_reader_refuses_or_documents_accepting_each_case`, which
   fails a reader that answers on a field or a list item of another type it does not document taking,
@@ -551,6 +552,7 @@ or removed fails validation until its pattern follows it.
   which gives every key of each journal entry the deployer writes a list, an object, and a number, and
   `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::BatchTests::test_advance_refuses_each_batch_field_of_another_kind_naming_it_with_the_state_unchanged`,
   `skills/ejryan89-code-review-core/scripts/test_review_guard.py::ReadLogTests::test_counting_refuses_a_log_line_that_is_json_of_another_shape_by_its_line`, and
+  `skills/ejryan89-skill-core/scripts/test_git_client.py::NulListingTests::test_nul_records_refuses_a_record_cut_short_or_a_field_no_nul_ends`,
   `tests/malformed_input/test_malformed_input.py::test_every_function_that_calls_a_shared_reader_is_held_reached_pending_or_named_no_reader`,
   which fails a function calling a shared reader that no table holds, no held reader of its own module reaches, and
   neither the pending list nor NOT_READERS, the functions named as no reader with the reason, names, passes a helper
@@ -561,7 +563,8 @@ or removed fails validation until its pattern follows it.
   `member(` or `.get(` followed by `or "<default>"`, `is not None`, or `is None` where the member decides a write,
   such as arming, holding, or a rerun, and an absent member would read as the answer that allows it;
   `rg -n "\.get\([^)]*\)\)? (not )?in [A-Z_{(]"`, a field read from a file tested against a set, a frozenset, or a
-  dictionary before its type is checked, which a list or an object fails with `TypeError` rather than as malformed.
+  dictionary before its type is checked, which a list or an object fails with `TypeError` rather than as malformed;
+  `zip(` with `strict=False`, or `next(` with a default, over the fields of a git listing split on NUL.
 - **Examples:** #1890, #1892, #2054, #2227, #2235, #2292, #2564, #2589, #2701, #2705
 
 ### A reader of another program's language reads it as that program does
@@ -840,9 +843,7 @@ or removed fails validation until its pattern follows it.
   name. A walk whose answer is changed on its way up by what reached it, as a % format or a .format() call cuts a command's
   text, keys what it has read by that change too, and keeps one record for the question rather than a copy at each
   change, whose reads double again with each link. A hit in `validation_support.py`'s `_calls_of` is the accepted
-  per-path walk, which carries a partial's arguments along each path, and a hit in `upgrade_notes.py`'s `_Constants`
-  is accepted too: its answer is the expanded text, so a constant that uses the one before twice doubles the answer
-  itself, and its work is linear in the text it returns. A walk whose answer names the path it took, as
+  per-path walk, which carries a partial's arguments along each path. A walk whose answer names the path it took, as
   an attribute chain does, keeps one answer per binding by the strongly connected group it lies in, as
   `resolved_references` does, since remembering only what it has read leaves its answers depending on the route. The
   per-path walk policy refuses the plain forms, a recursion given `seen | {...}` or a copy of its own parameter, and
@@ -922,7 +923,7 @@ or removed fails validation until its pattern follows it.
   `tests/malformed_input/test_faults_directory.py::test_each_command_refuses_a_directory_in_a_file_s_place`, which
   compares the home, the work folder, and each output a driver names before and after every refused run of every entry point,
   `tests/malformed_input/test_faults_unchangeable.py::test_each_command_refuses_a_read_only_file_it_changes_before_its_first_change`,
-  which makes each file but the first that each shipped skill command changing several files, or one in place, changes read-only,
+  which makes each file but the first that each shipped skill command changing several files changes read-only, or the one file a command changing one in place changes,
   and `tests/malformed_input/test_change_places.py::test_every_place_that_changes_a_file_is_held_or_named_not_held_and_every_row_a_place`,
   which holds every place a skill's script changes a file in to such a command or a reason it changes no file of the user's
 - **Search for:** a `mkdir(parents=True` or `mkdtemp(` in `tools/` before the arguments are checked; a write before a
@@ -959,6 +960,22 @@ or removed fails validation until its pattern follows it.
   taken before a check the full run takes, such as the lock a preview never acquires but must still judge; an option a
   preview newly accepts, such as `--take-over-source`, whose run makes a check the preview skips, such as `_claim`'s.
 - **Examples:** #2293, #2313, #3377
+
+### A re-check compares with the first read its answer rests on
+
+- **Rule:** A run that holds no lock and looks again for a change made while it read takes what it compares from the
+  first read its answer rests on, never from a later read of the same state.
+- **Why:** A change that lands between the first read and a later one leaves the later read, and every look after it,
+  agreeing, so the run answers from a decision the first read made on a state that is gone.
+- **Use:** `deployer.journal:dry_run_baseline`, which takes the manifest's digest from
+  `deployer.pipeline:_reject_other_checkout`'s read, the dry run's first, the one that decides which checkout owns the
+  source, and `deployer.journal:refuse_a_deployment_meanwhile`, which compares the manifest there at the end with it.
+- **Guard:** `tests/deployer/test_dry_run_race.py::DryRunOwnershipRaceTests`, a takeover from a second checkout, and a
+  rewrite of the manifest, each committed right after the ownership read, each refusing the dry run.
+- **Search for:** a digest, a listing, or a stamp a run without the lock compares at its end, taken from a read other
+  than its first of that state; a second `manifest.load(` in the dry run whose result the re-check compares; a
+  baseline taken after a check that already decided from the same state.
+- **Examples:** #4424
 
 ### A folder whose contents a later step trusts is one no other account can swap
 
@@ -1034,7 +1051,10 @@ or removed fails validation until its pattern follows it.
   line or each line of a newline join, as `review_pipeline:_run_enumerate` and `memory_audit:main` print it, and
   `flat_text:document_line`, for a document's own line kept as its file holds it, as `change_skill:print_section`
   prints it, and
-  `repo_cleanup:fields_line`, which flattens each field of a line it keeps tab-separated.
+  `repo_cleanup:fields_line`, which flattens each field of a line it keeps tab-separated; and
+  `name_lists:listed_names`, which joins the names a printed sentence lists by ", ", each holding a comma, a
+  semicolon, or a double quote, or beginning with "and ", in double quotes, so no name reads as two or as the count of
+  the rest.
 - **Guard:** `tests/validation/python_checks.py::PythonChecksPolicies::test_every_git_listing_and_format_separates_on_nul`,
   which refuses a git name listing without -z, a for-each-ref or log format whose fields a byte but NUL joins, and a
   strip() or split() of git's output given no argument, unless its module states why,
@@ -1072,8 +1092,11 @@ or removed fails validation until its pattern follows it.
   `skills/ejryan89-code-review-core/scripts/test_review_source.py::CommandTests::test_a_match_or_a_failure_holding_a_line_break_prints_on_one_line`,
   `skills/ejryan89-code-review-core/scripts/test_review_pipeline.py::OneLineFactTests`,
   `skills/review-document/scripts/test_review_document.py::test_a_document_line_holding_a_line_break_prints_on_one_line`,
-  `skills/curate-agent-memory/scripts/test_memory_audit.py::test_a_skill_file_holding_a_line_break_prints_on_one_line`
+  `skills/curate-agent-memory/scripts/test_memory_audit.py::test_a_skill_file_holding_a_line_break_prints_on_one_line`,
+  `skills/ejryan89-skill-core/scripts/test_name_lists.py::ListedNameTests`
 - **Search for:** a name listing whose arguments a function builds from names rather than string literals;
+  `", ".join(` of paths, branches, solutions, or other names in a refusal or a report line, not through
+  `name_lists:listed_names`;
   `split("|")` or
   `splitlines()` on another program's output, git's included where the policy cannot trace it to the call, such as
   output a method's parameter takes through self, a file another module's process start writes, a log another
@@ -1253,13 +1276,15 @@ or removed fails validation until its pattern follows it.
 - **Guard:** `tests/deployer/test_rendering_locking.py::LockTests::test_no_deployment_takes_the_lock_while_another_reclaims_a_stale_one`,
   `tests/deployer/test_rendering_locking.py::LockTests::test_a_deployer_from_before_the_file_lock_taking_the_record_after_the_judgment_keeps_it`,
   `skills/ejryan89-code-review-core/scripts/test_review_state.py::ResourceFileLockTests::test_no_session_takes_the_lock_while_another_reclaims_a_stale_one`,
-  `skills/ejryan89-skill-core/scripts/test_file_lock.py::FileLockTests`
+  `skills/ejryan89-skill-core/scripts/test_file_lock.py::FileLockTests`,
+  `skills/ejryan89-code-review-core/scripts/test_review_state.py::LockFoldersLeftTests::test_a_lock_not_taken_where_a_release_deletes_nothing_keeps_the_folders_it_made`
 - **Search for:** `.mkdir()` or `make_directory` whose `FileExistsError` means another holds a lock; `os.O_EXCL`
   or `open(..., "x")` used as a lock; a `stale` or `reclaim` path that moves, renames, or deletes a lock another
   process may hold; a lock file deleted on Linux or macOS while a waiter may hold it open, with no check that the
-  path still names the file locked; a record a holder from before the file lock may take, removed after it was
+  path still names the file locked; a lock file, or the folder a lock file goes in, deleted on Windows, where a
+  name another handle holds open stays delete-pending and refuses every open meanwhile; a record a holder from before the file lock may take, removed after it was
   judged stale without first moving it aside and comparing it with what was judged.
-- **Examples:** #2658, #2674
+- **Examples:** #2658, #2674, #4359
 
 ### A decision about merged, retired, or owned is made by identity
 
@@ -1317,7 +1342,10 @@ or removed fails validation until its pattern follows it.
   `skills/audit-ai-config/scripts/test_mcp_handshake.py::test_a_request_the_server_never_reads_fails_within_the_timeout_and_the_server_is_stopped`,
   and `skills/update-coding-agent-skills/scripts/test_remote_refs.py::test_the_git_directory_lookup_after_an_answered_failure_keeps_the_callers_time_limit`
   with `skills/update-coding-agent-skills/scripts/test_remote_refs.py::test_a_failure_git_did_not_answer_makes_no_further_git_call`,
-  which hold the lookup made while a failure is classified to the caller's limit, and to the failures it can change
+  which hold the lookup made while a failure is classified to the caller's limit, and to the failures it can change;
+  and, for a workflow job whose later steps run after a failure, such as a run record's upload,
+  `tests/validation/test_workflows.py::test_a_job_with_a_step_run_after_a_failure_bounds_every_step_within_its_own_limit`,
+  which holds every step to a limit of its own, the limits together inside the job's
 - **Search for:** `deadline` or `time_left` in a module whose functions start a process with a fixed `timeout=` while a
   caller holds a deadline; a loop that looks at the clock once per item while
   each item's work starts processes; a deadline set after work it promises to bound has begun; a loop that gathers
@@ -1677,19 +1705,25 @@ or removed fails validation until its pattern follows it.
 - **Use:** `apple_double:is_sidecar`, the one test of a sidecar given its folder's listing, and
   `folder_walk:is_sidecar_entry`, which applies it to a listed entry that is a regular file by its own metadata, so no
   link, pipe, or device is opened to decide; and `ds_store:is_ds_store`, the one test of the file Finder writes there,
-  by its name and its header, which the deployer's tree hash and agents listing apply to a regular file.
+  by its name and its header, which the deployer's tree hash and agents listing apply to a regular file. A checkout's
+  untracked files, which git lists sidecars among, are read through `git_worktrees:changes` or
+  `git_worktrees:untracked_files`, or validation's `tests.validation.validation_support:untracked_paths`, each of which drops what
+  `file_presence:untracked_sidecars` finds; a tracked file, a sidecar committed by mistake included, stays a change.
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_folder_walk.py::SidecarTests`,
   `skills/ejryan89-skill-core/scripts/test_apple_double.py::SidecarTests`,
   `skills/ejryan89-skill-core/scripts/test_file_presence.py::SidecarTests`,
   `skills/ejryan89-skill-core/scripts/test_tree_reader.py::SidecarListingTests`,
   `skills/ejryan89-skill-core/scripts/test_ds_store.py::DsStoreTests`,
-  `tests/deployer/test_agents.py::AgentDeploymentTests::test_a_ds_store_finder_wrote_in_the_source_or_a_deployed_folder_is_neither_read_nor_deployed`, and
+  `tests/deployer/test_agents.py::AgentDeploymentTests::test_a_ds_store_finder_wrote_in_the_source_or_a_deployed_folder_is_neither_read_nor_deployed`,
+  `tests/validation/python_checks.py::PythonChecksPolicies::test_every_untracked_listing_leaves_out_the_sidecars_macos_writes`, and
   `skills/ejryan89-code-review-core/scripts/test_review_canary.py::FixtureChangeTests::test_an_apple_double_sidecar_beside_its_file_or_folder_is_left_out_and_any_other_dot_underscore_file_kept`
 - **Search for:** `os.scandir(`, `.iterdir()`, `os.walk(`, `.rglob(`, and `file_presence.matching(` over a folder a
   user names, whose names are matched by `fnmatch.fnmatch(`, `.endswith(`, or a `lambda _name: True`, with no
   `is_sidecar` beside it; a skip of `name.startswith("._")` with no header read, which drops the user's own file; and
-  the same walks, or a refusal of each name a folder may not hold, with no `is_ds_store` beside them.
-- **Examples:** #3109, #3111, #3131, #4260
+  the same walks, or a refusal of each name a folder may not hold, with no `is_ds_store` beside them; and a git
+  `ls-files --others` or names-listing `status` read as a checkout's changes outside `git_worktrees` and
+  `validation_support`.
+- **Examples:** #3109, #3111, #3131, #3176, #4260
 
 ### A grant is earned by a step that names its tool
 
@@ -1745,7 +1779,7 @@ or removed fails validation until its pattern follows it.
 - **Search for:** a mutant of a module-level `*_ALLOWED` table in the `Mutation gate` step summary; a gate or audit
   that runs a module's suites on what only a policy under `tests/validation/` reads; a new `*_ALLOWED` name with no
   `*_ALLOWANCE` constant naming it in a policy; a folder of checked code, such as the policies under
-  `tests/validation/`, that `is_gate_module` leaves out; a "Mutation survivors" comment that applied mutants by hand
+  `tests/validation/`, that `is_gate_module` leaves out; a ruling on a survivor whose mutant was applied by hand
   rather than through the gate's `unrun` step.
 - **Examples:** #1933, #1938, #2174
 
@@ -1765,9 +1799,9 @@ or removed fails validation until its pattern follows it.
   `tests/tools/test_mutation_gate.py::test_the_windows_leg_runs_an_importer_of_each_seam_module_claude_md_names`,
   `tests/tools/test_mutation_gate.py::SplitRunFixtures::test_a_mutant_that_survives_the_linux_leg_and_the_windows_leg_kills_reads_as_killed`,
   `tests/validation/test_workflows.py::test_a_mutation_job_off_its_shape_fails`
-- **Search for:** a survivor named "Linux-invisible" or "Windows-only" in a pull request's "Mutation survivors"
-  comment; a gate or canary job with one `runs-on` that judges a module importing `platform_support`, `path_keys`,
-  `link_probe`, or `device_names`; a hand-kept list of modules or suites a platform leg runs.
+- **Search for:** a survivor ruled equivalent as "Linux-invisible" or "Windows-only"; a gate or canary job with one
+  `runs-on` that judges a module importing `platform_support`, `path_keys`, `link_probe`, or `device_names`; a
+  hand-kept list of modules or suites a platform leg runs.
 - **Examples:** #1932, #1948, #1960
 
 ### A local check is the job continuous integration runs, not a cousin of it
@@ -1950,6 +1984,24 @@ or removed fails validation until its pattern follows it.
   `tmpdir`, or `tmp_path_factory`; a suite that builds such a list itself is held by no guard, and needs no base while
   its suite makes no temporary folder through pytest.
 - **Examples:** #3317, a suite whose tests all passed failing at session end on a macOS leg.
+
+### Advice for every platform but Windows says what holds on macOS
+
+- **Rule:** A branch, hint, or sentence that covers every platform but Windows says what holds on macOS and on Linux,
+  naming each where they differ: the package that meets a floor, a command's name, a path, and a tool's options. A
+  script a user's Bash runs keeps to the Bash 3.2 macOS ships as `/bin/bash` and to the options macOS's BSD utilities
+  read.
+- **Why:** Advice written for Linux into the branches Windows does not take reached macOS unchanged once macOS was
+  claimed: a distribution's Poppler and the Xpdf tools where Homebrew's Poppler meets the floor, `python3` notes that
+  named Linux alone, and a Bash 4 expansion macOS's `/bin/bash` refuses.
+- **Use:** `platform_siblings:listing`, the branches and sentences that cover every platform but Windows and name
+  Linux alone, for the session to judge, since a Linux-only fact there is often right.
+- **Guard:** `tests/validation/shell_targets.py::ShellTargetsPolicies::test_shell_scripts_use_no_bash_4_form_and_no_option_only_gnu_s_utilities_read`
+- **Search for:** `rg -n 'sys\.platform (?:==|!=) "win32"|os\.name (?:==|!=) "nt"|WINDOWS' -g '*.py'`, each branch
+  that covers every platform but Windows read for `Linux`, `distribution`, `apt`, `/proc/`, `xdg-open`, or
+  `systemctl` with no macOS term; `rg -n -i 'on linux' -g '*.md'` in a sentence that also names Windows, `python3`, or
+  a `bin/` path, and no macOS term.
+- **Examples:** #4275
 
 ## Prompt patterns
 
