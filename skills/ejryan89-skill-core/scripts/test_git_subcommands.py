@@ -601,6 +601,8 @@ def test_a_program_no_reader_reads_may_run_any_git_subcommand(script: str, expec
         ('git=git; "$git" push origin main', {UNREAD_WORD}),
         ("$GIT push", {UNREAD_WORD}),
         ('"$@"', {UNREAD_WORD}),
+        ("\"$BASH\" -c 'git push'", {UNREAD_WORD}),
+        ('exec "$BASH" x.sh', {UNREAD_WORD}),
         ("`which git` push", {UNREAD_WORD}),
         ('"$(command -v git)" push', {UNREAD_WORD}),
         ('A=1 "$tool" --version', {UNREAD_WORD}),
