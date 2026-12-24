@@ -38,6 +38,7 @@ LOADED = sorted(
                 "console",
                 "ctypes_bindings",
                 "device_names",
+                "ds_store",
                 "executable_locator",
                 "file_presence",
                 "flat_text",
