@@ -92,6 +92,7 @@ from review_specialists import (
     CitedSource,
     SpecialistError,
     check,
+    entrypoint_analyzer_error,
     holds_source_read,
     load_materialized_manifest,
     parse_unified_diff,
@@ -249,8 +250,9 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
         return {role["id"]: str(exc)}
     if result["status"] != "complete":
         return {role["id"]: f"result status is {result['status']}"}
-    # As a specialist's finding must sit in its own files, an entrypoint's must sit in a file the diff changes. Its
-    # protocol takes no `cited`, which only a specialist whose manifest sets `cites` gives.
+    # As a specialist's finding must sit in its own files, an entrypoint's must sit in a file the diff changes, and its
+    # analyzer coverage is held to the run's analyzer listing as a specialist's is. Its protocol takes no `cited`, which
+    # only a specialist whose manifest sets `cites` gives.
     changed = parse_unified_diff(read_diff(Path(request["diff_path"])))
     for finding in result["findings"]:
         if "cited" in finding:
@@ -263,6 +265,8 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
                 role["id"]: f"Finding {finding['candidate_key']} at {finding['path']}:{finding['line']} is not on a "
                 "file the pull request changes; take the path from a `diff --git` header in DIFF_FILE"
             }
+    if (error := entrypoint_analyzer_error(run, result["findings"])) is not None:
+        return {role["id"]: error}
     return {}
 
 

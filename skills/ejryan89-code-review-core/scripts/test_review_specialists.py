@@ -1618,6 +1618,7 @@ class PromptCommentTests(unittest.TestCase):
                 reviewer_root=Path("C:/run/reviewer"),
                 entrypoint="review/SKILL.md",
                 result_file=Path("C:/work/result.json"),
+                analyzers=Path("C:/run/work/analyzers.json"),
                 self_check="check-command",
                 links={},
             ),
@@ -1666,6 +1667,7 @@ class EntrypointPromptTests(unittest.TestCase):
             reviewer_root=Path("C:/run/reviewer"),
             entrypoint="review/SKILL.md",
             result_file=Path("C:/run/result.json"),
+            analyzers=Path("C:/run/work/analyzers.json"),
             self_check="check-command",
             links={},
             **options,
@@ -2395,6 +2397,44 @@ class HeldSourcesTests(unittest.TestCase):
             RuntimeContractError, re.escape("source-snapshot.json.extracted.docs/spec.pdf must be a non-empty string")
         ):
             snapshot_manifest.held_sources({**metadata, "extracted": {"docs/spec.pdf": 7}}, ["docs/spec.pdf"])
+
+
+class EntrypointAnalyzerTests(unittest.TestCase):
+    """An entrypoint result's analyzer coverage judged against the listing its run keeps, as a specialist's is."""
+
+    FINDING: ClassVar[dict[str, Any]] = {
+        "candidate_key": "styled",
+        "path": "src/A.cs",
+        "analyzer": {"coverage": "known", "tool": "StyleCop.Analyzers", "rule": "SA1600"},
+    }
+
+    def run_folder(self, listing: dict[str, Any] | None) -> Path:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        run = Path(temporary.name)
+        if listing is not None:
+            (run / "work").mkdir()
+            (run / "work" / "analyzer-listing.json").write_text(json.dumps(listing), encoding="utf-8")
+        return run
+
+    def test_a_listing_cut_short_refuses_known_on_a_file_of_the_dotnet_build(self) -> None:
+        run = self.run_folder({"analyzer_tools": [], "analyzer_rules": [], "analyzer_rules_truncated": True})
+        self.assertEqual(
+            "Finding styled analyzer names rule SA1600, but the repository's .editorconfig and .globalconfig files "
+            "configure more rules than the check keeps, so whether the repository has its analyzer is unknown; use "
+            "available with the listed analyzer that provides it (none), or leave analyzer out if none does",
+            rs.entrypoint_analyzer_error(run, [self.FINDING]),
+        )
+        whole = self.run_folder({"analyzer_tools": [], "analyzer_rules": []})
+        self.assertIsNone(rs.entrypoint_analyzer_error(whole, [self.FINDING]))
+
+    def test_a_run_prepared_before_its_listing_holds_coverage_to_its_shape_alone(self) -> None:
+        self.assertIsNone(rs.entrypoint_analyzer_error(self.run_folder(None), [self.FINDING]))
+
+    def test_a_finding_without_analyzer_is_not_judged(self) -> None:
+        run = self.run_folder({"analyzer_tools": [], "analyzer_rules": [], "analyzer_rules_truncated": True})
+        finding = {key: value for key, value in self.FINDING.items() if key != "analyzer"}
+        self.assertIsNone(rs.entrypoint_analyzer_error(run, [finding]))
 
 
 class AnalyzerRuleTests(unittest.TestCase):
