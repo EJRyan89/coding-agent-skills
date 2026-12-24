@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import executable_locator
+import frontmatter
 import skill_menu
 from presence_denial import denied as stat_denied
 from skill_roots import SKILLS_ROOT, sibling_scripts
@@ -954,12 +955,21 @@ def test_an_agents_hooks_with_two_events_and_a_plain_command_keep_their_order_an
 
 def test_an_agents_hooks_are_read_where_yaml_ends_a_line_and_each_kept_line_keeps_its_break() -> None:
     text = (
-        "---\rname: two\r\nhooks:\r  Stop:\r    - hooks:\r        - type: command\r          command: echo two\r"
-        "model: inherit\n---\r\rBody.\r"
+        "---\r\nname: two\r\nhooks:\n  Stop:\r\n    - hooks:\n        - type: command\r\n          command: echo two\n"
+        "model: inherit\n---\r\n\rBody.\r"
     )
     definition, hooks = plugin_agents.plugin_agent(text)
-    assert definition == "---\rname: two\r\nmodel: inherit\n---\r\rBody.\r"
+    assert definition == "---\r\nname: two\r\nmodel: inherit\n---\r\n\rBody.\r"
     assert hooks == {"Stop": [{"hooks": [{"type": "command", "command": "echo two"}]}]}
+
+
+def test_an_agent_whose_frontmatter_line_a_lone_cr_ends_is_refused() -> None:
+    with pytest.raises(frontmatter.FrontmatterError) as raised:
+        plugin_agents.plugin_agent("---\nname: two\rhooks:\n  Stop: []\n---\nBody.\n")
+    assert str(raised.value) == (
+        "frontmatter line 2 ends with a carriage return alone, which Codex does not read as a line break; end the line "
+        "with LF or CRLF"
+    )
 
 
 @pytest.mark.parametrize("key", ["hooks :", "hooks\t:", "hooks  \t:"])
@@ -996,10 +1006,20 @@ def test_an_agents_hooks_key_written_twice_is_refused_rather_than_one_block_left
     assert str(raised.value) == "hooks: written more than once, so no one block of event names can be moved"
 
 
-def test_frontmatter_closed_after_a_lone_cr_takes_the_frontmatter_words() -> None:
-    content = b'---\rname: x\rdescription: Sweeps {{REPOS_ROOT}}.\r---\r\rRun "{{REPOS_ROOT}}".\r'
+def test_frontmatter_closed_after_a_crlf_takes_the_frontmatter_words_and_a_lone_cr_in_the_body_breaks_a_line() -> None:
+    content = b'---\r\nname: x\r\ndescription: Sweeps {{REPOS_ROOT}}.\r\n---\r\n\rRun "{{REPOS_ROOT}}".\r'
     assert plugin_build.render("skills/x/SKILL.md", content, ["REPOS_ROOT"]) == (
-        b'---\rname: x\rdescription: Sweeps your repositories root.\r---\r\rRun "${user_config.repos_root}".\r'
+        b'---\r\nname: x\r\ndescription: Sweeps your repositories root.\r\n---\r\n\rRun "${user_config.repos_root}".\r'
+    )
+
+
+def test_frontmatter_a_lone_cr_breaks_is_refused_rather_than_given_the_body_s_words() -> None:
+    content = b'---\rname: x\rdescription: Sweeps {{REPOS_ROOT}}.\r---\r\rRun "{{REPOS_ROOT}}".\r'
+    with pytest.raises(plugin_build.BuildError) as raised:
+        plugin_build.render("skills/x/guide.md", content, ["REPOS_ROOT"])
+    assert str(raised.value) == (
+        "skills/x/guide.md cannot be read alike by every runtime: frontmatter line 1 ends with a carriage return "
+        "alone, which Codex does not read as a line break; end the line with LF or CRLF"
     )
 
 

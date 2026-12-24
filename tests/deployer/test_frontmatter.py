@@ -648,4 +648,4 @@ class ContentErrorsTests(unittest.TestCase):
 
 
 def test_the_readers_that_raise_the_family_are_named() -> None:
-    assert frontmatter.CONTENT_READERS == ("split", "parse", "read")
+    assert frontmatter.CONTENT_READERS == ("document_lines", "split", "parse", "read")

@@ -103,7 +103,7 @@ class FrontmatterError(ValueError):
     """The frontmatter, or the value of a key that was read, is not in a form this reader supports."""
 
 
-# What `split`, `parse`, `read`, and a `Frontmatter`'s readers raise on bad content.
+# What `document_lines`, `split`, `parse`, `read`, and a `Frontmatter`'s readers raise on bad content.
 CONTENT_ERRORS: tuple[type[Exception], ...] = (FrontmatterError,)
 # The functions that raise CONTENT_ERRORS on content.
 CONTENT_READERS = ("document_lines", "split", "parse", "read")
