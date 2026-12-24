@@ -137,17 +137,20 @@ Each expectation is a statement over the record, checked here by script and neve
 rank SUGGESTION < SHOULD_FIX < MUST_FIX; `lines` lists the head lines a finding may be anchored at, any of them:
 
   {"kind": "finding", "path": P, "lines": [N, ...], "severity": S, "category": C, "source": R,
-   "cited": {"path": Q, "lines": [M, ...]}}
+   "cited": {"path": Q, "lines": [M, ...]}, "analyzer": A}
       a finding at P on one of the lines, at least as severe as S, and of category C, matched ignoring case, when
       `category` is given; a scenario whose manifest declares finding_categories names one of them; and raised by the
       reviewer R, one of those its `source` names, when `source` is given, so another reviewer's catch alone does not
       pass. A finding several reviewers raised keeps its most severe wording, so `source` shows R raised the finding,
       not that R alone rated it S. With `cited`, that same finding's `cited` names Q from one of the lines M, the code
-      a reviewer whose manifest sets cites says the finding is about, which may lie outside the diff
+      a reviewer whose manifest sets cites says the finding is about, which may lie outside the diff. With `analyzer`,
+      that same finding's analyzer coverage is A, one of the core's coverages; its tool and rule are not judged, since
+      a model may name a sibling rule correctly and the pipeline holds an available tool to the repository's
+      analyzer inventory
   {"kind": "finding", "at": [{"path": P, "lines": [N, ...]}, ...], "severity": S, ...}
       `at` in place of `path` and `lines`: a finding at any one of two places or more, on distinct paths, meets it,
-      held to the same severity, `category`, `source`, and `cited`, for a defect a reviewer may fairly anchor at any
-      file it passes through; each place is held on its own to the load's checks below
+      held to the same severity, `category`, `source`, `cited`, and `analyzer`, for a defect a reviewer may fairly
+      anchor at any file it passes through; each place is held on its own to the load's checks below
   {"kind": "no_finding_above", "severity": S, "paths": [P, ...], "lines": [N, ...], "source": R}
       no finding more severe than S on the paths, or on any path when `paths` is left out; with `lines`, which takes
       exactly one path, only on those lines of it, so a document may hold a more severe finding elsewhere; S is

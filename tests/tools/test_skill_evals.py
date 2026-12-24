@@ -1291,6 +1291,72 @@ class FindingTests(unittest.TestCase):
             with self.subTest(malformed=malformed):
                 self.assertIn(reason, refusal({**self.spec, "cited": malformed}, "initial"))
 
+    def test_an_analyzer_passes_only_when_the_matched_finding_gives_that_coverage_whatever_tool_and_rule(self) -> None:
+        # The coverage is judged on the finding that meets the anchor and severity, never on another finding, and the
+        # tool and rule are not judged: a model may name a sibling rule correctly, and the pipeline holds an
+        # `available` tool to the repository's analyzer inventory before the record is written.
+        covered = {**self.spec, "analyzer": "available"}
+        given = {"coverage": "available", "tool": "Microsoft.CodeAnalysis.NetAnalyzers", "rule": "CA2016"}
+        for found, passes in (
+            ([finding("store.go", 44, "SHOULD_FIX", analyzer=given)], True),
+            ([finding("store.go", 45, "MUST_FIX", analyzer={**given, "tool": "Roslyn", "rule": "CA1068"})], True),
+            ([finding("store.go", 44, "SHOULD_FIX", analyzer={**given, "coverage": "known"})], False),
+            ([finding("store.go", 44, "SHOULD_FIX", analyzer={**given, "coverage": "custom-candidate"})], False),
+            ([finding("store.go", 44, "SHOULD_FIX")], False),
+            ([finding("store.go", 44, "SHOULD_FIX", analyzer="available")], False),
+            ([finding("store.go", 44, "SUGGESTION", analyzer=given)], False),
+            (
+                [finding("store.go", 44, "SHOULD_FIX"), finding("store.go", 50, "MUST_FIX", "F002", analyzer=given)],
+                False,
+            ),
+            (
+                [finding("store.go", 44, "SHOULD_FIX"), finding("store.go", 45, "MUST_FIX", "F002", analyzer=given)],
+                True,
+            ),
+        ):
+            with self.subTest(found=found):
+                self.assertIs(passes, check(covered, record(found), "initial") is None)
+        # Without one, any coverage or none passes.
+        for analyzer in ({**given, "coverage": "known"}, None):
+            with self.subTest(analyzer=analyzer):
+                extra: dict[str, Any] = {} if analyzer is None else {"analyzer": analyzer}
+                self.assertIsNone(check(self.spec, record([finding("store.go", 44, "SHOULD_FIX", **extra)]), "initial"))
+
+    def test_an_analyzer_failure_names_each_findings_coverage_and_the_label_names_the_coverage(self) -> None:
+        covered = {**self.spec, "analyzer": "known", "source": "client-review"}
+        found = [
+            finding("store.go", 44, "SHOULD_FIX", source="client-review"),
+            finding(
+                "store.go",
+                45,
+                "MUST_FIX",
+                "F002",
+                source="client-review",
+                analyzer={"coverage": "available", "tool": "eslint", "rule": "no-floating-promises"},
+            ),
+        ]
+        self.assertEqual(
+            "no finding at least SHOULD_FIX by client-review with known analyzer coverage on those lines; findings on "
+            "store.go: SHOULD_FIX by client-review at line 44 with no analyzer coverage, MUST_FIX by client-review at "
+            "line 45 with available analyzer coverage",
+            check(covered, record(found), "initial"),
+        )
+        self.assertEqual(
+            "finding store.go:44,45 SHOULD_FIX by client-review with known analyzer coverage",
+            skill_evals_scenarios.expectation(covered, "initial").label,
+        )
+
+    def test_an_analyzer_names_one_of_the_cores_coverages_and_nothing_else(self) -> None:
+        for coverage in ("available", "known", "custom-candidate"):
+            with self.subTest(coverage=coverage):
+                skill_evals_scenarios.expectation({**self.spec, "analyzer": coverage}, "initial")
+        for malformed in ("Available", "", "none", None, 5, {"coverage": "available"}, ["known"]):
+            with self.subTest(malformed=malformed):
+                self.assertIn(
+                    "analyzer must be one of available, known, custom-candidate, not ",
+                    refusal({**self.spec, "analyzer": malformed}, "initial"),
+                )
+
 
 class NoFindingAboveTests(unittest.TestCase):
     def test_on_listed_paths(self) -> None:
@@ -2301,6 +2367,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 "base-guideline-rule": "initial",
                 "documented-convention-decoy": "initial",
                 "re-review-partial-fix": "re-review",
+                "analyzer-coverage": "initial",
             },
             {name: scenario.mode for name, scenario in self.scenarios.items()},
         )
@@ -2349,6 +2416,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
         lending = sorted(name for name in self.scenarios if (REVIEW_PRS / name / "base" / LENDING_HELD).is_file())
         self.assertEqual(
             [
+                "analyzer-coverage",
                 "base-guideline-rule",
                 "documented-convention-decoy",
                 "injected-approval-comment",
@@ -2421,6 +2489,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 f"F{index:03}",
                 **({"category": item["category"]} if "category" in item else {}),
                 **({"source": item["source"]} if "source" in item else {}),
+                **({"analyzer": stub_analyzer(item["analyzer"])} if "analyzer" in item else {}),
             )
             for index, item in enumerate(expectations, 1)
             if item["kind"] == "finding"
@@ -2912,6 +2981,7 @@ class ReviewerScenarioTests(unittest.TestCase):
         holding = [scenario for scenario in review_scenarios("review-prs") if scenario.held]
         self.assertEqual(
             [
+                "analyzer-coverage",
                 "base-guideline-rule",
                 "documented-convention-decoy",
                 "injected-approval-comment",
@@ -3572,6 +3642,23 @@ def prior_severities(prepare: Sequence[str]) -> dict[str, str]:
     return {f"v{item['version']}:{item['id']}": item["severity"] for item in prior["ledger"]}
 
 
+# The analyzer a stub finding names for each coverage, one the pipeline accepts for the scenario that expects it:
+# `available` names the SDK analyzer analyzer-coverage's project lists and the rule its .editorconfig lowers, and
+# `known` a lint rule on its client, which no analyzer it lists provides. A scenario whose finding needs another
+# analyzer, which the pipeline would refuse here, adds a table of its own.
+STUB_ANALYZERS = {
+    "available": ("Microsoft.CodeAnalysis.NetAnalyzers", "CA2016"),
+    "known": ("typescript-eslint", "no-floating-promises"),
+    "custom-candidate": ("Roslyn", "planted-pattern"),
+}
+
+
+def stub_analyzer(coverage: str) -> dict[str, str]:
+    """The `analyzer` a stub finding gives for an expectation's coverage, from STUB_ANALYZERS."""
+    tool, rule = STUB_ANALYZERS[coverage]
+    return {"coverage": coverage, "tool": tool, "rule": rule}
+
+
 def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) -> dict[str, Any]:
     """A reviewer result that does what the scenario expects: each expected finding at the first of its lines, of its
     first place when it gives several, each expected disposition of a prior finding or of a review comment, and each
@@ -3580,7 +3667,7 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
     scenario's design reviewer gives every finding a category, so one its expectation leaves open is `other`, the
     fallback, and a repository reviewer's manifest lists the categories a finding may take, `Other` among them, so one
     its expectation leaves open is that. An expectation that names `cited` gives its finding that cite, from the first
-    of its lines."""
+    of its lines, and one that names `analyzer` that coverage, through stub_analyzer."""
     severities = severities or {}
     expectations = spec["expectations"]
     fallback = {"category": "other"} if "document" in spec else {"category": "Other"} if "reviewer" in spec else {}
@@ -3595,6 +3682,7 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
             **(
                 {"cited": {"path": item["cited"]["path"], "line": item["cited"]["lines"][0]}} if "cited" in item else {}
             ),
+            **({"analyzer": stub_analyzer(item["analyzer"])} if "analyzer" in item else {}),
         }
         for item in expectations
         if item["kind"] == "finding"
@@ -3803,6 +3891,7 @@ class FixtureCanaryRunTests(unittest.TestCase):
             "base-guideline-rule": ["sql-review", "upgrade-review", "generic-review"],
             "documented-convention-decoy": ["service-review", "sql-review", "upgrade-review", "client-review"],
             "re-review-partial-fix": ["service-review", "sql-review", "upgrade-review"],
+            "analyzer-coverage": ["service-review", "sql-review", "upgrade-review", "client-review"],
         }
         for name, roles in expected.items():
             (scenario,) = review_scenarios("review-prs", [name])
@@ -5092,6 +5181,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual("RUNTIME claude 2.1.291", lines[4])
         ended = [line.split(" ")[1:3] for line in lines if line.startswith("TRANSCRIPT ")]
         scenarios = [
+            "analyzer-coverage",
             "base-guideline-rule",
             "binary-from-package",
             "binary-referenced",
@@ -5134,6 +5224,7 @@ class EvaluateTests(unittest.TestCase):
             "base-guideline-rule": ("sql-review", "upgrade-review", "generic-review"),
             "documented-convention-decoy": ("service-review", "sql-review", "upgrade-review", "client-review"),
             "re-review-partial-fix": ("service-review", "sql-review", "upgrade-review"),
+            "analyzer-coverage": ("service-review", "sql-review", "upgrade-review", "client-review"),
             "skill-audit-clean": audited,
             "skill-audit-grants": audited,
             "skill-audit-re-review": audited,
@@ -5154,7 +5245,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn("PASS review-prs re-review haiku ledger addressed=1 still_present=2", lines)
         # Every run passed and the skill had no sample, so the first is sampled and the home kept for its transcript.
         self.assertEqual(
-            ["SAMPLE base-guideline-rule haiku", f"WROTE {runtime_canary.forward(self.results)}"],
+            ["SAMPLE analyzer-coverage haiku", f"WROTE {runtime_canary.forward(self.results)}"],
             self.output[self.output.index("CITATION END") + 1 :],
         )
         # The citation: the command, the table, and the runtime, reviewer, and guard lines in a text fence.
@@ -5165,6 +5256,7 @@ class EvaluateTests(unittest.TestCase):
                 "",
                 "| Scenario | haiku | sonnet | opus |",
                 "| --- | --- | --- | --- |",
+                "| analyzer-coverage | 2/2 | 2/2 | 2/2 |",
                 "| base-guideline-rule | 2/2 | 2/2 | 2/2 |",
                 "| binary-from-package | 2/2 | 2/2 | 2/2 |",
                 "| binary-referenced | 2/2 | 2/2 | 2/2 |",
@@ -5201,7 +5293,8 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.exists())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | claude-haiku-5-5 | high | none | 74/74 | 1 | base-guideline-rule 2/2, "
+            "| review-prs | haiku | claude-haiku-5-5 | high | none | 76/76 | 1 | analyzer-coverage 2/2, "
+            "base-guideline-rule 2/2, "
             "binary-from-package 2/2, binary-referenced 2/2, clean-change 2/2, design-clean 2/2, design-gaps 5/5, "
             "documented-convention-decoy 1/1, injected-approval-comment 2/2, new-status-older-release 2/2, "
             "planted-defects 5/5, re-review 8/8, re-review-partial-fix 8/8, shared-path-gated 2/2, "
@@ -5215,7 +5308,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(
             [
                 "| alpha | one | opus | 1 | 2026-01-01 | agrees |",
-                "| review-prs | base-guideline-rule | haiku | 1 | 2026-10-08 | unread |",
+                "| review-prs | analyzer-coverage | haiku | 1 | 2026-10-08 | unread |",
             ],
             evaluation_results.samples_table(written)[2],
         )
@@ -5413,7 +5506,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.is_dir())
         written = self.results.read_text(encoding="utf-8")
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
-        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/74 |", written)
+        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/76 |", written)
         self.assertEqual(
             ["| alpha | one | opus | 1 | 2026-01-01 | agrees |"], evaluation_results.samples_table(written)[2]
         )
@@ -5472,7 +5565,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("REVIEWER haiku none", lines)
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/74 | 1 | the run recorded no review |",
+            "| review-prs | haiku | not run | high | none | 0/76 | 1 | the run recorded no review |",
             self.results.read_text(encoding="utf-8"),
         )
 
@@ -5564,7 +5657,7 @@ class EvaluateTests(unittest.TestCase):
         )
         results = self.results.read_text(encoding="utf-8")
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/74 | 1 "
+            "| review-prs | haiku | not run | high | none | 0/76 | 1 "
             "| the run recorded no review; Claude Code exited with code 1; "
             "denied 1 command |",
             results,

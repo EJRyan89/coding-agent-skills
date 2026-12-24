@@ -124,7 +124,7 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
 - **A defect with several fair anchors:** a `finding` may give `at`, two places or more on distinct paths, in place
   of `path` and `lines`, when a defect passes through several files and a reviewer may fairly anchor it at any of
   them, such as the statement that writes a new value and each reader that cannot read it. One finding at any place
-  meets it, held to the same severity, category, source, and cited code, and each place is held on its own to the
+  meets it, held to the same severity, category, source, cited code, and analyzer coverage, and each place is held on its own to the
   load's checks on scoped and added lines below.
 - **A reviewer that must not run:** a `not_run` expectation names a reviewer the review must not name among the
   reviewers that ran, for a scenario whose point is that a route gated by a `when` condition stayed closed. A
@@ -156,6 +156,12 @@ is a manual gate like the [runtime canary](../.claude/skills/runtime-canary/SKIL
   whose manifest entry does not set `cites`, or, with no `source`, when no reviewer of the scenario sets it, and when
   its path is agent configuration the snapshot leaves out, a document held as extracted text, or no file of the
   fixture's head, or a line is past that file's end as the core's `cited_lines` counts it: no run could meet it.
+- **An expectation on analyzer coverage:** a `finding` that gives `analyzer`, one of the core's coverages
+  (`available`, `known`, or `custom-candidate`), holds only when the finding it matches by anchor, severity, category,
+  and source gives that coverage in its record's `analyzer`, so whether a reviewer saw that a diagnostic analyzer
+  could catch the defect, and whether the repository already has that analyzer, is judged by script. The tool and
+  rule are not judged: a model may name a sibling rule correctly, and the pipeline refuses an `available` tool the
+  repository's analyzer inventory does not list before the record is written.
 - **A `repeats` expectation** names a ledger entry and the lines it was raised on, and holds when every finding the
   re-review raises there is linked to that entry, so a still-present problem counts once. It considers only findings
   at the entry's severity: restating the entry at that severity without the link fails, since that is the double
