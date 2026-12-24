@@ -221,7 +221,7 @@ class CrossSkillContractTests(unittest.TestCase):
         mapped = set(re.findall(r"`([A-Za-z]+)`", mapping))
         granted: set[str] = set()
         for path in [
-            *(REPOSITORY_ROOT / "skills").glob("*/SKILL.md"),
+            *file_presence.matching(REPOSITORY_ROOT / "skills", "*/SKILL.md"),
             *file_presence.matching(REPOSITORY_ROOT / "agents", "*.md"),
         ]:
             document = skill_frontmatter.read(path)

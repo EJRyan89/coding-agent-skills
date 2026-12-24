@@ -87,7 +87,7 @@ def hypothesis_files(folder: Path) -> dict[str, tuple[int, int]] | None:
         return None
     return {
         path.relative_to(folder).as_posix(): (path.stat().st_size, path.stat().st_mtime_ns)
-        for path in folder.rglob("*")
+        for path in file_presence.matching(folder, "**/*")
         if path.is_file()
     }
 

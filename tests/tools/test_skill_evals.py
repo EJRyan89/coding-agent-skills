@@ -2317,7 +2317,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 self.assertEqual("suite:design-review", specialist["profile"])
                 changed = [
                     path.relative_to(directory / "head").as_posix()
-                    for path in (directory / "head").rglob("*")
+                    for path in file_presence.matching(directory / "head", "**/*")
                     if path.is_file() and not (directory / "base" / path.relative_to(directory / "head")).is_file()
                 ]
                 self.assertEqual(changed, review_specialists.route(manifest, changed, lambda _: True)["design-review"])
@@ -2363,7 +2363,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
         seen: dict[str, tuple[str, bytes]] = {}
         for name in lending:
             base = REVIEW_PRS / name / "base"
-            for path in sorted(item for item in base.rglob("*") if item.is_file()):
+            for path in (item for item in file_presence.matching(base, "**/*") if item.is_file()):
                 relative = path.relative_to(base).as_posix()
                 first = seen.setdefault(relative, (name, path.read_bytes()))
                 with self.subTest(scenario=name, path=relative):
@@ -2381,7 +2381,9 @@ class ReviewPrsScenarioTests(unittest.TestCase):
         first, again = self.scenarios["planted-defects"].directory, self.scenarios["re-review"].directory
         for tree in ("base", "head"):
             names = sorted(
-                path.relative_to(first / tree).as_posix() for path in (first / tree).rglob("*") if path.is_file()
+                path.relative_to(first / tree).as_posix()
+                for path in file_presence.matching(first / tree, "**/*")
+                if path.is_file()
             )
             for name in names:
                 if tree == "head" and name == "store.go":
@@ -2794,7 +2796,11 @@ class DocumentStagingTests(unittest.TestCase):
 
 
 def tree_bytes(root: Path) -> dict[str, bytes]:
-    return {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in file_presence.matching(root, "**/*")
+        if path.is_file()
+    }
 
 
 def reviewer_spec(**changes: Any) -> dict[str, Any]:
@@ -3428,7 +3434,7 @@ class ReviewerScenarioTests(unittest.TestCase):
         references = reviewer / "references"
         # A file whose stat fails is still one the run places, so the check of the checkout's files refuses it, naming
         # it as one it cannot examine, never as one the checkout lacks.
-        script = next(path for path in sorted((reviewer / "scripts").iterdir()) if path.suffix == ".py")
+        script = next(path for path in file_presence.listed(reviewer / "scripts") if path.suffix == ".py")
         declared = f"{REVIEWER_FOLDER}/scripts/{script.name}"
         rows: list[tuple[Path, bool, str]] = [
             (references, False, f"case: cannot read {references}: [Errno {errno.EACCES}] Access is denied"),
@@ -6188,7 +6194,12 @@ def test_every_specialist_of_review_repository_is_started_by_a_scenario() -> Non
 def changed_files(fixture: Path) -> list[str]:
     """Each file a fixture's head adds, removes, or changes from its base, by its path in the trees."""
     base, head = fixture / "base", fixture / "head"
-    paths = {path.relative_to(tree).as_posix() for tree in (base, head) for path in tree.rglob("*") if path.is_file()}
+    paths = {
+        path.relative_to(tree).as_posix()
+        for tree in (base, head)
+        for path in file_presence.matching(tree, "**/*")
+        if path.is_file()
+    }
     return sorted(
         path
         for path in paths

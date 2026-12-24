@@ -1145,7 +1145,12 @@ def run_bash(*arguments: str) -> tuple[int, str, str]:
 def tree_diff(base: Path, head: Path) -> str:
     """A unified diff from one tree to the other, with git's file headers."""
     paths = sorted(
-        {path.relative_to(root).as_posix() for root in (base, head) for path in root.rglob("*") if path.is_file()}
+        {
+            path.relative_to(root).as_posix()
+            for root in (base, head)
+            for path in file_presence.matching(root, "**/*")
+            if path.is_file()
+        }
     )
     text = ""
     for path in paths:
