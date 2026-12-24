@@ -545,8 +545,9 @@ def root_option_problems(root: Path, skill_files: list[Path]) -> list[str]:
     """Report each grant whose * covers a tools/ script's --root option that the script does not parse with
     tools/checkout.py's checkout_root, so the grant would pre-approve the tool writing into any directory, the
     deployer's skills directories included. The script is the one python_start reads the grant running; a grant
-    whose options it stops at, and that names a tools/ script after them, is refused, since that script may be what
-    it runs."""
+    that names a present tools/ script but whose start this does not read, one whose options python_start stops at,
+    one that runs the script as its program, or one whose program is not Python, as env, uv run, or nice before it,
+    is refused, since that script may be what it runs."""
     problems: list[str] = []
     for skill_md in skill_files:
         name = skill_md.relative_to(root).as_posix()
@@ -555,17 +556,13 @@ def root_option_problems(root: Path, skill_files: list[Path]) -> list[str]:
         for tool, pattern in skill_inventory.allowed_entries(document.value("allowed-tools")):
             words = pattern.split() if pattern is not None and "*" in pattern else []
             start = python_start(words)
-            if start is None:
-                continue
-            if start.stopped is not None:
-                named = next(
-                    (path for word in words[1:] if GRANTED_TOOL.fullmatch(path := repository_path(word))), None
-                )
+            if start is None or start.stopped is not None:
+                named = next((path for word in words if GRANTED_TOOL.fullmatch(path := repository_path(word))), None)
                 if named is not None and file_presence.is_present(root / named):
                     problems.append(
-                        f"{name} grants {tool}({pattern}), whose * may cover {named} {ROOT_OPTION}: it names {named} "
-                        f"after {start.stopped!r}, an option of Python's this cannot read, so which script it runs is "
-                        f"not known; grant the tool as python -B {named}; see {GRANTS_DOC}"
+                        f"{name} grants {tool}({pattern}), whose * may cover {named} {ROOT_OPTION}: it "
+                        f"{_unread_start(words, named, start)}, so which script it runs is not known; grant the tool "
+                        f"as python -B {named}; see {GRANTS_DOC}"
                     )
             elif (
                 GRANTED_TOOL.fullmatch(start.script)
@@ -578,6 +575,17 @@ def root_option_problems(root: Path, skill_files: list[Path]) -> list[str]:
                     f"see {GRANTS_DOC}"
                 )
     return problems
+
+
+def _unread_start(words: Sequence[str], named: str, start: PythonStart | None) -> str:
+    """Why a grant that names a tools/ script is not read as starting Python on it: an option of Python's the reading
+    stops at, the script run as the program itself, by the interpreter its first line names, or another program
+    before it, such as env, uv, or nice, which may run it as Python by any route."""
+    if start is not None:
+        return f"names {named} after {start.stopped!r}, an option of Python's this cannot read"
+    if repository_path(words[0]) == named:
+        return f"runs {named} itself, by the interpreter its first line names, not as this reads Python"
+    return f"names {named} after {words[0]!r}, a program this does not read as Python"
 
 
 def unbounded_root_option(script: Path) -> bool:

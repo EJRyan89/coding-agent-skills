@@ -1193,7 +1193,43 @@ def test_a_grant_runs_a_tool_by_any_spelling_python_reads(pattern: str, tmp_path
         pytest.param("python -m pytest tools/open.py *", None, id="-m starts another module"),
         pytest.param("python -B scripts/open.py *", None, id="a script outside tools"),
         pytest.param("python -B tools/open.py --write", None, id="no *"),
-        pytest.param("node tools/open.py *", None, id="not Python"),
+        pytest.param(
+            "node tools/open.py *",
+            "names tools/open.py after 'node', a program this does not read as Python",
+            id="another program",
+        ),
+        pytest.param(
+            "env tools/open.py *",
+            "names tools/open.py after 'env', a program this does not read as Python",
+            id="a wrapper that runs the tool by its first line",
+        ),
+        pytest.param(
+            "env python -B tools/open.py *",
+            "names tools/open.py after 'env', a program this does not read as Python",
+            id="a wrapper that runs Python",
+        ),
+        pytest.param(
+            "uv run tools/open.py *",
+            "names tools/open.py after 'uv', a program this does not read as Python",
+            id="a runner's subcommand",
+        ),
+        pytest.param(
+            "nice -n 5 tools/open.py *",
+            "names tools/open.py after 'nice', a program this does not read as Python",
+            id="a wrapper with an option",
+        ),
+        pytest.param(
+            "tools/open.py *",
+            "runs tools/open.py itself, by the interpreter its first line names, not as this reads Python",
+            id="the tool as the program",
+        ),
+        pytest.param(
+            "./tools/open.py *",
+            "runs tools/open.py itself, by the interpreter its first line names, not as this reads Python",
+            id="the tool as the program by ./",
+        ),
+        pytest.param("env tools/missing.py *", None, id="a wrapper before no tool there"),
+        pytest.param("gh pr view *", None, id="no tool named"),
     ],
 )
 def test_a_grant_whose_tool_cannot_be_read_is_refused(pattern: str, problem: str | None, tmp_path: Path) -> None:
