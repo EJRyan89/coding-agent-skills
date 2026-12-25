@@ -29,8 +29,8 @@ Both skills read a solution's project list through one reader, `dotnet_solution.
 solution the same way and judge its entries by one rule:
 
 - A solution is a `.sln`, whose `Project(...)` lines name the projects, or a `.slnx`, whose `Project` elements do,
-  read whatever its encoding. A `.slnx` that declares a `DOCTYPE` or an entity is refused before it is parsed, and one
-  that declares an XML namespace over 200 characters as the parser reaches it.
+  read whatever its encoding. A `.slnx` that declares a `DOCTYPE`, an entity, or an XML namespace over 200 characters
+  is refused.
 - A path a solution's entry or a project's `ProjectReference` names is made absolute from its text alone, without
   reaching the file system.
 - An entry that lies outside the tree the skill works in, or that names a network share (`\\host\share` or `//host`)

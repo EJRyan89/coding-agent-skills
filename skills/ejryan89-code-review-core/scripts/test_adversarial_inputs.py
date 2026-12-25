@@ -1269,7 +1269,9 @@ class DocumentExtractionTests(AdversarialFixture):
             mock.patch.object(expat, "ParserCreate", counted),
         ):
             ready = self.prepare()
-        self.assertEqual(2, len(created), "only the well-formed document's two parts are parsed")
+        # Each part is parsed for its namespace declarations, then read.
+        parsed = [("utf-8",), ("utf-8", " ")]
+        self.assertEqual(parsed * 2, created, "only the well-formed document's two parts are parsed")
         source = ready["run"] / "source"
         snapshot = json.loads((source / "source-snapshot.json").read_text(encoding="utf-8"))
         self.assertEqual(dict.fromkeys(hostile, "unextractable"), snapshot["excluded_paths"])

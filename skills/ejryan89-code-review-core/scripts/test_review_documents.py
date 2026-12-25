@@ -595,6 +595,27 @@ class RefusalTests(unittest.TestCase):
         unset = paragraph("x", inner=f'<w:r><a xmlns="{at}"><b xmlns=""/></a></w:r>')
         self.assertEqual(["[P1] x"], lines(word_document(unset)))
 
+    def test_a_refused_namespace_is_never_copied_into_the_names_that_use_it(self) -> None:
+        # The parser that expands names builds each attribute's whole name before the element that declares the
+        # namespace reaches a handler, so that parser is never made.
+        attributes = " ".join(f'x:a{index}="1"' for index in range(1_000))
+        declared = f'<w:document xmlns:x="{"u" * 100_000}" {attributes} '.encode()
+        document = body_xml(paragraph("x")).replace(b"<w:document ", declared)
+        content = word_document(document=document)
+        with mock.patch.object(expat, "ParserCreate", wraps=expat.ParserCreate) as made:
+            tracemalloc.start()
+            try:
+                self.assertRefused(content, "word/document.xml declares an XML namespace longer than 200 characters")
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+        self.assertLess(peak, 20 * len(document), "these names hold the namespace a thousand times")
+        self.assertEqual(mock.call("utf-8"), made.call_args)
+
+    def test_a_document_that_only_writes_about_a_long_namespace_is_read(self) -> None:
+        written = f'xmlns="{"u" * 201}"'
+        self.assertEqual([f"[P1] {written}"], lines(word_document(paragraph(written))))
+
     def test_a_member_path_that_leaves_the_package_is_refused(self) -> None:
         for name in ("../evil.xml", "/abs.xml", "c:/abs.xml", "word\\..\\x.xml", "word//x.xml", "word/./x.xml"):
             with self.subTest(name=name):

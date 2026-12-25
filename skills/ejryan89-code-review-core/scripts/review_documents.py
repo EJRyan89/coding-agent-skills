@@ -49,7 +49,7 @@ from executable_locator import find_executables
 from flat_text import flat_text
 from pdf_tool import PdfToolRefused, install_text, probe_pdftotext, select_pdftotext
 from text_lines import text_lines
-from xml_reader import LONG_NAMESPACE, NAMESPACE_CHARACTERS
+from xml_reader import LONG_NAMESPACE, declares_long_namespace
 
 DOCUMENT_FORMATS = {".docx": "docx", ".pdf": "pdf"}
 # A PDF is extracted whether or not the snapshot's NUL test finds it binary: one written without compressed streams
@@ -319,22 +319,22 @@ def _checked(data: bytes, part: str) -> bytes:
 
 def _parse(data: bytes, part: str, start: _Start, end: _End, text: _Text) -> None:
     """Parse a part `_checked` passed with expat, whose own handlers refuse a document type and an entity too, and
-    which never parses a parameter entity. A namespace longer than `read_xml` takes is refused."""
+    which never parses a parameter entity. A namespace longer than `read_xml` takes is refused first."""
 
     def refuse(*_: object) -> int:
         raise ExtractionRefused(f"{part} declares a document type or an entity")
 
-    def namespace(_prefix: str | None, name: str | None) -> None:
-        # Called before the element that declares it, so the parser copies no refused namespace into a name.
-        if name is not None and len(name) > NAMESPACE_CHARACTERS:
-            raise ExtractionRefused(f"{part} {LONG_NAMESPACE}")
-
+    try:
+        long_namespace = declares_long_namespace(data)
+    except expat.ExpatError as exc:
+        raise ExtractionRefused(f"{part} is not well-formed XML") from exc
+    if long_namespace:
+        raise ExtractionRefused(f"{part} {LONG_NAMESPACE}")
     parser = expat.ParserCreate("utf-8", " ")
     parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
     parser.StartDoctypeDeclHandler = refuse
     parser.EntityDeclHandler = refuse
     parser.ExternalEntityRefHandler = refuse
-    parser.StartNamespaceDeclHandler = namespace
     parser.StartElementHandler = start
     parser.EndElementHandler = end
     parser.CharacterDataHandler = text

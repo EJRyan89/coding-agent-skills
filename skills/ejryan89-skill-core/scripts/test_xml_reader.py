@@ -6,6 +6,7 @@ import sys
 import tracemalloc
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -124,16 +125,41 @@ class NamespaceTests(ReaderTestCase):
         self.assertEqual({f"{{{name}}}r": "1"}, root[0].attrib)
         self.assertEqual(["ac", "d", "e"], [root.text, root[0].tail, root[1].tail])
 
+    def test_a_long_namespace_that_no_element_declares_is_text(self) -> None:
+        written = f'xmlns="{"u" * 201}"'
+        for text in (
+            f"<P>{written}</P>",
+            f"<P><!-- <a {written}/> --></P>",
+            f"<P><![CDATA[<a {written}/>]]></P>",
+            f"<P a='{written}'/>",
+            f"<P xmlnsa='{written}'/>",
+        ):
+            with self.subTest(text[:20]):
+                self.assertEqual("P", read_xml(text).tag)
+
     def test_a_refused_namespace_is_never_copied_into_the_names_that_use_it(self) -> None:
         namespace = "u" * 100_000
-        text = f'<Project xmlns="{namespace}">{"".join(f"<a{index}/>" for index in range(1_000))}</Project>'
-        tracemalloc.start()
-        try:
+        elements = "".join(f"<a{index}/>" for index in range(1_000))
+        attributes = " ".join(f'x:a{index}="1"' for index in range(1_000))
+        for text in (
+            f'<Project xmlns="{namespace}">{elements}</Project>',
+            f'<Project xmlns:x="{namespace}" {attributes}/>',
+        ):
+            with self.subTest(text[:12]):
+                tracemalloc.start()
+                try:
+                    self.assert_refused(text, LONG_NAMESPACE)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                self.assertLess(peak, 20 * len(text), "these names hold the namespace a thousand times")
+
+    def test_a_refused_namespace_never_reaches_the_parser_that_expands_names(self) -> None:
+        # That parser reads on past a refusal its target raises, and expands each later element's attributes too.
+        text = f'<Project xmlns:x="{"u" * 201}"><a x:b="1"/></Project>'
+        with mock.patch.object(xml_reader.ElementTree, "fromstring") as parsed:
             self.assert_refused(text, LONG_NAMESPACE)
-            peak = tracemalloc.get_traced_memory()[1]
-        finally:
-            tracemalloc.stop()
-        self.assertLess(peak, 20 * len(text), "a tree of these names holds the namespace a thousand times")
+        parsed.assert_not_called()
 
 
 class ParseTests(ReaderTestCase):

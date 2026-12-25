@@ -787,9 +787,10 @@ or removed fails validation until its pattern follows it.
   item would carry is bounded first, by a refusal or a cut.
 - **Why:** The input chooses both how many items there are and how long the value or the text so far is, so the time or
   the memory grows with their product, and a document of a few hundred bytes stalls the review of it.
-- **Use:** `xml_reader:NAMESPACE_CHARACTERS`, the longest namespace either reader of untrusted XML takes, since the
-  parser copies one into each name that uses it.
-- **Guard:** `skills/ejryan89-skill-core/scripts/test_xml_reader.py::NamespaceTests` and
+- **Use:** `xml_reader:declares_long_namespace`, which either reader of untrusted XML asks before the parse that copies
+  a namespace into each name that uses it, since a handler of that parse is called too late to refuse one.
+- **Guard:** `skills/ejryan89-skill-core/scripts/test_xml_reader.py::NamespaceTests`,
+  `skills/ejryan89-code-review-core/scripts/test_review_documents.py::RefusalTests`, and
   `skills/ejryan89-code-review-core/scripts/test_review_documents.py::ExtractionTests`
 - **Search for:** `"".join(` over all that is collected so far, inside a loop or a handler called for each item; a
   `while` that runs a replacement over a whole text until nothing changes; and a chain followed from its start for
