@@ -112,6 +112,26 @@ class CheckoutTests(unittest.TestCase):
                 follow(self.root, self.git, remote, "refs/heads/topic")
                 self.assertEqual(reason, self.foreign())
 
+    def test_a_branch_following_a_url_holding_a_token_is_refused_with_it_redacted(self) -> None:
+        shown = "https://<credentials>@github.com/someone/fork.git"
+        follow(self.root, self.git, "https://someone:SECRETTOK@github.com/someone/fork.git", "refs/heads/topic")
+        self.assertEqual(another_remote("main", shown), self.foreign())
+        # Set more than once, each remote is named the same way, and a merge ref holding an @ as it is.
+        self.add("branch.main.remote", "origin")
+        self.assertEqual(
+            f"its branch main sets branch.main.remote more than once: {shown}, origin; "
+            + repeated_setting_step("main", "remote"),
+            self.foreign(),
+        )
+        self.unset_upstream()
+        follow(self.root, self.git, "origin", "refs/heads/main")
+        self.add("branch.main.merge", "refs/heads/me@topic")
+        self.assertEqual(
+            "its branch main sets branch.main.merge more than once: refs/heads/main, refs/heads/me@topic; "
+            + repeated_setting_step("main", "merge"),
+            self.foreign(),
+        )
+
     def test_a_branch_pushed_to_the_user_s_own_fork_with_u_is_refused_until_its_upstream_is_unset(self) -> None:
         push_to_own_fork(self.root, self.git, "-u")
         self.assertEqual(another_remote("main", "fork"), self.foreign())

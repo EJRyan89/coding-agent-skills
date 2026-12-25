@@ -959,6 +959,20 @@ class HubTest(FixtureTestCase):
         status, lines = self.tick(StubGh())
         self.assertEqual((0, []), (status, self.differing(lines)))
 
+    def test_a_changed_setting_keyed_by_a_url_holding_a_token_is_named_with_it_redacted(self) -> None:
+        self.tick(StubGh())
+        git("config", "url.https://SECRETTOK@example.invalid/.insteadOf", "gh:", directory=self.hub)
+        status, lines = self.tick(StubGh())
+        self.assertEqual(1, status)
+        self.assertEqual(
+            [
+                f'HUB_DIFFERS "{self.hub.as_posix()}" its git configuration changed since the previous tick: '
+                "url.https://<credentials>@example.invalid/.insteadof added"
+            ],
+            self.differing(lines),
+        )
+        self.assertNotIn("SECRETTOK", "\n".join(lines))
+
     def test_a_dry_run_from_a_worktree_names_a_change_and_leaves_the_record_for_the_hub_s_tick(self) -> None:
         worktree = self.root / "hub-worktree"
         git("worktree", "add", "-q", "-b", "fix/elsewhere", str(worktree), directory=self.hub)

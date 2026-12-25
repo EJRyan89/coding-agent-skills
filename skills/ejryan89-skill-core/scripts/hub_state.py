@@ -17,6 +17,8 @@ Each difference is a kind and a sentence:
 Each list of paths or setting names, in these kinds and the ones below, gives each as name_lists' `listed_name` does,
 through `flat_text`: a name holding a comma, a semicolon, or a double quote, or beginning with "and ", in double quotes
 with JSON's escapes, as repo-cleanup's own lists name one, so it reads as one name and never as the count of the rest.
+A setting's name is given as remote_url's `redacted_key` gives it, since git keys a setting such as
+`url.<base>.insteadOf` by a URL, which may hold a token.
 
 The changed paths are read through git_worktrees.changes, so reading them never refreshes the hub's index or takes
 its lock, which a session committing or a fast-forward in the hub at that moment needs. A checkout git cannot read
@@ -31,8 +33,10 @@ that reaches every worktree. The check reads that file's own settings with `git 
 include, and keeps, between the shepherd's ticks, a record of them in the hub's git directory, RECORD_NAME beside its
 configuration file: a SHA-256 digest of each setting's values, never the values themselves, keyed by the setting's
 name with a backslash doubled and each byte that is not UTF-8 written as `\\x<hex>`, so a name in any encoding has one
-key JSON can hold. `changes` compares the hub with the record, and with `keep` writes the record anew; a first tick,
-with no record, reports nothing for it, and so does the first after a record of an earlier version, which
+key JSON can hold. The record keeps a name's URL whole, a token in it included, which discloses it nowhere new: the
+name comes from the configuration file in the same folder, and the next tick that keeps a record drops a name removed
+there. `changes` compares the hub with the record, and with `keep` writes the record anew; a first tick, with no
+record, reports nothing for it, and so does the first after a record of an earlier version, which
 EARLIER_RECORD_VERSIONS lists and which reads as none. A record that cannot be read is named and replaced. A
 `branch.<name>.<key>` setting of any branch but the hub's own is left out of the digests, since git writes one in the
 shared file for a worktree's branch at its first `push -u` and drops it with the branch.
@@ -67,7 +71,8 @@ calls it, the record is only read. Its limits:
   as a configuration change. Nor is anything a hook runs beyond its own file, or what a folder in `hooks/` holds.
 - No other file in the git directory is read, and a hook or an info file that stays unreadable is named at each tick
   as a hub that could not be read, its other changes unrecorded until it can be read.
-- Two names that differ only in whitespace are named alike in a line, though the record tells them apart.
+- Two names that differ only in whitespace, or in what `redacted_key` redacts, are named alike in a line, though the
+  record tells them apart.
 - A hook is read whole at each tick, so a very large file in `hooks/` costs its size in memory.
 """
 
@@ -90,6 +95,7 @@ from file_presence import ABSENT
 from flat_text import flat_text
 from git_client import GitClient, GitError, output_line, output_lines
 from name_lists import listed_name, listed_names
+from remote_url import redacted_key
 from typed_fields import FieldError, FieldReader
 
 # How many changed paths a difference names before it counts the rest.
@@ -292,7 +298,10 @@ def read_record(path: Path) -> Configuration | None:
     except OSError as exc:
         raise RecordError(flat_text(str(exc))) from exc
     except json_reader.CONTENT_ERRORS as exc:
-        raise RecordError(f"it is not JSON: {flat_text(str(exc))}") from exc
+        reason = str(exc)
+        if isinstance(exc, json_reader.JsonRefused) and exc.repeated_key is not None:
+            reason = reason.replace(repr(exc.repeated_key), repr(redacted_key(exc.repeated_key)))
+        raise RecordError(f"it is not JSON: {flat_text(reason)}") from exc
     return record_of(value)
 
 
@@ -308,7 +317,8 @@ def record_of(value: Any) -> Configuration | None:
     def digests(field: str) -> dict[str, str]:
         listed = reader.json_object(fields[field], f"record.{field}")
         return {
-            key: reader.hex_digest(digest, f"record.{field}[{flat_text(key)}]", 64) for key, digest in listed.items()
+            key: reader.hex_digest(digest, f"record.{field}[{flat_text(redacted_key(key))}]", 64)
+            for key, digest in listed.items()
         }
 
     return Configuration(digests("settings"), digests("files"))
@@ -321,10 +331,11 @@ def write_record(path: Path, record: Configuration) -> None:
 
 
 def named_changes(previous: Mapping[str, str], current: Mapping[str, str]) -> str:
-    """Each key added, changed, or removed between two maps of digests, the first few named and the rest counted, or
-    nothing where none was."""
+    """Each key added, changed, or removed between two maps of digests, compared whole and named as `redacted_key`
+    gives it, the first few named and the rest counted, or nothing where none was."""
     changed = [
-        f"{listed_name(key)} {'added' if key not in previous else 'removed' if key not in current else 'changed'}"
+        f"{listed_name(redacted_key(key))} "
+        f"{'added' if key not in previous else 'removed' if key not in current else 'changed'}"
         for key in sorted(previous.keys() | current.keys())
         if previous.get(key) != current.get(key)
     ]

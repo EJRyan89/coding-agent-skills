@@ -1,4 +1,5 @@
-"""Regression tests for the one redaction of a git remote's URL for a message that prints it."""
+"""Regression tests for the one redaction of a git remote's URL, and of a setting's name that holds one, for a message
+that prints it."""
 
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from flat_text import flat_text
-from remote_url import redacted
+from remote_url import redacted, redacted_key
 
 PLANTED = "SECRETTOK"
 
@@ -111,3 +112,51 @@ def test_a_redacted_url_flattened_after_holds_no_part_of_a_secret_split_by_a_lin
     assert "RETTOK" not in flat_text(redacted(url))
     # Flattened first, the userinfo would be judged after its line break became a space; redacting first is the order.
     assert PLANTED not in redacted(url)
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        # A URL in the subsection, whatever the section, up to the variable after its last dot.
+        ("url.https://SECRETTOK@github.com/.insteadof", "url.https://<credentials>@github.com/.insteadof"),
+        ("url.https://u:SECRETTOK@github.com/.pushinsteadof", "url.https://<credentials>@github.com/.pushinsteadof"),
+        ("http.https://SECRETTOK@h.example/.extraheader", "http.https://<credentials>@h.example/.extraheader"),
+        ("http.https://h.example/o?t=SECRETTOK.proxy", "http.https://h.example/o?<redacted>.proxy"),
+        ("credential.https://u:SECRETTOK@h.example.helper", "credential.https://<credentials>@h.example.helper"),
+        ("lfs.https://SECRETTOK@h/o/r.git/info/lfs.access", "lfs.https://<credentials>@h/o/r.git/info/lfs.access"),
+        # A URL that stands after other text in the subsection.
+        (
+            "includeif.hasconfig:remote.*.url:https://SECRETTOK@h/**.path",
+            "includeif.hasconfig:remote.*.url:https://<credentials>@h/**.path",
+        ),
+        # A URL with no scheme, in the sections whose subsection git reads as one.
+        ("credential.SECRETTOK@h.example.helper", "credential.<credentials>@h.example.helper"),
+        ("credential.u:SECRETTOK@h.example.helper", "credential.<credentials>@h.example.helper"),
+        ("url.SECRETTOK@github.com:.insteadof", "url.<credentials>@github.com:.insteadof"),
+        ("URL.SECRETTOK@github.com:.insteadOf", "URL.<credentials>@github.com:.insteadOf"),
+    ],
+)
+def test_a_url_that_keys_a_setting_is_redacted_in_the_setting_s_name(key: str, expected: str) -> None:
+    assert redacted_key(key) == expected
+    assert PLANTED not in expected
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "core.hookspath",
+        "http.sslverify",
+        "http.https://*.example.com/.proxy",
+        "credential.h.example.helper",
+        "url./srv/a@b/.insteadof",
+        # A name or a path holding an @, which is no URL.
+        "remote.me@work.url",
+        "branch.me@topic.merge",
+        "includeif.gitdir:/home/a@b/.path",
+        "includeif.onbranch:me@topic.path",
+        "nodot",
+        "",
+    ],
+)
+def test_a_setting_s_name_with_no_url_to_redact_is_printed_as_it_is(key: str) -> None:
+    assert redacted_key(key) == key
