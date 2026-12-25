@@ -1364,6 +1364,8 @@ def test_an_unread_grant_naming_a_tool_by_no_plain_path_is_refused(
         pytest.param("python -m pytest tests/b.py", False, id="-m starts another module"),
         pytest.param("python -B scripts/b.py", False, id="a script outside tools and tests"),
         pytest.param("gh pr view", False, id="not Python"),
+        pytest.param("env python -B tools/b.py", False, id="a wrapper, a stated limit that fails safe"),
+        pytest.param("uv run python tools/b.py", False, id="a runner, a stated limit that fails safe"),
         pytest.param("python", False, id="Python alone"),
         pytest.param("python -m", False, id="-m as the last word"),
         pytest.param("python --", False, id="-- as the last word"),

@@ -554,7 +554,10 @@ def _in_folders(path: str, folders: Sequence[str]) -> bool:
 def runs_repository_script(command: str) -> bool:
     """Whether a repository skill's command runs the repository's own Python, a script or a module below tools/ or
     tests/, as python_start reads its words, or a path no plain repository path is, which may lead there; one whose
-    options python_start stops at runs it when a later word names such a path, which fails closed."""
+    options python_start stops at runs it when a later word names such a path, which fails closed. A stated limit no
+    skill's Markdown writes: a command whose program is not Python, as env python -B tools/x.py or uv run python
+    tools/x.py, is not read as running the repository's Python, so it gets no UNGRANTED line; the session then asks
+    before running it, since no grant covers it, which fails safe."""
     words = command.split()
     start = python_start(words)
     if start is None:
