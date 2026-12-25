@@ -9,7 +9,7 @@ allowed-tools: ["Bash(python -B .claude/skills/change-skill/scripts/change_skill
 
 # Adding or changing a skill
 
-A skill change is finished only when it is tested, documented, validated, and, where step 6 owes it, audited in one pull request. This procedure adds the skill-specific steps to the `implement-change` repository skill: follow it for the worktree, intake, size gate, plan, and handoff. Do not start editing before the plan is approved.
+This procedure adds the skill-specific steps to the `implement-change` repository skill: follow it for the worktree, intake, size gate, plan, and handoff. Do not start editing before the plan is approved.
 
 `CLAUDE.md` holds the rules this procedure applies, and `docs/adding-a-skill.md` the skill contract. A quoted name, such as "Granting tools", is a section of the contract unless another document is named. Read only that section, which this prints from its heading to the next, adding `--document` and the document's path, such as `docs/implementing-changes.md`, for another document:
 
@@ -61,7 +61,7 @@ Keep `SKILL.md` to orchestration: the commands to run, what their output means, 
 
 ## 4. Document in the same change
 
-Once the change is in place, name what it owes. This reads the files changed since `origin/main`, committed, uncommitted, or untracked but the `._` sidecars macOS writes and the `.DS_Store` Finder writes, and prints `BASE <base> <commit>` and `CHANGED <count>`, the merge base it compared with and the files it read, then a `REGENERATE` or `GATE` line for each regeneration and manual gate they owe, then `OWED` and their count, or a last line `FAILED <reason>` to report; run it again whenever the change grows:
+Once the change is in place, name what it owes. This reads the files changed since `origin/main`, committed, uncommitted, or untracked, and prints `BASE <base> <commit>` and `CHANGED <count>`, the merge base it compared with and the files it read, then a `REGENERATE` or `GATE` line for each regeneration and manual gate they owe, then `OWED` and their count, or a last line `FAILED <reason>` to report; run it again whenever the change grows:
 
 ```bash
 python -B .claude/skills/change-skill/scripts/change_skill.py gates
