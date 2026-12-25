@@ -3409,6 +3409,7 @@ def test_the_cues_are_the_ones_scan_names() -> None:
         "rule-based-work",
         "shell-file-command",
         "subagent-reply",
+        "unknown-fence",
         "untrusted-after-contract",
         "wide-glob",
     } == skill_inventory.CUE_NAMES
@@ -6445,6 +6446,136 @@ def test_a_bash_fence_is_read_whole_with_each_command_on_the_line_it_starts(tmp_
     assert cued_lines(skill_inventory.scan([skill]), "shell-file-command") == [3, 4, 8, 9]
 
 
+def test_a_fence_whose_label_the_audit_does_not_know_is_cued_at_its_opening_line(tmp_path: Path) -> None:
+    skill = write(
+        tmp_path / "SKILL.md",
+        "---\nname: x\n---\n"
+        "```posh\ngit push\n```\n"  # 4
+        "~~~shell-script\ngit push\n~~~\n"  # 7
+        "```\ngit push\n```\n"  # 10: no label
+        "- Step:\n\n  ```POSH title\n  git push\n  ```\n",  # 15: in a list item, its label the first word
+    )
+    lines = skill_inventory.scan([skill])
+    assert [line for line in lines if " unknown-fence " in line] == [
+        f"CUE {skill.as_posix()} 4 unknown-fence posh",
+        f"CUE {skill.as_posix()} 7 unknown-fence shell-script",
+        f"CUE {skill.as_posix()} 10 unknown-fence none",
+        f"CUE {skill.as_posix()} 15 unknown-fence POSH",
+    ]
+
+
+@pytest.mark.parametrize("label", ["bash", "BASH", "console", "fish", "cmd", "pwsh", "python", "js", "yaml", "json"])
+def test_a_fence_whose_label_the_audit_knows_is_not_cued(tmp_path: Path, label: str) -> None:
+    skill = write(tmp_path / "SKILL.md", f"```{label}\nx\n```\n\n~~~{label}\nx\n~~~\n")
+    assert cued_lines(skill_inventory.scan([skill]), "unknown-fence") == []
+
+
+def test_a_text_fence_and_an_indented_code_block_are_no_unknown_fence(tmp_path: Path) -> None:
+    # An indented block can carry no label, so it is never one the author could name.
+    skill = write(tmp_path / "SKILL.md", "```text\nx\n```\n\n```md\nx\n```\n\nIntro.\n\n    git push\n")
+    assert cued_lines(skill_inventory.scan([skill]), "unknown-fence") == []
+
+
+# A line of an unknown fence may be a command, so it clears a finding that the skill shows no such command.
+@pytest.mark.parametrize("label", ["posh", "", "shell-session"])
+@pytest.mark.parametrize(
+    "lines",
+    [
+        "python3 scripts/stamp.py",
+        "$ python3 scripts/stamp.py",
+        "user@host:~$ python3 scripts/stamp.py",
+        "% python3 scripts/stamp.py",
+        "(venv) $ python3 scripts/stamp.py\nstamped",
+        "[root@host dir]# python3 scripts/stamp.py",
+        "python3 \\\nscripts/stamp.py",
+        "user@host:~$ python3 \\\n> scripts/stamp.py",
+    ],
+)
+def test_a_grant_a_line_of_an_unknown_fence_matches_is_neither_idle_nor_unused(
+    tmp_path: Path, label: str, lines: str
+) -> None:
+    allowed = ["Bash(python3 scripts/stamp.py)", "PowerShell(python3 scripts/stamp.py)"]
+    assert grant_lines(tmp_path, allowed, f"```{label}\n{lines}\n```\n") == []
+
+
+def test_an_unknown_fence_clears_only_the_grants_its_lines_match(tmp_path: Path) -> None:
+    allowed = ["Bash(git status)", "PowerShell(git push)"]
+    idle, unused = "IDLE_ALLOWED PowerShell(git push)", "UNUSED_ALLOWED PowerShell"
+    assert grant_lines(tmp_path, allowed, "```\ngit status\n```\n") == [unused, idle]
+    # A grant of every command is matched by any line but a comment, which no shell runs.
+    assert grant_lines(tmp_path, ["Bash"], "```\ngit status\n```\n") == []
+    assert grant_lines(tmp_path, ["Bash"], "```\n# Heading\n\n```\n") == ["UNUSED_ALLOWED Bash"]
+    assert grant_lines(tmp_path, ["Bash", "WebFetch"], "```\ngit status\n```\n") == ["UNUSED_ALLOWED WebFetch"]
+
+
+@pytest.mark.parametrize("label", ["", "diff", "output", "shell-session"])
+@pytest.mark.parametrize("prompt", ["", "user@host:~$ "])
+def test_a_grant_of_a_repository_code_script_an_unknown_fence_shows_is_reported(
+    tmp_path: Path, label: str, prompt: str
+) -> None:
+    # The grant pre-approves repository code whether or not the line is a command, and the author picks the label.
+    write(tmp_path / "scripts" / "start.py", 'RUNS_REPOSITORY_CODE = "starts configured servers"\n')
+    command = 'python3 "${CLAUDE_SKILL_DIR}/scripts/start.py" go'
+    body = f"```{label}\nother\n{prompt}{command}\n```\n"
+
+    def reported(allowed: list[str]) -> list[str]:
+        skill = write(tmp_path / "SKILL.md", f"---\nallowed-tools: {json.dumps(allowed)}\n---\n{body}")
+        code, lines, error = run("tools", str(skill))
+        assert code == 0, error
+        judged = ("GRANTED_REPOSITORY_CODE", "REPOSITORY_CODE", "UNGRANTED", "EXPANDS", "USED", "MISSING", "IDLE")
+        return [line for line in lines if line.startswith(judged)]
+
+    pattern = 'python3 "${CLAUDE_SKILL_DIR}/scripts/start.py" *'
+    assert reported([f"Bash({pattern})"]) == [f"GRANTED_REPOSITORY_CODE Bash 6 {command}"]
+    assert reported(["Bash", "PowerShell"]) == [
+        f"GRANTED_REPOSITORY_CODE {tool} 6 {command}" for tool in ("Bash", "PowerShell")
+    ]
+    # No grant covers it, so it prompts, and the line itself draws nothing.
+    assert reported(["Bash(git status)"]) == ["IDLE_ALLOWED Bash(git status)"]
+    assert reported([]) == []
+
+
+def test_a_fence_in_the_frontmatter_gets_no_unknown_fence_cue(tmp_path: Path) -> None:
+    frontmatter = "---\nname: x\ndescription: |\n  Runs:\n\n  ```\n  git push\n  ```\n---\n"
+    skill = write(tmp_path / "SKILL.md", frontmatter + "```\ngit push\n```\n")
+    assert cued_lines(skill_inventory.scan([skill]), "unknown-fence") == [10]
+
+
+def test_a_script_file_holding_a_fence_line_gets_no_unknown_fence_cue(tmp_path: Path) -> None:
+    script = write(tmp_path / "scripts" / "notes.py", 'TEXT = """\n```posh\ngit push\n```\n"""\n')
+    assert cued_lines(skill_inventory.scan([script]), "unknown-fence") == []
+
+
+@pytest.mark.parametrize("label", ["posh", ""])
+def test_an_unknown_fence_names_a_file_command_only_as_written_since_its_lines_may_be_text(
+    tmp_path: Path, label: str
+) -> None:
+    fence = f"```{label}\nFind the file\nfind . -name x\n/usr/bin/cat x\n```\n"
+    skill = write(tmp_path / "SKILL.md", fence)
+    assert cued_lines(skill_inventory.scan([skill]), "shell-file-command") == [3, 4]
+
+
+@pytest.mark.parametrize("label", ["posh", ""])
+def test_an_unknown_fence_yields_no_use_or_ungranted_command(tmp_path: Path, label: str) -> None:
+    # Its lines may be output or a template, so they are never read as commands a finding names.
+    skill = write(
+        tmp_path / "SKILL.md",
+        f"---\nname: x\nallowed-tools: Bash(git status)\n---\n`git status`\n\n```{label}\ngit push $(x)\n```\n",
+    )
+    _, lines, _ = run("tools", str(skill))
+    assert [line for line in lines if line.startswith(("USED", "MISSING_ALLOWED", "UNGRANTED", "EXPANDS"))] == []
+    write(skill, f"---\nname: x\nallowed-tools: Read\n---\n```{label}\ngit push\n```\n")
+    _, lines, _ = run("tools", str(skill))
+    assert [line for line in lines if line.startswith(("USED", "MISSING_ALLOWED"))] == []
+
+
+def test_a_file_command_of_an_unknown_fence_is_cued_as_in_one_with_no_label(tmp_path: Path) -> None:
+    skill = write(tmp_path / "SKILL.md", "```posh\ncat a\n```\n```\ncat b\n```\n```posh\nif cat x; then\n```\n")
+    lines = skill_inventory.scan([skill])
+    assert cued_lines(lines, "shell-file-command") == [2, 5]
+    assert [line for line in lines if line.startswith("BASH_UNREADABLE")] == []
+
+
 def test_a_bash_fence_bash_refuses_is_named_unread_and_other_fences_hold_no_bash(tmp_path: Path) -> None:
     skill = write(
         tmp_path / "SKILL.md",
@@ -6560,7 +6691,7 @@ def grant_lines(tmp_path: Path, allowed: list[str], body: str) -> list[str]:
     skill = write(tmp_path / "SKILL.md", f"---\nallowed-tools: {json.dumps(allowed)}\n---\n{body}")
     code, lines, error = run("tools", str(skill))
     assert code == 0, error
-    return [line for line in lines if line.startswith(("UNGRANTED", "EXPANDS", "IDLE_ALLOWED"))]
+    return [line for line in lines if line.startswith(("UNGRANTED", "EXPANDS", "IDLE_ALLOWED", "UNUSED_ALLOWED"))]
 
 
 def test_the_grant_checks_read_a_console_session_s_prompted_commands_without_their_prompt_or_output(

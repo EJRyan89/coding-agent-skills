@@ -19,7 +19,7 @@ import atomic_file
 import file_presence
 import folder_walk
 import path_keys
-from dotnet_solution import FileRefused, refusal, same_path
+from dotnet_solution import FileRefused, FileTooLarge, refusal, same_path
 from folder_walk import LINKED, LINKED_OUT_REASON, LINKED_REASON, LOOP, LOOP_REASON, NotEntered
 from test_atomic_file import BACK_OFF, hidden_for_a_moment, without_waits
 from test_folder_walk import link_folder, reached, recording, remove_link
@@ -114,6 +114,16 @@ class InsideTests(TreeReaderCase):
         self.assertEqual([project], self.reader.listing(self.root / "Lib"))
         self.assertEqual(project.stat().st_size, self.reader.status(project).st_size)
         self.assertFalse(self.reader.read_only(project))
+
+    def test_a_caller_s_bound_holds_on_the_read_whether_or_not_the_file_is_replaced(self) -> None:
+        project = self.root / "Lib" / "Lib.csproj"
+        size = len(b"<Project />\n")
+        for replaced in (False, True):
+            with self.subTest(replaced=replaced):
+                self.assertEqual(b"<Project />\n", self.reader.contents(project, replaced=replaced, maximum_bytes=size))
+                with self.assertRaises(FileTooLarge) as refused:
+                    self.reader.contents(project, replaced=replaced, maximum_bytes=size - 1)
+                self.assertIn(f"bound of {size - 1} bytes", refused.exception.reason)
         self.assertEqual(same_path(project), self.reader.key(project))
         self.assertEqual([project], self.reader.search(self.root, lambda name: name.endswith(".csproj")).files)
         self.assertEqual([self.root / "Lib", self.root], list(self.reader.climb(self.root / "Lib")))

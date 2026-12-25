@@ -989,6 +989,36 @@ class PythonChecksFixtures(unittest.TestCase):
                 mypy_path_problems(root, sorted(root.rglob("*"))),
             )
 
+    def test_mypy_path_policy_reads_the_setting_as_the_type_check_runs_do(self) -> None:
+        # The policy reads mypy_path through type_check_roots, so a setting the type-check runs refuse, such as an entry
+        # not starting from the folder holding pyproject.toml, is refused here too rather than compared as written; a
+        # pyproject.toml that sets none names no folder, so each one a module puts on sys.path is missing.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "skills" / "user" / "scripts").mkdir(parents=True)
+            suite = 'sys.path.insert(0, str(ROOT / "skills" / "core" / "scripts"))\n'
+            (root / "skills" / "user" / "scripts" / "user.py").write_text(suite, encoding="utf-8")
+            for setting, expected in (
+                (
+                    'mypy_path = ["skills/core/scripts"]\n',
+                    ["pyproject.toml: [tool.mypy] mypy_path is not a list of paths starting $MYPY_CONFIG_FILE_DIR/"],
+                ),
+                (
+                    'mypy_path = "$MYPY_CONFIG_FILE_DIR/skills/core/scripts"\n',
+                    ["pyproject.toml: [tool.mypy] mypy_path is not a list of paths starting $MYPY_CONFIG_FILE_DIR/"],
+                ),
+                (
+                    "strict = true\n",
+                    [
+                        "pyproject.toml: [tool.mypy] mypy_path lacks $MYPY_CONFIG_FILE_DIR/skills/core/scripts, which "
+                        "skills/user/scripts/user.py puts on sys.path"
+                    ],
+                ),
+            ):
+                with self.subTest(setting=setting):
+                    (root / "pyproject.toml").write_text(f"[tool.mypy]\n{setting}", encoding="utf-8")
+                    self.assertEqual(expected, mypy_path_problems(root, sorted(root.rglob("*"))))
+
 
 def test_the_type_check_refuses_a_misspelled_member_of_each_closed_vocabulary() -> None:
     lines = list(VOCABULARY_IMPORTS)
@@ -1889,6 +1919,31 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
         discarded_result_problems,
         "from github_client import GitHubClient\n\n\ndef f():\n    GitHubClient().run(['pr', 'list'])\n",
         refused=False,
+    ),
+    # "a call that drops the paths ... `unified_diff.read_files`, or `review-repository`'s `conditions.read_files` over
+    # it, refused: a bare call, a tuple of two names whose second opens with `_`, or index 0 of the call. It reads those
+    # spellings alone, so ... passes, a stated limit".
+    **{
+        f"refused paths {drop} in {module}": _form(
+            discarded_result_problems, f"import {module}\n\n\ndef f(text, root):\n    {code}\n", refused=refused
+        )
+        for module in ("unified_diff", "conditions")
+        for drop, code, refused in (
+            ("dropped by a bare call", f"{module}.read_files(text, root)", True),
+            ("dropped by name", f"files, _ = {module}.read_files(text, root)", True),
+            ("dropped by a longer name", f"files, _refused = {module}.read_files(text, root)", True),
+            ("dropped by index", f"return {module}.read_files(text, root)[0]", True),
+            ("kept by name", f"files, refused = {module}.read_files(text, root)", False),
+            ("kept by index", f"return {module}.read_files(text, root)[1]", False),
+            ("in a list target", f"[files, _] = {module}.read_files(text, root)", False),
+            ("in a starred name", f"files, *_ = {module}.read_files(text, root)", False),
+            ("in a chained assignment", f"held = files, _ = {module}.read_files(text, root)", False),
+            ("in a result held whole", f"held = {module}.read_files(text, root)\n    return held[0]", False),
+            ("in a name nothing reads", f"files, refused = {module}.read_files(text, root)\n    return files", False),
+        )
+    },
+    "a second result dropped of another reader": _form(
+        discarded_result_problems, "import other\n\n\ndef f():\n    files, _ = other.read_files()\n", refused=False
     ),
     # "a formatted string that names the exit status a command ended with ... names the reason the command gave too".
     "an exit status named alone": _form(
@@ -5533,6 +5588,41 @@ def test_discarded_result_policy_refuses_a_runner_result_left_unread() -> None:
     ]
 
 
+REFUSED_SOURCE = """\
+from unified_diff import read_files
+
+
+def drops(text, root):
+    files, _ = read_files(text, root)
+    return files
+
+
+def sanctioned(text, root):
+    return read_files(text, root)[0]
+
+
+def reports(text, root):
+    files, refused = read_files(text, root)
+    return files, refused
+
+
+RESULT_DISCARD_ALLOWED = {"sanctioned": "a reason", "stale": "a reason"}
+"""
+
+
+def test_discarded_result_policy_refuses_a_diff_reader_s_refused_paths_left_unread() -> None:
+    alpha = "skills/alpha/scripts/alpha.py"
+    found = run_claim_policy(
+        python_checks.discarded_result_problems, "RESULT_DISCARD_ALLOWED", REFUSED_SOURCE, "tests/support/x.py"
+    )
+    assert found == [
+        f"{alpha}:5 drops the paths unified_diff.read_files refused, which the caller must report; read them, or state "
+        "why in RESULT_DISCARD_ALLOWED",
+        f"{alpha}: RESULT_DISCARD_ALLOWED allows stale, which holds nothing it sanctions; remove the entry",
+        "tools/broken.py: RESULT_DISCARD_ALLOWED must map each function, class, or assignment to its reason",
+    ]
+
+
 STATUS_SOURCE = """\
 from git_client import GitClient, GitResult
 
@@ -6193,6 +6283,20 @@ def test_output_split_policy_refuses_a_split_of_any_programs_output_but_at_its_l
         pytest.param('client.output(["grep", "-n", "pattern"])', True, id="grep"),
         pytest.param('client.output(["check-ignore", "--stdin"])', True, id="check-ignore"),
         pytest.param('client.output(["check-attr", "eol", "--", "a"])', True, id="check-attr"),
+        # git reads an abbreviation of a long option, and a short option in a bundle, as the option.
+        pytest.param('client.output(["status", "--porc"])', True, id="status --porc"),
+        pytest.param('client.output(["worktree", "list", "--porc"])', True, id="worktree list --porc"),
+        pytest.param('client.output(["status", "-sb"])', True, id="status -sb"),
+        pytest.param('client.output(["status", "-bs"])', True, id="status -bs"),
+        # git refuses a prefix two options share, as --sh and --sho for --short and --show-stash, which is read as a
+        # listing all the same and refused, which fails closed; --shor is the first prefix git reads as --short.
+        pytest.param('client.output(["status", "--sh"])', True, id="status --sh is ambiguous and refused anyway"),
+        pytest.param('client.output(["status", "--shor"])', True, id="status --shor"),
+        pytest.param('client.output(["diff", "--name-o", "main"])', True, id="diff --name-o"),
+        pytest.param('client.output(["log", "--nu", "main"])', True, id="log --nu"),
+        pytest.param('client.output(["show", "--ra", "HEAD"])', True, id="show --ra"),
+        # Read no further than an abbreviation, a later -z is not read, which fails closed.
+        pytest.param('client.output(["status", "--porc", "-z"])', True, id="status --porc before -z"),
         pytest.param('client.output(["diff-tree", "-z", "-r", "HEAD"])', False, id="diff-tree -z"),
         pytest.param('client.output(["worktree", "list", "--porcelain", "-z"])', False, id="worktree list -z"),
         pytest.param('client.output(["grep", "--null", "-n", "pattern"])', False, id="grep --null"),
@@ -6200,6 +6304,13 @@ def test_output_split_policy_refuses_a_split_of_any_programs_output_but_at_its_l
         pytest.param('client.run(["diff-index", "--quiet", "HEAD"])', False, id="diff-index --quiet is silent"),
         pytest.param('client.output(["worktree", "list"])', False, id="worktree list without --porcelain"),
         pytest.param('client.output(["log", "--stat", "main"])', False, id="log --stat"),
+        pytest.param('client.output(["status", "-b"])', False, id="status -b"),
+        pytest.param('client.output(["log", "-n5", "main"])', False, id="log -n5 holds no listing letter"),
+        pytest.param('client.output(["worktree", "add", "--detach", "x"])', False, id="worktree add --detach"),
+        pytest.param('client.output(["diff", "--no-renames", "main"])', False, id="diff --no-renames"),
+        pytest.param('client.output(["status", "--", "x"])', False, id="status --"),
+        # A stated limit: an option known only at run time is not read as one that lists names.
+        pytest.param('client.output(["status", *failure])', False, id="status given a run-time option"),
         pytest.param('failure(root, "grep", error)', False, id="a label beside an error is no grep"),
     ],
 )

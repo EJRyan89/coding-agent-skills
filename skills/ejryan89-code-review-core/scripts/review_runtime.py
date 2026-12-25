@@ -65,7 +65,7 @@ from review_config import (
 )
 from review_documents import DOCUMENT_FORMATS, EXTRACTED_WHEN_TEXT, ExtractionRefused, document_format, extract
 from review_guard import ROLE_ID as SLUG
-from review_io import CONTENT_ERRORS, PersistenceError, atomic_write_json, parse_json, read_diff
+from review_io import CONTENT_ERRORS, PersistenceError, atomic_write_json, parse_json, read_diff, read_text_at_most
 from review_languages import LanguageError, suite_language_names
 from review_records import (
     FAILING_CONCLUSIONS,
@@ -1418,9 +1418,13 @@ def load_manifest_from_file(path: Path) -> dict[str, Any]:
         )
         if is_link_or_junction(path):
             raise RuntimeContractError(f"Local reviewer manifest is not a regular file: {path}")
+        too_large = RuntimeContractError(f"Local reviewer manifest is too large: {path}")
         if path.stat().st_size > MAX_LOCAL_MANIFEST_BYTES:
-            raise RuntimeContractError(f"Local reviewer manifest is too large: {path}")
-        value = parse_json(path.read_text(encoding="utf-8-sig"))
+            raise too_large
+        text = read_text_at_most(path, MAX_LOCAL_MANIFEST_BYTES, encoding="utf-8-sig")
+        if text is None:  # it grew past the bound after the size check
+            raise too_large
+        value = parse_json(text)
     except RuntimeContractError:
         raise
     except (OSError, *CONTENT_ERRORS) as exc:

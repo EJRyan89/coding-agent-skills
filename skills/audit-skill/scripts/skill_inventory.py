@@ -188,10 +188,10 @@ ends it after a space also matches the bare command before it. A line that joins
 quotes is judged one command at a time, as Claude Code checks it, and UNGRANTED names the command no pattern matches.
 EXPANDS <line> <command> is a command line that expands a shell variable or command substitution other than
 ${CLAUDE_SKILL_DIR} or $ARGUMENTS, which prompts in both shells whatever is granted, so it is reported whether or not
-the skill has allowed-tools. IDLE_ALLOWED <entry> is a scoped Bash or PowerShell pattern that matches no fence command
-and no code span outside a fence, so it pre-approves a command the skill never asks for. HIDDEN_ALLOWED is a hidden
-skill with any grant: no turn starts it, so its grants approve nothing, and it takes the place of its IDLE_ALLOWED
-lines.
+the skill has allowed-tools. IDLE_ALLOWED <entry> is a scoped Bash or PowerShell pattern that matches no fence command,
+no line of a fence whose label is unknown, and no code span outside a fence, so it pre-approves a command the skill
+never asks for. HIDDEN_ALLOWED is a hidden skill with any grant: no turn starts it, so its grants approve nothing, and
+it takes the place of its IDLE_ALLOWED lines.
 A script that starts code the target repository configures declares a module-level RUNS_REPOSITORY_CODE string
 saying so, and its command must keep prompting. A command that runs one, through ${CLAUDE_SKILL_DIR}, is
 REPOSITORY_CODE <tool> <line> <command> when no grant of that tool covers it, as intended, and
@@ -217,22 +217,25 @@ holding an emphatic word in capitals, such as MUST or NOT, but not a status valu
 sample prints RUNTIME_PROMPT_UNSAMPLED <file> <line> <reason> for each runtime prompt instead.
 
 Bash: scan reads a fence BASH_FENCES labels whole through ejryan89-skill-core's Bash grammar, as Bash reads it, each
-line as CommonMark gives it to the fence's content, and places the shell-file-command cue on the line each command
-that runs a file command starts on, so a here-document's body, a comment, and a quoted string run nothing, and a
-command after a continuation is placed on its own line; an untagged fence is read so when the grammar reads it, and
-holds no Bash otherwise. A fence of any other shell, console, fish, cmd, or PowerShell, places the cue on each line
-whose first word, after its prompt, names a file command, in any case, as it reads a Bash fence, but as written in a
-console fence with no prompt, any line of which may be output. A console fence that holds a prompt line is a session,
-which both the cue and the grant checks read on its prompted lines and the lines that continue them, after a backslash
-or with a `> ` prompt, without the prompt, the rest being output. A prompt takes a form Pygments' console lexer reads,
-`$`, `%`, or U+276F, or one of those or `#` after a user and host, as `user@host:~$`, a bracketed one, as
-`[root@host dir]#`, or `sh-5.2`, any of them after a virtual environment, as `(venv) `, and then a space; a bare `# `
-starts a comment, and markdown_sections' session_commands names where the two readings differ. A console fence
-with no prompt line is read whole, and another shell's fence on every line, after any `$ ` or `> ` prompt. A fence of
-any other language holds none. A Bash script given to scan is read whole the
-same way. BASH_UNREADABLE <file> <line> <reason> is such a labelled fence, opened at that line, or a script, at its
-first, that the grammar refuses, as Bash would, or a fence a here-document is still open at the end of, none of whose
-commands are read.
+line as CommonMark gives it to the fence's content, and places the shell-file-command cue on the line each command that
+runs a file command starts on, so a here-document's body, a comment, and a quoted string run nothing, and a command
+after a continuation is placed on its own line; a fence with no label, or one the audit does not know, is read so when
+the grammar reads it, a command's name as written, since its lines may be text, and holds no Bash otherwise. Such a
+fence also gets the cue unknown-fence on its opening line, naming its label or `none`. The command checks take a line
+of such a fence as a command the skill may show: it clears a grant it matches of IDLE_ALLOWED and UNUSED_ALLOWED, and
+draws no line of its own but GRANTED_REPOSITORY_CODE, which holds whether or not the line is a command. A fence of any
+other shell, console, fish, cmd, or PowerShell, places the shell-file-command cue on each line whose first word, after
+its prompt, names a file command, in any case, as it reads a Bash fence, but as written in a console fence with no
+prompt, any line of which may be output. A console fence that holds a prompt line is a session, which both the cue and
+the grant checks read on its prompted lines and the lines that continue them, after a backslash or with a `> ` prompt,
+without the prompt, the rest being output. A prompt takes a form Pygments' console lexer reads, `$`, `%`, or U+276F, or
+one of those or `#` after a user and host, as `user@host:~$`, a bracketed one, as `[root@host dir]#`, or `sh-5.2`, any
+of them after a virtual environment, as `(venv) `, and then a space; a bare `# ` starts a comment, and
+markdown_sections' session_commands names where the two readings differ. A console fence with no prompt line is read
+whole, and another shell's fence on every line, after any `$ ` or `> ` prompt. A fence of any other language holds
+none. A Bash script given to scan is read whole the same way. BASH_UNREADABLE <file> <line> <reason> is such a labelled
+fence, opened at that line, or a script, at its first, that the grammar refuses, as Bash would, or a fence a
+here-document is still open at the end of, none of whose commands are read.
 
 Deterministic prose: besides the cost cues, scan names prose a script should replace, each a CUE line:
 assembled-arguments (a flag chosen per printed line or value), parsed-output (output split, grouped, or renamed by a
@@ -384,12 +387,15 @@ from link_destinations import link_destinations
 from link_probe import is_link_or_junction
 from markdown_sections import (
     BASH_PROMPT,
+    DATA_FENCES,
     FENCE_LANGUAGES,
     LINE_PROMPT,
     LIST_MARKER,
     POWERSHELL_FENCES,
     SESSION_FENCES,
+    SESSION_PROMPT,
     SHELL_FENCES,
+    TEXT_FENCES,
     Fence,
     code_block_lines,
     code_spans,
@@ -566,6 +572,8 @@ COMMAND_END = re.compile(r"[>|;&]")
 # The labels of a fence whose shell joins a line a backslash continues to the next: the POSIX shells', console's, and
 # fish's. PowerShell continues a line with a backtick and cmd with a caret, which the grant checks do not join.
 BACKSLASH_FENCES = FENCE_LANGUAGES["shell"] | FENCE_LANGUAGES["fish"]
+# What fence_kind calls a fence no table names, and the cue scan places on its opening line.
+UNKNOWN_FENCE = "unknown"
 # The suffixes of a script read as Bash, which scan reads when it is given one, as the status reader reads one.
 BASH_SUFFIXES = frozenset({".sh", ".bash"})
 SHELL_FILE_COMMAND = rf"(?:{'|'.join(SHELL_FILE_COMMANDS)})"
@@ -771,6 +779,7 @@ VALUE_PART = re.compile(r"`([^`\s<-][^`\s]*)`")
 CODE_CUES = frozenset({"wide-glob", "generated-code"})
 # Cues scan names by a test of its own rather than by a pattern of CUES or PROSE_CUES.
 SHELL_FILE_CUE = "shell-file-command"
+UNKNOWN_FENCE_CUE = "unknown-fence"
 AGENT_CUE = "agent"
 SUBAGENT_REPLY_CUE = "subagent-reply"
 # Cues on the shape of a runtime prompt sample rather than on a skill's own lines.
@@ -783,6 +792,7 @@ CUE_NAMES = frozenset(
         *(name for name, _ in CUES),
         *(name for name, _ in PROSE_CUES),
         SHELL_FILE_CUE,
+        UNKNOWN_FENCE_CUE,
         AGENT_CUE,
         SUBAGENT_REPLY_CUE,
         *SAMPLE_CUES,
@@ -1829,6 +1839,46 @@ def repository_code_commands(skill_dir: Path, commands: list[tuple[int, str]]) -
     )
 
 
+def fence_kind(fence: Fence) -> str:
+    """What a fence's label says its lines are: `bash` for one read whole through the Bash grammar, `first-word` for
+    another shell's, `program`, `data`, `text`, or UNKNOWN_FENCE for any other label and for none, whose lines may be
+    commands or not. Its twin is `fence_context` in deployer/render.py, by its FENCE_CONTEXT, which names what a token
+    renders as there."""
+    label = fence.language.casefold()
+    if label in BASH_FENCES:
+        return "bash"
+    if label in FIRST_WORD_FENCES:
+        return "first-word"
+    if any(label in labels for labels in FENCE_LANGUAGES.values()):
+        return "program"
+    if label in DATA_FENCES:
+        return "data"
+    return "text" if label in TEXT_FENCES else UNKNOWN_FENCE
+
+
+def unknown_fence_commands(body: list[str], start: int) -> list[tuple[int, str]]:
+    """Each line of the body's unknown fences but a comment, as the command it may be, with its file line number:
+    without its prompt, a session's or LINE_PROMPT's, and joined with the lines a backslash continues it into. It may
+    be output or a template as well, so it clears a finding that the skill shows no such command and draws none of its
+    own, except one about a grant that is true whether or not the line is a command, as granted_repository_code
+    gives."""
+    commands: list[tuple[int, str]] = []
+    for fence in find_fences(body):
+        if fence_kind(fence) != UNKNOWN_FENCE:
+            continue
+        lines = [(index, fence.content(body[index])) for index in fence.body()]
+        bare = [
+            (index, (SESSION_PROMPT if SESSION_PROMPT.match(line) else LINE_PROMPT).sub("", line, count=1))
+            for index, line in lines
+        ]
+        commands += [
+            (start + index + 1, command.strip())
+            for index, command in continued_commands(bare)
+            if command.strip() and not command.lstrip().startswith("#")
+        ]
+    return commands
+
+
 def fence_commands(body: list[str], start: int) -> list[tuple[int, str]]:
     """Each command line in a shell or PowerShell fence, wherever it sits, with its file line number: each line of
     the fence, or, in a session, each line session_commands reads, without its prompt, and in a BACKSLASH_FENCES fence
@@ -1836,7 +1886,7 @@ def fence_commands(body: list[str], start: int) -> list[tuple[int, str]]:
     commands: list[tuple[int, str]] = []
     for fence in find_fences(body):
         label = fence.language.casefold()
-        if label not in SHELL_FENCES | POWERSHELL_FENCES:
+        if fence_kind(fence) not in ("bash", "first-word"):
             continue
         lines = session_commands(fence, body, bash_syntax.awaits_more)
         if lines is None:
@@ -2059,10 +2109,7 @@ def grant_findings(
         for tool in SHELL_TOOLS:
             patterns = [pattern for name, pattern in shell if name == tool]
             for command in command_parts(line):
-                covered = any(
-                    pattern is None or pattern.strip() in UNSCOPED_PATTERNS or grants(pattern, command)
-                    for pattern in patterns
-                )
+                covered = any(covers(pattern, command) for pattern in patterns)
                 if command in repository_code:
                     output.append(
                         f"GRANTED_REPOSITORY_CODE {tool} {number} {command}"
@@ -2073,6 +2120,25 @@ def grant_findings(
                     output.append(f"UNGRANTED {tool} {number} {command}")
     output += [f"EXPANDS {number} {command}" for number, command in commands if SHELL_EXPANSION.search(command)]
     return output
+
+
+def covers(pattern: str | None, command: str) -> bool:
+    """Whether a shell grant pre-approves a command: one that scopes nothing covers every command."""
+    return pattern is None or pattern.strip() in UNSCOPED_PATTERNS or grants(pattern, command)
+
+
+def granted_repository_code(
+    entries: list[tuple[str, str | None]], commands: list[tuple[int, str]], repository_code: frozenset[str]
+) -> list[str]:
+    """A GRANTED_REPOSITORY_CODE line for each command of an unknown fence that runs code from the target repository
+    and that a grant covers: the grant pre-approves that code whether or not the line is a command."""
+    return [
+        f"GRANTED_REPOSITORY_CODE {tool} {number} {command}"
+        for number, line in commands
+        for tool in SHELL_TOOLS
+        for command in command_parts(line)
+        if command in repository_code and any(name == tool and covers(pattern, command) for name, pattern in entries)
+    ]
 
 
 def idle_findings(entries: list[tuple[str, str | None]], commands: list[str]) -> list[str]:
@@ -2090,9 +2156,9 @@ def idle_findings(entries: list[tuple[str, str | None]], commands: list[str]) ->
 
 
 def shown_commands(body: list[str], start: int) -> list[str]:
-    """Every command the body shows: each shell or PowerShell fence command, and each code span outside every code
-    block."""
-    commands = [command for _, command in fence_commands(body, start)]
+    """Every command the body shows or may show: each shell or PowerShell fence command, each line of a fence whose
+    label is unknown, and each code span outside every code block."""
+    commands = [command for _, command in fence_commands(body, start) + unknown_fence_commands(body, start)]
     return commands + [span.strip() for _, span in prose_code_spans(body)]
 
 
@@ -2554,13 +2620,13 @@ def fence_reads(lines: list[str], start: int) -> dict[int, Counter[str]]:
     every path on it is read."""
     reads: dict[int, Counter[str]] = {}
     for fence in find_fences(lines):
-        label = fence.language.casefold()
-        if fence.opener < start or label not in BASH_FENCES | FIRST_WORD_FENCES:
+        kind = fence_kind(fence)
+        if fence.opener < start or kind not in ("bash", "first-word"):
             continue
         body = list(fence.body())
         reads.update((index, Counter()) for index in body)
         session = None
-        if label in BASH_FENCES:
+        if kind == "bash":
             found = grammar_paths("\n".join(fence.content(lines[index]) for index in body))
             if found is not None:
                 for line, path in found:
@@ -3118,14 +3184,22 @@ def tools(path: Path) -> list[str]:
     output += [f"ALLOWED {name}" for name in allowed] if allowed is not None else ["NO_ALLOWED_TOOLS"]
     used = sorted(first_use.items(), key=lambda item: (item[1], item[0]))
     output += [f"USED {name} {line}" for name, line in used]
+    unknown = unknown_fence_commands(body, start)
+    may_use = {
+        name
+        for name, pattern in entries
+        if name in SHELL_TOOLS and any(covers(pattern, part) for _, line in unknown for part in command_parts(line))
+    }
     if allowed is not None:
         implied = [name for name in allowed if name in first_implied and name not in first_use]
         output += [f"IMPLIED {name} {first_implied[name]}" for name in implied]
-        output += [f"UNUSED_ALLOWED {name}" for name in allowed if name not in first_use and name not in implied]
+        unused = [name for name in allowed if name not in first_use and name not in implied]
+        output += [f"UNUSED_ALLOWED {name}" for name in unused if name not in may_use]
         output += [f"MISSING_ALLOWED {name} {line}" for name, line in used if name not in allowed]
     # A command prompts or expands whether or not the skill grants anything, so its lines need no allowed-tools.
     commands = sorted(fence_commands(body, start) + span_commands(body, start))
     output += grant_findings(entries, commands, repository_code_commands(path.parent, commands))
+    output += granted_repository_code(entries, unknown, repository_code_commands(path.parent, unknown))
     if allowed is not None:
         if "INVOCATION hidden" in listed:
             output += ["HIDDEN_ALLOWED"] if allowed else []
@@ -3347,11 +3421,14 @@ def scan(given: list[Path], *, compare_status: bool = True) -> list[str]:
             languages, _ = parse_fences(lines)
         else:
             start, languages = 0, [path.suffix.casefold().lstrip(".") or "text"] * len(lines)
+        unknown = unknown_fences(lines) if path.suffix.casefold() == ".md" else {}
         file_commands, unread = shell_file_commands(path, text, lines, start)
         for index in range(start, len(lines)):
             line, language = lines[index], languages[index]
             if index in unread:
                 output.append(f"BASH_UNREADABLE {posix(path)} {index + 1} {unread[index]}")
+            if index in unknown:
+                output.append(f"CUE {posix(path)} {index + 1} {UNKNOWN_FENCE_CUE} {unknown[index]}")
             text = line.strip()
             if not text:
                 continue
@@ -3401,15 +3478,23 @@ def compared_status(folder: Path) -> list[str]:
         return [withheld_line("status-lines", refused.stated)]
 
 
+def unknown_fences(lines: list[str]) -> dict[int, str]:
+    """The label as written, or `none`, of each fence whose label is unknown, by the index of its opening line."""
+    return {
+        fence.opener: fence.language or "none" for fence in find_fences(lines) if fence_kind(fence) == UNKNOWN_FENCE
+    }
+
+
 def shell_file_commands(path: Path, text: str, lines: list[str], start: int) -> tuple[set[int], dict[int, str]]:
     """The indices of the lines on which a shell command of the file that runs one of SHELL_FILE_COMMANDS starts, and
-    the reason for each Bash fence it cannot read, by the index of the fence's opening line: the grammar refuses it,
-    or a here-document in it is still open where the fence ends. A Markdown file's Bash is each fence below its
+    the reason for each Bash fence it cannot read, by the index of the fence's opening line: the grammar refuses it, or
+    a here-document in it is still open where the fence ends. A Markdown file's Bash is each fence below its
     frontmatter that BASH_FENCES labels, read whole, as a model running it reads it, each line as CommonMark gives it
-    to the fence's content; an untagged fence is read the same way when it is Bash the grammar reads, and holds no
-    Bash otherwise, as it may hold none. A fence FIRST_WORD_FENCES labels runs the program the first word of each line
-    first_word_file_command_lines reads names. A Bash script is its whole text, on the lines `lines` splits it into.
-    Any other file, and a fence of any other language, holds no shell command."""
+    to the fence's content; a fence whose label is unknown is read the same way when it is Bash the grammar reads, but
+    for a command's name, read as written, and holds no Bash otherwise, as it may hold none. A fence FIRST_WORD_FENCES
+    labels runs the program the first word of each line first_word_file_command_lines reads names. A Bash script is its
+    whole text, on the lines `lines` splits it into. Any other file, and a fence of any other kind, holds no shell
+    command."""
     if path.suffix.casefold() != ".md":
         if path.suffix.casefold() not in BASH_SUFFIXES:
             return set(), {}
@@ -3424,19 +3509,19 @@ def shell_file_commands(path: Path, text: str, lines: list[str], start: int) -> 
     found: set[int] = set()
     unread: dict[int, str] = {}
     for fence in find_fences(lines):
-        untagged = fence.language == ""
-        if fence.opener >= start and fence.language.casefold() in FIRST_WORD_FENCES:
+        kind = fence_kind(fence)
+        if fence.opener >= start and kind == "first-word":
             found.update(first_word_file_command_lines(fence, lines))
-        if fence.opener < start or not (untagged or fence.language.casefold() in BASH_FENCES):
+        if fence.opener < start or kind not in ("bash", UNKNOWN_FENCE):
             continue
         body = list(fence.body())
         content = "\n".join(fence.content(lines[index]) for index in body)
         try:
-            numbers = file_command_lines(content)
+            numbers = file_command_lines(content, any_case=not may_hold_output(fence, lines))
             if open_here_document(content):
                 raise BashSyntaxError("a here-document is still open where the fence ends")
         except BashSyntaxError as exc:
-            if not untagged:
+            if kind == "bash":
                 unread[fence.opener] = str(exc)
             continue
         found.update(body[number - 1] for number in numbers)
@@ -3459,11 +3544,12 @@ def first_word_file_command_lines(fence: Fence, lines: list[str]) -> set[int]:
 
 
 def may_hold_output(fence: Fence, lines: list[str]) -> bool:
-    """Whether a command's output may stand among the lines read as a fence's commands: a session's fence that shows no
-    prompt to tell the two apart, where `Find the file` may be a line a program printed."""
-    return (
-        fence.language.casefold() in SESSION_FENCES and session_commands(fence, lines, bash_syntax.awaits_more) is None
-    )
+    """Whether a line that is no command may stand among the lines read as a fence's commands: in a session's fence
+    that shows no prompt to tell the two apart, or one whose label is unknown, where `Find the file` may be output or
+    text."""
+    if fence.language.casefold() in SESSION_FENCES:
+        return session_commands(fence, lines, bash_syntax.awaits_more) is None
+    return fence_kind(fence) == UNKNOWN_FENCE
 
 
 def first_word_commands(fence: Fence, lines: list[str]) -> list[tuple[int, str]]:
@@ -3496,12 +3582,15 @@ def open_here_document(text: str) -> bool:
     )
 
 
-def file_command_lines(text: str) -> set[int]:
-    """The line each command Bash runs for a text that runs one of SHELL_FILE_COMMANDS starts on, counted from 1. Raises
-    BashSyntaxError where the grammar refuses the text, or the script eval, a shell's -c, or a trap's action runs in
-    it."""
+def file_command_lines(text: str, *, any_case: bool = True) -> set[int]:
+    """The line each command Bash runs for a text that runs one of SHELL_FILE_COMMANDS, in any case or only as written,
+    starts on, counted from 1. Raises BashSyntaxError where the grammar refuses the text, or the script eval, a shell's
+    -c, or a trap's action runs in it."""
     return {
-        line for line, words in bash_programs(text) if command_wrappers.bash_program(words[0]) in SHELL_FILE_COMMANDS
+        line
+        for line, words in bash_programs(text)
+        if command_wrappers.bash_program(words[0]) in SHELL_FILE_COMMANDS
+        and (any_case or program_name(words[0].rpartition("/")[2]) in SHELL_FILE_COMMANDS)
     }
 
 
@@ -5670,7 +5759,8 @@ def command_script_names(
 ) -> list[tuple[Path, int, str, int, str, Path]]:
     """Each script the Markdown's commands name, through the skill-directory variable or from the repository root, as
     a repository skill runs a tool, by a suffix SCRIPT_FILE knows. Each is given by the Markdown file, its line, the
-    command, where in it the name starts, the name as written, and the script's path, whether a file is there or not."""
+    command, where in it the name starts, the name as written, and the script's path, whether a file is there or not.
+    A script only an unknown fence names is not found."""
     found: list[tuple[Path, int, str, int, str, Path]] = []
     for path, lines in markdown:
         start = body_start(lines)

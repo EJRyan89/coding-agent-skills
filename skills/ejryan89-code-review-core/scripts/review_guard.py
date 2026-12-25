@@ -35,23 +35,23 @@ deny decision for any call outside it:
 - Bash only for the claimed role's self-check command, exactly as the pipeline writes it, and its `source-file` and
   `source-search` commands (review_source.py) on every snapshot, lazy or written whole (its suite holds both kinds),
   where `review_source.py` itself refuses `source-file` on one that holds every file already, with the one path or
-  pattern the reviewer fills in. bash_syntax reads the whole command: it must be one simple command, with no
-  redirection, pipeline, list, or expansion, and the value must be spelled exactly as `single_quoted` spells what
-  Bash reads, in single quotes with each quote of its own written as `'"'"'`, which PowerShell reads as the same
-  literal, and hold no line break, NUL, or PowerShell smart single quote, which ends a single-quoted string there. A
-  `$'...'` or a `'\''`, which Bash reads as a literal and PowerShell does not, is denied, and so is any word after
-  the value, which argparse could read as a second run or role. Claude Code asks before it runs a command in which a
-  `$` stands before a letter, even in single quotes, so a pattern holding one is denied with the step to write it as
-  `[$]`; a path holding one, which has no other spelling, is allowed and is asked about. The script and the run are
-  in double quotes, and may hold no double quote (ASCII or PowerShell's smart variants), backtick, dollar sign, line
+  pattern the reviewer fills in, given after `--`. bash_syntax reads the whole command: it must be one simple command,
+  with no redirection, pipeline, list, or expansion, and the value must be its last word, in single quotes and joined to
+  nothing: PowerShell splits a word that a quoted string starts, and Claude Code reads braces around a comma or two
+  dots, such as the interval `{0,4}`, as brace expansion in a word that joins a quoted string to anything, and refuses
+  the command. So a value may hold no single quote, which no spelling keeps in one such word, and no line break, NUL, or
+  PowerShell smart single quote, which ends a single-quoted string there. Claude Code asks before it runs a command in
+  which a `$` stands before a letter, even in single quotes, so a pattern holding one is denied with the step to write
+  it as `[$]`; a path holding one, which has no other spelling, is allowed and is asked about. The script and the run
+  are in double quotes, and may hold no double quote (ASCII or PowerShell's smart variants), backtick, dollar sign, line
   break, or two backslashes in a row, which Bash reads as one, nor end in a backslash, which would escape the closing
   quote; `prepare` refuses, before any reviewer starts, a run whose run or script path breaks that rule
-  (`unquotable_command_path`), before it makes the run's folder. The one exception is a repository reviewer on
-  Copilot CLI, not inline, whose host gives no command: a run whose manifest turns out to name specialists, or that
-  falls back to the generic reviewer, is refused only once its roles' commands are rendered, after the snapshot, as
-  `_make_run` in review_pipeline.py says. Each command is read as the reviewer wrote it, less the ASCII spaces,
-  tabs, and line feeds at either end, so a character Bash keeps there, such as a form feed, a carriage return,
-  U+001C to U+001F, U+0085, or a Unicode space, is read, and no allowed form holds it.
+  (`unquotable_command_path`), before it makes the run's folder. The one exception is a repository reviewer on Copilot
+  CLI, not inline, whose host gives no command: a run whose manifest turns out to name specialists, or that falls back
+  to the generic reviewer, is refused only once its roles' commands are rendered, after the snapshot, as `_make_run` in
+  review_pipeline.py says. Each command is read as the reviewer wrote it, less the ASCII spaces, tabs, and line feeds at
+  either end, so a character Bash keeps there, such as a form feed, a carriage return, U+001C to U+001F, U+0085, or a
+  Unicode space, is read, and no allowed form holds it.
   The guarded reviewer exposes Bash, not PowerShell; its values conservatively exclude delimiters from either shell.
 - A role whose `run.json` entry declares its `self_check`, as the review-insights synthesis run does, runs that one
   command, exactly as declared, and none of the reviewer commands above. The run's author is the script that made
@@ -249,25 +249,27 @@ SELF_CHECK = re.compile(
 )
 # The two commands review_source.py gives a reviewer: a lazy snapshot's both, or any other snapshot's search. The
 # script and the run must be the known ones; the path or pattern, the one value the reviewer chooses, is in single
-# quotes, which source_value then holds to single_quoted's spelling as bash_syntax reads the whole command.
+# quotes, and source_value holds it to one word.
 SOURCE_COMMAND = re.compile(
     rf'^{re.escape(PYTHON)} -B "(?P<script>{QUOTED_VALUE})" (?P<command>source-file|source-search) '
     rf'--run "(?P<run>{QUOTED_VALUE})" --role "(?P<role>[a-z0-9][a-z0-9-]*)" '
-    rf"--(?P<option>path|pattern)=(?P<value>'.*')\Z",
+    rf"-- '(?P<value>.*)'\Z",
     re.DOTALL,
 )
-# A single quote inside a single-quoted path or pattern: it closes the quotes, gives the quote inside double quotes,
-# and opens them again, which Bash and PowerShell read alike. Bash reads PowerShell's own `''` as an empty string,
-# and PowerShell reads Bash's `'\''` as a backslash and an open quote.
-QUOTE_IN_VALUE = "'\"'\"'"
+# The form an earlier release gave them, its value joined to an option, which a run it prepared still teaches.
+EARLIER_SOURCE_COMMAND = re.compile(
+    rf'^{re.escape(PYTHON)} -B "(?P<script>{QUOTED_VALUE})" (?P<command>source-file|source-search) .*? '
+    r"--(?P<option>path|pattern)[= ]",
+    re.DOTALL,
+)
 # What the guard drops from either end of a command before it reads it: the ASCII spaces, tabs, and line feeds Bash
 # reads as nothing there. Python's str.strip would also drop characters Bash keeps as a word or a command of their
 # own, such as a form feed, U+001C to U+001F, U+0085, or a Unicode space, so any of those left at an end is read, and
 # no allowed form holds one.
 COMMAND_PADDING = " \t\n"
-# What no path or pattern may hold, named as a denial names it: a line break or NUL, which ends the command or the
-# argument, and PowerShell's smart single quotes, each of which ends a single-quoted string there while Bash reads it as
-# text.
+# What no path or pattern may hold beside a single quote, named as a denial names it: a line break or NUL, which ends
+# the command or the argument, and PowerShell's smart single quotes, each of which ends a single-quoted string there
+# while Bash reads it as text.
 VALUE_BREAK_NAMES = {
     "\r": "a line break",
     "\n": "a line break",
@@ -277,17 +279,19 @@ VALUE_BREAK_NAMES = {
     "\u201a": "a typographic single quote",
     "\u201b": "a typographic single quote",
 }
-VALUE_BREAKS = frozenset(VALUE_BREAK_NAMES)
-# The way around a value holding one of VALUE_BREAKS, by the option that takes it: a lazy snapshot holds from the start
+VALUE_BREAKS = frozenset({"'", *VALUE_BREAK_NAMES})
+# The way around a value holding one of VALUE_BREAKS, by the value's name: a lazy snapshot holds from the start
 # every path holding one, as review_snapshot's UPFRONT_CHARACTERS gives them, and a whole snapshot holds every file.
 VALUE_BREAK_REMEDIES = {
     "path": "read it from the snapshot, which holds from the start every file whose path holds one",
-    "pattern": "write . in place of each, since source-search reads an extended regular expression, one line at a time",
+    "pattern": "write . in place of each, or of the whole bracket expression or escape that holds it, since "
+    "source-search reads an extended regular expression, one line at a time",
 }
 # A dollar sign before a letter, which Claude Code asks about before it runs a granted command even inside single
 # quotes, so a headless review would deny it; a pattern writes a literal dollar sign as [$] instead.
 DOLLAR_BEFORE_LETTER = re.compile(r"\$[A-Za-z]")
-SOURCE_OPTIONS = {"source-file": "path", "source-search": "pattern"}
+# The one value each source command takes, as its prompt names it.
+SOURCE_VALUES = {"source-file": "path", "source-search": "pattern"}
 SOURCE_SCRIPT = SCRIPT_DIRECTORY / "review_source.py"
 SHELL_DRIVE = re.compile(r"^/([A-Za-z])(/|$)")
 # A normalized path that starts with two separators names a host or a device: `\\host\share`, `//host/share`, `\\?\`,
@@ -1309,22 +1313,20 @@ def _check_bash(tool_input: dict[str, Any], cwd: Path, claim: Claim) -> None:
         _check_own_attempt(match.group("attempt"), claim)
         return
     match = SOURCE_COMMAND.match(text)
-    if (
-        match is not None
-        and _same(_path(match.group("script"), cwd), SOURCE_SCRIPT)
-        and SOURCE_OPTIONS[match.group("command")] == match.group("option")
-    ):
-        value = source_value(text, match.group("option"))
+    if match is not None and _same(_path(match.group("script"), cwd), SOURCE_SCRIPT):
+        name = SOURCE_VALUES[match.group("command")]
+        value = source_value(text)
         if value is None:
-            _refuse_value_breaks(match.group("option"), match.group("value"))
+            _refuse_value_breaks(name, match.group("value"))
             raise Denied(
-                f"give the {match.group('option')} on one line between the command's single quotes, as the prompt "
-                """gives it, as the command's last word, writing each single quote in it as '"'"'"""
+                f"give the {name} on one line between the command's single quotes, as the prompt gives it, as the "
+                f"command's last word, with no single quote in it; {VALUE_BREAK_REMEDIES[name]}"
             )
-        if match.group("option") == "pattern" and DOLLAR_BEFORE_LETTER.search(value):
+        if name == "pattern" and DOLLAR_BEFORE_LETTER.search(value):
             raise Denied(
-                "write each dollar sign in the pattern as [$]: Claude Code asks before it runs a command in which a $ "
-                "stands before a letter, even in single quotes"
+                "write each dollar sign in the pattern as [$], with no backslash, or last in a longer bracket "
+                "expression: Claude Code asks before it runs a command in which a $ stands before a letter, even in "
+                "single quotes"
             )
         _check_own_run(match, cwd, claim, match.group("command"))
         if match.group("command") == "source-search":
@@ -1333,6 +1335,17 @@ def _check_bash(tool_input: dict[str, Any], cwd: Path, claim: Claim) -> None:
             # it prints, which is how a reviewer reaches its content.
             _append_entry(claim, search_entry("source-search"))
         return
+    match = EARLIER_SOURCE_COMMAND.match(text)
+    if (
+        match is not None
+        and _same(_path(match.group("script"), cwd), SOURCE_SCRIPT)
+        and SOURCE_VALUES[match.group("command")] == match.group("option")
+    ):
+        name = match.group("option")
+        raise Denied(
+            f"give the {name} as a word of its own after --, as in -- '<{name}>'; a prompt that gives --{name}= is of "
+            "a run an earlier release prepared, which has to be prepared again"
+        )
     raise Denied("run no command except the self-check and source commands the prompt gives, exactly as written")
 
 
@@ -1376,39 +1389,27 @@ def unquotable_command_path(which: str, path: str | os.PathLike[str]) -> str | N
     )
 
 
-def _refuse_value_breaks(option: str, value: str) -> None:
+def _refuse_value_breaks(name: str, value: str) -> None:
     """Deny a source command whose path or pattern, `value` as it is written, holds a character no source command can
     carry, naming each one and the way around it: advice on spelling a single quote cannot get it through."""
-    held = sorted({name for character, name in VALUE_BREAK_NAMES.items() if character in value})
+    held = sorted({break_name for character, break_name in VALUE_BREAK_NAMES.items() if character in value})
     if held:
         raise Denied(
-            f"the {option} holds {' and '.join(held)}, which no source command can carry; "
-            f"{VALUE_BREAK_REMEDIES[option]}"
+            f"the {name} holds {' and '.join(held)}, which no source command can carry; {VALUE_BREAK_REMEDIES[name]}"
         )
 
 
-def single_quoted(value: str) -> str:
-    """The one spelling of a path or pattern a source command takes, which Bash and PowerShell read as `value`."""
-    return "'" + value.replace("'", QUOTE_IN_VALUE) + "'"
-
-
-def source_value(text: str, option: str) -> str | None:
-    """The path or pattern of a source command, `text`, named `option`, as Bash reads it: when the text is a source
-    command whose last word, and only word after its role, is `--<option>=` and a value of one line, without a
-    PowerShell smart single quote, spelled as single_quoted spells it, and bash_syntax reads it as one simple command
-    with no redirection, pipeline, list, assignment, or expansion. None for any other text, and for text bash_syntax
-    refuses. A word after the value, such as a second --run or --role that argparse would take over the first, or a
-    comment, a glob, or PowerShell's --% or @args, leaves the text after the role longer than the value's spelling.
+def source_value(text: str) -> str | None:
+    """The path or pattern of a source command, `text`, as Bash reads it: when the text is a source command whose last
+    word, and only word after its role and `--`, is a single-quoted value of one line that holds none of VALUE_BREAKS,
+    and bash_syntax reads it as one simple command with no redirection, pipeline, list, assignment, or expansion. None
+    for any other text, and for text bash_syntax refuses. A word after the value, such as a comment, a glob, or
+    PowerShell's --% or @args, needs a second single quote before the last, which no value holds.
     VALUE_BREAKS are read in the value alone: inside the double quotes of the script and the run both shells read a
     smart single quote as text, as QUOTED_VALUE and prepare's `unquotable_command_path` allow, and QUOTED_VALUE keeps
     a line break out of them; a NUL, which ends a program's argument, is refused anywhere in the command."""
     match = SOURCE_COMMAND.fullmatch(text)
-    if (
-        match is None
-        or match.group("option") != option
-        or VALUE_BREAKS.intersection(match.group("value"))
-        or "\0" in text
-    ):
+    if match is None or VALUE_BREAKS.intersection(match.group("value")) or "\0" in text:
         return None
     try:
         tree = bash_syntax.parse(text)
@@ -1425,11 +1426,8 @@ def source_value(text: str, option: str) -> str | None:
     for word in command.words:
         if word.assignment is not None or word.substitutions or any(part.kind != "text" for part in word.parts):
             return None
-    prefix = f"--{option}="
-    last = command.words[-1]
-    read = bash_syntax.word_text(last)
-    value = read.removeprefix(prefix)
-    if value == read or not value or match.group("value") != single_quoted(value):
+    value: str = bash_syntax.word_text(command.words[-1])
+    if not value or value != match.group("value"):
         return None
     return value
 

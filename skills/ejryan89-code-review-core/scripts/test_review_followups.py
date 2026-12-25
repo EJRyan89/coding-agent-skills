@@ -601,17 +601,17 @@ class ReviewedHeadTests(unittest.TestCase):
         # Read as no index, the pull request would be offered for review again over a review it may hold.
         self.write_legacy()
         path = self.directory / "legacy-review.json"
-        read_text = Path.read_text
+        real_open = Path.open
 
-        def refused(candidate: Path, *args: Any, **kwargs: Any) -> str:
+        def refused(candidate: Path, *args: Any, **kwargs: Any) -> Any:
             if candidate == path:
                 raise PermissionError(13, "Permission denied", str(candidate))
-            return read_text(candidate, *args, **kwargs)
+            return real_open(candidate, *args, **kwargs)
 
         reason = f"Cannot read valid JSON from {path}: [Errno 13] Permission denied: {str(path)!r}"
         failures: tuple[tuple[str, Callable[[], contextlib.AbstractContextManager[object]]], ...] = (
             ("a stat refused", lambda: unstatable(path)),
-            ("a read refused", lambda: mock.patch.object(Path, "read_text", refused)),
+            ("a read refused", lambda: mock.patch.object(Path, "open", refused)),
         )
         readers: dict[str, Callable[[], object]] = {
             "legacy_index": lambda: review_operation.legacy_index(self.root, "owner/repo", 5),

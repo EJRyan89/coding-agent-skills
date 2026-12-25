@@ -36,7 +36,14 @@ from review_runtime import (
     verify_source_snapshot,
 )
 from test_review_archive import unstatable
-from test_review_io import LONE_SURROGATE, REPEATED_KEY_JSON, REPEATED_KEY_REASON, STEERED_KEY, UNPARSEABLE_JSON
+from test_review_io import (
+    LONE_SURROGATE,
+    REPEATED_KEY_JSON,
+    REPEATED_KEY_REASON,
+    STEERED_KEY,
+    UNPARSEABLE_JSON,
+    status_of_one_byte,
+)
 
 HEAD = "a" * 40
 APP = b"print('app')\n"
@@ -3199,6 +3206,23 @@ class AdapterManifestValidationTests(unittest.TestCase):
                                 review_runtime.load_manifest_from_commit(root, HEAD, "manifest.json")
                         self.assertIs(error, type(caught.exception))
                         self.assertEqual(message, str(caught.exception))
+
+    def test_a_local_manifest_that_grows_past_its_bound_after_its_size_is_checked_is_refused(self) -> None:
+        # The bound holds on the bytes read, not on a status taken before the read, which a writer can outgrow.
+        with tempfile.TemporaryDirectory() as temporary:
+            manifest = Path(temporary).resolve() / "manifest.json"
+            manifest.write_bytes(b"{}" + b" " * 14)  # 16 bytes
+            with (
+                mock.patch.object(review_runtime, "MAX_LOCAL_MANIFEST_BYTES", 16),
+                mock.patch.object(review_runtime, "validate_adapter_manifest", return_value={}),
+                mock.patch.object(review_runtime, "local_reviewer_files", return_value=[]),
+                status_of_one_byte(manifest),
+            ):
+                self.assertEqual({}, review_runtime.load_manifest_from_file(manifest))
+                manifest.write_bytes(b"{}" + b" " * 15)  # 17 bytes
+                with self.assertRaises(RuntimeContractError) as caught:
+                    review_runtime.load_manifest_from_file(manifest)
+            self.assertEqual(f"Local reviewer manifest is too large: {manifest}", str(caught.exception))
 
     def test_manifest_loaders_keep_their_own_refusals_apart_from_a_parse_failure(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

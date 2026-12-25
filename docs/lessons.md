@@ -181,7 +181,8 @@ or removed fails validation until its pattern follows it.
 - **Use:** `conditions:snapshot_exclusions`, `conditions:snapshot_held`
 - **Guard:** `.claude/skills/review-repository/scripts/test_review_repository.py::SnapshotTests::test_a_changed_script_the_snapshot_excludes_opens_the_route_with_its_reason_and_the_rest_still_run`,
   `.claude/skills/review-repository/scripts/test_untested_functions.py::ConditionTests::test_a_changed_script_the_snapshot_records_as_excluded_opens_the_route_for_review_from_the_diff`,
-  `.claude/skills/review-repository/scripts/test_review_repository.py::SnapshotTests::test_a_changed_script_and_its_suite_in_an_agent_folder_are_read_where_the_snapshot_holds_them`
+  `.claude/skills/review-repository/scripts/test_review_repository.py::SnapshotTests::test_a_changed_script_and_its_suite_in_an_agent_folder_are_read_where_the_snapshot_holds_them`,
+  `skills/audit-skill/scripts/test_review_input.py::FolderTests::test_a_skill_file_whose_path_the_diff_reader_refuses_opens_the_route_naming_it`
 - **Search for:** `rg -n "\.(is_file|exists)\(\)" .claude/skills/review-repository/scripts`, a condition testing a
   snapshot path without `snapshot_exclusions`; a glob over the snapshot for paths its exclusions always leave out, such
   as an instruction or settings file under `.claude/`; a read of a code file kept in an agent folder, such as a
@@ -711,7 +712,8 @@ or removed fails validation until its pattern follows it.
   `git_output`'s call, or by a word of its name alone, so an exception class or a helper named for git that starts
   none counts as a git call, rather than through `runtime_support.starts_git`; a reader of a Markdown body that runs a `<!--` left unclosed inside a paragraph to the
   end of the body, where GitHub shows it as text, that reads one body's fences or list items with a walk of its own
-  beside the block walker's, or that removes comments with `HTML_COMMENT` without reading which code shows them.
+  beside the block walker's, or that removes comments with a pattern of its own, such as `<!--.*?-->`, rather than through `hidden_comments`,
+  which reads which code shows them.
 - **Examples:** #1412, #1429, #1430, #1592, #1606, #1843, #1851, #1865, #2032, #2088, #2089, #2134, #2135, #2136,
   #2137, #2138, #2139, #2140, #2188, #2225, #2232, #2233, #2234, #2251, #2262, #2274, #2276, #2316, #2411,
   #2418, #2203, #2450, #2476, #2481, #2478, #2555, #2474, #2616, #2776, #2792, #2725, #2753, #2811, #2812, #2820,
@@ -1000,6 +1002,27 @@ or removed fails validation until its pattern follows it.
   than its first of that state; a second `manifest.load(` in the dry run whose result the re-check compares; a
   baseline taken after a check that already decided from the same state.
 - **Examples:** #4424
+
+### A bound on a file's size holds on the bytes read
+
+- **Rule:** A reader that refuses a file past a size reads at most that size and one byte more, and refuses on what it
+  read, whatever the file's status said before it was opened.
+- **Why:** A file that grows between the status and the read is read whole, so a bound checked on the status alone
+  does not hold for a file a writer can still append to, such as a reviewer's result.
+- **Use:** `review_io:read_text_at_most` for text, and `dotnet_solution:read_bounded` or
+  `tree_reader:TreeReader.contents` for bytes, given the caller's bound, each reading one byte past its bound and
+  refusing a file that holds it, the last two with `dotnet_solution:FileTooLarge`, which a caller can answer apart from
+  any other `dotnet_solution:FileRefused`.
+- **Guard:** `skills/ejryan89-code-review-core/scripts/test_review_io.py::ReadJsonTests::test_a_file_that_grows_past_the_bound_after_its_size_is_checked_is_refused`,
+  `skills/ejryan89-code-review-core/scripts/test_review_runtime_validation.py::AdapterManifestValidationTests::test_a_local_manifest_that_grows_past_its_bound_after_its_size_is_checked_is_refused`,
+  `skills/ejryan89-code-review-core/scripts/test_review_specialists.py::SuiteConditionTests::test_a_closed_line_that_grows_past_its_bound_after_its_size_is_checked_states_no_close`,
+  `skills/review-insights/scripts/test_review_guidance.py::ReadTests::test_a_working_copy_that_grows_past_the_read_bound_after_its_size_is_checked_is_not_read`,
+  `skills/review-insights/scripts/test_review_guidance.py::ReadTests::test_a_working_copy_over_the_read_bound_is_read_to_one_byte_past_it_and_no_further`,
+  `skills/review-document/scripts/test_review_document.py::LooseFileTests::test_a_document_over_the_limit_whose_status_understates_it_is_read_to_one_byte_past_it_and_refused`
+- **Search for:** an `st_size` compared with a bound before a `read_text(`, a `read_bytes(`, or a `.read()` given no
+  size, with no check of the length read; and one before a reader whose own bound is larger, such as
+  `TreeReader.contents` given no `maximum_bytes` under a bound below `dotnet_solution:READ_LIMIT_BYTES`.
+- **Examples:** #4348
 
 ### A folder whose contents a later step trusts is one no other account can swap
 

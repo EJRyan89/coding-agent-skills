@@ -66,7 +66,7 @@ from python_command_line import (
 from shell_targets import run_bash_suite
 from skill_scripts import INTERPRETER, PATH_METHODS, STANDARD_STREAMS
 from toolchain import find_powershell
-from type_check_roots import MYPY_PATH_PREFIX
+from type_check_roots import mypy_path_folders
 from validation_support import (
     COMPUTED_NAME,
     REPOSITORY_ROOT,
@@ -1008,11 +1008,9 @@ class RepositoryModules:
     def __init__(self, root: Path) -> None:
         self.root = root
         pyproject = root / "pyproject.toml"
-        configuration = (
-            tomllib.loads(pyproject.read_text(encoding="utf-8")) if file_presence.is_present(pyproject) else {}
-        )
-        entries = configuration.get("tool", {}).get("mypy", {}).get("mypy_path", [])
-        self.path_directories = [root / entry.removeprefix(MYPY_PATH_PREFIX) for entry in entries]
+        # A mypy_path the type-check runs refuse is refused here too, MypyPathRefused, rather than read as none.
+        folders = mypy_path_folders(pyproject) if file_presence.is_present(pyproject) else None
+        self.path_directories = [root / folder for folder in folders or []]
         self._sources: dict[Path, str] = {}
         self._trees: dict[Path, ast.Module] = {}
         self._imports: dict[tuple[Path, bool, bool], list[Path]] = {}
@@ -2514,7 +2512,7 @@ class SuiteDiscoveryPolicies(unittest.TestCase):
         # would pass as having none.
         known = {
             "tests/test_conftest.py:120",
-            "tests/validation/test_suite_discovery.py:76",
+            "tests/validation/test_suite_discovery.py:77",
             "tests/validation/test_job_pool.py:620",
             "tests/tools/test_python_diagnostics.py:125",
             "tests/tools/test_python_diagnostics.py:177",

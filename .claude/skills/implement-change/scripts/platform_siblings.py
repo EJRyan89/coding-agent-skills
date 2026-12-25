@@ -70,6 +70,7 @@ import tokenize
 from collections.abc import Callable, Iterator, Sequence
 
 import file_presence
+import hidden_comments
 import markdown_sections
 import python_reader
 from flat_text import fact_line
@@ -243,8 +244,13 @@ def python_facts(name: str, source: str) -> list[Fact]:
 
 
 def markdown_facts(name: str, text: str) -> list[Fact]:
-    # A comment becomes as many line ends as it holds, so every line after it keeps its number.
-    lines = text_lines(markdown_sections.HTML_COMMENT.sub(lambda match: "\n" * match.group().count("\n"), text))
+    # A comment GitHub hides becomes as many line ends as it holds, so every line after it keeps its number.
+    kept: list[str] = []
+    at = 0
+    for start, end in hidden_comments.hidden_spans(text):
+        kept += [text[at:start], "\n" * text.count("\n", start, end)]
+        at = end
+    lines = text_lines("".join([*kept, text[at:]]))
     facts: list[Fact] = []
     for block in markdown_sections.blocks(lines):
         if block.kind == markdown_sections.CODE:
