@@ -87,6 +87,7 @@ from workflows import (
     validation_path_problems,
     verify_log_problems,
     workflow_guard_problems,
+    workflow_python_problems,
 )
 
 from deployer import platform_support
@@ -280,7 +281,7 @@ class WorkflowsFixtures(unittest.TestCase):
 @pytest.mark.parametrize(
     "expression",
     [
-        "github.event_name == 'schedule' && fromJSON('[\"3.12\", \"3.x\"]') || fromJSON('[\"3.12\"]')",
+        "github.event_name == 'schedule' && fromJSON('[\"3.14\", \"3.x\"]') || fromJSON('[\"3.14\"]')",
         "github.ref != 'refs/heads/main'",
         "GitHub.Workflow",
         "github.workflow",
@@ -485,7 +486,7 @@ def test_a_mypy_cache_off_its_key_folder_or_order_fails(drifted: str, problem: s
 
 
 # The Linux legs' Python: the floor on every event, and the latest stable release beside it on the schedule only.
-SCHEDULED_LATEST = "${{ github.event_name == 'schedule' && fromJSON('[\"3.12\", \"3.x\"]') || fromJSON('[\"3.12\"]') }}"
+SCHEDULED_LATEST = "${{ github.event_name == 'schedule' && fromJSON('[\"3.14\", \"3.x\"]') || fromJSON('[\"3.14\"]') }}"
 LINUX = (
     "env:\n  TOOL_VERSION: '1.2.3'\n\njobs:\n  suite:\n    runs-on: windows-latest\n"
     "  linux:\n    name: Linux shard ${{ matrix.shard }}, Python ${{ matrix.python-version }}\n"
@@ -601,7 +602,7 @@ class LinuxJobFixtures(unittest.TestCase):
         ),
         # A typed version in the name could say another Python than the one set up.
         pytest.param(
-            LINUX.replace("Python ${{ matrix.python-version }}\n", "Python 3.12\n"),
+            LINUX.replace("Python ${{ matrix.python-version }}\n", "Python 3.14\n"),
             "legs are named",
             id="a typed version in the name",
         ),
@@ -622,12 +623,12 @@ class LinuxJobFixtures(unittest.TestCase):
             id="a shallow checkout",
         ),
         # The latest stable release dropped from the weekly run, so the Linux-only branches never meet it.
-        pytest.param(LINUX.replace(SCHEDULED_LATEST, "['3.12']"), "matrix's Python", id="the floor alone"),
+        pytest.param(LINUX.replace(SCHEDULED_LATEST, "['3.14']"), "matrix's Python", id="the floor alone"),
         pytest.param(LINUX.replace(', "3.x"]', "]"), "matrix's Python", id="the floor alone on the schedule"),
         # The latest stable release on every pull request, where a new interpreter would block the required check.
-        pytest.param(LINUX.replace(SCHEDULED_LATEST, "['3.12', '3.x']"), "matrix's Python", id="latest on every event"),
+        pytest.param(LINUX.replace(SCHEDULED_LATEST, "['3.14', '3.x']"), "matrix's Python", id="latest on every event"),
         pytest.param(
-            LINUX.replace("|| fromJSON('[\"3.12\"]')", '|| fromJSON(\'["3.12", "3.x"]\')'),
+            LINUX.replace("|| fromJSON('[\"3.14\"]')", '|| fromJSON(\'["3.14", "3.x"]\')'),
             "matrix's Python",
             id="latest on every pull request",
         ),
@@ -644,7 +645,7 @@ class LinuxJobFixtures(unittest.TestCase):
         ),
         # The name reads the matrix, so setup-python must install what it says.
         pytest.param(
-            LINUX.replace("python-version: ${{ matrix.python-version }}", "python-version: '3.12'"),
+            LINUX.replace("python-version: ${{ matrix.python-version }}", "python-version: '3.14'"),
             "sets up Python",
             id="a typed version in setup-python",
         ),
@@ -2124,10 +2125,73 @@ class ChangelogJobFixtures(unittest.TestCase):
                 self.assertTrue(any(problem in found for found in changelog_job_problems(drifted)), drifted)
 
 
+SETUP_STEP = "    steps:\n      - uses: actions/setup-python@x\n        with:\n          python-version: {}\n"
+MATRIX_JOB = "jobs:\n  suite:\n    strategy:\n      matrix:\n        python-version: {}\n" + SETUP_STEP.format(
+    "${{ matrix.python-version }}"
+)
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        pytest.param("jobs:\n  one:\n" + SETUP_STEP.format("'3.14'"), id="the floor"),
+        pytest.param(MATRIX_JOB.replace("{}", "['3.14', '3.x']"), id="the floor beside the latest release"),
+        pytest.param(MATRIX_JOB.replace("{}", SCHEDULED_LATEST), id="the latest release on the schedule alone"),
+        pytest.param("jobs:\n  one:\n    steps:\n      - run: echo done\n", id="no Python at all"),
+    ],
+)
+def test_a_workflow_that_sets_up_the_floor_passes(workflow: str) -> None:
+    assert workflow_python_problems(workflow, (3, 14, 0)) == []
+
+
+@pytest.mark.parametrize(
+    ("workflow", "problems"),
+    [
+        pytest.param(
+            "jobs:\n  one:\n" + SETUP_STEP.format("'3.12'"),
+            ["jobs.one.steps[0].with.python-version names Python 3.12, not the floor 3.14"],
+            id="an older version",
+        ),
+        pytest.param(
+            "jobs:\n  one:\n" + SETUP_STEP.format("'3.x'"),
+            ["jobs.one.steps[0].with.python-version names Python 3.x, not the floor 3.14"],
+            id="the latest release alone",
+        ),
+        pytest.param(
+            "jobs:\n  one:\n    steps:\n      - uses: actions/setup-python@x\n",
+            ["the one job sets up Python without naming its version"],
+            id="no version",
+        ),
+        pytest.param(
+            MATRIX_JOB.replace("{}", "['3.13', '3.x']"),
+            [
+                "the suite job's matrix never names the floor 3.14",
+                "jobs.suite.strategy.matrix.python-version[0] names Python 3.13, not the floor 3.14",
+            ],
+            id="a matrix below the floor",
+        ),
+        pytest.param(
+            MATRIX_JOB.replace("{}", "['3.x']"),
+            ["the suite job's matrix never names the floor 3.14"],
+            id="a matrix without the floor",
+        ),
+        pytest.param(
+            MATRIX_JOB.replace(
+                "{}", SCHEDULED_LATEST.replace("|| fromJSON('[\"3.14\"]')", "|| fromJSON('[\"3.12\"]')")
+            ),
+            ["jobs.suite.strategy.matrix.python-version names Python 3.12, not the floor 3.14"],
+            id="another version off the schedule",
+        ),
+    ],
+)
+def test_a_workflow_that_sets_up_another_python_fails(workflow: str, problems: list[str]) -> None:
+    assert workflow_python_problems(workflow, (3, 14, 0)) == problems
+
+
 DIAGNOSTICS_JOB = (
     "jobs:\n"
     "  diagnostics:\n    runs-on: ubuntu-latest\n"
-    "    strategy:\n      matrix:\n        python-version: ['3.12', '3.x']\n    steps:\n"
+    "    strategy:\n      matrix:\n        python-version: ['3.14', '3.x']\n    steps:\n"
     "      - name: Set up Python\n        uses: actions/setup-python@x\n"
     "        with:\n          python-version: ${{ matrix.python-version }}\n"
     "      - name: Install\n        run: python -m pip install -r requirements/requirements-dev.txt\n"
@@ -2150,7 +2214,7 @@ class DiagnosticsJobFixtures(unittest.TestCase):
         self.assertIn(setup, DIAGNOSTICS_JOB)
         for drifted, problem in (
             (DIAGNOSTICS_JOB.replace("ubuntu-latest", "windows-latest"), "the diagnostics job runs on windows-latest"),
-            (DIAGNOSTICS_JOB.replace("['3.12', '3.x']", "['3.x']"), "the diagnostics job runs Python ['3.x']"),
+            (DIAGNOSTICS_JOB.replace("['3.14', '3.x']", "['3.x']"), "the diagnostics job runs Python ['3.x']"),
             (DIAGNOSTICS_JOB.replace(' --summary "$GITHUB_STEP_SUMMARY"', ""), alone),
             (DIAGNOSTICS_JOB.replace(f"run: {command}", f"run: |\n          true\n          {command}"), alone),
             (DIAGNOSTICS_JOB + f"      - name: Again\n        run: {command}\n", alone),
@@ -2177,7 +2241,7 @@ class DiagnosticsJobFixtures(unittest.TestCase):
                 DIAGNOSTICS_JOB.replace("      - name: Run\n", "      - name: Run\n        continue-on-error: true\n"),
                 "goes on after an error",
             ),
-            (DIAGNOSTICS_JOB.replace("${{ matrix.python-version }}", "'3.12'"), "must set up Python once"),
+            (DIAGNOSTICS_JOB.replace("${{ matrix.python-version }}", "'3.14'"), "must set up Python once"),
             (DIAGNOSTICS_JOB.replace("        uses: actions/setup-python@x\n", "        run: true\n"), "must set up"),
             (
                 DIAGNOSTICS_JOB.replace(
@@ -2305,7 +2369,7 @@ TEXT_WORKFLOW_FIXTURE = (
     "      - name: Check out source\n        uses: actions/checkout@x\n        with:\n"
     "          persist-credentials: false\n"
     "      - name: Set up Python\n        uses: actions/setup-python@x\n        with:\n"
-    "          python-version: '3.12'\n"
+    "          python-version: '3.14'\n"
     "      - name: Ask whether the base changed since Validation started\n        env:\n"
     "          GH_TOKEN: ${{ github.token }}\n        run: python -B tests/pull_request_base.py\n\n"
     "  title-and-body:\n    name: Pull request title and body\n    needs: base\n    if: ${{ !cancelled() }}\n"
@@ -2321,7 +2385,7 @@ TEXT_WORKFLOW_FIXTURE = (
     "      - name: Check out source\n        uses: actions/checkout@x\n        with:\n"
     "          persist-credentials: false\n          fetch-depth: 0\n"
     "      - name: Set up Python\n        uses: actions/setup-python@x\n        with:\n"
-    "          python-version: '3.12'\n"
+    "          python-version: '3.14'\n"
     "      - name: Check the title and the body\n        run: |\n"
     '          if jq -e \'.action == "edited" and .changes.base != null\' "$GITHUB_EVENT_PATH" > /dev/null; then\n'
     '            echo "::error::The base changed, which reruns no Validation: push, or close and reopen the pull '
@@ -2365,7 +2429,7 @@ class TextWorkflowFixtures(unittest.TestCase):
                 "the workflow's jobs are ['base', 'text']",
             ),
             (TEXT_WORKFLOW_FIXTURE.replace("          fetch-depth: 0\n", ""), "the title-and-body job's checkout"),
-            (TEXT_WORKFLOW_FIXTURE.replace("'3.12'", "'3.x'"), "the base job's python"),
+            (TEXT_WORKFLOW_FIXTURE.replace("'3.14'", "'3.x'"), "the base job's python"),
             (TEXT_WORKFLOW_FIXTURE.replace("ubuntu-latest", "windows-latest"), "runs-on is 'windows-latest'"),
             (
                 TEXT_WORKFLOW_FIXTURE.replace("      contents: read\n    steps", "      contents: write\n    steps"),
@@ -2667,7 +2731,7 @@ class WorkflowReaderFixtures(unittest.TestCase):
             '      - name: "Say \\"hi\\""\n'
             "        # A comment inside a mapping.\n"
             "        with:\n"
-            "          python-version: '3.12'\n"
+            "          python-version: '3.14'\n"
             "          empty: ''\n"
             "        run: |\n"
             "          echo one  # kept: a run block has no comments\n"
@@ -2689,7 +2753,7 @@ class WorkflowReaderFixtures(unittest.TestCase):
                         "steps": [
                             {
                                 "name": 'Say "hi"',
-                                "with": {"python-version": "3.12", "empty": ""},
+                                "with": {"python-version": "3.14", "empty": ""},
                                 "run": "echo one  # kept: a run block has no comments\n\necho 'two'\n",
                             },
                             "plain",
@@ -2748,7 +2812,7 @@ def test_yaml_outside_the_subset_is_refused(text: str, reason: str) -> None:
 
 
 MUTATION_SETUP = (
-    "      - uses: actions/setup-python@abc\n        with:\n          python-version: '3.12'\n          cache: pip\n"
+    "      - uses: actions/setup-python@abc\n        with:\n          python-version: '3.14'\n          cache: pip\n"
     "          cache-dependency-path: requirements/requirements-mutation.txt\n"
 )
 MUTATION_INSTALL_STEP = (
@@ -2869,7 +2933,7 @@ MUTATION_DEAL = (
     "    runs-on: ubuntu-latest\n    timeout-minutes: 15\n"
     "    outputs:\n      linux: ${{ steps.deal.outputs.linux }}\n      windows: ${{ steps.deal.outputs.windows }}\n"
     "    steps:\n      - uses: actions/checkout@abc\n        with:\n          persist-credentials: false\n"
-    "      - uses: actions/setup-python@abc\n        with:\n          python-version: '3.12'\n"
+    "      - uses: actions/setup-python@abc\n        with:\n          python-version: '3.14'\n"
     f"{MUTATION_DOWNLOAD_MUTANTS}"
     "      - uses: actions/download-artifact@abc\n        with:\n          pattern: mutation-reach-*\n"
     "          path: mutation\n          merge-multiple: true\n"
@@ -2928,7 +2992,7 @@ MUTATION = (
     f"    if: {MUTATION_JOIN_IF}\n"
     "    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    steps:\n      - uses: actions/checkout@abc\n"
     "        with:\n          persist-credentials: false\n"
-    "      - uses: actions/setup-python@abc\n        with:\n          python-version: '3.12'\n"
+    "      - uses: actions/setup-python@abc\n        with:\n          python-version: '3.14'\n"
     "      - uses: actions/download-artifact@abc\n        with:\n          pattern: mutation-*\n"
     "          path: mutation\n          merge-multiple: true\n"
     "      - name: Join\n        id: join\n        run: python -B tools/mutation_gate.py join mutation\n"
@@ -3563,7 +3627,7 @@ TOKEN_STEP_DRIFTS = {
 TOKEN_ENV_DRIFTS = ("BASH_ENV", "ENV", "PATH", "PYTHONPATH", "PYTHONSTARTUP", "GIT_DIR", "OTHER")
 TOKEN_JOB_DRIFTS = {
     "defaults": "    defaults:\n      run:\n        shell: bash\n",
-    "container": "    container: python:3.12\n",
+    "container": "    container: python:3.14\n",
     "services": "    services:\n      cache:\n        image: redis\n",
     "env": "    env:\n      BASH_ENV: setup.sh\n",
     "strategy": "    strategy:\n      matrix:\n        os:\n          - ubuntu-latest\n",

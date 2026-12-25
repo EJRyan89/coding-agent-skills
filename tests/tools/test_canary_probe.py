@@ -114,5 +114,5 @@ def test_a_run_whose_probe_found_no_identifier_reads_as_its_exit_where_the_recor
         denials=[],
         timeout=60,
     )
-    # The recorder sees a Python script end, which every Python from the 3.12 floor reports.
+    # The recorder sees a Python script end, which every Python at or above the floor reports.
     assert reason.text == f'FAILED "ran {script.as_posix()} but it exited with code 1"'

@@ -52,7 +52,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.12'
+          python-version: '3.14'
 
       - name: Ask whether the base changed since Validation started
         env:
@@ -93,7 +93,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.12'
+          python-version: '3.14'
 
       # The event that changes the base fails this check at once, and the base job fails every later one until a
       # push, or closing and reopening the pull request, runs Validation against the new base. The title and the body

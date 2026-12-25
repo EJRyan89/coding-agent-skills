@@ -131,7 +131,7 @@ max-statements = 50
 # default strictness, then on each of them alone and on each skill's scripts/ directory from inside it, each of those
 # in strict mode as [tool.validation] mypy-strict below lists. No module, suite, or import is exempt.
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.14"
 # The optional error codes beyond --strict that every root passes, so a name a path leaves unbound, a condition that is
 # always true, a match that leaves a case unhandled, a method that overrides without `@override`, a `type: ignore`
 # without its codes, and a `reveal_type` left behind are errors. warn_unreachable, mutable-override, and

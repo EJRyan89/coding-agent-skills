@@ -917,7 +917,7 @@ class InstallHintTests(unittest.TestCase):
         def venv_install(section: str, venv_module: str = "") -> str:
             return (
                 "install it into a virtual environment outside the checkout and run validation with its interpreter, "
-                f'as "{section}" in .github/CONTRIBUTING.md says: {venv_module}python3 -m venv '
+                f'as "{section}" in .github/CONTRIBUTING.md says: {venv_module}python3.14 -m venv '
                 "~/.venvs/coding-agent-skills && "
                 "~/.venvs/coding-agent-skills/bin/python -m pip install --require-hashes --only-binary :all: -r "
                 "requirements/requirements-dev.txt"
