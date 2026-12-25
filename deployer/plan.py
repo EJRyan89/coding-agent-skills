@@ -28,6 +28,7 @@ from .report import (
     DRY_RUN_ACTIONS,
     HELD,
     KEPT_WITH_SKILL,
+    NO_BACKUP,
     SKIPPED_WITH_SKILL,
     Action,
     ReportLine,
@@ -73,12 +74,12 @@ class PlanEntry:
     previous: str = ""  # for a rename, the owned item's old name, whose copy the rendered one replaces
     held: bool = False  # the current copy holds what its hash leaves out (hashing.left_out), so its backup is kept
 
-    def report_line(self, title: str) -> ReportLine:
+    def report_line(self, title: str, *, backed_up: bool = True) -> ReportLine:
+        """The item's line in the report `title` names; a deployment whose backup of it is gone claims none."""
         dry = title == DRY_RUN
+        reason = self.reason if backed_up else self.reason.replace(BACKUP_KEPT, NO_BACKUP)
         label = ACTION_LABELS[self.action][0 if dry else 1]
-        return ReportLine(
-            self.name, label, self.reason, self.diff if dry else reported_diff(self.diff), self.kind.label
-        )
+        return ReportLine(self.name, label, reason, self.diff if dry else reported_diff(self.diff), self.kind.label)
 
 
 def reported_diff(diff: tuple[str, ...]) -> tuple[str, ...]:

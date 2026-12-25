@@ -37,7 +37,7 @@ from .context import Context, Options
 from .errors import Cancelled, DeployError, debug_requested, fail, print_error, see_recovery
 from .kinds import ADAPTER_KIND, AGENT_KIND, DEPENDENCY_KINDS, KINDS, SHARED, SKILL, KindKey
 from .manifest import ItemEntry, source_entry
-from .names import JOURNAL_FILE
+from .names import JOURNAL_FILE, transient_name
 from .paths import Paths, canary_home, claim_canary_home, validate_managed_roots
 from .plan import PlanEntry
 from .recovery_io import DISK
@@ -84,9 +84,9 @@ def _apply(
     for entry in entries:
         plan.carry_out(record, paths, staging_dir, entry)
     _commit_manifest(context, entries, run_id, context.commit)
-    backups = _finalize(context, record, run_id)
+    settled = _finalize(context, record, run_id)
     journal.clear_run(staging_dir)
-    _summary(context, run_id, entries, backups, replaced_pin)
+    _summary(context, run_id, entries, settled, replaced_pin)
 
 
 def _commit_manifest(context: Context, entries: list[PlanEntry], run_id: str, commit: str | None) -> None:
@@ -142,36 +142,48 @@ def _commit_manifest(context: Context, entries: list[PlanEntry], run_id: str, co
     data.save()
 
 
-def _finalize(context: Context, record: journal.Journal, run_id: str) -> list[tuple[str, str]]:
-    """Settle each transient backup by journal.finish_backup, the rule recovery shares, and return each (item, backup
-    destination) kept under .backups.
+def _finalize(context: Context, record: journal.Journal, run_id: str) -> journal.Settled:
+    """Settle each transient backup by journal.finish_backup, the rule recovery shares, and say what became of each.
 
     After the commit nothing refuses: a copy that cannot be deleted or moved under .backups stays beside its item,
-    named with a warning.
+    named with a warning, and one the run was to keep that is gone is named so too.
     """
     backups: list[tuple[str, str]] = []
+    gone: set[tuple[str, str]] = set()
     for entry in list(record.entries):
         if entry["op"] != "backup":
             continue
         item = entry["item"]
         preserve = functools.partial(record.preserve, journal.entry_root(entry), item)
-        _, kept_at = journal.finish_backup(DISK, context.paths, run_id, entry, preserve)
+        root = journal.entry_root(entry)
+        disposition, kept_at = journal.finish_backup(DISK, context.paths, run_id, entry, preserve)
         if kept_at is not None:
             backups.append((item, kept_at))
-    return backups
+        elif disposition in ("delete", "gone"):
+            gone.add((root, item))
+        if kept_at is None and disposition == "gone":
+            transient = journal.root_directory(context.paths, root) / transient_name(item)
+            DISK.warn(
+                f"No backup of {item} was kept: its previous copy is gone from {platform_support.normalize(transient)}."
+            )
+    return journal.Settled(backups, frozenset(gone))
 
 
 def _summary(
     context: Context,
     run_id: str,
     entries: list[PlanEntry],
-    backups: list[tuple[str, str]],
+    settled: journal.Settled,
     replaced_pin: str | None,
 ) -> None:
-    report.print_report(DEPLOYED, DEPLOY_ACTIONS, [entry.report_line(DEPLOYED) for entry in entries])
-    if backups:
-        print(f"BACKED UP ({len(backups)}):")
-        for item, destination in sorted(backups):
+    lines = [
+        entry.report_line(DEPLOYED, backed_up=(entry.kind.root, entry.previous or entry.name) not in settled.gone)
+        for entry in entries
+    ]
+    report.print_report(DEPLOYED, DEPLOY_ACTIONS, lines)
+    if settled.kept:
+        print(f"BACKED UP ({len(settled.kept)}):")
+        for item, destination in sorted(settled.kept):
             print(f"  {item}: {destination}")
         print("")
     if replaced_pin is not None:
@@ -478,13 +490,15 @@ def _dry_run(
         owner_read = _reject_other_checkout(paths, src.source_id, options.take_over_source, dry_run=True)
         # Before any check that judges the run folders, so one a deployment leaves after that check reads as a change.
         baseline = journal.dry_run_baseline(paths, owner_read)
-        journal.check_manifest_beside_runs(paths, replaced=True)
-        pending = journal.pending_runs(paths, replaced=True)
+        with journal.unless_a_deployment_ran(paths, baseline):
+            journal.check_manifest_beside_runs(paths, replaced=True)
+            pending = journal.pending_runs(paths, replaced=True)
         # A deployment that took the lock while the preview read would have its own journal judged as interrupted.
         lock.check_holder(paths, probe)
-        if report.stop_for_pending_recovery(pending):
-            return 0
-        return _deploy(paths, options, src, values, stdin, None, pin, baseline=baseline)
+        with journal.unless_a_deployment_ran(paths, baseline):
+            if report.stop_for_pending_recovery(pending):
+                return 0
+            return _deploy(paths, options, src, values, stdin, None, pin, baseline=baseline)
     except (DeployError, OSError, json_writer.JsonWriteRefused, KeyboardInterrupt) as exc:
         return fail(exc, debug, "finish the dry run")
 

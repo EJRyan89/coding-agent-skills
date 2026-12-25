@@ -926,7 +926,7 @@ class TransientPresenceTests(DeployerTestCase):
         transient = self.updated()
         real = pipeline._finalize
 
-        def finalize(*arguments: Any) -> list[tuple[str, str]]:
+        def finalize(*arguments: Any) -> journal.Settled:
             with stat_failing_at(transient):
                 return real(*arguments)
 
@@ -951,7 +951,7 @@ class TransientPresenceTests(DeployerTestCase):
                 raise DeployError("ERROR: Cannot hash alpha: synthetic link inside", "Synthetic remedy.")
             return real_hash(path)
 
-        def finalize(*arguments: Any) -> list[tuple[str, str]]:
+        def finalize(*arguments: Any) -> journal.Settled:
             with mock.patch.object(hashing, "hash_path", side_effect=hash_path):
                 return real_finalize(*arguments)
 
