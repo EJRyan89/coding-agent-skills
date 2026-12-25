@@ -31,6 +31,10 @@ from validation_support import REPOSITORY_ROOT
 from deployer import platform_support, tools
 
 COMMAND_TIMEOUT_SECONDS = 20 * 60
+# Past this a passing job is noted in the run's report, and job_selection's policy refuses a suite whose recorded
+# slowest shard is. On CI's Windows runners one run of a suite has taken more than half again its median, so a median
+# past this share is one a slow runner can take past the limit.
+NEAR_LIMIT_SECONDS = COMMAND_TIMEOUT_SECONDS * 60 // 100
 
 # Held for each line or block written while the pool runs, so a suite's line never lands inside the policy report.
 OUTPUT_LOCK = threading.Lock()
@@ -332,19 +336,29 @@ def status_line(failed: bool, seconds: float, label: str) -> str:
     return f"{'FAIL' if failed else 'ok'} {seconds:6.1f}s {label}"
 
 
+def near_limit_notes(seconds: float) -> list[str]:
+    """The note on a passing job that took more than NEAR_LIMIT_SECONDS, or none."""
+    if seconds <= NEAR_LIMIT_SECONDS:
+        return []
+    return [
+        f"took {seconds:.0f} of the {COMMAND_TIMEOUT_SECONDS} seconds a job may run, past {NEAR_LIMIT_SECONDS}: "
+        "a slower runner can end it"
+    ]
+
+
 def _run_job(job: Job, verbose: bool) -> tuple[Failure | None, Retry | None, list[str]]:
     """Run a job as _attempts does and return its failure, its retry, and, when it passes, the notes its last attempt's
-    programs kept. A passing job with notes prints its line, as a verbose run prints every job's, and a NOTE line for
-    each note."""
+    programs kept, with one more when it neared the time limit. A passing job with notes prints its line, as a verbose
+    run prints every job's, and a NOTE line for each note."""
     started = time.perf_counter()
     try:
         outcome, endings = _attempts(job, started)
         notes: list[str] = _JOB_NOTES.kept
     finally:
         del _JOB_NOTES.kept
+    seconds = time.perf_counter() - started
     failure = _settle(job, outcome, endings)
-    if failure is not None:
-        notes = []
+    notes = [] if failure is not None else [*notes, *near_limit_notes(seconds)]
     retry = None
     if endings:
         result = "passed" if failure is None else "was ended again" if failure.terminated else "failed"
@@ -352,7 +366,7 @@ def _run_job(job: Job, verbose: bool) -> tuple[Failure | None, Retry | None, lis
     if verbose or failure is not None or endings or notes:
         note = f" (retried after status {endings[0].status})" if endings else ""
         with OUTPUT_LOCK:
-            print(f"{status_line(failure is not None, time.perf_counter() - started, job.label)}{note}", flush=True)
+            print(f"{status_line(failure is not None, seconds, job.label)}{note}", flush=True)
             for kept in notes:
                 print(f"NOTE {job.label}: {kept}", flush=True)
     return failure, retry, notes

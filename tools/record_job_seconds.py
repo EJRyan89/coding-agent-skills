@@ -11,12 +11,14 @@ One run's job times differ a lot from the next run's, so this script rewrites th
 each job's median on each platform: it reads the logs of every leg of each run through `gh run view --log`, takes each
 `ok <seconds>s <job>` line the runner printed on a leg, a job's from the pool and a policy check's, named by its
 unittest ID, from the policy report, with the pool's note on a job it retried left off the job's name, and sums a
-suite's shards under the suite's path. A line whose seconds round to none records nothing, so a policy check that
-took under a twentieth of a second is dealt as one with no entry. A Windows leg is read under its name or the one it
-had before the Linux job joined the required check, and a Linux leg under its name, the one it had before it was named
-as the Windows legs are, or as the one leg of the job that ran every job unsharded before Linux was dealt, and a macOS
-leg under its name, so the median spans each rename. A job a run reports more than once on a platform, as a weekly
-run's second interpreter and second validation step do, counts at its mean within that run.
+suite's shards under the suite's path. It also records each sharded suite's slowest shard, the median across the runs of
+each run's slowest, which validation holds to a share of the time a job may run. A line whose seconds round to none
+records nothing, so a policy check that took under a twentieth of a second is dealt as one with no entry. A Windows leg
+is read under its name or the one it had before the Linux job joined the required check, and a Linux leg under its name,
+the one it had before it was named as the Windows legs are, or as the one leg of the job that ran every job unsharded
+before Linux was dealt, and a macOS leg under its name, so the median spans each rename. A job a run reports more than
+once on a platform, as a weekly run's second interpreter and second validation step do, counts at its mean within that
+run.
 RUN_ID names the runs to read; without any, the latest successful push runs of validate.yml on main are read,
 DEFAULT_RUN_COUNT of them or --count. The newest run decides which jobs each platform's table names: a job it does not
 report, such as a suite since renamed or removed, is left out, and a job it reports that older runs lack takes the
@@ -43,6 +45,7 @@ import statistics
 import sys
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -103,7 +106,7 @@ PLATFORMS = tuple(sorted(platform_support.SUPPORTED_PLATFORMS.values()))
 
 INT_PARSE_ALLOWED = {
     "leg_of": "the validate workflow names each job with its shard and their count",
-    "job_seconds_from_log": "OK_LINE admits ASCII digits alone, at most SECONDS_DIGITS on each side of the point",
+    "reported_seconds": "OK_LINE admits ASCII digits alone, at most SECONDS_DIGITS on each side of the point",
 }
 
 
@@ -123,25 +126,48 @@ def job_name(label: str) -> str:
     return SHARD_SUFFIX.sub("", RETRY_NOTE.sub("", label))
 
 
-def job_seconds_from_log(log: str) -> dict[str, dict[str, float]]:
-    """Each platform's job seconds by name from the legs' lines of `gh run view --log` output, whose lines are
-    `<job>\\t<step>\\t<text>`."""
+@dataclass(frozen=True)
+class Recorded:
+    """One run's seconds, or the table's: by platform and by job name, each job's, a suite's summed over its shards, and
+    each sharded suite's slowest shard's."""
+
+    seconds: Mapping[str, Mapping[str, float]]
+    slowest_shards: Mapping[str, Mapping[str, float]]
+
+
+def reported_seconds(log: str) -> dict[tuple[str, str], float]:
+    """The seconds of each platform's jobs, a suite's shards apart, by platform and label, from the legs' lines of `gh
+    run view --log` output, whose lines are `<job>\\t<step>\\t<text>`: the mean of a job's reports, retried or not."""
     reported: defaultdict[tuple[str, str], list[float]] = defaultdict(list)
     for line in program_lines(log):
         fields = line.split("\t", 2)
         leg = leg_of(fields[0]) if len(fields) == 3 else None
         found = OK_LINE.match(fields[-1]) if leg else None
         if leg and found:
-            # One job's reports, retried or not, are averaged under one label; a suite's shards are summed below.
             reported[leg[0], RETRY_NOTE.sub("", found.group(2))].append(float(found.group(1)))
+    return {job: sum(seconds) / len(seconds) for job, seconds in reported.items()}
+
+
+def job_seconds_from_log(log: str) -> dict[str, dict[str, float]]:
+    """Each platform's job seconds by name, a suite's shards summed under its path."""
     totals: defaultdict[str, defaultdict[str, float]] = defaultdict(lambda: defaultdict(float))
-    for (platform, label), seconds in reported.items():
-        totals[platform][job_name(label)] += sum(seconds) / len(seconds)
+    for (platform, label), seconds in reported_seconds(log).items():
+        totals[platform][job_name(label)] += seconds
     rounded = {
         platform: {name: round(seconds, 1) for name, seconds in jobs.items() if round(seconds, 1) > 0}
         for platform, jobs in totals.items()
     }
     return {platform: jobs for platform, jobs in rounded.items() if jobs}
+
+
+def slowest_shards_from_log(log: str) -> dict[str, dict[str, float]]:
+    """The seconds of each sharded suite's slowest shard by its path, on each platform the log reports a job of."""
+    slowest: dict[str, dict[str, float]] = {}
+    for (platform, label), seconds in reported_seconds(log).items():
+        suites = slowest.setdefault(platform, {})
+        if SHARD_SUFFIX.search(label) and round(seconds, 1) > 0:
+            suites[job_name(label)] = max(suites.get(job_name(label), 0), round(seconds, 1))
+    return slowest
 
 
 def legs_seen(log: str) -> set[tuple[str, int, int]]:
@@ -183,11 +209,19 @@ def combine(per_run: Mapping[int, Mapping[str, Mapping[str, float]]]) -> dict[st
     }
 
 
-def render_table(runs: Sequence[int], seconds: Mapping[str, Mapping[str, float]]) -> str:
-    """The table's text: the runs it came from, oldest first, and each platform's seconds by job name, the platforms
-    and the jobs in name order."""
-    platforms = {platform: dict(sorted(jobs.items())) for platform, jobs in sorted(seconds.items())}
-    return json_writer.dumps({"runs": sorted(runs), "seconds": platforms}, indent=2) + "\n"
+def in_name_order(seconds: Mapping[str, Mapping[str, float]]) -> dict[str, dict[str, float]]:
+    return {platform: dict(sorted(jobs.items())) for platform, jobs in sorted(seconds.items())}
+
+
+def render_table(runs: Sequence[int], recorded: Recorded) -> str:
+    """The table's text: the runs it came from, oldest first, then each platform's seconds by job name and its slowest
+    shards by suite, the platforms and the names in name order."""
+    table = {
+        "runs": sorted(runs),
+        "seconds": in_name_order(recorded.seconds),
+        "slowest_shards": in_name_order(recorded.slowest_shards),
+    }
+    return json_writer.dumps(table, indent=2) + "\n"
 
 
 def latest_runs(client: GitHubClient, count: int) -> list[int]:
@@ -205,8 +239,8 @@ def _run_id(run: object, path: str) -> int:
     return READ.integer(READ.json_object(run, path, required=("databaseId",))["databaseId"], f"{path}.databaseId")
 
 
-def run_seconds(client: GitHubClient, run: int) -> dict[str, dict[str, float]]:
-    """The run's job seconds, once it is known to be a completed, successful run of the Validation workflow whose log
+def run_seconds(client: GitHubClient, run: int) -> Recorded:
+    """The run's seconds, once it is known to be a completed, successful run of the Validation workflow whose log
     reports every leg."""
     state = READ.json_object(
         client.json(["run", "view", str(run), "--json", "workflowName,status,conclusion"]), f"gh run view {run}"
@@ -239,7 +273,7 @@ def run_seconds(client: GitHubClient, run: int) -> dict[str, dict[str, float]]:
             "validate workflow does",
             kind="refused",
         )
-    return seconds
+    return Recorded(seconds, slowest_shards_from_log(log))
 
 
 def main(arguments: list[str] | None = None, client: GitHubClient | None = None, root: Path = REPOSITORY_ROOT) -> int:
@@ -266,11 +300,12 @@ def main(arguments: list[str] | None = None, client: GitHubClient | None = None,
     except (GitHubError, FieldError) as error:
         print(f"ERROR: cannot read the validate runs: {error}", file=sys.stderr)
         return 2
-    seconds = combine(per_run)
+    seconds = combine({run: recorded.seconds for run, recorded in per_run.items()})
+    slowest = combine({run: recorded.slowest_shards for run, recorded in per_run.items()})
     # Replaced through a copy beside it, so a symbolic link in its place, a link to nothing included, is replaced
     # itself and never followed to create or change the file it leads to, and a link at a folder on the way raises
     # OSError before anything is written.
-    atomic_file.replace_tracked(root, TABLE_PATH, render_table(runs, seconds))
+    atomic_file.replace_tracked(root, TABLE_PATH, render_table(runs, Recorded(seconds, slowest)))
     named = ", ".join(str(run) for run in sorted(runs))
     platforms = "; ".join(
         f"{platform} {len(jobs)} jobs and policy checks, {sum(jobs.values()):.1f} seconds"
