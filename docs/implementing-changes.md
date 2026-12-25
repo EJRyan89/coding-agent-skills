@@ -216,7 +216,8 @@ The gates that call a model never run in continuous integration, so they stay wi
 paths, `allowed-tools`, runtime adapters, or agents runs the `runtime-canary` repository skill, a change to a skill's
 prompt, description, model guidance, or reviewer instructions runs each `evaluate-skill` evaluation `change_skill.py gates` owes,
 the review evaluation of each skill with a review scenario, any but a trigger one, whose `skill_deps` reach a changed skill, and the trigger evaluation of a shipped skill whose description is new or changed, and a change to a
-skill under `skills/` or `.claude/skills/` runs `audit-skill` on it. A canary run that started the real profile's
+skill under `skills/` or `.claude/skills/` runs `audit-skill` where "Audit the cost" in `.claude/skills/change-skill/SKILL.md`
+owes it. A canary run that started the real profile's
 installed copy of a skill, which no runtime keeps out of a model's reach, tested nothing: the canary prints it
 `UNCOUNTED`, runs the skill again, and judges only the last run, so the record holds every `UNCOUNTED` line beside the
 run that counted, and a rerun of the whole canary chosen because it passed is no result. `CLAUDE.md` ("Required
