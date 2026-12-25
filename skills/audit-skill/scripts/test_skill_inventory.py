@@ -3909,13 +3909,18 @@ class RuntimeSupportTests(SourceTreeTestCase):
             [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
         )
 
-    def test_eval_reads_the_git_command_around_a_substitution_and_none_in_its_output(self) -> None:
-        # The substitution's output is no script the text settles, so it is one word and the rest is read.
+    def test_eval_reads_the_git_command_around_a_substitution_and_any_its_output_may_run(self) -> None:
+        # The substitution's output is no script the text settles, so it is one word and the rest is read; a script
+        # that is that word alone runs a program only running names, which may be git running any subcommand.
         skill = self.skill("Body.\n", self.full())
         text = 'eval "$(ssh-agent -s)"\neval "git push origin $(git branch --show-current)"\n'
         write(skill.parent / "scripts" / "update.sh", text)
         self.assertEqual(
-            ["RUNTIME_NEEDS sandbox-network git push scripts/update.sh", "RUNTIME_OVERCLAIMED codex sandbox-network"],
+            [
+                "RUNTIME_NEEDS sandbox-network git <value> scripts/update.sh",
+                "RUNTIME_NEEDS sandbox-network git push scripts/update.sh",
+                "RUNTIME_OVERCLAIMED codex sandbox-network",
+            ],
             [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
         )
 

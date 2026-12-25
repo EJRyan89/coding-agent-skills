@@ -595,6 +595,8 @@ or removed fails validation until its pattern follows it.
 - **Guard:** `tests/tools/test_bash_syntax.py::ArrayAssignmentTests::test_an_array_assignment_to_a_subscript_is_read_where_bash_reads_an_array`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_git_command_is_read_wherever_bash_starts_a_command`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_git_or_a_shell_named_by_a_path_or_with_exe_is_read_as_bash_runs_it`,
+  `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_dashed_git_program_is_read_as_its_git_subcommand`,
+  `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_command_whose_own_program_only_running_names_may_run_any_git_subcommand`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_here_document_s_body_is_read_as_data`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_bash_line_ends_at_lf_alone`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_script_the_grammar_refuses_raises_its_error`,
