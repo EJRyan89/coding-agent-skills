@@ -945,14 +945,82 @@ class FoldedPathTests(unittest.TestCase):
                     "differ only in letter case and its file system compares names without it",
                     raised.exception.lines[0],
                 )
-                self.assertEqual(render.FOLDED_PATHS_REMEDY, raised.exception.lines[1])
+                self.assertEqual(
+                    "Rename one of them in the source so that no two names differ only in letter case, then rerun.",
+                    raised.exception.lines[1],
+                )
 
-    def test_the_folded_paths_step_is_pinned(self) -> None:
-        # A pinned contract value: the step a user is told to take, compared with a literal rather than itself.
-        self.assertEqual(
-            "Rename one of them in the source so that no two names differ only in letter case, then rerun.",
-            render.FOLDED_PATHS_REMEDY,
-        )
+    def refused(self, first: str, second: str, staging_root: Path) -> tuple[str, ...]:
+        with self.assertRaises(SourceRefusal) as raised:
+            render.refuse_folded_paths(self.staged(first, second), staging_root)
+        return tuple(raised.exception.lines)
+
+    def test_names_that_differ_only_in_normalization_are_refused_as_that_whatever_the_folder_says_of_case(self) -> None:
+        # The two print alike, so each is named with its characters outside ASCII escaped.
+        for first, second, names, spellings in (
+            (
+                "caf\u00e9.md",
+                "cafe\u0301.md",
+                r"alpha/cafe\u0301.md and alpha/caf\xe9.md",
+                r"alpha/cafe\u0301.md and alpha/caf\xe9.md",
+            ),
+            (
+                "caf\u00e9/a.md",
+                "cafe\u0301/b.md",
+                r"alpha/cafe\u0301/b.md and alpha/caf\xe9/a.md",
+                r"alpha/cafe\u0301 and alpha/caf\xe9",
+            ),
+        ):
+            for folds in (True, False):
+                with (
+                    self.subTest(first=ascii(first), folds=folds),
+                    tempfile.TemporaryDirectory() as temporary,
+                    mock.patch("path_keys.folds_case", return_value=folds),
+                ):
+                    self.assertEqual(
+                        (
+                            f"ERROR: {names} can name one file, since {spellings} differ only in Unicode "
+                            "normalization, which some file systems, macOS's among them, treat as one name",
+                            "Rename one of them in the source so that no two names differ only in Unicode "
+                            "normalization, then rerun.",
+                        ),
+                        self.refused(first, second, Path(temporary)),
+                    )
+
+    def test_names_that_differ_in_case_and_normalization_are_refused_naming_both(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary, mock.patch("path_keys.folds_case", return_value=True):
+            self.assertEqual(
+                (
+                    r"ERROR: alpha/CAFE\u0301.md and alpha/caf\xe9.md can name one file, since alpha/CAFE\u0301.md and "
+                    r"alpha/caf\xe9.md differ only in letter case and Unicode normalization, which some file systems, "
+                    "macOS's among them, treat as one name",
+                    "Rename one of them in the source so that no two names differ only in letter case or Unicode "
+                    "normalization, then rerun.",
+                ),
+                self.refused("CAFE\u0301.md", "caf\u00e9.md", Path(temporary)),
+            )
+        with tempfile.TemporaryDirectory() as temporary, mock.patch("path_keys.folds_case", return_value=False):
+            render.refuse_folded_paths(self.staged("CAFE\u0301.md", "caf\u00e9.md"), Path(temporary))
+
+    def test_an_accented_name_in_two_cases_is_refused_for_its_case_alone(self) -> None:
+        for upper, lower in (("CAF\u00c9.md", "caf\u00e9.md"), ("CAFE\u0301.md", "cafe\u0301.md")):
+            with (
+                self.subTest(lower=ascii(lower)),
+                tempfile.TemporaryDirectory() as temporary,
+                mock.patch("path_keys.folds_case", return_value=True),
+            ):
+                line, _ = self.refused(upper, lower, Path(temporary))
+                self.assertIn(f"alpha/{upper} and alpha/{lower} differ only in letter case and its file system", line)
+
+    def test_two_real_files_named_in_two_normalization_forms_are_refused_on_every_file_system(self) -> None:
+        # APFS and HFS+ keep one file under both names and Linux's file systems and NTFS keep two; the source is
+        # refused on each, so it deploys alike everywhere.
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            for name in ("caf\u00e9.md", "cafe\u0301.md"):
+                (folder / name).write_text("x\n", encoding="utf-8")
+            line, _ = self.refused("caf\u00e9.md", "cafe\u0301.md", folder)
+            self.assertIn("differ only in Unicode normalization", line)
 
     def test_names_that_differ_only_in_case_pass_where_the_file_system_keeps_case(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, mock.patch("path_keys.folds_case", return_value=False):
