@@ -62,10 +62,19 @@ def test_each_keyword_and_reference_form_is_read(text: str, expected: ClosingRef
         "Closes #12a",  # a number running into a word
         "fixes GH-hosted runners",  # GH- with no number
         "Closes GH-",  # GH- with no number
+        "Closes https://g\u0131thub.com/o/r/issues/1",  # another host, which Unicode case folding reads as github.com
+        "Closes \u212ade/r#1",  # a Kelvin sign, which no repository's name holds
     ],
 )
 def test_what_closes_no_issue_is_not_read(text: str) -> None:
     assert closing_references(text) == []
+
+
+@pytest.mark.parametrize("beside", ["\u017f", "\u212a", "\u0131", "\u0130", "\u00e9"])
+def test_a_letter_outside_ascii_beside_a_keyword_makes_it_no_other_word(beside: str) -> None:
+    # The first four fold to an ASCII letter when case is ignored, and are read as the last one is.
+    assert closing_references(f"{beside}Closes #1") == [ClosingReference(None, 1)]
+    assert title_holds_closing_reference(f"fix: {beside}closes #1")
 
 
 def test_every_reference_is_read_in_order() -> None:

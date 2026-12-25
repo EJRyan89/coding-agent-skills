@@ -9,7 +9,7 @@ import os
 import secrets
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict, TypeGuard, assert_never
@@ -405,24 +405,31 @@ def prepare_backup_destination(io: RecoveryIO, paths: Paths, run_id: str, item: 
 UNSAFE_HASH = "unsafe"
 
 
-def _hash_existing(io: RecoveryIO, path: Path) -> str | None:
-    """Hash a recovery target; content containing a link never matches any journaled hash. A target whose metadata
-    cannot be read raises its OSError, which fails the run, rather than reading as absent."""
+def _hash_existing(io: RecoveryIO, path: Path, journaled: str) -> str | None:
+    """Hash a recovery target against `journaled`, the hash the run's journal holds for it, as
+    hashing.matches_recorded judges it; content containing a link never matches any journaled hash. A target whose
+    metadata cannot be read raises its OSError, which fails the run, rather than reading as absent."""
     try:
-        return io.hash_present(path)
+        return io.hash_present(path, journaled)
     except DeployError as exc:
         io.report([f"  {line}" for line in exc.lines])
         return UNSAFE_HASH
 
 
-def _digests_existing(io: RecoveryIO, path: Path) -> dict[str, str] | None:
+def _digests_existing(io: RecoveryIO, path: Path, journaled: str) -> dict[str, str] | None:
     """What each file of a recovery target holds, as _hash_existing reads it: content containing a link is reported
     and read as None, matching no journaled hash."""
     try:
-        return io.digests_present(path)
+        return io.digests_present(path, journaled)
     except DeployError as exc:
         io.report([f"  {line}" for line in exc.lines])
         return None
+
+
+def _unproven(io: RecoveryIO, path: Path, digests: dict[str, str] | None) -> list[str]:
+    """What hashing.left_out names in a copy that `digests`, its files as read against the journaled hash, do not: that
+    hash counts none of it, so nothing says the run wrote it."""
+    return [name for name in io.left_out(path) if name not in (digests or {})]
 
 
 def _report(io: RecoveryIO, error: DeployError) -> None:
@@ -473,7 +480,7 @@ def _item_path(paths: Paths, entry: JournalEntry, suffix: str = "") -> Path:
 
 def _verify_install(io: RecoveryIO, paths: Paths, entry: InstallEntry) -> bool:
     target = _item_path(paths, entry)
-    actual = _hash_existing(io, target)
+    actual = _hash_existing(io, target, entry["staged_hash"])
     if actual is None and not io.is_occupied(target):
         io.warn(f"Installed destination missing for {entry['item']}")
         return False
@@ -490,7 +497,8 @@ def backup_unchanged(io: RecoveryIO, paths: Paths, entry: BackupEntry) -> bool:
     as by an edit just before the move, and is kept as a modified item would have been. A copy whose metadata cannot be
     read raises its OSError, and one hashing refuses its DeployError, for backup_disposition to name as unreadable.
     """
-    return io.hash_present(_item_path(paths, entry, BACKUP_SUFFIX)) in (None, entry["backup_hash"])
+    journaled = entry["backup_hash"]
+    return io.hash_present(_item_path(paths, entry, BACKUP_SUFFIX), journaled) in (None, journaled)
 
 
 # What finalization does with a committed run's transient backup: delete it, keep it, keep it because it holds what
@@ -583,6 +591,15 @@ def _holds_no_file(io: RecoveryIO, path: Path) -> bool:
         )
     except RECOVERY_FAILURES:
         return False
+
+
+@dataclass(frozen=True)
+class Settled:
+    """Each (item, backup destination) kept under .backups, and the (root, item) of each backup that no longer stands
+    where the run left it, so the report claims none for it."""
+
+    kept: list[tuple[str, str]]
+    gone: frozenset[tuple[str, str]]
 
 
 def finish_backup(
@@ -1041,6 +1058,21 @@ def _complete_committed(io: RecoveryIO, paths: Paths, run_id: str, entries: list
     return "settled" if reconciled else "unreconciled"
 
 
+def _is_put_back(
+    io: RecoveryIO, target: Path, transient: Path, actual: str, staged_hash: str, backup_hash: str
+) -> bool:
+    """Whether the copy at target, whose hash against the run's own is `actual`, is to be kept as the replaced copy an
+    earlier rollback put back, or as one neither hash proves the run's, as _undo_install says.
+
+    With no transient backup beside it, it is read again against the replaced copy's hash: a copy can match both hashes
+    while they differ, when one of them counts a `.DS_Store` it holds."""
+    if io.is_occupied(transient):
+        return actual == backup_hash == staged_hash and _hash_existing(io, transient, backup_hash) != backup_hash
+    if actual in (backup_hash, UNSAFE_HASH):
+        return actual == backup_hash
+    return _hash_existing(io, target, backup_hash) == backup_hash
+
+
 def _undo_install(io: RecoveryIO, paths: Paths, run_id: str, entry: InstallEntry, backup_hash: str | None) -> bool:
     """Remove what the run installed; backup_hash is the hash of the copy it replaced, if it replaced one.
 
@@ -1058,12 +1090,13 @@ def _undo_install(io: RecoveryIO, paths: Paths, run_id: str, entry: InstallEntry
     step then refuses beside it; either way the copy holds what the copy the run replaced held, by the hash.
 
     A copy that matches the hash the run recorded is deleted only while it holds nothing that hash leaves out
-    (hashing.left_out): a hash that leaves files out never decides alone that a copy may be deleted, so one holding
-    such a file, a `.pyc` written into it or a sidecar macOS wrote beside one of its files, is kept where it stands and
-    the step fails, naming each such file and `__pycache__` folder, so one removal of what it names lets the next
-    recovery roll the run back, or the user reconciles it by hand. A failed look at what it holds fails the step the
-    same way, through _guarded. The copy is then judged again at its checking name (_delete_checked), where nothing
-    that reaches it by its path can write, and only a copy proven the run's there is deleted.
+    (hashing.left_out, but for a `.DS_Store` the recorded hash counts, as hashing.journaled_digests reads it): a hash
+    that leaves files out never decides alone that a copy may be deleted, so one holding such a file, a `.pyc` written
+    into it or a sidecar macOS wrote beside one of its files, is kept where it stands and the step fails, naming each
+    such file and `__pycache__` folder, so one removal of what it names lets the next recovery roll the run back, or
+    the user reconciles it by hand. A failed look at what it holds fails the step the same way, through _guarded. The
+    copy is then judged again at its checking name (_delete_checked), where nothing that reaches it by its path can
+    write, and only a copy proven the run's there is deleted.
     """
     item = entry["item"]
     target = _item_path(paths, entry)
@@ -1074,7 +1107,7 @@ def _undo_install(io: RecoveryIO, paths: Paths, run_id: str, entry: InstallEntry
             io.warn(f"Both {item} and {checking_name(item)} exist during rollback")
             return False
         io.relocate(checking, target)
-    actual = _hash_existing(io, target)
+    actual = _hash_existing(io, target, entry["staged_hash"])
     if actual is None:
         if io.is_occupied(target):
             io.warn(f"Unexpected state for {item} during rollback")
@@ -1083,10 +1116,7 @@ def _undo_install(io: RecoveryIO, paths: Paths, run_id: str, entry: InstallEntry
         _finish_deletion(io, deleting)
         return True
     transient = _item_path(paths, entry, BACKUP_SUFFIX)
-    if actual == backup_hash and (
-        not io.is_occupied(transient)
-        or (backup_hash == entry["staged_hash"] and _hash_existing(io, transient) != backup_hash)
-    ):
+    if backup_hash is not None and _is_put_back(io, target, transient, actual, entry["staged_hash"], backup_hash):
         # An earlier rollback already put the replaced copy back, perhaps after its deletion of the copy the run
         # installed failed partway and left the rest of it under a deletion name; or, with the two hashes one, what
         # stands at the transient name is not the replaced copy, so neither hash proves this copy the run's. Tested
@@ -1094,7 +1124,7 @@ def _undo_install(io: RecoveryIO, paths: Paths, run_id: str, entry: InstallEntry
         _finish_deletion(io, deleting)
         return True
     if actual == entry["staged_hash"]:
-        held = io.left_out(target)
+        held = _unproven(io, target, _digests_existing(io, target, entry["staged_hash"]))
         if held:
             io.warn(
                 f"Cannot rollback install of {item}: it holds {', '.join(held)}, which the deployer's comparison "
@@ -1126,9 +1156,9 @@ def _delete_checked(io: RecoveryIO, target: Path, checking: Path, deleting: _Del
     _finish_deletion(io, deleting)
     io.relocate(target, checking)
     try:
-        files = _digests_existing(io, checking)
+        files = _digests_existing(io, checking, entry["staged_hash"])
         actual = None if files is None else hashing.hash_of_digests(files)
-        held = io.left_out(checking) if actual == entry["staged_hash"] else []
+        held = _unproven(io, checking, files) if actual == entry["staged_hash"] else []
     except RECOVERY_FAILURES:
         with contextlib.suppress(OSError):
             io.relocate(checking, target)
@@ -1169,7 +1199,7 @@ def _restore_backup(io: RecoveryIO, paths: Paths, entry: BackupEntry) -> bool:
         io.warn(f"Cannot restore {item} while {checking_name(item)} exists during rollback")
         return False
     if transient_exists and not target_exists:
-        if _hash_existing(io, transient) != entry["backup_hash"]:
+        if _hash_existing(io, transient, entry["backup_hash"]) != entry["backup_hash"]:
             io.warn(f"Backup hash mismatch for {item} during rollback")
             return False
         # A move that fails, such as of a backup another program holds open, reaches _guarded, which names the path.
@@ -1526,6 +1556,18 @@ def refuse_a_deployment_meanwhile(paths: Paths, baseline: DryRunBaseline) -> Non
             "Rerun the dry run once no deployment is running.",
             see_recovery("The deployment lock"),
         )
+
+
+@contextlib.contextmanager
+def unless_a_deployment_ran(paths: Paths, baseline: DryRunBaseline) -> Iterator[None]:
+    """Report a deployment that ran meanwhile in place of a refusal the dry run met in the home it was changing, whose
+    advice, such as to remove a transient backup, may destroy the only copy of an item. A second look that fails is
+    reported in its place too."""
+    try:
+        yield
+    except (DeployError, OSError):
+        refuse_a_deployment_meanwhile(paths, baseline)
+        raise
 
 
 def _read_journals(paths: Paths, decided: bool) -> list[tuple[str, list[JournalEntry] | None]]:

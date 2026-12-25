@@ -119,7 +119,7 @@ class PresenceReadTests(DeployerTestCase):
         bash_root = self.root / "Git"
         return [
             ("hashing.find_link", tree, lambda: hashing.find_link(tree)),
-            ("journal._hash_existing", target, lambda: journal._hash_existing(DISK, target)),
+            ("journal._hash_existing", target, lambda: journal._hash_existing(DISK, target, "sha256:none")),
             ("journal.pending_runs", self.paths.staging_root, lambda: journal.pending_runs(self.paths)),
             ("source._discover_agents", self.paths.agents_src, lambda: source._discover_agents(self.paths)),
             ("source.is_linked_worktree", self.source / ".git", lambda: source.is_linked_worktree(self.source)),
@@ -278,7 +278,7 @@ class PresenceReadTests(DeployerTestCase):
     def test_a_missing_staging_root_or_agents_folder_is_nothing_there(self) -> None:
         self.assertEqual([], journal.pending_runs(self.paths))
         self.assertEqual({}, source._discover_agents(self.paths))
-        self.assertIsNone(journal._hash_existing(DISK, self.root / "missing"))
+        self.assertIsNone(journal._hash_existing(DISK, self.root / "missing", "sha256:none"))
         self.assertIsNone(hashing.find_link(self.root / "missing"))
 
     def test_a_file_where_a_folder_is_read_is_refused_or_holds_no_link(self) -> None:
@@ -926,7 +926,7 @@ class TransientPresenceTests(DeployerTestCase):
         transient = self.updated()
         real = pipeline._finalize
 
-        def finalize(*arguments: Any) -> list[tuple[str, str]]:
+        def finalize(*arguments: Any) -> journal.Settled:
             with stat_failing_at(transient):
                 return real(*arguments)
 
@@ -951,7 +951,7 @@ class TransientPresenceTests(DeployerTestCase):
                 raise DeployError("ERROR: Cannot hash alpha: synthetic link inside", "Synthetic remedy.")
             return real_hash(path)
 
-        def finalize(*arguments: Any) -> list[tuple[str, str]]:
+        def finalize(*arguments: Any) -> journal.Settled:
             with mock.patch.object(hashing, "hash_path", side_effect=hash_path):
                 return real_finalize(*arguments)
 

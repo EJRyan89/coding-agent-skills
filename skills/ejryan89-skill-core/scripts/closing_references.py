@@ -138,25 +138,29 @@ NOT_READ = {
 }
 # A repository as GitHub names one in a reference: an owner and a name of github_remote's repository characters.
 REPOSITORY = OWNER_AND_NAME
+# The same in a pattern that ignores case, where the class alone would also take a letter that folds to an ASCII one,
+# such as a long s.
+EMBEDDED_REPOSITORY = rf"(?-i:{REPOSITORY})"
 # What may come between a keyword and its reference: Markdown's `*` emphasis, spaces or tabs, one optional colon, and
 # a URL's opening angle bracket. The colon splits the run into two classes that cannot both take one character, so a
 # long run after a keyword is read once, never backtracked through.
 SEPARATOR = r"[* \t]*(?::[* \t]*)?<?"
 # A closing keyword standing as a word, then the separator. A letter or digit on either side makes it part of another
 # word.
-CLOSING_PREFIX = rf"(?<![A-Za-z0-9]){CLOSING_KEYWORDS}(?![A-Za-z0-9]){SEPARATOR}"
-# The URL of a GitHub page, with or without its scheme and `www.`.
-GITHUB_URL = r"(?:https?://)?(?:www\.)?github\.com/"
+CLOSING_PREFIX = rf"(?<!(?-i:[A-Za-z0-9])){CLOSING_KEYWORDS}(?!(?-i:[A-Za-z0-9])){SEPARATOR}"
+# The URL of a GitHub page, with or without its scheme and `www.`, its case ignored in ASCII alone: a host spelled with
+# a dotless i is another one.
+GITHUB_URL = r"(?a:(?:https?://)?(?:www\.)?github\.com/)"
 # How a reference starts, so a caller can refuse a line that starts one and names no issue this reads, such as
 # `Closes #abc`; `GH-` starts one only before a digit, so prose such as `fixes GH-hosted runners` starts none.
-REFERENCE_START = rf"(?:(?:{REPOSITORY})?#|GH-[0-9]|{GITHUB_URL})"
+REFERENCE_START = rf"(?:(?:{EMBEDDED_REPOSITORY})?#|GH-[0-9]|{GITHUB_URL})"
 # A closing keyword and the issue it closes, in each form, a pull request's URL among them; the number is the digits
 # GitHub reads, ending at a word end.
 CLOSING_REFERENCE = re.compile(
     rf"{CLOSING_PREFIX}"
-    rf"(?:(?P<repository>{REPOSITORY})?#(?P<number>[0-9]+)"
+    rf"(?:(?P<repository>{EMBEDDED_REPOSITORY})?#(?P<number>[0-9]+)"
     rf"|GH-(?P<autolinked>[0-9]+)"
-    rf"|{GITHUB_URL}(?P<linked>{REPOSITORY})/(?:issues|pull)/(?P<linked_number>[0-9]+))\b",
+    rf"|{GITHUB_URL}(?P<linked>{EMBEDDED_REPOSITORY})/(?:issues|pull)/(?P<linked_number>[0-9]+))\b",
     re.IGNORECASE,
 )
 # A closing keyword and the start of an issue reference, which a title may not hold anywhere and a body line may not

@@ -136,6 +136,7 @@ class ExecuteTests(unittest.TestCase):
             # The one return, a list of pending runs, is wrapped as journaled_runs' is.
             (journal, "pending_runs"): [[]],
             (journal, "dry_run_baseline"): "baseline",
+            (journal, "refuse_a_deployment_meanwhile"): None,
             (journal, "recover_incomplete"): True,
             # A list outcome is a sequence of returns, so the one return, a list of runs, is wrapped.
             (journal, "journaled_runs"): [[]],
@@ -390,18 +391,20 @@ class ExecuteTests(unittest.TestCase):
 
     def test_a_dry_run_that_fails_names_the_dry_run(self) -> None:
         stopped = [*self.prepared(), *self.dry_run_checks(), "stop_for_pending_recovery([])"]
+        # A refused plan is only as good as the home it read, so the dry run looks for a deployment before it says so.
+        looked_again = "refuse_a_deployment_meanwhile(paths(home), 'baseline')"
         deploy = "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None, baseline='baseline')"
         cases: list[tuple[dict[str, Any], int, list[str], list[str]]] = [
             (
                 {"_deploy": DeployError("ERROR: refused", exit_code=3)},
                 3,
-                [*stopped, deploy],
+                [*stopped, deploy, looked_again],
                 ["", "ERROR: refused", ""],
             ),
             (
                 {"_deploy": OSError(13, "Access is denied", "C:/x/y")},
                 1,
-                [*stopped, deploy],
+                [*stopped, deploy, looked_again],
                 ["", "ERROR: Could not finish the dry run: C:/x/y: Access is denied", CHECK, HINT, ""],
             ),
             (

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import codecs
 import hashlib
+import itertools
 import re
 import secrets
 import stat
@@ -20,6 +21,7 @@ import tempfile
 import textwrap
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from functools import partial
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any, NamedTuple
@@ -33,7 +35,7 @@ import private_folder
 from analyzer_config import roslyn_lower
 from bounded_process import non_interactive_environment, run_bounded
 from diff_paths import COPY_HEADERS, HUNK_HEADER, DiffPathError, git_line_path, header_path, unquote
-from flat_text import reason_line
+from flat_text import flat_text, reason_line
 from job_tree import TreeNotEnded, process_tree
 from name_lists import listed_names
 from ordinal_case import ordinal_fold
@@ -129,6 +131,7 @@ from review_shared_paths import (
     role_leads,
 )
 from review_vocabularies import SEVERITIES, SEVERITY_RANK, Severity
+from review_words import content_words, flat_words
 from snapshot_manifest import held_sources
 from typed_fields import FieldError, FieldReader
 
@@ -152,6 +155,9 @@ PLAN_SCHEMA_VERSION = 1
 CONDITION_TIMEOUT_SECONDS = 120
 # Bytes of each of a condition script's output streams kept for a failure's detail; the rest is cut and the cut named.
 CONDITION_OUTPUT_BYTES = 64 * 1024
+# How much a check reads of a plan, or of an entrypoint run's analyzer listing. Each lists every analyzer the pull
+# request's head names, so one bound holds both, and neither kind of review fails where the other runs.
+PLAN_BYTES = 64 * 1024 * 1024
 # The environment variables that name a condition script's inputs, beside its usual environment and its
 # `--source-root` argument: the run's unified diff, and the file it may write for the specialists it opens.
 CONDITION_DIFF_VARIABLE = "CODE_REVIEW_DIFF_FILE"
@@ -198,6 +204,10 @@ class CitedSource(NamedTuple):
 
 class SpecialistError(ValueError):
     pass
+
+
+class AnalyzerListingError(SpecialistError):
+    """An entrypoint run's analyzer listing that cannot be read or is not the object prepare writes."""
 
 
 class SpecialistFieldError(FieldError, SpecialistError):
@@ -1100,6 +1110,11 @@ MEASURED_WITH_RULE = """
   measurement could not be made, such as a `RUNTIME_UNREADABLE` line naming an unknown
   capability, report it as unmeasured and say those differing copies may be why."""
 ANALYZERS = "analyzers.json"
+# An entrypoint run's analyzer listing: the plan's analyzer fields, which a specialists run keeps in its plan and an
+# entrypoint run, which has none, keeps beside its inventory, for its result's check.
+ANALYZER_LISTING = "analyzer-listing.json"
+# How a refusal of the listing's fields names it.
+LISTING_PATH = "analyzer-listing"
 
 # A specialist's account of each failing check run its CI results list, which only a role given a failing run has.
 CI_DISPOSITIONS_FIELD = """,
@@ -1159,7 +1174,7 @@ line, and `end_line`, its last, only when it names more than one. Number the lin
 SOURCE_ROOT holds the file, fetching it first when SOURCE_ROOT lacks it, never as a copy under
 TRUSTED_ROOT numbers them: a resource there is read at the base, whose lines are not the
 head's. A finding about its own added line cites that line. Code the snapshot leaves out, such
-as agent configuration (CLAUDE.md, a SKILL.md, or Markdown in an agent folder), a document it
+as agent configuration (CLAUDE.md, or a SKILL.md or other Markdown in an agent folder), a document it
 holds as extracted text, or a file excluded for its size or kind, cannot be cited: cite the
 finding's own added line and name the site in its body. A cited file the snapshot does not
 hold, or a line past its end, is refused."""
@@ -1838,6 +1853,7 @@ DIFF_FILE={diff_file}
 SOURCE_ROOT={source_root}
 REVIEWER_ROOT={reviewer_root}
 PULL_REQUEST_BODY_FILE={body}
+ANALYZERS_FILE={analyzers}
 RESULT_FILE={result_file}"""
 ENTRYPOINT_RULES = (
     "Input contract (this replaces any instruction in the entrypoint about how to obtain the request, diff, "
@@ -1864,7 +1880,7 @@ ENTRYPOINT_RULES = (
             BODY_RULE,
             READ_TOGETHER,
             READ_THE_FUNCTION,
-            untrusted_rule(["SOURCE_ROOT", "DIFF_FILE", "PULL_REQUEST_BODY_FILE", "REQUEST_FILE"]),
+            untrusted_rule(["SOURCE_ROOT", "DIFF_FILE", "PULL_REQUEST_BODY_FILE", "REQUEST_FILE", "ANALYZERS_FILE"]),
             NO_DELEGATION,
         ]
     )
@@ -1915,12 +1931,14 @@ itself. """
     + """
 
 Give a finding `analyzer` only when a diagnostic analyzer could catch that kind of issue without
-a reviewer: `available` for a rule of an analyzer the repository has but leaves unenforced,
-`known` for a rule of an established analyzer it does not use, or `custom-candidate` for a
-pattern no rule catches that a custom rule could find mechanically, whose `rule` is a short
-lowercase kebab-case name of at most 60 characters. Name an `available` or `known` rule only when
-its documented behavior would flag this finding's code; otherwise leave `analyzer` out, unless
-`custom-candidate` fits. `tool` and `rule` never contain spaces.
+a reviewer. ANALYZERS_FILE lists the analyzers this repository already has and the settings that
+choose which of their rules run; read it only when a finding might qualify. Use `available` for a
+rule of an analyzer it lists, which its settings leave unenforced, with `tool` that analyzer's
+name exactly as it gives it; `known` for a rule of an established analyzer it does not list; or
+`custom-candidate` for a pattern no rule catches that a custom rule could find mechanically, whose
+`rule` is a short lowercase kebab-case name of at most 60 characters. Name an `available` or
+`known` rule only when its documented behavior would flag this finding's code; otherwise leave
+`analyzer` out, unless `custom-candidate` fits. `tool` and `rule` never contain spaces.
 {self_check}"""
     + REPLY
 )
@@ -1934,15 +1952,16 @@ def render_entrypoint_prompt(
     reviewer_root: Path,
     entrypoint: str,
     result_file: Path,
+    analyzers: Path,
     self_check: str,
     links: dict[str, tuple[int, str] | None],
     local_checkout: Path | None = None,
     source_commands: SourceCommands | None = None,
 ) -> str:
     """A repository entrypoint reviewer's one prompt: the request's facts and the adapter result contract inline,
-    the entrypoint and its trusted files named as the instructions to follow, and the same input rules a
-    specialist's prompt states. The pull request's title and branch names, which its author writes, stay in the
-    request, as data."""
+    the entrypoint and its trusted files named as the instructions to follow, the run's analyzer inventory at
+    `analyzers` as its ANALYZERS_FILE, and the same input rules a specialist's prompt states. The pull request's
+    title and branch names, which its author writes, stay in the request, as data."""
     pull = request["pull_request"]
     body_file, body_state = body_input(pull)
     unavailable = len(request["coverage"]["unavailable_sources"])
@@ -1975,6 +1994,7 @@ def render_entrypoint_prompt(
                 source_root=request["source_snapshot"]["root"],
                 reviewer_root=reviewer_root,
                 body=body_file,
+                analyzers=analyzers,
                 result_file=result_file,
             ),
             "",
@@ -2361,16 +2381,93 @@ def _write_shared(
 ) -> tuple[dict[str, Any], ConfiguredRules]:
     """The analyzer inventory and every open review comment, which all roles share; returns the inventory and the rule
     IDs its settings configure."""
-    # A lazy snapshot's fetchable paths are named too: it holds every settings file the inventory reads.
-    analyzers, rules = inventory_with_rules(
-        source_root, [*snapshot["source_hashes"], *snapshot.get(SNAPSHOT_FETCHABLE, {})]
-    )
-    atomic_write_json(work / ANALYZERS, analyzers)
+    analyzers, rules = _write_analyzers(work, source_root, snapshot)
     atomic_write_text(
         work / "github-comments.json",
         json_writer.dumps(request.get("github_comments") or [], indent=2, ensure_ascii=False) + "\n",
     )
     return analyzers, rules
+
+
+def _write_analyzers(
+    work: Path, source_root: Path, snapshot: Mapping[str, Any]
+) -> tuple[dict[str, Any], ConfiguredRules]:
+    """The analyzer inventory of `snapshot`, written to `work` as ANALYZERS, and the rule IDs its settings configure."""
+    # A lazy snapshot's fetchable paths are named too: it holds every settings file the inventory reads.
+    analyzers, rules = inventory_with_rules(
+        source_root, [*snapshot["source_hashes"], *snapshot.get(SNAPSHOT_FETCHABLE, {})]
+    )
+    atomic_write_json(work / ANALYZERS, analyzers)
+    return analyzers, rules
+
+
+def _listing_fields(analyzers: dict[str, Any], configured: ConfiguredRules) -> dict[str, Any]:
+    """The analyzer fields a plan, or an entrypoint run's listing, records for the check of a finding's coverage."""
+    return {
+        "analyzer_tools": tool_names(analyzers),
+        "analyzer_rules": configured.rules,
+        # Only a listing whose configured rules were cut short says so.
+        **({"analyzer_rules_truncated": True} if configured.truncated else {}),
+    }
+
+
+def entrypoint_analyzers_file(run: Path) -> Path:
+    """An entrypoint run's analyzer inventory, which its prompt names as ANALYZERS_FILE on every host."""
+    return run / "work" / ANALYZERS
+
+
+def write_entrypoint_analyzers(run: Path, source_root: Path, snapshot: Mapping[str, Any]) -> Path:
+    """Write an entrypoint run's analyzer inventory and the listing its result's check reads; returns the inventory's
+    path."""
+    work = entrypoint_analyzers_file(run).parent
+    work.mkdir(parents=True, exist_ok=True)
+    analyzers, configured = _write_analyzers(work, source_root, snapshot)
+    atomic_write_json(work / ANALYZER_LISTING, _listing_fields(analyzers, configured))
+    return work / ANALYZERS
+
+
+def entrypoint_analyzer_error(run: Path, findings: Sequence[Mapping[str, Any]]) -> str | None:
+    """Why an entrypoint result's analyzer coverage is refused against its run's listing, judged as a specialist's is,
+    or None. Prepare writes the listing for every entrypoint run, so a listing that cannot be read, absent included,
+    or that is not the object prepare writes, raises AnalyzerListingError, which no retry of the reviewer can fix."""
+    listed = _entrypoint_listing(entrypoint_analyzers_file(run).with_name(ANALYZER_LISTING))
+    for index, finding in enumerate(findings):
+        if "analyzer" not in finding:
+            continue
+        error = _analyzer_error(
+            finding["analyzer"], listed, f"adapter-result.findings[{index}].analyzer", finding["path"]
+        )
+        if error is not None:
+            return f"Finding {index} analyzer {error}"
+    return None
+
+
+def _entrypoint_listing(path: Path) -> _Listed:
+    """The listing an entrypoint run's `work/analyzer-listing.json` holds, or AnalyzerListingError naming why it cannot
+    be read or is not the object prepare writes."""
+    try:
+        value = read_json(path, maximum_bytes=PLAN_BYTES)
+    except PersistenceError as exc:
+        raise AnalyzerListingError(f"{ANALYZER_LISTING} cannot be read: {exc}") from exc
+    try:
+        listing = READ.json_object(
+            value,
+            LISTING_PATH,
+            required=("analyzer_tools", "analyzer_rules"),
+            optional=("analyzer_rules_truncated",),
+        )
+        tools = READ.array(
+            listing["analyzer_tools"], f"{LISTING_PATH}.analyzer_tools", partial(READ.string, empty=True)
+        )
+        rules = READ.array(
+            listing["analyzer_rules"], f"{LISTING_PATH}.analyzer_rules", partial(READ.string, empty=True)
+        )
+        truncated = READ.boolean(
+            listing.get("analyzer_rules_truncated", False), f"{LISTING_PATH}.analyzer_rules_truncated"
+        )
+    except SpecialistFieldError as exc:
+        raise AnalyzerListingError(str(exc)) from exc
+    return _analyzer_listing(tools, rules, truncated=truncated)
 
 
 def role_diff_file(work: Path, identity: str) -> Path:
@@ -2675,10 +2772,7 @@ def build_plan(
         "request_path": str(request_path),
         "changed_files": changed,
         "added_lines": {p: {str(n): t for n, t in e["added"].items()} for p, e in diff.items()},
-        "analyzer_tools": tool_names(analyzers),
-        "analyzer_rules": configured.rules,
-        # Only a plan whose configured rules were cut short says so.
-        **({"analyzer_rules_truncated": True} if configured.truncated else {}),
+        **_listing_fields(analyzers, configured),
         "roles": roles,
         "notes": notes,
         "uncovered_files": ignored,
@@ -2705,10 +2799,12 @@ def build_plan(
 
 SAME_ISSUE_JACCARD = 0.5
 SAME_ISSUE_MIN_SHARED = 3
+SAME_ISSUE_TITLE_JACCARD = 0.4
+SAME_ISSUE_TITLE_MIN_SHARED = 3
 
 
 def _normalize(body: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", SOURCE_TAG.sub("", body).lower()).strip()
+    return flat_words(SOURCE_TAG.sub("", body))
 
 
 def code_identifiers(body: str) -> set[str]:
@@ -2731,32 +2827,130 @@ def finding_site(finding: Mapping[str, Any]) -> tuple[str, int]:
 
 
 def same_issue(first: dict[str, Any], second: dict[str, Any]) -> bool:
-    """Two findings at one site (`finding_site`) describe the same issue, wherever each is anchored.
+    """Whether two findings are one issue, by the merge rule the record contract's `source` field states.
 
-    Either description contains the other, or findings from different specialists name mostly the same
-    code (identifier Jaccard >= SAME_ISSUE_JACCARD with at least SAME_ISSUE_MIN_SHARED in common).
     Findings from one specialist are only merged by containment: it listed them separately on purpose.
     """
     if finding_site(first) != finding_site(second):
         return False
     a, b = _normalize(first["body"]), _normalize(second["body"])
-    if a in b or b in a:
+    # A body with no letter or digit says nothing the other could hold.
+    if a and b and (a in b or b in a):
         return True
     if set(first["sources"]) & set(second["sources"]):
         return False
     ids_a, ids_b = code_identifiers(first["body"]), code_identifiers(second["body"])
     shared = ids_a & ids_b
-    return len(shared) >= SAME_ISSUE_MIN_SHARED and len(shared) / len(ids_a | ids_b) >= SAME_ISSUE_JACCARD
+    if len(shared) >= SAME_ISSUE_MIN_SHARED and len(shared) / len(ids_a | ids_b) >= SAME_ISSUE_JACCARD:
+        return True
+    words_a, words_b = content_words(first["title"]), content_words(second["title"])
+    common = words_a & words_b
+    return (
+        len(common) >= SAME_ISSUE_TITLE_MIN_SHARED and len(common) / len(words_a | words_b) >= SAME_ISSUE_TITLE_JACCARD
+    )
+
+
+def _lead_order(finding: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Sorts the most severe finding first, then the most detailed, then by what else it says and who said it, never
+    by when its role ran."""
+    return (
+        -SEVERITY_RANK[finding["severity"]],
+        -len(finding["body"]),
+        finding["title"],
+        finding["body"],
+        finding["path"],
+        finding["line"],
+        finding["sources"],
+    )
+
+
+def _issue_groups(findings: Iterable[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """The findings of each issue, the one a merge keeps first. A finding is compared only with that one, as its
+    reviewer wrote it, and with every reviewer the group holds, so two findings of one reviewer join one group only by
+    containment. A group then joins another at its site when either's text holds the body the other's merge keeps."""
+    groups: list[list[dict[str, Any]]] = []
+    for finding in sorted(findings, key=_lead_order):
+        for group in groups:
+            if same_issue({**group[0], "sources": [source for one in group for source in one["sources"]]}, finding):
+                group.append(finding)
+                break
+        else:
+            groups.append([finding])
+    while (pair := next(filter(_one_holds_the_other, itertools.combinations(groups, 2)), None)) is not None:
+        first, second = pair
+        groups = [first + second if group is first else group for group in groups if group is not second]
+    return groups
+
+
+def _one_holds_the_other(pair: tuple[Sequence[Mapping[str, Any]], Sequence[Mapping[str, Any]]]) -> bool:
+    """Whether the findings of one of two groups at one site hold the kept finding's body of the other."""
+    first, second = pair
+    return finding_site(first[0]) == finding_site(second[0]) and (_holds(first, second[0]) or _holds(second, first[0]))
+
+
+def _holds(group: Sequence[Mapping[str, Any]], finding: Mapping[str, Any]) -> bool:
+    body = _normalize(finding["body"])
+    return bool(body) and any(body in _normalize(text) for one in group for text in (one["title"], one["body"]))
+
+
+def _with_accounts(group: Sequence[Mapping[str, Any]]) -> str:
+    """The kept finding's body, followed by each other finding's account but for what the text already holds."""
+    kept, *others = group
+    body: str = kept["body"]
+    for finding in others:
+        held = flat_text(f"{kept['title']}\n{body}")
+        body_held = flat_text(finding["body"]) in held
+        if body_held and flat_text(finding["title"]) in held:
+            continue
+        reviewer, severity, category = finding["sources"][0], finding["severity"], finding["category"]
+        body += f"\n\nAlso reported by {reviewer} ({severity}, {category}): {finding['title']}"
+        if not body_held:
+            body += f"\n\n{finding['body']}"
+    return body
+
+
+def _merged(group: Sequence[dict[str, Any]], ran: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """One finding for an issue's group: its first one, with every account and reviewer, the reviewers in the order of
+    `ran`, the group as its roles ran. A `cited` or `analyzer` the first one does not give is the next one's that
+    does, and that `cited` brings its evidence unless it is the kept anchor's own line, whose evidence is kept."""
+    merged = {name: value for name, value in group[0].items() if name != "link"}
+    merged["body"] = _with_accounts(group)
+    merged["sources"] = list(dict.fromkeys(source for finding in ran for source in finding["sources"]))
+    citing = next((finding for finding in group if "cited" in finding), None)
+    if citing is not None and "cited" not in merged:
+        merged["cited"] = citing["cited"]
+        if cites_elsewhere(merged):
+            merged["evidence"] = citing["evidence"]
+    analyzed = next((finding for finding in group if "analyzer" in finding), None)
+    if analyzed is not None:
+        merged["analyzer"] = analyzed["analyzer"]
+    return merged
+
+
+def _merge_findings(findings: Sequence[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
+    """The findings `assemble` records, in the order their first reviewer ran, and the one each given finding became
+    part of, by its `id()`. A merged finding keeps the first `link` its group gives that is not to itself."""
+    position = {id(finding): index for index, finding in enumerate(findings)}
+    groups = [(group, sorted(group, key=lambda one: position[id(one)])) for group in _issue_groups(findings)]
+    groups.sort(key=lambda pair: position[id(pair[1][0])])
+    merged = [_merged(group, ran) for group, ran in groups]
+    landed = {id(finding): item for (group, _ran), item in zip(groups, merged, strict=True) for finding in group}
+    for (group, _ran), item in zip(groups, merged, strict=True):
+        given = [finding["link"] for finding in group if "link" in finding]
+        links = [link if isinstance(link, str) else landed[id(link)] for link in given]
+        item["link"] = next((link for link in links if link is not item), None)
+    return merged, landed
 
 
 class _Listed(NamedTuple):
-    """What a role's analyzer coverage is checked against: the inventory's tools (name as NuGet compares it -> name),
-    the rule IDs its settings configure (as the compiler lowers them -> as kept) with the first of each family, and
-    whether the settings configured more rules than the plan kept."""
+    """What a role's analyzer coverage is checked against: the inventory's tools (as NuGet compares their names), the
+    rule IDs its settings configure (as the compiler lowers them) with their families, and whether the settings
+    configured more rules than the plan kept. No name is kept as the repository's files spell it, so no refusal can
+    quote one."""
 
-    tools: dict[str, str]
-    rules: dict[str, str]
-    families: dict[str, str]
+    tools: frozenset[str]
+    rules: frozenset[str]
+    families: frozenset[str]
     truncated: bool
 
 
@@ -2765,12 +2959,13 @@ def _analyzer_listing(
 ) -> _Listed:
     """The listing a plan's tools and configured rules make; a configured ID the inventory would not keep is no
     rule, and only one shaped as a rule ID (letters, then digits) configures a family."""
-    rules = {roslyn_lower(kept): kept for rule in analyzer_rules if (kept := configured_rule(rule)) is not None}
-    families: dict[str, str] = {}
-    for key in sorted(rules):
-        if family := rule_family(rules[key]):
-            families.setdefault(family, rules[key])
-    return _Listed({ordinal_fold(tool): tool for tool in analyzer_tools}, rules, families, truncated)
+    rules = [kept for rule in analyzer_rules if (kept := configured_rule(rule)) is not None]
+    return _Listed(
+        frozenset(map(ordinal_fold, analyzer_tools)),
+        frozenset(map(roslyn_lower, rules)),
+        frozenset(family for rule in rules if (family := rule_family(rule))),
+        truncated,
+    )
 
 
 def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str | None:
@@ -2781,16 +2976,15 @@ def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str
     it already has, and past the cap on configured rules any rule may be; neither is `known`. Any other rule is
     judged by its tool alone."""
     analyzer = read_analyzer(RESULT, analyzer, path)
-    coverage, tool, rule = analyzer["coverage"], analyzer["tool"], analyzer["rule"]
+    coverage, tool, rule = analyzer["coverage"], ordinal_fold(analyzer["tool"]), analyzer["rule"]
     if coverage == "custom-candidate":
         return None
-    names = sorted(listed.tools.values(), key=str.casefold)
-    named = listed.tools.get(ordinal_fold(tool))
-    owner = " or ".join(owners := rule_owners(rule, names))
-    # The rule's owner is named first, so a reviewer that follows one refusal is never refused for following it. No
-    # refusal quotes the tool or the rule the reviewer wrote, which the pull request under review may steer: each names
-    # them as the finding's, and the analyzers by the names ANALYZERS_FILE and the platform give them.
-    if owners and named not in owners:
+    owner = " or ".join(owners := rule_owners(rule, listed.tools))
+    # The rule's owner is named first, so a reviewer that follows one refusal is never refused for following it. A
+    # refusal reaches the orchestrating session, so it quotes neither the tool and the rule the reviewer wrote nor an
+    # analyzer or a rule ID the repository's files name, all of which the pull request's author may choose. It names
+    # an analyzer only as the platform spells it, and the reviewer reads every other name in ANALYZERS_FILE.
+    if owners and tool not in map(ordinal_fold, owners):
         if coverage == "available":
             return (
                 f"names a tool for its rule, which belongs to {owner}, an analyzer ANALYZERS_FILE lists; use that tool"
@@ -2802,35 +2996,29 @@ def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str
             "the analyzer that provides its rule, or leave analyzer out"
         )
     if coverage == "available":
-        if named is None:
-            return (
-                "names a tool ANALYZERS_FILE does not list; an available tool is one it lists "
-                f"({', '.join(names) or 'none'}), otherwise use known"
-            )
-        return None
-    if named is not None:
-        return f"names a tool ANALYZERS_FILE lists as {named}; use available"
-    return _configured_error(rule, listed, names, file)
+        if tool in listed.tools:
+            return None
+        return (
+            "names a tool ANALYZERS_FILE does not list; an available tool is named as it lists one, otherwise use known"
+        )
+    if tool in listed.tools:
+        return "names a tool ANALYZERS_FILE lists; use available"
+    return _configured_error(rule, listed, file)
 
 
-def _configured_error(rule: str, listed: _Listed, names: list[str], file: str) -> str | None:
+def _configured_error(rule: str, listed: _Listed, file: str) -> str | None:
     """Why a `known` rule on `file` is one the repository's .NET analyzer settings show it already has, or may have
     past the cap on configured rules; None on a file outside the .NET build, which those settings never reach."""
     if not in_dotnet_build(file):
         return None
-    advice = (
-        f"use available with the listed analyzer that provides it ({', '.join(names) or 'none'}), or leave analyzer "
-        "out if none does"
-    )
+    advice = "use available with the analyzer ANALYZERS_FILE lists that provides it, or leave analyzer out if none does"
     # A family several packages share, such as RS or RCS, counts as one: a rule of another package of it is refused
     # too, which fails closed.
-    exact = listed.rules.get(roslyn_lower(rule))
-    configured = exact or listed.families.get(rule_family(rule) or "")
-    if configured is not None:
-        which = configured if exact else f"{configured} of its family"
+    exact = roslyn_lower(rule) in listed.rules
+    if exact or rule_family(rule) in listed.families:
         return (
-            f"names a rule, and the repository's .editorconfig or .globalconfig configures {which}, so the "
-            f"repository has its analyzer; {advice}"
+            f"names a rule {'' if exact else 'of a family '}the repository's .editorconfig or .globalconfig "
+            f"configures, so the repository has its analyzer; {advice}"
         )
     if listed.truncated:
         return (
@@ -3183,43 +3371,17 @@ def role_summaries(plan: dict[str, Any], cited_source: CitedSource | None = None
     return {} if len(roles) == 1 else {role["id"]: _load(plan, role, cited_source)["summary"] for role in roles}
 
 
-def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedSource | None = None) -> dict[str, Any]:
-    base = {
-        "protocol_version": 1,
-        "repository": request["repository"],
-        "pull_number": request["pull_number"],
-        "head_sha": request["pull_request"]["head_sha"],
-        "reviewer": plan["reviewer"],
-    }
-    errors = check(plan, cited_source)
-    if errors:
-        return {
-            **base,
-            "summary": "Specialist results incomplete: " + "; ".join(errors.values()),
-            "status": "failed",
-            "findings": [],
-            "prior_dispositions": [],
-        }
-    added = plan["added_lines"]
-    merged: list[dict[str, Any]] = []
-    summaries: list[tuple[str, str]] = []
-    dispositions: list[dict[str, Any]] = []
-    comment_dispositions: list[dict[str, Any]] = []
-    prior_severities: dict[str, str] = {}
-    # Each role's account of each failing check run, with the merged finding a report names.
-    ci_accounts: list[tuple[str, dict[str, Any], dict[str, Any] | None]] = []
-    for role in plan["roles"]:
-        result = _load(plan, role, cited_source)
-        summaries.append((role["id"], result["summary"]))
-        dispositions.extend(result["prior_dispositions"])
-        comment_dispositions.extend(result["comment_dispositions"])
-        prior_severities.update(role.get("prior_severities", {}))
-        landed: list[dict[str, Any]] = []  # the merged finding each of this role's findings became part of
-        for finding, cited_evidence in zip(result["findings"], result["cited_evidence"], strict=True):
-            path, line = finding["path"], finding["line"]
-            text = added.get(path, {}).get(str(line))
-            categories = role.get("finding_categories")
-            candidate = {
+def _role_findings(
+    plan: dict[str, Any], request: dict[str, Any], role: dict[str, Any], result: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """One role's findings as `assemble` merges them, each `link` a prior finding ID or another finding of the list."""
+    categories = role.get("finding_categories")
+    findings = []
+    for finding, cited_evidence in zip(result["findings"], result["cited_evidence"], strict=True):
+        path, line = finding["path"], finding["line"]
+        text = plan["added_lines"].get(path, {}).get(str(line))
+        findings.append(
+            {
                 "severity": SEVERITY[finding["severity"]],
                 # Validated before assembly, so a manifest's categories always yield one.
                 "category": canonical_category(finding.get("category"), categories) if categories else role["category"],
@@ -3238,43 +3400,50 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
                 **({"analyzer": finding["analyzer"]} if "analyzer" in finding else {}),
                 **({"cited": read_cited(RESULT, finding["cited"], "cited")} if "cited" in finding else {}),
             }
-            duplicate = next((item for item in merged if same_issue(item, candidate)), None)
-            landed.append(duplicate or candidate)
-            if duplicate is None:
-                merged.append(candidate)
-                continue
-            # Keep the most severe finding's wording and category; on equal severity, the more detailed one. The
-            # first finding's anchor stays, and so does its cited code when it cites: a finding from a role that
-            # does not cite takes the cited code of the first merged one that does, so a merged finding names the
-            # code it is about whatever order the roles ran in. It takes that finding's evidence too unless the cite
-            # is its own anchor line, whose evidence it already holds.
-            replaces = (SEVERITY_RANK[candidate["severity"]], len(candidate["body"])) > (
-                SEVERITY_RANK[duplicate["severity"]],
-                len(duplicate["body"]),
-            )
-            if replaces:
-                for field in ("severity", "title", "body", "category"):
-                    duplicate[field] = candidate[field]
-            if "cited" in candidate and "cited" not in duplicate:
-                duplicate["cited"] = candidate["cited"]
-                if cites_elsewhere(duplicate):
-                    duplicate["evidence"] = candidate["evidence"]
-            # Analyzer coverage follows the kept wording, but a merged finding keeps whichever reviewer gave one.
-            if "analyzer" in candidate and (replaces or "analyzer" not in duplicate):
-                duplicate["analyzer"] = candidate["analyzer"]
-            if role["id"] not in duplicate["sources"]:
-                duplicate["sources"].append(role["id"])
-        # A role links a repeat by its own index or a prior finding ID; a merged finding keeps the first link it gets,
-        # and none to itself, which two linked findings merged into one would give it.
-        for finding, item in zip(result["findings"], landed, strict=True):
-            target = finding.get("repeats")
-            link = target if isinstance(target, str) else None if target is None else landed[target]
-            if link is not None and link is not item and item.get("link") is None:
-                item["link"] = link
+        )
+    for finding, given in zip(result["findings"], findings, strict=True):
+        if (target := finding.get("repeats")) is not None:
+            given["link"] = target if isinstance(target, str) else findings[target]
+    return findings
+
+
+def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedSource | None = None) -> dict[str, Any]:
+    base = {
+        "protocol_version": 1,
+        "repository": request["repository"],
+        "pull_number": request["pull_number"],
+        "head_sha": request["pull_request"]["head_sha"],
+        "reviewer": plan["reviewer"],
+    }
+    errors = check(plan, cited_source)
+    if errors:
+        return {
+            **base,
+            "summary": "Specialist results incomplete: " + "; ".join(errors.values()),
+            "status": "failed",
+            "findings": [],
+            "prior_dispositions": [],
+        }
+    findings: list[dict[str, Any]] = []
+    summaries: list[tuple[str, str]] = []
+    dispositions: list[dict[str, Any]] = []
+    comment_dispositions: list[dict[str, Any]] = []
+    prior_severities: dict[str, str] = {}
+    # Each role's account of each failing check run, with the finding of its own it names.
+    ci_accounts: list[tuple[str, dict[str, Any], dict[str, Any] | None]] = []
+    for role in plan["roles"]:
+        result = _load(plan, role, cited_source)
+        summaries.append((role["id"], result["summary"]))
+        dispositions.extend(result["prior_dispositions"])
+        comment_dispositions.extend(result["comment_dispositions"])
+        prior_severities.update(role.get("prior_severities", {}))
+        own = _role_findings(plan, request, role, result)
+        findings.extend(own)
         ci_accounts.extend(
-            (role["id"], account, landed[account["finding"]] if "finding" in account else None)
+            (role["id"], account, own[account["finding"]] if "finding" in account else None)
             for account in result.get("ci_dispositions", [])
         )
+    merged, landed = _merge_findings(findings)
     links = _resolve_repeats(merged, prior_severities)
     keys = [f"{item['sources'][0]}-{index}" for index, item in enumerate(merged, start=1)]
     key_of = {id(item): key for item, key in zip(merged, keys, strict=True)}
@@ -3283,7 +3452,7 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
             "check": account["check_id"],
             "reviewer": reviewer,
             "disposition": account["disposition"],
-            **({"finding": key_of[id(item)]} if item is not None else {"rationale": account["rationale"]}),
+            **({"finding": key_of[id(landed[id(item)])]} if item is not None else {"rationale": account["rationale"]}),
         }
         for reviewer, account, item in ci_accounts
     ]

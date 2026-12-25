@@ -30,9 +30,11 @@ from validation_support import REPOSITORY_ROOT, repository_files, repository_pat
 # names it, `\\wsl.localhost\<distro>\home` or `\\wsl$\<distro>\home`. A separator in these forms may be repeated, as
 # in `/home//<name>`. A rooted form is none after a word character, `.`, `<`, or `>`, so `example.com/home/x` and
 # `<temp>/home/x` are none.
-WINDOWS_PROFILE = r"(?:[A-Za-z]:|[/\\]{2,}[^/\\\s]+[/\\]+[A-Za-z]\$)[/\\]+(?:Users|Documents and Settings)\b[/\\]*+"
+WINDOWS_PROFILE = (
+    r"(?:(?-i:[A-Za-z]):|[/\\]{2,}[^/\\\s]+[/\\]+(?-i:[A-Za-z])\$)[/\\]+(?:Users|Documents and Settings)\b[/\\]*+"
+)
 UNIX_PROFILE = (
-    r"(?:(?<![\w.<>])/(?:[A-Za-z]|cygdrive/+[A-Za-z]|mnt/+[A-Za-z])/+Users/+"
+    r"(?:(?<![\w.<>])/(?:(?-i:[A-Za-z])|cygdrive/+(?-i:[A-Za-z])|mnt/+(?-i:[A-Za-z]))/+Users/+"
     r"|(?-i:(?<![\w.<>])/(?:var/+home|home|(?:System/+Volumes/+Data/+|Volumes/+[^/\r\n]+/+)?Users)/+)"
     r"|[/\\]{2,}(?:wsl\.localhost|wsl\$)[/\\]+[^/\\\s]+[/\\]+home[/\\]+)(?=\w)"
 )
@@ -75,7 +77,7 @@ PRIVATE_REFERENCE = re.compile(
             rf"(?:{WINDOWS_PROFILE}(?=\w)(?!Public(?!{NAME_CHARACTER}))|{UNIX_PROFILE})(?!{PLACEHOLDERS})",
             "One" + r"Drive - [^/\\\r\n]+",
             r"Library[/\\]+CloudStorage[/\\]+(?:" + "One" + r"Drive|GoogleDrive)-[^/\\\r\n]+",
-            r"github\.com[/\\][A-Za-z0-9_.-]+-internal(?:[/\\]|$)",
+            r"github\.com[/\\](?-i:[A-Za-z0-9_.-]+)-internal(?:[/\\]|$)",
         )
     ),
     re.IGNORECASE,

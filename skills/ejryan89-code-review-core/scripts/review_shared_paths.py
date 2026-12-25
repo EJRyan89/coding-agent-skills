@@ -76,7 +76,7 @@ NOT_A_NAME = frozenset(
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # A SQL routine's header names it after its kind, perhaps schema-qualified and bracketed or quoted.
 SQL_ROUTINE = re.compile(
-    r"\b(?:PROCEDURE|PROC|FUNCTION|TRIGGER)\s+((?:[\[\"`]?[A-Za-z_][A-Za-z0-9_]*[\]\"`]?\.)*[\[\"`]?([A-Za-z_][A-Za-z0-9_]*))",
+    r"\b(?:PROCEDURE|PROC|FUNCTION|TRIGGER)\s+((?:[\[\"`]?[^\W\d]\w*[\]\"`]?\.)*[\[\"`]?([^\W\d]\w*))",
     re.IGNORECASE,
 )
 
