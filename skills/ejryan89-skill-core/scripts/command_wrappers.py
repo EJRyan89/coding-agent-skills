@@ -272,13 +272,16 @@ def unwrapped(words: list[str], wrappers: Mapping[str, OptionTable] = COMMAND_WR
     that names no program, and `command` given -v or -V among its own options, alone or in a bundle such as `-pv`,
     which only looks one up; a -v after the program is the program's own. A wrapper option the table does not settle,
     such as an abbreviation, gives one word, UNREAD_PROGRAM and the wrapper with that option, so no word is taken for
-    the program unread, and so does a use of a builtin that runs text no reader reads (builtin_refusal), with why."""
-    refusal = builtin_refusal(words)
+    the program unread, and so does a use of a builtin that runs text no reader reads (builtin_refusal), with why. The
+    first word is read by its file name, as bash_program reads it, so /usr/bin/env and env.exe are env, and a
+    refusal names it as written."""
+    name, rest = bash_program(words[0]), words[1:]
+    refusal = builtin_refusal([name, *rest])
     if refusal is not None:
         return [f"{UNREAD_PROGRAM}{words[0]} {refusal}"]
-    if words[0] in OPTION_WRAPPERS:
-        return option_wrapped(words)
-    head, rest = wrapper_name(words[0], wrappers), words[1:]
+    if name in OPTION_WRAPPERS:
+        return option_wrapped([name, *rest])
+    head = wrapper_name(name, wrappers)
     table = wrappers.get(head)
     if table is None:
         return []

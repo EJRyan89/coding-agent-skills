@@ -921,6 +921,9 @@ class ShellPresenceFixtures(unittest.TestCase):
             "nice -n 5 timeout 5 test -f x",
             "sudo -u someone test -d x",
             "test ! ! -f x",
+            "/usr/bin/env test -f x",
+            "/usr/bin/sudo test -f x",
+            "env.exe FOO=1 test -f x",
         ):
             with self.subTest(command=command):
                 found = self.problems({"skills/alpha/scripts/run.sh": f"{command} || echo FAILED missing\n"})
@@ -1061,6 +1064,9 @@ env LC_ALL=C sed -i 's/a/b/' file
 xargs sed -i 's/a/b/'
 find . -name '*.txt' -exec sed -i 's/a/b/' {} +
 xargs -I {} sed -i s/a/b/
+sed.exe -i 's/a/b/' file
+/usr/bin/env LC_ALL=C sed -i 's/a/b/' file
+/usr/bin/sudo -u someone sed -i 's/a/b/' file
 """
 
 # The same words where Bash reads them as text, and the forms macOS's tools read.
@@ -1168,6 +1174,9 @@ class ShellPortabilityFixtures(unittest.TestCase):
                         "mv --no-clobber",
                         "find -printf",
                         "find -fprintf",
+                        "sed -i",
+                        "sed -i",
+                        "sed -i",
                         "sed -i",
                         "sed -i",
                         "sed -i",

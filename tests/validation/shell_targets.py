@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from collections.abc import Iterator
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 import file_presence
 import frontmatter
@@ -1028,7 +1028,7 @@ def _utility_problems(name: str, line: int, words: list[str]) -> list[tuple[int,
     command_wrappers reads them, each with its line."""
     problems: list[tuple[int, str]] = []
     while words:
-        program = PurePosixPath(words[0]).name
+        program = bash_program(words[0])
         table = GNU_ONLY_OPTIONS.get(program)
         option = None if table is None else _gnu_only_option(table, words[1:])
         if option is not None:
