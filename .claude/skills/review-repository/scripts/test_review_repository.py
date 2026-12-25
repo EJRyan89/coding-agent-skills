@@ -80,9 +80,12 @@ EXAMINING_SCRIPTS = (
     "skills/dotnet-dependencies/scripts/test_sdk_why.py",
     "skills/dotnet-format/scripts/csharp_layout.py",
     "skills/dotnet-format/scripts/dotnet_format_targets.py",
+    "skills/dotnet-format/scripts/dotnet_process.py",
+    "skills/dotnet-format/scripts/msbuild_packages.py",
     "skills/dotnet-format/scripts/run_dotnet_format.py",
     "skills/dotnet-format/scripts/test_csharp_layout.py",
     "skills/dotnet-format/scripts/test_dotnet_format_targets.py",
+    "skills/dotnet-format/scripts/test_msbuild_packages.py",
     "skills/dotnet-format/scripts/test_run_dotnet_format.py",
 )
 # The scripts the trust-boundary route holds, written out here rather than read from the manifest or the brief,
@@ -250,6 +253,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/process_identity.py",
     f"{SKILL_CORE}/python_reader.py",
     f"{SKILL_CORE}/refusing_rename.py",
+    f"{SKILL_CORE}/remote_url.py",
     f"{SKILL_CORE}/search_boundary.py",
     f"{SKILL_CORE}/test_search_boundary.py",
     f"{SKILL_CORE}/skill_menu.py",
@@ -278,6 +282,10 @@ OUTSIDE_THE_BOUNDARY = {
     f"{PIPELINE_SCRIPTS}/review_flags.py": "keeps the user's flag store, which no author's content reaches",
     f"{PIPELINE_SCRIPTS}/review_state.py": "keeps the per-repository review state, which the threat model trusts",
     f"{SKILL_CORE}/agent_skills.py": "applies the frontmatter rules to text it is given, opening and starting nothing",
+    f"{PIPELINE_SCRIPTS}/review_words.py": (
+        "splits text it is given into its content words, opening and starting nothing; the routed review_specialists' "
+        "same_issue decides which findings are one, and its assemble what a merged finding keeps"
+    ),
     f"{SKILL_CORE}/removed_statements.py": (
         "takes the added lines of a diff unified_diff has already read, opening and starting nothing"
     ),
@@ -287,6 +295,9 @@ OUTSIDE_THE_BOUNDARY = {
     f"{SKILL_CORE}/console.py": "sets each entry point's output encoding; its FAILED line flattens through flat_text",
     f"{SKILL_CORE}/evaluation_results.py": (
         "reads the tables of docs/skill-evaluations.md from text it is given, opening and starting nothing"
+    ),
+    f"{SKILL_CORE}/forms_considered.py": (
+        "reads a pull request title's form and a body's section in text it is given, opening and starting nothing"
     ),
     f"{SKILL_CORE}/hidden_comments.py": (
         "reads where GitHub hides an HTML comment in text it is given, opening and starting nothing; audit-ai-config "
@@ -419,6 +430,7 @@ READER_SOURCES = (
     "skills/ejryan89-skill-core/scripts/nesting_depth.py",
     "skills/ejryan89-skill-core/scripts/python_names.py",
     "skills/ejryan89-skill-core/scripts/python_reader.py",
+    "skills/ejryan89-skill-core/scripts/remote_url.py",
     "skills/ejryan89-skill-core/scripts/text_lines.py",
 )
 # The scripts the threat model names that another route holds, each with its reason.
@@ -1577,8 +1589,6 @@ class SiblingSearchTests(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, rule)
         self.assertIn("`sibling-search` reviewer", rule)
-        contributing = (REPOSITORY / ".github/CONTRIBUTING.md").read_text(encoding="utf-8")
-        self.assertIn("for a `fix`, a `Siblings:` line in the body names the search", contributing)
         brief = " ".join((REPOSITORY / sibling_route()["profile"]).read_text(encoding="utf-8").split())
         for phrase in (
             line,

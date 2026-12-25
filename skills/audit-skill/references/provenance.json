@@ -58,7 +58,7 @@
       },
       {
         "page": "https://learn.chatgpt.com/docs/build-skills",
-        "passage": "Codex chooses a skill implicitly from its description, caps the initial skills list at 2% of the model's context window, shortens descriptions first when many skills are installed, and advises front-loading the key use case and trigger words."
+        "passage": "Codex selects a skill implicitly when its name matches the task and by default lists only skill names and locations in the model's initial list; descriptions included by its setting count toward the list's limit of 2% of the model's context window and are shortened first when the list passes it, and it advises keeping the description concise and saying when to use the skill and when to skip it."
       }
     ],
     "DOC_NO_TOC": [

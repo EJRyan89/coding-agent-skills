@@ -42,8 +42,8 @@ Run it from the hub on main. One tick:
   run with the newest pull request run on that head, first, since a red run on a superseded head, or one a newer run
   on the same head replaced, is no failure; then it reruns the failed legs, once per head, when every failure is a
   program's termination, a cancellation, a service failure, or a suite that exited with no output, and names any
-  other failure as a defect; the reruns are counted over every pull request run on the head, since an edit of the
-  title or body starts another run on it, and a head with more runs than it lists counts as rerun;
+  other failure as a defect; the reruns are counted over every pull request run on the head, and a head with more
+  runs than it lists counts as rerun;
 - names each red Pull request title and body check as a defect, by the first failing check its job's log names,
   since its title or its body, or a base change, is the owner's to fix by an edit or a push, and never reruns it;
 - merges main into one armed pull request behind main whose Validation check is green or pending, and whose title
@@ -182,6 +182,7 @@ from hub_state import Difference, changes, differences
 from path_keys import path_key
 from premerge_review import Head, Reader, ReviewUnread, archive_reader, review_lines, unprintable_branch
 from pull_carried import carried
+from remote_url import redacted
 from review_github import FILE_STATUSES
 from text_lines import program_lines, text_lines
 
@@ -394,14 +395,15 @@ def locate(git: GitClient, directory: Path) -> Place:
     if len(urls) > 1:
         # git fetches from the first URL, an empty one resetting the list, while `config --get` answers the last; two
         # naming different repositories would have the tick arm one's pull requests and fast-forward from the other.
+        named = " and ".join(flat_text(redacted(url)) for url in urls)
         raise ShepherdError(
-            f"{REMOTE} has more than one URL, {' and '.join(flat_text(url) for url in urls)}, so which repository it "
+            f"{REMOTE} has more than one URL, {named}, so which repository it "
             f"names cannot be told; keep one with git remote set-url {REMOTE} <url>"
         )
     url = urls[0]
     repository = github_repository(url)
     if repository is None:
-        raise ShepherdError(f"{REMOTE} names no GitHub repository: {flat_text(url)}")
+        raise ShepherdError(f"{REMOTE} names no GitHub repository: {flat_text(redacted(url))}")
     return Place(top, Path(worktrees[0].path), worktrees, repository)
 
 
@@ -914,9 +916,8 @@ def head_runs(client: GitHubClient, repository: str, head: str) -> tuple[int, in
     """The newest pull request run of the required check's workflow on `head`, by its id, or 0 when none is listed, and
     how many reruns every such run on `head` had, or None when GitHub holds more runs on it than are listed.
 
-    A run's first attempt is its own and each rerun adds one, while an edit of the pull request's title or body starts
-    another run on the same head at its first attempt, so the reruns a head had are counted over all its runs: counted
-    on the newest alone, each edit would reset them."""
+    A run's first attempt is its own and each rerun adds one, and the reruns a head had are counted over all its
+    runs."""
     arguments = ["run", "list", "--repo", repository, "--workflow", REQUIRED_CHECK, "--commit", head]
     # GitHub lists the newest run first, so a listing cut at RUNS_LISTED leaves out only older runs.
     listing = client.capped_list([*arguments, "--event", PULL_EVENT, "--json", "databaseId,attempt"], RUNS_LISTED)

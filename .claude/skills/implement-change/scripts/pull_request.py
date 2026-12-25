@@ -4,7 +4,8 @@
            place of the template's bare one, to a new folder, and name the file the title goes in
     check  check the title file, the body file, and the branch against --base, a remote's branch such as
            origin/main, which it fetches first
-    open   check as `check` does, check that the branch's upstream holds HEAD, then open the pull request as a draft
+    open   check as `check` does, check that a remote's branch holds HEAD, its upstream or one of its name on any
+           remote, as `gh` finds the branch to open from, then open the pull request as a draft
            with the title read from its file, so no title is ever pasted into a shell command; the profile's *Pull
            requests* says when it is marked ready, which a check that waits for a ready pull request waits for
     type-checks
@@ -61,8 +62,9 @@ Every line is one fact:
     BEHIND <base> <sha>            the branch does not hold the base's tip: bring it up to date
     NO_COMMITS <base>              the branch has no commit the base does not hold
     UNCOMMITTED <count>            changed or untracked files the pull request would leave out
-    UNPUSHED no upstream           open: the branch has no upstream: push it
-    UNPUSHED <upstream>            open: the upstream does not hold HEAD: push it
+    UNPUSHED no upstream           open: no remote holds the branch, or HEAD is detached: push it
+    UNPUSHED <remote branch>       open: the upstream, or else the first remote's branch of its name, does not
+                                   hold HEAD: push it
     READY                          check: nothing to fix
     PULL_REQUEST <url>             open: the pull request opened, as a draft
     BASE <remote>/<branch> <sha>   type-checks: the base's tip after the fetch, which the changed files are read from
@@ -114,6 +116,7 @@ from github_client import GitHubClient, GitHubError, subprocess_runner
 from github_remote import github_repository
 from hidden_comments import hidden_spans
 from markdown_sections import LINE_END, LIST_MARKER, MARKDOWN_SPACE, code_block_lines, document_headings
+from remote_url import redacted
 from text_lines import line_index, line_starts, output_lines, text_lines
 from type_check_roots import (
     JOB_PREFIX,
@@ -373,8 +376,10 @@ def base_repository(git: GitClient, repository: Path, base: Base) -> str | None:
     values = quiet_output(git, repository, ["config", "-z", "--get-all", f"remote.{base.remote}.url"])
     urls = [] if values is None else values.removesuffix("\0").split("\0")
     if len(urls) > 1:
+        # Each URL is redacted, then flattened, since the line reaches the agent's transcript.
+        named = " and ".join(flat_text(redacted(url)) for url in urls)
         raise PullRequestError(
-            f"{base.remote} has more than one URL, {' and '.join(flat_text(url) for url in urls)}, so which repository "
+            f"{base.remote} has more than one URL, {named}, so which repository "
             f"it names cannot be told; keep one with git remote set-url {base.remote} <url>"
         )
     fetched = github_repository(git_output(git, repository, ["remote", "get-url", base.remote]))

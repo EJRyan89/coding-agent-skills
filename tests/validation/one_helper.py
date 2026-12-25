@@ -81,8 +81,9 @@ stated limits, each one a fixture in tests/validation/test_one_helper.py shows:
 - A run of strings given one at a time to a call that is not git's, where `status` is followed by a word that starts
   with `-`, as `entry.get("status", "-")` or `parser.add_argument("status", "-s")`, is refused all the same, and its
   scope states why in STATUS_READ_ALLOWED; no repository code writes one.
-- An argument list that names the program first, as `["git", "status"]`, reads `git` as its subcommand; every git call
-  goes through GitClient, which names the program itself.
+- An argument list that names the program first, as `["git", "status"]`, reads `git` as its subcommand, and one that
+  names git's dashed program, as `["git-status"]`, reads that program as its subcommand; every git call goes through
+  GitClient, which names the program itself.
 - A Bash or PowerShell script, a workflow, and a Markdown fence are not read; no Bash or PowerShell script in the
   repository but the suites runs `git status` without `--no-optional-locks`, and the suites' own, as the update
   fixture's self-tests of its setup helper, read throwaway repositories.
@@ -549,7 +550,8 @@ HELPER_MODULE = closing_references.__name__
 # A closing keyword standing as a word, read with the helper's own table: after no letter or digit, or after a pattern's
 # escape such as `\b`, and before none.
 KEYWORD = re.compile(
-    rf"(?:(?<![A-Za-z0-9])|(?<=\\[A-Za-z])){closing_references.CLOSING_KEYWORDS}(?![A-Za-z0-9])", re.IGNORECASE
+    rf"(?:(?<!(?-i:[A-Za-z0-9]))|(?<=\\(?-i:[A-Za-z]))){closing_references.CLOSING_KEYWORDS}(?!(?-i:[A-Za-z0-9]))",
+    re.IGNORECASE,
 )
 # A reference in each form the helper reads, an issue's or a pull request's, which a closing keyword before it closes.
 SAMPLE_REFERENCES = ("#1", "o/r#1", "GH-1", "https://github.com/o/r/issues/1", "https://github.com/o/r/pull/1")

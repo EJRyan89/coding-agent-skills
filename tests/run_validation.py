@@ -95,6 +95,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "ejry
 import duplication
 import exit_tables
 import file_presence
+import folded_ranges
 import fsops_platform
 import job_selection
 import kinds_table
@@ -164,6 +165,7 @@ INDIRECTION_ALLOWED = {
 POLICY_MODULES = (
     duplication,
     exit_tables,
+    folded_ranges,
     fsops_platform,
     job_selection,
     kinds_table,

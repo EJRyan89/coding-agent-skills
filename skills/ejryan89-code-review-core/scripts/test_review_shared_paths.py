@@ -47,6 +47,10 @@ def found(*matches: tuple[str, str, str], more: bool = False) -> review_shared_p
         ("CREATE OR ALTER PROCEDURE [dbo].[usp_CancelOrder]", "usp_CancelOrder"),
         ("create function dbo.fn_IsOpen (@id int)", "fn_IsOpen"),
         ("CREATE TRIGGER trg_Orders ON dbo.Orders", "trg_Orders"),
+        # Turkish names: a dotted capital I and a dotless i fold to ASCII letters, and \u015e and \u00d6 do not.
+        ("CREATE PROCEDURE dbo.\u0130PTAL_ET (@id int)", "\u0130PTAL_ET"),
+        ("CREATE PROCEDURE [dbo].[S\u0130PAR\u0130\u015e_\u0130PTAL]", "S\u0130PAR\u0130\u015e_\u0130PTAL"),
+        ("create function \u00f6deme_al\u0131nd\u0131(@id int)", "\u00f6deme_al\u0131nd\u0131"),
         ("public class OrderGate", None),
         ("if (order.IsOpen)", None),
         ("", None),
@@ -164,6 +168,19 @@ def test_a_function_only_its_own_file_or_the_change_s_new_files_name_is_no_lead(
     search = found(("src/Orders/OrderGate.cs", "40", "CanCancel("), ("src/New.cs", "2", "CanCancel("))
     blocks = {"src/Orders/OrderGate.cs": GATE}
     assert review_shared_paths.gather(blocks, new_files={"src/New.cs"}, reviewed=None, search=search)["leads"] == []
+
+
+def test_the_change_s_own_files_are_no_callers_where_a_whole_snapshot_holds_an_agent_folder_s_code() -> None:
+    changed, new, other = ".claude/hooks/gate.cs", ".claude/hooks/new.cs", ".claude/hooks/other.cs"
+    held = {path: f"source-snapshot-text/dot-{path[1:]}" for path in (changed, new, other)}
+    blocks = {changed: GATE.replace("src/Orders/OrderGate.cs", changed)}
+    own = [(held[changed], "40", "CanCancel("), (held[new], "2", "CanCancel(")]
+    only_own = review_shared_paths.gather(blocks, new_files={new}, reviewed=None, search=found(*own), held=held)
+    assert only_own["leads"] == []
+    search = found(*own, (held[other], "7", "CanCancel("))
+    [lead] = review_shared_paths.gather(blocks, new_files={new}, reviewed=None, search=search, held=held)["leads"]
+    # The caller is named where the reviewer reads it.
+    assert (lead["callers"], lead["caller_locations"]) == (1, [{"path": held[other], "line": 7}])
 
 
 def test_a_file_the_change_adds_or_an_incremental_review_does_not_cover_gives_no_lead() -> None:

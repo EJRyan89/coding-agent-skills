@@ -12,19 +12,22 @@ import math
 import unittest
 from collections import Counter
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import json_reader
 from dealing import deal
 from flat_text import flat_text
 from git_client import GitError, nul_fields
-from job_pool import UNSPLIT_SUITE_WEIGHT, Job
+from job_pool import COMMAND_TIMEOUT_SECONDS, NEAR_LIMIT_SECONDS, UNSPLIT_SUITE_WEIGHT, Job
 from path_containment import posix_within
 from python_checks import static_format_check, static_lint_check, type_check_jobs
 from shell_targets import static_markdown_shell_check, static_powershell_check, static_shell_check
 from suite_discovery import FIXTURE_ROOT, policy_module_files, regression_suites, suite_jobs
 from type_check_roots import DEVELOPMENT_DEPENDENCIES, PYTHON_CHECK_FILES, REPOSITORY_SKILLS
-from validation_support import REPOSITORY_ROOT, UnreadablePython, parse_python, repository_files
+from validation_notes import note_line
+from validation_support import REPOSITORY_ROOT, UnreadablePython, parse_python, relative, repository_files
 from working_tree_changes import changed_since
 
 from deployer import platform_support
@@ -514,15 +517,32 @@ def name_patterns(patterns: list[str]) -> list[str]:
     return [pattern if any(character in pattern for character in "*?[") else f"*{pattern}*" for pattern in patterns]
 
 
-def job_seconds(path: Path = JOB_SECONDS) -> dict[str, dict[str, float]]:
-    """The measured seconds by platform and by job name or policy check ID: a JSON object of the runs they came from
-    and the seconds, an object for each platform the deployer supports, each value a finite number above zero. A file
-    that cannot be read, is not UTF-8 JSON, nests past the parser's depth, repeats a key, or holds NaN or Infinity is
-    refused by name, as ValueError.
+@dataclass(frozen=True)
+class JobTable:
+    """The table's measured seconds by platform: each job's or policy check's by its name or ID, and the slowest
+    shard's of each suite that ran in shards, by its path."""
 
-    A table from before the runs were several, which records one run under "run", or from before each platform had its
-    own seconds, whose seconds are by job name alone, is refused rather than read: the release step that writes it
-    rewrites it whole, so a reader of both would only keep the old shape alive.
+    seconds: dict[str, dict[str, float]]
+    slowest_shards: dict[str, dict[str, float]]
+
+
+def job_seconds(path: Path = JOB_SECONDS) -> dict[str, dict[str, float]]:
+    return job_table(path).seconds
+
+
+def slowest_shards(path: Path = JOB_SECONDS) -> dict[str, dict[str, float]]:
+    return job_table(path).slowest_shards
+
+
+def job_table(path: Path = JOB_SECONDS) -> JobTable:
+    """The table tools/record_job_seconds.py writes: a JSON object of the runs it came from, the seconds, and the
+    slowest shards, each of the two an object for each platform the deployer supports, each value a finite number above
+    zero. A file that cannot be read, is not UTF-8 JSON, nests past the parser's depth, repeats a key, or holds NaN or
+    Infinity is refused by name, as ValueError.
+
+    A table of an earlier shape, which records one run under "run", seconds by job name alone, or no slowest shards, is
+    refused rather than read: the release step that writes it rewrites it whole, so a reader of both would only keep
+    the old shape alive.
     """
     try:
         table = json_reader.loads(path.read_text(encoding="utf-8"))
@@ -534,8 +554,20 @@ def job_seconds(path: Path = JOB_SECONDS) -> dict[str, dict[str, float]]:
         raise ValueError(
             f'{path.name} records one run under "run"; rerun tools/record_job_seconds.py to record the "runs"'
         )
-    if not (isinstance(table, dict) and set(table) == {"runs", "seconds"} and isinstance(table["seconds"], dict)):
-        raise ValueError(f'{path.name} must be an object of "runs" and "seconds", the seconds an object by job name')
+    if isinstance(table, dict) and set(table) == {"runs", "seconds"}:
+        raise ValueError(
+            f'{path.name} records no "slowest_shards"; rerun tools/record_job_seconds.py to record each suite\'s'
+        )
+    if not (
+        isinstance(table, dict)
+        and set(table) == {"runs", "seconds", "slowest_shards"}
+        and isinstance(table["seconds"], dict)
+        and isinstance(table["slowest_shards"], dict)
+    ):
+        raise ValueError(
+            f'{path.name} must be an object of "runs", "seconds", and "slowest_shards", the last two objects by '
+            "platform"
+        )
     runs = table["runs"]
     if not (
         isinstance(runs, list)
@@ -545,15 +577,22 @@ def job_seconds(path: Path = JOB_SECONDS) -> dict[str, dict[str, float]]:
         and len(set(runs)) == len(runs)
     ):
         raise ValueError(f'{path.name} records "runs" as {runs!r}; they are a list of distinct run IDs, at least one')
+    return JobTable(
+        platform_seconds(path, table["seconds"], "seconds"),
+        platform_seconds(path, table["slowest_shards"], "slowest shards"),
+    )
+
+
+def platform_seconds(path: Path, seconds: dict[str, Any], kind: str) -> dict[str, dict[str, float]]:
+    """One of the table's two objects by platform, each of them holding seconds by name."""
     platforms = sorted(platform_support.SUPPORTED_PLATFORMS.values())
-    seconds = table["seconds"]
     if any(not isinstance(value, dict) for value in seconds.values()):
         raise ValueError(
-            f"{path.name} records seconds by job name alone; rerun tools/record_job_seconds.py to record each "
+            f"{path.name} records {kind} by job name alone; rerun tools/record_job_seconds.py to record each "
             f"platform's, under {', '.join(platforms)}"
         )
     if sorted(seconds) != platforms:
-        raise ValueError(f"{path.name} records seconds for {sorted(seconds)}; it records each of {platforms}")
+        raise ValueError(f"{path.name} records {kind} for {sorted(seconds)}; it records each of {platforms}")
     for platform, jobs in seconds.items():
         for name, value in jobs.items():
             # json_reader refuses a float past the largest one, such as 1e999; the bound keeps the rule whole here.
@@ -642,11 +681,52 @@ def stale_job_seconds_problems(
     ]
 
 
+def shard_time_problems(
+    shards: Mapping[str, int],
+    seconds: Mapping[str, Mapping[str, float]],
+    slowest: Mapping[str, Mapping[str, float]],
+) -> tuple[list[str], list[str]]:
+    """Report each suite of `shards`, which gives each suite's shard count, whose slowest process took more than
+    NEAR_LIMIT_SECONDS on a platform: its slowest shard, or the whole suite when it runs in one process and the table
+    records no shard of it. Then name each suite the table gives no such seconds for, with the platforms it lacks them
+    on, since a sharded suite's `seconds` are its shards' total and say nothing of one shard's."""
+    problems: list[str] = []
+    unmeasured: list[str] = []
+    for suite, count in sorted(shards.items()):
+        lacking = []
+        for platform in sorted(seconds):
+            shard = slowest.get(platform, {}).get(suite)
+            measured = seconds[platform].get(suite) if shard is None and count == 1 else shard
+            if measured is None:
+                lacking.append(platform)
+            elif measured > NEAR_LIMIT_SECONDS:
+                named = suite if shard is None else f"{suite}'s slowest shard"
+                problems.append(
+                    f"{JOB_SECONDS.name} records {named} at {measured} seconds on {platform}, past "
+                    f"{NEAR_LIMIT_SECONDS} of the {COMMAND_TIMEOUT_SECONDS} a job may run, so a slow runner can end "
+                    "it; split its slowest test, or raise MAXIMUM_SHARDS, and remove this entry, which the next record "
+                    "measures again"
+                )
+        if lacking:
+            unmeasured.append(f"{suite} on {', '.join(lacking)}")
+    return problems, unmeasured
+
+
 class JobSelectionPolicies(unittest.TestCase):
     def test_measured_job_seconds_name_jobs_that_run(self) -> None:
         self.assertEqual(
             [], stale_job_seconds_problems(job_seconds(), {job.name for job in all_jobs()}, policy_modules())
         )
+        suites = {relative(suite) for suite in regression_suites()}
+        self.assertEqual([], stale_job_seconds_problems(slowest_shards(), suites))
+
+    def test_no_suite_s_slowest_shard_nears_the_time_limit(self) -> None:
+        shards = Counter(job.name for job in suite_jobs(regression_suites()))
+        problems, unmeasured = shard_time_problems(shards, job_seconds(), slowest_shards())
+        if unmeasured:
+            skipped = "; ".join(unmeasured)
+            print(note_line(f"no recorded slowest shard, so not held to the time limit: {skipped}"))
+        self.assertEqual([], problems)
 
     def test_each_change_reach_names_files_and_suites_that_exist(self) -> None:
         files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]

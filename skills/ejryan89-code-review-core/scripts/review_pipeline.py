@@ -195,6 +195,7 @@ from review_runtime import (
     PULL_REQUEST_BODY_FILE,
     RUNTIME_CAPABILITIES,
     SNAPSHOT_FETCHABLE,
+    SNAPSHOT_HELD,
     PrepareGitRunner,
     RuntimeContractError,
     build_adapter_request,
@@ -238,6 +239,7 @@ from review_specialists import (
     reviewer_models,
     role_diff_file,
     role_summaries,
+    write_entrypoint_analyzers,
 )
 from review_vocabularies import guard_runs
 
@@ -457,6 +459,7 @@ def _shared_path_leads(
     reviewed: set[str] | None,
     gaps: Collection[str],
     source: Path,
+    held: Mapping[str, str],
     checkout: Path | None,
     repository: str,
     head: str,
@@ -473,7 +476,7 @@ def _shared_path_leads(
 
     blocks = {path: entry["block"] for path, entry in parsed.items() if path not in gaps}
     added = {path for path, block in blocks.items() if adds_file(block)}
-    return gather_shared_paths(blocks, new_files=added, reviewed=reviewed, search=search)
+    return gather_shared_paths(blocks, new_files=added, reviewed=reviewed, search=search, held=held)
 
 
 def _binary_facts(
@@ -656,6 +659,7 @@ def _write_roles(
         prompt_path = run / "reviewer.prompt.md"
         attempts = [retry_files(run, "reviewer", attempt) for attempt in range(1, retries + 1)]
         request = read_json(request_path, reviewer_written=True)
+        analyzers = write_entrypoint_analyzers(run, Path(request["source_snapshot"]["root"]), manifest)
         files = [(prompt_path, result_path), *((Path(a["prompt_file"]), Path(a["result_file"])) for a in attempts)]
         for attempt, (prompt, result) in enumerate(files):
             atomic_write_text(
@@ -667,6 +671,7 @@ def _write_roles(
                     reviewer_root=reviewer_root,
                     entrypoint=entrypoint,
                     result_file=result,
+                    analyzers=analyzers,
                     self_check=self_check_command(run, adapter["name"], attempt) if hosting.commands else "",
                     links=links,
                     local_checkout=checkout,
@@ -1135,6 +1140,7 @@ def _prepare_run(
                 reviewed=review_files,
                 gaps=gaps,
                 source=source,
+                held=manifest.get(SNAPSHOT_HELD, {}),
                 checkout=repository_path if lazy else None,
                 repository=repository,
                 head=head,

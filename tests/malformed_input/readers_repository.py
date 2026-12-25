@@ -508,10 +508,22 @@ def _github_releases(path: Path) -> object:
     )
 
 
+# A merge train's squash message: its title, then its body, which lists what it landed.
+TRAIN_MESSAGE = (
+    b"chore: merge train 3: land #7 and #8 (#9)\n\nTwo pull requests.\n\n## Changes\n\n"
+    b"- example/project#7 at `0123abcd`:\nfix: read the limit\n- example/project#8 at `4567cdef`: docs: a page\n"
+)
+
+
 def _briefs_marker(path: Path) -> object:
     if not audit_repository.names_directory(path, Path("briefs")):
         raise Refused("the marker does not name the briefs directory")
     return True
+
+
+def _train_members(path: Path) -> object:
+    title, _, body = text_of(path).partition("\n\n")
+    return audit_repository.train_members(title, body)
 
 
 def _frontmatter_value(path: Path) -> object:
@@ -556,6 +568,15 @@ READERS = [
         (audit_repository.AuditError,),
     ),
     Reader(
+        "audit_repository.train_members",
+        "text",
+        TRAIN_MESSAGE,
+        _train_members,
+        (audit_repository.AuditError, NotText),
+        accepts={"nul_bytes": "git refuses a commit message holding a NUL, so none reaches the reader"},
+        number=lambda digits: TRAIN_MESSAGE.replace(b"#7", b"#" + digits),
+    ),
+    Reader(
         "audit_repository.supported_runtimes",
         "text",
         b'RUNTIMES = ("claude-code",)\nRUNTIME_TITLES = {"claude-code": "Claude Code"}\n',
@@ -576,7 +597,8 @@ READERS = [
     Reader(
         "job_selection.job_seconds",
         "json",
-        b'{"runs": [1], "seconds": {"Linux": {"job": 1.5}, "Windows": {"job": 2.5}, "macOS": {"job": 2.0}}}',
+        b'{"runs": [1], "seconds": {"Linux": {"job": 1.5}, "Windows": {"job": 2.5}, "macOS": {"job": 2.0}}, '
+        b'"slowest_shards": {"Linux": {}, "Windows": {"job": 1.5}, "macOS": {}}}',
         job_seconds,
         (ValueError,),
     ),

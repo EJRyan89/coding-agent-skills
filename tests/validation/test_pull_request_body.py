@@ -19,13 +19,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import pull_request_body
-from forms_considered import FILLERS, forms_section, placeholder_forms
+from forms_considered import FILLERS, TITLE_TYPES, forms_section, placeholder_forms
 from markdown_sections import HTML_COMMENT, markdown_section
 from pull_request_body import closing_line_problems, forms_problems, is_fix
 from validation_support import REPOSITORY_ROOT, PullRequest
 
 from tools.release_notes import ReleaseNotesError
-from tools.worktrees import TITLE_TYPES
 
 TEMPLATE = (REPOSITORY_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
 FILLED = (

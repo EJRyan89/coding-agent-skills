@@ -21,11 +21,12 @@ import re
 REPOSITORY_CHARACTERS = "A-Za-z0-9_.-"
 # An owner and a name, each a run of REPOSITORY_CHARACTERS, as a pattern another may embed.
 OWNER_AND_NAME = rf"[{REPOSITORY_CHARACTERS}]+/[{REPOSITORY_CHARACTERS}]+"
+# ASCII: ignoring case without it, a dotless i reads as the i of `github`, though it spells another host.
 GITHUB_REMOTE = re.compile(
     r"(?:https?://(?:[^@/?#]+@)?github\.com/|ssh://git@github\.com(?::\d+)?/|git@github\.com:)"
     # The name's run is lazy, so a `.git` the URL ends with is left to the suffix after it.
     rf"({OWNER_AND_NAME}?)(?:\.git)?/?",
-    re.IGNORECASE,
+    re.IGNORECASE | re.ASCII,
 )
 
 

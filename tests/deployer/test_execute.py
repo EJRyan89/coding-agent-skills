@@ -136,6 +136,7 @@ class ExecuteTests(unittest.TestCase):
             # The one return, a list of pending runs, is wrapped as journaled_runs' is.
             (journal, "pending_runs"): [[]],
             (journal, "dry_run_baseline"): "baseline",
+            (journal, "refuse_a_deployment_meanwhile"): None,
             (journal, "recover_incomplete"): True,
             # A list outcome is a sequence of returns, so the one return, a list of runs, is wrapped.
             (journal, "journaled_runs"): [[]],
@@ -169,12 +170,14 @@ class ExecuteTests(unittest.TestCase):
 
     @staticmethod
     def dry_run_checks() -> list[str]:
-        """The checks a dry run makes before it reports a pending recovery: the deployment's own before it recovers,
-        then the pending runs' preview, and the lock again, since a deployment that took it while the preview read
-        would have its own journal judged as interrupted."""
+        """What a dry run does before it reports a pending recovery: the deployment's own checks before it recovers,
+        with the re-check's baseline taken before the first that judges a run folder, then the pending runs' preview,
+        and the lock again, since a deployment that took it while the preview read would have its own journal judged
+        as interrupted."""
         return [
             "check_holder(paths(home), probe)",
             f"_reject_other_checkout(paths(home), '{SOURCE_ID}', False, dry_run=True)",
+            "dry_run_baseline(paths(home), 'owner read')",
             "check_manifest_beside_runs(paths(home), replaced=True)",
             "pending_runs(paths(home), replaced=True)",
             "check_holder(paths(home), probe)",
@@ -240,11 +243,11 @@ class ExecuteTests(unittest.TestCase):
                     "reject_linked_worktree(paths(home))",
                     "check_holder(paths(home), probe)",
                     f"_reject_other_checkout(paths(home), '{SOURCE_ID}', True, dry_run=True)",
+                    "dry_run_baseline(paths(home), 'owner read')",
                     "check_manifest_beside_runs(paths(home), replaced=True)",
                     "pending_runs(paths(home), replaced=True)",
                     "check_holder(paths(home), probe)",
                     "stop_for_pending_recovery([])",
-                    "dry_run_baseline(paths(home), 'owner read')",
                     "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None, "
                     "baseline='baseline')",
                 ],
@@ -372,7 +375,6 @@ class ExecuteTests(unittest.TestCase):
                     *self.prepared(),
                     *self.dry_run_checks(),
                     "stop_for_pending_recovery([])",
-                    "dry_run_baseline(paths(home), 'owner read')",
                     "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None, "
                     "baseline='baseline')",
                 ],
@@ -389,19 +391,20 @@ class ExecuteTests(unittest.TestCase):
 
     def test_a_dry_run_that_fails_names_the_dry_run(self) -> None:
         stopped = [*self.prepared(), *self.dry_run_checks(), "stop_for_pending_recovery([])"]
-        baseline = "dry_run_baseline(paths(home), 'owner read')"
+        # A refused plan is only as good as the home it read, so the dry run looks for a deployment before it says so.
+        looked_again = "refuse_a_deployment_meanwhile(paths(home), 'baseline')"
         deploy = "_deploy(paths(home), options, src, {'VALUE': 'configured'}, stdin, None, None, baseline='baseline')"
         cases: list[tuple[dict[str, Any], int, list[str], list[str]]] = [
             (
                 {"_deploy": DeployError("ERROR: refused", exit_code=3)},
                 3,
-                [*stopped, baseline, deploy],
+                [*stopped, deploy, looked_again],
                 ["", "ERROR: refused", ""],
             ),
             (
                 {"_deploy": OSError(13, "Access is denied", "C:/x/y")},
                 1,
-                [*stopped, baseline, deploy],
+                [*stopped, deploy, looked_again],
                 ["", "ERROR: Could not finish the dry run: C:/x/y: Access is denied", CHECK, HINT, ""],
             ),
             (

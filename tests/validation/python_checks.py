@@ -52,6 +52,7 @@ from git_client import (
     GLOBAL_VALUE_OPTIONS,
     GREP_VALUED_LONG,
     GREP_VALUED_SHORT,
+    dashed_subcommand,
 )
 from github_client import LIMIT_OPTIONS
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job
@@ -147,7 +148,7 @@ FORMAT_ROOTS = ("deployer", "tools", "tests", "skills", ".claude/skills", "deplo
 NOQA = re.compile(r"#\s*noqa\b", re.IGNORECASE)
 NOQA_WITH_REASON = re.compile(r"#\s*noqa:\s*[A-Z]+[0-9]+(?:\s*,\s*[A-Z]+[0-9]+)*\s+-\s+\S")
 # The codes a noqa comment names, separated by commas or spaces as ruff reads them.
-NOQA_CODES = re.compile(r"#\s*noqa:\s*((?:[A-Z]+[0-9]+[\s,]*)+)", re.IGNORECASE)
+NOQA_CODES = re.compile(r"#\s*noqa:\s*((?:(?a:[A-Z]+)[0-9]+[\s,]*)+)", re.IGNORECASE)
 # Function complexity and length take no noqa: a function over either ceiling is split instead.
 CEILING_CODES = frozenset({"C901", "PLR0915"})
 # The areas mypy checks in strict mode, which pyproject.toml's [tool.validation] mypy-strict lists. Every type-check
@@ -4814,8 +4815,12 @@ def _literal(node: ast.expr) -> object:
 def _git_words(elements: Sequence[ast.expr]) -> tuple[str, list[str | None]] | None:
     """The git subcommand a sequence of arguments starts, and every word after it, None for one known only at run
     time, or None when it starts none: the first string that is not git itself, an option of git's own, or that
-    option's value."""
+    option's value; or, for a first string that names git's dashed program, as git-ls-files, the subcommand git runs
+    it as, with none of git's own options before it. Both are read only as written, a stated limit no repository
+    code meets: a path to either or a name ending .exe, as /usr/bin/git or git-ls-files.exe, is taken for the
+    subcommand, a dashed one as its name with .exe, so it names no listing."""
     strings = [(element.value if isinstance(element, ast.Constant) else None) for element in elements]
+    first = next((place for place, value in enumerate(strings) if isinstance(value, str)), None)
     index = 0
     while index < len(strings):
         value = strings[index]
@@ -4823,7 +4828,8 @@ def _git_words(elements: Sequence[ast.expr]) -> tuple[str, list[str | None]] | N
             index += 2
             continue
         if isinstance(value, str) and value != "git" and not value.startswith("-"):
-            return value, [later if isinstance(later, str) else None for later in strings[index + 1 :]]
+            dashed = dashed_subcommand(value) if index == first else None
+            return dashed or value, [later if isinstance(later, str) else None for later in strings[index + 1 :]]
         index += 1
     return None
 
@@ -5152,12 +5158,20 @@ class _GitOutputs:
             else:
                 elements.append(argument)
         started = _git_words(elements)
-        # A call names git by its function, or by its first argument: the literal "git", or a name or attribute that
-        # says git, such as `run_tool([git, "--exec-path"])` given the path the locator found.
+        # A call names git by its function, or by its first argument: the literal "git", only as written, or a string
+        # that opens with git's dashed prefix, as "git-ls-files", whatever follows it, as "git-update-ref.exe", or a
+        # name or attribute that says git, such as `run_tool([git, "--exec-path"])` given the path the locator found. A
+        # path to git or to a dashed program, or "git.exe", is a stated limit no repository code meets: it names git
+        # only through the call's function.
         first = elements[0] if elements else None
+        literal = _literal(first) if first is not None else None
         named = names_git(node.func) or (
             first is not None
-            and (_literal(first) == "git" or (isinstance(first, ast.Name | ast.Attribute) and names_git(first)))
+            and (
+                literal == "git"
+                or (isinstance(literal, str) and dashed_subcommand(literal) is not None)
+                or (isinstance(first, ast.Name | ast.Attribute) and names_git(first))
+            )
         )
         if started is None:
             # A git call whose subcommand its arguments name only at run time, whatever their shape, as

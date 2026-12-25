@@ -59,8 +59,8 @@ deny decision for any call outside it:
 
 Parallel reviewers share one session, so the hook tells them apart by the `agent_id` Claude Code puts in the hook event
 of a subagent's tool call, and keeps each agent's claim in a file of its own in the folder `claims_location` names,
-which no reviewer can write: a folder named with the user's id that `private_folder.ensure` finds, before every read
-and write of a claim, to be one only the user owns and can write, so no other local account can remove a claim or plant
+which no reviewer can write: a folder `private_folder.ensure` finds, before every read and write of a claim, to be
+the user's own as that module judges one on each platform, so no other local account can remove a claim or plant
 one. A call is denied
 while it is not. A retry is a fresh agent that claims the same role through the retry's own prompt, which names a
 result file of its own. A claim records the attempt it was made at, the role's entry in `run.json`'s `attempts`, read

@@ -209,7 +209,7 @@ POWERSHELL_DOUBLE_QUOTES = frozenset('"\u201c\u201d\u201e')
 POWERSHELL_HEADER = re.compile(
     r"(?<![^\r\n\t\v\f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000)+,;{}])function"
     r"[\x00\r\n\t\v\f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+"
-    r"(?:(?:global|script|local|private):)?([A-Za-z_][\w-]*)",
+    r"(?:(?:global|script|local|private):)?([^\W\d][\w-]*)",
     re.IGNORECASE,
 )
 # A call: a dotted name, not itself an attribute of something else, followed by its opening parenthesis.
