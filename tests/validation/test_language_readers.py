@@ -433,3 +433,12 @@ class LanguageReaderFixtures(LanguageReaderCase):
         self.assertTrue(isinstance(tree, ast.Module))
         found = {family.name for _, _, family in spelled_families(tree)}
         self.assertLessEqual({"an ATX heading", "a fence prompt"}, found)
+
+
+def test_the_scope_check_that_reads_no_module_says_so() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"tools/test_reader.py": "X = 1\n", "README.md": "# x\n"})
+        assert unread_python(root, [root / "tools/test_reader.py", root / "README.md"]) == [
+            "no non-test Python module was read, so the language reader scope policy could not judge anything"
+        ]

@@ -444,6 +444,12 @@ def parse_python(path: Path) -> ast.Module:
     return parse_source(python_source(path), path.name)
 
 
+def nothing_read(what: str, policy: str) -> str:
+    """The line a policy reports in place of a pass when its listing, after its own filter, held nothing to read, since
+    a policy that read nothing found nothing: workarounds' empty_listing_problems holds each policy to it."""
+    return f"no {what} was read, so the {policy} policy could not judge anything"
+
+
 def python_trees(paths: Iterable[Path], root: Path, problems: list[str]) -> Iterator[tuple[Path, str, ast.Module]]:
     """Each Python file's path, its name relative to root, and its syntax tree; a file no policy can read is reported in
     problems by its name, and the policy goes on to the next."""

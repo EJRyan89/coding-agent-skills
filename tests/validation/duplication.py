@@ -36,6 +36,7 @@ from validation_support import (
     module_allowance,
     module_imports,
     module_statements,
+    nothing_read,
     python_source,
     python_trees,
     qualified_name,
@@ -2085,6 +2086,8 @@ def containment_problems(root: Path, files: list[Path]) -> list[str]:
     """Each containment test outside path_containment that no CONTAINMENT_ALLOWED entry sanctions."""
     problems: list[str] = []
     paths = [path for path in claim_files(root, files) if path.relative_to(root).as_posix() != PATH_CONTAINMENT]
+    if not paths:
+        return [nothing_read("non-test Python module under the claim roots", "containment")]
     for _, name, tree in python_trees(paths, root, problems):
         reader = _ContainmentReader(tree)
         found = [

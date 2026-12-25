@@ -168,3 +168,9 @@ def test_the_scope_check_holds_what_the_policy_reads_against_every_file_ruff_for
         f"the literal policy does not read {name}; add its root to the policy's scope, or state why it is left out"
         for name in unread
     ]
+
+
+def test_the_scope_check_that_reads_no_file_ruff_formats_says_so(tmp_path: Path) -> None:
+    assert unread_python(tmp_path, [tmp_path / "README.md"]) == [
+        "no file of a suffix ruff formats was read, so the literal scope policy could not judge anything"
+    ]

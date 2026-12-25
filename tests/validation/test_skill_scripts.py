@@ -3550,6 +3550,7 @@ class EntryPointRunnerTests(unittest.TestCase):
 
 STARTS_OUTSIDE = "outside its runner"
 UNREAD = "cannot read the program"
+NO_MODULE_READ = "no Python module was read, so the checker command policy could not judge anything"
 
 # Each module that starts a checker some way the policy must see, the problem it must report, and the forms it passes.
 CHECKER_ROWS: dict[str, tuple[str, str | None]] = {
@@ -3702,25 +3703,26 @@ CHECKER_ROWS: dict[str, tuple[str, str | None]] = {
         "NAME = 'Invoke-ScriptAnalyzer'\n",
         None,
     ),
+    # A suite, a suite's helper below tests/, and a fixture are not programs Validation runs, so the policy reads
+    # none of them, and a listing of one alone says it read nothing.
     "tests/validation/test_expected.py": (
         "import subprocess\n\ndef test_it():\n    subprocess.run(['shellcheck', 'x.sh'])\n",
-        None,
+        NO_MODULE_READ,
     ),
-    # A suite, a suite's helper below tests/, and a fixture are not programs Validation runs.
     "tests/test_program.py": (
         "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n\n"
         "def run(program):\n    subprocess.run([program])\n",
-        None,
+        NO_MODULE_READ,
     ),
     "tests/support/helper.py": (
         "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n\n"
         "def run(program):\n    subprocess.run([program])\n",
-        None,
+        NO_MODULE_READ,
     ),
     "tests/fixtures/sample/program.py": (
         "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n\n"
         "def run(program):\n    subprocess.run([program])\n",
-        None,
+        NO_MODULE_READ,
     ),
 }
 
@@ -3738,6 +3740,8 @@ class CheckerCommandFixtures(unittest.TestCase):
                 problems = self.problems({name: source})
                 if expected is None:
                     self.assertEqual([], problems)
+                elif expected == NO_MODULE_READ:
+                    self.assertEqual([expected], problems)
                 else:
                     self.assertTrue(problems, "the policy reported nothing")
                     self.assertTrue(all(problem.startswith(f"{name}:") for problem in problems), problems)
