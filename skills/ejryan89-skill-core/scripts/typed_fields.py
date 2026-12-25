@@ -88,11 +88,23 @@ def _ordered[T](values: Collection[T]) -> list[T]:
 class FieldReader:
     """Reads fields as their kinds, raising `error`, a `FieldError` class, for a value of another kind. An object's
     unknown fields are named, which the author of a file needs to find them; a reader built with `name_unknown` False,
-    for a file whose keys another party chooses, such as a model's result, counts them and quotes none."""
+    for a file whose keys another party chooses, such as a model's result, counts them and quotes none. A string a
+    refusal found is quoted when it is short, as `describe` gives it; a reader built with `quote_strings` False, for a
+    file whose values another party chooses, names its length alone, so no text that party wrote reaches the line the
+    refusal is printed on."""
 
-    def __init__(self, error: type[FieldError] = FieldError, *, name_unknown: bool = True) -> None:
+    def __init__(
+        self, error: type[FieldError] = FieldError, *, name_unknown: bool = True, quote_strings: bool = True
+    ) -> None:
         self.error = error
         self.name_unknown = name_unknown
+        self.quote_strings = quote_strings
+
+    def describe(self, value: object) -> str:
+        """What a value is, as `describe` gives it, a string by its length alone unless the reader quotes strings."""
+        if isinstance(value, str) and not self.quote_strings:
+            return _string_of(len(value))
+        return describe(value)
 
     def fail(self, path: str, expected: str, found: str) -> FieldError:
         return self.error(path, expected, found)
@@ -115,7 +127,7 @@ class FieldReader:
         expected = f"a {' '.join([*words, 'string'])}"
         expected = expected if maximum is None else f"{expected} of at most {maximum} characters"
         if not isinstance(value, str):
-            raise self.fail(path, expected, describe(value))
+            raise self.fail(path, expected, self.describe(value))
         if not empty and not value.strip():
             raise self.fail(path, expected, "an empty string" if not value else "a blank string")
         if single_line and value and value.splitlines() != [value]:
@@ -131,7 +143,7 @@ class FieldReader:
         takes a file named by Unicode whitespace alone, such as a no-break space. Every reader of a path a listing,
         a tree, or a result names takes it through here, never through `string`, which refuses a blank one."""
         if not isinstance(value, str) or not value:
-            raise self.fail(path, "a non-empty string", describe(value) if value != "" else "an empty string")
+            raise self.fail(path, "a non-empty string", self.describe(value) if value != "" else "an empty string")
         return value
 
     def integer(self, value: object, path: str, *, minimum: int | None = None, maximum: int | None = None) -> int:
@@ -144,9 +156,9 @@ class FieldReader:
         elif maximum is not None:
             expected = f"an integer of at most {maximum}"
         if type(value) is not int:
-            raise self.fail(path, expected, describe(value))
+            raise self.fail(path, expected, self.describe(value))
         if (minimum is not None and value < minimum) or (maximum is not None and value > maximum):
-            raise self.fail(path, expected, describe(value))
+            raise self.fail(path, expected, self.describe(value))
         return value
 
     def number(self, value: object, path: str) -> int | float:
@@ -154,11 +166,11 @@ class FieldReader:
         which JSON reads intact."""
         if (type(value) is int or type(value) is float) and _finite(value):
             return value
-        raise self.fail(path, "a finite number", describe(value))
+        raise self.fail(path, "a finite number", self.describe(value))
 
     def boolean(self, value: object, path: str) -> bool:
         if not isinstance(value, bool):
-            raise self.fail(path, "a boolean", describe(value))
+            raise self.fail(path, "a boolean", self.describe(value))
         return value
 
     def hex_digest(self, value: object, path: str, *lengths: int) -> str:
@@ -168,7 +180,7 @@ class FieldReader:
         sizes = " or ".join(str(length) for length in lengths)
         expected = f"a lowercase hexadecimal digest of {sizes} characters"
         if not isinstance(value, str):
-            raise self.fail(path, expected, describe(value))
+            raise self.fail(path, expected, self.describe(value))
         if len(value) not in lengths or any(character not in "0123456789abcdef" for character in value):
             found = _string_of(len(value))
             if len(value) in lengths:
@@ -181,7 +193,7 @@ class FieldReader:
         for option in allowed:
             if type(value) is type(option) and value == option:
                 return option
-        raise self.fail(path, f"one of {_names(_ordered(allowed))}", describe(value))
+        raise self.fail(path, f"one of {_names(_ordered(allowed))}", self.describe(value))
 
     @overload
     def array(
@@ -212,7 +224,7 @@ class FieldReader:
         expected = "a non-empty array" if nonempty else "an array"
         expected = expected if maximum is None else f"{expected} of at most {maximum} items"
         if not isinstance(value, list):
-            raise self.fail(path, expected, describe(value))
+            raise self.fail(path, expected, self.describe(value))
         if nonempty and not value:
             raise self.fail(path, expected, "an empty array")
         if maximum is not None and len(value) > maximum:
@@ -231,7 +243,7 @@ class FieldReader:
     ) -> dict[str, Any]:
         """An object; with `required`, one holding every required field and no field outside the two."""
         if not isinstance(value, dict):
-            raise self.fail(path, "an object", describe(value))
+            raise self.fail(path, "an object", self.describe(value))
         if required is None:
             if optional:
                 self._known(value, path, set(optional))
@@ -283,7 +295,7 @@ class FieldReader:
                 if exc.path != path:
                     raise
                 expected.append(exc.expected)
-        raise self.fail(path, " or ".join(expected), describe(value))
+        raise self.fail(path, " or ".join(expected), self.describe(value))
 
 
 def _finite(value: int | float) -> bool:

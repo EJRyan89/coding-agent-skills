@@ -3,7 +3,8 @@
 Each is defined once, here: its type, a `Literal` that mypy holds every value written to it against, and its members,
 a tuple in the order an error naming them lists them. The records, the configuration, the pipeline, and the readers of
 records import them from here. A value stays the string it names, so a record, a report, or a status line written
-with one is the same text it always was.
+with one is the same text it always was. `guard_runs`, the one rule that reads two of them, stands beside them, so the
+records and the pipeline that import them read the same rule.
 """
 
 from __future__ import annotations
@@ -52,3 +53,14 @@ LEDGER_STATES: dict[Disposition, LedgerState] = {
 # Code Workflow), by the bounded Copilot CLI host, or inline by the orchestrating session itself, one role at a time.
 DispatchMode = Literal["subagents", "copilot-host", "inline"]
 DISPATCH_MODES: tuple[DispatchMode, ...] = get_args(DispatchMode)
+
+# The runtime that started a review's reviewers, as its run state and its record's `review.runtime` say: the
+# configuration's `runtime` resolved, never `auto`.
+Runtime = Literal["claude-code", "codex", "copilot-cli"]
+RUNTIMES: tuple[Runtime, ...] = get_args(Runtime)
+
+
+def guard_runs(runtime: str, dispatch: str) -> bool:
+    """Whether the reviewer guard holds a run's roles: only on Claude Code, to a role dispatched as a native subagent,
+    one by one or by a Workflow. An inline role, the Copilot CLI host, and a Codex subagent run no guard."""
+    return runtime == "claude-code" and dispatch == "subagents"

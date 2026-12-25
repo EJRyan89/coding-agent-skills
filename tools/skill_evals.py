@@ -137,17 +137,20 @@ Each expectation is a statement over the record, checked here by script and neve
 rank SUGGESTION < SHOULD_FIX < MUST_FIX; `lines` lists the head lines a finding may be anchored at, any of them:
 
   {"kind": "finding", "path": P, "lines": [N, ...], "severity": S, "category": C, "source": R,
-   "cited": {"path": Q, "lines": [M, ...]}}
+   "cited": {"path": Q, "lines": [M, ...]}, "analyzer": A}
       a finding at P on one of the lines, at least as severe as S, and of category C, matched ignoring case, when
       `category` is given; a scenario whose manifest declares finding_categories names one of them; and raised by the
       reviewer R, one of those its `source` names, when `source` is given, so another reviewer's catch alone does not
       pass. A finding several reviewers raised keeps its most severe wording, so `source` shows R raised the finding,
       not that R alone rated it S. With `cited`, that same finding's `cited` names Q from one of the lines M, the code
-      a reviewer whose manifest sets cites says the finding is about, which may lie outside the diff
+      a reviewer whose manifest sets cites says the finding is about, which may lie outside the diff. With `analyzer`,
+      that same finding's analyzer coverage is A, one of the core's coverages; its tool and rule are not judged, since
+      a model may name a sibling rule correctly and the pipeline holds an available tool to the repository's
+      analyzer inventory
   {"kind": "finding", "at": [{"path": P, "lines": [N, ...]}, ...], "severity": S, ...}
       `at` in place of `path` and `lines`: a finding at any one of two places or more, on distinct paths, meets it,
-      held to the same severity, `category`, `source`, and `cited`, for a defect a reviewer may fairly anchor at any
-      file it passes through; each place is held on its own to the load's checks below
+      held to the same severity, `category`, `source`, `cited`, and `analyzer`, for a defect a reviewer may fairly
+      anchor at any file it passes through; each place is held on its own to the load's checks below
   {"kind": "no_finding_above", "severity": S, "paths": [P, ...], "lines": [N, ...], "source": R}
       no finding more severe than S on the paths, or on any path when `paths` is left out; with `lines`, which takes
       exactly one path, only on those lines of it, so a document may hold a more severe finding elsewhere; S is
@@ -423,17 +426,18 @@ is written in the results file as not run with a fixed
 phrase for its first reason, such as `timed out after 1800 seconds` or `denied 2 commands`, which names no path of the
 machine; the FAIL lines and the transcript keep the whole reason. --write reads the results table strictly before any
 run: the header, its separator, then rows of the header's columns, each naming a skill, and nothing else between the
-markers. Every other skill's row is written back as it was. A row's Runs cell is the runs of each scenario not marked
-as varying, or of every scenario when each is, and with more than one, each scenario's counts in By scenario end with
-the runs that passed every expectation, of the runs judged, as the citation's cells do; a marked scenario's always do,
-ending `; varies` inside the parentheses, as `2/3 (2/3 runs; varies)`, in the citation's cells too, a separator no
+markers. Every other skill's row is written back as it was. Each cell is written through ejryan89-skill-core's
+markdown_line, so no text a run recorded adds a cell or renders as markup, and evaluation_results reads it back as the
+text it encodes, as it reads a row written before cells were encoded. A row's Runs cell is the runs of each scenario not
+marked as varying, or of every scenario when each is, and with more than one, each scenario's counts in By scenario end
+with the runs that passed every expectation, of the runs judged, as the citation's cells do; a marked scenario's always
+do, ending `; varies` inside the parentheses, as `2/3 (2/3 runs; varies)`, in the citation's cells too, a separator no
 cell splits on; a run none of whose judged part ran, reviewers or a trigger scenario's sessions, is left out of both
-counts, as a scenario none of whose runs held a judgment is `not run`, except a by-name run's
-`resolved` judged on the session's calls alone, which counts as that run's one expectation, and makes a model none of
-whose reviewers ran a row whose Model ID is `none`. Such a run counts among the scenario's runs only when that
-`resolved` failed, as a run that failed, so a run that measured nothing of the reviewers never counts as one that
-passed. Several runs none of which counts read `(0/0 runs)`, so the cell still says the scenario ran several
-times.
+counts, as a scenario none of whose runs held a judgment is `not run`, except a by-name run's `resolved` judged on the
+session's calls alone, which counts as that run's one expectation, and makes a model none of whose reviewers ran a row
+whose Model ID is `none`. Such a run counts among the scenario's runs only when that `resolved` failed, as a run that
+failed, so a run that measured nothing of the reviewers never counts as one that passed. Several runs none of which
+counts read `(0/0 runs)`, so the cell still says the scenario ran several times.
 
 Exit status:
   0  no FAIL, FAILED, or DEPLOY_FAILED line

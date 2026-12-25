@@ -1,13 +1,16 @@
 """The one splitter of a file an author writes into its lines, breaking them only where the program that loads the
 file does.
 
-Every program that loads such a file breaks its lines at a carriage return, a line feed, or the pair of them, and
-nowhere else: YAML 1.2, which each runtime's parser reads a skill's or an agent's frontmatter by, reads every other
-character as text, the next line (U+0085) and the line and paragraph separators (U+2028, U+2029) included, which only
-YAML 1.1 broke at; CommonMark ends a line of Markdown, such as a CLAUDE.md, an AGENTS.md, or a memory, at the same
-three; and .NET's `TextReader.ReadLine`, through which MSBuild reads a solution file, breaks at the same three.
-`str.splitlines` also breaks at the vertical tab, the form feed, the file, group, and record separators, and those
-three, so a reader splitting with it would read a key, an import, or a project line the program never reads. A reader of
+Every program that loads such a file, but the one named below, breaks its lines at a carriage return, a line feed, or
+the pair of them, and nowhere else: YAML 1.2, which each runtime's parser reads a skill's or an agent's frontmatter by,
+reads every other character as text, the next line (U+0085) and the line and paragraph separators (U+2028, U+2029)
+included, which only YAML 1.1 broke at; CommonMark ends a line of Markdown, such as a CLAUDE.md, an AGENTS.md, or a
+memory, at the same three; and .NET's `TextReader.ReadLine`, through which MSBuild reads a solution file, breaks at the
+same three. `str.splitlines` also breaks at the vertical tab, the form feed, the file, group, and record separators, and
+those three, so a reader splitting with it would read a key, an import, or a project line the program never reads. One
+program reads a lone carriage return otherwise: Codex splits a SKILL.md's lines at LF and CRLF alone before its YAML
+parser reads the frontmatter, so frontmatter's `document_lines` refuses a frontmatter line a lone carriage return ends
+rather than read it as only YAML and Claude Code do. A reader of
 a file an author writes splits it with `text_lines`, never `str.splitlines`, or with `lines_and_breaks` where it rejoins
 the lines it keeps or finds where one starts in the text. The exceptions are the files whose program breaks a line
 elsewhere: an analyzer config, which the C# compiler breaks at more (`analyzer_config.py`), and a Bash script and a
@@ -75,7 +78,7 @@ def output_lines(output: str) -> list[str]:
 
 def program_lines(output: str) -> list[str]:
     """The lines of a program's output, split at LF alone as `output_lines` splits them, each without the CR before
-    its LF that Windows writes."""
+    its LF that Windows writes, and the last without a CR that ends the output with no LF after it."""
     return [line.removesuffix("\r") for line in output_lines(output)]
 
 

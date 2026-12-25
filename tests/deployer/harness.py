@@ -227,6 +227,8 @@ def _tree_state(root: Path, walked: set[Path], unreadable: Mapping[Path, str]) -
                                 for key, value in _tree_state(target, walked, unreadable).items()
                             }
                         )
+                    elif not stat.S_ISREG(mode := target.stat().st_mode):
+                        state[relative] += f" special {stat.S_IFMT(mode):o}"
                     else:
                         state[relative] += f" file {hashlib.sha256(_READ_BYTES(target)).hexdigest()}"
             elif name in files and not stat.S_ISREG(mode := os.lstat(path).st_mode):
@@ -285,6 +287,18 @@ def install_entry(item: str, staged_hash: str, root: str = "") -> dict[str, Any]
         "from": f"{staging}/{item}",
         "to": f"{prefix}/{item}",
         "staged_hash": staged_hash,
+    }
+
+
+def delete_entry(item: str, files: dict[str, str], at: str = "", root: str = "") -> dict[str, Any]:
+    """The journal entry a run writes before it renames a copy of item it judged its own to its deletion name `at`,
+    by default .<item>.deploying-del, with each file's hash by its relative path."""
+    return {
+        "op": "delete",
+        **({"root": root} if root else {}),
+        "item": item,
+        "at": at or f".{item}.deploying-del",
+        "files": files,
     }
 
 

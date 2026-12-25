@@ -26,10 +26,12 @@ never taken for an admitted one.
 
 Asking never leaves the path's own text or reaches past it: a key asks only the directories it reaches from the anchor
 without following a symbolic link or junction, never the path's last name, and nothing under a network or device
-anchor, a path that starts with two separators, so it contacts no host and no link leads it elsewhere. A name below
-the last directory asked takes that directory's answer, as a path that does not exist yet is created there. Where no
-directory answers, as under a network share, a key folds case, the answer that refuses more names as one, while
-`same_parts` compares the names there as written, the answer that admits less, since a share may keep case.
+anchor, a path that starts with two separators, so no link leads it elsewhere and it contacts no host through such an
+anchor. A network share mounted under a directory, as macOS and Linux mount one, is a directory like any other and is
+asked. A name below the last directory asked takes that directory's answer, as a path that does not exist yet is
+created there. Where no directory answers, as under a network anchor, a key folds case, the answer that refuses more
+names as one, while `same_parts` compares the names there as written, the answer that admits less, since a share may
+keep case.
 
 By default the key is lexical: `..` is folded by text and no link in the path is followed, so it decides before
 anything opens the path; with `resolve`, every link is followed first, so a path and a link to it are one. With
@@ -37,7 +39,8 @@ anything opens the path; with `resolve`, every link is followed first, so a path
 the rewriting Windows' own path parsing adds, such as dropping a name's trailing dots and spaces, so a check that must
 judge exactly the path it was given, as the reviewer guard does, compares that.
 
-`name_key` is the form a single name is compared in within a directory, and `same_parts` compares two paths' parts as
+`name_key` is the form a single name is compared in within a directory, `name_matches` matches a name a listing of
+a directory gives against a glob pattern as that directory compares names, and `same_parts` compares two paths' parts as
 written, folded as the directories of the second, trusted path compare them, which `path_containment.within` and the
 reviewer guard's exact-spelling match use so that the path being judged is never itself asked. `same_parts` folds only
 ASCII letters by itself, which the probe in `folds_case` has shown the directory folds; two parts that differ in the
@@ -54,6 +57,7 @@ the Kelvin sign apart from `K`, which a key merges, as APFS, comparing names in 
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import stat
 import string
@@ -135,6 +139,18 @@ def name_key(name: str, directory: str | os.PathLike[str] | None = None) -> str:
     if directory is not None:
         return fold(name, folds_case(directory))
     return unicodedata.normalize("NFC", unicodedata.normalize("NFD", name).casefold())
+
+
+def name_matches(name: str, pattern: str, directory: str | os.PathLike[str]) -> bool:
+    """Whether `name`, an entry a listing of `directory` gives, matches the glob `pattern` of one name, `*`, `?`, and
+    `[...]` as `fnmatch.fnmatchcase` reads them, compared as the directory's file system compares names: both folded
+    one letter to one letter by `fold` where `folds_case` says it folds case, and both as written where it does not,
+    composed to NFC either way. So `*.md` matches `Notes.MD` on NTFS and on macOS's default APFS, and only `Notes.md`
+    on a case-sensitive file system, whatever the platform; `fnmatch.fnmatch`, which folds through
+    `os.path.normcase`, folds on Windows alone. A pattern of names a program of this repository writes itself is
+    matched with `fnmatch.fnmatchcase` instead, which answers the same on every machine."""
+    folds = folds_case(directory)
+    return fnmatch.fnmatchcase(fold(name, folds), fold(pattern, folds))
 
 
 def opens_as(path: Path, name: str) -> bool:

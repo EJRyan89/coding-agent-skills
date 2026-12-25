@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import evaluation_results
 from evaluation_results import TableError, measured_scenarios
+from markdown_literal import markdown_line
 
 
 def table(*rows: str) -> str:
@@ -75,9 +76,28 @@ def test_a_table_not_as_written_is_refused_never_read_as_nothing_measured(text: 
         measured_scenarios(text, "a")
 
 
-def test_a_cell_holding_an_escaped_pipe_is_one_cell_and_a_line_without_borders_is_no_row() -> None:
-    assert evaluation_results.cells("| a \\| b | c |") == ["a \\| b", "c"]
+def test_a_cell_reads_back_as_the_text_markdown_line_wrote_and_a_line_without_borders_is_no_row() -> None:
+    written = [markdown_line(text) for text in ("review-prs", "a | b \\ c <!-- d -->", "8/8, one 1/1")]
+    assert evaluation_results.cells(f"| {' | '.join(written)} |") == [
+        "review-prs",
+        "a | b \\ c <!-- d -->",
+        "8/8, one 1/1",
+    ]
     assert evaluation_results.cells("a | b") is None
+
+
+def test_a_row_written_before_cells_were_encoded_reads_as_the_text_its_writer_escaped() -> None:
+    # The committed rows escaped a pipe with a backslash and nothing else, which the encoded form never writes.
+    assert evaluation_results.cells("| a \\| b | review-prs | 8/8 |") == ["a | b", "review-prs", "8/8"]
+
+
+def test_a_scenario_is_measured_in_a_row_written_encoded_as_in_one_written_before() -> None:
+    encoded = [markdown_line(cell) for cell in ("a", "haiku", "id", "high", "none", "1/1", "1", "one-x 1/1", "id")]
+    text = table(
+        f"| {' | '.join(encoded)} | 1.0 | 2026-01-01 |",
+        "| a | sonnet | id | high | none | 1/1 | 1 | two-y 1/1 | id | 1.0 | 2026-01-01 |",
+    )
+    assert measured_scenarios(text, "a") == {"one-x", "two-y"}
 
 
 def test_a_refused_row_holding_a_quote_and_a_backslash_is_named_as_written_on_one_line() -> None:

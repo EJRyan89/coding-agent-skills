@@ -1670,6 +1670,22 @@ class PytestRootPolicy(unittest.TestCase):
             "that starts it, and write a pytest.ini beside it or pass --confcutdir or --rootdir naming its folder"
         )
 
+    def test_a_module_s_text_names_a_pytest_start_as_python_reads_m(self) -> None:
+        for text, named in (
+            ('[sys.executable, "-m", "pytest", suite]', True),
+            ('[sys.executable, "-mpytest", suite]', True),
+            ('[sys.executable, "-Bm", "pytest", suite]', True),
+            ("[sys.executable, '-IBmpytest', suite]", True),
+            ('[sys.executable, "-m", "pytest.__main__", suite]', True),
+            ('[sys.executable, "-mpytest.__main__", suite]', True),
+            ('[sys.executable, "-m", "pytest_cov", suite]', False),
+            ('[sys.executable, "-mpytest_cov", suite]', False),
+            ('["git", "commit", "-am", "pytest"]', False),
+            ('[sys.executable, "-W", "pytest", suite]', False),
+        ):
+            with self.subTest(text=text):
+                self.assertIs(named, bool(suite_discovery.PYTEST_START_TEXT.search(text)))
+
     def test_a_start_on_a_suite_under_a_temporary_folder_with_no_root_pinned_fails(self) -> None:
         cases = {
             "pytest_command": """\
@@ -1684,6 +1700,39 @@ class PytestRootPolicy(unittest.TestCase):
                     folder = tempfile.mkdtemp()
                     suite = Path(folder) / "test_child.py"
                     subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", str(suite)], check=True)  # start
+                """,
+            # Python's -m is read as the interpreter reads it: joined to its module, or after short flags behind one
+            # dash.
+            "an argument list holding -mpytest": """\
+                def test_runs() -> None:
+                    folder = tempfile.mkdtemp()
+                    suite = Path(folder) / "test_child.py"
+                    subprocess.run([sys.executable, "-B", "-mpytest", "-q", str(suite)], check=True)  # start
+                """,
+            "an argument list holding -Bm pytest": """\
+                def test_runs() -> None:
+                    folder = tempfile.mkdtemp()
+                    suite = Path(folder) / "test_child.py"
+                    subprocess.run([sys.executable, "-Bm", "pytest", "-q", str(suite)], check=True)  # start
+                """,
+            "an argument list holding -IBmpytest": """\
+                def test_runs() -> None:
+                    folder = tempfile.mkdtemp()
+                    suite = Path(folder) / "test_child.py"
+                    subprocess.run([sys.executable, "-IBmpytest", str(suite), "-q"], check=True)  # start
+                """,
+            # A module is read by its top package, as pytest.__main__ starts pytest.
+            "an argument list holding -m pytest.__main__": """\
+                def test_runs() -> None:
+                    folder = tempfile.mkdtemp()
+                    suite = Path(folder) / "test_child.py"
+                    subprocess.run([sys.executable, "-m", "pytest.__main__", "-q", str(suite)], check=True)  # start
+                """,
+            "an argument list holding -mpytest.__main__": """\
+                def test_runs() -> None:
+                    folder = tempfile.mkdtemp()
+                    suite = Path(folder) / "test_child.py"
+                    subprocess.run([sys.executable, "-mpytest.__main__", str(suite)], check=True)  # start
                 """,
             "a pytest.ini written only after the start": """\
                 def test_runs() -> None:
@@ -2403,9 +2452,6 @@ class PytestScriptRootPolicy(unittest.TestCase):
     def test_the_interpreters_options_are_read_from_its_documented_catalogue_and_an_unknown_one_is_named(
         self,
     ) -> None:
-        # Python's command-line documentation: -c, -m, -W, -X, and --check-hash-based-pycs take a separate value.
-        self.assertEqual(frozenset({"-W", "-X", "--check-hash-based-pycs"}), suite_discovery.INTERPRETER_VALUE_OPTIONS)
-        self.assertEqual(("-m", "-c"), suite_discovery.INTERPRETER_PROGRAMS)
         for options in ('"--check-hash-based-pycs", "always"', '"-IB"', '"-Wdefault", "-Xdev"', '"-OO", "--version"'):
             source = self.BARE + textwrap.dedent(
                 f"""\

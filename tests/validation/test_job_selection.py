@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "malformed_input"))
 
 import change_scan
 import executable_locator
+import file_presence
 import job_selection
 import reader_scan
 from git_client import MISSING_GIT, GitError, GitResult
@@ -62,6 +63,7 @@ from job_selection import (
     suites_naming,
 )
 from suite_discovery import regression_suites
+from suite_names import is_suite_name
 from validation_support import REPOSITORY_ROOT, relative, repository_files
 
 from deployer import platform_support
@@ -1052,6 +1054,22 @@ class ChangedSelectionFixtures(unittest.TestCase):
                 direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
                 self.assertIn(CROSS_SKILL_SUITE, {relative(suite) for suite in direct})
 
+    def test_every_validation_program_the_cross_skill_suite_reads_reaches_it(self) -> None:
+        # The row is held to the suite's own globs, tests/*.py and tests/validation/*.py, from which its walk of what
+        # Validation runs, for a model it must never start, takes every module but the suites.
+        modules = [
+            relative(path)
+            for path in [
+                *file_presence.matching(REPOSITORY_ROOT / "tests", "*.py"),
+                *file_presence.matching(REPOSITORY_ROOT / "tests" / "validation", "*.py"),
+            ]
+            if not is_suite_name(path.name)
+        ]
+        self.assertIn("tests/known_failure_issues.py", modules)
+        for module in [*modules, "tests/new_program.py"]:
+            with self.subTest(module=module):
+                self.assertIn(CROSS_SKILL_SUITE, reached_suite_patterns([module]))
+
     def test_a_change_to_audit_skill_s_scripts_selects_the_cross_skill_suite_that_runs_its_review_input(self) -> None:
         # The cross-skill suite runs audit-skill's review_input.py, and through it skill_inventory.py, as core's suite
         # condition, a process it imports nothing of, so it reaches them by naming each, narrow and wide runs alike.
@@ -1077,6 +1095,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "skills/repo-cleanup/scripts/new_reader.py",
             ".claude/skills/implement-change/scripts/new_reader.py",
             "tests/validation/new_policy.py",
+            "tests/new_program.py",
         ):
             with self.subTest(path=path):
                 self.assertLessEqual(scans, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
@@ -1148,7 +1167,10 @@ class ChangedSelectionFixtures(unittest.TestCase):
             ),
             ("tests/validation", {"tests/test_run_validation.py"}),
         ):
-            modules = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in (REPOSITORY_ROOT / folder).glob("*.py")]
+            modules = [
+                path.relative_to(REPOSITORY_ROOT).as_posix()
+                for path in file_presence.matching(REPOSITORY_ROOT / folder, "*.py")
+            ]
             self.assertTrue(modules)
             for module in modules:
                 with self.subTest(module=module):
@@ -1196,9 +1218,9 @@ class ChangedSelectionFixtures(unittest.TestCase):
         suite = "tests/audit-skill/test_audit_skill_runtime_needs.py"
         folders = [path.parent for path in (REPOSITORY_ROOT / "skills").glob("*/SKILL.md")]
         read = [
-            *(path for folder in folders for path in folder.rglob("*") if path.is_file()),
-            *(REPOSITORY_ROOT / "deploy-meta").glob("*.json"),
-            *(REPOSITORY_ROOT / "agents").glob("*.md"),
+            *(path for folder in folders for path in file_presence.matching(folder, "**/*") if path.is_file()),
+            *file_presence.matching(REPOSITORY_ROOT / "deploy-meta", "*.json"),
+            *file_presence.matching(REPOSITORY_ROOT / "agents", "*.md"),
         ]
         self.assertTrue(any(path.parent.name == "references" for path in read))
         for path in read:
@@ -1247,10 +1269,14 @@ class ChangedSelectionFixtures(unittest.TestCase):
             for path in root.glob("*/SKILL.md")
         ]
         read = [
-            *(path for folder in folders for path in folder.rglob("*") if path.is_file()),
-            *(REPOSITORY_ROOT / "deploy-meta").glob("*.json"),
-            *(REPOSITORY_ROOT / "agents").glob("*.md"),
-            *(path for path in (REPOSITORY_ROOT / "docs" / "runtime-prompts").rglob("*") if path.is_file()),
+            *(path for folder in folders for path in file_presence.matching(folder, "**/*") if path.is_file()),
+            *file_presence.matching(REPOSITORY_ROOT / "deploy-meta", "*.json"),
+            *file_presence.matching(REPOSITORY_ROOT / "agents", "*.md"),
+            *(
+                path
+                for path in file_presence.matching(REPOSITORY_ROOT / "docs" / "runtime-prompts", "**/*")
+                if path.is_file()
+            ),
         ]
         self.assertTrue(any(relative(path).startswith(".claude/skills/") for path in read))
         self.assertTrue(any(relative(path).startswith("docs/runtime-prompts/") for path in read))
@@ -1270,28 +1296,33 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "skills/repo-cleanup/scripts/new_mod.py",
             ".claude/skills/implement-change/scripts/new_mod.py",
             "tests/validation/new_policy.py",
+            "tests/new_program.py",
         ):
             with self.subTest(path=path):
                 self.assertIn(suite, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
                 direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
                 self.assertIn(suite, {relative(found) for found in direct})
                 self.assertNotIn(suite, reached_suite_patterns([path], whole_tree=False))
-        for path in ("docs/guide.md", "skills/repo-cleanup/SKILL.md", "tests/tools/new_helper.py"):
+        # A helper below tests/ reaches it too, since a pattern whose * crosses folders cannot tell a program directly
+        # under tests/ from one below it.
+        for path in ("docs/guide.md", "skills/repo-cleanup/SKILL.md"):
             with self.subTest(path=path):
                 self.assertNotIn(suite, reached_suite_patterns([path]))
         # The gate's whole suite, which its row does not add, is left to what imports or names a change.
         self.assertNotIn("tests/tools/test_mutation_gate.py", reached_suite_patterns(["skills/a/scripts/new_mod.py"]))
 
     def test_every_module_the_sanction_table_suite_reads_reaches_it(self) -> None:
-        # The row is held to the suite's own walk of its four folders, and the policies' folder, read here as they are.
+        # The row is held to the suite's own walk of its folders, the programs' and the policies' among them, read here
+        # as they are.
         suite = "tests/tools/test_mutation_gate_sanctions.py"
         modules = [
             *(
                 path
                 for folder in ("deployer", "tools", "skills", ".claude/skills")
-                for path in (REPOSITORY_ROOT / folder).rglob("*.py")
+                for path in file_presence.matching(REPOSITORY_ROOT / folder, "**/*.py")
             ),
-            *(REPOSITORY_ROOT / "tests" / "validation").glob("*.py"),
+            *file_presence.matching(REPOSITORY_ROOT / "tests", "*.py"),
+            *file_presence.matching(REPOSITORY_ROOT / "tests" / "validation", "*.py"),
         ]
         self.assertTrue(modules)
         for module in modules:
@@ -1316,7 +1347,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
         # The rows are held to each suite's own walk of its folder, read here as they read it.
         for path, suite in FIXTURE_SAMPLES:
             folder = REPOSITORY_ROOT.joinpath(*path.split("/")[:3])
-            fixtures = [found for found in folder.rglob("*") if found.is_file()]
+            fixtures = [found for found in file_presence.matching(folder, "**/*") if found.is_file()]
             self.assertTrue(fixtures, folder)
             for fixture in fixtures:
                 with self.subTest(path=relative(fixture)):
@@ -1369,7 +1400,10 @@ class ChangedSelectionFixtures(unittest.TestCase):
     def test_every_module_the_validation_module_suite_reads_reaches_it(self) -> None:
         # The row is held to the suite's own globs, tests/*.py and tests/validation/*.py.
         suite = "tests/tools/test_mutation_gate_validation_modules.py"
-        modules = [*(REPOSITORY_ROOT / "tests").glob("*.py"), *(REPOSITORY_ROOT / "tests" / "validation").glob("*.py")]
+        modules = [
+            *file_presence.matching(REPOSITORY_ROOT / "tests", "*.py"),
+            *file_presence.matching(REPOSITORY_ROOT / "tests" / "validation", "*.py"),
+        ]
         self.assertTrue(modules)
         for module in modules:
             with self.subTest(module=relative(module)):
