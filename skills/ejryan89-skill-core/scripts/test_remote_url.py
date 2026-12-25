@@ -32,13 +32,20 @@ PLANTED = "SECRETTOK"
         ("file://user:SECRETTOK@host/srv/r", "file://<credentials>@host/srv/r"),
         # A remote helper's <transport>:: before the address.
         ("persistent-https::https://user:SECRETTOK@host/x", "persistent-https::https://<credentials>@host/x"),
+        # Extra slashes before the userinfo, which git's HTTP transport skips, sending the credentials to the host.
+        ("https:///user:SECRETTOK@host/o/r", "https://<credentials>@host/o/r"),
+        ("HTTP:///SECRETTOK@host/o/r", "HTTP://<credentials>@host/o/r"),
+        ("https:/user:SECRETTOK@host/o/r", "<credentials>@host/o/r"),
         # No path after the host.
         ("https://user:SECRETTOK@host", "https://<credentials>@host"),
         # A password holding a raw character that ends an authority, or a second @: the last @ ends the userinfo.
         ("https://user:SEC@RETTOK@host/o/r", "https://<credentials>@host/o/r"),
         ("https://user:SEC/RETTOK@host/o/r", "https://<credentials>@host/o/r"),
-        ("https://user:SEC?RETTOK@host/o/r", "https://<credentials>@host/o/r"),
-        ("https://user:SEC#RETTOK@host/o/r", "https://<credentials>@host/o/r"),
+        # A ? or # before the last @ may start a query that holds the @, or be a password's own, so nothing is kept.
+        ("https://user:SEC?RETTOK@host/o/r", "https://<redacted>"),
+        ("https://user:SEC#RETTOK@host/o/r", "https://<redacted>"),
+        ("https://host/o/r?email=a@b&token=SECRETTOK", "https://<redacted>"),
+        ("https://u:SECRETTOK@host/o/r#a@b?token=SECRETTOK", "https://<redacted>"),
         # A line break or a control character inside the userinfo is gone with it, before any flattening.
         ("https://user:SEC\nRETTOK@host/o/r", "https://<credentials>@host/o/r"),
         ("https://user:SEC\x1b[2JRETTOK@host/o/r", "https://<credentials>@host/o/r"),
@@ -73,6 +80,7 @@ def test_each_form_s_credentials_are_redacted(url: str, expected: str) -> None:
         "/srv/repo?x#y",
         "file:///srv/repo",
         "file:///srv/a@b/repo",
+        "FILE:///srv/a@b/repo",
         "../repo",
         "",
     ],
@@ -88,7 +96,7 @@ def test_a_url_or_path_with_nothing_to_redact_is_printed_as_it_is(url: str) -> N
         ("https://host/o/r@v", "https://<credentials>@v"),
         ("C:\\a@b\\repo", "<credentials>@b\\repo"),
         ("./a@b/repo", "<credentials>@b/repo"),
-        ("https://host?x@y/r", "https://<credentials>@y/r"),
+        ("https://host?x@y/r", "https://<redacted>"),
         # A raw ? in a URL's path starts what is printed as its query.
         ("https://host/o/what?/r", "https://host/o/what?<redacted>"),
     ],

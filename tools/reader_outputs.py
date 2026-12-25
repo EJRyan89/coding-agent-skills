@@ -357,7 +357,16 @@ def claude_imports_output(text: str) -> list[str]:
 # remote_url.redacted: each scheme a remote is reached by, and the scp-like form, with each userinfo, raw characters
 # inside a password included, before each kind of host and tail; then the paths and authority-less URLs it leaves as
 # they are, or loses text of.
-URL_SCHEMES = ("https://", "http://", "ssh://", "git+ssh://", "ftps://", "file://", "persistent-https::https://")
+URL_SCHEMES = (
+    "https://",
+    "https:///",
+    "http://",
+    "ssh://",
+    "git+ssh://",
+    "ftps://",
+    "file://",
+    "persistent-https::https://",
+)
 URL_USERINFO = {
     "no userinfo": "",
     "a user": "user@",
@@ -369,7 +378,15 @@ URL_USERINFO = {
     "a raw # in the token": "user:TO#KEN@",
     "a line break in the token": "user:TO\nKEN@",
 }
-URL_TAILS = ("host/o/r", "host:22/o/r.git", "host", "host/o/r?t=TOKEN", "host/o/r#TOKEN", "host/o/r?a=TOKEN#TOKEN")
+URL_TAILS = (
+    "host/o/r",
+    "host:22/o/r.git",
+    "host",
+    "host/o/r?t=TOKEN",
+    "host/o/r#TOKEN",
+    "host/o/r?a=TOKEN#TOKEN",
+    "host/o/r?a=x@y&t=TOKEN",
+)
 URL_PATHS = (
     "/srv/a@b/repo",
     "/srv/repo?x#y",
@@ -402,7 +419,7 @@ def remote_url_grid() -> dict[str, str]:
 def remote_url_output(text: str) -> list[str]:
     """The URL as redacted prints it, and whether any part of the planted token survives."""
     shown = remote_url.redacted(text)
-    return [as_json(shown)] + (["KEEPS TOKEN"] if "TOKEN" in shown or "KEN" in shown else [])
+    return [as_json(shown)] + (["the token stays"] if "TOKEN" in shown or "KEN" in shown else [])
 
 
 AUDIT_AI_CONFIG_SCRIPTS = "skills/audit-ai-config/scripts/"
