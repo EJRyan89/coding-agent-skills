@@ -42,12 +42,14 @@ import cleanup_policy
 import csharp_layout
 import dashboard_pipeline
 import dotnet_format_targets
+import dotnet_process
 import flag_review_finding
 import frontmatter
 import github_activity_report
 import mcp_handshake
 import memory_audit
 import msbuild_conditions
+import msbuild_packages
 import msbuild_reader
 import registry_policy
 import repo_cleanup
@@ -56,7 +58,6 @@ import review_guard
 import review_input
 import review_insights
 import review_synthesis
-import run_dotnet_format
 import skill_inventory
 import update_pr_dashboard
 from github_client import CommandResult
@@ -383,7 +384,9 @@ def _deployed_skill_files(path: Path) -> object:
 
 
 # MSBuild's evaluation of a project with -getItem, as `dotnet msbuild` prints it.
-MSBUILD_ITEMS = json.dumps({"Items": {"PackageReference": [{"Identity": csharp_layout.PACKAGE, "Version": "4.0.0"}]}})
+MSBUILD_ITEMS = json.dumps(
+    {"Items": {"PackageReference": [{"Identity": msbuild_packages.PACKAGE, "Version": "4.0.0"}]}}
+)
 
 
 def _evaluated_reference(path: Path) -> object:
@@ -391,8 +394,8 @@ def _evaluated_reference(path: Path) -> object:
         output = path.read_bytes()
     except OSError as error:
         raise NotText(f"{type(error).__name__}: {error}") from error
-    services = run_dotnet_format.Services(run=lambda arguments, cwd, timeout: run_dotnet_format.Completed(0, output))
-    found = csharp_layout.evaluated_reference(path.parent, path.parent / "Example.csproj", services)
+    services = dotnet_process.Services(run=lambda arguments, cwd, timeout: dotnet_process.Completed(0, output))
+    found = msbuild_packages.evaluated_reference(path.parent, path.parent / "Example.csproj", services)
     if isinstance(found, str):
         raise Refused(found)
     return found
@@ -903,7 +906,7 @@ READERS = [
         accepts={"wrong_type:sources.example/source.skills.example": "a skill's entry is looked up by its name alone"},
     ),
     Reader(
-        "csharp_layout.evaluated_reference",
+        "msbuild_packages.evaluated_reference",
         "json",
         MSBUILD_ITEMS.encode(),
         _evaluated_reference,

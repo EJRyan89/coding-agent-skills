@@ -2795,7 +2795,7 @@ def _catches_interrupt(handler: ast.ExceptHandler, resolver: CallableResolver) -
 
 class _ConstantsFinder:
     """Finds the constants of a module a skill's script imports by its dotted name, as Python's import finds it from
-    _import_folders, each module read once a run; None for one it does not find or cannot parse, whose names are
+    import_folders, each module read once a run; None for one it does not find or cannot parse, whose names are
     unread."""
 
     def __init__(self, root: Path) -> None:
@@ -2814,7 +2814,7 @@ class _ConstantsFinder:
 
     def locator(self, folder: PurePosixPath) -> exit_constants.Locate:
         """The locator for a script in `folder`, relative to the root."""
-        folders = _import_folders(self.root, folder)
+        folders = import_folders(self.root, folder)
 
         def locate(dotted: str) -> exit_constants.ModuleConstants | None:
             relative = PurePosixPath(*dotted.split("."))
@@ -3083,7 +3083,7 @@ class _PassedPrints:
         return passed
 
 
-def _import_folders(root: Path, folder: PurePosixPath) -> list[PurePosixPath]:
+def import_folders(root: Path, folder: PurePosixPath) -> list[PurePosixPath]:
     """The folders a skill's script imports a module from by its bare name, in the order Python finds it: the script's
     own folder, ejryan89-skill-core's scripts, which every dependent puts on its path, and the scripts of each skill
     its skill_deps reach."""
@@ -3096,13 +3096,13 @@ def _import_folders(root: Path, folder: PurePosixPath) -> list[PurePosixPath]:
 def _passed_prints(root: Path, modules: Sequence[tuple[str, ast.Module, CallableResolver]]) -> dict[str, _PassedPrints]:
     """Each module's passed prints by its name, each parameter a call in another module passes print seeded, read
     again until no module seeds a parameter of another's it had not. A module another names by its stem is the one
-    the first of _import_folders holding that stem holds, or, where none does, each module of that stem."""
+    the first of import_folders holding that stem holds, or, where none does, each module of that stem."""
     readers = {name: _PassedPrints(tree, resolver, name) for name, tree, resolver in modules}
     placed = {(reader.folder, reader.stem): reader for reader in readers.values()}
     by_stem: dict[str, list[_PassedPrints]] = defaultdict(list)
     for reader in readers.values():
         by_stem[reader.stem].append(reader)
-    folders = {folder: _import_folders(root, folder) for folder in {reader.folder for reader in readers.values()}}
+    folders = {folder: import_folders(root, folder) for folder in {reader.folder for reader in readers.values()}}
 
     def importer(reader: _PassedPrints) -> Callable[[str], Sequence[_PassedPrints]]:
         def imported(stem: str) -> Sequence[_PassedPrints]:

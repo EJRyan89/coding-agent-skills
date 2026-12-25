@@ -26,11 +26,13 @@ import skill_inventory
 from frontmatter import FrontmatterError
 from skill_grants import (
     GRANTS_DOC,
+    REPOSITORY_CODE_TOOLS,
     REPOSITORY_TOOL_COMMAND,
     description_problems,
     repository_code_declaration_problems,
     repository_skill_files,
     repository_skill_problems,
+    repository_tool_problems,
     root_option_problems,
     skill_grant_problems,
     status_line_problems,
@@ -1128,6 +1130,138 @@ def test_repository_code_declarations_refuse_imports_lookups_and_shadowed_calls_
     assert [
         f"{name}: declares RUNS_REPOSITORY_CODE but starts no process; remove the declaration"
     ] == repository_code_declaration_problems(tmp_path)
+
+
+# An entry point's opening and closing, as every entry point of a skill holds them.
+ENTRY_HEAD = "from console import run_main\n\n\ndef main() -> int:\n    return 0\n\n\n"
+ENTRY_TAIL = 'if __name__ == "__main__":\n    run_main(main)\n'
+STARTER = "import subprocess\n\n\ndef run(command: list[str]) -> None:\n    subprocess.run(command)\n"
+MARKED = {"dotnet": "its host runs the SDK the repository picks"}
+DECLARED = 'RUNS_REPOSITORY_CODE = "starts dotnet"\n'
+
+
+def test_the_tools_marked_as_running_repository_code_are_the_dotnet_programs() -> None:
+    # Pinned against literals: a mark dropped from deployer/tools.py would let an entry point that starts the tool be
+    # granted, and a tool marked anew holds every entry point that names it to the declaration.
+    assert set(REPOSITORY_CODE_TOOLS) == {"dotnet", "dotnet-format"}
+    assert all(REPOSITORY_CODE_TOOLS.values())
+
+
+def tool_problems(tmp_path: Path, files: dict[str, str]) -> list[str]:
+    write_fixture_tree(tmp_path, files)
+    return repository_tool_problems(tmp_path, MARKED)
+
+
+def test_an_entry_point_that_names_a_marked_tool_and_starts_a_program_through_another_module_must_declare(
+    tmp_path: Path,
+) -> None:
+    # The command is built in one module and started in another, as dotnet-format's scripts build theirs; the entry
+    # point runs with both, so it may start the tool, whose start runs the repository's code.
+    builder = 'COMMAND = ["dotnet", "msbuild"]\n'
+    files = {
+        "skills/a/scripts/check.py": f"import build\nimport runner\n{ENTRY_HEAD}{ENTRY_TAIL}",
+        "skills/a/scripts/build.py": builder,
+        "skills/a/scripts/runner.py": STARTER,
+    }
+    assert tool_problems(tmp_path, files) == [
+        "skills/a/scripts/check.py: starts a program, and skills/a/scripts/build.py names dotnet, whose start runs"
+        f" code the target repository names ({MARKED['dotnet']}); declare RUNS_REPOSITORY_CODE so no grant covers it"
+    ]
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(
+            {
+                "skills/a/scripts/check.py": f"import build\nimport runner\n{DECLARED}{ENTRY_HEAD}{ENTRY_TAIL}",
+                "skills/a/scripts/build.py": 'COMMAND = ("dotnet", "msbuild")\n',
+                "skills/a/scripts/runner.py": STARTER,
+            },
+            id="declared",
+        ),
+        pytest.param(
+            {
+                "skills/a/scripts/graph.py": f"import why\n{ENTRY_HEAD}{ENTRY_TAIL}",
+                "skills/a/scripts/why.py": 'COMMAND = ["dotnet", "nuget", "why"]\n',
+            },
+            id="names the tool but nothing it runs with starts a program",
+        ),
+        pytest.param(
+            {"skills/a/scripts/check.py": f'import runner\n{ENTRY_HEAD}runner.run(["git", "status"])\n{ENTRY_TAIL}'}
+            | {"skills/a/scripts/runner.py": STARTER},
+            id="starts a program that is not marked",
+        ),
+        pytest.param(
+            {
+                "skills/a/scripts/check.py": f'import runner\nimport shutil\nshutil.which("dotnet")\n{ENTRY_HEAD}'
+                f"{ENTRY_TAIL}",
+                "skills/a/scripts/runner.py": STARTER,
+            },
+            id="a lookup of the tool names no command",
+        ),
+        pytest.param(
+            {"skills/a/scripts/runner.py": STARTER + 'run(["dotnet", "build"])\n'},
+            id="a module that is no entry point",
+        ),
+    ],
+)
+def test_an_entry_point_that_cannot_start_a_marked_tool_or_declares_it_passes(
+    tmp_path: Path, files: dict[str, str]
+) -> None:
+    assert tool_problems(tmp_path, files) == []
+
+
+def test_the_modules_an_entry_point_runs_with_include_skill_core_and_its_skill_dependencies(tmp_path: Path) -> None:
+    files = {
+        "skills/a/scripts/check.py": f"import build\nimport core_runner\n{ENTRY_HEAD}{ENTRY_TAIL}",
+        "skills/b/scripts/build.py": 'COMMAND = ["dotnet", "build"]\n',
+        "skills/ejryan89-skill-core/scripts/core_runner.py": STARTER,
+        "deploy-meta/a.json": json.dumps({"skill_deps": ["ejryan89-skill-core", "b"]}),
+        "deploy-meta/b.json": json.dumps({"skill_deps": ["ejryan89-skill-core"]}),
+    }
+    assert tool_problems(tmp_path, files) == [
+        "skills/a/scripts/check.py: starts a program, and skills/b/scripts/build.py names dotnet, whose start runs"
+        f" code the target repository names ({MARKED['dotnet']}); declare RUNS_REPOSITORY_CODE so no grant covers it"
+    ]
+    # Without the dependency the module is not one the entry point runs with.
+    (tmp_path / "deploy-meta" / "a.json").write_text(
+        json.dumps({"skill_deps": ["ejryan89-skill-core"]}), encoding="utf-8"
+    )
+    assert repository_tool_problems(tmp_path, MARKED) == []
+
+
+@pytest.mark.parametrize("declared", ["", DECLARED], ids=["undeclared", "declared"])
+def test_a_module_an_entry_point_runs_with_that_cannot_be_read_is_reported_never_passed_over(
+    tmp_path: Path, declared: str
+) -> None:
+    # The module that starts the program does not parse, so neither check can tell what it starts: each names it.
+    write_fixture_tree(
+        tmp_path,
+        {
+            "skills/a/scripts/check.py": f'import runner\n{declared}COMMAND = ["dotnet", "build"]\n'
+            f"{ENTRY_HEAD}{ENTRY_TAIL}",
+            "skills/a/scripts/runner.py": "def run(:\n",
+        },
+    )
+    for problems in (repository_tool_problems(tmp_path, MARKED), repository_code_declaration_problems(tmp_path)):
+        assert "skills/a/scripts/runner.py does not parse: invalid syntax at line 1" in problems
+        assert not any("starts no process" in problem for problem in problems), "what it starts could not be read"
+
+
+def test_a_declaration_is_current_when_a_module_the_script_runs_with_starts_the_process(tmp_path: Path) -> None:
+    # msbuild_packages.py declares and starts dotnet through dotnet_process.py, a module it imports.
+    write_fixture_tree(
+        tmp_path,
+        {
+            "skills/a/scripts/package.py": f'import runner\n\n{DECLARED}runner.run(["dotnet", "msbuild"])\n',
+            "skills/a/scripts/runner.py": STARTER,
+            "skills/a/scripts/stale.py": f"import json\n\n{DECLARED}",
+        },
+    )
+    assert repository_code_declaration_problems(tmp_path) == [
+        "skills/a/scripts/stale.py: declares RUNS_REPOSITORY_CODE but starts no process; remove the declaration"
+    ]
 
 
 # The characters str.splitlines breaks a line at and text_lines, as YAML 1.2 and CommonMark, does not.
