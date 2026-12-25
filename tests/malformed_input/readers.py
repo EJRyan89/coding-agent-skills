@@ -69,8 +69,7 @@ NOT_READERS: dict[str, str] = {
         COMMITTED_SETTINGS
     ),
     "shell_targets.interpreter_problems": "reads the grants of the committed skills/*/SKILL.md",
-    "skill_grants.repository_tool_grant_problems": "reads the grants of the committed skills' SKILL.md files",
-    "skill_grants.root_option_problems": "reads the grants of the committed skills' SKILL.md files",
+    "skill_grants._skill_entries": "reads the grants of the committed skills' SKILL.md files",
     "skill_layout.deploy_variable_problems": SOURCE_JSON,
     "skill_layout.metadata_format_problems": DEPLOY_METADATA,
     "skill_layout.hooked_agents": "reads the frontmatter of the committed agents/*.md",
