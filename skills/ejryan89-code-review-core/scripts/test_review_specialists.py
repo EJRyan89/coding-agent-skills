@@ -2468,7 +2468,7 @@ class AnalyzerRuleTests(unittest.TestCase):
         for spelled in ("\u0130DE0005", "ide0005"):
             with self.subTest(spelled=spelled):
                 self.assertIn(
-                    "names rule IDE0005, and the repository's .editorconfig or .globalconfig configures ide0005, so",
+                    "names a rule, and the repository's .editorconfig or .globalconfig configures ide0005, so",
                     self.error("known", "T", "IDE0005", tools=(), rules=[spelled]),
                 )
 
