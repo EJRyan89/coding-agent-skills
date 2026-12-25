@@ -12,7 +12,9 @@ import errno
 import io
 import json
 import os
+import re
 import sys
+import threading
 import unittest
 from collections.abc import Callable
 from pathlib import Path
@@ -23,7 +25,7 @@ import atomic_file
 import file_lock
 from harness import NO_WAITS, DeployerTestCase, meeting_a_replace
 
-from deployer import fsops, journal, manifest, pipeline, plan, platform_support
+from deployer import fsops, journal, manifest, pipeline, plan, platform_support, report
 from deployer.paths import Paths
 
 RACE_REFUSAL = (
@@ -380,6 +382,168 @@ class DryRunBaselineRaceTests(RaceCase):
                 self.assertNotIn("=== DRY RUN ===", result.output)
                 # Recover what the interrupted deployment left, so each case starts from a settled home.
                 self.deploy_ok("--all", probe=lambda pid: platform_support.ProcessStatus(False, None))
+
+
+class DryRunRefusedPlanRaceTests(RaceCase):
+    """A plan refused over what a deployment is changing right then is the race refusal, never advice about the home
+    as the plan caught it: a dry run once told the user to remove a backup that was the only copy of their skill."""
+
+    EDIT = "The user's own edit"
+    WHY = "the test runs a deployment during the dry run"
+    TRANSIENT = "alpha.deploying-bak"
+
+    def edited(self) -> None:
+        """A deployed alpha the user edited, with a new version to deploy over it."""
+        self.deployed()
+        self.make_skill("alpha", "Alpha, next version")
+        self.write(self.skills_dir / "alpha" / "SKILL.md", f"---\nname: alpha\n---\n\n{self.EDIT}\n")
+
+    def before_the_plan(self, meanwhile: Callable[[], None]) -> Any:
+        """The dry run's last look for a pending recovery, followed by `meanwhile`: every read of the plan, its check
+        for a taken backup name included, comes after it. A deployment never takes this look."""
+        real = report.stop_for_pending_recovery
+
+        def looked(*arguments: Any, **keywords: Any) -> Any:
+            answer = real(*arguments, **keywords)
+            meanwhile()
+            return answer
+
+        return mock.patch.object(report, "stop_for_pending_recovery", looked)
+
+    def at_the_install(self, act: Callable[[], None]) -> Any:
+        """fsops.append_line, running `act` before the entry that installs alpha is written: its previous copy then
+        stands at its transient backup name alone."""
+        real = fsops.append_line
+
+        def append_line(path: Path, line: str) -> None:
+            entry = json.loads(line)
+            if (entry["op"], entry["item"]) == ("install", "alpha"):
+                act()
+            real(path, line)
+
+        return mock.patch.object(fsops, "append_line", append_line)
+
+    def forced(self) -> int:
+        return pipeline.run(["--all", "--force-item", "alpha"], self.paths, stdin=io.StringIO(""))
+
+    def assert_race_refusal(self, output: str) -> None:
+        self.assertIn(RACE_REFUSAL, output)
+        self.assertNotIn("transient backup already exists", output)
+        self.assertNotIn("Resolve or remove", output)
+        self.assertNotIn("=== DRY RUN ===", output)
+        # The state that made the plan refuse was there, holding the only copy of the edit.
+        self.assertFalse((self.skills_dir / "alpha").exists())
+        self.assertIn(self.EDIT, (self.skills_dir / self.TRANSIENT / "SKILL.md").read_text(encoding="utf-8"))
+
+    def test_a_deployment_killed_while_it_replaces_an_item_refuses_the_dry_run_as_a_race(self) -> None:
+        self.edited()
+
+        def kill() -> None:
+            raise SystemExit(1)
+
+        def killed() -> None:
+            with self.at_the_install(kill), self.assertRaises(SystemExit):
+                self.forced()
+
+        with self.before_the_plan(killed):
+            result = self.deploy("--all", "--dry-run", changes_home=self.WHY)
+        self.assertEqual(1, result.code, result.output)
+        self.assert_race_refusal(result.output)
+
+    def test_a_deployment_still_replacing_an_item_refuses_the_dry_run_as_a_race_and_keeps_the_backup(self) -> None:
+        self.edited()
+        paused, resume = threading.Event(), threading.Event()
+        codes: list[int] = []
+
+        def pause() -> None:
+            paused.set()
+            self.assertTrue(resume.wait(60))
+
+        running = threading.Thread(target=lambda: codes.append(self.forced()), daemon=True)
+
+        def started() -> None:
+            running.start()
+            self.assertTrue(paused.wait(60))
+
+        with self.at_the_install(pause):
+            try:
+                with self.before_the_plan(started):
+                    result = self.deploy("--all", "--dry-run", changes_home=self.WHY)
+                self.assertTrue(running.is_alive())
+                self.assertEqual(1, result.code, result.output)
+                self.assert_race_refusal(result.output)
+            finally:
+                resume.set()
+                running.join(60)
+        self.assertEqual([0], codes)
+        [kept] = (self.skills_dir / ".backups").glob("*/alpha/SKILL.md")
+        self.assertIn(self.EDIT, kept.read_text(encoding="utf-8"))
+
+    def test_a_read_that_fails_while_a_deployment_runs_refuses_the_dry_run_as_a_race(self) -> None:
+        self.deployed()
+
+        def taken() -> None:
+            handle = file_lock.take(self.paths.lock_file)
+            assert handle is not None
+            self.addCleanup(file_lock.release, handle, self.paths.lock_file)
+
+        gone = FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(self.skills_dir / "alpha"))
+        with self.before_the_plan(taken), mock.patch.object(plan, "build", side_effect=gone):
+            result = self.deploy("--all", "--dry-run", changes_home=self.WHY)
+        self.assertEqual(1, result.code, result.output)
+        self.assertIn(RACE_REFUSAL, result.output)
+
+    def test_a_run_judged_stuck_as_its_deployment_finishes_refuses_the_dry_run_as_a_race(self) -> None:
+        # Its journal read before the commit and its items after it, a run that finished cleanly judges as one whose
+        # recovery would stop until the user reconciled it by hand.
+        self.edited()
+        paused, resume = threading.Event(), threading.Event()
+        codes: list[int] = []
+        running = threading.Thread(target=lambda: codes.append(self.forced()), daemon=True)
+        commit, read = pipeline._commit_manifest, journal._read_journals
+
+        def committing(*arguments: Any, **keywords: Any) -> None:
+            paused.set()
+            self.assertTrue(resume.wait(60))
+            commit(*arguments, **keywords)
+
+        def reading(*arguments: Any, **keywords: Any) -> Any:
+            if running.ident is not None:  # the deployment's own read, or one after it
+                return read(*arguments, **keywords)
+            running.start()
+            self.assertTrue(paused.wait(60))
+            found = read(*arguments, **keywords)
+            resume.set()
+            running.join(60)
+            return found
+
+        with (
+            mock.patch.object(pipeline, "_commit_manifest", committing),
+            mock.patch.object(journal, "_read_journals", reading),
+        ):
+            result = self.deploy("--all", "--dry-run", changes_home=self.WHY)
+        self.assertEqual([0], codes)
+        self.assertEqual(1, result.code, result.output)
+        self.assertIn(RACE_REFUSAL, result.output)
+        self.assertNotIn("would stop", result.output)
+        self.assertNotIn("reconciled by hand", result.output)
+
+    def test_a_second_look_that_fails_is_reported_in_place_of_the_plan_s_advice(self) -> None:
+        # What it could not read may be a deployment's, so the advice about the backup is not given over it.
+        self.deployed()
+        self.make_skill("alpha", "Alpha, next version")
+        self.write(self.skills_dir / self.TRANSIENT / "SKILL.md", "an older copy\n")
+        refused = PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self.paths.staging_root))
+        with mock.patch.object(journal, "refuse_a_deployment_meanwhile", side_effect=refused):
+            result = self.deploy_fails("--all", "--dry-run", pattern=re.escape(str(refused.strerror)))
+        self.assertNotIn("Resolve or remove", result.output)
+
+    def test_a_backup_no_deployment_explains_keeps_its_own_refusal(self) -> None:
+        self.deployed()
+        self.make_skill("alpha", "Alpha, next version")
+        self.write(self.skills_dir / self.TRANSIENT / "SKILL.md", "an older copy\n")
+        result = self.deploy_fails("--all", "--dry-run", pattern="transient backup already exists at")
+        self.assertNotIn(RACE_REFUSAL, result.output)
 
 
 class DryRunReCheckLockTests(RaceCase):

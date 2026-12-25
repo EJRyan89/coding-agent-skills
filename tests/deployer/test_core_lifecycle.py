@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from harness import DeployerTestCase, Result, forward, tree_state, without_kept_lock_file
 
-from deployer import fsops, hashing, journal
+from deployer import fsops, hashing, journal, pipeline, platform_support
 from deployer.names import transient_name
 
 # The reason an unmodified owned copy's plan line gives when it holds what the hash leaves out, written out so the
@@ -440,6 +441,44 @@ class CoreLifecycleTests(DeployerTestCase):
         )
         self.assertEqual(1, len(list((self.skills_dir / ".backups").glob("*/alpha/SKILL.md"))))
         self.assertIn("alpha", self.owned("skills"))
+
+    def deploy_losing_the_previous_copy(self, *arguments: str) -> str:
+        """The output of a deployment whose previous copy of alpha is removed as it commits, as a user told that it
+        was stale did."""
+        real = pipeline._commit_manifest
+
+        def commit(*rest: Any, **keywords: Any) -> None:
+            real(*rest, **keywords)
+            fsops.remove(self.skills_dir / "alpha.deploying-bak")
+
+        with mock.patch.object(pipeline, "_commit_manifest", commit):
+            return self.deploy_ok("--all", *arguments).output
+
+    def test_a_forced_replacement_whose_backup_is_gone_says_so_and_never_claims_one(self) -> None:
+        self.make_source_json()
+        self.make_skill("alpha", "Template content")
+        self.make_config()
+        self.write(self.skills_dir / "alpha" / "SKILL.md", "Different content\n")
+        output = self.deploy_losing_the_previous_copy("--force-item", "alpha")
+        self.assertEqual(
+            ["alpha (forced, was unmanaged, no backup kept)"], self.report_groups(output, "DEPLOYED")["REPLACED"]
+        )
+        self.assertNotIn("BACKED UP", output)
+        shown = platform_support.normalize(self.skills_dir / "alpha.deploying-bak")
+        self.assertIn(f"WARNING: No backup of alpha was kept: its previous copy is gone from {shown}.", output)
+
+    def test_an_update_whose_held_copy_is_gone_never_claims_a_backup(self) -> None:
+        self.make_source_json()
+        self.make_skill("alpha", "Alpha")
+        self.make_config()
+        self.deploy_ok("--all")
+        self.write(self.skills_dir / "alpha" / "__pycache__" / "a.cpython-312.pyc", "bytecode")
+        self.make_skill("alpha", "Alpha, next version")
+        output = self.deploy_losing_the_previous_copy()
+        self.assertEqual(
+            ["alpha (holds files the comparison leaves out, no backup kept)"],
+            self.report_groups(output, "DEPLOYED")["UPDATED"],
+        )
 
     def test_redeploy_without_changes_leaves_no_lock_or_staging(self) -> None:
         self.make_source_json()

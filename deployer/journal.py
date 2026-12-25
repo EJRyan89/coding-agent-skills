@@ -9,7 +9,7 @@ import os
 import secrets
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict, TypeGuard, assert_never
@@ -583,6 +583,15 @@ def _holds_no_file(io: RecoveryIO, path: Path) -> bool:
         )
     except RECOVERY_FAILURES:
         return False
+
+
+@dataclass(frozen=True)
+class Settled:
+    """Each (item, backup destination) kept under .backups, and the (root, item) of each backup that no longer stands
+    where the run left it, so the report claims none for it."""
+
+    kept: list[tuple[str, str]]
+    gone: frozenset[tuple[str, str]]
 
 
 def finish_backup(
@@ -1526,6 +1535,18 @@ def refuse_a_deployment_meanwhile(paths: Paths, baseline: DryRunBaseline) -> Non
             "Rerun the dry run once no deployment is running.",
             see_recovery("The deployment lock"),
         )
+
+
+@contextlib.contextmanager
+def unless_a_deployment_ran(paths: Paths, baseline: DryRunBaseline) -> Iterator[None]:
+    """Report a deployment that ran meanwhile in place of a refusal the dry run met in the home it was changing, whose
+    advice, such as to remove a transient backup, may destroy the only copy of an item. A second look that fails is
+    reported in its place too."""
+    try:
+        yield
+    except (DeployError, OSError):
+        refuse_a_deployment_meanwhile(paths, baseline)
+        raise
 
 
 def _read_journals(paths: Paths, decided: bool) -> list[tuple[str, list[JournalEntry] | None]]:
