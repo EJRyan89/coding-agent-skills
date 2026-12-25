@@ -90,17 +90,20 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import functools
 import os
 import re
 import stat
-import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import json_reader
@@ -108,7 +111,6 @@ import nesting_depth
 import whole_number
 from analyzer_config import ANALYZER_CONFIG_BREAKS, analyzer_config_lines, is_section_header, read_line, roslyn_lower
 from atomic_file import TRACKED_FILE_MODE, replace_bytes
-from console import run_main
 from dotnet_format_targets import (
     Failed as TargetsFailed,
 )

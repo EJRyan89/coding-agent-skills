@@ -163,6 +163,12 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import errno
 import fnmatch
@@ -171,14 +177,10 @@ import os
 import re
 import secrets
 import stat
-import sys
 import time
 from collections import Counter
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
 import folder_walk
@@ -187,7 +189,6 @@ import json_writer
 import private_folder
 import registry_policy
 from atomic_file import TRACKED_FILE_MODE, UnfinishedCopyError, create_bytes, present_when_replaced, replace_text
-from console import run_main
 from device_names import is_reserved_device_name
 from dotnet_solution import FileRefused, lexical_absolute
 from executable_locator import RelativeEnvironmentPath, absolute_home, environment_path, required_environment_path

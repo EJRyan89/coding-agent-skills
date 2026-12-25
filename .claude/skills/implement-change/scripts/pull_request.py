@@ -79,17 +79,19 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import re
-import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
-from pathlib import Path
 from typing import override
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import git_worktrees
 import private_folder
@@ -105,7 +107,6 @@ from closing_references import (
     template_comment_spans,
     title_holds_closing_reference,
 )
-from console import run_main
 from file_presence import NotADirectory, is_directory, is_present
 from flat_text import flat_text, prints_as_is, single_line
 from forms_considered import forms_fault, forms_section, is_fix_title

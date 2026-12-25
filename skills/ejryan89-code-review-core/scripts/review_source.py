@@ -41,18 +41,19 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
-import errno
-import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import argparse
+import errno
+import os
 
 import file_presence
 import json_writer
 from atomic_file import read_refusals, while_refused
-from console import run_main
 from executable_locator import PYTHON
 from flat_text import single_line
 from path_containment import resolved_path

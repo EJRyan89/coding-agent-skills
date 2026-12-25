@@ -1339,6 +1339,7 @@ class DocumentationDriftTests(unittest.TestCase):
                 f"{SKILL_CORE}/ordinal_case.py",
                 f"{SKILL_CORE}/path_containment.py",
                 f"{SKILL_CORE}/path_keys.py",
+                f"{SKILL_CORE}/python_floor.py",
                 f"{SKILL_CORE}/python_reader.py",
                 f"{SKILL_CORE}/removed_statements.py",
                 f"{SKILL_CORE}/suite_names.py",

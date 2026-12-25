@@ -450,18 +450,21 @@ validation. See .claude/skills/evaluate-skill/SKILL.md for the workflow.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import datetime
 import os
 import re
-import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import atomic_file
 import json_writer
@@ -469,7 +472,6 @@ import private_folder
 import whole_number
 from agent_skills import NAME_PATTERN
 from bounded_process import without_repository_variables
-from console import run_main
 from evaluation_results import TableError, results_table, samples_table
 from git_client import GitClient
 from path_containment import resolved_path

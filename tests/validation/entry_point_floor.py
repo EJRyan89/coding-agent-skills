@@ -1,0 +1,272 @@
+"""Every entry point refuses a Python older than the floor before it runs anything that needs a newer one.
+
+ejryan89-skill-core's python_floor module declares the floor and refuses an older interpreter when it is imported,
+naming the floor and the interpreter's version, and console imports it first, so an entry point refuses it at its
+`from console import run_main`. An entry point is what tests/validation/exit_tables.py reads as one. The policy holds:
+
+- each entry point's module-level statements before its `from console import run_main` to its docstring, `from
+  __future__ import ...`, `import sys`, `from pathlib import ...` of pathlib's classes, and one statement that puts
+  ejryan89-skill-core's scripts on sys.path, `sys.path.insert(0, ...)` with a path built only from `__file__`, `Path`,
+  `str`, `resolve`, `parent`, `parents`, `/`, and string literals that name `ejryan89-skill-core` and `scripts`.
+  Anything else there runs on the older Python before the check: a standard-library import, which may name what that
+  Python lacks, as `from typing import override` does; an ejryan89-skill-core module, whose body and imports run with
+  it, as `from skill_roots import sibling_scripts` does; any other path statement or assignment. Each is named by its
+  line, and an entry point with no module-level `from console import run_main` fails;
+- each entry point, console.py, and python_floor.py to OLDEST_GRAMMAR's grammar, since Python compiles a whole file
+  before it runs its first line, so a newer construct anywhere in one fails on an older Python before the check;
+- console.py's first statement after its docstring and `__future__` to `import python_floor`, so none of its other
+  imports runs first; console's later imports, flat_text among them, therefore never run on an older Python, and only
+  console.py itself must compile there;
+- python_floor.py's own body, which does run there, to importing sys alone, so it names no newer standard-library
+  module or typing name, and to no `|` outside an annotation, which `from __future__ import annotations` leaves
+  unevaluated, so it builds no union at run time; every `|` it holds outside an annotation is read as one.
+
+The policy reads no further than that closure: a module an entry point or console imports after the check runs
+only once the floor has passed, so widening the closure would hold code to a grammar nothing older ever runs.
+
+Stated limits, each failing closed, with a SyntaxError or an AttributeError before anything runs:
+- `ast.parse(feature_version=...)` is best-effort, as Python's documentation says: a construct the parse accepts as
+  OLDEST_GRAMMAR's grammar but that version's own parser refuses fails to compile there, before the refusal. The
+  suite's stand-in sets sys.version_info on the running interpreter, so it holds the order the check runs in, not the
+  grammar.
+- An interpreter older than OLDEST_GRAMMAR may fail to compile an entry point before it reaches the check.
+- A call in python_floor.py of a standard-library function newer than the interpreter that runs it is not read.
+"""
+
+from __future__ import annotations
+
+import ast
+import unittest
+from pathlib import Path
+
+import python_reader
+from exit_tables import SKILL_CORE_SCRIPTS, entry_points
+from skill_roots import SKILL_CORE
+from validation_support import REPOSITORY_ROOT, UnreadablePython, parse_python, python_source
+
+CONSOLE = SKILL_CORE_SCRIPTS / "console.py"
+FLOOR = SKILL_CORE_SCRIPTS / "python_floor.py"
+FLOOR_MODULE = FLOOR.stem
+# The oldest grammar an entry point, console, and the floor module parse as: the oldest Python an entry point refuses
+# by name rather than failing to compile on it.
+OLDEST_GRAMMAR = (3, 8)
+# The one import that checks the floor, and what may run before it.
+CHECK_MODULE, CHECK_NAME = "console", "run_main"
+CHECK = f"from {CHECK_MODULE} import {CHECK_NAME}"
+PATH_CALLS = frozenset({"str", "Path"})
+PATH_ATTRIBUTES = frozenset({"resolve", "parent", "parents"})
+PATH_NAMES = frozenset({"__file__", "Path", "str"})
+# The pathlib classes a statement before the check may import, each in every Python 3 the policy names.
+PATHLIB_NAMES = frozenset({"Path", "PurePath", "PurePosixPath", "PureWindowsPath", "PosixPath", "WindowsPath"})
+
+
+def _grammar_problem(name: str, source: str) -> tuple[str, int, str] | None:
+    """`name`'s problem when its source does not parse as OLDEST_GRAMMAR's grammar, or None."""
+    try:
+        python_reader.parse(source, name, feature_version=OLDEST_GRAMMAR)
+    except python_reader.PythonRefused as error:
+        version = ".".join(map(str, OLDEST_GRAMMAR))
+        return (
+            name,
+            error.line or 0,
+            f"does not parse as Python {version} grammar, the oldest whose interpreter an entry point refuses by "
+            f"name, so an older Python fails on it before the floor is checked: {error}",
+        )
+    return None
+
+
+def _is_path_value(node: ast.expr) -> bool:
+    """Whether a path statement's value is built from the file's own place alone, calling nothing else."""
+    for part in ast.walk(node):
+        match part:
+            case ast.Call(func=ast.Name(id=called)) if called in PATH_CALLS:
+                pass
+            case ast.Call(func=ast.Attribute(attr=attribute)) if attribute in PATH_ATTRIBUTES:
+                pass
+            case ast.Call():
+                return False
+            case ast.Name(id=name) if name not in PATH_NAMES:
+                return False
+            case ast.Attribute(attr=attribute) if attribute not in PATH_ATTRIBUTES:
+                return False
+            case _:
+                pass
+    return True
+
+
+def _is_core_path_statement(node: ast.stmt) -> bool:
+    """Whether a statement is `sys.path.insert(0, <a path to ejryan89-skill-core's scripts>)`."""
+    match node:
+        case ast.Expr(
+            value=ast.Call(
+                func=ast.Attribute(value=ast.Attribute(value=ast.Name(id="sys"), attr="path"), attr="insert"),
+                args=[ast.Constant(value=0), value],
+                keywords=[],
+            )
+        ):
+            names = {part.value for part in ast.walk(value) if isinstance(part, ast.Constant)}
+            return {SKILL_CORE, "scripts"} <= names and _is_path_value(value)
+        case _:
+            return False
+
+
+def _allowed_before_check(node: ast.stmt, index: int) -> bool:
+    """Whether a module-level statement may run before the floor is checked, other than the path statement."""
+    match node:
+        case ast.Expr(value=ast.Constant(value=str())) if index == 0:
+            return True
+        case ast.ImportFrom(module="__future__"):
+            return True
+        case ast.Import(names=[ast.alias(name="sys", asname=None)]):
+            return True
+        case ast.ImportFrom(module="pathlib", names=names, level=0) if all(
+            alias.name in PATHLIB_NAMES and alias.asname is None for alias in names
+        ):
+            return True
+        case _:
+            return False
+
+
+def _is_check(node: ast.stmt) -> bool:
+    """Whether a statement is the console import that checks the floor."""
+    return (
+        isinstance(node, ast.ImportFrom)
+        and node.module == CHECK_MODULE
+        and node.level == 0
+        and any(alias.name == CHECK_NAME for alias in node.names)
+    )
+
+
+def _order_problems(name: str, tree: ast.Module) -> list[tuple[str, int, str]]:
+    """What an entry point runs before its console import, beyond the statements allowed there."""
+    problems: list[tuple[str, int, str]] = []
+    path_statements = 0
+    for index, node in enumerate(tree.body):
+        if _is_check(node):
+            return problems
+        if _allowed_before_check(node, index):
+            continue
+        if _is_core_path_statement(node) and path_statements == 0:
+            path_statements += 1
+            continue
+        statement = ast.unparse(node).split("\n")[0]
+        problems.append(
+            (
+                name,
+                node.lineno,
+                f"`{statement}` runs before `{CHECK}` checks the Python floor; move it below that import",
+            )
+        )
+    return [
+        (
+            name,
+            0,
+            f"imports no {CHECK_NAME} from {CHECK_MODULE} at module level, so nothing checks the Python floor "
+            'before it runs; start it as docs/adding-a-skill.md\'s "Script results" says',
+        )
+    ]
+
+
+def _console_problems(tree: ast.Module) -> list[tuple[str, int, str]]:
+    """Whether console's first import after its docstring and `__future__` is the floor module's."""
+    name = CONSOLE.as_posix()
+    for index, node in enumerate(tree.body):
+        if (index == 0 and isinstance(node, ast.Expr)) or (
+            isinstance(node, ast.ImportFrom) and node.module == "__future__"
+        ):
+            continue
+        if isinstance(node, ast.Import) and [alias.name for alias in node.names] == [FLOOR_MODULE]:
+            return []
+        return [
+            (
+                name,
+                node.lineno,
+                f"its first import after __future__ is not `import {FLOOR_MODULE}`, so its other imports run before "
+                "the Python floor is checked",
+            )
+        ]
+    return [(name, 0, f"never imports {FLOOR_MODULE}, so nothing it runs checks the Python floor")]
+
+
+def _annotations(tree: ast.Module) -> set[int]:
+    """The ids of every node inside an annotation, which `from __future__ import annotations` leaves unevaluated."""
+    roots: list[ast.expr] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg) and node.annotation is not None:
+            roots.append(node.annotation)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.returns is not None:
+            roots.append(node.returns)
+        elif isinstance(node, ast.AnnAssign):
+            roots.append(node.annotation)
+    return {id(part) for root in roots for part in ast.walk(root)}
+
+
+def _floor_problems(tree: ast.Module) -> list[tuple[str, int, str]]:
+    """What the floor module's own body runs that an older Python may lack: an import of anything but sys, or a `|`
+    evaluated at run time."""
+    name = FLOOR.as_posix()
+    problems: list[tuple[str, int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules = [alias.name for alias in node.names if alias.name != "sys"]
+        elif isinstance(node, ast.ImportFrom) and node.module != "__future__":
+            modules = [node.module or "."]
+        else:
+            continue
+        problems += [
+            (
+                name,
+                node.lineno,
+                f"imports {module}; it imports sys alone, so that it runs on the oldest Python it refuses",
+            )
+            for module in modules
+        ]
+    annotated = _annotations(tree)
+    problems += [
+        (
+            name,
+            node.lineno,
+            f"`{ast.unparse(node)}` is a `|` outside an annotation, which an older Python cannot evaluate",
+        )
+        for node in ast.walk(tree)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr) and id(node) not in annotated
+    ]
+    return problems
+
+
+def _read(root: Path, relative: Path) -> tuple[str, ast.Module] | None:
+    """A module's source and tree, or None when it cannot be read or parsed."""
+    try:
+        path = root / relative
+        return python_source(path), parse_python(path)
+    except (UnreadablePython, OSError):
+        return None
+
+
+def floor_problems(root: Path = REPOSITORY_ROOT, files: list[Path] | None = None) -> list[str]:
+    """Every entry point that runs something before the floor is checked or does not parse as the oldest grammar, and
+    a console or floor module that does not check it first, each by its path from the root and, where it has one, its
+    line."""
+    found: list[tuple[str, int, str]] = []
+    unreadable: list[str] = []
+    for entry in entry_points(root, unreadable, files):
+        found += _order_problems(entry.name, entry.tree)
+        grammar = _grammar_problem(entry.name, python_source(entry.path))
+        if grammar is not None:
+            found.append(grammar)
+    for relative, check in ((CONSOLE, _console_problems), (FLOOR, _floor_problems)):
+        read = _read(root, relative)
+        if read is None:
+            found.append((relative.as_posix(), 0, "cannot be read, so the Python floor check cannot be held"))
+            continue
+        source, tree = read
+        grammar = _grammar_problem(relative.as_posix(), source)
+        found += [grammar] if grammar is not None else check(tree)
+    problems = [f"{name}:{line}: {text}" if line else f"{name}: {text}" for name, line, text in sorted(found)]
+    return [*unreadable, *problems]
+
+
+class EntryPointFloorPolicies(unittest.TestCase):
+    def test_every_entry_point_checks_the_python_floor_before_it_runs_anything_newer(self) -> None:
+        problems = floor_problems()
+        self.assertEqual(problems, [], "\n".join(problems))

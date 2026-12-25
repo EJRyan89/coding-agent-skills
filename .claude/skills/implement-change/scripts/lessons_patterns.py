@@ -82,25 +82,26 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import ast
 import fnmatch
 import functools
 import re
-import sys
 from bisect import bisect_right
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from itertools import accumulate
-from pathlib import Path, PurePosixPath
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import bash_syntax
 import file_presence
 import lessons_catalogue
 import python_reader
-from console import run_main
 from flat_text import fact_line
 from git_client import GitClient, GitError
 from lessons_catalogue import CATALOGUE, CatalogueError, Pattern
@@ -125,7 +126,7 @@ RG_FLAGS = frozenset("nqUv")
 RG_LONG = {"--glob": "g", "--multiline": "U", "--invert-match": "v", "--line-number": "n", "--regexp": "e"}
 
 # One line's fact: its key, such as PATTERN, then its fields, which main prints through fact_line.
-type Fact = tuple[str, ...]
+Fact = tuple[str, ...]
 
 
 class Unsearchable(ValueError):

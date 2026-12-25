@@ -144,6 +144,7 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         (
             "deployer/tools.py",
             "skills/ejryan89-skill-core/scripts/pdf_tool.py",
+            "skills/ejryan89-skill-core/scripts/python_floor.py",
             "tests/validation/toolchain.py",
             "requirements/requirements-dev.in",
             "requirements/requirements-dev.txt",
@@ -155,10 +156,11 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         ),
     ),
     (("conftest.py", "pyproject.toml", *DEVELOPMENT_DEPENDENCIES), ("*.py",)),
-    # The fault corpus runs every entry point as a program, importing none of them.
+    # The fault corpus runs every entry point as a program, importing none of them, and so does the floor suite, under
+    # an older Python's version.
     (
         ("*.py",),
-        ("tests/malformed_input/test_faults*.py",),
+        ("tests/malformed_input/test_faults*.py", "tests/validation/test_entry_point_floor.py"),
     ),
     (("*",), (ROUTING_SUITE,)),
     (

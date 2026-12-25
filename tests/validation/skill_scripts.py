@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from console import INTERRUPTED_EXIT
+
 import ast
 import contextlib
 import functools
@@ -56,7 +58,6 @@ from command_wrappers import (
     trap_action,
     unwrapped,
 )
-from console import INTERRUPTED_EXIT
 from device_names import is_reserved_device_name
 from diff_paths import DRIVE
 from duplication import SKILL_CORE_SCRIPTS

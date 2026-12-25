@@ -141,18 +141,21 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PureWindowsPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import read_utf8_input, run_main
+
 import contextlib
 import enum
 import os
 import re
-import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
-from pathlib import Path, PureWindowsPath
 from typing import Any, BinaryIO
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 # This skill's own scripts, where snapshot_manifest reads the snapshot's manifest: the agent's hook runs this file
 # through runpy in isolated mode, which puts no folder of the script's on sys.path. Appended, so none of them shadows
 # a library.
@@ -166,7 +169,6 @@ import hook_decision
 import json_reader
 import json_writer
 import private_folder
-from console import read_utf8_input, run_main
 from double_quotes import QUOTE_BREAKS
 from executable_locator import PYTHON, RelativeEnvironmentPath, absolute_home
 from flat_text import reason_line

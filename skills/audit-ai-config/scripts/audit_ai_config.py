@@ -41,6 +41,12 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import ast
 import contextlib
@@ -49,16 +55,12 @@ import fnmatch
 import functools
 import hashlib
 import re
-import sys
 import tomllib
 from collections import Counter, deque
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import asdict, dataclass, field
 from itertools import accumulate, islice, pairwise
-from pathlib import Path, PurePosixPath
 from typing import Any, TypeGuard
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import check_provenance
 import json_reader
@@ -74,7 +76,6 @@ from agent_skills import (
     XML_TAG_PATTERN,
 )
 from check_provenance import Source
-from console import run_main
 from dotnet_solution import FileRefused, lexical_absolute
 from file_presence import NotAFile
 from flat_text import LINE_UNSAFE, fact_line, flat_text, prints_as_is, single_line

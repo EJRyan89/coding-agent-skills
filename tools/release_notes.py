@@ -96,6 +96,12 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import collections
 import dataclasses
@@ -103,16 +109,12 @@ import errno
 import functools
 import os
 import re
-import sys
 from dataclasses import dataclass
-from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import atomic_file
 import file_presence
-from console import run_main
 from flat_text import flat_text
 from git_client import GitClient, GitError, GitResult, nul_records, output_lines
 from github_client import GitHubClient, GitHubError, subprocess_runner

@@ -475,6 +475,7 @@ class SkillDependencyTestCase(FixtureRepositoryTestCase):
         # ejryan89-skill-core, holding the real lookup, and a sibling with a module a dependent script imports.
         (self.root / "skills" / "alpha" / "scripts").mkdir(parents=True)
         copy_with_imports(self.root / "skills" / "ejryan89-skill-core" / "scripts", "skill_roots")
+        copy_with_imports(self.root / "skills" / "ejryan89-skill-core" / "scripts", "console")
         (self.root / "skills" / "alpha" / "scripts" / "alpha_values.py").write_text(
             'VALUE = "alpha found"\n', encoding="utf-8"
         )
@@ -500,6 +501,7 @@ class SkillDependencyTestCase(FixtureRepositoryTestCase):
         self.assertEqual(
             [
                 'sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))',
+                "from console import run_main",
                 "from skill_roots import sibling_scripts",
                 'sys.path.insert(0, str(sibling_scripts("alpha")))',
             ],
@@ -520,13 +522,14 @@ class SkillDependencyTestCase(FixtureRepositoryTestCase):
         self.assertEqual([], sibling_path_problems(self.root))
         self.assertEqual([], script_dependency_problems(self.root))
 
-    def test_skill_core_alone_starts_a_script_with_its_line_only(self) -> None:
+    def test_skill_core_alone_starts_a_script_with_its_line_and_the_console_import(self) -> None:
         code, lines = self.run_main("widget-report", "--description", DESCRIPTION, "--skill-dep", "ejryan89-skill-core")
         self.assertEqual(0, code)
         self.assertEqual(
             [
                 'SCRIPT_HEADER sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / '
-                '"scripts"))'
+                '"scripts"))',
+                "SCRIPT_HEADER from console import run_main",
             ],
             [line for line in lines if line.startswith("SCRIPT_HEADER ")],
         )

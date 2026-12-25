@@ -40,26 +40,27 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import INTERRUPTED_EXIT, INTERRUPTED_LINE, failed_line, run_main
+
 import argparse
 import contextlib
 import functools
 import os
 import shutil
-import sys
 import tempfile
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
-from pathlib import Path
 from typing import Any, NamedTuple
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
 import json_writer
 import private_folder
 import whole_number
-from console import INTERRUPTED_EXIT, INTERRUPTED_LINE, failed_line, run_main
 from flat_text import single_line
 from github_client import GitHubError
 from path_containment import overlaps, resolved_path

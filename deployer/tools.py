@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+# MINIMUM_PYTHON, the Python floor, with its reason, is ejryan89-skill-core's, where every entry point checks it.
+from python_floor import MINIMUM_PYTHON as MINIMUM_PYTHON
+
 import re
 import sys
 from collections.abc import Callable
@@ -22,11 +25,6 @@ from pdf_tool import (
 
 from . import platform_support
 from .discovery import CODEX_CATALOG
-
-# 3.12.0 is the first 3.12 release; every 3.12 release's tarfile has the extraction filters --at extracts a commit's
-# tree with, and typing has override. The filters' known bypasses were fixed only in later 3.12 security releases,
-# which python.org ships as source alone, so --at refuses a link before the filter runs rather than relying on one.
-MINIMUM_PYTHON = (3, 12, 0)
 
 
 @dataclass(frozen=True)

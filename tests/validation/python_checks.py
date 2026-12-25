@@ -8679,7 +8679,17 @@ class PythonChecksPolicies(unittest.TestCase):
             self.assertTrue(any(selected.startswith(prefix) for prefix in lint["select"]), selected)
         # A finding is fixed, or suppressed on its line with the reason beside it; no rule or file is exempt but S101
         # in the regression suites, which pytest runs and never under -O, and which no deployment ships.
-        self.assertEqual(["mccabe", "per-file-ignores", "pylint", "select"], sorted(lint))
+        self.assertEqual(["isort", "mccabe", "per-file-ignores", "pylint", "select"], sorted(lint))
+        # The one isort setting: a section above the standard library for ejryan89-skill-core's console and
+        # python_floor, so an entry point imports console, which checks the Python floor, before anything else;
+        # tests/validation/entry_point_floor.py holds the order.
+        self.assertEqual(
+            {
+                "section-order": ["future", "floor", "standard-library", "third-party", "first-party", "local-folder"],
+                "sections": {"floor": ["console", "python_floor"]},
+            },
+            lint["isort"],
+        )
         self.assertEqual(
             {
                 "tests/**/*.py": ["S101"],

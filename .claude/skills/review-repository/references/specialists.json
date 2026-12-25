@@ -28,6 +28,7 @@
     "skills/ejryan89-skill-core/scripts/ordinal_case.py",
     "skills/ejryan89-skill-core/scripts/path_containment.py",
     "skills/ejryan89-skill-core/scripts/path_keys.py",
+    "skills/ejryan89-skill-core/scripts/python_floor.py",
     "skills/ejryan89-skill-core/scripts/python_reader.py",
     "skills/ejryan89-skill-core/scripts/removed_statements.py",
     "skills/ejryan89-skill-core/scripts/suite_names.py",

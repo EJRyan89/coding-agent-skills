@@ -67,17 +67,19 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PurePath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import failed_line, run_main
+
 import argparse
 import os
 import posixpath
-import sys
 import time
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
-from pathlib import Path, PurePath
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 from skill_roots import sibling_scripts
 
@@ -89,7 +91,6 @@ import skill_inventory
 import snapshot_manifest
 import whole_number
 from agent_configuration import is_agent_instruction_path
-from console import failed_line, run_main
 from diff_paths import DiffPathError
 from dotnet_solution import FileRefused
 from flat_text import single_line

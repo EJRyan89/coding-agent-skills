@@ -323,13 +323,18 @@ repository and pull request number the result carries.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PureWindowsPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import ast
 import errno
 import fnmatch
 import os
 import re
-import sys
 import tempfile
 from collections import Counter, deque
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
@@ -337,11 +342,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from itertools import dropwhile, pairwise
-from pathlib import Path, PureWindowsPath
 from types import MappingProxyType
-from typing import Any, NamedTuple, override
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from typing import Any, NamedTuple, TypeVar, override
 
 import audit_findings
 import bash_syntax
@@ -364,7 +366,6 @@ import skill_menu
 import whole_number
 from agent_skills import is_skill_file
 from bash_syntax import BashSyntaxError, Simple
-from console import run_main
 from dotnet_solution import FileRefused, lexical_absolute
 from executable_locator import RelativeEnvironmentPath, absolute_home, program_name
 from file_presence import NotADirectory, NotAFile, is_directory, is_present, is_there, listed
@@ -409,6 +410,10 @@ from skill_roots import SKILL_CORE, skills_directory_holding
 from suite_names import is_suite_name
 from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts, text_lines
 from tree_reader import TreeReader, TreeRefused
+
+# Type variables, since an entry point compiles on the oldest grammar it refuses, which has no type parameters.
+K = TypeVar("K")
+T = TypeVar("T")
 
 # Where Claude Code keeps the plugins it installs, under the home: each under its marketplace and version, so a plugin
 # root lies PLUGIN_DEPTH folders down, as deep as locate searches any plugin folder.
@@ -4003,7 +4008,7 @@ class CallTargets:
 
         return self.whole(self.read, id(form), read)
 
-    def whole[T](self, readings: dict[Any, list[T]], key: Hashable, read: Callable[[], list[T]]) -> list[T]:
+    def whole(self, readings: dict[Any, list[T]], key: Hashable, read: Callable[[], list[T]]) -> list[T]:
         """What `read` gives for one name or form, read once and kept in `readings`, with a cycle of them read whole,
         as Tarjan's strongly connected components are found: a chain that leads back to one still being read leads to
         nothing more there, and each reading such a chain began in is kept only once the earliest one the cycle leads
@@ -4046,7 +4051,7 @@ class CallTargets:
         return value
 
     @contextmanager
-    def deeper[K](self, readings: dict[K, Any], key: K) -> Iterator[None]:
+    def deeper(self, readings: dict[K, Any], key: K) -> Iterator[None]:
         """Follow one more link of a chain of bindings, partials, and getattrs, which the syntax tree's depth bound
         does not hold, since each link may be a statement of its own: past nesting_depth's DEPTH_LIMIT links it
         raises FollowedTooDeep, for the caller to read the call as one it cannot follow, and a reading the error
@@ -4164,7 +4169,7 @@ def no_modules(_dotted: str) -> exit_constants.ModuleConstants | None:
 
 # Whether the exit reader reads, or Python ships, the module an import names by its dotted name, so no code it runs
 # hides an exit from the reader.
-type ModuleRead = Callable[[str], bool]
+ModuleRead = Callable[[str], bool]
 
 
 def standard_module(dotted: str) -> bool:
@@ -5290,7 +5295,7 @@ def python_constants(trees: dict[Path, ast.Module]) -> dict[Path, exit_constants
     return {path: exit_constants.read(tree, import_aliases(tree)) for path, tree in trees.items()}
 
 
-def module_path[T](path: Path, folders: list[Path], modules: Mapping[Path, T], dotted: str) -> Path | None:
+def module_path(path: Path, folders: list[Path], modules: Mapping[Path, T], dotted: str) -> Path | None:  # noqa: UP047 - an entry point compiles as the oldest grammar it refuses
     """The path of the module a script at `path` imports by its dotted name, as Python finds it from the script's
     own folder and then from `folders`, among `modules`, or None for one not among them."""
     relative = Path(*dotted.split("."))
