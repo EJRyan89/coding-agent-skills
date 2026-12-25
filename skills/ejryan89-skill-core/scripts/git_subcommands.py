@@ -51,9 +51,6 @@ PLATFORM_ALLOWED = {
     "on every platform the script is read on",
 }
 
-# The prefix of the dashed program git installs for each of its commands, as git-fetch, which git runs `git fetch` as.
-DASHED_GIT = "git-"
-
 # The words of each external command a PowerShell script runs, its program's name first, as
 # powershell_commands.command_words gives them.
 PowerShellReader = Callable[[str], Sequence[Sequence[str]]]
@@ -186,10 +183,8 @@ def program_git_subcommands(words: list[str], read_powershell: PowerShellReader)
         if name == "git":
             subcommand = git_client.subcommand(rest)
             return {UNREAD_WORD if subcommand and UNREAD_PART in subcommand else subcommand} if subcommand else set()
-        if name.startswith(DASHED_GIT) and name != DASHED_GIT:
-            # git runs its dashed program as `git <name>`, with none of git's own options before the name.
-            subcommand = name.removeprefix(DASHED_GIT)
-            return {UNREAD_WORD if UNREAD_PART in subcommand else subcommand}
+        if (dashed := git_client.dashed_subcommand(name)) is not None:
+            return {UNREAD_WORD if UNREAD_PART in dashed else dashed}
         if names_no_program(name):
             # A program only running names, as `"$git" push` or the script `eval "$x"` runs, may be git.
             return {UNREAD_WORD}
