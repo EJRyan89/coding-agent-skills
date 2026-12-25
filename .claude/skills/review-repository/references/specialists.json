@@ -277,7 +277,7 @@
       "profile": ".claude/skills/review-repository/references/reader-change.md",
       "include": [
         "(?i)^skills/audit-ai-config/scripts/audit_ai_config\\.py$",
-        "(?i)^skills/ejryan89-skill-core/scripts/(?:catalogue_tests|frontmatter|hidden_comments|json_reader|markdown_sections|nesting_depth|python_names|python_reader|text_lines)\\.py$"
+        "(?i)^skills/ejryan89-skill-core/scripts/(?:catalogue_tests|frontmatter|hidden_comments|json_reader|markdown_sections|nesting_depth|python_names|python_reader|remote_url|text_lines)\\.py$"
       ],
       "exclude": [],
       "resources": [],

@@ -418,6 +418,7 @@ READER_SOURCES = (
     "skills/ejryan89-skill-core/scripts/nesting_depth.py",
     "skills/ejryan89-skill-core/scripts/python_names.py",
     "skills/ejryan89-skill-core/scripts/python_reader.py",
+    "skills/ejryan89-skill-core/scripts/remote_url.py",
     "skills/ejryan89-skill-core/scripts/text_lines.py",
 )
 # The scripts the threat model names that another route holds, each with its reason.
