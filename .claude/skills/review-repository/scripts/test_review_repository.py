@@ -281,6 +281,10 @@ OUTSIDE_THE_BOUNDARY = {
     f"{PIPELINE_SCRIPTS}/review_flags.py": "keeps the user's flag store, which no author's content reaches",
     f"{PIPELINE_SCRIPTS}/review_state.py": "keeps the per-repository review state, which the threat model trusts",
     f"{SKILL_CORE}/agent_skills.py": "applies the frontmatter rules to text it is given, opening and starting nothing",
+    f"{PIPELINE_SCRIPTS}/review_words.py": (
+        "splits text it is given into its content words, opening and starting nothing; the routed review_specialists' "
+        "same_issue decides which findings are one, and its assemble what a merged finding keeps"
+    ),
     f"{SKILL_CORE}/removed_statements.py": (
         "takes the added lines of a diff unified_diff has already read, opening and starting nothing"
     ),

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -1046,8 +1047,98 @@ LOGGING_134 = (
 )
 
 
-def located(body: str, source: str, line: int = 134) -> dict[str, Any]:
-    return {"path": "Sources/Q.cs", "line": line, "body": body, "sources": [source]}
+# Two reviewers' findings on one defect, the planted STRING_AGG a SQL Server 2016 installation cannot run, as a review
+# of the base-guideline-rule evaluation scenario recorded them.
+STRING_AGG_SQL_TITLE = "STRING_AGG is not available on SQL Server 2016, so the procedure cannot be created there"
+STRING_AGG_SQL = (
+    "Convention 6 in docs/conventions/sql.md forbids functions a later SQL Server version added, and names "
+    "STRING_AGG. Line 9 calls STRING_AGG WITHIN GROUP, which SQL Server 2016 does not provide, so CREATE OR ALTER "
+    "fails and the deployment stops: MUST_FIX."
+)
+STRING_AGG_UPGRADE_TITLE = (
+    "STRING_AGG is unavailable on SQL Server 2016, so the procedure cannot be created and the rollout stops"
+)
+STRING_AGG_UPGRADE = (
+    "Convention 6 in docs/conventions/sql.md names STRING_AGG explicitly. This procedure uses "
+    "STRING_AGG(i.name, N', ') WITHIN GROUP (ORDER BY i.name) on line 9. On SQL Server 2016 the CREATE fails and the "
+    "deployment stops; use STUFF with FOR XML PATH instead: MUST_FIX."
+)
+# One restated rule, a suggestion to one reviewer and a must-fix to another, as a skill-audit-restatements review held
+# it.
+RESTATED_SUGGESTION_TITLE = "Notes bullet restates the label-grouping rule already given on line 8"
+RESTATED_SUGGESTION = "This Notes bullet repeats the rule on line 8 almost word for word; state it once."
+RESTATED_MUST_FIX_TITLE = "Notes bullet restates the grouping rule already given at SKILL.md:8"
+RESTATED_MUST_FIX = "Token footprint: a sentence that restates another line of the skill is a MUST FIX. Delete it."
+# Two defects at one line, each pair raised by two reviewers of one recorded review: a title and a body each.
+TWO_DEFECTS_AT_ONE_LINE = (
+    (
+        (
+            "Command depends on $REPOSITORY, which the skill never defines or tells the agent to set",
+            'The command passes `--repo "$REPOSITORY"`, but nothing in the skill says where the value comes from.',
+        ),
+        (
+            "Command expands $REPOSITORY, so Claude Code prompts on every run whatever is granted",
+            "The command expands the shell variable `$REPOSITORY`, and Claude Code asks before any such command.",
+        ),
+    ),
+    (
+        (
+            "Fix names no sibling search: the body has no Siblings: line giving a pattern, scope, and outcomes",
+            "A fix pull request names its sibling search on a body line that opens with `Siblings:`; this has none.",
+        ),
+        (
+            "New MISSING refusal and exit status 2 in days_old has no test",
+            "days_old now prints `MISSING <path>` and returns 2, and no test calls days_old.",
+        ),
+    ),
+    (
+        (
+            "Existence check runs before stat, so a report removed in between still fails the old way",
+            "The guard tests `-e` and only then runs `stat`, so a report deleted in between takes the old path.",
+        ),
+        (
+            "New MISSING refusal and exit status 2 in days_old has no test",
+            "days_old now prints `MISSING <path>` and returns 2, and no test calls days_old.",
+        ),
+    ),
+)
+
+
+def assembled_at_one_line(roles: Sequence[tuple[str, str, str, str]]) -> dict[str, Any]:
+    """What `assemble` makes of findings all at Sources/Q.cs:134, each (role, severity, title, body), the roles run in
+    the order they first appear in."""
+    given: dict[str, list[dict[str, Any]]] = {}
+    for identity, severity, title, body in roles:
+        finding = {"path": "Sources/Q.cs", "line": 134, "severity": severity, "title": title, "body": body}
+        given.setdefault(identity, []).append(finding)
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        plan: dict[str, Any] = {"reviewer": "fixture", "added_lines": {"Sources/Q.cs": {"134": "x"}}, "roles": []}
+        for identity, findings in given.items():
+            result_file = root / f"{identity}.json"
+            result = {"model": "fixture-model", "summary": "s", "findings": findings, "prior_dispositions": []}
+            result_file.write_text(json.dumps(result), encoding="utf-8")
+            plan["roles"].append(
+                {
+                    "id": identity,
+                    "category": identity,
+                    "files": ["Sources/Q.cs"],
+                    "result_file": str(result_file),
+                    "prior_ids": [],
+                    "dispositions_only": False,
+                }
+            )
+        request = {"repository": "example/one", "pull_number": 7, "pull_request": {"head_sha": "b" * 40}}
+        return rs.assemble(plan, request)
+
+
+def told(result: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """Each finding's severity, title, and body, in an order that says nothing of the roles'."""
+    return sorted((finding["severity"], finding["title"], finding["body"]) for finding in result["findings"])
+
+
+def located(body: str, source: str, line: int = 134, title: str = "") -> dict[str, Any]:
+    return {"path": "Sources/Q.cs", "line": line, "title": title, "body": body, "sources": [source]}
 
 
 def _text(*lines: str) -> str:
@@ -2845,6 +2936,71 @@ class DedupeTests(unittest.TestCase):
             )
         )
 
+    def test_two_reviewers_findings_on_one_defect_are_one_issue_when_their_titles_name_it_alike(self) -> None:
+        # The bodies share 6 of their 14 identifiers, too few to merge them by the code they name.
+        sql = located(STRING_AGG_SQL, "sql-review", title=STRING_AGG_SQL_TITLE)
+        upgrade = located(STRING_AGG_UPGRADE, "upgrade-review", title=STRING_AGG_UPGRADE_TITLE)
+        shared = rs.code_identifiers(STRING_AGG_SQL) & rs.code_identifiers(STRING_AGG_UPGRADE)
+        union = rs.code_identifiers(STRING_AGG_SQL) | rs.code_identifiers(STRING_AGG_UPGRADE)
+        self.assertEqual((6, 14), (len(shared), len(union)))
+        self.assertTrue(rs.same_issue(sql, upgrade))
+        self.assertTrue(rs.same_issue(upgrade, sql))
+        self.assertFalse(
+            rs.same_issue(sql, located(STRING_AGG_UPGRADE, "upgrade-review", 135, STRING_AGG_UPGRADE_TITLE))
+        )
+
+    def test_two_defects_one_line_holds_stay_two_findings_whatever_code_they_name(self) -> None:
+        for (first_title, first_body), (second_title, second_body) in TWO_DEFECTS_AT_ONE_LINE:
+            with self.subTest(first_title):
+                self.assertFalse(
+                    rs.same_issue(
+                        located(first_body, "generic-review", title=first_title),
+                        located(second_body, "untested-changes", title=second_title),
+                    )
+                )
+
+    def test_one_specialist_s_two_findings_stay_two_however_alike_their_titles(self) -> None:
+        self.assertFalse(
+            rs.same_issue(
+                located(STRING_AGG_SQL, "sql-review", title=STRING_AGG_SQL_TITLE),
+                located(STRING_AGG_UPGRADE, "sql-review", title=STRING_AGG_UPGRADE_TITLE),
+            )
+        )
+
+    def test_titles_merge_from_three_shared_content_words_and_a_jaccard_of_two_fifths(self) -> None:
+        for first, second, same in (
+            # Three shared of five: the fewest shared words that merge.
+            ("alpha bravo charlie delta", "alpha bravo charlie echo", True),
+            # Two shared of two: every word shared, but too few.
+            ("alpha bravo", "alpha bravo", False),
+            # Four shared of ten: exactly two fifths.
+            ("alpha bravo charlie delta echo foxtrot golf", "alpha bravo charlie delta hotel india juliet", True),
+            # Four shared of eleven: just under.
+            ("alpha bravo charlie delta echo foxtrot golf", "alpha bravo charlie delta hotel india juliet kilo", False),
+        ):
+            with self.subTest(first=first, second=second):
+                self.assertIs(
+                    same,
+                    rs.same_issue(
+                        located("One account.", "sql-review", title=first),
+                        located("Another account.", "upgrade-review", title=second),
+                    ),
+                )
+
+    def test_the_title_rule_s_thresholds_are_three_words_and_two_fifths(self) -> None:
+        self.assertEqual((3, 0.4), (rs.SAME_ISSUE_TITLE_MIN_SHARED, rs.SAME_ISSUE_TITLE_JACCARD))
+
+    def test_a_merge_keeps_the_more_severe_finding_and_every_reviewer_whatever_order_they_ran_in(self) -> None:
+        suggestion = ("generic-review", "SUGGESTION", RESTATED_SUGGESTION_TITLE, RESTATED_SUGGESTION)
+        must_fix = ("skill-audit", "MUST_FIX", RESTATED_MUST_FIX_TITLE, RESTATED_MUST_FIX)
+        for roles in ((suggestion, must_fix), (must_fix, suggestion)):
+            with self.subTest(first=roles[0][0]):
+                (merged,) = assembled_at_one_line(roles)["findings"]
+                self.assertEqual(
+                    ("MUST_FIX", RESTATED_MUST_FIX_TITLE, f"{roles[0][0]} + {roles[1][0]}"),
+                    (merged["severity"], merged["title"], merged["source"]),
+                )
+
     def test_assemble_merges_across_specialists_keeping_the_most_severe_wording(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -2889,8 +3045,221 @@ class DedupeTests(unittest.TestCase):
         self.assertEqual("qualifier-review: s\n\ncsharp-review: s", result["summary"])
         merged = result["findings"][0]
         self.assertEqual(
-            ("MUST_FIX", "C#", "qualifier-review + csharp-review", "C# headline", CSHARP_134),
+            (
+                "MUST_FIX",
+                "C#",
+                "qualifier-review + csharp-review",
+                "C# headline",
+                f"{CSHARP_134}\n\nAlso reported by qualifier-review (SHOULD_FIX, Qualifier): Qualifier headline\n\n"
+                f"{QUALIFIER_134}",
+            ),
             (merged["severity"], merged["category"], merged["source"], merged["title"], merged["body"]),
+        )
+
+    def test_a_merge_on_parallel_titles_keeps_both_defects_whatever_order_the_roles_ran_in(self) -> None:
+        retry = (
+            "reviewer-a",
+            "SHOULD_FIX",
+            "Retry count is never validated in parse_config",
+            "A minus loops for ever.",
+        )
+        timeout = ("reviewer-b", "SHOULD_FIX", "Timeout is never validated in parse_config", "Zero never waits.")
+        for roles in itertools.permutations((retry, timeout)):
+            with self.subTest(first=roles[0][0]):
+                self.assertEqual(
+                    [
+                        (
+                            "SHOULD_FIX",
+                            "Retry count is never validated in parse_config",
+                            "A minus loops for ever.\n\nAlso reported by reviewer-b (SHOULD_FIX, reviewer-b): "
+                            "Timeout is never validated in parse_config\n\nZero never waits.",
+                        )
+                    ],
+                    told(assembled_at_one_line(roles)),
+                )
+
+    def test_a_merge_by_the_code_named_keeps_both_accounts(self) -> None:
+        missing_test = ("reviewer-a", "SHOULD_FIX", "No test", "Nothing covers read_links, list_marker, or _content.")
+        regression = (
+            "reviewer-b",
+            "MUST_FIX",
+            "Lists dropped",
+            "read_links calls _content; list_marker is unread now.",
+        )
+        (merged,) = assembled_at_one_line((missing_test, regression))["findings"]
+        self.assertEqual("Lists dropped", merged["title"])
+        self.assertEqual(
+            "read_links calls _content; list_marker is unread now.\n\nAlso reported by reviewer-a (SHOULD_FIX, "
+            "reviewer-a): No test\n\nNothing covers read_links, list_marker, or _content.",
+            merged["body"],
+        )
+
+    def test_a_merge_by_containment_keeps_a_title_the_kept_finding_does_not_hold_and_repeats_nothing_it_does(
+        self,
+    ) -> None:
+        kept = ("reviewer-a", "MUST_FIX", "Retry count unchecked", "No check. It loops.")
+        for title, body, expected in (
+            (
+                "Timeout unchecked",
+                "No check.",
+                "No check. It loops.\n\nAlso reported by reviewer-b (SUGGESTION, reviewer-b): Timeout unchecked",
+            ),
+            ("Retry count unchecked", "No  check.\nIt loops.", "No check. It loops."),
+            # The same words by the containment rule, but not the same text, which may be the defect.
+            (
+                "Retry count unchecked",
+                "No check? It loops.",
+                "No check. It loops.\n\nAlso reported by reviewer-b (SUGGESTION, reviewer-b): Retry count unchecked"
+                "\n\nNo check? It loops.",
+            ),
+        ):
+            with self.subTest(title=title, body=body):
+                roles = (("reviewer-b", "SUGGESTION", title, body), kept)
+                self.assertEqual([("MUST_FIX", "Retry count unchecked", expected)], told(assembled_at_one_line(roles)))
+
+    def test_three_reviewers_findings_give_the_same_findings_in_every_order(self) -> None:
+        findings = (
+            ("reviewer-a", "SUGGESTION", "alpha bravo charlie delta", "One account."),
+            ("reviewer-b", "MUST_FIX", "zulu yankee xray", "One account. More."),
+            ("reviewer-c", "SUGGESTION", "alpha bravo charlie delta", "Another account."),
+        )
+        for roles in itertools.permutations(findings):
+            with self.subTest(order=[role[0] for role in roles]):
+                self.assertEqual(
+                    [
+                        (
+                            "MUST_FIX",
+                            "zulu yankee xray",
+                            "One account. More.\n\nAlso reported by reviewer-a (SUGGESTION, reviewer-a): "
+                            "alpha bravo charlie delta",
+                        ),
+                        ("SUGGESTION", "alpha bravo charlie delta", "Another account."),
+                    ],
+                    told(assembled_at_one_line(roles)),
+                )
+
+    def test_a_chain_merges_only_the_findings_like_the_one_it_keeps(self) -> None:
+        # The middle title is like each outer one, and the outer ones share two words of six.
+        outer, middle, other = "alpha bravo charlie delta", "bravo charlie delta echo", "charlie delta echo foxtrot"
+        for lead, count in ((middle, 1), (outer, 2), (other, 2)):
+            findings = [
+                (f"reviewer-{index}", "MUST_FIX" if title == lead else "SUGGESTION", title, f"Account {index}.")
+                for index, title in enumerate((outer, middle, other))
+            ]
+            for roles in itertools.permutations(findings):
+                with self.subTest(lead=lead, order=[role[0] for role in roles]):
+                    result = told(assembled_at_one_line(roles))
+                    self.assertEqual((count, ("MUST_FIX", lead)), (len(result), result[0][:2]))
+                    self.assertEqual(sorted(told(assembled_at_one_line(findings))), result)
+
+    def test_a_reviewer_s_second_finding_joins_no_finding_its_first_did_but_by_containment(self) -> None:
+        kept = ("reviewer-a", "MUST_FIX", "alpha bravo charlie delta echo foxtrot", "The kept account, in full.")
+        first = ("reviewer-b", "SHOULD_FIX", "alpha bravo charlie golf", "The first.")
+        second = ("reviewer-b", "SUGGESTION", "delta echo foxtrot hotel", "Second.")
+        for roles in ((kept, first, second), (first, second, kept), (second, first, kept)):
+            with self.subTest(order=[role[2] for role in roles]):
+                self.assertEqual(
+                    [
+                        (
+                            "MUST_FIX",
+                            "alpha bravo charlie delta echo foxtrot",
+                            "The kept account, in full.\n\nAlso reported by reviewer-b (SHOULD_FIX, reviewer-b): "
+                            "alpha bravo charlie golf\n\nThe first.",
+                        ),
+                        ("SUGGESTION", "delta echo foxtrot hotel", "Second."),
+                    ],
+                    told(assembled_at_one_line(roles)),
+                )
+        contained = ("reviewer-b", "SUGGESTION", "Second", "the kept account")
+        self.assertEqual(1, len(assembled_at_one_line((kept, first, contained))["findings"]))
+
+    def test_a_finding_whose_text_a_merged_finding_holds_joins_it_whoever_wrote_it(self) -> None:
+        # The repeat sorts before the finding it repeats, so it is met before the kept finding has that text.
+        repeated = "The CREATE fails on the older server."
+        kept = ("reviewer-a", "MUST_FIX", "STRING_AGG fails on SQL Server 2016", f"It is new in 2017. {'Why. ' * 9}")
+        absorbed = ("reviewer-b", "MUST_FIX", "Upgrade fails: STRING_AGG missing on SQL Server 2016", repeated)
+        for reviewer in ("reviewer-c", "reviewer-b", "reviewer-a"):
+            repeat = (reviewer, "MUST_FIX", "Deployment stops here", repeated)
+            for roles in itertools.permutations((kept, absorbed, repeat)):
+                with self.subTest(reviewer=reviewer, order=[role[2] for role in roles]):
+                    self.assertEqual(
+                        [
+                            (
+                                "MUST_FIX",
+                                kept[2],
+                                f"{kept[3].strip()}\n\nAlso reported by reviewer-b (MUST_FIX, reviewer-b): "
+                                f"{absorbed[2]}\n\n{repeated}\n\nAlso reported by {reviewer} (MUST_FIX, {reviewer}): "
+                                "Deployment stops here",
+                            )
+                        ],
+                        told(assembled_at_one_line(roles)),
+                    )
+
+    def test_a_finding_whose_text_only_another_site_s_merged_finding_holds_stays_apart(self) -> None:
+        def at(line: int, reviewer: str, title: str, body: str) -> dict[str, Any]:
+            return {**located(body, reviewer, line, title), "severity": "MUST_FIX"}
+
+        kept = at(134, "reviewer-a", "alpha bravo charlie delta", "The kept account, in full.")
+        absorbed = at(134, "reviewer-b", "alpha bravo charlie golf", "It stops.")
+        repeat = at(135, "reviewer-c", "Deployment", "It stops.")
+        self.assertEqual([[kept, absorbed], [repeat]], rs._issue_groups([repeat, absorbed, kept]))
+        # The more severe finding stays first when it is the other's text that holds its body, here as a title.
+        lead = at(134, "reviewer-d", "Upgrade", "It stops for ever.")
+        titled = {**at(134, "reviewer-c", "It stops for ever", "Another account, longer."), "severity": "SUGGESTION"}
+        self.assertEqual([[lead, titled]], rs._issue_groups([titled, lead]))
+        # A body with no letter or digit says nothing a merged finding could hold.
+        silent = at(134, "reviewer-c", "Deployment", "?!")
+        self.assertEqual([[kept, absorbed], [silent]], rs._issue_groups([silent, absorbed, kept]))
+
+    def test_an_account_the_merged_finding_already_holds_is_not_added_again(self) -> None:
+        kept = ("reviewer-a", "MUST_FIX", "alpha bravo charlie delta", "The kept account, in full.")
+        given = [(f"reviewer-{name}", "SHOULD_FIX", "alpha bravo charlie golf", "The other.") for name in "bc"]
+        for roles in itertools.permutations((kept, *given)):
+            with self.subTest(order=[role[0] for role in roles]):
+                (merged,) = assembled_at_one_line(roles)["findings"]
+                self.assertEqual(
+                    "The kept account, in full.\n\nAlso reported by reviewer-b (SHOULD_FIX, reviewer-b): "
+                    "alpha bravo charlie golf\n\nThe other.",
+                    merged["body"],
+                )
+                self.assertEqual(" + ".join(role[0] for role in roles), merged["source"])
+
+    def test_of_two_findings_that_differ_only_in_their_anchor_the_first_anchor_is_kept(self) -> None:
+        cited = {"path": "Sources/Q.cs", "line": 134}
+        for first, second in ((("a.cs", 9), ("b.cs", 3)), (("a.cs", 3), ("a.cs", 9))):
+            findings = [
+                {**located("One.", reviewer, line, "T"), "path": path, "severity": "MUST_FIX", "cited": cited}
+                for reviewer, (path, line) in (("reviewer-b", first), ("reviewer-a", second))
+            ]
+            for given in itertools.permutations(findings):
+                with self.subTest(first=first, given=[one["sources"] for one in given]):
+                    ((kept, _absorbed),) = rs._issue_groups(given)
+                    self.assertEqual(first, (kept["path"], kept["line"]))
+
+    def test_a_merged_finding_names_its_reviewers_in_the_order_they_ran(self) -> None:
+        findings = [
+            (role, severity, "alpha bravo charlie", f"Account {role}.")
+            for role, severity in zip(
+                ("reviewer-c", "reviewer-a", "reviewer-b"), ("SUGGESTION", "MUST_FIX", "SHOULD_FIX"), strict=True
+            )
+        ]
+        (merged,) = assembled_at_one_line(findings)["findings"]
+        self.assertEqual("reviewer-c + reviewer-a + reviewer-b", merged["source"])
+
+    def test_two_bodies_that_share_no_text_stay_two_whatever_letters_they_are_written_in(self) -> None:
+        for first, second in (
+            ("再試行回数が検証されていない。", "ログに秘密の値が書かれる。"),
+            ("Число повторов не проверено.", "The secret is logged."),
+            ("?!", "The secret is logged."),
+        ):
+            with self.subTest(first=first):
+                self.assertFalse(rs.same_issue(located(first, "reviewer-a"), located(second, "reviewer-b")))
+                self.assertFalse(rs.same_issue(located(second, "reviewer-b"), located(first, "reviewer-a")))
+        self.assertTrue(
+            rs.same_issue(
+                located("再試行回数が検証されていない。", "reviewer-a"),
+                located("再試行回数が検証されていない。上限もない。", "reviewer-b"),
+            )
         )
 
     def test_merged_findings_keep_analyzer_coverage(self) -> None:
@@ -3103,6 +3472,19 @@ class RepeatLinkTests(unittest.TestCase):
             prior={},
         )
         self.assertEqual([None, "csharp-review-1"], [finding.get("repeats") for finding in result["findings"]])
+
+    def test_a_merged_finding_s_link_and_analyzer_are_the_kept_finding_s_whatever_order_the_roles_ran_in(self) -> None:
+        kept, other = ({"coverage": "custom-candidate", "tool": "Roslyn", "rule": rule} for rule in ("kept", "other"))
+        qualifier = [self.finding(134, body=QUALIFIER_134, repeats="v1:F001", analyzer=other)]
+        csharp = [self.finding(134, "MUST_FIX", CSHARP_134, repeats=1, analyzer=kept), self.finding(135, "MUST_FIX")]
+        roles: list[tuple[str, list[dict[str, Any]], list[dict[str, Any]]]] = [
+            ("qualifier-review", qualifier, self.STILL),
+            ("csharp-review", csharp, []),
+        ]
+        for order in (roles, roles[::-1]):
+            with self.subTest(first=order[0][0]):
+                merged, linked = self.assemble(order, prior={"v1:F001": "MUST_FIX"})["findings"]
+                self.assertEqual((linked["candidate_key"], kept), (merged["repeats"], merged["analyzer"]))
 
 
 # A specialist result of the kinds its output contract states, which each wrong-kind case below changes in one field.
@@ -5027,44 +5409,45 @@ class CitedFindingTests(SpecialistFixture, unittest.TestCase):
 
     def test_a_merged_finding_keeps_the_cite_one_of_its_findings_gives_whatever_order_the_roles_ran_in(self) -> None:
         # db-review, which does not cite, and csharp-review, which cites the line db-review anchors on, report one
-        # issue at one site, so they merge; the merged finding names the code csharp-review cites in either order,
-        # though its anchor stays the first finding's. Its evidence quotes what the cite names beside that anchor:
-        # with db-review first, a one-line cite is the anchor's own added line, whose evidence it keeps.
+        # issue at one site, so they merge; the merged finding keeps the longer body's anchor and names the code
+        # csharp-review cites, in either order. Its evidence quotes what the cite names beside that anchor: with
+        # db-review's kept, a one-line cite is the anchor's own added line, whose evidence it keeps.
         plan = self.plan()
         for role in plan["roles"]:
             role["files"] = sorted({*role["files"], "src/A.cs"})
-        for anchor, cited, order, expected in (
-            (3, {"path": "src/A.cs", "line": 3}, ["db-review", "csharp-review"], (3, "src/A.cs:3 adds: class B {}")),
-            (3, {"path": "src/A.cs", "line": 3}, ["csharp-review", "db-review"], (2, "src/A.cs:3 holds: class B {}")),
+        one_line = {"path": "src/A.cs", "line": 3}
+        for anchor, body, cited, expected in (
+            (3, "Reset leaves count stale, for ever", one_line, (3, "src/A.cs:3 adds: class B {}")),
+            (3, "Reset leaves count", one_line, (2, "src/A.cs:3 holds: class B {}")),
             (
                 2,
+                "Reset leaves count stale, for ever",
                 {"path": "src/A.cs", "line": 2, "end_line": 3},
-                ["db-review", "csharp-review"],
                 (2, "src/A.cs:2-3 holds: // Arrange"),
             ),
         ):
-            with self.subTest(cited=cited, order=order):
-                db = {"path": "src/A.cs", "line": anchor, "severity": "SUGGESTION", "body": "Reset leaves count stale"}
-                self.write(plan, "db-review", [db])
-                self.write(plan, "csharp-review", [self.cites(cited)])
-                merged = self.merged(plan, order)
-                self.assertEqual(" + ".join(order), merged["source"])
-                self.assertEqual((*expected, cited), (merged["line"], merged["evidence"], merged.get("cited")))
+            for order in (["db-review", "csharp-review"], ["csharp-review", "db-review"]):
+                with self.subTest(body=body, cited=cited, order=order):
+                    db = {"path": "src/A.cs", "line": anchor, "severity": "SUGGESTION", "body": body}
+                    self.write(plan, "db-review", [db])
+                    self.write(plan, "csharp-review", [{**self.cites(cited), "severity": "SUGGESTION"}])
+                    merged = self.merged(plan, order)
+                    self.assertEqual(" + ".join(order), merged["source"])
+                    self.assertEqual((*expected, cited), (merged["line"], merged["evidence"], merged.get("cited")))
 
-    def test_a_merged_finding_whose_findings_cite_apart_keeps_the_first_cite(self) -> None:
-        # Two cites that start at one site merge, and the first one's range and evidence stay.
+    def test_a_merged_finding_whose_findings_cite_apart_keeps_the_cite_of_the_one_it_keeps(self) -> None:
         plan = self.plan()
         for role in plan["roles"]:
             role["files"] = sorted({*role["files"], "src/A.cs"})
             role["cites"] = True
-        self.write(plan, "db-review", [self.cites({"path": "src/Other.cs", "line": 3}, line=3)])
-        self.write(plan, "csharp-review", [self.cites({"path": "src/Other.cs", "line": 3, "end_line": 4})])
-        for order, cited in (
-            (["db-review", "csharp-review"], {"path": "src/Other.cs", "line": 3}),
-            (["csharp-review", "db-review"], {"path": "src/Other.cs", "line": 3, "end_line": 4}),
-        ):
+        longer = {"path": "src/Other.cs", "line": 3, "end_line": 4}
+        self.write(plan, "db-review", [self.cites({"path": "src/Other.cs", "line": 3}, line=3, body="Reset is stale")])
+        self.write(plan, "csharp-review", [self.cites(longer, body="Reset is stale, for ever")])
+        for order in (["db-review", "csharp-review"], ["csharp-review", "db-review"]):
             with self.subTest(order=order):
-                self.assertEqual(cited, self.merged(plan, order)["cited"])
+                merged = self.merged(plan, order)
+                self.assertEqual((2, longer), (merged["line"], merged["cited"]))
+                self.assertEqual("src/Other.cs:3-4 holds:   void Reset() { count = 0; }", merged["evidence"])
 
     def test_a_finding_citing_its_own_added_line_keeps_that_line_as_its_evidence(self) -> None:
         result = self.assembled(self.cites({"path": "src/A.cs", "line": 2}))
@@ -5206,7 +5589,7 @@ class CitedFindingTests(SpecialistFixture, unittest.TestCase):
             rs.check(plan, self.source())
         self.assertIn("hash mismatch: src/Other.cs", str(raised.exception.__cause__), "the cause is kept, not quoted")
 
-    def test_findings_citing_one_site_merge_keeping_the_first_s_anchor_cited_and_evidence(self) -> None:
+    def test_findings_citing_one_site_merge_keeping_the_longer_one_s_anchor_cited_and_evidence(self) -> None:
         result = self.assembled(
             self.cites({"path": "src/Other.cs", "line": 3, "end_line": 4}, line=3, body="Reset leaves count stale"),
             self.cites({"path": "src/Other.cs", "line": 3}, line=2, body="Reset leaves count stale, as before"),
@@ -5214,9 +5597,9 @@ class CitedFindingTests(SpecialistFixture, unittest.TestCase):
         (merged,) = [finding for finding in result["findings"] if finding["category"] == "C#"]
         self.assertEqual(
             (
-                3,
-                {"path": "src/Other.cs", "line": 3, "end_line": 4},
-                "src/Other.cs:3-4 holds:   void Reset() { count = 0; }",
+                2,
+                {"path": "src/Other.cs", "line": 3},
+                "src/Other.cs:3 holds:   void Reset() { count = 0; }",
             ),
             (merged["line"], merged["cited"], merged["evidence"]),
         )
@@ -5233,7 +5616,14 @@ class CitedSiteTests(unittest.TestCase):
     """Where a finding's issue is, which `same_issue` compares, and how a cited line is numbered and quoted."""
 
     def finding(self, line: int, cited: dict[str, Any] | None = None, body: str = "Reset is stale") -> dict[str, Any]:
-        return {"path": "a.py", "line": line, "body": body, "sources": ["one"], **({"cited": cited} if cited else {})}
+        return {
+            "path": "a.py",
+            "line": line,
+            "title": "",
+            "body": body,
+            "sources": ["one"],
+            **({"cited": cited} if cited else {}),
+        }
 
     def test_a_finding_s_site_is_the_start_of_what_it_cites_or_else_its_anchor(self) -> None:
         self.assertEqual(("a.py", 4), rs.finding_site(self.finding(4)))

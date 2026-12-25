@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import codecs
 import hashlib
+import itertools
 import re
 import secrets
 import stat
@@ -33,7 +34,7 @@ import private_folder
 from analyzer_config import roslyn_lower
 from bounded_process import non_interactive_environment, run_bounded
 from diff_paths import COPY_HEADERS, HUNK_HEADER, DiffPathError, git_line_path, header_path, unquote
-from flat_text import reason_line
+from flat_text import flat_text, reason_line
 from job_tree import TreeNotEnded, process_tree
 from name_lists import listed_names
 from ordinal_case import ordinal_fold
@@ -129,6 +130,7 @@ from review_shared_paths import (
     role_leads,
 )
 from review_vocabularies import SEVERITIES, SEVERITY_RANK, Severity
+from review_words import content_words, flat_words
 from snapshot_manifest import held_sources
 from typed_fields import FieldError, FieldReader
 
@@ -2705,10 +2707,12 @@ def build_plan(
 
 SAME_ISSUE_JACCARD = 0.5
 SAME_ISSUE_MIN_SHARED = 3
+SAME_ISSUE_TITLE_JACCARD = 0.4
+SAME_ISSUE_TITLE_MIN_SHARED = 3
 
 
 def _normalize(body: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", SOURCE_TAG.sub("", body).lower()).strip()
+    return flat_words(SOURCE_TAG.sub("", body))
 
 
 def code_identifiers(body: str) -> set[str]:
@@ -2731,22 +2735,119 @@ def finding_site(finding: Mapping[str, Any]) -> tuple[str, int]:
 
 
 def same_issue(first: dict[str, Any], second: dict[str, Any]) -> bool:
-    """Two findings at one site (`finding_site`) describe the same issue, wherever each is anchored.
+    """Whether two findings are one issue, by the merge rule the record contract's `source` field states.
 
-    Either description contains the other, or findings from different specialists name mostly the same
-    code (identifier Jaccard >= SAME_ISSUE_JACCARD with at least SAME_ISSUE_MIN_SHARED in common).
     Findings from one specialist are only merged by containment: it listed them separately on purpose.
     """
     if finding_site(first) != finding_site(second):
         return False
     a, b = _normalize(first["body"]), _normalize(second["body"])
-    if a in b or b in a:
+    # A body with no letter or digit says nothing the other could hold.
+    if a and b and (a in b or b in a):
         return True
     if set(first["sources"]) & set(second["sources"]):
         return False
     ids_a, ids_b = code_identifiers(first["body"]), code_identifiers(second["body"])
     shared = ids_a & ids_b
-    return len(shared) >= SAME_ISSUE_MIN_SHARED and len(shared) / len(ids_a | ids_b) >= SAME_ISSUE_JACCARD
+    if len(shared) >= SAME_ISSUE_MIN_SHARED and len(shared) / len(ids_a | ids_b) >= SAME_ISSUE_JACCARD:
+        return True
+    words_a, words_b = content_words(first["title"]), content_words(second["title"])
+    common = words_a & words_b
+    return (
+        len(common) >= SAME_ISSUE_TITLE_MIN_SHARED and len(common) / len(words_a | words_b) >= SAME_ISSUE_TITLE_JACCARD
+    )
+
+
+def _lead_order(finding: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Sorts the most severe finding first, then the most detailed, then by what else it says and who said it, never
+    by when its role ran."""
+    return (
+        -SEVERITY_RANK[finding["severity"]],
+        -len(finding["body"]),
+        finding["title"],
+        finding["body"],
+        finding["path"],
+        finding["line"],
+        finding["sources"],
+    )
+
+
+def _issue_groups(findings: Iterable[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """The findings of each issue, the one a merge keeps first. A finding is compared only with that one, as its
+    reviewer wrote it, and with every reviewer the group holds, so two findings of one reviewer join one group only by
+    containment. A group then joins another at its site when either's text holds the body the other's merge keeps."""
+    groups: list[list[dict[str, Any]]] = []
+    for finding in sorted(findings, key=_lead_order):
+        for group in groups:
+            if same_issue({**group[0], "sources": [source for one in group for source in one["sources"]]}, finding):
+                group.append(finding)
+                break
+        else:
+            groups.append([finding])
+    while (pair := next(filter(_one_holds_the_other, itertools.combinations(groups, 2)), None)) is not None:
+        first, second = pair
+        groups = [first + second if group is first else group for group in groups if group is not second]
+    return groups
+
+
+def _one_holds_the_other(pair: tuple[Sequence[Mapping[str, Any]], Sequence[Mapping[str, Any]]]) -> bool:
+    """Whether the findings of one of two groups at one site hold the kept finding's body of the other."""
+    first, second = pair
+    return finding_site(first[0]) == finding_site(second[0]) and (_holds(first, second[0]) or _holds(second, first[0]))
+
+
+def _holds(group: Sequence[Mapping[str, Any]], finding: Mapping[str, Any]) -> bool:
+    body = _normalize(finding["body"])
+    return bool(body) and any(body in _normalize(text) for one in group for text in (one["title"], one["body"]))
+
+
+def _with_accounts(group: Sequence[Mapping[str, Any]]) -> str:
+    """The kept finding's body, followed by each other finding's account but for what the text already holds."""
+    kept, *others = group
+    body: str = kept["body"]
+    for finding in others:
+        held = flat_text(f"{kept['title']}\n{body}")
+        body_held = flat_text(finding["body"]) in held
+        if body_held and flat_text(finding["title"]) in held:
+            continue
+        reviewer, severity, category = finding["sources"][0], finding["severity"], finding["category"]
+        body += f"\n\nAlso reported by {reviewer} ({severity}, {category}): {finding['title']}"
+        if not body_held:
+            body += f"\n\n{finding['body']}"
+    return body
+
+
+def _merged(group: Sequence[dict[str, Any]], ran: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """One finding for an issue's group: its first one, with every account and reviewer, the reviewers in the order of
+    `ran`, the group as its roles ran. A `cited` or `analyzer` the first one does not give is the next one's that
+    does, and that `cited` brings its evidence unless it is the kept anchor's own line, whose evidence is kept."""
+    merged = {name: value for name, value in group[0].items() if name != "link"}
+    merged["body"] = _with_accounts(group)
+    merged["sources"] = list(dict.fromkeys(source for finding in ran for source in finding["sources"]))
+    citing = next((finding for finding in group if "cited" in finding), None)
+    if citing is not None and "cited" not in merged:
+        merged["cited"] = citing["cited"]
+        if cites_elsewhere(merged):
+            merged["evidence"] = citing["evidence"]
+    analyzed = next((finding for finding in group if "analyzer" in finding), None)
+    if analyzed is not None:
+        merged["analyzer"] = analyzed["analyzer"]
+    return merged
+
+
+def _merge_findings(findings: Sequence[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
+    """The findings `assemble` records, in the order their first reviewer ran, and the one each given finding became
+    part of, by its `id()`. A merged finding keeps the first `link` its group gives that is not to itself."""
+    position = {id(finding): index for index, finding in enumerate(findings)}
+    groups = [(group, sorted(group, key=lambda one: position[id(one)])) for group in _issue_groups(findings)]
+    groups.sort(key=lambda pair: position[id(pair[1][0])])
+    merged = [_merged(group, ran) for group, ran in groups]
+    landed = {id(finding): item for (group, _ran), item in zip(groups, merged, strict=True) for finding in group}
+    for (group, _ran), item in zip(groups, merged, strict=True):
+        given = [finding["link"] for finding in group if "link" in finding]
+        links = [link if isinstance(link, str) else landed[id(link)] for link in given]
+        item["link"] = next((link for link in links if link is not item), None)
+    return merged, landed
 
 
 class _Listed(NamedTuple):
@@ -3183,43 +3284,17 @@ def role_summaries(plan: dict[str, Any], cited_source: CitedSource | None = None
     return {} if len(roles) == 1 else {role["id"]: _load(plan, role, cited_source)["summary"] for role in roles}
 
 
-def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedSource | None = None) -> dict[str, Any]:
-    base = {
-        "protocol_version": 1,
-        "repository": request["repository"],
-        "pull_number": request["pull_number"],
-        "head_sha": request["pull_request"]["head_sha"],
-        "reviewer": plan["reviewer"],
-    }
-    errors = check(plan, cited_source)
-    if errors:
-        return {
-            **base,
-            "summary": "Specialist results incomplete: " + "; ".join(errors.values()),
-            "status": "failed",
-            "findings": [],
-            "prior_dispositions": [],
-        }
-    added = plan["added_lines"]
-    merged: list[dict[str, Any]] = []
-    summaries: list[tuple[str, str]] = []
-    dispositions: list[dict[str, Any]] = []
-    comment_dispositions: list[dict[str, Any]] = []
-    prior_severities: dict[str, str] = {}
-    # Each role's account of each failing check run, with the merged finding a report names.
-    ci_accounts: list[tuple[str, dict[str, Any], dict[str, Any] | None]] = []
-    for role in plan["roles"]:
-        result = _load(plan, role, cited_source)
-        summaries.append((role["id"], result["summary"]))
-        dispositions.extend(result["prior_dispositions"])
-        comment_dispositions.extend(result["comment_dispositions"])
-        prior_severities.update(role.get("prior_severities", {}))
-        landed: list[dict[str, Any]] = []  # the merged finding each of this role's findings became part of
-        for finding, cited_evidence in zip(result["findings"], result["cited_evidence"], strict=True):
-            path, line = finding["path"], finding["line"]
-            text = added.get(path, {}).get(str(line))
-            categories = role.get("finding_categories")
-            candidate = {
+def _role_findings(
+    plan: dict[str, Any], request: dict[str, Any], role: dict[str, Any], result: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """One role's findings as `assemble` merges them, each `link` a prior finding ID or another finding of the list."""
+    categories = role.get("finding_categories")
+    findings = []
+    for finding, cited_evidence in zip(result["findings"], result["cited_evidence"], strict=True):
+        path, line = finding["path"], finding["line"]
+        text = plan["added_lines"].get(path, {}).get(str(line))
+        findings.append(
+            {
                 "severity": SEVERITY[finding["severity"]],
                 # Validated before assembly, so a manifest's categories always yield one.
                 "category": canonical_category(finding.get("category"), categories) if categories else role["category"],
@@ -3238,43 +3313,50 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
                 **({"analyzer": finding["analyzer"]} if "analyzer" in finding else {}),
                 **({"cited": read_cited(RESULT, finding["cited"], "cited")} if "cited" in finding else {}),
             }
-            duplicate = next((item for item in merged if same_issue(item, candidate)), None)
-            landed.append(duplicate or candidate)
-            if duplicate is None:
-                merged.append(candidate)
-                continue
-            # Keep the most severe finding's wording and category; on equal severity, the more detailed one. The
-            # first finding's anchor stays, and so does its cited code when it cites: a finding from a role that
-            # does not cite takes the cited code of the first merged one that does, so a merged finding names the
-            # code it is about whatever order the roles ran in. It takes that finding's evidence too unless the cite
-            # is its own anchor line, whose evidence it already holds.
-            replaces = (SEVERITY_RANK[candidate["severity"]], len(candidate["body"])) > (
-                SEVERITY_RANK[duplicate["severity"]],
-                len(duplicate["body"]),
-            )
-            if replaces:
-                for field in ("severity", "title", "body", "category"):
-                    duplicate[field] = candidate[field]
-            if "cited" in candidate and "cited" not in duplicate:
-                duplicate["cited"] = candidate["cited"]
-                if cites_elsewhere(duplicate):
-                    duplicate["evidence"] = candidate["evidence"]
-            # Analyzer coverage follows the kept wording, but a merged finding keeps whichever reviewer gave one.
-            if "analyzer" in candidate and (replaces or "analyzer" not in duplicate):
-                duplicate["analyzer"] = candidate["analyzer"]
-            if role["id"] not in duplicate["sources"]:
-                duplicate["sources"].append(role["id"])
-        # A role links a repeat by its own index or a prior finding ID; a merged finding keeps the first link it gets,
-        # and none to itself, which two linked findings merged into one would give it.
-        for finding, item in zip(result["findings"], landed, strict=True):
-            target = finding.get("repeats")
-            link = target if isinstance(target, str) else None if target is None else landed[target]
-            if link is not None and link is not item and item.get("link") is None:
-                item["link"] = link
+        )
+    for finding, given in zip(result["findings"], findings, strict=True):
+        if (target := finding.get("repeats")) is not None:
+            given["link"] = target if isinstance(target, str) else findings[target]
+    return findings
+
+
+def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedSource | None = None) -> dict[str, Any]:
+    base = {
+        "protocol_version": 1,
+        "repository": request["repository"],
+        "pull_number": request["pull_number"],
+        "head_sha": request["pull_request"]["head_sha"],
+        "reviewer": plan["reviewer"],
+    }
+    errors = check(plan, cited_source)
+    if errors:
+        return {
+            **base,
+            "summary": "Specialist results incomplete: " + "; ".join(errors.values()),
+            "status": "failed",
+            "findings": [],
+            "prior_dispositions": [],
+        }
+    findings: list[dict[str, Any]] = []
+    summaries: list[tuple[str, str]] = []
+    dispositions: list[dict[str, Any]] = []
+    comment_dispositions: list[dict[str, Any]] = []
+    prior_severities: dict[str, str] = {}
+    # Each role's account of each failing check run, with the finding of its own it names.
+    ci_accounts: list[tuple[str, dict[str, Any], dict[str, Any] | None]] = []
+    for role in plan["roles"]:
+        result = _load(plan, role, cited_source)
+        summaries.append((role["id"], result["summary"]))
+        dispositions.extend(result["prior_dispositions"])
+        comment_dispositions.extend(result["comment_dispositions"])
+        prior_severities.update(role.get("prior_severities", {}))
+        own = _role_findings(plan, request, role, result)
+        findings.extend(own)
         ci_accounts.extend(
-            (role["id"], account, landed[account["finding"]] if "finding" in account else None)
+            (role["id"], account, own[account["finding"]] if "finding" in account else None)
             for account in result.get("ci_dispositions", [])
         )
+    merged, landed = _merge_findings(findings)
     links = _resolve_repeats(merged, prior_severities)
     keys = [f"{item['sources'][0]}-{index}" for index, item in enumerate(merged, start=1)]
     key_of = {id(item): key for item, key in zip(merged, keys, strict=True)}
@@ -3283,7 +3365,7 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
             "check": account["check_id"],
             "reviewer": reviewer,
             "disposition": account["disposition"],
-            **({"finding": key_of[id(item)]} if item is not None else {"rationale": account["rationale"]}),
+            **({"finding": key_of[id(landed[id(item)])]} if item is not None else {"rationale": account["rationale"]}),
         }
         for reviewer, account, item in ci_accounts
     ]
