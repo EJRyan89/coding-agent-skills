@@ -1494,18 +1494,29 @@ class PytestConfigurationPolicy(unittest.TestCase):
             return pytest_configuration_problems(root)
 
     def test_the_pinned_table_passes_and_any_other_or_an_earlier_file_fails(self) -> None:
-        pinned = '[tool.pytest.ini_options]\naddopts = ["-p", "no:cacheprovider", "--capture=no"]\nstrict = true\n'
+        pinned = '[tool.pytest]\naddopts = ["-p", "no:cacheprovider", "--capture=no"]\nstrict = true\n'
         self.assertEqual({"addopts": ["-p", "no:cacheprovider", "--capture=no"], "strict": True}, PYTEST_CONFIGURATION)
         self.assertEqual([], self.problems({"pyproject.toml": pinned}))
         deselects = pinned.replace('"--capture=no"]', '"--capture=no", "--deselect", "tests/test_a.py"]')
         self.assertEqual(
             [
-                "pyproject.toml: [tool.pytest] must be ini_options = "
-                f"{PYTEST_CONFIGURATION!r}, not {{'ini_options': {{'addopts': "
-                "['-p', 'no:cacheprovider', '--capture=no', '--deselect', 'tests/test_a.py'], 'strict': True}}"
+                f"pyproject.toml: [tool.pytest] must be {PYTEST_CONFIGURATION!r}, not {{'addopts': "
+                "['-p', 'no:cacheprovider', '--capture=no', '--deselect', 'tests/test_a.py'], 'strict': True}"
             ],
             self.problems({"pyproject.toml": deselects}),
         )
+        # The INI-style table pytest also reads, holding the same values: pytest's reference recommends the native one,
+        # whose values are TOML's own types.
+        ini_style = pinned.replace("[tool.pytest]", "[tool.pytest.ini_options]")
+        self.assertEqual(
+            [
+                f"pyproject.toml: [tool.pytest] must be {PYTEST_CONFIGURATION!r}, not {{'ini_options': "
+                "{'addopts': ['-p', 'no:cacheprovider', '--capture=no'], 'strict': True}}"
+            ],
+            self.problems({"pyproject.toml": ini_style}),
+        )
+        # Both at once, which pytest refuses to read.
+        self.assertEqual(1, len(self.problems({"pyproject.toml": pinned + ini_style.replace("strict = true\n", "")})))
         # Strict mode off, or only the options pytest 8 had, which still allow a duplicate parametrization id.
         for loosened in (
             pinned.replace("strict = true", "strict = false"),
@@ -1516,29 +1527,29 @@ class PytestConfigurationPolicy(unittest.TestCase):
         self.assertEqual(
             [
                 "pytest.ini is a pytest configuration file beside pyproject.toml; keep the configuration in "
-                "[tool.pytest.ini_options] alone",
+                "[tool.pytest] alone",
                 "setup.cfg is a pytest configuration file beside pyproject.toml; keep the configuration in "
-                "[tool.pytest.ini_options] alone",
-                f"pyproject.toml: [tool.pytest] must be ini_options = {PYTEST_CONFIGURATION!r}, not {{}}",
+                "[tool.pytest] alone",
+                f"pyproject.toml: [tool.pytest] must be {PYTEST_CONFIGURATION!r}, not {{}}",
             ],
             self.problems({"pyproject.toml": "[tool.ruff]\n", "pytest.ini": "[pytest]\n", "setup.cfg": ""}),
         )
 
     def test_each_configuration_file_at_the_root_beside_pyproject_toml_fails(self) -> None:
         # pytest.toml, from pytest 9, takes precedence over pyproject.toml even when empty.
-        pinned = '[tool.pytest.ini_options]\naddopts = ["-p", "no:cacheprovider", "--capture=no"]\nstrict = true\n'
+        pinned = '[tool.pytest]\naddopts = ["-p", "no:cacheprovider", "--capture=no"]\nstrict = true\n'
         for name in ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg"):
             with self.subTest(name=name):
                 self.assertEqual(
                     [
                         f"{name} is a pytest configuration file beside pyproject.toml; keep the configuration in "
-                        "[tool.pytest.ini_options] alone"
+                        "[tool.pytest] alone"
                     ],
                     self.problems({"pyproject.toml": pinned, name: ""}),
                 )
 
     def test_a_configuration_file_in_a_suite_s_folder_or_between_it_and_the_root_fails(self) -> None:
-        pinned = '[tool.pytest.ini_options]\naddopts = ["-p", "no:cacheprovider", "--capture=no"]\nstrict = true\n'
+        pinned = '[tool.pytest]\naddopts = ["-p", "no:cacheprovider", "--capture=no"]\nstrict = true\n'
         suites = {
             "pyproject.toml": pinned,
             "tests/deployer/test_a.py": "def test_a():\n    pass\n",
@@ -1566,10 +1577,10 @@ class PytestConfigurationPolicy(unittest.TestCase):
         self.assertEqual([], self.problems({**suites, "docs/pytest.ini": ""}))
 
     def test_the_walk_up_from_a_suite_stops_below_the_root(self) -> None:
-        pinned = '[tool.pytest.ini_options]\naddopts = ["-p", "no:cacheprovider", "--capture=no"]\nstrict = true\n'
+        pinned = '[tool.pytest]\naddopts = ["-p", "no:cacheprovider", "--capture=no"]\nstrict = true\n'
         beside = (
             "pytest.ini is a pytest configuration file beside pyproject.toml; keep the configuration in "
-            "[tool.pytest.ini_options] alone"
+            "[tool.pytest] alone"
         )
         files = {"pyproject.toml": pinned, "pytest.ini": "", "tests/test_a.py": "def test_a():\n    pass\n"}
         # The root's own file is reported once, as the root's, never as a folder above the suite's.

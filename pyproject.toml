@@ -7,8 +7,9 @@
 # unittest; and strict mode turns on every strictness option pytest has, `strict_config`, `strict_markers`,
 # `strict_parametrization_ids`, and `strict_xfail`, so a misspelled marker or option, a duplicate parametrization id,
 # and an expected failure that passes are errors, and it turns on each option a later pytest adds. Nothing here
-# selects, deselects, or skips a test, which tests/validation/suite_discovery.py holds by pinning this table.
-[tool.pytest.ini_options]
+# selects, deselects, or skips a test, which tests/validation/suite_discovery.py holds by pinning this table. It is
+# pytest's native table, whose values are TOML's own types, never the INI-style [tool.pytest.ini_options].
+[tool.pytest]
 addopts = ["-p", "no:cacheprovider", "--capture=no"]
 strict = true
 
