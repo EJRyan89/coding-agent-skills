@@ -606,6 +606,8 @@ or removed fails validation until its pattern follows it.
   `tests/validation/test_shell_targets.py::ShellTargetsFixtures::test_a_bash_token_is_quoted_where_bash_keeps_its_rendered_value_whole`,
   which renders each template form with a spaced value and runs it in Bash, so a token is quoted only where Bash keeps
   the value whole,
+  `tests/validation/test_shell_targets.py::ShellPresenceFixtures::test_a_presence_test_however_its_program_is_reached_is_refused`,
+  which reads a presence test's program past each wrapper, path, and assignment Bash runs it through,
   `tests/validation/test_suite_discovery.py::test_each_bash_form_the_policy_refuses_fails_under_pipefail_in_bash`,
   which runs each form the pipe-race policy refuses in Bash under pipefail, where each exits 141,
   `tests/tools/test_bash_syntax.py::test_each_command_keeps_the_line_its_first_word_stands_on_as_bash_traces_it`,

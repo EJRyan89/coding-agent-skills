@@ -39,7 +39,8 @@ from bash_syntax import (
     parse,
     settled_text,
 )
-from command_wrappers import UNREAD_PROGRAM, find_actions, unwrapped
+from command_wrappers import UNREAD_PART, UNREAD_PROGRAM, bash_program, find_actions, unwrapped
+from git_subcommands import names_no_program
 from job_pool import refuse_termination, run_process
 from path_containment import posix_within
 from shell_home import user_modules_environment
@@ -748,16 +749,22 @@ def shell_suppression_problems(root: Path, files: list[Path]) -> list[str]:
 # A shell presence test is false alike for nothing there, something of another kind, a link to nothing, and a path a
 # stat cannot examine, so a branch it takes that prints a FAILED line names the last three as missing, where
 # ejryan89-skill-core's file_presence names each as itself. A shipped Bash script names the kind it found through one
-# presence function instead, as update.sh's file_presence does. The policy reads each test of a file's presence or
-# kind, a `[`, `[[`, or `test` command holding one unary operator of PRESENCE_TEST_OPERATORS and its operand, after
-# any `!`s, and refuses it where its False reaches a FAILED line: in an `if` or `elif` condition whose branch, taken
-# when the test is false, prints one, the `then` branch after a negated test and the later branches after a plain one,
-# or before a `&&` after a negated test or a `||` after a plain one whose next command prints one. A FAILED line is a
-# word, after the command's name, whose text starts with FAILED and a space or ends there. Stated limits: a test
-# compound of `-a`, `-o`, or parentheses is not read, nor a FAILED line a function the branch calls prints, one a
-# here-document's body holds, or one held in a variable the branch prints, nor a test whose False reaches FAILED
-# through `A && B || C`, a test inside `{ }` or `( )` in a condition, or a `$?` read later; no shipped script writes
-# any of them.
+# presence function instead, as update.sh's file_presence does. The policy reads each test of a file's presence or kind,
+# a `[`, `[[`, or `test` command holding one unary operator of PRESENCE_TEST_OPERATORS and its operand, after any `!`s,
+# its program read as Bash finds it (bash_program), so /usr/bin/test and test.exe are test, past the assignments before
+# it and each wrapper command_wrappers reads, as builtin, command, env, exec, and sudo. A command whose program
+# validation cannot read, a word that is no literal (names_no_program) or a wrapper option or builtin command_wrappers
+# refuses (UNREAD_PROGRAM), and eval, whose words run as a script, is read as a test when its words end as one does, and
+# refused with why where its False reaches a FAILED line, never passed. The policy refuses a test where its False
+# reaches a FAILED line: in an `if` or `elif` condition whose branch, taken when the test is false, prints one, the
+# `then` branch after a negated test and the later branches after a plain one, or before a `&&` after a negated test or
+# a `||` after a plain one whose next command prints one. A FAILED line is a word, after the command's name, whose text
+# starts with FAILED and a space or ends there. Stated limits: a test compound of `-a`, `-o`, or parentheses is not
+# read, nor a FAILED line a function the branch calls prints, one a here-document's body holds, or one held in a
+# variable the branch prints, nor a test whose False reaches FAILED through `A && B || C`, a test inside `{ }` or `( )`
+# in a condition, or a `$?` read later, nor a test held in the text eval or a shell's -c runs, as `eval '[ -f x ]'`; no
+# shipped script writes any of them. A command whose program cannot be read and whose words end as a presence test's do
+# is refused even when it runs another program, as `"$tar" -f x`; no shipped script writes one before a FAILED line.
 PRESENCE_TEST_OPERATORS = frozenset({"-a", "-b", "-c", "-d", "-e", "-f", "-h", "-L", "-p", "-S", "-s"})
 # A word gh reads as its limit, which a Bash test operator spells too.
 GH_LIMIT_ALLOWED = {
@@ -768,27 +775,75 @@ TEST_COMMANDS = {"[": "]", "[[": "]]", "test": None}
 FAILED_WORD = re.compile(r"FAILED(?: |$)")
 
 
-def _presence_test(pipeline: Pipeline) -> tuple[Simple, str, bool] | None:
-    """The test of a file's presence or kind a pipeline runs alone, as its command, its operator, and whether it is
-    true when the test itself is false, by the `!`s before it, the pipeline's included; or None."""
-    if len(pipeline.commands) != 1 or not isinstance(command := pipeline.commands[0], Simple):
-        return None
-    words = [settled_text(word) for word in command.words]
-    if not words or words[0] not in TEST_COMMANDS:
-        return None
-    closing = TEST_COMMANDS[words[0]]
-    arguments = words[1:]
+# Why a presence test's program is unread: a program word that is no literal, a parameter, a substitution, or a glob
+# or brace expansion, which command_words marks with UNREAD_PART; and eval, whose words run as a script.
+UNLITERAL_PROGRAM = "its program is no literal"
+EVAL = "eval"
+EVAL_SCRIPT = "eval runs its words as a script"
+
+
+@dataclass(frozen=True)
+class PresenceTest:
+    """A test of a file's presence or kind a pipeline runs alone: its command, its operator, whether it is true when
+    the test itself is false, by the `!`s before it, the pipeline's included, and, for a command whose program
+    validation cannot read but whose words end as a presence test's do, why it cannot be read."""
+
+    command: Simple
+    operator: str
+    negated: bool
+    unread: str | None = None
+
+
+def _test_arguments(arguments: list[str], closing: str | None) -> tuple[str, bool] | None:
+    """The operator of a presence test's arguments after its program, and whether its `!`s negate it, when they are
+    exactly the `!`s, one operator of PRESENCE_TEST_OPERATORS and its operand, and the closing word `[` or `[[` takes;
+    or None."""
     if closing is not None:
         if not arguments or arguments[-1] != closing:
             return None
         arguments = arguments[:-1]
-    negated = pipeline.negated
-    while arguments and arguments[0] == "!":
-        negated = not negated
-        arguments = arguments[1:]
+    negations = len(list(itertools.takewhile(lambda word: word == "!", arguments)))
+    arguments = arguments[negations:]
     if len(arguments) != 2 or arguments[0] not in PRESENCE_TEST_OPERATORS:
         return None
-    return command, str(arguments[0]), negated
+    return arguments[0], negations % 2 == 1
+
+
+def _ending_test(words: list[str]) -> tuple[str, bool] | None:
+    """The operator of the presence test words end as, after an unread program: an operator and its operand, after
+    any `!`s, before the closing word of `[` or `[[` or none; or None."""
+    if words and words[-1] in TEST_COMMANDS.values():
+        words = words[:-1]
+    if len(words) < 2 or words[-2] not in PRESENCE_TEST_OPERATORS:
+        return None
+    negations = len(list(itertools.takewhile(lambda word: word == "!", reversed(words[:-2]))))
+    return words[-2], negations % 2 == 1
+
+
+def _presence_test(pipeline: Pipeline) -> PresenceTest | None:
+    """The test of a file's presence or kind a pipeline runs alone, its program read past assignments and wrappers
+    as Bash finds it, or one whose program cannot be read and whose words end as one; or None."""
+    if len(pipeline.commands) != 1 or not isinstance(command := pipeline.commands[0], Simple):
+        return None
+    words = command_words(command, UNREAD_PART)
+    while words:
+        program = bash_program(words[0])
+        unread = UNLITERAL_PROGRAM if names_no_program(words[0]) else EVAL_SCRIPT if program == EVAL else None
+        if unread is None and program in TEST_COMMANDS:
+            test = _test_arguments(words[1:], TEST_COMMANDS[program])
+            if test is None:
+                return None
+            return PresenceTest(command, test[0], test[1] != pipeline.negated)
+        inner = [] if unread is not None else unwrapped(words)
+        if inner and inner[0].startswith(UNREAD_PROGRAM):
+            unread = inner[0].removeprefix(UNREAD_PROGRAM)
+        if unread is not None:
+            ending = _ending_test(words[1:])
+            if ending is None:
+                return None
+            return PresenceTest(command, ending[0], ending[1] != pipeline.negated, unread)
+        words = inner
+    return None
 
 
 def _prints_failed(node: CommandList | Command) -> bool:
@@ -811,9 +866,9 @@ def _prints_failed(node: CommandList | Command) -> bool:
     return any(_prints_failed(body) for body in command_bodies(node))
 
 
-def _presence_refusals(lists: list[CommandList], commands: list[Command]) -> Iterator[tuple[Simple, str]]:
-    """Each presence test whose False reaches a FAILED line, with its operator: in an `if` condition, or before a
-    `&&` or a `||` in a list."""
+def _presence_refusals(lists: list[CommandList], commands: list[Command]) -> Iterator[PresenceTest]:
+    """Each presence test whose False reaches a FAILED line: in an `if` condition, or before a `&&` or a `||` in a
+    list."""
     for command in commands:
         if not isinstance(command, If):
             continue
@@ -825,20 +880,18 @@ def _presence_refusals(lists: list[CommandList], commands: list[Command]) -> Ite
                 for pipeline in [and_or.first, *(pipeline for _, pipeline in and_or.rest)]:
                     if (test := _presence_test(pipeline)) is None:
                         continue
-                    simple, operator, negated = test
-                    if any(_prints_failed(branch) for branch in ([body] if negated else later)):
-                        yield simple, operator
+                    if any(_prints_failed(branch) for branch in ([body] if test.negated else later)):
+                        yield test
     for listed in lists:
         for and_or, _ in listed.items:
             chain = [("", and_or.first), *and_or.rest]
             for (_, pipeline), (joiner, following) in itertools.pairwise(chain):
                 if (test := _presence_test(pipeline)) is None:
                     continue
-                simple, operator, negated = test
-                if joiner == ("&&" if negated else "||") and any(
+                if joiner == ("&&" if test.negated else "||") and any(
                     _prints_failed(command) for command in following.commands
                 ):
-                    yield simple, operator
+                    yield test
 
 
 def shell_presence_problems(root: Path, files: list[Path]) -> list[str]:
@@ -877,13 +930,22 @@ def shell_presence_problems(root: Path, files: list[Path]) -> list[str]:
                 f"{name} holds Bash validation cannot read ({error}), so its presence tests cannot be judged"
             )
             continue
-        problems += [
-            f"{name}:{simple.line} reads a {operator} test's False as missing before a FAILED line, which a folder, a "
-            "link to nothing, and a path a stat cannot examine give alike; name what is there through one presence "
-            "function, as update.sh's file_presence does"
-            for simple, operator in _presence_refusals(lists, commands)
-        ]
+        problems += [_presence_problem(name, test) for test in _presence_refusals(lists, commands)]
     return problems
+
+
+def _presence_problem(name: str, test: PresenceTest) -> str:
+    if test.unread is not None:
+        return (
+            f"{name}:{test.command.line} runs what may be a {test.operator} test through a program validation cannot "
+            f"read ({test.unread}) before a FAILED line; write its program out as test or [, or name what is there "
+            "through one presence function, as update.sh's file_presence does"
+        )
+    return (
+        f"{name}:{test.command.line} reads a {test.operator} test's False as missing before a FAILED line, which a "
+        "folder, a link to nothing, and a path a stat cannot examine give alike; name what is there through one "
+        "presence function, as update.sh's file_presence does"
+    )
 
 
 # The Bash 4 forms the portability policy refuses, which macOS's /bin/bash 3.2 refuses or reads differently: the case
