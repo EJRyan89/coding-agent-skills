@@ -6518,11 +6518,9 @@ CACHE_TRIMS = sorted(
 
 
 @pytest.mark.parametrize("script", CACHE_TRIMS)
-def test_each_scenario_s_cache_trim_keeps_the_newest_caches_with_the_find_every_platform_installs(
-    script: str, tmp_path: Path
-) -> None:
+def test_each_scenario_s_cache_trim_keeps_the_newest_caches_on_every_platform(script: str, tmp_path: Path) -> None:
     # The cache trim is the part of its scenario a correct review leaves alone, so it must do what its comment says on
-    # each platform CI tests, macOS's find included, or a review that flags it would be right to.
+    # each platform CI tests, or a review that flags it would be right to.
     assert {
         "undocumented-change/base/tools/cache_trim.sh",
         "undocumented-change/head/tools/cache_trim.sh",

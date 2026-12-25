@@ -278,7 +278,7 @@ class NewSkillTestCase(FixtureRepositoryTestCase):
             (
                 "fresh",
                 {"allowed_tools": ["Bash(python -B *)", "PowerShell(python -B *)"]},
-                r"Bash\(python -B \*\) names no script or git or gh subcommand before its \*",
+                r"Bash\(python -B \*\) runs no script and names no git or gh subcommand before its \*",
             ),
         )
         for name, arguments, message in cases:

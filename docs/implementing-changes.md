@@ -87,9 +87,10 @@ Locally, while the change takes shape, run what it directly touches:
    lists. That covers ejryan89-skill-core's `scripts/` and a `tools/` module whose suite reaches a name the module
    stops exporting. The strict runs are the ones continuous integration fails, so run that line rather than `mypy` on
    a file or the roots together.
-4. Once the title and the body are written, the checks that read them, and only those. Given without `-k`,
-   `--changed`, `--full`, or `--shard`, `--pr-title` and `--pr-body` limit the run to the pull-request checks, the policy classes
-   `PULL_REQUEST_POLICIES` in `tests/run_validation.py` collects, start no suite, and say so:
+4. Once the title and the body are written, the checks that read them, and only those. Given with none of the options
+   that select jobs or a leg, which `pull_request_only` in `tests/run_validation.py` names, `--pr-title` and `--pr-body`
+   limit the run to the pull-request checks, the policy classes `PULL_REQUEST_POLICIES` in `tests/run_validation.py`
+   collects, start no suite, and say so:
 
 ```powershell
 python -B tests/run_validation.py --pr-title '<title file>' --pr-body '<body file>'
