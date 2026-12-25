@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import python_reader
 import runtime_support
+from frontmatter import FrontmatterError
 from git_client import GitClient
 from powershell_commands import UNREAD_WORD
 
@@ -77,6 +78,25 @@ def test_the_needs_follow_from_grants_start_hooks_tools_and_git() -> None:
 @pytest.mark.parametrize(
     ("grant", "needs"),
     [
+        ("Agent(Explore)", {"agent-delegation", "fail-closed-agent-hooks"}),
+        ("Agent(worker, researcher)", {"agent-delegation", "fail-closed-agent-hooks"}),
+        # Claude Code's sub-agents page: "Existing `Task(...)` references ... still work as aliases" of Agent.
+        ("Task", {"agent-delegation", "fail-closed-agent-hooks"}),
+        ("Task(Explore)", {"agent-delegation", "fail-closed-agent-hooks"}),
+        ("Workflow(release)", {"workflow"}),
+        ("TaskCreate", set()),
+        # Claude Code's permissions page: an allow rule that is only `*` "is skipped", so it grants no tool.
+        ("*", set()),
+        ("Bash(Agent)", set()),
+    ],
+)
+def test_a_grant_shows_its_need_by_its_tool_s_name_whatever_its_pattern(grant: str, needs: set[str]) -> None:
+    assert runtime_support.frontmatter_needs([grant], False, starts_hooked_agent=True) == needs
+
+
+@pytest.mark.parametrize(
+    ("grant", "needs"),
+    [
         ('Bash(bash "${CLAUDE_SKILL_DIR}/scripts/update.sh" *)', {"git-bash"}),
         ('PowerShell(bash "${CLAUDE_SKILL_DIR}/scripts/update.sh" *)', {"git-bash"}),
         ("Bash(bash:*)", {"git-bash"}),
@@ -93,6 +113,18 @@ def test_a_grant_that_starts_bash_by_its_bare_name_needs_git_bash(grant: str, ne
     # On Windows a bare `bash` is Git Bash only in Claude Code's Bash tool; PowerShell, where Codex and Copilot CLI run
     # commands there, may find WSL's bash or none.
     assert runtime_support.frontmatter_needs([grant], False) == needs
+
+
+def test_a_list_item_that_holds_two_grants_shows_the_needs_of_both() -> None:
+    needs = runtime_support.frontmatter_needs(["Read, Bash(bash scripts/x.sh *), Agent"], False)
+    assert needs == {"git-bash", "agent-delegation"}
+
+
+def test_a_grant_whose_pattern_s_end_is_unclear_is_refused_rather_than_hiding_the_needs_after_it() -> None:
+    with pytest.raises(
+        FrontmatterError, match=r"^a quoted or escaped parenthesis changes where the pattern of Bash ends; "
+    ):
+        runtime_support.frontmatter_needs(['Read, Bash(printf "(" *), Agent, Workflow'], user_only=False)
 
 
 def test_only_claude_code_offers_git_bash_and_the_declaration_follows() -> None:

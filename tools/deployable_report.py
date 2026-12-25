@@ -59,19 +59,22 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import os
 import re
 import shutil
-import sys
 import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import atomic_file
 import file_presence
@@ -79,7 +82,6 @@ import json_reader
 import json_writer
 import private_folder
 import whole_number
-from console import run_main
 from markdown_literal import markdown_line
 from text_lines import program_lines
 

@@ -8,6 +8,7 @@ import contextlib
 import fnmatch
 import inspect
 import io
+import itertools
 import json
 import os
 import re
@@ -309,10 +310,7 @@ class CrossSkillContractTests(unittest.TestCase):
         ]:
             document = skill_frontmatter.read(path)
             for key in ("allowed-tools", "tools"):
-                if key in document:
-                    value = document.value(key)
-                    entries = value if isinstance(value, list) else str(value).split(",")
-                    granted |= {entry.strip().split("(", 1)[0] for entry in entries if entry.strip()}
+                granted |= {name for name, _ in skill_frontmatter.allowed_entries(document.value(key))}
         self.assertTrue(mapped, "the tool-mapping line was not found")
         self.assertEqual(set(), mapped - granted, "runtime-compatibility.md maps a tool nothing shipped grants")
         for unused in ("EnterWorktree", "CLAUDE_SESSION_ID", "model:", "MCP", "<usage>", "gh pr review", "KEY=value"):
@@ -676,14 +674,15 @@ class CrossSkillContractTests(unittest.TestCase):
             "PowerShell": (platform_support.find_pwsh(os.environ.get("PATH", "")), ["-NoProfile", "-Command", command]),
         }
 
-    def reviewer_hook_command(self) -> str:
+    def reviewer_hook_command(self, event: str = "PreToolUse") -> str:
+        """The command the reviewer agent runs at `event`, and no other event's."""
         frontmatter, _ = frontmatter_and_body(
             (REPOSITORY_ROOT / "agents/code-review-reviewer.md").read_text(encoding="utf-8")
         )
         # As the deployer renders it, with Python named as this platform names it.
         lines = frontmatter.replace("{{PYTHON}}", platform_support.PYTHON).splitlines()
-        start = lines.index("          command: >-") + 1
-        folded = [line.strip() for line in lines[start:] if line.startswith("            ")]
+        start = lines.index("          command: >-", lines.index(f"  {event}:")) + 1
+        folded = [line.strip() for line in itertools.takewhile(lambda line: line.startswith(" " * 12), lines[start:])]
         command = " ".join(folded)  # a folded block scalar joins its lines with single spaces
         self.assertNotIn("$", command, "neither shell may expand anything in the command")
         return command
@@ -844,6 +843,54 @@ class CrossSkillContractTests(unittest.TestCase):
                             },
                             json.loads(result.stdout),
                         )
+
+    def test_the_reviewer_hooks_answer_a_python_below_the_floor_as_a_guard_that_cannot_run(self) -> None:
+        # Python calls no sys.excepthook for the SystemExit the floor refuses with, so the guard makes it an exception
+        # the commands answer: a denial before the call, and nothing after it or at the end. A floor above every
+        # Python stands in for a Python below it, so the commands run unchanged.
+        denial = {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": "Code-review reviewer boundary: the guard could not run (RuntimeError).",
+            }
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            profile = Path(temporary).resolve()
+            skills = profile / ".claude/skills"
+            for skill in ("ejryan89-code-review-core", "ejryan89-skill-core"):
+                shutil.copytree(
+                    REPOSITORY_ROOT / "skills" / skill / "scripts",
+                    skills / skill / "scripts",
+                    ignore=shutil.ignore_patterns("__pycache__", "test_*"),
+                )
+            floor = skills / "ejryan89-skill-core/scripts/python_floor.py"
+            raised, count = re.subn(
+                r"(?m)^MINIMUM_PYTHON = \(.*\)$", "MINIMUM_PYTHON = (99, 0, 0)", floor.read_text(encoding="utf-8")
+            )
+            self.assertEqual(1, count)
+            floor.write_text(raised, encoding="utf-8")
+            environment = {**os.environ, HOME_VARIABLE: str(profile)}
+            hook_event = json.dumps({"tool_name": "Read", "tool_input": {"file_path": "C:/anything.txt"}, "cwd": "C:/"})
+            for event, answer in (("PreToolUse", denial), ("PostToolUse", None), ("Stop", None)):
+                command = self.reviewer_hook_command(event)
+                for shell, (executable, arguments) in self.reviewer_hook_shells(command).items():
+                    with self.subTest(event=event, shell=shell):
+                        if executable is None:
+                            self.fail(f"{shell} is a validation prerequisite")
+                        result = subprocess.run(
+                            [executable, *arguments],
+                            input=hook_event,
+                            capture_output=True,
+                            text=True,
+                            encoding="utf-8",
+                            cwd=profile,
+                            env=environment,
+                            check=False,
+                        )
+                        self.assertIn("ERROR: Python 99.0.0 or newer is required; this is Python ", result.stderr)
+                        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                        self.assertEqual(answer, json.loads(result.stdout) if result.stdout else None)
 
     def test_the_reviewer_hook_runs_the_deployed_guard_whatever_home_says(self) -> None:
         # Claude Code runs hooks in Git Bash, whose $HOME follows HOME, or in PowerShell when it finds no Git Bash,

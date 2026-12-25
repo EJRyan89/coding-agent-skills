@@ -449,7 +449,8 @@ or removed fails validation until its pattern follows it.
   the owner moves on.
 - **Use:** `tests.validation.duplication:_shared_facts`, the registry of facts each read from its owner; where a fact
   is a behavior, the owner's function, such as `frontmatter:Frontmatter.user_only`, `frontmatter:user_only_value` for
-  another reader's values, `agent_skills:NAME_PATTERN`, the one Agent Skills name grammar the deployer, audit-ai-config,
+  another reader's values, `frontmatter:allowed_entries`, the one reader of a grant list, as a list or a scalar,
+  `agent_skills:NAME_PATTERN`, the one Agent Skills name grammar the deployer, audit-ai-config,
   and the evaluation runner read, `typed_text:read_typed`, the read of a title or body file without its byte-order mark, and
   `deployer.journal:finish_backup`, the one rule a committed run's finalization and its recovery settle a backup by,
   and `review_config:REPOSITORY`, the one rule of a repository identity the mute and pull-key patterns are built
@@ -458,6 +459,7 @@ or removed fails validation until its pattern follows it.
   file.
   A module more than one part of the repository needs moves to skill-core.
 - **Guard:** `tests/deployer/test_backup_settlement.py::SettlementTests`, which runs each backup through both paths,
+  `tests/deployer/test_frontmatter.py::GrantTests::test_allowed_tools_gives_the_same_grants_in_every_form_claude_code_reads`,
   `skills/ejryan89-code-review-core/scripts/test_review_config.py::ConfigurationTests::test_a_repository_identity_holds_githubs_name_rule_and_every_reader_built_on_it_agrees`,
   `tests/validation/duplication.py::DuplicationPolicies::test_repository_owners_hold_every_shared_fact`,
   `tests/validation/duplication.py::DuplicationPolicies::test_repository_copies_only_what_it_sanctions`,

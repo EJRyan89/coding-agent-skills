@@ -50,6 +50,7 @@ LOADED = [
         "ordinal_case",
         "path_containment",
         "path_keys",
+        "python_floor",
         "text_lines",
         "typed_fields",
         "whole_number",

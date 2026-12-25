@@ -41,6 +41,12 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import ast
 import contextlib
@@ -48,17 +54,15 @@ import errno
 import fnmatch
 import functools
 import hashlib
+import ipaddress
 import re
-import sys
 import tomllib
 from collections import Counter, deque
 from collections.abc import Callable, Collection, Iterator
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from itertools import accumulate, islice, pairwise
-from pathlib import Path, PurePosixPath
 from typing import Any, TypeGuard
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from urllib.parse import urlsplit
 
 import check_provenance
 import json_reader
@@ -74,7 +78,6 @@ from agent_skills import (
     XML_TAG_PATTERN,
 )
 from check_provenance import Source
-from console import run_main
 from dotnet_solution import FileRefused, lexical_absolute
 from file_presence import NotAFile
 from flat_text import LINE_UNSAFE, fact_line, flat_text, prints_as_is, single_line
@@ -153,6 +156,7 @@ CHECKS = frozenset(
         "collision",
         "copilot-agent",
         "copilot-config",
+        "copilot-hook",
         "copilot-skill",
         "inventory",
         "layering",
@@ -1112,6 +1116,16 @@ class Nested:
 
 
 NESTED = Nested()
+
+
+class Unset(str):
+    """The empty text of a key with no value or YAML's null, which YAML reads as unset, told apart from one written as
+    `""`."""
+
+
+UNSET = Unset()
+# YAML's spellings of no value when unquoted, which the frontmatter reader returns as the text they are written as.
+YAML_NULLS = ("~", "null", "Null", "NULL")
 FrontmatterValue = str | list[str] | Nested
 UNREADABLE_ENTRY = "Frontmatter must use key: value entries, block scalars, block lists, or nested mappings"
 # A frontmatter entry's line: its key, a colon, and its value without the spaces and tabs around it. The value is read
@@ -1222,7 +1236,10 @@ def _entry_value(key: str, inline: str, body: list[str]) -> tuple[FrontmatterVal
         for offset, line in enumerate(body, start=1)
         if line.strip(BLANKS) and not line.lstrip(BLANKS).startswith("#")
     ]
-    if not content and (not inline or inline[0] not in "\"'["):
+    written = [text for text in (inline, *(line for _, line in content)) if text]
+    if not written or (len(written) == 1 and _without_comment(written[0].strip(BLANKS)) in YAML_NULLS):
+        return UNSET, None
+    if not content and inline[0] not in "\"'[":
         return inline, None
     if not inline:
         first = content[0][1]
@@ -1248,7 +1265,7 @@ def _entry_value(key: str, inline: str, body: list[str]) -> tuple[FrontmatterVal
             # Kept as text, as Claude Code reads an argument-hint such as [pr-number] [priority].
             return inline, None
         return inline or NESTED, (0, f"Frontmatter entry cannot be read as YAML: {error}")
-    return ("" if value is None else value), None
+    return (UNSET if value is None else value), None
 
 
 # A block scalar header: | (literal) or > (folded), then a chomping and an indentation indicator in either order.
@@ -1864,18 +1881,32 @@ def _claude_agent_fields(rel: str, values: dict[str, FrontmatterValue], findings
         findings.append(Finding("ERROR", "claude-agent", rel, message="Agent frontmatter requires description"))
     if findings:
         return findings
-    tools = values.get("tools")
-    granted = ", ".join(tools) if isinstance(tools, list) else tools if isinstance(tools, str) and tools else None
-    hooks = "its own hooks" if "hooks" in values else "no hooks of its own"
+    granted = _claude_agent_tools(values.get("tools", UNSET))
+    hooks = values.get("hooks", "")
+    # An empty mapping on the key's line is the text it is written as, blanks included.
+    no_hooks = not hooks or (isinstance(hooks, str) and "".join(hooks.split()) == "{}")
     model = _text(values, "model") or "the default model"
     return [
         Finding(
             "INFO",
             "claude-agent",
             rel,
-            message=f"Claude Code agent '{name}': tools {granted or 'every tool (inherited)'}; {model}; {hooks}",
+            message=f"Claude Code agent '{name}': tools {granted}; {model}; "
+            f"{'no hooks of its own' if no_hooks else 'its own hooks'}",
         )
     ]
+
+
+def _claude_agent_tools(tools: FrontmatterValue) -> str:
+    """The tools a Claude Code agent's `tools` gives it, as its INFO names them."""
+    # An agent with no tools key inherits every tool; one whose list is empty has none, as Claude Code's errors page
+    # says (https://code.claude.com/docs/en/errors, "Agent would be spawned with zero tools").
+    if isinstance(tools, Unset):
+        return "every tool (inherited)"
+    if isinstance(tools, Nested):
+        return "unknown, since the value is neither text nor a list of names"
+    granted = tools if isinstance(tools, str) else ", ".join(name for name in tools if name.strip())
+    return granted if granted.strip(", ") else "none"
 
 
 def derive_generator_scope(root: Path) -> tuple[dict[str, list[str]] | None, str]:
@@ -3730,7 +3761,8 @@ TRUST_GATED_PERMISSIONS = ("allow", "additionalDirectories")
 @dataclass(frozen=True)
 class HookRules:
     """What one runtime's hooks page says a hooks configuration holds: the shape both Claude Code and Codex read,
-    `{"hooks": {"<event>": [{"matcher": ..., "hooks": [{"type": ..., "timeout": ...}]}]}}`."""
+    `{"hooks": {"<event>": [{"matcher": ..., "hooks": [{"type": ..., "timeout": ...}]}]}}`, or, when `flat`, Copilot
+    CLI's, `{"hooks": {"<event>": [{"type": ..., "matcher": ..., "timeoutSec": ...}]}}`."""
 
     runtime: str
     events: frozenset[str]
@@ -3763,6 +3795,15 @@ class HookRules:
     matcher_unstated_events: frozenset[str]
     # Events whose mcp_tool hooks the page says are skipped when the session starts, continues, or resumes.
     launch_skipped_mcp_events: frozenset[str]
+    flat: bool = False
+    # The type of a handler that names none, where the page gives one.
+    default_type: str | None = None
+    # The fields that give a handler's timeout, the one read first ahead.
+    timeout_fields: tuple[str, ...] = ("timeout",)
+    # Event names the page neither gives nor rules out, each with the name it gives for the event.
+    unnamed_events: dict[str, str] = field(default_factory=dict)
+    # Whether the cloud agent, which of a command hook's fields runs only bash or command, reads the file too.
+    cloud_agent: bool = False
 
 
 DEFAULT_HOOK_TIMEOUT = 600
@@ -4012,45 +4053,65 @@ def hook_problems(rules: HookRules, hooks: Any) -> list[tuple[str, str]]:
     it does not know, a handler it cannot run, and a handler that leaves its timeout to the long default."""
     if hooks is None:
         return []
+    holds = "hooks" if rules.flat else "matcher groups"
     if not isinstance(hooks, dict):
-        return [("ERROR", "'hooks' must be an object mapping event names to matcher groups")]
+        mapped = "lists of hooks" if rules.flat else holds
+        return [("ERROR", f"'hooks' must be an object mapping event names to {mapped}")]
     problems: list[tuple[str, str]] = []
-    for event, groups in hooks.items():
-        if event not in rules.events:
+    for event, entries in hooks.items():
+        if event in rules.unnamed_events:
+            problems.append(
+                (
+                    "WARNING",
+                    f"Hook event '{event}' is not a name GitHub's hooks reference gives, so whether {rules.runtime} "
+                    f"runs its hooks is unknown; '{rules.unnamed_events[event]}' is one it does",
+                )
+            )
+        elif event not in rules.events:
             problems.append(("ERROR", f"Hook event '{event}' is not one {rules.runtime} knows, so its hooks never run"))
             continue
-        if not isinstance(groups, list):
-            problems.append(("ERROR", f"Hook event '{event}': must be a list of matcher groups"))
+        if not isinstance(entries, list):
+            problems.append(("ERROR", f"Hook event '{event}': must be a list of {holds}"))
             continue
-        for group in groups:
-            handlers = group.get("hooks") if isinstance(group, dict) else None
-            if not isinstance(handlers, list):
-                problems.append(("ERROR", f"Hook event '{event}': each matcher group needs a 'hooks' list"))
-                continue
-            # A matcher that is not text matches no tool the runtime names, so its hooks never run.
-            matcher = group.get("matcher", "")
-            if not isinstance(matcher, str):
-                problems.append(("ERROR", f"Hook event '{event}': a matcher must be text naming the tools it matches"))
-            elif matcher not in ("", "*") and event in rules.matcherless_events:
-                problems.append(
-                    (
-                        "WARNING",
-                        f"Hook event '{event}' has no matcher support, so {rules.runtime} ignores the matcher "
-                        f"{matcher!r} and runs the group's hooks on every {event}",
-                    )
-                )
-            elif matcher not in ("", "*") and event in rules.matcher_unstated_events:
-                problems.append(
-                    (
-                        "WARNING",
-                        f"Hook event '{event}' has no matcher support, and {rules.runtime}'s hooks page does not say "
-                        f"what {rules.runtime} does with the matcher {matcher!r}, so whether the group's hooks run on "
-                        f"every {event} or never is unknown",
-                    )
-                )
-            for handler in handlers:
-                problems.extend(_hook_handler_problems(rules, event, handler))
+        for entry in entries:
+            if rules.flat:
+                problems.extend(_copilot_entry_problems(rules, event, entry))
+            else:
+                problems.extend(_hook_group_problems(rules, event, entry))
     return problems
+
+
+def _hook_group_problems(rules: HookRules, event: str, group: Any) -> list[tuple[str, str]]:
+    """The severity and message of each problem one matcher group and its handlers have."""
+    handlers = group.get("hooks") if isinstance(group, dict) else None
+    if not isinstance(handlers, list):
+        return [("ERROR", f"Hook event '{event}': each matcher group needs a 'hooks' list")]
+    problems: list[tuple[str, str]] = []
+    # A matcher that is not text matches no tool the runtime names, so its hooks never run.
+    matcher = group.get("matcher", "")
+    if not isinstance(matcher, str):
+        problems.append(("ERROR", f"Hook event '{event}': a matcher must be text naming the tools it matches"))
+    elif matcher not in ("", "*") and event in rules.matcherless_events:
+        problems.append(
+            (
+                "WARNING",
+                f"Hook event '{event}' has no matcher support, so {rules.runtime} ignores the matcher "
+                f"{matcher!r} and runs the group's hooks on every {event}",
+            )
+        )
+    elif matcher not in ("", "*") and event in rules.matcher_unstated_events:
+        problems.append(_matcher_unstated(rules, event, matcher, "the group's hooks run"))
+    for handler in handlers:
+        problems.extend(_hook_handler_problems(rules, event, handler))
+    return problems
+
+
+def _matcher_unstated(rules: HookRules, event: str, matcher: str, runs: str) -> tuple[str, str]:
+    return (
+        "WARNING",
+        f"Hook event '{event}' has no matcher support, and {rules.runtime}'s hooks page does not say what "
+        f"{rules.runtime} does with the matcher {matcher!r}, so whether {runs} on every {event} or never is unknown",
+    )
 
 
 def _positive_seconds(value: object) -> bool:
@@ -4066,7 +4127,7 @@ def _hook_handler_problems(rules: HookRules, event: str, handler: Any) -> list[t
     """The severity and message of each problem one hook handler has."""
     if not isinstance(handler, dict):
         return [("ERROR", f"Hook on '{event}': each handler must be an object")]
-    kind = handler.get("type")
+    kind = handler.get("type", rules.default_type)
     # A type that is not text, such as a list, is no type the runtime knows, and is never looked up by its value.
     if not isinstance(kind, str) or kind not in rules.types:
         return [("ERROR", f"Hook on '{event}': type {kind!r} is not one {rules.runtime} runs")]
@@ -4083,10 +4144,11 @@ def _hook_handler_problems(rules: HookRules, event: str, handler: Any) -> list[t
     # Each runtime's hooks page makes running in the background a command hook's field.
     background = next((name for name in rules.background_fields if handler.get(name) is True), None)
     background = background if kind == "command" else None
+    limit = next((name for name in rules.timeout_fields if handler.get(name) is not None), rules.timeout_fields[0])
     return [
         *problems,
         *_hook_scope_problems(rules, event, kind, handler, background),
-        *_hook_timeout_problems(rules, event, kind, handler.get("timeout")),
+        *_hook_timeout_problems(rules, event, kind, limit, handler.get(limit)),
         *_hook_on_failure_problems(rules, event, kind, handler.get("onFailure"), background),
     ]
 
@@ -4127,7 +4189,9 @@ def _hook_scope_problems(
     return problems
 
 
-def _hook_timeout_problems(rules: HookRules, event: str, kind: str, timeout: object) -> list[tuple[str, str]]:
+def _hook_timeout_problems(
+    rules: HookRules, event: str, kind: str, name: str, timeout: object
+) -> list[tuple[str, str]]:
     """A handler that leaves its timeout to the long default, gives one that is not a positive number of seconds, or
     gives one over its event's limit."""
     problems: list[tuple[str, str]] = []
@@ -4141,7 +4205,7 @@ def _hook_timeout_problems(rules: HookRules, event: str, kind: str, timeout: obj
                 )
             )
     elif not _positive_seconds(timeout):
-        problems.append(("ERROR", f"Hook on '{event}': timeout must be a positive number of seconds"))
+        problems.append(("ERROR", f"Hook on '{event}': {name} must be a positive number of seconds"))
     elif event in rules.timeout_limits and FIELDS.number(timeout, "timeout") > rules.timeout_limits[event]:
         problems.append(
             (
@@ -5262,6 +5326,289 @@ def _prefix_rule_problems(call: ast.Call) -> list[tuple[str, str]]:
 
 
 # ---------------------------------------------------------------------------
+# Check 14: Copilot CLI hooks
+# ---------------------------------------------------------------------------
+
+# Hook events: the table of "every supported event", each with the PascalCase name a heading or the Claude-format
+# matchers note pairs with it, or None where the page gives the camelCase name alone.
+COPILOT_HOOK_EVENTS: dict[str, str | None] = {
+    "agentStop": "Stop",
+    "errorOccurred": "ErrorOccurred",
+    "notification": None,
+    "permissionRequest": "PermissionRequest",
+    "postToolUse": "PostToolUse",
+    "postToolUseFailure": "PostToolUseFailure",
+    "preCompact": "PreCompact",
+    "preToolUse": "PreToolUse",
+    "sessionEnd": "SessionEnd",
+    "sessionStart": "SessionStart",
+    "subagentStart": None,
+    "subagentStop": "SubagentStop",
+    "userPromptSubmitted": "UserPromptSubmit",
+    "userPromptTransformed": None,
+}
+# The page says an event's name may be configured in PascalCase, so the PascalCase form of a listed name that it does
+# not itself give, such as AgentStop beside Stop, is one it leaves open.
+COPILOT_UNNAMED_EVENTS = {
+    pascal: event for event, paired in COPILOT_HOOK_EVENTS.items() if (pascal := event[0].upper() + event[1:]) != paired
+}
+# Each name of an event, as the event the page's table lists it under.
+COPILOT_EVENT_OF = {
+    **{event: event for event in COPILOT_HOOK_EVENTS},
+    **{paired: event for event, paired in COPILOT_HOOK_EVENTS.items() if paired},
+    **COPILOT_UNNAMED_EVENTS,
+}
+# Matcher filtering: the events whose hooks take a matcher.
+COPILOT_MATCHER_EVENTS = frozenset(
+    {"notification", "permissionRequest", "postToolUse", "preCompact", "preToolUse", "subagentStart"}
+)
+# Claude-format matchers: the names on which `*`, `**`, or an empty matcher fires for every tool. On any other a matcher
+# is a regular expression, which neither `*` nor `**` is.
+COPILOT_CLAUDE_MATCHERS = frozenset({"PreToolUse", "PermissionRequest"})
+COPILOT_EVERY_TOOL = ("*", "**")
+# HTTP hooks: "For preToolUse and permissionRequest, must use https:// because the response can grant tool permissions".
+COPILOT_HTTPS_EVENTS = frozenset({"preToolUse", "permissionRequest"})
+# Command hooks: the fields a shell runs, one of which is required unless exec is given.
+COPILOT_SHELL_FIELDS = ("bash", "powershell", "command")
+COPILOT_FILE_HOOKS = HookRules(
+    runtime="Copilot CLI",
+    events=frozenset(COPILOT_EVENT_OF) - frozenset(COPILOT_UNNAMED_EVENTS),
+    # What a command hook requires is one of several fields, which _copilot_command_problems reads.
+    types={"command": (), "http": ("url",), "prompt": ("prompt",)},
+    skipped_types=frozenset(),
+    # Prompt hooks "are only supported on sessionStart".
+    event_types={
+        name: frozenset({"command", "http"}) for name, event in COPILOT_EVENT_OF.items() if event != "sessionStart"
+    },
+    unsupported_outcomes={},
+    short_timeout_events=frozenset(),
+    timeout_limits={},
+    long_timeout_types=frozenset(),
+    on_failure=False,
+    guard_events=frozenset(),
+    background_fields=(),
+    on_failure_ignored_events=frozenset(),
+    if_events=None,
+    matcherless_events=frozenset(),
+    matcher_unstated_events=frozenset(
+        name for name, event in COPILOT_EVENT_OF.items() if event not in COPILOT_MATCHER_EVENTS
+    ),
+    launch_skipped_mcp_events=frozenset(),
+    flat=True,
+    default_type="command",
+    timeout_fields=("timeoutSec", "timeout"),
+    unnamed_events=COPILOT_UNNAMED_EVENTS,
+    cloud_agent=True,
+)
+# "Cloud agent does not load settings.json."
+COPILOT_SETTINGS_HOOKS = replace(COPILOT_FILE_HOOKS, cloud_agent=False)
+
+
+def check_copilot_hooks(root: Path) -> list[Finding]:
+    """The hooks Copilot CLI reads from the repository: the .json files directly in .github/hooks, and the hooks field
+    of .github/copilot/settings.json."""
+    try:
+        listing = _folder_files(root, COPILOT_HOOKS, "*.json")
+    except OSError:
+        listing = Listing()  # the inventory reports a hooks folder it cannot list as an ERROR
+    return [
+        *(finding for path in listing.paths for finding in _copilot_hook_file(root, path)),
+        *_copilot_settings_hooks(root),
+    ]
+
+
+def _copilot_hook_file(root: Path, path: Path) -> list[Finding]:
+    rel = path.relative_to(root).as_posix()
+    try:
+        data = json_reader.loads(read_text(root, path))
+    # ValueError covers the decode errors, UnicodeError, an over-long integer, and nesting json_reader refuses
+    except (OSError, ValueError) as error:
+        return [Finding("ERROR", "copilot-hook", rel, message=f"Could not read or parse: {error}")]
+    if not isinstance(data, dict):
+        return [Finding("ERROR", "copilot-hook", rel, message="Top-level value must be an object")]
+    problems: list[tuple[str, str]] = []
+    if "version" not in data:
+        problems.append(
+            (
+                "WARNING",
+                "The file sets no version; GitHub's hooks reference gives a hook file version 1, and does not say what "
+                "Copilot CLI does with one that sets none",
+            )
+        )
+    elif data["version"] != 1 or isinstance(data["version"], bool):
+        problems.append(("ERROR", "version must be 1, or Copilot CLI rejects the file"))
+    if data.get("disableAllHooks") is True:
+        problems.append(("INFO", "disableAllHooks is true, so none of this file's hooks run"))
+    problems.extend(hook_problems(COPILOT_FILE_HOOKS, data.get("hooks")))
+    return [Finding(severity, "copilot-hook", rel, message=message) for severity, message in problems]
+
+
+def _copilot_settings_hooks(root: Path) -> list[Finding]:
+    path = root / COPILOT_SETTINGS
+    try:
+        if not file_at(root, path):
+            return []
+        text = read_text(root, path)
+    except (OSError, UnicodeError) as error:
+        return [Finding("ERROR", "copilot-hook", COPILOT_SETTINGS, message=f"Could not read: {error}")]
+    try:
+        data = json_reader.loads(text)
+    except ValueError as error:
+        # Copilot CLI's configuration directory reference: the settings file "supports JSON with comments (JSONC)".
+        message = f"Its hooks were not checked, since it does not parse as plain JSON: {error}"
+        return [Finding("WARNING", "copilot-hook", COPILOT_SETTINGS, message=message)]
+    if not isinstance(data, dict):
+        return [Finding("ERROR", "copilot-hook", COPILOT_SETTINGS, message="Top-level value must be an object")]
+    problems: list[tuple[str, str]] = []
+    if data.get("disableAllHooks") is True:
+        problems.append(
+            (
+                "INFO",
+                "disableAllHooks is true, so Copilot CLI runs no hook in this repository, from any source, but an "
+                "administrator's policy hooks",
+            )
+        )
+    problems.extend(hook_problems(COPILOT_SETTINGS_HOOKS, data.get("hooks")))
+    if any(severity == "ERROR" for severity, _ in problems):
+        problems.append(
+            (
+                "WARNING",
+                "Copilot CLI rejects the whole 'hooks' field of a settings file for one malformed entry, so an error "
+                "in it can stop every hook the file sets",
+            )
+        )
+    return [Finding(severity, "copilot-hook", COPILOT_SETTINGS, message=message) for severity, message in problems]
+
+
+def _copilot_entry_problems(rules: HookRules, event: str, entry: Any) -> list[tuple[str, str]]:
+    """The severity and message of each problem one hook of Copilot CLI's flat list has."""
+    if isinstance(entry, dict) and isinstance(entry.get("hooks"), list):
+        return [
+            (
+                "WARNING",
+                f"Hook on '{event}': an entry nests its handlers in a 'hooks' list, as Claude Code's do, and GitHub's "
+                "hooks reference does not say whether Copilot CLI reads that form; list each hook directly under its "
+                "event",
+            )
+        ]
+    problems = _hook_handler_problems(rules, event, entry)
+    if not isinstance(entry, dict):
+        return problems
+    kind = entry.get("type", rules.default_type)
+    prompt = entry.get("prompt")
+    if kind == "command":
+        problems.extend(_copilot_command_problems(rules, event, entry))
+    elif kind == "http" and isinstance(entry.get("url"), str) and entry["url"].strip():
+        problems.extend(_copilot_url_problems(event, entry["url"], entry.get("allowedEnvVars")))
+    elif (
+        kind == "prompt"
+        and rules.cloud_agent
+        and COPILOT_EVENT_OF[event] == "sessionStart"
+        and isinstance(prompt, str)
+        and prompt.strip()
+    ):
+        problems.append(
+            (
+                "WARNING",
+                f"Hook on '{event}': the cloud agent, which reads this file too, runs non-interactively, so this "
+                "prompt hook may not fire there",
+            )
+        )
+    # The page gives a timeout the type number, which JSON's null is not, and reads the alias only where the first
+    # field is absent.
+    limit = next((name for name in rules.timeout_fields if name in entry), None)
+    if limit and entry[limit] is None:
+        problems.append(("ERROR", f"Hook on '{event}': {limit} must be a positive number of seconds"))
+    if "matcher" in entry:
+        problems.extend(_copilot_matcher_problems(rules, event, entry["matcher"]))
+    return problems
+
+
+def _copilot_command_problems(rules: HookRules, event: str, entry: dict[str, Any]) -> list[tuple[str, str]]:
+    """A command hook that runs nothing, gives an executable beside a shell command, or runs on Copilot CLI alone from
+    a file the cloud agent reads too."""
+    given = [
+        name for name in (*COPILOT_SHELL_FIELDS, "exec") if isinstance(entry.get(name), str) and entry[name].strip()
+    ]
+    shells = [name for name in given if name != "exec"]
+    if not given:
+        return [("ERROR", f"Hook on '{event}': a command hook needs 'bash', 'powershell', 'command', or 'exec'")]
+    if "exec" in given and shells:
+        names = " or ".join(f"'{name}'" for name in shells)
+        return [("ERROR", f"Hook on '{event}': 'exec' cannot be combined with {names}")]
+    if rules.cloud_agent and "bash" not in given and "command" not in given:
+        return [
+            (
+                "WARNING",
+                f"Hook on '{event}': the cloud agent, which reads this file too, runs only a hook's 'bash' or "
+                "'command', so it does not run this one",
+            )
+        ]
+    return []
+
+
+def _copilot_url_problems(event: str, url: str, allowed_variables: object) -> list[tuple[str, str]]:
+    """An http hook's url that Copilot CLI rejects, or sends to only where a variable allows this machine."""
+    try:
+        parts = urlsplit(url)
+        scheme, host = parts.scheme, parts.hostname or ""
+    except ValueError:
+        scheme, host = "", ""
+    if scheme == "https" and host:
+        return []
+    if scheme != "http" or not _is_this_machine(host):
+        return [("ERROR", f"Hook on '{event}': url must be an https URL")]
+    if COPILOT_EVENT_OF[event] in COPILOT_HTTPS_EVENTS:
+        reason = "url must use https on this event, since the response can grant tool permissions"
+        return [("ERROR", f"Hook on '{event}': {reason}")]
+    if allowed_variables:
+        return [("ERROR", f"Hook on '{event}': url must use https when allowedEnvVars is set")]
+    return [
+        (
+            "WARNING",
+            f"Hook on '{event}': Copilot CLI sends to an http URL on this machine only where "
+            "COPILOT_HOOK_ALLOW_LOCALHOST=1 is set, and rejects it elsewhere",
+        )
+    ]
+
+
+def _is_this_machine(host: str) -> bool:
+    """Whether a URL's host is one the page lets an http URL name: localhost, an address in 127.0.0.0/8, or ::1."""
+    if host == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False  # a name, whatever address it starts with
+    return address == ipaddress.IPv6Address("::1") or (address.version == 4 and address.is_loopback)
+
+
+def _copilot_matcher_problems(rules: HookRules, event: str, matcher: object) -> list[tuple[str, str]]:
+    if not isinstance(matcher, str):
+        return [("ERROR", f"Hook on '{event}': a matcher must be text")]
+    if event in rules.matcher_unstated_events:
+        return [_matcher_unstated(rules, event, matcher, "the hook runs")]
+    if matcher == "" and event not in COPILOT_CLAUDE_MATCHERS:
+        # Matcher filtering: a matcher "is compiled as ^(?:PATTERN)$ and must match the full value".
+        return [
+            (
+                "ERROR",
+                f"Hook on '{event}': an empty matcher must match the whole value, so it matches none and the hook "
+                "never fires; leave matcher out to run it every time",
+            )
+        ]
+    if matcher in COPILOT_EVERY_TOOL and event not in COPILOT_CLAUDE_MATCHERS:
+        return [
+            (
+                "ERROR",
+                f"Hook on '{event}': the matcher {matcher!r} is no regular expression, so Copilot CLI skips the hook; "
+                "leave matcher out to run it every time",
+            )
+        ]
+    return []
+
+
+# ---------------------------------------------------------------------------
 # Check 7: Behavioral constraints
 # ---------------------------------------------------------------------------
 
@@ -5486,7 +5833,9 @@ def audit(root: Path) -> AuditResult:
 # The fixed files whose own check asks whether the file is there inside the handler that reports its read failure, so
 # its ERROR names every failure the inventory's examination of the file meets: a stat that fails, or a folder or
 # anything else in the file's place.
-SELF_REPORTED_FILES: frozenset[str] = frozenset({*MCP_JSON_FILES, CODEX_CONFIG, CLAUDE_SETTINGS, CODEX_HOOKS_FILE})
+SELF_REPORTED_FILES: frozenset[str] = frozenset(
+    {*MCP_JSON_FILES, CODEX_CONFIG, CLAUDE_SETTINGS, CODEX_HOOKS_FILE, COPILOT_SETTINGS}
+)
 
 
 def _left_to_reading_check(findings: list[Finding]) -> list[Finding]:
@@ -5579,9 +5928,8 @@ def _scheme_checks(root: Path, result: AuditResult, manifest: dict[str, Any]) ->
 def _support_checks(
     root: Path, manifest: dict[str, Any], layering_scope: dict[str, Any], *, scheme: bool
 ) -> list[Finding]:
-    """The agent-support checks, which run on any repository: MCP configuration, instruction layering over
-    `layering_scope`, skills and agents, and Claude Code's and Codex's project files. Outside the scheme the manifest
-    is empty and the provenance check does not run."""
+    """The agent-support checks, which run on any repository, with instruction layering read over `layering_scope`.
+    Outside the scheme the manifest is empty and the provenance check does not run."""
     return [
         # Step 5: MCP configuration
         *check_mcp(root, manifest),
@@ -5589,6 +5937,7 @@ def _support_checks(
         *check_copilot_configuration(root, manifest, scheme=scheme),
         *check_claude_code(root),
         *check_codex(root),
+        *check_copilot_hooks(root),
     ]
 
 

@@ -23,7 +23,6 @@ sys.path.insert(0, str(sibling_scripts("audit-skill")))
 
 import skill_grants
 import skill_inventory
-from frontmatter import FrontmatterError
 from skill_grants import (
     GRANTS_DOC,
     REPOSITORY_CODE_TOOLS,
@@ -1324,18 +1323,31 @@ def test_a_skill_that_names_no_command_adds_no_problem_to_the_rest(tmp_path: Pat
     assert problem.startswith("skills/b/SKILL.md grants Bash(dotnet build), which starts dotnet, "), problem
 
 
-def test_a_skill_whose_frontmatter_cannot_be_read_is_reported_with_the_grants_of_the_rest(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("frontmatter", "reason"),
+    [
+        pytest.param("name: a\x0b", "its frontmatter cannot be read: ", id="frontmatter"),
+        pytest.param(
+            "name: a\nallowed-tools: Bash(a (b), Bash(dotnet build)",
+            "its allowed-tools cannot be read: leaves the pattern of Bash open; close its parenthesis",
+            id="a grant whose pattern is left open, which holds the grant after it",
+        ),
+    ],
+)
+def test_a_skill_whose_grants_cannot_be_read_is_reported_with_the_grants_of_the_rest(
+    tmp_path: Path, frontmatter: str, reason: str
+) -> None:
     write_fixture_tree(
         tmp_path,
         {
-            "skills/a/SKILL.md": "---\nname: a\x0b\n---\n\nText.\n",
+            "skills/a/SKILL.md": f"---\n{frontmatter}\n---\n\nText.\n",
             "skills/b/SKILL.md": '---\nname: b\nallowed-tools: ["Bash(dotnet build)"]\n---\n\nText.\n',
         },
     )
     unread, started = repository_tool_grant_problems(
         tmp_path, [tmp_path / "skills/a/SKILL.md", tmp_path / "skills/b/SKILL.md"], MARKED
     )
-    assert unread.startswith("skills/a/SKILL.md: its frontmatter cannot be read: "), unread
+    assert unread.startswith(f"skills/a/SKILL.md: {reason}"), unread
     assert started.startswith("skills/b/SKILL.md grants Bash(dotnet build), which starts dotnet, "), started
 
 
@@ -1504,6 +1516,28 @@ TEXT_SEPARATORS = ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u
 YAML_FORBIDDEN = ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e")
 
 
+def test_a_grant_whose_pattern_is_left_open_is_named_by_the_policies_that_read_grants(tmp_path: Path) -> None:
+    # The open pattern's text holds the grant after it, whose * would reach the tool's --root.
+    write_fixture_tree(
+        tmp_path,
+        {
+            "tools/open.py": 'import argparse\nparser = argparse.ArgumentParser()\nparser.add_argument("--root")\n',
+            ".claude/skills/star/SKILL.md": (
+                "---\nname: star\nallowed-tools: Bash(a (b), Bash(python tools/open.py *)\n---\n"
+            ),
+            "tools/start.py": "COMMAND = ['claude', '--allowedTools', 'Bash(a (b)']\n",
+        },
+    )
+    assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == [
+        ".claude/skills/star/SKILL.md: its allowed-tools cannot be read: leaves the pattern of Bash open; "
+        "close its parenthesis"
+    ]
+    assert tool_grant_problems(tmp_path) == [
+        "tools/start.py:1 passes --allowedTools grants that cannot be read: leaves the pattern of Bash open; close its "
+        f"parenthesis; see {GRANTS_DOC}"
+    ]
+
+
 @pytest.mark.parametrize("separator", TEXT_SEPARATORS)
 def test_a_grant_is_read_from_the_frontmatter_lines_yaml_reads(separator: str, tmp_path: Path) -> None:
     parser = 'import argparse\nparser = argparse.ArgumentParser()\nparser.add_argument("--root")\n'
@@ -1515,8 +1549,12 @@ def test_a_grant_is_read_from_the_frontmatter_lines_yaml_reads(separator: str, t
             ".claude/skills/star/SKILL.md": f"---\nname: star{separator}allowed-tools: {grant}\n---\n",
         },
     )
-    if separator in YAML_FORBIDDEN:
-        with pytest.raises(FrontmatterError, match=f"line 1 holds U\\+{ord(separator):04X}"):
-            root_option_problems(tmp_path, repository_skill_files(tmp_path))
-    else:
-        assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == []
+    unread = (
+        [
+            ".claude/skills/star/SKILL.md: its frontmatter cannot be read: frontmatter line 1 holds "
+            f"U+{ord(separator):04X}, which YAML forbids"
+        ]
+        if separator in YAML_FORBIDDEN
+        else []
+    )
+    assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == unread

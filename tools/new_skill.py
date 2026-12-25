@@ -19,8 +19,10 @@ by the audit-skill inventory's rules, which validation applies; and each --tool,
 yet runs. It refuses, changing nothing, when the name is invalid or already a shipped skill, a bundle, or a
 repository skill under .claude/skills, which would make the cost audit's lookup by name ambiguous, when the name or
 description breaks the Agent Skills frontmatter rules, a description over the length a runtime adapter allows
-included, when a tool is not in deployer/tools.py, when a --skill-dep names no skill in the source, or when the
-skill reference cannot be read or lacks a generated block; a write that fails partway removes what it wrote.
+included, when a tool is not in deployer/tools.py, when a --skill-dep names no skill in the source, when
+--allowed-tools holds text frontmatter.written_grants cannot read as grants, which splits it where a skill's
+allowed-tools splits, keeping a pattern's own commas, or when the skill reference cannot be read or lacks a
+generated block; a write that fails partway removes what it wrote.
 
 With --repository it scaffolds one of this repository's own skills instead: .claude/skills/<name>/SKILL.md, with
 no allowed-tools unless given, since a repository skill runs the repository's tools rather than scripts of its own,
@@ -30,8 +32,9 @@ shipped skill's, which would make the cost audit's lookup by name ambiguous.
 
 It writes no scripts: validation requires a regression suite for any script under scripts/, so a stub would be
 a placeholder that lands untested. Given --skill-dep, it records the skill, with ejryan89-skill-core, in skill_deps and
-prints one SCRIPT_HEADER line for each line a script of the skill starts with: the line that puts ejryan89-skill-core on
-sys.path, then a sibling_scripts call for each other dependency.
+prints one SCRIPT_HEADER line for each line a script of the skill starts with, after `import sys` and `from pathlib
+import Path` and before its other imports: the line that puts ejryan89-skill-core on sys.path, the console import that
+checks the Python floor, then a sibling_scripts call for each other dependency.
 
 --root DIR scaffolds into another checkout of this repository, as the regression suite does. It refuses, as a usage
 error, a directory that does not hold source.json and .claude/skills, or that lies in a skills directory.
@@ -44,19 +47,22 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
-import shutil
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import argparse
+import shutil
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import atomic_file
 import file_presence
+import frontmatter
 import json_writer
 import runtime_support
-from console import run_main
 from skill_roots import SKILL_CORE, sibling_scripts
 
 from deployer import source as deploy_source
@@ -102,6 +108,8 @@ def default_allowed_tools(name: str) -> list[str]:
 # A script finds ejryan89-skill-core by this one fixed line, and every other sibling through ejryan89-skill-core's
 # lookup.
 SKILL_CORE_LINE = f'sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "{SKILL_CORE}" / "scripts"))'
+# The import that checks the Python floor, which a script makes before any other but those the line above needs.
+CONSOLE_LINE = "from console import run_main"
 
 
 class ScaffoldError(Exception):
@@ -131,7 +139,7 @@ def shell_grant_problems(allowed_tools: list[str]) -> list[str]:
     """Why each Bash or PowerShell entry grants every command, leaves one shell prompting, leaves a path open before
     its *, or runs no script before it; empty when none."""
     found = []
-    for line in skill_inventory.grant_findings(skill_inventory.allowed_entries(allowed_tools), []):
+    for line in skill_inventory.grant_findings(frontmatter.allowed_entries(allowed_tools), []):
         kind, entry = line.split(" ", 1)
         if kind == "UNSCOPED_ALLOWED":
             found.append(
@@ -168,12 +176,13 @@ def declared_dependencies(skill_deps: list[str]) -> list[str]:
 
 
 def script_header(skill_deps: list[str]) -> list[str]:
-    """The lines a script of a skill with these skill_deps starts with, after its imports; none without any."""
+    """The lines a script of a skill with these skill_deps starts with, after `import sys` and `from pathlib import
+    Path` and before its other imports, since its console import checks the Python floor; none without any."""
     if not skill_deps:
         return []
     siblings = [name for name in skill_deps if name != SKILL_CORE]
     lookups = [f'sys.path.insert(0, str(sibling_scripts("{name}")))' for name in siblings]
-    return [SKILL_CORE_LINE, *(["from skill_roots import sibling_scripts", *lookups] if siblings else [])]
+    return [SKILL_CORE_LINE, CONSOLE_LINE, *(["from skill_roots import sibling_scripts", *lookups] if siblings else [])]
 
 
 def metadata(
@@ -417,12 +426,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--allowed-tools",
-        help="comma-separated allowed-tools entries (default: Bash and PowerShell for scripts/<name with "
-        "underscores>.py, and Read; none for a repository skill)",
+        help="allowed-tools entries separated by commas or spaces, a pattern's own commas kept (default: Bash and "
+        "PowerShell for scripts/<name with underscores>.py, and Read; none for a repository skill)",
     )
     parser.add_argument("--root", type=checkout_root, default=REPOSITORY_ROOT, metavar="DIR", help=ROOT_HELP)
     arguments = parser.parse_args(argv)
-    allowed = None if arguments.allowed_tools is None else arguments.allowed_tools.split(",")
+    try:
+        allowed = None if arguments.allowed_tools is None else frontmatter.written_grants(arguments.allowed_tools)
+        if allowed == []:
+            raise frontmatter.FrontmatterError("names no tool")
+    except frontmatter.FrontmatterError as exc:
+        print(f"FAILED --allowed-tools {exc}", file=sys.stderr)
+        return 2
     if arguments.repository:
         return _main_repository(arguments, allowed)
     try:
@@ -437,7 +452,13 @@ def main(argv: list[str] | None = None) -> int:
             allowed,
             arguments.skill_dep,
         )
-    except (OSError, json_writer.JsonWriteRefused, ScaffoldError, skill_reference.SkillReferenceError) as exc:
+    except (
+        OSError,
+        frontmatter.FrontmatterError,
+        json_writer.JsonWriteRefused,
+        ScaffoldError,
+        skill_reference.SkillReferenceError,
+    ) as exc:
         print(f"FAILED {exc}", file=sys.stderr)
         return 2
     print(f"CREATED skills/{arguments.name}/SKILL.md")
@@ -459,7 +480,13 @@ def _main_repository(arguments: argparse.Namespace, allowed: list[str] | None) -
         written = scaffold_repository(
             arguments.root, arguments.name, arguments.description, arguments.argument_hint, arguments.user_only, allowed
         )
-    except (OSError, json_writer.JsonWriteRefused, ScaffoldError, skill_reference.SkillReferenceError) as exc:
+    except (
+        OSError,
+        frontmatter.FrontmatterError,
+        json_writer.JsonWriteRefused,
+        ScaffoldError,
+        skill_reference.SkillReferenceError,
+    ) as exc:
         print(f"FAILED {exc}", file=sys.stderr)
         return 2
     for path in written:

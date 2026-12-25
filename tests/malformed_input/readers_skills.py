@@ -351,6 +351,20 @@ def _codex_hooks(path: Path) -> object:
     return findings
 
 
+def _copilot_hook_file(path: Path) -> object:
+    findings = audit_ai_config._copilot_hook_file(path.parents[2], path)
+    _errors(findings)
+    return findings
+
+
+def _copilot_settings_hooks(path: Path) -> object:
+    findings = audit_ai_config._copilot_settings_hooks(path.parents[2])
+    _errors(findings)
+    if unchecked := [finding.message for finding in findings if finding.severity == "WARNING"]:
+        raise Refused("; ".join(unchecked))
+    return findings
+
+
 class _ServerOutput:
     """An MCP server's stdout as the session reads it, a line at a time, from the case's bytes; an exited server."""
 
@@ -860,6 +874,24 @@ READERS = [
         _codex_hooks,
         (Refused,),
         filename=".codex/hooks.json",
+        accepts={"bom": UTF8_SIG},
+    ),
+    Reader(
+        "audit_ai_config._copilot_hook_file",
+        "json",
+        b'{"version": 1, "hooks": {"preToolUse": [{"type": "command", "bash": "./check.sh"}]}}',
+        _copilot_hook_file,
+        (Refused,),
+        filename=".github/hooks/guard.json",
+        accepts={"bom": UTF8_SIG},
+    ),
+    Reader(
+        "audit_ai_config._copilot_settings_hooks",
+        "json",
+        b'{"hooks": {"preToolUse": [{"type": "command", "bash": "./check.sh"}]}}',
+        _copilot_settings_hooks,
+        (Refused,),
+        filename=".github/copilot/settings.json",
         accepts={"bom": UTF8_SIG},
     ),
     Reader(

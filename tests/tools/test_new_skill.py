@@ -475,6 +475,7 @@ class SkillDependencyTestCase(FixtureRepositoryTestCase):
         # ejryan89-skill-core, holding the real lookup, and a sibling with a module a dependent script imports.
         (self.root / "skills" / "alpha" / "scripts").mkdir(parents=True)
         copy_with_imports(self.root / "skills" / "ejryan89-skill-core" / "scripts", "skill_roots")
+        copy_with_imports(self.root / "skills" / "ejryan89-skill-core" / "scripts", "console")
         (self.root / "skills" / "alpha" / "scripts" / "alpha_values.py").write_text(
             'VALUE = "alpha found"\n', encoding="utf-8"
         )
@@ -500,6 +501,7 @@ class SkillDependencyTestCase(FixtureRepositoryTestCase):
         self.assertEqual(
             [
                 'sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))',
+                "from console import run_main",
                 "from skill_roots import sibling_scripts",
                 'sys.path.insert(0, str(sibling_scripts("alpha")))',
             ],
@@ -520,13 +522,14 @@ class SkillDependencyTestCase(FixtureRepositoryTestCase):
         self.assertEqual([], sibling_path_problems(self.root))
         self.assertEqual([], script_dependency_problems(self.root))
 
-    def test_skill_core_alone_starts_a_script_with_its_line_only(self) -> None:
+    def test_skill_core_alone_starts_a_script_with_its_line_and_the_console_import(self) -> None:
         code, lines = self.run_main("widget-report", "--description", DESCRIPTION, "--skill-dep", "ejryan89-skill-core")
         self.assertEqual(0, code)
         self.assertEqual(
             [
                 'SCRIPT_HEADER sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / '
-                '"scripts"))'
+                '"scripts"))',
+                "SCRIPT_HEADER from console import run_main",
             ],
             [line for line in lines if line.startswith("SCRIPT_HEADER ")],
         )
@@ -652,6 +655,27 @@ class NewRepositorySkillTestCase(FixtureRepositoryTestCase):
             (0, "CREATED .claude/skills/widget-check/SKILL.md\nCREATED .agents/skills/widget-check/SKILL.md\n", ""),
             self.run_main("widget-check", "--description", DESCRIPTION),
         )
+
+    def test_the_command_keeps_a_comma_inside_a_grant_s_pattern_and_refuses_text_that_is_no_grant(self) -> None:
+        grant = "git log --format=%h,%s *"
+        code, _, stderr = self.run_main(
+            "widget-check", "--description", DESCRIPTION, "--allowed-tools", f"Bash({grant}),PowerShell({grant})"
+        )
+        self.assertEqual((0, ""), (code, stderr))
+        skill_md = self.root / ".claude" / "skills" / "widget-check" / "SKILL.md"
+        self.assertEqual([f"Bash({grant})", f"PowerShell({grant})"], fm.read(skill_md).value("allowed-tools"))
+        before = self.snapshot()
+        code, stdout, stderr = self.run_main(
+            "fresh", "--description", "Fresh. Use it when testing.", "--allowed-tools", "Read; Grep"
+        )
+        self.assertEqual((2, ""), (code, stdout))
+        self.assertEqual("FAILED --allowed-tools holds text that is no entry: ';'\n", stderr)
+        self.assertEqual(before, self.snapshot())
+        code, stdout, stderr = self.run_main(
+            "fresh", "--description", "Fresh. Use it when testing.", "--allowed-tools", " , "
+        )
+        self.assertEqual((2, "", "FAILED --allowed-tools names no tool\n"), (code, stdout, stderr))
+        self.assertEqual(before, self.snapshot())
 
     def test_the_command_names_each_grant_no_step_uses_yet(self) -> None:
         code, stdout, _ = self.run_main(
