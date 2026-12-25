@@ -17,10 +17,12 @@ declares. The reference is regenerated after a shipped skill's frontmatter or me
 repository skill's frontmatter changes, the runtime prompt samples after a file they are rendered from changes, the
 copies of audit-skill's rules after a rule file or a copy changes, and the reader output records after a file that
 decides what a recorded reader returns, or a record or its forms, changes.
-The cost audit is owed for each touched skill still present; the runtime canary for each present shipped skill that
-is new, changes a frontmatter key its runtime adapter or grants read, changes the `${CLAUDE_SKILL_DIR}` paths it names
-its own files by, changes the metadata its agents, guidance, or declared runtime support come from or whether it
-is selectable, which decides whether it has a runtime adapter, or declares a changed agent; the evaluation for each
+The audit is owed for each touched skill still present: always when a file of it outside its scripts, Markdown among
+its scripts, or an agent it declares changed; on a condition the agent judges when only its scripts did; and never for
+a suite alone. The runtime canary is owed for each present shipped skill that is new, changes a frontmatter key its
+runtime adapter or grants read, changes the `${CLAUDE_SKILL_DIR}` paths it names its own files by, changes the metadata
+its agents, guidance, or declared runtime support come from or whether it is selectable, which decides whether it has a
+runtime adapter, or declares a changed agent; the evaluation for each
 skill with a review scenario, any scenario but a trigger one, whose skill_deps reach a touched skill; and the trigger
 evaluation for each present shipped skill the model may start whose description is new or changed, since the
 description is all the model reads when deciding whether to start it. Metadata that cannot be read, or whose
@@ -37,7 +39,10 @@ Every line is one fact:
     BASE <ref> <commit>                             gates: the merge base the change is read from
     CHANGED <count>                                 gates: the files changed since it
     REGENERATE <command>                            gates: a generated file the change may have left stale; run it
-    GATE audit-skill <skill>                        gates: a skill the change touches, shipped or repository
+    GATE audit-skill <skill>                        gates: a skill, shipped or repository, whose instructions,
+                                                    references, grants, or metadata the change touches
+    GATE audit-skill <skill> if-output              gates: a skill of whose files the change touches only scripts, owed
+                                                    only when a line they print, or a prompt they write, changed
     GATE runtime-canary <skill> ...                 gates: the shipped skills whose discovery the change touches
     GATE evaluate-skill <skill> if-prompt           gates: a skill with a review scenario the change reaches, owed only
                                                     when it touches a prompt, model guidance, or reviewer instructions
@@ -74,6 +79,7 @@ from git_client import GitClient, GitError, output_line
 from markdown_sections import document_headings
 from path_containment import resolved_path, within
 from skill_menu import closure, is_metadata_file, name_list, read_source_file
+from suite_names import is_suite_name
 from text_lines import text_lines
 from type_check_roots import REPOSITORY_SKILLS as REPOSITORY
 from working_tree_changes import changed_since
@@ -362,6 +368,14 @@ def skill_of(path: str) -> tuple[str, str] | None:
     return None
 
 
+def is_script(path: str) -> bool:
+    """Whether a changed path of a skill lies in its scripts folder and is no Markdown, which an agent reads."""
+    parts = path.split("/")
+    if parts[0] == METADATA or parts[-1].casefold().endswith(".md"):
+        return False
+    return parts[3 if path.startswith(f"{REPOSITORY}/") else 2] == "scripts"
+
+
 def agent_of(path: str) -> str | None:
     """The agent a changed path defines, when it is an agent definition."""
     parts = path.split("/")
@@ -396,14 +410,16 @@ def unreadable_in(names: Iterable[str], meta: dict[str, dict[str, object] | None
 @dataclass(frozen=True)
 class Owed:
     regenerate: list[str]
-    cost: list[str]
+    audit: list[str]
+    audit_if_output: list[str]
     canary: list[str]
     evaluate: list[str]
     trigger: list[str]
 
     def lines(self) -> list[str]:
         found = [f"REGENERATE {command}" for command in self.regenerate]
-        found += [f"GATE audit-skill {flat_text(name)}" for name in self.cost]
+        found += [f"GATE audit-skill {flat_text(name)}" for name in self.audit]
+        found += [f"GATE audit-skill {flat_text(name)} if-output" for name in self.audit_if_output]
         if self.canary:
             found.append("GATE runtime-canary " + " ".join(flat_text(name) for name in self.canary))
         found += [f"GATE evaluate-skill {flat_text(name)} if-prompt" for name in self.evaluate]
@@ -482,10 +498,15 @@ def owed(tree: Tree, changed: Iterable[str]) -> Owed:
     paths = set(changed)
     meta = head_metadata(tree.root)
     touched: dict[str, str] = {}
+    read, scripted = set[str](), set[str]()
     for path in sorted(paths):
         found = skill_of(path)
         if found is not None:
             touched.setdefault(found[1], found[0])
+            if not is_script(path):
+                read.add(found[1])
+            elif not is_suite_name(path.rpartition("/")[2]):
+                scripted.add(found[1])
     agents = {agent for agent in map(agent_of, paths) if agent is not None}
     declaring = {
         name
@@ -495,6 +516,8 @@ def owed(tree: Tree, changed: Iterable[str]) -> Owed:
     for name in declaring:
         touched.setdefault(name, SHIPPED)
     present = sorted(name for name, kind in touched.items() if tree.head(f"{kind}/{name}/SKILL.md") is not None)
+    audit = [name for name in present if name in read | declaring]
+    audit_if_output = [name for name in present if name in scripted - read - declaring]
     canary = [
         name for name in present if touched[name] == SHIPPED and (name in declaring or needs_canary(tree, name, paths))
     ]
@@ -508,7 +531,7 @@ def owed(tree: Tree, changed: Iterable[str]) -> Owed:
         and reviews(tree.root, name)
     ]
     trigger = [name for name in present if touched[name] == SHIPPED and needs_trigger(tree, name, paths)]
-    return Owed(regenerations(tree, touched, paths), present, canary, evaluate, trigger)
+    return Owed(regenerations(tree, touched, paths), audit, audit_if_output, canary, evaluate, trigger)
 
 
 def print_gates(root: Path, base: str, client: GitClient) -> int:

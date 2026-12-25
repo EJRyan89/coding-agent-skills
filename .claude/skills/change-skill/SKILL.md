@@ -9,7 +9,7 @@ allowed-tools: ["Bash(python -B .claude/skills/change-skill/scripts/change_skill
 
 # Adding or changing a skill
 
-A skill change is finished only when it is tested, documented, validated, and audited in one pull request. This procedure adds the skill-specific steps to the `implement-change` repository skill: follow it for the worktree, intake, size gate, plan, and handoff. Do not start editing before the plan is approved.
+A skill change is finished only when it is tested, documented, validated, and, where step 6 owes it, audited in one pull request. This procedure adds the skill-specific steps to the `implement-change` repository skill: follow it for the worktree, intake, size gate, plan, and handoff. Do not start editing before the plan is approved.
 
 `CLAUDE.md` holds the rules this procedure applies, and `docs/adding-a-skill.md` the skill contract. A quoted name, such as "Granting tools", is a section of the contract unless another document is named. Read only that section, which this prints from its heading to the next, adding `--document` and the document's path, such as `docs/implementing-changes.md`, for another document:
 
@@ -95,10 +95,16 @@ A `GATE evaluate-skill <name> trigger` line is owed whenever it appears: the ski
 
 ## 6. Audit the cost
 
-From the worktree, run `audit-skill <name>` for each `GATE audit-skill` line, and check its `Scope`: `locate` reports `SCOPE source` for `skills/<name>` here and `SCOPE project-claude` for `.claude/skills/<name>`, never the deployed copy.
+Not every changed skill owes an audit, which judges what an agent reads and runs:
+
+- `GATE audit-skill <name>`: the change touches the skill's Markdown, references, grants, or metadata, or an agent it starts. Run it.
+- `GATE audit-skill <name> if-output`: the change touches only its scripts. Run it when a line they print, or a prompt they write for a subagent, changed.
+- For a changed skill whose audit you do not run, one with no line included, say why in one line of the pull request body.
+
+From the worktree, run `audit-skill <name>` for each audit owed, and check its `Scope`: `locate` reports `SCOPE source` for `skills/<name>` here and `SCOPE project-claude` for `.claude/skills/<name>`, never the deployed copy.
 
 `audit-skill` is a shipped skill, so it runs from your deployment under `~/.claude/skills`, not from this checkout. If it is not deployed, or reports another scope because the deployed copy predates this behavior, deploy from the hub on an up-to-date `main` and rerun it, or skip the audit and say why in the pull request. Resolve every MUST FIX before opening the pull request and rerun validation if that changed anything. A SUGGESTION may stay, but the pull request body names each one left and why.
 
 ## 7. Open the pull request
 
-Open it as `implement-change` does, with the rebase, the typed title, and the body from the template, opening the pull request with its `pull_request.py open` command, and name each issue the change resolves in its own `Closes #<number>` line, which its `draft --closes` writes. Put the `runtime-canary` result, the `evaluate-skill` run with its table, and any SUGGESTION left from the audit in the body. A change to a shipped skill's arguments, status lines, or exit codes is a contract change that no check compares, so state it under `## Upgrade note` as "Contract files" in `docs/implementing-changes.md` says; a repository skill's are no contract item, and its entry says `Contract: none` (`docs/upgrade-notes.md`).
+Open it as `implement-change` does, with the rebase, the typed title, and the body from the template, opening the pull request with its `pull_request.py open` command, and name each issue the change resolves in its own `Closes #<number>` line, which its `draft --closes` writes. Put the `runtime-canary` result, the `evaluate-skill` run with its table, any SUGGESTION left from an audit, and why a changed skill had none in the body. A change to a shipped skill's arguments, status lines, or exit codes is a contract change that no check compares, so state it under `## Upgrade note` as "Contract files" in `docs/implementing-changes.md` says; a repository skill's are no contract item, and its entry says `Contract: none` (`docs/upgrade-notes.md`).
