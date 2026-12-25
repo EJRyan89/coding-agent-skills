@@ -981,6 +981,29 @@ class ChangedSelectionFixtures(unittest.TestCase):
         self.assertEqual([], self.direct(["deployer/plan.py"]))
         self.assertEqual([], self.direct(["conftest.py"]))
 
+    def test_a_wide_pre_push_run_keeps_a_suite_reaching_a_change_through_its_own_skill_s_modules_alone(self) -> None:
+        # test_tool.py runs helper.py through tool.py, a module of the same skill, so it runs the change. test_b.py
+        # reaches it only through skill a's tool.py, and test_c.py imports skill b's own tool.py, which shares the name
+        # but imports skill b's helper; neither runs the change through its own skill's modules.
+        tree = {
+            "skills/a/scripts/helper.py": "VALUE = 1\n",
+            "skills/a/scripts/tool.py": "import helper\n",
+            "skills/a/scripts/test_tool.py": "import tool\n",
+            "skills/a/scripts/test_other.py": "import os\n",
+            "skills/b/scripts/test_b.py": "import tool\n",
+            "skills/b/scripts/tool.py": "import support\n",
+            "skills/b/scripts/support.py": "VALUE = 2\n",
+            "skills/b/scripts/test_c.py": "import tool\n",
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository with spaces"
+            for name, text in tree.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text, encoding="utf-8")
+            suites = [root / name for name in sorted(tree) if "/test_" in name]
+            found = pre_push_direct_suites(root, ["skills/a/scripts/helper.py"], suites, list(tree))
+            self.assertEqual(["skills/a/scripts/test_tool.py"], [suite.relative_to(root).as_posix() for suite in found])
+
     def test_a_change_in_a_folder_most_suites_reach_or_over_the_share_is_wide(self) -> None:
         def jobs(*names: str) -> list[Job]:
             return [fixture_job(name, 1) for name in names]
@@ -1227,6 +1250,18 @@ class ChangedSelectionFixtures(unittest.TestCase):
             with self.subTest(path=path):
                 direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
                 self.assertIn(CROSS_SKILL_SUITE, {relative(suite) for suite in direct})
+
+    def test_a_wide_pre_push_run_keeps_the_runtime_suite_for_a_snapshot_manifest_change_it_runs_through_its_skill(
+        self,
+    ) -> None:
+        # test_review_runtime_validation.py imports review_runtime, which imports snapshot_manifest, in the same skill.
+        path = "skills/ejryan89-code-review-core/scripts/snapshot_manifest.py"
+        files = [relative(file) for file in repository_files(REPOSITORY_ROOT)]
+        direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], regression_suites(), files)
+        self.assertIn(
+            "skills/ejryan89-code-review-core/scripts/test_review_runtime_validation.py",
+            {relative(suite) for suite in direct},
+        )
 
     def test_every_validation_program_the_cross_skill_suite_reads_reaches_it(self) -> None:
         # The row is held to the suite's own globs, tests/*.py and tests/validation/*.py, from which its walk of what
