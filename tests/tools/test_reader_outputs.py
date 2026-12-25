@@ -226,6 +226,26 @@ class ReaderOutputsTest(unittest.TestCase):
         ):
             reader_outputs.write(self.root, (entry(),))
 
+    def test_a_read_only_record_or_extra_is_refused_before_any_record_is_written_or_removed(self) -> None:
+        later = Recorded("beta.read", lambda: {"one": "a\n"}, upper)
+        (self.root / FORMS.with_name("beta.read.json")).write_text("{}", encoding="utf-8")
+        recorded = (entry(), later)
+        reader_outputs.write(self.root, recorded)
+        extra = RECORD.with_name("gone.read.txt")
+        paths = (RECORD, RECORD.with_name("beta.read.txt"), extra)
+        for locked, message in ((paths[1], "cannot write"), (extra, "cannot remove")):
+            with self.subTest(locked=locked.name):
+                for path in paths:
+                    (self.root / path).write_text("stale\n", encoding="utf-8")
+                (self.root / locked).chmod(0o444)
+                try:
+                    with self.assertRaisesRegex(OutputError, f"^{message} {locked.as_posix()}: .*read-only"):
+                        reader_outputs.write(self.root, recorded)
+                finally:
+                    (self.root / locked).chmod(0o644)
+                for path in paths:
+                    self.assertEqual("stale\n", (self.root / path).read_text(encoding="utf-8"), path)
+
     def test_an_extra_record_that_cannot_be_removed_fails(self) -> None:
         reader_outputs.write(self.root, (entry(),))
         (self.root / RECORD.with_name("gone.read.txt")).write_text("old\n", encoding="utf-8")

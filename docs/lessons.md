@@ -943,7 +943,7 @@ or removed fails validation until its pattern follows it.
 
 - **Rule:** A step validates everything it can before it writes anything, and a refusal leaves nothing behind.
 - **Why:** A refusal after a write leaves a half-made output or a changed home the next run trips over.
-- **Use:** `atomic_file:replace_bytes`, `review_io:atomic_write_json`.
+- **Use:** `atomic_file:replace_bytes`, `atomic_file:refuse_unreplaceable`, `review_io:atomic_write_json`.
 - **Guard:** `tests/deployer/test_invariants.py::RefusalBeforeMutationGuardTests::test_a_refusal_raised_after_the_deployment_changed_the_home_fails_the_test`,
   `tests/malformed_input/test_malformed_input.py::test_failure_names_a_write_before_a_refusal_an_escape_and_an_undocumented_acceptance`,
   `tests/deployer/test_invariants.py::RefusalBeforeTheFirstWriteTests::test_every_root_refuses_a_backups_folder_it_could_not_keep_a_copy_in`,
@@ -952,9 +952,10 @@ or removed fails validation until its pattern follows it.
   `tests/malformed_input/test_faults_directory.py::test_each_command_refuses_a_directory_in_a_file_s_place`, which
   compares the home, the work folder, and each output a driver names before and after every refused run of every entry point,
   `tests/malformed_input/test_faults_unchangeable.py::test_each_command_refuses_a_read_only_file_it_changes_before_its_first_change`,
-  which makes each file but the first that each shipped skill command changing several files changes read-only, or the one file a command changing one in place changes,
+  which makes each file but the first that each driven command changing several files changes read-only, or the one file a command changing one in place changes,
   and `tests/malformed_input/test_change_places.py::test_every_place_that_changes_a_file_is_held_or_named_not_held_and_every_row_a_place`,
-  which holds every place a skill's script changes a file in to such a command or a reason it changes no file of the user's
+  which holds every place a skill's script changes a file in, and a repository tool a tracked one, to such a command or
+  a reason it changes no file a refusal must leave as it was
 - **Search for:** a `mkdir(parents=True` or `mkdtemp(` in `tools/` before the arguments are checked; a write before a
   `raise` of the step's refusal class; a check that runs only where the path is first used, after earlier writes, such
   as a destination judged in the step that creates it; a refusal added to a write the commit makes, such as

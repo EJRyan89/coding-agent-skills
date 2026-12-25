@@ -235,10 +235,12 @@ def test_an_issue_that_names_neither_a_path_nor_a_symbol_still_carries_the_const
     assert result.code == 0
     assert result.section("Files").startswith("The issue names no tracked file in a code span")
     assert result.section("Callers") == "The issue names no symbol in a code span."
-    assert result.section("Twins") == "No file has a twin in the other shell or another tracked file of its name."
-    assert result.section("Lessons patterns") == "No pattern of the catalogue meets these files."
-    assert (
-        result.section("Contract") == "No *Contract files* entry of `docs/implementing-changes.md` names these files."
+    # Nothing was searched, so no section says that nothing was found.
+    assert result.section("Twins") == "Not searched: the brief has no file to look for a twin of."
+    assert result.section("Lessons patterns") == "Not searched: the brief has no file to look for a pattern in."
+    assert result.section("Contract") == (
+        "Not searched: the brief has no file to look for in the *Contract files* entries of "
+        "`docs/implementing-changes.md`."
     )
     assert "## Construct and its spellings (to complete)" in result.brief
     assert result.brief.endswith(fix_brief.RULES.read_text(encoding="utf-8"))
@@ -342,7 +344,19 @@ def test_the_catalogue_named_by_the_issue_is_not_searched_for_its_own_forms(
     result = run(root, tmp_path, monkeypatch, capsys, issue("Add a pattern to `docs/lessons.md`."), "7")
     assert result.section("Lessons patterns") == (
         "`docs/lessons.md` holds every pattern's forms, so it is not searched for them.\n\n"
-        "No pattern of the catalogue meets these files."
+        "Not searched: the brief has no other file to look for a pattern in."
+    )
+
+
+def test_a_file_that_was_searched_and_meets_nothing_is_said_to_meet_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = repository(tmp_path, {"docs/plain.md": "Plain.\n"})
+    result = run(root, tmp_path, monkeypatch, capsys, issue("Change `docs/plain.md`."), "7")
+    assert result.section("Twins") == "No file has a twin in the other shell or another tracked file of its name."
+    assert result.section("Lessons patterns") == "No pattern of the catalogue meets these files."
+    assert (
+        result.section("Contract") == "No *Contract files* entry of `docs/implementing-changes.md` names these files."
     )
 
 

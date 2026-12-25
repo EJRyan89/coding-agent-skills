@@ -12,6 +12,7 @@ import json
 import os
 import re
 import uuid
+from collections.abc import Callable
 
 from fault_table import GIT_EXIT, MISSING, OPENED_ONLY, STAT_RAISES, Driver, Fixture
 
@@ -30,6 +31,16 @@ MANIFEST_MISSING = (
 NO_PROGRAMS = {"PATH": "{root}/no-programs"}
 # The release tag plugin_release builds from, made in the fixture's checkout copy.
 TAG = "v0.0.1"
+# Two files each generator that rewrites several rewrites, in the order it writes them, made stale before each run.
+STALE_RECORDS = (
+    "tests/fixtures/reader-outputs/catalogue_tests.refusal.txt",
+    "tests/fixtures/reader-outputs/frontmatter.parse.txt",
+)
+STALE_RULES = (
+    "skills/ejryan89-code-review-core/references/skill-audit/judgment.md",
+    "skills/ejryan89-code-review-core/references/skill-audit/delegation-and-model.md",
+)
+STALE_SHIMS = (".agents/skills/audit-repository/SKILL.md", ".agents/skills/review-repository/agents/openai.yaml")
 EVALUATED = "tests/fixtures/skill-evals/review-prs/clean-change"
 # What a fixture's search path starts with so that skill_evals finds a Claude Code, which nothing starts: the search
 # path the suite runs with follows it, so git is still found, braces escaped for the arguments' formatting.
@@ -112,6 +123,16 @@ def private_terms(fixture: Fixture) -> None:
     """A private-term list naming a term no tracked file of the checkout copy holds, which private_scan scans: one
     made here, so this source names only its prefix, and the run with no fault ends CLEAN."""
     (fixture.work / "terms.txt").write_text(f"qzv{uuid.uuid4().hex}\n", encoding="utf-8")
+
+
+def stale(*names: str) -> Callable[[Fixture], None]:
+    """A prepare that makes each named file of the checkout copy stale, so the tool that generates it writes it."""
+
+    def prepare(fixture: Fixture) -> None:
+        for name in names:
+            (fixture.checkout / name).write_bytes(b"Stale.\n")
+
+    return prepare
 
 
 def hub(fixture: Fixture) -> None:
@@ -364,8 +385,10 @@ DRIVERS: list[Driver] = [
                 "a missing record is one --write writes, as reader_outputs.py's docstring says"
             ),
         },
+        prepare=stale(*STALE_RECORDS),
         from_checkout=True,
         outputs=("{checkout}/tests/fixtures/reader-outputs",),
+        changes=tuple(f"{{checkout}}/{name}" for name in STALE_RECORDS),
     ),
     Driver(
         "tools/runtime_prompts.py",
@@ -396,6 +419,16 @@ DRIVERS: list[Driver] = [
         from_checkout=True,
         outputs=("{checkout}/skills/ejryan89-code-review-core/references/skill-audit",),
     ),
+    # Apart from the driver above, since each copy has its source's name, by which a run is identified.
+    Driver(
+        "tools/audit_rules.py",
+        "",
+        ("--write",),
+        prepare=stale(*STALE_RULES),
+        from_checkout=True,
+        outputs=("{checkout}/skills/ejryan89-code-review-core/references/skill-audit",),
+        changes=tuple(f"{{checkout}}/{name}" for name in STALE_RULES),
+    ),
     Driver(
         "tools/skill_evals.py",
         "",
@@ -424,8 +457,10 @@ DRIVERS: list[Driver] = [
         "",
         ("--write",),
         inputs=("{checkout}/.claude/skills/change-skill/SKILL.md",),
+        prepare=stale(*STALE_SHIMS),
         from_checkout=True,
         outputs=("{checkout}/.agents",),
+        changes=tuple(f"{{checkout}}/{name}" for name in STALE_SHIMS),
     ),
     Driver("tools/worktrees.py", "list", ("list",), prepare=hub, git=True),
     Driver(
