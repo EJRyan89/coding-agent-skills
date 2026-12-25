@@ -442,14 +442,14 @@ class CoreLifecycleTests(DeployerTestCase):
         self.assertEqual(1, len(list((self.skills_dir / ".backups").glob("*/alpha/SKILL.md"))))
         self.assertIn("alpha", self.owned("skills"))
 
-    def deploy_losing_the_previous_copy(self, *arguments: str) -> str:
-        """The output of a deployment whose previous copy of alpha is removed as it commits, as a user told that it
-        was stale did."""
+    def deploy_losing_the_previous_copy(self, *arguments: str, lost: Path | None = None) -> str:
+        """The output of a deployment whose previous copy of alpha, or what `lost` names, is removed as it commits, as
+        a user told that it was stale did."""
         real = pipeline._commit_manifest
 
         def commit(*rest: Any, **keywords: Any) -> None:
             real(*rest, **keywords)
-            fsops.remove(self.skills_dir / "alpha.deploying-bak")
+            fsops.remove(lost or self.skills_dir / "alpha.deploying-bak")
 
         with mock.patch.object(pipeline, "_commit_manifest", commit):
             return self.deploy_ok("--all", *arguments).output
@@ -477,6 +477,52 @@ class CoreLifecycleTests(DeployerTestCase):
         output = self.deploy_losing_the_previous_copy()
         self.assertEqual(
             ["alpha (holds files the comparison leaves out, no backup kept)"],
+            self.report_groups(output, "DEPLOYED")["UPDATED"],
+        )
+
+    def test_an_update_that_deletes_a_copy_it_planned_to_keep_never_claims_a_backup(self) -> None:
+        # What the copy was to be kept for is gone from it by then, so it is deleted as an unchanged one.
+        self.make_source_json()
+        self.make_skill("alpha", "Alpha")
+        self.make_config()
+        self.deploy_ok("--all")
+        self.write(self.skills_dir / "alpha" / "local.pyc", "bytecode")
+        self.make_skill("alpha", "Alpha, next version")
+        transient = self.skills_dir / "alpha.deploying-bak"
+        output = self.deploy_losing_the_previous_copy(lost=transient / "local.pyc")
+        self.assertEqual(
+            ["alpha (holds files the comparison leaves out, no backup kept)"],
+            self.report_groups(output, "DEPLOYED")["UPDATED"],
+        )
+        self.assertFalse(transient.exists())
+        self.assertFalse((self.skills_dir / ".backups").exists())
+        self.assertNotIn("WARNING", output)
+
+    def test_a_rename_whose_held_copy_is_gone_never_claims_a_backup(self) -> None:
+        # The copy it replaced stood under the old name, which the item's line gives second.
+        self.make_source_json()
+        self.make_skill("alpha", "Alpha")
+        self.make_config()
+        self.deploy_ok("--all")
+        self.write(self.skills_dir / "alpha" / "local.pyc", "bytecode")
+        self.remove_skill("alpha")
+        self.make_skill("omega", "Alpha")
+        self.make_source_json(renamed={"alpha": "omega"})
+        self.assertEqual(
+            ["omega (from alpha, holds files the comparison leaves out, no backup kept)"],
+            self.report_groups(self.deploy_losing_the_previous_copy(), "DEPLOYED")["RENAMED"],
+        )
+
+    def test_a_runtime_adapter_whose_held_copy_is_gone_keeps_its_own_line_and_claims_no_backup(self) -> None:
+        self.make_source_json()
+        self.make_skill("alpha", "Alpha")
+        self.make_config()
+        self.deploy_ok("--all")
+        self.write(self.agents_dir / "alpha" / "local.pyc", "bytecode")
+        self.make_skill("alpha", "Alpha", description='"Alpha, described anew"')
+        output = self.deploy_losing_the_previous_copy(lost=self.agents_dir / "alpha.deploying-bak")
+        self.assertEqual(
+            ["alpha", "alpha (runtime adapter, holds files the comparison leaves out, no backup kept)"],
             self.report_groups(output, "DEPLOYED")["UPDATED"],
         )
 

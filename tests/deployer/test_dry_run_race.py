@@ -493,6 +493,28 @@ class DryRunRefusedPlanRaceTests(RaceCase):
         self.assertEqual(1, result.code, result.output)
         self.assertIn(RACE_REFUSAL, result.output)
 
+    def test_a_look_for_interrupted_runs_that_fails_as_a_deployment_runs_refuses_the_dry_run_as_a_race(self) -> None:
+        # Each look reads the run folder a deployment deletes as it finishes, so it can fail on a home that is well.
+        for name in ("check_manifest_beside_runs", "pending_runs"):
+            with self.subTest(look=name):
+                self.edited()
+                real, started = getattr(journal, name), list[int]()
+
+                def look(
+                    *arguments: Any, real: Any = real, started: list[int] = started, name: str = name, **keywords: Any
+                ) -> Any:
+                    if started:  # the deployment's own look
+                        return real(*arguments, **keywords)
+                    started.append(1)
+                    self.assertEqual(0, self.forced())
+                    raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), name)
+
+                with mock.patch.object(journal, name, look):
+                    result = self.deploy("--all", "--dry-run", changes_home=self.WHY)
+                self.assertEqual(1, result.code, result.output)
+                self.assertIn(RACE_REFUSAL, result.output)
+                self.assertNotIn("Could not finish the dry run", result.output)
+
     def test_a_run_judged_stuck_as_its_deployment_finishes_refuses_the_dry_run_as_a_race(self) -> None:
         # Its journal read before the commit and its items after it, a run that finished cleanly judges as one whose
         # recovery would stop until the user reconciled it by hand.
