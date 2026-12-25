@@ -1145,6 +1145,58 @@ class UnreadLinesTests(unittest.TestCase):
         )
 
 
+class FindingPhaseTests(unittest.TestCase):
+    """A walk's finding names the phase of the walk that found it; a version 6 record keeps it, and its report counts
+    the findings of each phase."""
+
+    @staticmethod
+    def validate(result: object) -> AdapterResult:
+        return validate_adapter_result(
+            result, expected_repository="example/one", expected_number=12, expected_head_sha="b" * 40
+        )
+
+    def phased(self, phase: object) -> Any:
+        result = valid_adapter_result()
+        result["findings"][0]["phase"] = phase
+        return result
+
+    def test_a_finding_s_phase_is_recorded_in_a_version_6_record_and_counted_in_its_report(self) -> None:
+        self.assertEqual(6, review_records.RECORD_SCHEMA_VERSION)
+        self.assertEqual(("spec", "walk", "trace", "tests"), review_records.FINDING_PHASES)
+        record = build_record(valid_request(), self.validate(self.phased("trace")), version=1, policy={})
+        self.assertEqual((6, "trace"), (record["schema_version"], validate_record(record)["findings"][0]["phase"]))
+        markdown = render_markdown(record, record_payload_hash="0" * 64)
+        self.assertIn("> **Walk phases:** spec 0, walk 0, trace 1, tests 0.\n", markdown)
+        plain = build_record(valid_request(), self.validate(valid_adapter_result()), version=1, policy={})
+        self.assertNotIn("phase", plain["findings"][0])
+        self.assertNotIn("Walk phases", render_markdown(plain, record_payload_hash="0" * 64))
+
+    def test_a_phase_outside_the_four_or_in_a_record_older_than_version_6_is_refused(self) -> None:
+        for phase in ("report", "Walk", 2, None):
+            with self.subTest(phase=phase), self.assertRaisesRegex(RecordFieldError, r"findings\[0\]\.phase"):
+                self.validate(self.phased(phase))
+        record = build_record(valid_request(), self.validate(self.phased("spec")), version=1, policy={})
+        bad = json.loads(json.dumps(record))
+        bad["findings"][0]["phase"] = "report"
+        with self.assertRaisesRegex(RecordFieldError, r"record\.findings\[0\]\.phase"):
+            validate_record(bad)
+        older = json.loads(json.dumps(record))
+        older["schema_version"] = 5
+        with self.assertRaisesRegex(
+            RecordFieldError, field_pattern("record.findings[0]", "an object of known fields", 'unknown field "phase"')
+        ):
+            validate_record(older)
+        del older["findings"][0]["phase"]
+        validate_record(older)
+
+    def test_the_adapter_schema_names_the_four_phases(self) -> None:
+        schema = json.loads(
+            (SCRIPT_DIRECTORY.parent / "references" / "review-adapter.schema.json").read_text(encoding="utf-8")
+        )
+        phase = schema["properties"]["findings"]["items"]["properties"]["phase"]
+        self.assertEqual(["spec", "walk", "trace", "tests"], phase["enum"])
+
+
 class DispatchAttestationTests(unittest.TestCase):
     """What a record and its report say of who wrote each reviewer's result: the runtime that started the reviewers,
     and, where no reviewer guard ran, that nothing in the run shows a reviewer rather than the orchestrating session

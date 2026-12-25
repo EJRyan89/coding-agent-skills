@@ -153,6 +153,7 @@ def _expected() -> dict[str, Any]:
                 "unreviewed_suffixes": [],
                 "binary_reference_globs": [],
                 "batch_size": None,
+                "walk_threshold": None,
             }
         },
         "archive_root": native("C:\\reviews\\archive"),
@@ -268,6 +269,7 @@ def _full_expected() -> dict[str, Any]:
                 "unreviewed_suffixes": [],
                 "binary_reference_globs": [],
                 "batch_size": None,
+                "walk_threshold": None,
             },
             "owner/tools": {
                 "reviewer": {
@@ -285,6 +287,7 @@ def _full_expected() -> dict[str, Any]:
                 "unreviewed_suffixes": [],
                 "binary_reference_globs": [],
                 "batch_size": None,
+                "walk_threshold": None,
             },
             "owner/committed": {
                 "reviewer": {
@@ -302,6 +305,7 @@ def _full_expected() -> dict[str, Any]:
                 "unreviewed_suffixes": [],
                 "binary_reference_globs": [],
                 "batch_size": None,
+                "walk_threshold": None,
             },
             "owner/generic": {
                 "reviewer": {
@@ -319,6 +323,7 @@ def _full_expected() -> dict[str, Any]:
                 "unreviewed_suffixes": [],
                 "binary_reference_globs": [],
                 "batch_size": None,
+                "walk_threshold": None,
             },
         },
         "archive_root": native("C:\\reviews\\archive"),
@@ -457,6 +462,7 @@ def _repository_expected(**reviewer: Any) -> Mutation:
             "unreviewed_suffixes": [],
             "binary_reference_globs": [],
             "batch_size": None,
+            "walk_threshold": None,
         },
     )
 
@@ -541,6 +547,7 @@ ACCEPTED: list[tuple[str, Mutation, Mutation]] = [
             _set((*REPO, "snapshot_exclude"), []),
             _set((*REPO, "unreviewed_suffixes"), []),
             _set((*REPO, "batch_size"), None),
+            _set((*REPO, "walk_threshold"), None),
             _set(("runtime",), "auto"),
             _set(("reviewer_effort",), None),
             _set(("reviewer_model",), None),
@@ -559,6 +566,10 @@ ACCEPTED: list[tuple[str, Mutation, Mutation]] = [
     *[
         (f"batch_size {size}", _set((*REPO, "batch_size"), size), _set((*REPO, "batch_size"), size))
         for size in [1, 25, 10_000]
+    ],
+    *[
+        (f"walk_threshold {lines}", _set((*REPO, "walk_threshold"), lines), _set((*REPO, "walk_threshold"), lines))
+        for lines in [1, 5_000, 1_000_000]
     ],
     *[
         (f"runtime {host}", _set(("runtime",), host), _set(("runtime",), host))
@@ -1495,6 +1506,15 @@ REJECTED: list[Case] = [
         )
         for value in [0, -1, True, False, 1.0, 10.5, "25", [25], {}]
     ],
+    *[
+        (
+            f"walk_threshold {value!r}",
+            _set((*REPO, "walk_threshold"), value),
+            F,
+            _wrong(f"{FIELD}.walk_threshold", "an integer of at least 1 or null", value),
+        )
+        for value in [0, -1, True, 1.0, "5000", [5000]]
+    ],
     (
         "snapshot_exclude listing a pattern twice ignoring case",
         _set((*REPO, "snapshot_exclude"), ["**/*.resx", "Reports/**", "**/*.RESX"]),
@@ -2133,6 +2153,12 @@ STAGES: list[Case] = [
         _set((*REPO, "batch_size"), 0),
         F,
         _wrong(f"{FIELD}.batch_size", "an integer of at least 1 or null", 0),
+    ),
+    (
+        "walk_threshold",
+        _set((*REPO, "walk_threshold"), 0),
+        F,
+        _wrong(f"{FIELD}.walk_threshold", "an integer of at least 1 or null", 0),
     ),
     (
         "second entry",

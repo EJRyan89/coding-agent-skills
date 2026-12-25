@@ -69,6 +69,7 @@ def prepared_state(**fields: Any) -> dict[str, Any]:
         "taken": {"generic-review": 1},
         "rehanded": {"python-reviewer": 0},
         "snapshot": {"source": "checkout", "files": 3},
+        "walk": True,
         "source_repository": None,
         "snapshot_stamp": None,
         "notes": ["Scope full, could not compare with v1 (requested auto: first re-review)."],
@@ -200,6 +201,7 @@ OPTIONAL_FIELDS = (
     "language_guidance",
     "accepted",
     "prepared",
+    "walk",
 )
 
 
@@ -551,6 +553,7 @@ DAMAGED = [
     pytest.param(
         _set("prepared", value=["request.json"]), "run.prepared must be an object, found an array", id="prepared-kind"
     ),
+    pytest.param(_set("walk", value="yes"), 'run.walk must be a boolean, found string "yes"', id="walk"),
     pytest.param(
         _set("notes", 0, value=""), "run.notes[0] must be a non-empty string, found an empty string", id="note"
     ),

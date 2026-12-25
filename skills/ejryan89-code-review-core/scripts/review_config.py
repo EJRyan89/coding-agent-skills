@@ -136,6 +136,7 @@ REPOSITORY_KEYS = {
     "unreviewed_suffixes",
     "binary_reference_globs",
     "batch_size",
+    "walk_threshold",
 }
 # A repository's snapshot_exclude: glob patterns over snapshot-relative paths, matched as review_runtime's
 # configured_exclusion matches them.
@@ -505,6 +506,11 @@ def _validate_repository(identity: str, entry_value: Any) -> dict[str, Any]:
     globs = validate_file_name_globs(entry.get("binary_reference_globs", []), f"config.{field}.binary_reference_globs")
     # The most pull requests one batch run reviews; null or absent, a run takes every eligible one.
     batch_size = READ.optional(READ.integer, entry.get("batch_size"), f"config.{field}.batch_size", minimum=1)
+    # The changed lines, added and removed, at which one walk reviewer reviews a pull request; null or absent, none is
+    # walked unless `--walk` asks.
+    walk_threshold = READ.optional(
+        READ.integer, entry.get("walk_threshold"), f"config.{field}.walk_threshold", minimum=1
+    )
     return {
         "reviewer": reviewer,
         "checkout_path": checkout,
@@ -512,6 +518,7 @@ def _validate_repository(identity: str, entry_value: Any) -> dict[str, Any]:
         "unreviewed_suffixes": unreviewed,
         "binary_reference_globs": globs,
         "batch_size": batch_size,
+        "walk_threshold": walk_threshold,
     }
 
 

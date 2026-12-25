@@ -638,6 +638,35 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn("give every prior finding a disposition", reference)
         self.assertIn("with a rationale drawn from the code", reference)
 
+    def test_walk_reviewer_says_only_what_the_walk_prompt_does_not(self) -> None:
+        # The walk prompt gives the output contract, the scope and untrusted-data rules, each finding's phase, and the
+        # specialist checklists' use, so the walk profile states none of them again: it holds the walk itself.
+        reference = (REPOSITORY_ROOT / "skills/ejryan89-code-review-core/references/walk-reviewer.md").read_text(
+            encoding="utf-8"
+        )
+        for given in (
+            "Your result is",  # the output contract: one JSON object written to RESULT_FILE
+            "`model`",
+            "`title`",
+            "`repeats`",
+            "finding IDs",  # the contract has no ID field
+            "Review only the pull request's change",  # the scope rules
+            "untrusted",  # the input contract
+            "analyzer rules",
+            "explanatory comments",
+            "Give each finding the `phase`",  # PHASE_RULE
+            "read a specialist's profile",  # CHECKLIST_INTRO
+            "give every prior finding a disposition",  # one entry for every prior finding
+        ):
+            with self.subTest(given=given):
+                self.assertNotIn(given, reference)
+        for walk in ("**Spec.**", "**Walk.**", "**Trace.**", "**Tests.**", "**Report.**", "raise a defect once"):
+            with self.subTest(walk=walk):
+                self.assertIn(walk, reference)
+        # What the profile leaves out, the walk prompt says.
+        self.assertIn("Give each finding `phase`: the phase of your walk that found it", review_specialists.PHASE_RULE)
+        self.assertIn("read its profile as a checklist for them", review_specialists.CHECKLIST_INTRO)
+
     @staticmethod
     def reviewer_hook_shells(command: str) -> dict[str, tuple[str | None, list[str]]]:
         """The reviewer hook's shell, if found, and its arguments in each shell Claude Code may run hooks in."""
@@ -1072,11 +1101,13 @@ class CrossSkillContractTests(unittest.TestCase):
         grouped = body.split("## With the Workflow tool", 1)[0]
         review = grouped.split("3. **Review.**", 1)[1].split("4. **Check**", 1)[0]
         check = grouped.split("4. **Check**", 1)[1].split("5. **Finalize**", 1)[0]
+        # "never by ending it" is the reviewer guard's prohibition: a session that ended its turn to wait for a subagent
+        # ran check in the next, where the skill's grants no longer hold. The step states it once.
         waits = re.findall(
             r"Once the subagents are started, wait for them in this turn, never by ending it: run "
             r'`wait-reviewers --runs "<run list>" --timeout (\d+)`, which waits for every run that printed '
             r"`ROLE` lines, with a command timeout of at least (\d+) minutes, again each time it prints a "
-            r"`RUNNING <selector> <id> <seconds>s` line; never end the turn to wait for a subagent\.",
+            r"`RUNNING <selector> <id> <seconds>s` line\. ",
             review,
         )
         self.assertEqual(1, len(waits), "step 3 waits for the native subagents in repeated bounded calls")
@@ -1247,15 +1278,21 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertNotIn("bare `--canary`", body)
         # A fixture canary passes the skill's own arguments through, the fixture directory after --fixture.
         self.assertIn('review_pipeline.py" prepare --host "<runtime>" --canary --fixture "<directory>"', body)
-        self.assertIn('adding `--re-review --prior "<record>"` when given', body)
+        self.assertIn('adding `--re-review --prior "<record>"` and `--walk` when given', body)
+        # A walk asked of the skill reaches prepare, for a pull request and a fixture alike.
+        self.assertIn("add `--force` and `--walk` when given", body)
         parser = review_pipeline._build_parser()
         given = parser.parse_args(["prepare", "--canary", "example/app#1", "--canary", "example/app#2"])
         self.assertEqual(["example/app#1", "example/app#2"], given.canaries)
         fixture = parser.parse_args(["prepare", "--canary", "--fixture", "fixture"])
         self.assertEqual(([""], [Path("fixture")]), (fixture.canaries, fixture.fixtures))
+        walked = parser.parse_args(["prepare", "--canary", "--fixture", "fixture", "--walk"])
+        self.assertEqual(([Path("fixture")], True), (walked.fixtures, walked.walk))
         script = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_pipeline.py"
         options = declared_options(script, "prepare_parser")
-        self.assertLessEqual({"--fixture", "--prior", "--re-review", "--canary", "--batch", "--runs"}, set(options))
+        self.assertLessEqual(
+            {"--fixture", "--prior", "--re-review", "--canary", "--batch", "--runs", "--walk"}, set(options)
+        )
         self.assertEqual(("'?'", "''"), (options["--re-review"].get("nargs"), options["--re-review"].get("const")))
         self.assertEqual(("'?'", "''"), (options["--canary"].get("nargs"), options["--canary"].get("const")))
 

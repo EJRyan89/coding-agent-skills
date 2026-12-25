@@ -677,6 +677,7 @@ class PipelineFixture(unittest.TestCase):
         snapshot_exclude: list[str] | None = None,
         unreviewed_suffixes: list[str] | None = None,
         batch_size: int | None = None,
+        walk_threshold: int | None = None,
         **settings: Any,
     ) -> None:
         """Write the fixture configuration; `settings` adds or replaces top-level entries."""
@@ -700,6 +701,7 @@ class PipelineFixture(unittest.TestCase):
                         **({} if snapshot_exclude is None else {"snapshot_exclude": snapshot_exclude}),
                         **({} if unreviewed_suffixes is None else {"unreviewed_suffixes": unreviewed_suffixes}),
                         **({} if batch_size is None else {"batch_size": batch_size}),
+                        **({} if walk_threshold is None else {"walk_threshold": walk_threshold}),
                     }
                 },
                 "archive_root": str(self.archive),
@@ -2492,6 +2494,39 @@ class PendingAttemptTests(PipelineFixture):
         code, out = self.check(ready)
         self.assertEqual(1, code)
         self.assertIn(f"FAILED {SELECTOR} generic-review generic-review: result file is missing", out)
+
+    def test_a_walk_s_attempt_is_overdue_only_after_the_walk_limit(self) -> None:
+        self.assertEqual(3 * 3600, review_dispatch.WALK_LIMIT_SECONDS)
+        for walk, limit in (
+            (False, review_dispatch.REVIEWER_LIMIT_SECONDS),
+            (True, review_dispatch.WALK_LIMIT_SECONDS),
+        ):
+            with self.subTest(walk=walk):
+                self.configure()
+                ready = self.prepare_now(walk=walk)
+                role = ready["roles"][0]["id"]
+                state: Any = self.state(ready)
+                handed = state["offered"][role]["at"]
+                run = Path(ready["run"])
+                self.assertEqual("not-started", review_dispatch.attempt_state(run, state, role, handed + limit - 1))
+                self.assertEqual("overdue", review_dispatch.attempt_state(run, state, role, handed + limit))
+                self.assertEqual("running", review_dispatch.reviewer_progress(run, state, handed + limit - 1)[role][0])
+                self.assertEqual("overdue", review_dispatch.reviewer_progress(run, state, handed + limit)[role][0])
+
+    def test_check_gives_a_walk_s_attempt_the_walk_limit_from_the_run_it_loads(self) -> None:
+        # check reads the run from run.json, so the walk must survive the load, or a walk is spent after one hour.
+        self.configure()
+        ready = self.prepare_now(walk=True)
+        self.write_role_result(ready["roles"][0], findings=[self.finding(line=1)])  # line 1 is unchanged context
+        code, out = self.check(ready)
+        self.assertTrue(out.startswith(f"RETRY {SELECTOR} walk-review "), out)
+        self.clock.now += review_dispatch.REVIEWER_LIMIT_SECONDS
+        code, out = self.check(ready)
+        self.assertNotIn("result file is missing", out)
+        self.clock.now += review_dispatch.WALK_LIMIT_SECONDS - review_dispatch.REVIEWER_LIMIT_SECONDS
+        code, out = self.check(ready)
+        self.assertEqual(1, code)
+        self.assertIn(f"FAILED {SELECTOR} walk-review walk-review: result file is missing", out)
 
     def test_a_retry_never_started_past_the_reviewer_limit_is_spent(self) -> None:
         ready = self.prepare_now()
@@ -4944,7 +4979,7 @@ class DiffReadTests(PipelineFixture):
             line,
         )
         self.assertEqual({"lines": 17, "read": 17, "unread": []}, reviewer["diff_read"])
-        self.assertEqual(5, archived_record(self.archive, 12)["schema_version"])
+        self.assertEqual(6, archived_record(self.archive, 12)["schema_version"])
         self.assertNotIn("Diff not read in full", report)
         self.assertNotIn("Diff read not counted", report)
 
@@ -5433,6 +5468,65 @@ class CitedPipelineTests(PipelineFixture):
             "in the finding's body",
             out,
         )
+
+
+class WalkRunTests(PipelineFixture):
+    """A walk at prepare: `--walk`, or a repository's `walk_threshold`, gives the run one walk role, which run.json
+    and a note record and whose profile's hash the record names."""
+
+    def test_walk_prepares_one_walk_role_and_the_run_records_and_notes_it(self) -> None:
+        ready = self.prepare(walk=True)
+        self.assertEqual(["walk-review"], [role["id"] for role in ready["roles"]])
+        state = json.loads((Path(ready["run"]) / "run.json").read_text(encoding="utf-8"))
+        self.assertIs(True, state["walk"])
+        self.assertIn(rp.WALK_NOTE, ready["notes"])
+        self.assertIn("suite:walk-review", state["adapter"]["source_hashes"])
+        split = self.prepare(force=True)
+        self.assertEqual(["generic-review"], [role["id"] for role in split["roles"]])
+        self.assertNotIn("walk", json.loads((Path(split["run"]) / "run.json").read_text(encoding="utf-8")))
+        self.assertNotIn(rp.WALK_NOTE, split["notes"])
+
+    def test_a_repository_s_walk_threshold_walks_a_change_that_reaches_it(self) -> None:
+        for threshold, roles in ((1, ["walk-review"]), (1_000_000, ["generic-review"])):
+            with self.subTest(threshold=threshold):
+                self.configure(walk_threshold=threshold)
+                ready = self.prepare(force=True)
+                self.assertEqual(roles, [role["id"] for role in ready["roles"]])
+
+    def test_walk_on_the_command_line_reaches_prepare(self) -> None:
+        code, out, err = self.run_main("prepare", "--pull", SELECTOR, "--walk")
+        self.assertEqual(0, code, err)
+        self.assertIn(f"NOTE {SELECTOR} {rp.WALK_NOTE}", out)
+        self.assertIn("ROLE walk-review ", out)
+
+    def test_walk_does_not_apply_to_an_entrypoint_reviewer_and_a_note_says_so(self) -> None:
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare(walk=True)
+        self.assertNotEqual(["walk-review"], [role["id"] for role in ready["roles"]])
+        self.assertIn(rp.WALK_ENTRYPOINT_NOTE, ready["notes"])
+
+    def test_an_entrypoint_result_giving_phase_is_refused(self) -> None:
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        self.entrypoint_result(ready, self.head)
+        result = json.loads(Path(ready["result_path"]).read_text(encoding="utf-8"))
+        result["findings"] = [
+            {
+                "candidate_key": "phased",
+                "severity": "SHOULD_FIX",
+                "category": "Correctness",
+                "path": "app/service.py",
+                "line": 2,
+                "body": "Callers expect a float total.",
+                "evidence": "app/service.py:2 adds: if not items:",
+                "source": "fixture-review",
+                "phase": "walk",
+            }
+        ]
+        Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
+        code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual(1, code, out)
+        self.assertIn("Finding phased gives phase, which only a walk gives; leave phase out", out)
 
 
 class SourceReadHoldTests(PipelineFixture):
@@ -8865,6 +8959,33 @@ class FixtureCanaryTests(PipelineFixture):
         code, lines = self.fixture_main("finalize", "--run", str(run))
         self.assertEqual(0, code, lines)
         return lines
+
+    def test_walk_reaches_a_fixture_canary(self) -> None:
+        # A fixture has no repository entry, so only --walk walks it; the large-fixture evaluation relies on this.
+        fixture = self.fixture("walked", FIXTURE_HEAD, check_runs=NO_CHECK_RUNS)
+        state = self.prepare_fixture_run("--fixture", str(fixture), "--walk")
+        self.assertEqual((["walk-review"], True), ([role["id"] for role in state["roles"]], state.get("walk")))
+        split = self.prepare_fixture_run("--fixture", str(fixture))
+        self.assertEqual((["generic-review"], None), ([role["id"] for role in split["roles"]], split.get("walk")))
+
+    def test_a_walk_on_copilot_cli_is_worked_inline_never_on_the_copilot_host(self) -> None:
+        # Only an entrypoint reviewer runs on the Copilot CLI host, whose timeout is COPILOT_TIMEOUT_SECONDS, and an
+        # entrypoint reviewer never walks; a walk is a suite's role, which Copilot CLI works inline, under the walk's
+        # limit, so the host's timeout never cuts one short.
+        fixture = self.fixture("walked on copilot", FIXTURE_HEAD, check_runs=NO_CHECK_RUNS)
+        self.fixture_services.resolve_runtime = lambda configured, host: host or configured
+        code, lines = self.fixture_main(
+            "prepare", "--host", "copilot-cli", "--canary", "--fixture", str(fixture), "--walk"
+        )
+        self.assertEqual(0, code, lines)
+        run = next(line for line in lines if line.startswith("RUN ")).split(" ", 2)[2]
+        self.assertIn(f"INLINE {run}", lines)
+        state = review_run.load_run(Path(run))
+        self.assertEqual(
+            (["walk-review"], True, "inline", "copilot-cli"),
+            ([role["id"] for role in state["roles"]], state.get("walk"), state["dispatch"], state["runtime"]),
+        )
+        self.assertEqual(review_dispatch.WALK_LIMIT_SECONDS, review_dispatch.reviewer_limit(state))
 
     def test_a_fixture_with_a_planted_defect_runs_through_every_step_with_no_gh_call(self) -> None:
         body = "Totals the items.\n\n## Upgrade note\n\nNone\n"

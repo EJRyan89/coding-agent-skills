@@ -21,12 +21,12 @@ does, with no model and no network, in a throwaway folder under the system tempo
 docs/runtime-prompts/<skill>/<role>.txt, where `skill_inventory.py scan` measures it. RENDERERS names the skills and
 each renderer the roles it samples: every role a review-prs or review-document fixture run writes a prompt for, with
 review-prs' skill-audit specialist, from the scenario whose new skill its condition measures, its generic reviewer's
-prompt for a change that adds a binary the review cannot read, as generic-review-binary, and its prompt for the
-bounded Copilot CLI host, review-insights' synthesis, of review-repository the
-sibling-spellings and reader-change specialists, the prompts that skill adds to, as `review_repository` says, and of
-audit-repository the brief of each audit, from fixed inputs, as `audit_repository` says. The
-throwaway folder reads as <temp> and this checkout as <source>, so a sample names no machine's paths and renders the
-same everywhere; its paths are therefore shorter than a real run's, and its estimate slightly low.
+prompt for a change that adds a binary the review cannot read, as generic-review-binary, its walk reviewer's prompt, as
+walk-review, from the scenario that walks a change, and its prompt for the bounded Copilot CLI host, review-insights'
+synthesis, of review-repository the sibling-spellings and reader-change specialists, the prompts that skill adds to, as
+`review_repository` says, and of audit-repository the brief of each audit, from fixed inputs, as `audit_repository`
+says. The throwaway folder reads as <temp> and this checkout as <source>, so a sample names no machine's paths and
+renders the same everywhere; its paths are therefore shorter than a real run's, and its estimate slightly low.
 The entrypoint sample replaces the fixture's generated commit IDs with <base-commit> and <head-commit>.
 """
 
@@ -85,6 +85,8 @@ SKILL_FIXTURE = SCENARIOS / "skill-audit-grants"
 BINARY_FIXTURE = SCENARIOS / "binary-from-package"
 # The pull request whose change to a function other files call reaches its reviewer as a shared-path lead.
 SHARED_PATH_FIXTURE = SCENARIOS / "shared-path-ungated"
+# The pull request the walk scenario has one walk reviewer review whole, in phases, in place of the split roles.
+WALK_FIXTURE = SCENARIOS / "walk-planted-defects"
 # The design document review-document samples, reviewed whole by the design-review specialist.
 DESIGN_DOCUMENT = SCENARIOS / "design-clean" / "head" / "docs" / "design" / "export-download-links.md"
 # The audit-repository repository skill's script, whose briefs its readers follow. A repository skill is no sibling
@@ -139,15 +141,17 @@ class RenderError(RuntimeError):
     pass
 
 
-def _prepared_prompts(fixture: Path, directory: Path) -> dict[str, str]:
-    """Each role's prompt that `prepare --canary --fixture` writes, under a configuration of its own. The run goes
-    through the pipeline's own removal, since it holds the fixture repository whose object files git leaves
-    read-only."""
+def _prepared_prompts(fixture: Path, directory: Path, *, walk: bool = False) -> dict[str, str]:
+    """Each role's prompt that `prepare --canary --fixture` writes, with `--walk` when `walk` says so, under a
+    configuration of its own. The run goes through the pipeline's own removal, since it holds the fixture repository
+    whose object files git leaves read-only."""
     config = directory / "config.json"
     json_writer.write(config, skill_evals_runs.review_config(directory), indent=2)
     run = directory / "run"
     try:
-        prepared = review_pipeline.prepare_fixture(fixture, host="claude-code", config_path=config, run_directory=run)
+        prepared = review_pipeline.prepare_fixture(
+            fixture, host="claude-code", walk=walk, config_path=config, run_directory=run
+        )
         return {role["id"]: Path(role["prompt_file"]).read_text(encoding="utf-8") for role in prepared["roles"]}
     finally:
         if run.exists():  # a throwaway folder's cleanup, which the folder's own removal after the render repeats
@@ -160,6 +164,7 @@ def review_prs(directory: Path) -> dict[str, str]:
         "skill-audit": _prepared_prompts(SKILL_FIXTURE, directory)["skill-audit"],
         "generic-review-binary": _prepared_prompts(BINARY_FIXTURE, directory)["generic-review"],
         "generic-review-shared-path": _prepared_prompts(SHARED_PATH_FIXTURE, directory)["generic-review"],
+        "walk-review": _prepared_prompts(WALK_FIXTURE, directory, walk=True)["walk-review"],
         "copilot-entrypoint": copilot_entrypoint(directory / "copilot"),
     }
 

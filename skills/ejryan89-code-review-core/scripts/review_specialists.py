@@ -73,6 +73,7 @@ from review_languages import bounded as bounded_guidance
 from review_languages import read_guidance as read_language_guidance
 from review_records import (
     CI_DISPOSITIONS,
+    FINDING_PHASES,
     SUITE_PROFILE_PREFIX,
     TITLE_MAXIMUM_LENGTH,
     Cited,
@@ -101,6 +102,8 @@ from review_runtime import (
     READS_EACH_FILE,
     SNAPSHOT_FETCHABLE,
     SNAPSHOT_WRITTEN,
+    WALK_PROFILE,
+    WALK_SPECIALIST,
     RuntimeContractError,
     SnapshotFull,
     cited_file,
@@ -161,6 +164,8 @@ CONDITION_FILE_BYTES = 32 * 1024
 # A suite condition that closes its route writes the one line `CLOSED <reason>` to its file, at most this long.
 CLOSED_WORD = "CLOSED "
 GENERIC_CATEGORY = "General"  # the category of the generic reviewer's findings
+# A walk's one role, which reviews every changed file in the phases of WALK_PROFILE.
+WALK_ROLE = WALK_SPECIALIST
 CLOSED_LINE_BYTES = 4 * 1024
 # Each way a role may write a severity, as the record spells it or in words, as in MUST FIX, and the severity it is.
 SEVERITY: dict[str, Severity] = {
@@ -252,6 +257,22 @@ def parse_unified_diff(text: str) -> dict[str, dict[str, Any]]:
     """Return {path: {"block": raw diff text, "numbered": block with new-file line numbers, "added": {new_line:
     text}}} in diff order, for every path `reviewable_path` accepts. `split_unified_diff` also names the others."""
     return split_unified_diff(text)[0]
+
+
+def changed_line_count(diff: Mapping[str, dict[str, Any]], omitted: Mapping[str, int | None] | None = None) -> int:
+    """The lines a change adds and removes, as a repository's `walk_threshold` counts them: each parsed file's added
+    lines and the lines its hunks remove, and, for each file whose patch GitHub's files API left out, the lines GitHub
+    counts it adding, where it gives a count."""
+    total = 0
+    for entry in diff.values():
+        total += len(entry["added"])
+        in_hunk = False
+        for line in entry["block"].split("\n"):
+            if HUNK_HEADER.match(line):
+                in_hunk = True
+            elif in_hunk and line.startswith("-"):
+                total += 1
+    return total + sum(count for count in (omitted or {}).values() if count)
 
 
 INT_PARSE_ALLOWED = {
@@ -1140,6 +1161,40 @@ BINARY_SCOPE = """
   that file: the one exception to the added-line rule."""
 CITED_FIELD = """
       "cited": {{"path": "<repository path>", "line": <first line>, "end_line": <last line>}},"""
+# What only a walk's role is told: the output field naming the phase of its walk that found a finding, and the rule
+# for it. Every other role's prompt holds neither, and a result of one that gives `phase` is refused.
+PHASE_FIELD = '\n      "phase": "' + " | ".join(FINDING_PHASES) + '",'
+PHASE_RULE = (
+    """
+
+Give each finding `phase`: the phase of your walk that found it, """
+    + ", ".join(f"`{phase}`" for phase in FINDING_PHASES[:-1])
+    + f", or `{FINDING_PHASES[-1]}`."
+)
+# What a role that does not walk is told when it gives `phase`.
+UNASKED_PHASE = "leave phase out, which only a walk gives"
+CHECKLIST_INTRO = (
+    "Specialist checklists: this repository's reviewer splits a change among the specialists below. As your walk "
+    "reaches the files a specialist would have reviewed, read its profile as a checklist for them; it changes neither "
+    "your phases nor the contracts below."
+)
+
+
+def checklist_lines(role: dict[str, Any]) -> list[str]:
+    """A walk's checklist block: each specialist the change routes, its category, the profile it follows, and the
+    files it would have reviewed, each a JSON string; none for a role given no checklists."""
+    checklists = role.get("checklists", [])
+    if not checklists:
+        return []
+    lines = [CHECKLIST_INTRO]
+    for item in checklists:
+        profile = item["profile"]
+        where = str(suite_profile_path(profile)) if is_suite_profile(profile) else f"TRUSTED_ROOT/{profile}"
+        files = ", ".join(quoted_path(path) for path in item["files"])
+        lines.append(f"- {item['id']} ({item['category']}): {where}, for {files}")
+    return [*lines, ""]
+
+
 CITED_RULE = """
 
 Every finding gives `cited`, the code it is about, which may lie outside the diff: the file's
@@ -1163,7 +1218,7 @@ Write exactly one JSON object to RESULT_FILE and nothing else:
     {{"path": "<file path from DIFF_FILE>", "line": <number shown on an added line of DIFF_FILE>,
       "severity": "MUST_FIX | SHOULD_FIX | SUGGESTION",
       "title": "<one-line headline naming the defect, at most {title_maximum} characters>",{category_field}
-      "body": "<the issue and the rule it breaks>",{cited_field}
+      "body": "<the issue and the rule it breaks>",{cited_field}{phase_field}
       "analyzer": {{"coverage": "available | known | custom-candidate", "tool": "<analyzer>", "rule": "<rule>"}},
       "repeats": <index of another finding above> | "<prior finding id>"}}
   ],
@@ -1484,6 +1539,7 @@ def render_prompt(
             intro,
             "",
             *([languages] if languages else []),
+            *checklist_lines(role),
             "Changed files in your scope (the whole scope; do not widen it), each path a JSON string:",
             *(quoted_path(path) for path in role["files"]),
             "",
@@ -1516,9 +1572,13 @@ def render_prompt(
             ),
             "",
             OUTPUT.format(
-                extra=extra + ci_disposition_rule(role.get("ci_ids", [])) + (CITED_RULE if role.get("cites") else ""),
+                extra=extra
+                + ci_disposition_rule(role.get("ci_ids", []))
+                + (CITED_RULE if role.get("cites") else "")
+                + (PHASE_RULE if role.get("walk") else ""),
                 category_field=category_field,
                 cited_field=CITED_FIELD.format() if role.get("cites") else "",
+                phase_field=PHASE_FIELD if role.get("walk") else "",
                 dispositions=DISPOSITIONS + (CI_DISPOSITIONS_FIELD if role.get("ci_ids") else ""),
                 result_file=role["result_file"],
                 title_maximum=TITLE_MAXIMUM_LENGTH,
@@ -2028,23 +2088,38 @@ def specialist_model(specialist: dict[str, Any], reviewer_root: Path) -> tuple[s
     return profile_model(specialist["profile"], text)
 
 
+def suite_instructions(roles: Iterable[str]) -> dict[str, tuple[str, Path]]:
+    """The suite's instructions each of `roles`, the identities a plan gives work, follows where no manifest names
+    them, by role: the generic reviewer's, keyed GENERIC_INSTRUCTIONS_KEY, and a walk's profile, keyed WALK_PROFILE."""
+    files = {
+        GENERIC_SPECIALIST: (GENERIC_INSTRUCTIONS_KEY, DEFAULT_GENERIC_INSTRUCTIONS),
+        WALK_ROLE: (WALK_PROFILE, suite_profile_path(WALK_PROFILE)),
+    }
+    return {role: files[role] for role in dict.fromkeys(roles) if role in files}
+
+
 def generic_instructions_hashes(roles: Iterable[str]) -> dict[str, str]:
-    """The hash of the generic reviewer's instructions, keyed GENERIC_INSTRUCTIONS_KEY, when `roles`, the identities a
-    plan gives work, include the generic reviewer's; otherwise none."""
-    if GENERIC_SPECIALIST not in set(roles):
-        return {}
-    return {GENERIC_INSTRUCTIONS_KEY: hashlib.sha256(DEFAULT_GENERIC_INSTRUCTIONS.read_bytes()).hexdigest()}
+    """The hash of the suite instructions `suite_instructions` gives `roles`, by its key; none when no role follows
+    any."""
+    return {key: hashlib.sha256(path.read_bytes()).hexdigest() for key, path in suite_instructions(roles).values()}
 
 
-def verify_generic_instructions(recorded: Mapping[str, str]) -> None:
-    """Refuse generic reviewer instructions that are not the ones whose hash prepare recorded in `recorded`, a run's
-    `adapter.source_hashes`, naming the file: a redeployment since prepare changed what the role follows."""
-    path = DEFAULT_GENERIC_INSTRUCTIONS
-    expected = recorded.get(GENERIC_INSTRUCTIONS_KEY)
-    if expected is None:
-        raise SpecialistError(f"Prepare recorded no hash of the generic reviewer's instructions: {path}")
-    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
-        raise SpecialistError(f"Generic reviewer instructions do not match their hash at prepare: {path}")
+def verify_generic_instructions(recorded: Mapping[str, str], roles: Iterable[str] = (GENERIC_SPECIALIST,)) -> None:
+    """Refuse suite instructions `roles` follow that are not the ones whose hash prepare recorded in `recorded`, a
+    run's `adapter.source_hashes`, naming the file: a redeployment since prepare changed what the role follows."""
+    for role, (key, path) in suite_instructions(roles).items():
+        generic = role == GENERIC_SPECIALIST
+        expected = recorded.get(key)
+        if expected is None:
+            name = "generic reviewer's instructions" if generic else "walk reviewer's profile"
+            raise SpecialistError(f"Prepare recorded no hash of the {name}: {path}")
+        if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+            changed = (
+                "Generic reviewer instructions do not match their"
+                if generic
+                else "The walk reviewer's profile does not match its"
+            )
+            raise SpecialistError(f"{changed} hash at prepare: {path}")
 
 
 def _load_request(request_path: Path) -> dict[str, Any]:
@@ -2326,6 +2401,46 @@ def _generic_role(
     return None, ignored
 
 
+def _walk_role(
+    manifest: dict[str, Any],
+    changed: list[str],
+    routes: dict[str, list[str]],
+    *,
+    review_files: set[str] | None,
+    design: Sequence[str],
+) -> dict[str, Any]:
+    """A walk's one role, with a checklist for each specialist that would have reviewed one of the files it reviews in
+    full; without the manifest's own finding categories, its findings report in those specialists' and the generic
+    one."""
+    reviewed = _to_review(changed, review_files)
+    by_id = {specialist["id"]: specialist for specialist in manifest["specialists"]}
+    checklists = [
+        {"id": identity, "category": by_id[identity]["category"], "profile": by_id[identity]["profile"], "files": files}
+        for identity, routed in routes.items()
+        if (files := _to_review(routed, review_files))
+    ]
+    role: dict[str, Any] = {
+        "id": WALK_ROLE,
+        "category": GENERIC_CATEGORY,
+        "profile": WALK_PROFILE,
+        "instructions": str(suite_profile_path(WALK_PROFILE)),
+        "files": reviewed or changed,
+        "dispositions_only": not reviewed,
+        "model": None,
+        "effort": None,
+        "walk": True,
+    }
+    if checklists:
+        role["checklists"] = checklists
+        if not manifest.get("finding_categories"):
+            categories = [item["category"] for item in checklists] + [GENERIC_CATEGORY]
+            role["finding_categories"] = list(dict.fromkeys(categories))
+            role["fallback_finding_category"] = GENERIC_CATEGORY
+    if chosen := [path for path in reviewed if path in design]:
+        role["design_files"] = chosen
+    return role
+
+
 def _write_shared(
     work: Path, request: dict[str, Any], source_root: Path, snapshot: dict[str, Any]
 ) -> tuple[dict[str, Any], ConfiguredRules]:
@@ -2504,6 +2619,64 @@ def applied_guidance(given: Mapping[str, Sequence[Guidance]]) -> dict[str, dict[
     }
 
 
+def _plan_roles(
+    request: dict[str, Any],
+    manifest: dict[str, Any],
+    routes: dict[str, list[str]],
+    reviewer_root: Path | None,
+    diff: dict[str, Any],
+    *,
+    renamed: dict[str, list[str]],
+    walking: bool,
+    review_files: set[str] | None,
+    generic_instructions: Path,
+    omitted: Mapping[str, int | None],
+    notes: list[str],
+) -> tuple[list[dict[str, Any]], dict[str, list[Any]], dict[str, list[Any]], list[str]]:
+    """The roles a plan gives the change, with the prior findings and comments each judges, and the files the generic
+    reviewer ignores: one walk role, which judges every prior finding and comment, or the specialists the manifest
+    routes and the generic reviewer, which judges those no specialist owns."""
+    changed = list(diff)
+    assigned, assigned_comments, unowned, unowned_comments = _assign(request, manifest, routes)
+    if walking:
+        roles = [_walk_role(manifest, changed, routes, review_files=review_files, design=design_files(manifest, diff))]
+        return (
+            roles,
+            {WALK_ROLE: list(request.get("prior_findings") or [])},
+            {WALK_ROLE: list(request.get("github_comments") or [])},
+            [],
+        )
+    roles = _specialist_roles(
+        manifest,
+        routes,
+        reviewer_root,
+        assigned=assigned,
+        assigned_comments=assigned_comments,
+        review_files=review_files,
+        notes=notes,
+        diff=diff,
+        omitted=omitted,
+    )
+    generic, ignored = _generic_role(
+        manifest,
+        changed,
+        routes,
+        renamed=renamed,
+        specialists_planned=bool(roles),
+        unowned=unowned,
+        unowned_comments=unowned_comments,
+        review_files=review_files,
+        generic_instructions=generic_instructions,
+        notes=notes,
+        design=design_files(manifest, diff),
+    )
+    if generic is not None:
+        roles.append(generic)
+        assigned[GENERIC_SPECIALIST] = unowned
+        assigned_comments[GENERIC_SPECIALIST] = unowned_comments
+    return roles, assigned, assigned_comments, ignored
+
+
 def build_plan(
     request_path: Path,
     reviewer_root: Path | None,
@@ -2522,6 +2695,7 @@ def build_plan(
     languages: Sequence[Language] | None = None,
     retries: int = 0,
     omitted: Mapping[str, int | None] | None = None,
+    walk_threshold: int | None = None,
 ) -> dict[str, Any]:
     """Plan the review roles. Without a reviewer root, the suite's generic reviewer reviews the whole change, following
     `generic_instructions`, by default DEFAULT_GENERIC_INSTRUCTIONS, the file `generic_instructions_hashes` hashes.
@@ -2543,6 +2717,8 @@ def build_plan(
     `retries` is how many retries of each role get a prompt of their own, each naming a result file of its own.
     `omitted`, for a diff read from GitHub's files API, names each changed file whose patch GitHub left out, with the
     lines GitHub counts it adding, or None where it gives no count, which a specialist's size effort counts.
+    A change of at least `walk_threshold` changed lines, as `changed_line_count` counts them, has one walk role in
+    place of the split roles (`_walk_role`), and the plan says `walk`; 0 walks every change, as `--walk` asks.
     """
     request = _load_request(request_path)
     manifest, source_commit = _load_reviewer(reviewer_root, request["mode"])
@@ -2559,36 +2735,21 @@ def build_plan(
         Path(request["diff_path"]),
         request["pull_request"]["title"],
     )
-    assigned, assigned_comments, unowned, unowned_comments = _assign(request, manifest, routes)
+    walking = walk_threshold is not None and changed_line_count(diff, omitted) >= walk_threshold
     notes: list[str] = []
-    roles = _specialist_roles(
+    roles, assigned, assigned_comments, ignored = _plan_roles(
+        request,
         manifest,
         routes,
         reviewer_root,
-        assigned=assigned,
-        assigned_comments=assigned_comments,
-        review_files=review_files,
-        notes=notes,
-        diff=diff,
-        omitted=omitted or {},
-    )
-    generic, ignored = _generic_role(
-        manifest,
-        changed,
-        routes,
+        diff,
         renamed=renamed,
-        specialists_planned=bool(roles),
-        unowned=unowned,
-        unowned_comments=unowned_comments,
+        walking=walking,
         review_files=review_files,
         generic_instructions=DEFAULT_GENERIC_INSTRUCTIONS if generic_instructions is None else generic_instructions,
+        omitted=omitted or {},
         notes=notes,
-        design=design_files(manifest, diff),
     )
-    if generic is not None:
-        roles.append(generic)
-        assigned[GENERIC_SPECIALIST] = unowned
-        assigned_comments[GENERIC_SPECIALIST] = unowned_comments
     # The manifest's issue-type categories apply to every role it plans, the generic reviewer's included; a plan
     # without them is as before.
     if manifest.get("finding_categories"):
@@ -2652,6 +2813,8 @@ def build_plan(
         "roles": roles,
         "notes": notes,
         "uncovered_files": ignored,
+        # Only a walk's plan says so.
+        **({"walk": True} if walking else {}),
         # Only a plan that embeds language guidance names it.
         **({"language_guidance": applied} if (applied := applied_guidance(guidance)) else {}),
         # Only a plan with a file some roles are not given names it.
@@ -2822,12 +2985,17 @@ def _check_finding(
     RESULT.one_of(finding.get("severity"), f"{path}.severity", tuple(SEVERITY))
     if "cited" in finding and not role.get("cites"):
         raise SpecialistError(f"{name}: finding {index} gives cited; {UNASKED_CITED}")
-    if unlisted := len(set(finding) - FINDING_FIELDS - ({"cited"} if role.get("cites") else set())):
+    if "phase" in finding and not role.get("walk"):
+        raise SpecialistError(f"{name}: finding {index} gives phase; {UNASKED_PHASE}")
+    asked = ({"cited"} if role.get("cites") else set()) | ({"phase"} if role.get("walk") else set())
+    if unlisted := len(set(finding) - FINDING_FIELDS - asked):
         raise SpecialistError(f"{name}: finding {index} has {_fields(unlisted)} the output contract does not list")
     file = RESULT.repository_path(finding.get("path"), f"{path}.path")
     line = RESULT.integer(finding.get("line"), f"{path}.line")
     RESULT.string(finding.get("body"), f"{path}.body")
     read_title(RESULT, finding.get("title"), f"{path}.title")
+    if "phase" in finding:
+        RESULT.one_of(finding["phase"], f"{path}.phase", FINDING_PHASES)
     category = RESULT.string(finding["category"], f"{path}.category", empty=True) if "category" in finding else None
     categories = role.get("finding_categories")
     if categories and canonical_category(category, categories) is None:
@@ -3195,6 +3363,7 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
                 "sources": [role["id"]],
                 **({"analyzer": finding["analyzer"]} if "analyzer" in finding else {}),
                 **({"cited": read_cited(RESULT, finding["cited"], "cited")} if "cited" in finding else {}),
+                **({"phase": finding["phase"]} if "phase" in finding else {}),
             }
             duplicate = next((item for item in merged if same_issue(item, candidate)), None)
             landed.append(duplicate or candidate)
@@ -3220,6 +3389,9 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
             # Analyzer coverage follows the kept wording, but a merged finding keeps whichever reviewer gave one.
             if "analyzer" in candidate and (replaces or "analyzer" not in duplicate):
                 duplicate["analyzer"] = candidate["analyzer"]
+            # So does the phase that found it, which only a walk's role gives.
+            if "phase" in candidate and (replaces or "phase" not in duplicate):
+                duplicate["phase"] = candidate["phase"]
             if role["id"] not in duplicate["sources"]:
                 duplicate["sources"].append(role["id"])
         # A role links a repeat by its own index or a prior finding ID; a merged finding keeps the first link it gets,
@@ -3265,6 +3437,7 @@ def assemble(plan: dict[str, Any], request: dict[str, Any], cited_source: CitedS
                 "source": joined_source(item["sources"]),
                 **({"analyzer": item["analyzer"]} if "analyzer" in item else {}),
                 **({"cited": item["cited"]} if "cited" in item else {}),
+                **({"phase": item["phase"]} if "phase" in item else {}),
                 **(
                     {"repeats": links[index] if isinstance(links[index], str) else keys[links[index]]}
                     if index in links

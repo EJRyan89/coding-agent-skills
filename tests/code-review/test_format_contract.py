@@ -683,8 +683,8 @@ def record_fixtures() -> list[ReviewRecord]:
                     location='paragraph 9, under the heading "Retry"',
                     cited={"path": "src/file.cs", "line": 30, "end_line": 33},
                 ),
-                _finding("d", "SUGGESTION", 40),
-                _finding("e", "SUGGESTION", 50),
+                _finding("d", "SUGGESTION", 40, phase="walk"),
+                _finding("e", "SUGGESTION", 50, phase="tests"),
                 _finding("f", "SHOULD_FIX", 60, repeats="a"),
             ],
             comment_dispositions=[
@@ -835,6 +835,7 @@ def config_fixtures() -> list[dict[str, Any]]:
                 "unreviewed_suffixes": [".nupkg", ".tar.lz"],
                 "binary_reference_globs": ["*.nuspec", "Directory.*.props"],
                 "batch_size": 25,
+                "walk_threshold": 5000,
             },
             "example/two": {
                 "reviewer": {
@@ -1554,8 +1555,9 @@ def insights_fixtures(scratch: Path) -> dict[str, list[Fixture]]:
 
 def specialist_fixtures(scratch: Path) -> list[Fixture]:
     """A re-review role's result under declared finding categories, with review comments, every severity spelling,
-    each analyzer coverage, and a repeat of each kind; and an initial review role's result with neither categories
-    nor comments. Each is judged by writing it to its role's result file and loading it as `check` does."""
+    each analyzer coverage, and a repeat of each kind; an initial review role's result with neither categories nor
+    comments; and a walk's result, whose findings name their phase. Each is judged by writing it to its role's result
+    file and loading it as `check` does."""
     added = {"src/app.py": {str(line): f"line {line}" for line in range(1, 7)}}
     common = {"files": ["src/app.py"], "dispositions_only": False, "category": "App"}
     rereview = {
@@ -1575,6 +1577,15 @@ def specialist_fixtures(scratch: Path) -> list[Fixture]:
         "result_file": str(scratch / "generic-review.json"),
         "prior_ids": [],
         "comment_ids": [],
+    }
+    walk = {
+        **common,
+        "id": "walk-review",
+        "result_file": str(scratch / "walk-review.json"),
+        "prior_ids": [],
+        "comment_ids": [],
+        "finding_categories": ["App", "General"],
+        "walk": True,
     }
 
     def judge(role: dict[str, Any]) -> Accepts:
@@ -1641,9 +1652,19 @@ def specialist_fixtures(scratch: Path) -> list[Fixture]:
         "findings": [finding(6, "SUGGESTION", body="Unused import.")],
         "prior_dispositions": [],
     }
+    walk_result = {
+        "model": "claude-opus-5-5",
+        "summary": "Two defects, one found tracing a path.",
+        "findings": [
+            finding(1, "MUST_FIX", category="App", body="Divides by zero.", phase="walk"),
+            finding(2, "SUGGESTION", category="General", body="The caller never checks.", phase="trace"),
+        ],
+        "prior_dispositions": [],
+    }
     return [
         Fixture("re-review specialist result", rereview_result, judge(rereview)),
         Fixture("initial specialist result", initial_result, judge(initial)),
+        Fixture("walk result", walk_result, judge(walk)),
     ]
 
 
@@ -1804,6 +1825,7 @@ def adapter_fixtures() -> list[Fixture]:
                 30,
                 repeats="v1:F001",
                 analyzer={"coverage": "available", "tool": "StyleCop.Analyzers", "rule": "SA1515"},
+                phase="trace",
             ),
         ],
         [_disposition("v1:F001", "still_present"), _disposition("v1:F002", "addressed")],

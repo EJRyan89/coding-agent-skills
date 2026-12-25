@@ -2687,6 +2687,15 @@ MANIFEST_REJECTED: list[tuple[str, Callable[[], dict[str, Any]], ManifestMutatio
         "the suite ships suite:design-review, suite:skill-audit",
     ),
     (
+        # The walk's profile asks for phases only a walk's output contract takes, so no specialist may follow it.
+        "the walk's suite profile",
+        _specialists_manifest,
+        _put(("specialists", 0, "profile"), "suite:walk-review"),
+        RuntimeContractError,
+        "specialists-manifest.specialists[0].profile names no suite profile: 'suite:walk-review'; "
+        "the suite ships suite:design-review, suite:skill-audit",
+    ),
+    (
         # Only a catalogued name resolves, so a suite profile cannot reach another file of the suite or anything else.
         "a suite profile that names a path",
         _specialists_manifest,

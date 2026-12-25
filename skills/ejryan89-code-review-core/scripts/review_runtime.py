@@ -264,10 +264,19 @@ MODEL_ALIAS_RUNTIMES = frozenset({"claude-code"})
 # `--reasoning-effort`.
 NATIVE_EFFORT_RUNTIMES = frozenset({"claude-code", "codex"})
 GENERIC_SPECIALIST = "generic-review"
+# The one role of a walk, which reviews the whole change in phases; like the generic reviewer's, no manifest's
+# specialist may take its identity.
+WALK_SPECIALIST = "walk-review"
 # Profiles the suite ships, which a specialist names as `suite:<name>` in place of a repository path. Each is read from
 # this skill's references folder, never from the repository, and only the names here resolve, so a manifest can reach
 # no other file through one.
-SUITE_PROFILES = {"design-review": "design-reviewer.md", "skill-audit": "skill-audit-reviewer.md"}
+SUITE_PROFILES = {
+    "design-review": "design-reviewer.md",
+    "skill-audit": "skill-audit-reviewer.md",
+    "walk-review": "walk-reviewer.md",
+}
+# The suite profiles a manifest's specialist may name: every one but the walk's.
+SPECIALIST_SUITE_PROFILES = frozenset(SUITE_PROFILES) - {WALK_SPECIALIST}
 SUITE_REFERENCES = Path(__file__).resolve().parents[1] / "references"
 # The other files of the suite's references a suite profile's reviewer reads beside the profile, as the profile names
 # them, each hashed with it under its `suite:` reference, the path below the references folder.
@@ -308,6 +317,8 @@ SUITE_CONDITIONS = {
 }
 # The specialist a fixture's document stage reaches.
 DESIGN_REVIEW_PROFILE = f"{SUITE_PROFILE_PREFIX}design-review"
+# The profile a walk's one role follows.
+WALK_PROFILE = f"{SUITE_PROFILE_PREFIX}walk-review"
 # The stage a fixture's design document is at, which its pull.json may name as `document_stage`, and the one fixed
 # sentence prepare puts in the design-review specialist's prompt for it. The stage is one of these names and never
 # text a user wrote, so nothing but the document reaches a reviewer from the person who asked for the review. Each
@@ -619,8 +630,10 @@ def _profile(value: Any, field: str) -> str:
     """A specialist's profile: a repository path, or `suite:<name>` for one the suite ships."""
     profile = READ.string(value, field)
     if profile.startswith(SUITE_PROFILE_PREFIX):
-        if profile.removeprefix(SUITE_PROFILE_PREFIX) not in SUITE_PROFILES:
-            shipped = ", ".join(f"{SUITE_PROFILE_PREFIX}{name}" for name in sorted(SUITE_PROFILES))
+        # The walk's profile is the walk role's alone: a specialist following it would be asked for phases its
+        # output contract does not take.
+        if profile.removeprefix(SUITE_PROFILE_PREFIX) not in SPECIALIST_SUITE_PROFILES:
+            shipped = ", ".join(f"{SUITE_PROFILE_PREFIX}{name}" for name in sorted(SPECIALIST_SUITE_PROFILES))
             raise RuntimeContractError(f"{field} names no suite profile: {profile!r}; the suite ships {shipped}")
         return profile
     return _safe_relative_path(profile, field)
@@ -798,7 +811,7 @@ def _validate_specialists(value: dict[str, Any]) -> dict[str, Any]:
         reads_source = _reads_source(specialist.get("reads_source"), f"{path}.reads_source")
         cites = READ.optional(READ.boolean, specialist.get("cites"), f"{path}.cites")
         identity = READ.string(specialist["id"], f"{path}.id")
-        if not SLUG.fullmatch(identity) or identity in seen | {GENERIC_SPECIALIST}:
+        if not SLUG.fullmatch(identity) or identity in seen | {GENERIC_SPECIALIST, WALK_SPECIALIST}:
             raise RuntimeContractError(f"{path}.id is invalid or duplicated")
         seen.add(identity)
         category = READ.string(specialist["category"], f"{path}.category")

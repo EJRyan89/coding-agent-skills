@@ -362,10 +362,14 @@ def new_run_list(pending: list[dict[str, str]], options: dict[str, Any]) -> dict
 
 
 RUN_LIST_OPTIONS = ("config", "host", "inline", "force", "canary", "scope", "prior")
+# A run list written before a walk could be asked for holds no `walk`, and its runs do not walk.
+OPTIONAL_RUN_LIST_OPTIONS = ("walk",)
 
 
 def _read_run_list_options(value: Any, path: str) -> dict[str, Any]:
-    options = READ.json_object(value, path, required=RUN_LIST_OPTIONS)
+    options = READ.json_object(value, path, required=RUN_LIST_OPTIONS, optional=OPTIONAL_RUN_LIST_OPTIONS)
+    if "walk" in options:
+        READ.boolean(options["walk"], f"{path}.walk")
     for name in ("config", "prior"):
         READ.optional(READ.string, options[name], f"{path}.{name}")
     READ.optional(READ.one_of, options["host"], f"{path}.host", sorted(RUNTIME_CAPABILITIES))

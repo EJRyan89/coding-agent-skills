@@ -237,6 +237,8 @@ class RunState(TypedDict):
     # Each language guidance the prompts embed, by its reference, with the file it was read from, which every later
     # step holds to the hash `adapter.source_hashes` records for that reference.
     language_guidance: NotRequired[dict[str, str]]
+    # A run one walk role reviews, whose attempts run to WALK_LIMIT_SECONDS; a run that does not walk leaves it out.
+    walk: NotRequired[bool]
 
 
 def _fields(shape: type) -> tuple[frozenset[str], frozenset[str]]:
@@ -470,6 +472,8 @@ def _read_optional(state: dict[str, Any], read: RunState, identities: set[str]) 
         read["prepared"] = _object_of(state["prepared"], "run.prepared", _sha256_digest)
     if "accepted" in state:
         read["accepted"] = _by_role(state["accepted"], "run.accepted", identities, _sha256_digest)
+    if "walk" in state:
+        read["walk"] = READ.boolean(state["walk"], "run.walk")
     if "language_guidance" in state:
         read["language_guidance"] = _object_of(
             state["language_guidance"], "run.language_guidance", lambda value, path: READ.string(value, path)

@@ -401,7 +401,7 @@ It counts the findings by category and analyzer rule, and finds where reviews di
 Review eligible pull requests in explicitly configured repositories, review or re-review explicit pull requests, or run isolated canaries of pull requests or local fixtures, and produce validated structured reports. Use it when asked to review or re-review a pull request, named by number, owner/repo#number, or URL, before fetching its diff yourself, or the open pull requests in configured repositories; not to review only a pull request's documents.
 
 ```text
-/review-prs [owner/repo ... | --repository-set NAME | --pull owner/repo#number ... --re-review owner/repo#number ... --scope auto|full|incremental] [--force] | --canary owner/repo#number ... | --canary --fixture DIR [--re-review --prior RECORD]
+/review-prs [owner/repo ... | --repository-set NAME | --pull owner/repo#number ... --re-review owner/repo#number ... --scope auto|full|incremental] [--force] [--walk] | --canary owner/repo#number ... [--walk] | --canary --fixture DIR [--re-review --prior RECORD] [--walk]
 ```
 
 Started by you or the agent. Installed with the `code-review-operations` bundle. Needs `copilot` (optional), `gh`, and `pdftotext` (optional).

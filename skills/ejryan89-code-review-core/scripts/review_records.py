@@ -54,19 +54,22 @@ from review_vocabularies import (
 from text_lines import text_lines
 from typed_fields import FieldError, FieldReader, describe
 
-RECORD_SCHEMA_VERSION = 5
+RECORD_SCHEMA_VERSION = 6
 # The record versions a reader accepts. A version 1 record, written before unreviewed files were recorded, has no
 # `review.coverage.unreviewed_files`; a version 2 record may. A version 2 record, written before flags could set a
 # finding aside, has no `review.flagged` and no APPROVED_WITH_FLAGGED verdict; a version 3 record may. A version 3
 # record, written before a reviewer's reads of its diff were counted, has no reviewer `diff_read`, and is INCOMPLETE
 # only for an unavailable source; a version 4 record may have both, and is INCOMPLETE too for a reviewer that did not
 # read all of its diff. A version 4 record's verdict counted only open ledger entries; a version 5 record's counts the
-# unverified ones too.
-READABLE_RECORD_VERSIONS = (1, 2, 3, 4, RECORD_SCHEMA_VERSION)
+# unverified ones too. A version 5 record, written before a walk reviewed a change in phases, has no finding
+# `phase`; a version 6 record may.
+READABLE_RECORD_VERSIONS = (1, 2, 3, 4, 5, RECORD_SCHEMA_VERSION)
 # The first record version whose reviewers carry `diff_read`.
 DIFF_READ_VERSION = 4
 # The first record version whose verdict counts unverified ledger entries beside open ones.
 UNVERIFIED_COUNTED_VERSION = 5
+# The first record version whose findings may carry `phase`.
+PHASE_VERSION = 6
 # The ledger states the verdict counts: every entry no review has closed. `unable_to_verify` closes nothing.
 COUNTED_STATES: frozenset[LedgerState] = frozenset({"open", "unverified"})
 # Where the reviewer that ran came from, as its record's `review.adapter.source` says, with each one's scope: the
@@ -89,7 +92,10 @@ ADAPTER_PROTOCOL_VERSION = 1
 # share one rule without the reader importing the review runtime.
 SUITE_PROFILE_PREFIX = "suite:"
 FINDING_FIELDS = frozenset({"candidate_key", "severity", "category", "path", "line", "body", "evidence", "source"})
-OPTIONAL_FINDING_FIELDS = frozenset({"title", "analyzer", "repeats", "cited"})
+OPTIONAL_FINDING_FIELDS = frozenset({"title", "analyzer", "repeats", "cited", "phase"})
+# The phases of a walk, in the order `references/walk-reviewer.md` works them; each of its findings may name one as its
+# `phase`.
+FINDING_PHASES = ("spec", "walk", "trace", "tests")
 # A finding's `cited`: the code it is about, by repository path and line, which may lie outside the diff while the
 # finding sits on an added line. The run's `check` holds it to a file the review's snapshot holds; a record outlives its
 # snapshot, so a record holds it to its shape alone.
@@ -227,6 +233,8 @@ class AdapterFinding(TypedDict):
     analyzer: NotRequired[Analyzer]
     repeats: NotRequired[str]
     cited: NotRequired[Cited]
+    # The walk phase that raised it, one of FINDING_PHASES; only a walk's finding names one.
+    phase: NotRequired[str]
     # Where in a changed document the finding's line is, which the suite adds once the result is validated.
     location: NotRequired[str]
 
@@ -246,6 +254,7 @@ class Finding(TypedDict):
     title: NotRequired[str]
     analyzer: NotRequired[Analyzer]
     cited: NotRequired[Cited]
+    phase: NotRequired[str]
     location: NotRequired[str]
     repeats: NotRequired[FindingReference]
 
@@ -807,6 +816,8 @@ def _validate_result_finding(finding: object, path: str, seen_keys: set[str]) ->
         read_analyzer(RESULT, finding["analyzer"], f"{path}.analyzer")
     if "cited" in finding:
         read_cited(RESULT, finding["cited"], f"{path}.cited")
+    if "phase" in finding:
+        RESULT.one_of(finding["phase"], f"{path}.phase", FINDING_PHASES)
     READ.one_of(finding["severity"], f"{path}.severity", SEVERITIES)
     for field in ("category", "path", "body", "evidence", "source"):
         _read_finding_text(finding, field, path)
@@ -925,6 +936,8 @@ def _record_finding(identifier: str, finding: AdapterFinding, identifiers: dict[
         recorded["analyzer"] = finding["analyzer"]
     if "cited" in finding:
         recorded["cited"] = finding["cited"]
+    if "phase" in finding:
+        recorded["phase"] = finding["phase"]
     if "location" in finding:
         recorded["location"] = finding["location"]
     if "repeats" in finding:
@@ -2321,9 +2334,12 @@ def _validate_adapter(value: object) -> None:
     READ.optional(READ.json_object, adapter["usage"], f"{path}.usage")
 
 
-def _validate_finding(value: object, path: str) -> None:
-    # Records written before findings carried titles or analyzer coverage remain valid.
-    finding = READ.json_object(value, path, required=FINDING_FIELDS | {"id"}, optional=RECORD_OPTIONAL_FINDING_FIELDS)
+def _validate_finding(value: object, path: str, version: int) -> None:
+    # Records written before findings carried titles or analyzer coverage remain valid; a phase is a version 6 one's.
+    optional = RECORD_OPTIONAL_FINDING_FIELDS - (set() if version >= PHASE_VERSION else {"phase"})
+    finding = READ.json_object(value, path, required=FINDING_FIELDS | {"id"}, optional=optional)
+    if "phase" in finding:
+        READ.one_of(finding["phase"], f"{path}.phase", FINDING_PHASES)
     if "location" in finding:
         read_location(READ, finding["location"], f"{path}.location")
     READ.one_of(finding["severity"], f"{path}.severity", SEVERITIES)
@@ -2340,14 +2356,14 @@ def _validate_finding(value: object, path: str) -> None:
     READ.integer(finding["line"], f"{path}.line", minimum=1)
 
 
-def _validate_findings(value: object) -> list[dict[str, Any]]:
+def _validate_findings(value: object, version: int) -> list[dict[str, Any]]:
     """The findings, numbered F001 on in order, each well formed."""
     findings = READ.array(value, "record.findings", READ.json_object)
     expected_ids = [f"F{index:03d}" for index in range(1, len(findings) + 1)]
     if [item.get("id") for item in findings] != expected_ids:
         raise RecordError("Review finding IDs are not stable and contiguous")
     for index, finding in enumerate(findings):
-        _validate_finding(finding, f"record.findings[{index}]")
+        _validate_finding(finding, f"record.findings[{index}]", version)
     return findings
 
 
@@ -2398,7 +2414,7 @@ def validate_record(value: object) -> ReviewRecord:
     _validate_pull_request(pull)
     _validate_review(review, version)
     _validate_adapter(review["adapter"])
-    findings = _validate_findings(record.get("findings"))
+    findings = _validate_findings(record.get("findings"), version)
     _validate_counts(review["counts"], findings)
     _validate_prior_dispositions(record.get("prior_dispositions"))
     if "ci_dispositions" in record:
@@ -2800,6 +2816,15 @@ class _Ledger:
         return ", ".join(parts)
 
 
+def _phase_counts(findings: Sequence[Finding]) -> list[str]:
+    """A walk's findings counted by the phase of the walk that found them, every phase named in its order; nothing for a
+    record no walk wrote, whose findings name no phase."""
+    phases = [finding["phase"] for finding in findings if "phase" in finding]
+    if not phases:
+        return []
+    return ["> **Walk phases:** " + ", ".join(f"{phase} {phases.count(phase)}" for phase in FINDING_PHASES) + ".", ""]
+
+
 def render_markdown(
     record: ReviewRecord,
     *,
@@ -2899,6 +2924,7 @@ def render_markdown(
         )
     lines.extend(_dispatch_notes(review))
     lines.extend(_diff_notes(review))
+    lines.extend(_phase_counts(record["findings"]))
     lines.extend(_unread_source(review, unread_source_lines))
     lines.extend(["---", "", "## Summary", "", _summary(review), "", "## Findings", ""])
     lines.extend(_findings_section(ledger, re_review))
