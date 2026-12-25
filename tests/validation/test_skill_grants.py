@@ -214,12 +214,39 @@ class SkillGrantsFixtures(unittest.TestCase):
             ),
             "exact": (
                 "from tools import claude_grants\n"
+                "from deployer.platform_support import PYTHON\n"
                 "def grants(folder):\n"
                 '    """The grants, each script by its quoted path."""\n'
                 f"    return [f'Bash({exact})', f'PowerShell({exact})']\n"
                 f"{start}    claude_grants.grant_list(grants('C:/home/')),\n]\n"
             ),
-            "one_shell": f"PYTHON = 'python'\n{start}    f'Bash({exact})',\n]\n",
+            # The interpreter's constant is read through the module's imports: from ejryan89-skill-core's locator,
+            # under another name, or as an attribute of the module imported under another name.
+            **{
+                name: (
+                    f"from tools import claude_grants\n{source}\n"
+                    "def grants(folder):\n"
+                    '    """The grants, each script by its quoted path."""\n'
+                    f"    return [f'Bash({program}{exact[8:]})', f'PowerShell({program}{exact[8:]})']\n"
+                    f"{start}    claude_grants.grant_list(grants('C:/home/')),\n]\n"
+                )
+                for name, source, program in (
+                    ("locator", "from executable_locator import PYTHON", "{PYTHON}"),
+                    ("renamed", "from deployer.platform_support import PYTHON as interpreter", "{interpreter}"),
+                    ("attribute", "from deployer import platform_support as support", "{support.PYTHON}"),
+                )
+            },
+            "one_shell": f"from deployer.platform_support import PYTHON\n{start}    f'Bash({exact})',\n]\n",
+            # A program filled in from a name of the module's own, not the interpreter every skill grant names as
+            # {{PYTHON}}, names no program the rules read a script after.
+            "filled": (
+                "from tools import claude_grants\n"
+                "PYTHON = 'python3'\n"
+                "def grants(folder):\n"
+                '    """A program filled in from a name of its own."""\n'
+                f"    return [f'Bash({exact})', f'PowerShell({exact})']\n"
+                f"{start}    claude_grants.grant_list(grants('C:/home/')),\n]\n"
+            ),
             "built": (
                 f"{imported}COMMANDS = ('{wildcard}',)\nSHELLS = ('Bash', 'PowerShell')\n"
                 f"{start}    grant_list(f'{{tool}}({{command}})' for command in COMMANDS for tool in SHELLS),\n]\n"
@@ -262,6 +289,12 @@ class SkillGrantsFixtures(unittest.TestCase):
         self.assertEqual(
             [
                 unreadable("built", 6, "(f'{tool}({command})' for command in COMMANDS for tool in SHELLS)"),
+                *(
+                    f"tools/filled.py:8 grants {shell}({exact}), whose text before its * runs no script and names no "
+                    f"git or gh subcommand, so it pre-approves any code the * supplies; grant each script by name; "
+                    f"see {GRANTS_DOC}"
+                    for shell in ("Bash", "PowerShell")
+                ),
                 unreadable("helper", 7, "grants()"),
                 unreadable("keyword", 4, "grant_list(['Read'], extra=1)"),
                 f"tools/last.py:3 passes no value to --allowedTools; give it the grants as one value with "
@@ -806,9 +839,14 @@ class SkillGrantsFixtures(unittest.TestCase):
             "inline": ("bash -c *", "bash -c x"),
             "command": ("pwsh -Command *", "pwsh -Command x"),
             "git": ("git *", "git x"),
+            "copy": ('cp "${CLAUDE_SKILL_DIR}/scripts/x.py" *', 'cp "${CLAUDE_SKILL_DIR}/scripts/x.py" out'),
         }
         passing = {
             "script": (f'{own}x.py" *', f'{own}x.py" run'),
+            "unbuffered": (
+                'python -u "${CLAUDE_SKILL_DIR}/scripts/x.py" *',
+                'python -u "${CLAUDE_SKILL_DIR}/scripts/x.py" run',
+            ),
             "subcommand": ("gh pr create *", "gh pr create --fill"),
             "exact": ("git rev-parse --show-toplevel", "git rev-parse --show-toplevel"),
         }
@@ -824,9 +862,9 @@ class SkillGrantsFixtures(unittest.TestCase):
             write_fixture_tree(root, files)
             self.assertEqual(
                 [
-                    f"skills/{skill}/SKILL.md grants {tool}({pattern}), whose text before its * names no script or "
-                    f"git or gh subcommand, so it pre-approves any code the * supplies; grant each script by name; "
-                    f"see {GRANTS_DOC}"
+                    f"skills/{skill}/SKILL.md grants {tool}({pattern}), whose text before its * runs no script and "
+                    f"names no git or gh subcommand, so it pre-approves any code the * supplies; grant each script by "
+                    f"name; see {GRANTS_DOC}"
                     for skill, (pattern, _) in sorted(failing.items())
                     for tool in ("Bash", "PowerShell")
                 ],
