@@ -5817,8 +5817,11 @@ def read_agent(path: Path, name: str | None = None) -> AgentDefinition | Unreada
     except frontmatter.FrontmatterError as exc:
         settings = (frontmatter_setting(document, key)[1] for key in FRONTMATTER_SETTINGS)
         return UnreadableAgent(path, str(exc), tuple(refusal for refusal in settings if refusal is not None))
-    listed = tools_value if isinstance(tools_value, list) else re.split(r"[,\s]+", tools_value or "")
-    tools = ",".join(name.strip() for name in listed if name.strip()) or "all"
+    try:
+        listed = [] if tools_value is None else frontmatter.written_grants(tools_value)
+    except frontmatter.FrontmatterError as exc:
+        return UnreadableAgent(path, f"tools {exc}")
+    tools = ",".join(listed) or "all"
     model = (model or "none").strip()
     return AgentDefinition(name or path.stem, path, tools, model, effort, omits, agent_hooks(hook_lines))
 

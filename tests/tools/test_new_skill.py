@@ -598,6 +598,22 @@ class NewRepositorySkillTestCase(FixtureRepositoryTestCase):
             self.run_main("widget-check", "--description", DESCRIPTION),
         )
 
+    def test_the_command_keeps_a_comma_inside_a_grant_s_pattern_and_refuses_text_that_is_no_grant(self) -> None:
+        grant = "git log --format=%h,%s *"
+        code, _, stderr = self.run_main(
+            "widget-check", "--description", DESCRIPTION, "--allowed-tools", f"Bash({grant}),PowerShell({grant})"
+        )
+        self.assertEqual((0, ""), (code, stderr))
+        skill_md = self.root / ".claude" / "skills" / "widget-check" / "SKILL.md"
+        self.assertEqual([f"Bash({grant})", f"PowerShell({grant})"], fm.read(skill_md).value("allowed-tools"))
+        before = self.snapshot()
+        code, stdout, stderr = self.run_main(
+            "fresh", "--description", "Fresh. Use it when testing.", "--allowed-tools", "Read; Grep"
+        )
+        self.assertEqual((2, ""), (code, stdout))
+        self.assertEqual("FAILED --allowed-tools holds text that is no entry: ';'\n", stderr)
+        self.assertEqual(before, self.snapshot())
+
     def test_the_command_names_each_grant_no_step_uses_yet(self) -> None:
         code, stdout, _ = self.run_main(
             "widget-check",

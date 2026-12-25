@@ -646,6 +646,17 @@ def _stop_hook(lines: Sequence[str], home: Path) -> dict[str, Any]:
     return {"hooks": [{"type": "command", "command": _hook_command(lines, home), "timeout": _timeout(lines)}]}
 
 
+def _agent_tools(value: frontmatter.Value) -> list[str]:
+    """The tools an agent definition grants, entry by entry as frontmatter.written_grants reads them, so an entry's
+    own comma stays in it; raise AgentError for a definition that names none or holds text that is no entry."""
+    if value is None:
+        raise AgentError("it names no tools")
+    try:
+        return frontmatter.written_grants(value)
+    except frontmatter.FrontmatterError as exc:
+        raise AgentError(f"its tools {exc}") from exc
+
+
 def reviewer_agents(home: Path) -> dict[str, Any]:
     """The --agents definition of the home's reviewer agent: its frontmatter and body, its hook running the home's
     guard. Raise AgentError when the agent has anything the definition would drop or cannot carry."""
@@ -671,7 +682,7 @@ def reviewer_agents(home: Path) -> dict[str, Any]:
         definition: dict[str, Any] = {
             "description": values.string("description"),
             "prompt": "\n".join(lines[body:]).strip("\n"),
-            "tools": [tool.strip() for tool in (values.string("tools") or "").split(",")],
+            "tools": _agent_tools(values.value("tools")),
             "model": values.string("model"),
             "hooks": {
                 "PreToolUse": [_guard_hook(blocks["PreToolUse"], home)],

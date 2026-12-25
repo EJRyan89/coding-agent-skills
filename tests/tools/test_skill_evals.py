@@ -4337,6 +4337,16 @@ class RunPieceTests(unittest.TestCase):
         self.assertTrue(definition["prompt"].startswith("You run one role a code-review script prepared"))
         self.assertTrue(REVIEWER_AGENT_SOURCE.read_text(encoding="utf-8").rstrip("\n").endswith(definition["prompt"]))
         self.assertEqual(["Read", "Grep", "Glob", "Write", "Edit", "Bash"], definition["tools"])
+        # An entry's own comma stays in it, as Claude Code's sub-agents page writes Agent(worker, researcher).
+        reviewer = self.root / skill_evals_runs.REVIEWER_AGENT
+        reviewer.write_text(
+            reviewer.read_text(encoding="utf-8").replace(
+                "tools: Read, Grep, Glob, Write, Edit, Bash", "tools: Agent(worker, researcher), Read"
+            ),
+            encoding="utf-8",
+        )
+        tools = skill_evals_runs.reviewer_agents(self.root)["code-review-reviewer"]["tools"]
+        self.assertEqual(["Agent(worker, researcher)", "Read"], tools)
         self.assertEqual("claude-haiku-5-5", definition["model"])
         self.assertIs(True, definition["omitClaudeMd"])
         self.assertEqual(["PreToolUse", "PostToolUse", "Stop"], list(definition["hooks"]))
@@ -4464,6 +4474,11 @@ class RunPieceTests(unittest.TestCase):
                 "  Stop:\n    - hooks:", '  Stop:\n    - matcher: "x"\n      hooks:'
             ).replace("          timeout: 30\n---", "          timeout: 30\n          onFailure: block\n---"),
             "it has no hooks": re.sub(r"hooks:\n(?: .*\n)+", "", source),
+            # Its tools are read entry by entry, so text that is no entry is refused rather than passed as a tool.
+            "it names no tools": source.replace("tools: Read, Grep, Glob, Write, Edit, Bash\n", ""),
+            "its tools holds text that is no entry: ';'": source.replace(
+                "tools: Read, Grep, Glob, Write, Edit, Bash", "tools: Read; Grep"
+            ),
             # A digit str.isdigit() passes and int() refuses, and a number past the interpreter's digit limit.
             "its hook's timeout \u00b2 is not a whole number of seconds": source.replace(
                 "timeout: 30", "timeout: \u00b2"

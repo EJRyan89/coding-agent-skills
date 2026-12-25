@@ -44,6 +44,7 @@ Claude Code reads one: a list, or a scalar whose entries commas, spaces, or line
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NewType
 
@@ -305,6 +306,40 @@ def read(path: Path) -> Frontmatter:
     return Frontmatter(found[0])
 
 
+@dataclass(frozen=True)
+class _ScannedEntry:
+    """One entry of an allowed-tools text, with where it starts and ends, and whether its pattern was left open."""
+
+    name: str
+    pattern: str | None
+    start: int
+    end: int
+    open: bool
+
+
+def _scanned_entries(text: str) -> list[_ScannedEntry]:
+    """The entries of one allowed-tools text, in order, each with its span: the one scan split_entries and
+    written_grants share, so the lenient and the strict reader split a text at the same places."""
+    entries: list[_ScannedEntry] = []
+    position = 0
+    while (name := ALLOWED_NAME.search(text, position)) is not None:
+        position = name.end()
+        if not text.startswith("(", position):
+            entries.append(_ScannedEntry(name.group(0), None, name.start(), position, open=False))
+            continue
+        depth = 0
+        for index in range(position, len(text)):
+            depth += {"(": 1, ")": -1}.get(text[index], 0)
+            if depth == 0:
+                entries.append(_ScannedEntry(name.group(0), text[position + 1 : index], name.start(), index + 1, False))
+                position = index + 1
+                break
+        else:
+            entries.append(_ScannedEntry(name.group(0), text[position + 1 :], name.start(), len(text), open=True))
+            position = len(text)
+    return entries
+
+
 def split_entries(text: str) -> list[tuple[str, str | None]]:
     """The entries of one allowed-tools text: each tool name, and the pattern its parentheses hold.
 
@@ -312,24 +347,47 @@ def split_entries(text: str) -> list[tuple[str, str | None]]:
     `Bash(echo $(date))` one, and a `*` outside a pattern is an entry of its own. Between entries, separators,
     quotes, and stray text are skipped; a pattern left open runs to the end of the text.
     """
-    entries: list[tuple[str, str | None]] = []
-    position = 0
-    while (name := ALLOWED_NAME.search(text, position)) is not None:
-        position = name.end()
-        if not text.startswith("(", position):
-            entries.append((name.group(0), None))
-            continue
-        depth = 0
-        for index in range(position, len(text)):
-            depth += {"(": 1, ")": -1}.get(text[index], 0)
-            if depth == 0:
-                entries.append((name.group(0), text[position + 1 : index]))
-                position = index + 1
-                break
-        else:
-            entries.append((name.group(0), text[position + 1 :]))
-            position = len(text)
-    return entries
+    return [(entry.name, entry.pattern) for entry in _scanned_entries(text)]
+
+
+def written_grants(value: str | list[str]) -> list[str]:
+    """The grants of a tool list read strictly, once each, in the order written: a text a person typed, as for a
+    command-line option, or a value whose every entry a reader must account for, as an agent definition's tools.
+    Each text, or each item of a list, splits where split_entries splits a skill's allowed-tools, so a comma inside
+    a pattern stays in it, as in `Agent(worker, researcher)`. Unlike split_entries, which reads what a runtime reads,
+    it raises FrontmatterError, naming what it found, for any text between entries other than commas and whitespace,
+    two entries with no comma or space between them, a pattern left open, and a value that names no tool, so no text
+    it cannot read is skipped or taken for a grant."""
+    grants: list[str] = []
+    for text in value if isinstance(value, list) else [value]:
+        grants += [grant for grant in _strict_grants(text) if grant not in grants]
+    if not grants:
+        raise FrontmatterError("names no tool")
+    return grants
+
+
+def _strict_grants(text: str) -> list[str]:
+    """The grants of one text, as written_grants reads it."""
+    entries = _scanned_entries(text)
+    if not entries:
+        if stray := text.strip(", \t\n"):
+            raise FrontmatterError(f"holds text that is no entry: {stray!r}")
+        return []
+    ends = [0, *(entry.end for entry in entries)]
+    for previous, entry, gap_start in zip([None, *entries], entries, ends, strict=False):
+        gap = text[gap_start : entry.start]
+        stray = gap.strip(", \t\n")
+        if stray:
+            raise FrontmatterError(f"holds text that is no entry: {stray!r}")
+        if previous is not None and not gap:
+            first, second = entry_text(previous.name, previous.pattern), entry_text(entry.name, entry.pattern)
+            raise FrontmatterError(f"puts no comma or space between {first} and {second}")
+        if entry.open:
+            raise FrontmatterError(f"leaves the pattern of {entry.name} open")
+    stray = text[entries[-1].end :].strip(", \t\n")
+    if stray:
+        raise FrontmatterError(f"holds text that is no entry: {stray!r}")
+    return [entry_text(entry.name, entry.pattern) for entry in entries]
 
 
 def allowed_entries(value: Value) -> list[tuple[str, str | None]]:

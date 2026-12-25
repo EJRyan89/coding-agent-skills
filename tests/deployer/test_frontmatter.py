@@ -690,6 +690,32 @@ class GrantTests(unittest.TestCase):
         # A `*` outside a pattern names every tool; a pattern left open runs to the end of the text, written closed.
         self.assertEqual(["*", "Bash(a, b)"], frontmatter.allowed_grants('"*", Bash(a, b'))
 
+    def test_a_written_grant_list_splits_where_allowed_tools_does_and_refuses_text_it_would_skip(self) -> None:
+        # A pattern's commas stay in it, and commas or spaces separate entries.
+        self.assertEqual(
+            ["Bash(git log --format=%h,%s *)", "PowerShell(git log --format=%h,%s *)", "Read"],
+            frontmatter.written_grants("Bash(git log --format=%h,%s *),PowerShell(git log --format=%h,%s *) Read"),
+        )
+        # A list's items are read the same way, each grant once.
+        self.assertEqual(
+            ["Agent(worker, researcher)", "Read", "Bash"],
+            frontmatter.written_grants(["Agent(worker, researcher), Read", "Bash", "Read"]),
+        )
+        # What the lenient reader would skip or close is refused, naming what it found.
+        for text, reason in (
+            ('Read, "Bash(x)"', "holds text that is no entry: '\"'"),
+            ("Read, Bash(x", "leaves the pattern of Bash open"),
+            ("Bash(x)Read", "puts no comma or space between Bash\\(x\\) and Read"),
+            ("Read; Grep", "holds text that is no entry: ';'"),
+            ("Read, Grep;", "holds text that is no entry: ';'"),
+            (" , ", "names no tool"),
+            ([], "names no tool"),
+            ("; ;", "holds text that is no entry: '; ;'"),
+            (["Read", "Bash(x"], "leaves the pattern of Bash open"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(FrontmatterError, reason):
+                frontmatter.written_grants(text)
+
 
 class ContentErrorsTests(unittest.TestCase):
     def test_the_family_is_the_frontmatter_error(self) -> None:
