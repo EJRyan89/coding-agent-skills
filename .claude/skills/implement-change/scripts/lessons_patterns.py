@@ -10,7 +10,7 @@ folds case, as `path_keys.path_key` compares names, is refused too, so the track
 git does not know. The
 catalogue is read through ejryan89-skill-core's lessons_catalogue, the reader validation's ledger check holds it to,
 and the patterns are listed in the order it holds them, one line each, with what meets it. A pattern meets a file in
-three ways:
+four ways:
 
 - the file is a module its **Use** names, `<module>:<name>`, as it is imported from the repository root or from a
   skill's `scripts` (lessons_catalogue's `mechanism_bases`);
@@ -18,6 +18,7 @@ three ways:
   `from` resolved against the file's own package, and uses the name the mechanism binds, or, for
   `<module>:<class>.<member>`, reads the attribute `member`, as a call on an instance does, read through
   ejryan89-skill-core's python_reader;
+- its **Prompt** names the file, by its path or by a heading of it, `<path>#<heading>`, whatever the file holds;
 - one of its **Search for** forms occurs in the file. A form that is an `rg` command, read by Bash's grammar through
   ejryan89-skill-core's bash_syntax, is searched as rg searches: its pattern line by line, or across lines with `-U`,
   inside the paths and `-g` globs it names, then through each `rg` after a `|`, which keeps the lines it matches, or,
@@ -37,7 +38,8 @@ a common form meets one only in a file inside a place its own clause names. A fi
 meets its pattern. The tracked files are git's `ls-files`, run through ejryan89-skill-core's git_client when a file
 meets a pattern by a use or a form, or a pattern's Search for may name a place; one whose name path_containment's
 `refusal` refuses, such as a tracked link that leads out of the repository, one that is not there, one that is not
-UTF-8, and Python that does not parse hold nothing. A file not there yet is met through its own module alone. The
+UTF-8, and Python that does not parse hold nothing. A file not there yet is met through its own module or a Prompt
+that names it alone. The
 lister writes nothing, and reads the catalogue, the tracked files, and the paths given, each tracked file and given
 path judged inside the repository by `refusal` before it is opened.
 
@@ -63,10 +65,11 @@ Every line is one fact, its fields tab-separated:
 
     PATTERN <catalogue>:<line> <pattern> <evidence> [<evidence> ...]
                                     a pattern, by its heading's line, and each thing that meets it, one field each:
-                                    `<path> is <module>`, `<path> uses <mechanism>`, or `<path>:<line> holds <form>`
+                                    `<path> is <module>`, `<path> uses <mechanism>`, `<path> is a prompt of the
+                                    pattern`, or `<path>:<line> holds <form>`
     UNSEARCHED <catalogue>:<line> <pattern> <form> <why>
                                     a form, at that catalogue line, the lister could not search: search for it by hand
-    NEW <path>                      nothing is at the path yet, so only its module is matched
+    NEW <path>                      nothing is at the path yet, so only its module and its path are matched
     UNREAD <path> <reason>          a file that is not UTF-8 text, or Python that does not parse: the forms or imports
                                     it holds are not matched
     FAILED <reason>                 the catalogue could not be read, a path is refused or is not a file, a file could
@@ -93,10 +96,8 @@ import ast
 import fnmatch
 import functools
 import re
-from bisect import bisect_right
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
-from itertools import accumulate
 
 import bash_syntax
 import file_presence
@@ -107,7 +108,7 @@ from git_client import GitClient, GitError
 from lessons_catalogue import CATALOGUE, CatalogueError, Pattern
 from path_containment import posix_within, refusal
 from path_keys import fold, path_key
-from text_lines import text_lines
+from text_lines import line_index, line_starts, text_lines
 
 # The checkout this script belongs to, whose catalogue it reads and whose files the paths name.
 REPOSITORY = Path(__file__).resolve().parents[4]
@@ -236,12 +237,6 @@ def _held(search: RgSearch, name: str) -> bool:
     return not any(_glob_matches(glob, name) for glob in left_out)
 
 
-def _line_index(text: str) -> Callable[[int], int]:
-    """The line, from 0, an offset of `text` stands on, by the line ends text_lines reads."""
-    offsets = list(accumulate((len(line) for line in text_lines(text, keepends=True)), initial=0))
-    return lambda offset: bisect_right(offsets, offset) - 1
-
-
 @dataclass(frozen=True)
 class Form:
     """A Search for form as the lister searches it: its `rg` searches, or the pattern its text asks for, or neither,
@@ -275,15 +270,15 @@ class Form:
         """The first line, from 1, of the file `name`, whose text is `text`, at which the form occurs, or None."""
         if self.pattern is not None:
             match = self.pattern.search(text)
-            return None if match is None else _line_index(text)(match.start()) + 1
+            return None if match is None else line_index(line_starts(text), match.start()) + 1
         if not self.searches or not _held(self.searches[0], name):
             return None
         first, filters = self.searches[0], self.searches[1:]
         lines = text_lines(text)
         if first.multiline:
-            index = _line_index(text)
+            offsets = line_starts(text)
             # A match that starts past the last line break, as an empty match at the text's end does, is on no line.
-            starts = {index(match.start()) for match in first.pattern.finditer(text)}
+            starts = {line_index(offsets, match.start()) for match in first.pattern.finditer(text)}
             found: Sequence[int] = sorted(number for number in starts if number < len(lines))
         else:
             found = [number for number, line in enumerate(lines) if bool(first.pattern.search(line)) != first.invert]
@@ -592,6 +587,12 @@ def _use_evidence(pattern: Pattern, targets: list[Target], corpus: Corpus) -> li
     return evidence
 
 
+def _prompt_evidence(pattern: Pattern, targets: list[Target]) -> list[str]:
+    """What meets a prompt pattern through its Prompt: each target it names, by its path or by a heading of it."""
+    named = {span.partition("#")[0] for _, spans in pattern.spans("Prompt") for span in spans}
+    return [f"{target.name} is a prompt of the pattern" for target in targets if target.name in named]
+
+
 def _search_evidence(pattern: Pattern, targets: list[Target], corpus: Corpus, facts: list[Fact]) -> list[str]:
     """What meets a pattern through its Search for: each form a target holds, where the target lies in a place the
     form's own `;`-separated clause names or the form is not common; a span that names a place is no form. A form the
@@ -634,7 +635,11 @@ def listing(root: Path, names: Sequence[str], tracked: Callable[[], Sequence[str
     corpus = Corpus(root, bases, lister, frozenset(target.name for target in targets))
     for pattern in patterns:
         unsearched: list[Fact] = []
-        evidence = _use_evidence(pattern, targets, corpus) + _search_evidence(pattern, targets, corpus, unsearched)
+        evidence = [
+            *_use_evidence(pattern, targets, corpus),
+            *_prompt_evidence(pattern, targets),
+            *_search_evidence(pattern, targets, corpus, unsearched),
+        ]
         if evidence:
             facts.append(("PATTERN", f"{CATALOGUE}:{pattern.line}", pattern.name, *dict.fromkeys(evidence)))
         facts += dict.fromkeys(unsearched)

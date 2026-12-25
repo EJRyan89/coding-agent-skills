@@ -26,7 +26,8 @@ kill before the replace leaves it empty there, as `create_bytes` says.
 `replace_tracked` is the one write of a file a checkout tracks by the repository's tools and scripts, such as a
 generated reference or a record. A link a branch commits at a folder on the way would put the file wherever it leads,
 so `refuse_linked_folders` refuses one before anything is written, and the replace puts the file in the place of a
-link at its own path rather than writing through it.
+link at its own path rather than writing through it. A writer of several asks `refuse_unreplaceable` of each before it
+replaces the first, so a refusal leaves them all as they were.
 """
 
 from __future__ import annotations
@@ -183,6 +184,25 @@ def refuse_linked_folders(root: Path, relative: PurePath) -> None:
             return
         if linked:
             raise LinkedFolderError(f"{place} is a link, which a write of a tracked file never goes through")
+
+
+def refuse_unreplaceable(root: Path, relative: PurePath) -> None:
+    """Raise what a replace_tracked of `root / relative` would meet only when its turn came, so a caller that replaces
+    several tracked files asks this of each before it changes the first: a link at a folder on the way, a read-only
+    file, a folder in the file's place, or a folder that takes no new file, the nearest one there where the file's own
+    is still to be made. Each is raised as an OSError naming the path. A link at the file's own path, to a folder or to
+    nothing included, is no refusal, since the replace takes its place. It changes nothing but refuse_uncreatable's
+    probe, made and removed. Its stated limit is refuse_uncreatable's: a refusal no probe can foresee, such as one
+    another process makes after it, is still the replace's to raise."""
+    refuse_linked_folders(root, relative)
+    path = root / relative
+    if is_read_only(path):
+        raise ReadOnlyTargetError(path)
+    if is_occupied(path) and stat.S_ISDIR(path.lstat().st_mode):
+        raise IsADirectoryError(errno.EISDIR, "a folder is in the file's place", str(path))
+    places = (relative, *relative.parents)
+    nearest = next((place for place in places if is_occupied((root / place).parent)), relative)
+    refuse_uncreatable(root / nearest)
 
 
 def replace_tracked(root: Path, relative: PurePath, content: str | bytes) -> None:

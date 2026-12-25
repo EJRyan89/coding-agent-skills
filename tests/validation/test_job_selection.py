@@ -1382,7 +1382,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
         self.assertIn(CHANGE_SCAN_SUITE, {job.name for job in changed_jobs(REPOSITORY_ROOT, [path])})
         direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
         self.assertIn(CHANGE_SCAN_SUITE, {relative(suite) for suite in direct})
-        for path in ("tools/new_mod.py", ".claude/skills/implement-change/scripts/new_mod.py", "skills/a/SKILL.md"):
+        for path in (".claude/skills/implement-change/scripts/new_mod.py", "skills/a/SKILL.md"):
             with self.subTest(path=path):
                 self.assertNotIn(CHANGE_SCAN_SUITE, reached_suite_patterns([path]))
 
@@ -1438,7 +1438,9 @@ class ChangedSelectionFixtures(unittest.TestCase):
     def test_every_module_the_change_scan_reads_reaches_it(self) -> None:
         # The row is held to change_scan's own walk rather than to a copy of it.
         modules = [
-            path.relative_to(REPOSITORY_ROOT).as_posix() for _, path in change_scan.skill_modules(REPOSITORY_ROOT)
+            path.relative_to(REPOSITORY_ROOT).as_posix()
+            for walk in (change_scan.skill_modules, change_scan.tool_modules)
+            for _, path in walk(REPOSITORY_ROOT)
         ]
         self.assertTrue(modules)
         for module in modules:
