@@ -991,8 +991,9 @@ def session_commands(
     that finish it, a here-document's body, a quoted string's next line, or the command after a `|` that ends a line,
     each joined to its last line at a line break, and a held line ending in a backslash continues it into the next;
     lines that never finish it, up to the next prompt or the fence's end, are output, and the command is read as
-    written. A held line that starts like a prompt, as a here-document's `$ text` body line, starts a new command
-    instead, a limit only running the session would settle. Any other line is output.
+    written, as is one that takes more lines than the limit `prompted_commands` states. A held line that starts like a
+    prompt, as a here-document's `$ text` body line, starts a new command instead, a limit only running the session
+    would settle. Any other line is output.
 
     SESSION_PROMPT reads the prompt forms Pygments reads, with these differences. Pygments takes a bare `# ` as
     root's prompt: here it starts a comment, so a root session's commands written after one read as comments and its
