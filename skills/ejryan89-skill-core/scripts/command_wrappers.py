@@ -280,7 +280,7 @@ def unwrapped(words: list[str], wrappers: Mapping[str, OptionTable] = COMMAND_WR
     if refusal is not None:
         return [f"{UNREAD_PROGRAM}{words[0]} {refusal}"]
     if name in OPTION_WRAPPERS:
-        return option_wrapped([name, *rest])
+        return option_wrapped(words)
     head = wrapper_name(name, wrappers)
     table = wrappers.get(head)
     if table is None:
@@ -293,15 +293,16 @@ def unwrapped(words: list[str], wrappers: Mapping[str, OptionTable] = COMMAND_WR
     split = [value or "" for option, value in reading.values if option in ENV_SPLIT_OPTIONS]
     if head == "env" and split:
         return unwrapped(
-            ["env", *(word for value in split for word in split_line(value)), *rest[reading.stop :]], wrappers
+            [words[0], *(word for value in split for word in split_line(value)), *rest[reading.stop :]], wrappers
         )
     return rest[reading.stop :]
 
 
 def option_wrapped(words: list[str]) -> list[str]:
     """The words of the command a builtin OPTION_WRAPPERS names runs, from its program on, given its option, as jobs
-    -x runs one; empty given no such option, and UNREAD_PROGRAM with the option for one its table does not settle."""
-    table, letter = OPTION_WRAPPERS[words[0]]
+    -x runs one; empty given no such option, and UNREAD_PROGRAM with the builtin as written and the option for one its
+    table does not settle. The builtin is read by its file name, as unwrapped reads it."""
+    table, letter = OPTION_WRAPPERS[bash_program(words[0])]
     rest = words[1:]
     reading = option_refusal(table, list(rest))
     if reading.refused is not None:

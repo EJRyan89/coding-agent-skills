@@ -147,6 +147,10 @@ def test_unwrapped_reads_past_a_wrapper_to_the_command_it_runs(words: list[str],
         # A wrapper by its path is named as written.
         (["/usr/bin/timeout", "--sig", "TERM", "5", "git"], "/usr/bin/timeout --sig"),
         (["/usr/bin/fc", "-s"], "/usr/bin/fc runs commands again from the history"),
+        (["/usr/bin/jobs", "-q", "git", "status"], "/usr/bin/jobs -q"),
+        (["jobs", "-q", "git", "status"], "jobs -q"),
+        (["/usr/bin/env", "-S", "-W git"], "/usr/bin/env -W"),
+        (["genv", "-S", "-W git"], "genv -W"),
     ],
 )
 def test_an_option_the_table_does_not_settle_leaves_the_program_unread(words: list[str], unread: str) -> None:
