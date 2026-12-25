@@ -2613,6 +2613,11 @@ class BaselineTests(unittest.TestCase):
             with self.subTest(submitted=submitted):
                 self.assertEqual((1, []), self.baseline(self.records(), self.SAME_HEAD, submitted))
 
+    def test_a_time_in_another_form_or_outside_the_calendar_leaves_no_baseline(self) -> None:
+        for submitted in ("2026-W47T10", "20261123T100000Z", "9999-12-31T23:59:59-01:00"):
+            with self.subTest(submitted=submitted):
+                self.assertEqual((None, []), self.baseline(self.records(), self.SAME_HEAD, submitted))
+
     def test_a_time_without_an_offset_is_read_as_utc(self) -> None:
         self.assertEqual((1, []), self.baseline(self.records(), self.SAME_HEAD, "2026-03-01T18:00:00"))
         records = self.records(v2="2026-03-01T18:00:00")

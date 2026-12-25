@@ -368,19 +368,21 @@ LOGINS = st.from_regex(r"[A-Za-z0-9]{1,8}(?:-[A-Za-z0-9]{1,8}){0,3}(?:_[A-Za-z0-
 )
 METRICS = tuple(github_activity_report.METRICS)
 # A UTC offset, fixed rather than a named zone, which needs a time zone database Windows lacks and differs from machine
-# to machine.
-OFFSETS = st.builds(
-    datetime.timezone,
-    st.timedeltas(
-        min_value=-datetime.timedelta(hours=23, minutes=59), max_value=datetime.timedelta(hours=23, minutes=59)
-    ),
+# to machine, and of whole minutes, the only ones calendar_date reads.
+LARGEST_OFFSET = 23 * 60 + 59
+OFFSETS = st.integers(min_value=-LARGEST_OFFSET, max_value=LARGEST_OFFSET).map(
+    lambda minutes: datetime.timezone(datetime.timedelta(minutes=minutes))
 ) | st.just(datetime.UTC)
+# Each time at any offset has a UTC date the calendar holds.
+MOMENTS = st.datetimes(
+    min_value=datetime.datetime(1, 1, 2), max_value=datetime.datetime(9999, 12, 30), timezones=OFFSETS
+)
 
 
 @st.composite
 def history_rows(draw: st.DrawFn) -> github_activity_report.HistoryRow:
     month = draw(st.dates(min_value=datetime.date(1970, 1, 1))).strftime("%Y-%m")
-    moment = draw(st.datetimes(timezones=OFFSETS))
+    moment = draw(MOMENTS)
     capped = draw(
         st.none()
         | st.lists(st.sampled_from(METRICS), unique=True).map(lambda chosen: tuple(m for m in METRICS if m in chosen))

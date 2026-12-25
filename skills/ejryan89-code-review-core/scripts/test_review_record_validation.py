@@ -323,6 +323,16 @@ ACCEPTED: list[tuple[str, Callable[[], dict[str, Any]], Mutation]] = [
     ),
     ("minimal record", _record, _chain()),
     *(
+        (f"reviewed_at {stamp}", _record, _set((*REVIEW, "reviewed_at"), stamp))
+        for stamp in (
+            "2026-10-06T12:00:00.123456+00:00",
+            "2026-10-06T12:00:00Z",
+            "2026-10-06T12:00:00",
+            "2026-10-06T23:30:00-05:00",
+            "2026-10-06",
+        )
+    ),
+    *(
         (
             f"POSIX finding and source hash path {path}",
             _record,
@@ -541,6 +551,11 @@ def _found(value: Any, *, text: bool = False) -> str:
 def _wrong(path: str, expected: str, value: Any) -> str:
     """The one shape a field of the wrong kind is refused with, written out independently of the reader."""
     return f"{path} must be {expected}, found {_found(value, text='string' in expected)}"
+
+
+def _not_a_time(value: str) -> str:
+    """How a reviewed_at in another form is refused: its field, the one form, and the value."""
+    return f'record.review.reviewed_at must be an ISO 8601 time such as 2026-01-31T10:00:00Z, found string "{value}"'
 
 
 def _withheld(value: Any) -> str:
@@ -1161,7 +1176,14 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
         for name, value in (("negative", -1), ("not integers", 1.0), ("true", True))
     ],
     ("reviewed_at not a string", _set((*REVIEW, "reviewed_at"), 1), F, _wrong("record.review.reviewed_at", TEXT, 1)),
-    ("reviewed_at unparsable", _set((*REVIEW, "reviewed_at"), "yesterday"), R, "Review timestamp is invalid"),
+    ("reviewed_at a week date", _set((*REVIEW, "reviewed_at"), "2026-W47T10"), F, _not_a_time("2026-W47T10")),
+    (
+        "reviewed_at in the basic form",
+        _set((*REVIEW, "reviewed_at"), "20261123T100000Z"),
+        F,
+        _not_a_time("20261123T100000Z"),
+    ),
+    ("reviewed_at unparsable", _set((*REVIEW, "reviewed_at"), "yesterday"), F, _not_a_time("yesterday")),
     *_blank_and_non_string((*REVIEW, "summary")),
     ("adapter not an object", _set(ADAPTER, []), F, "record.review.adapter must be an object, found an array"),
     ("adapter field missing", _delete((*ADAPTER, "usage")), F, _missing("record.review.adapter", "usage")),
@@ -1777,7 +1799,7 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
     ),
     ("scope", _set((*REVIEW, "scope"), {}), R, "Only a re-review has a scope"),
     ("reviewed_at kind", _set((*REVIEW, "reviewed_at"), 1), F, _wrong("record.review.reviewed_at", TEXT, 1)),
-    ("reviewed_at", _set((*REVIEW, "reviewed_at"), "yesterday"), R, "Review timestamp is invalid"),
+    ("reviewed_at", _set((*REVIEW, "reviewed_at"), "yesterday"), F, _not_a_time("yesterday")),
     ("summary", _set((*REVIEW, "summary"), ""), F, _wrong("record.review.summary", TEXT, "")),
     ("adapter", _set(ADAPTER, []), F, "record.review.adapter must be an object, found an array"),
     (

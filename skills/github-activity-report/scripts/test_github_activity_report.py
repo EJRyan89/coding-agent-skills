@@ -782,7 +782,8 @@ class CollectTests(unittest.TestCase):
         failure, _ = reviews_of({"hasNextPage": False}, [review("APPROVED", "2026-01-31T22:00:00")])
         self.assertIsInstance(failure, GitHubError)
         self.assertEqual("malformed", failure.kind)
-        self.assertIn("reviews.nodes[0].submittedAt must be an ISO 8601 timestamp with a UTC offset", str(failure))
+        expected = "reviews.nodes[0].submittedAt must be an ISO 8601 time with its offset such as 2026-01-31T10:00:00Z"
+        self.assertIn(expected, str(failure))
         accepted = [review("APPROVED", "2026-01-31T22:00:00Z"), review("COMMENTED", "2026-01-31T22:00:00-05:00")]
         dates, _ = reviews_of({"hasNextPage": False}, accepted)
         self.assertEqual({"PR_1": [date(2026, 1, 31), date(2026, 2, 1)]}, dates)
@@ -793,7 +794,8 @@ class CollectTests(unittest.TestCase):
         with self.assertRaises(GitHubError) as context:
             self.collect(github)
         self.assertEqual("malformed", context.exception.kind)
-        self.assertIn("created_at must be an ISO 8601 timestamp with a UTC offset", str(context.exception))
+        expected = "created_at must be an ISO 8601 time with its offset such as 2026-01-31T10:00:00Z"
+        self.assertIn(expected, str(context.exception))
 
     def test_search_results_without_identity_fail_closed(self) -> None:
         github = self.fake()
@@ -1958,8 +1960,18 @@ def test_month_spans_join_consecutive_months_and_end_the_current_one_today() -> 
         pytest.param(FIRST_HISTORY.replace("2026-03,mona,", "2026-03,mo na,", 1), "has user 'mo na'", id="a-bad-user"),
         pytest.param(
             FIRST_HISTORY.replace(",2026-05-20T08:00:00Z,", ",2026-05-20T08:00:00,", 1),
-            "has captured_at '2026-05-20T08:00:00', not a timestamp with a UTC offset",
+            "has captured_at '2026-05-20T08:00:00', not an ISO 8601 time with its offset such as 2026-01-31T10:00:00Z",
             id="a-captured-at-without-an-offset",
+        ),
+        pytest.param(
+            FIRST_HISTORY.replace(",2026-05-20T08:00:00Z,", ",20260520T080000Z,", 1),
+            "has captured_at '20260520T080000Z', not an ISO 8601 time with its offset such as 2026-01-31T10:00:00Z",
+            id="a-captured-at-in-the-basic-form",
+        ),
+        pytest.param(
+            FIRST_HISTORY.replace(",2026-05-20T08:00:00Z,", ",0001-01-01T00:00:00+01:00,", 1),
+            "has captured_at '0001-01-01T00:00:00+01:00', not an ISO 8601 time with its offset",
+            id="a-captured-at-outside-the-calendar",
         ),
         pytest.param(
             FIRST_HISTORY.replace("2026-03,mona,", "2026-" + "3" * 5000 + ",mona,", 1),
@@ -1978,7 +1990,7 @@ def test_month_spans_join_consecutive_months_and_end_the_current_one_today() -> 
         ),
         pytest.param(
             FIRST_HISTORY.replace(",2026-05-20T08:00:00Z,", "," + "2" * 5000 + ",", 1),
-            "has captured_at of 5000 characters, not a timestamp with a UTC offset",
+            "has captured_at of 5000 characters, not an ISO 8601 time with its offset",
             id="a-long-captured-at",
         ),
         pytest.param(

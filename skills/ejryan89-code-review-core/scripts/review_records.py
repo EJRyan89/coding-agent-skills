@@ -13,6 +13,7 @@ from typing import Any, NamedTuple, NotRequired, TypedDict, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import calendar_date
 import file_presence
 import json_writer
 import whole_number
@@ -1657,13 +1658,10 @@ def _read_path_set(value: object, path: str) -> list[str]:
 
 
 def _validate_timestamp(value: object) -> None:
-    """An ISO 8601 timestamp string, as a review's reviewed_at must be."""
-    try:
-        datetime.fromisoformat(READ.string(value, "record.review.reviewed_at"))
-    except FieldError:
-        raise
-    except ValueError as exc:
-        raise RecordError("Review timestamp is invalid") from exc
+    path = "record.review.reviewed_at"
+    text = READ.string(value, path)
+    if calendar_date.utc_moment(text) is None:
+        raise READ.fail(path, calendar_date.MOMENT, READ.describe(text))
 
 
 def _validate_reviewers(value: object, version: int) -> None:
@@ -2538,10 +2536,7 @@ def _analyzer_note(analyzer: Analyzer) -> str:
 
 
 def _reviewed_at(value: str) -> str:
-    moment = datetime.fromisoformat(value)
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    return moment.astimezone(UTC).strftime("%d-%b-%Y %H:%M UTC")
+    return calendar_date.required_moment(value).strftime("%d-%b-%Y %H:%M UTC")
 
 
 def _description_row(pull: PullRequest) -> list[str]:

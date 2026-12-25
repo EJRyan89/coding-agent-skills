@@ -17,6 +17,9 @@ from review_config import ConfigurationError
 from review_flags import FlagError, FlagFieldError, upgrade_store, validate_store
 from typed_fields import FieldError
 
+# How a time in another form is refused: the flag, its field, the one form, and the value.
+NOT_A_TIME = 'Flag {} {} must be an ISO 8601 time such as 2026-01-31T10:00:00Z, found string "{}"'
+
 Mutation = Callable[[Any], Any]
 Key = str | int
 
@@ -144,6 +147,7 @@ ACCEPTED: list[tuple[str, Mutation]] = [
     ("a finding without its review's hash", _set(("flags", 0, "review_sha256"), None)),
     ("a created_at with Z", _set(("flags", 0, "created_at"), "2026-10-06T12:00:00Z")),
     ("a created_at that is only a date", _set(("flags", 0, "created_at"), "2026-10-06")),
+    ("a created_at with a fraction", _set(("flags", 0, "created_at"), "2026-10-06T12:00:00.123456+00:00")),
     ("a resolution with spaces around it", _set(("flags", 1, "resolution"), " Tuned. ")),
     ("a category with spaces around it", _set(("flags", 0, "category"), " noise ")),
 ]
@@ -318,7 +322,31 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
         "a created_at that is not a date",
         _set(("flags", 0, "created_at"), "yesterday"),
         FlagError,
-        "Flag created_at is invalid",
+        NOT_A_TIME.format("RF-000001", "created_at", "yesterday"),
+    ),
+    (
+        "a created_at that is a week date",
+        _set(("flags", 0, "created_at"), "2026-W47T10"),
+        FlagError,
+        NOT_A_TIME.format("RF-000001", "created_at", "2026-W47T10"),
+    ),
+    (
+        "a created_at that is in the basic form",
+        _set(("flags", 0, "created_at"), "20261123T100000Z"),
+        FlagError,
+        NOT_A_TIME.format("RF-000001", "created_at", "20261123T100000Z"),
+    ),
+    (
+        "a resolved_at that is a week date",
+        _set(("flags", 1, "resolved_at"), "2026-W47T10"),
+        FlagError,
+        NOT_A_TIME.format("RF-000002", "resolved_at", "2026-W47T10"),
+    ),
+    (
+        "a resolved_at that is in the basic form",
+        _set(("flags", 1, "resolved_at"), "20261123T100000Z"),
+        FlagError,
+        NOT_A_TIME.format("RF-000002", "resolved_at", "20261123T100000Z"),
     ),
     ("an open flag resolved at a time", _set(("flags", 0, "resolved_at"), "2026-10-07"), FlagError, OPEN_METADATA),
     ("an open flag with a resolution", _set(("flags", 0, "resolution"), "Done."), FlagError, OPEN_METADATA),
@@ -347,7 +375,7 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
         "a resolved_at that is not a date",
         _set(("flags", 1, "resolved_at"), "today"),
         FlagError,
-        "Flag resolved_at is invalid",
+        NOT_A_TIME.format("RF-000002", "resolved_at", "today"),
     ),
     (
         "a resolved_at that is blank",
@@ -441,7 +469,12 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         f"{FIRST}.category must be a non-empty string, found an empty string",
     ),
     ("body", _set(("flags", 0, "body"), "\n"), F, f"{FIRST}.body must be a non-empty string, found a blank string"),
-    ("created_at", _set(("flags", 0, "created_at"), "yesterday"), FlagError, "Flag created_at is invalid"),
+    (
+        "created_at",
+        _set(("flags", 0, "created_at"), "yesterday"),
+        FlagError,
+        NOT_A_TIME.format("RF-000001", "created_at", "yesterday"),
+    ),
     ("open metadata", _set(("flags", 0, "resolution"), "Done."), FlagError, OPEN_METADATA),
     ("unique ID", _set(("flags", 1, "id"), "RF-000001"), FlagError, UNIQUE),
     ("resolved metadata", _set(("flags", 1, "resolution"), None), FlagError, RESOLVED_METADATA),
@@ -457,7 +490,12 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         F,
         f"{SECOND}.resolution must be a non-empty string, found a blank string",
     ),
-    ("resolved_at", _set(("flags", 1, "resolved_at"), "today"), FlagError, "Flag resolved_at is invalid"),
+    (
+        "resolved_at",
+        _set(("flags", 1, "resolved_at"), "today"),
+        FlagError,
+        NOT_A_TIME.format("RF-000002", "resolved_at", "today"),
+    ),
     ("allocated IDs", _set(("next_id",), 2), FlagError, ALLOCATED),
 ]
 
@@ -500,8 +538,9 @@ NOT_UPGRADED: list[tuple[str, Any, type[Exception], str]] = [
 
 
 def _check_of(error: type[Exception], message: str) -> tuple[type[Exception], str]:
-    """The check an error comes from: a field error's field, named before " must be ", or a rule's own message."""
-    return (error, message.split(" must be ", 1)[0]) if error is F else (error, message)
+    """The check an error comes from: a field error's field, named before " must be ", or a rule's own message, without
+    the value it found."""
+    return (error, message.split(" must be " if error is F else ", found ", 1)[0])
 
 
 class FlagStoreValidationTests(unittest.TestCase):
