@@ -1192,6 +1192,7 @@ def test_a_grant_runs_a_tool_by_any_spelling_python_reads(pattern: str, tmp_path
         pytest.param("python -Q tools/missing.py *", None, id="an unread option before no tool there"),
         pytest.param("python -m pytest tools/open.py *", None, id="-m starts another module"),
         pytest.param("python -B scripts/open.py *", None, id="a script outside tools"),
+        pytest.param("python -B tools/missing.py *", None, id="a tool by name that is not there"),
         pytest.param("python -B tools/open.py --write", None, id="no *"),
         pytest.param(
             "node tools/open.py *",
@@ -1230,6 +1231,8 @@ def test_a_grant_runs_a_tool_by_any_spelling_python_reads(pattern: str, tmp_path
         ),
         pytest.param("env tools/missing.py *", None, id="a wrapper before no tool there"),
         pytest.param("gh pr view *", None, id="no tool named"),
+        pytest.param("gh api repos/*/pulls *", None, id="a wildcard in a word that names no .py file"),
+        pytest.param("python -B *", None, id="a lone * for the script, left to NO_SCRIPT_ALLOWED"),
     ],
 )
 def test_a_grant_whose_tool_cannot_be_read_is_refused(pattern: str, problem: str | None, tmp_path: Path) -> None:
@@ -1256,22 +1259,38 @@ def test_a_grant_whose_tool_cannot_be_read_is_refused(pattern: str, problem: str
     assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == expected
 
 
-# A grant that runs a path under tools/ other than one tool by name, as a dot segment, a doubled slash, a .. step, or
-# a subfolder spells one, is refused, failing closed, since the shell may run a tool there whose --root the * covers.
+UNDER_TOOLS = "a path under tools/ that names no one tool"
+UNPLAIN = "a spelling no plain repository path is, as a wildcard, a .. step, or a segment normalising drops makes it"
+
+
+# A grant that runs a path under tools/ other than one tool by name, as a subfolder spells one, or a path no plain
+# repository path is, as a wildcard, a .. step, a dot segment, or a doubled slash spells one, wherever it leads, is
+# refused, failing closed, since Claude Code may match the * of either to a tool whose --root it covers.
 @pytest.mark.parametrize(
-    ("pattern", "script"),
+    ("pattern", "script", "reason"),
     [
-        pytest.param("python -B tools/./open.py *", "tools/./open.py", id="a dot segment"),
-        pytest.param("python -B tools//open.py *", "tools//open.py", id="a doubled slash"),
-        pytest.param("python -B tools/../tools/open.py *", "tools/../tools/open.py", id="a .. step"),
-        pytest.param("python -B ./tools/./open.py *", "tools/./open.py", id="./ then a dot segment"),
-        pytest.param("python -B tools/sub/open.py *", "tools/sub/open.py", id="a subfolder"),
-        pytest.param("python -m tools.sub.open *", "tools/sub/open.py", id="a subfolder's module"),
-        pytest.param("python -B tools *", "tools", id="the folder"),
+        pytest.param("python -B tools/./open.py *", "tools/./open.py", UNPLAIN, id="a dot segment"),
+        pytest.param("python -B tools//open.py *", "tools//open.py", UNPLAIN, id="a doubled slash"),
+        pytest.param("python -B tools/../tools/open.py *", "tools/../tools/open.py", UNPLAIN, id="a .. step"),
+        pytest.param("python -B ./tools/./open.py *", "tools/./open.py", UNPLAIN, id="./ then a dot segment"),
+        pytest.param("python -B t*/open.py *", "t*/open.py", UNPLAIN, id="a wildcard in the folder"),
+        pytest.param("python -B */open.py *", "*/open.py", UNPLAIN, id="a wildcard for the folder"),
+        pytest.param("python -B tools/op?n.py *", "tools/op?n.py", UNPLAIN, id="a one-character wildcard"),
+        pytest.param("python -B tools/[o]pen.py *", "tools/[o]pen.py", UNPLAIN, id="a bracket wildcard"),
+        pytest.param("python -m t*.open *", "t*/open.py", UNPLAIN, id="a wildcard in a module"),
+        pytest.param(
+            "python -B scripts/../tools/open.py *",
+            "scripts/../tools/open.py",
+            UNPLAIN,
+            id="a .. step from another folder",
+        ),
+        pytest.param("python -B tools/sub/open.py *", "tools/sub/open.py", UNDER_TOOLS, id="a subfolder"),
+        pytest.param("python -m tools.sub.open *", "tools/sub/open.py", UNDER_TOOLS, id="a subfolder's module"),
+        pytest.param("python -B tools *", "tools", UNDER_TOOLS, id="the folder"),
     ],
 )
-def test_a_grant_of_a_path_under_tools_that_names_no_one_tool_is_refused(
-    pattern: str, script: str, tmp_path: Path
+def test_a_grant_of_a_path_that_names_no_one_tool_is_refused(
+    pattern: str, script: str, reason: str, tmp_path: Path
 ) -> None:
     parser = 'import argparse\nparser = argparse.ArgumentParser()\nparser.add_argument("--root")\n'
     write_fixture_tree(
@@ -1286,8 +1305,46 @@ def test_a_grant_of_a_path_under_tools_that_names_no_one_tool_is_refused(
     )
     assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == [
         f".claude/skills/star/SKILL.md grants Bash({pattern}), whose * may cover {script} --root: it runs {script}, "
-        "a path under tools/ that names no one tool, so which script it runs is not known; grant the tool as "
-        f"python -B tools/<name>.py; see {GRANTS_DOC}"
+        f"{reason}, so which script it runs is not known; grant the tool as python -B tools/<name>.py; "
+        f"see {GRANTS_DOC}"
+    ]
+
+
+# A grant whose start this does not read names a tool by a spelling no plain repository path is, so it is refused
+# whether or not a tool is there, since the * may match it to one.
+@pytest.mark.parametrize(
+    ("pattern", "named", "problem"),
+    [
+        pytest.param(
+            "env python -B t*/open.py *",
+            "t*/open.py",
+            "names t*/open.py after 'env', a program this does not read as Python",
+            id="a wrapper before a wildcard",
+        ),
+        pytest.param(
+            "python -Q tools/./open.py *",
+            "tools/./open.py",
+            "names tools/./open.py after '-Q', an option of Python's this cannot read",
+            id="an unread option before a dot segment",
+        ),
+        pytest.param(
+            "nice -n 5 scripts/../tools/open.py *",
+            "scripts/../tools/open.py",
+            "names scripts/../tools/open.py after 'nice', a program this does not read as Python",
+            id="a wrapper before a .. step",
+        ),
+    ],
+)
+def test_an_unread_grant_naming_a_tool_by_no_plain_path_is_refused(
+    pattern: str, named: str, problem: str, tmp_path: Path
+) -> None:
+    write_fixture_tree(
+        tmp_path,
+        {".claude/skills/star/SKILL.md": f"---\nname: star\nallowed-tools: {json.dumps([f'Bash({pattern})'])}\n---\n"},
+    )
+    assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == [
+        f".claude/skills/star/SKILL.md grants Bash({pattern}), whose * may cover {named} --root: it {problem}, so "
+        f"which script it runs is not known; grant the tool as python -B tools/<name>.py; see {GRANTS_DOC}"
     ]
 
 
@@ -1310,6 +1367,10 @@ def test_a_grant_of_a_path_under_tools_that_names_no_one_tool_is_refused(
         pytest.param("python", False, id="Python alone"),
         pytest.param("python -m", False, id="-m as the last word"),
         pytest.param("python --", False, id="-- as the last word"),
+        pytest.param("python -B scripts/../tools/b.py", True, id="a .. step into tools, failing closed"),
+        pytest.param("python -B t*/b.py", True, id="a wildcard, failing closed"),
+        pytest.param("python -B tools/./b.py", True, id="a dot segment"),
+        pytest.param("python -Q scripts/../tools/b.py", True, id="an unread option before a .. step"),
     ],
 )
 def test_a_repository_skill_command_runs_its_own_tool_by_any_spelling(command: str, own: bool) -> None:
