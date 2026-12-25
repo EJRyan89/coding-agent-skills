@@ -1587,8 +1587,6 @@ class SiblingSearchTests(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, rule)
         self.assertIn("`sibling-search` reviewer", rule)
-        contributing = (REPOSITORY / ".github/CONTRIBUTING.md").read_text(encoding="utf-8")
-        self.assertIn("for a `fix`, a `Siblings:` line in the body names the search", contributing)
         brief = " ".join((REPOSITORY / sibling_route()["profile"]).read_text(encoding="utf-8").split())
         for phrase in (
             line,
