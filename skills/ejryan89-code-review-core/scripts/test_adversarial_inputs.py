@@ -2711,7 +2711,7 @@ class SkillAuditFileTests(SuiteConditionFixture):
         self.assertLessEqual(sum(len(line.encode("utf-8")) + 1 for line in refused), 4096)
         self.assertEqual(f"OMITTED {len(paths) - len(refused)} more files not read", omitted)
 
-    def test_a_path_no_route_is_given_starts_no_condition_and_one_the_condition_cannot_take_fails_the_review(
+    def test_a_path_no_route_is_given_starts_no_condition_and_one_beside_a_changed_skill_leaves_it_measured(
         self,
     ) -> None:
         for name in ("a\tb.md", "a\\b.md"):
@@ -2720,15 +2720,14 @@ class SkillAuditFileTests(SuiteConditionFixture):
                 ready = self.prepare_skill_change(head, kept=self.KEPT)
                 self.assertEqual(["generic-review"], [role["id"] for role in ready["roles"]])
                 self.assertEqual("INCOMPLETE", self.recorded_verdict(ready))
-        base = {**BASE, **self.KEPT, **files({"review/specialists.json": json.dumps(self.MANIFEST).encode("utf-8")})}
-        refusal = "Condition script failed: suite:skill-audit: .* holds a backslash or a colon.*"
         for name in ("a:b.md", "a\\b.md"):
-            with self.subTest("beside a file the route matches", name=name):
-                head = files({f"docs/{name}": b"Read me.\n", "skills/shared/note.txt": b"A note.\n"})
-                self.pull_request({**base, **head}, base)
-                code, out, err = self.main("prepare", "--pull", SELECTOR, "--host", "claude-code")
-                self.assertEqual((1, ""), (code, err), out)
-                self.assertRegex(out, rf"\AFAILED {re.escape(SELECTOR)} {refusal}\n\Z")
+            with self.subTest("beside a changed skill", name=name):
+                head = files({"skills/demo/SKILL.md": self.SKILL + b"More.\n", f"docs/{name}": b"Read me.\n"})
+                refused, *measured = self.given(self.prepare_skill_change(head, kept=self.KEPT))
+                self.assertTrue(refused.startswith(f"REFUSED {json.dumps(f'docs/{name}')}: "), refused)
+                self.assertEqual("SKILL skills/demo changed", measured[0])
+                self.assertIn("ALLOWED Bash", measured)
+                self.assertEqual([], [line for line in measured if line.startswith(("REFUSED", "UNAUDITED"))])
 
     def test_the_skill_audit_file_gives_a_skill_s_context_from_lines_the_change_does_not_add(self) -> None:
         head = files({"skills/demo/SKILL.md": self.SKILL + b"More.\n", "docs/a?b.md": b"Read me.\n"})
