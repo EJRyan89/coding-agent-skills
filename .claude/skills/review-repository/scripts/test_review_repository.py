@@ -25,6 +25,7 @@ sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
 import conditions
 import doc_passages
+import file_presence
 import module_closure
 import review_reviewer_setup
 import review_specialists
@@ -1160,7 +1161,12 @@ def run_bash(*arguments: str) -> tuple[int, str, str]:
 def tree_diff(base: Path, head: Path) -> str:
     """A unified diff from one tree to the other, with git's file headers."""
     paths = sorted(
-        {path.relative_to(root).as_posix() for root in (base, head) for path in root.rglob("*") if path.is_file()}
+        {
+            path.relative_to(root).as_posix()
+            for root in (base, head)
+            for path in file_presence.matching(root, "**/*")
+            if path.is_file()
+        }
     )
     text = ""
     for path in paths:
@@ -1527,7 +1533,7 @@ class SiblingSearchTests(unittest.TestCase):
 
     def test_no_validation_policy_reads_the_siblings_line(self) -> None:
         # It is the author's judgment, held by a reviewer: a policy requiring it would demand it of every body.
-        policies = sorted((REPOSITORY / "tests" / "validation").glob("*.py"))
+        policies = file_presence.matching(REPOSITORY / "tests" / "validation", "*.py")
         self.assertGreater(len(policies), 1)
         for path in policies:
             with self.subTest(path=path.name):
@@ -2286,7 +2292,10 @@ def test_the_briefs_the_installed_update_reaches_ask_about_the_previous_release_
 
 @pytest.mark.parametrize(
     "name",
-    ["SKILL.md", *(f"references/{path.name}" for path in sorted((REPOSITORY / SKILL / "references").glob("*.md")))],
+    [
+        "SKILL.md",
+        *(f"references/{path.name}" for path in file_presence.matching(REPOSITORY / SKILL / "references", "*.md")),
+    ],
 )
 def test_the_guidance_names_no_release(name: str) -> None:
     assert re.search(r"\bv\d+\.\d+\.\d+\b", (REPOSITORY / SKILL / name).read_text(encoding="utf-8")) is None
@@ -2356,7 +2365,9 @@ def test_a_module_stages_a_guarded_run_through_a_pipeline_module_that_stages_one
         "agents/code-review-reviewer.md",
         *(
             path.relative_to(REPOSITORY).as_posix()
-            for path in sorted((REPOSITORY / "skills/ejryan89-code-review-core/references").glob("*-reviewer.md"))
+            for path in file_presence.matching(
+                REPOSITORY / "skills/ejryan89-code-review-core/references", "*-reviewer.md"
+            )
         ),
         "tools/plugin_agents.py",
         "tools/plugin_build.py",

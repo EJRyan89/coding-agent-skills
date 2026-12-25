@@ -32,6 +32,30 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # Says whether the macOS legs run, the one output: not on a pull request's own run, whose macOS coverage is its merge
+  # train's run, since the macOS runners are the slowest to start; on a push to main, the weekly schedule, a dispatch,
+  # and a merge train's pull request, whose head branch begins chore/merge-train-. It reads the head branch from the
+  # payload file, never through an expression, and only compares it; any payload it cannot tell apart runs them.
+  scope:
+    name: Legs to run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # No checkout, and its token holds no permission, since naming one scope as none sets every other to none; its
+    # command runs with no token in its environment, and the payload file is all it reads.
+    permissions:
+      contents: none
+    outputs:
+      macos: ${{ steps.scope.outputs.macos }}
+    steps:
+      - name: Say whether the macOS legs run
+        id: scope
+        run: |
+          macos=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && jq -e '.pull_request.head.ref | type == "string" and . != "" and (startswith("chore/merge-train-") | not)' "$GITHUB_EVENT_PATH" > /dev/null; then
+            macos=false
+          fi
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+
   suite:
     # The name says Windows beside the Linux job; tools/record_job_seconds.py reads each leg's shard from it.
     name: Windows shard ${{ matrix.shard }}, Python ${{ matrix.python-version }}
@@ -341,6 +365,10 @@ jobs:
     # Named as the Linux legs are; tools/record_job_seconds.py reads each macOS leg's shard from the name.
     name: macOS shard ${{ matrix.shard }}, Python ${{ matrix.python-version }}
     runs-on: macos-latest
+    # Unless the scope job wrote false, a pull request's own run: one that failed, was cancelled, or wrote anything else
+    # runs them, since the status function runs this job whatever the scope job did.
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.macos != 'false' }}
     timeout-minutes: 30
     # As the Windows legs: the checkout and nothing else, and no command a step runs is given the token.
     permissions:
@@ -519,11 +547,12 @@ jobs:
   # Branch protection requires the check named `Validation`, this job's name, beside pull-request-text.yml's check of
   # the title and body, so every leg on each platform reports through this job: a matrix job's result is success only
   # when every one of its legs succeeded. It runs when a leg fails, since a skipped required check would count as
-  # passing.
+  # passing. The macOS legs may skip only where the scope job succeeded and wrote false; anywhere else they must
+  # succeed.
   validate:
     name: Validation
     if: ${{ !cancelled() }}
-    needs: [suite, linux, macos, known-failures]
+    needs: [scope, suite, linux, macos, known-failures]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -532,10 +561,13 @@ jobs:
           WINDOWS: ${{ needs.suite.result }}
           LINUX: ${{ needs.linux.result }}
           MACOS: ${{ needs.macos.result }}
+          SCOPE: ${{ needs.scope.result }}
+          MACOS_RUNS: ${{ needs.scope.outputs.macos }}
           ISSUES: ${{ needs.known-failures.result }}
         run: |
           echo "Windows legs: $WINDOWS; Linux legs: $LINUX; macOS legs: $MACOS; known-failure issues: $ISSUES"
+          echo "Scope: $SCOPE, macOS legs to run: $MACOS_RUNS"
           test "$WINDOWS" = success
           test "$LINUX" = success
-          test "$MACOS" = success
+          if [ "$SCOPE" = success ] && [ "$MACOS_RUNS" = false ] && [ "$MACOS" = skipped ]; then echo "The macos legs skipped, as a pull request's own run skips them"; else test "$MACOS" = success; fi
           test "$ISSUES" = success

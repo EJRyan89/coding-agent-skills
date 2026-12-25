@@ -6,9 +6,12 @@ tests here show each comparison failing on a deployment that breaks its invarian
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
+import stat
 import subprocess
+import sys
 import time
 import unittest
 from collections.abc import Callable
@@ -17,6 +20,7 @@ from typing import Any, override
 from unittest import mock
 
 import file_lock
+import harness
 import pytest
 from harness import (
     FAILS_PARTWAY,
@@ -87,6 +91,29 @@ class TreeStateTests(DeployerTestCase):
         # A link back into the tree from outside it is not followed again.
         make_directory_link(outside / "back", tree)
         self.assertNotIn("out/back/b.txt", tree_state(tree))
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no FIFO a folder can hold")
+    def test_a_link_out_of_the_tree_to_a_fifo_records_its_kind_and_never_opens_it(self) -> None:
+        tree, outside = self.tree("piped"), self.root / "outside-pipe"
+        fifo, kept = outside / "pipe", outside / "kept.txt"
+        outside.mkdir()
+        os.mkfifo(fifo)  # type: ignore[attr-defined, unused-ignore]  # POSIX only: Windows has no os.mkfifo
+        self.write(kept, "kept\n")
+        (tree / "pipe").symlink_to(fifo)
+        (tree / "kept").symlink_to(kept)
+        read = harness._READ_BYTES
+
+        # Opening a FIFO blocks until a writer comes, so the comparison would hang: a read of anything but a regular
+        # file fails the test instead.
+        def regular_only(path: Path) -> bytes:
+            if not stat.S_ISREG(path.stat().st_mode):
+                raise AssertionError(f"the harness read {path}, which is no regular file")
+            return read(path)
+
+        with mock.patch.object(harness, "_READ_BYTES", regular_only):
+            state = tree_state(tree)
+        self.assertEqual(f"link {fifo} special {stat.S_IFIFO:o}", state["pipe"])
+        self.assertEqual(f"link {kept} file {hashlib.sha256(b'kept\n').hexdigest()}", state["kept"])
 
     def test_a_folder_that_cannot_be_listed_fails_the_state_and_a_root_nothing_is_at_holds_nothing(self) -> None:
         tree = self.tree("unlisted")
