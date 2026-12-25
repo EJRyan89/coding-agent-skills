@@ -10,6 +10,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import calendar_date
 import json_writer
 from atomic_file import is_read_only
 from executable_locator import absolute_home
@@ -17,7 +18,7 @@ from review_config import validate_repository_identity
 from review_io import ResourceLock, atomic_write_json, read_json, record_present
 from review_records import FINDING_ID, FLAG_ID
 from skill_roots import skills_directory_holding
-from typed_fields import FieldError, FieldReader
+from typed_fields import FieldError, FieldReader, describe
 
 # Version 2 adds review_version, so a finding ID names one review; finding IDs restart at F001 in every review.
 # Version 3 adds review_sha256, the payload hash of that review's record, so a flag names the review it was added
@@ -140,13 +141,16 @@ def _validate_flag_target(flag: dict[str, Any], path: str) -> None:
         raise FlagError("Flag review_sha256 names the review of a finding, so it needs the finding and its version")
 
 
+def _validate_flag_time(flag: dict[str, Any], field: str) -> None:
+    """A time a reader of flags can read; the refusal names the flag, since one refuses the whole store."""
+    if calendar_date.utc_moment(flag[field]) is None:
+        raise FlagError(f"Flag {flag['id']} {field} must be {calendar_date.MOMENT}, found {describe(flag[field])}")
+
+
 def _validate_flag_text(flag: dict[str, Any], path: str) -> None:
     for field in ("created_at", "category", "body"):
         READ.string(flag[field], f"{path}.{field}")
-    try:
-        datetime.fromisoformat(flag["created_at"])
-    except ValueError as exc:
-        raise FlagError("Flag created_at is invalid") from exc
+    _validate_flag_time(flag, "created_at")
 
 
 def _validate_flag_resolution(flag: dict[str, Any], path: str) -> None:
@@ -157,12 +161,9 @@ def _validate_flag_resolution(flag: dict[str, Any], path: str) -> None:
         return
     if flag["resolved_at"] is None or flag["resolution"] is None:
         raise FlagError("Resolved flag requires resolution metadata")
-    resolved_at = READ.string(flag["resolved_at"], f"{path}.resolved_at")
+    READ.string(flag["resolved_at"], f"{path}.resolved_at")
     READ.string(flag["resolution"], f"{path}.resolution")
-    try:
-        datetime.fromisoformat(resolved_at)
-    except ValueError as exc:
-        raise FlagError("Flag resolved_at is invalid") from exc
+    _validate_flag_time(flag, "resolved_at")
 
 
 def upgrade_store(value: Any) -> Any:

@@ -27,6 +27,7 @@ sys.path.insert(0, str(sibling_scripts("review-document")))
 sys.path.insert(0, str(sibling_scripts("review-insights")))
 sys.path.insert(0, str(sibling_scripts("audit-skill")))
 
+import calendar_date
 import command_wrappers
 import file_presence
 import json_reader
@@ -1529,11 +1530,8 @@ def load_trigger(skill: str, directory: Path, spec: Mapping[str, object], checko
 
 
 def _date(value: object, what: str) -> date:
-    try:
-        parsed = date.fromisoformat(value) if isinstance(value, str) else None
-    except ValueError:
-        parsed = None
-    if parsed is None or parsed.isoformat() != value:
+    parsed = calendar_date.parse(value) if isinstance(value, str) else None
+    if parsed is None:
         raise ScenarioError(f"{what} must be an ISO date such as 2026-01-31, not {quote(str(value))}")
     return parsed
 

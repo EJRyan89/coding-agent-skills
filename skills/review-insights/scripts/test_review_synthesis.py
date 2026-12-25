@@ -1601,6 +1601,44 @@ class StageTests(unittest.TestCase):
             [line["headline"] for line in lines],
         )
 
+    def test_a_flag_is_in_the_range_its_utc_date_is_in(self) -> None:
+        def flag(created_at: str) -> dict[str, Any]:
+            return {
+                "id": "RF-000001",
+                "status": "open",
+                "created_at": created_at,
+                "repository": None,
+                "pull_number": None,
+                "review_version": None,
+                "finding_id": None,
+                "category": "noise",
+                "body": "Too chatty.",
+            }
+
+        for created_at, created, in_range in (
+            ("2025-12-31T23:30:00-05:00", "2026-01-01", True),
+            ("2026-02-01T01:00:00+02:00", "2026-01-31", True),
+            ("2026-01-31T23:30:00-05:00", "2026-02-01", False),
+            ("2026-01-31T23:30:00", "2026-01-31", True),
+        ):
+            with self.subTest(created_at=created_at):
+                (line,) = rs.scoped_flags([flag(created_at)], [], date(2026, 1, 1), date(2026, 1, 31), ())
+                self.assertEqual((created, in_range), (line["created"], line["in_range"]))
+
+    def test_the_latest_record_of_a_reviewer_is_the_latest_moment_whatever_offset_it_is_written_in(self) -> None:
+        def reviewed(stamp: str, path: str) -> ReviewRecord:
+            adapter = {"name": "reviewer", "scope": "repository", "source_hashes": {path: "b" * 64}}
+            return cast(
+                ReviewRecord, {"repository": "owner/repo", "review": {"reviewed_at": stamp, "adapter": adapter}}
+            )
+
+        # 04:30 UTC on 2 January is the later moment, though its text sorts first.
+        records = {
+            Path("a.json"): reviewed("2026-01-01T23:30:00-05:00", "later.md"),
+            Path("b.json"): reviewed("2026-01-02T01:00:00+00:00", "earlier.md"),
+        }
+        self.assertEqual({"owner/repo": ["later.md"]}, review_guidance.guidance_files(["owner/repo"], records))
+
     def test_guidance_is_the_latest_record_of_each_repository_scoped_reviewer(self) -> None:
         def reviewed(name: str, scope: str, stamp: str, files: list[str]) -> ReviewRecord:
             adapter = {"name": name, "scope": scope, "source_hashes": dict.fromkeys(files, "b" * 64)}

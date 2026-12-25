@@ -841,6 +841,13 @@ class ReportTests(InsightFixture):
             f"RECOMMENDATION REC-001 Correctness findings=1 decision=deferred flags={anchored}", self.report()[1]
         )
 
+    def test_a_review_is_in_the_range_its_utc_date_is_in(self) -> None:
+        self.commit("owner/repo", 7, ["Correctness"], reviewed_at="2025-12-31T23:30:00-05:00")  # 1 January in UTC
+        self.commit("owner/repo", 8, ["Style"], reviewed_at="2026-01-31T23:30:00-05:00")  # 1 February in UTC
+        self.commit("owner/repo", 9, ["Naming"], reviewed_at="2026-02-01T01:00:00+02:00")  # 31 January in UTC
+        _, lines = self.report()
+        self.assertEqual(["Correctness", "Naming"], sorted(line.split()[2] for line in lines))
+
     def test_legacy_flags_without_a_review_version_are_never_linked(self) -> None:
         self.commit("owner/repo", 7, ["Correctness"])
         self.flags.parent.mkdir(parents=True)
@@ -926,7 +933,13 @@ class ReportTests(InsightFixture):
         self.assertTrue(result.stdout.splitlines()[-1].startswith("FAILED Unknown repository set"), result.stdout)
 
     def test_a_malformed_date_is_a_usage_error(self) -> None:
-        for arguments in (["--start", "2026-13-01", "--end", "2026-01-31"], ["--start", "2026-01-01", "--end", "soon"]):
+        for start, end in (
+            ("2026-13-01", "2026-01-31"),
+            ("2026-01-01", "soon"),
+            ("20260101", "2026-01-31"),
+            ("2026-W01-4", "2026-01-31"),
+        ):
+            arguments = ["--start", start, "--end", end]
             with self.subTest(arguments=arguments):
                 result = self.execute("report", *arguments)
                 self.assertEqual((2, ""), (result.returncode, result.stdout))

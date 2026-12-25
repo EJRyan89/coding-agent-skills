@@ -78,6 +78,7 @@ from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
+import calendar_date
 import file_presence
 import json_writer
 import review_guidance
@@ -413,10 +414,10 @@ def working_scope(config_path: Path | None, services: Services) -> list[str]:
 
 def parse_date(value: str) -> date:
     """An argparse type: a malformed date is a usage error, rejected before any work starts."""
-    try:
-        return date.fromisoformat(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(f"invalid ISO date: {value!r}") from exc
+    found = calendar_date.parse(value)
+    if found is None:
+        raise argparse.ArgumentTypeError(f"invalid ISO date: {value!r}; write it as YYYY-MM-DD")
+    return found
 
 
 class RecordPairs:
@@ -446,7 +447,7 @@ def collect_records(
         for json_path in record_files(archive_root, repository):
             try:
                 record = pairs.read(json_path)
-                reviewed = date.fromisoformat(record["review"]["reviewed_at"][:10])
+                reviewed = calendar_date.required_moment(record["review"]["reviewed_at"]).date()
             except (KeyError, ValueError, OSError, RecordError, PersistenceError) as exc:
                 raise InsightError(f"Invalid review pair {json_path}: {exc}") from exc
             if start <= reviewed <= end:
@@ -1107,10 +1108,7 @@ def _validate_header(report: dict[str, Any], path: Path) -> None:
         )
 
     def iso_date(value: Any) -> bool:
-        try:
-            return isinstance(value, str) and date.fromisoformat(value).isoformat() == value
-        except ValueError:
-            return False
+        return isinstance(value, str) and calendar_date.parse(value) is not None
 
     checks = {
         "repository_set": lambda value: isinstance(value, str) and bool(value),

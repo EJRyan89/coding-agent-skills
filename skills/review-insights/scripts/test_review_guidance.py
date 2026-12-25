@@ -12,6 +12,7 @@ import unittest
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast, override
 from unittest import mock
@@ -63,6 +64,7 @@ CHECKLIST = """# Checklist
 4. Prefer `docs/severity.md` for the severity model.
 """
 CODE = "print('check')\n"
+REVIEWED = datetime(2026, 1, 1, tzinfo=UTC)
 # The conventions as a later reviewer was given them: the async rule lowered to SUGGESTION.
 CONVENTIONS_LOWERED = CONVENTIONS.replace("CancellationToken as MUST_FIX", "CancellationToken as SUGGESTION", 1)
 
@@ -1040,7 +1042,7 @@ class SeparatorTests(unittest.TestCase):
                 )
 
     def test_an_unsupplied_reference_is_placed_on_the_line_commonmark_breaks(self) -> None:
-        sources = {"security": rg.Source("2026-01-01", None, {"docs/a.md": "h"})}
+        sources = {"security": rg.Source(REVIEWED, None, {"docs/a.md": "h"})}
         for separator in TEXT_SEPARATORS:
             with self.subTest(separator=f"U+{ord(separator):04X}"):
                 texts = {("docs/a.md", "h"): f"Intro{separator}See `docs/b.md`.\n"}
@@ -1063,7 +1065,7 @@ class LinkDestinationTests(unittest.TestCase):
         # `_resolved` kept a root-absolute destination's `/`, so `[a](/x.md)` in `dir/g.md` was the unsupplied
         # `dir///x.md` even for a reviewer given `x.md`.
         lines = ["[a](/x.md)", "[b](/docs/y.md)", "[c](./z.md)", "[d](../w.md)", "[e](/../out.md)", "`/x.md`"]
-        sources = {"security": rg.Source("2026-01-01", None, {"dir/g.md": "h", "x.md": "h"})}
+        sources = {"security": rg.Source(REVIEWED, None, {"dir/g.md": "h", "x.md": "h"})}
         found = rg.unsupplied("r", {("dir/g.md", "h"): "\n".join(lines) + "\n"}, sources)
         self.assertEqual(
             [(2, "docs/y.md"), (3, "dir/z.md"), (4, "w.md")],
@@ -1074,7 +1076,7 @@ class LinkDestinationTests(unittest.TestCase):
         # `./x.md` in code was compared as written, so it was unsupplied to a reviewer given `x.md` while `x.md` and
         # `/x.md` were not; and a path in a link's text was read again as a code path, here the unsupplied `docs/y.md`.
         lines = ["Read `./x.md`.", "[`docs/y.md`](y.md '`docs/y.md`')", "[r]: <y.md> `docs/y.md`", "`./q.md`"]
-        sources = {"security": rg.Source("2026-01-01", None, {"dir/g.md": "h", "x.md": "h", "dir/y.md": "h"})}
+        sources = {"security": rg.Source(REVIEWED, None, {"dir/g.md": "h", "x.md": "h", "dir/y.md": "h"})}
         found = rg.unsupplied("r", {("dir/g.md", "h"): "\n".join(lines) + "\n"}, sources)
         self.assertEqual([(4, "q.md")], [(item["line"], item["reference"]) for item in found])
 
@@ -1090,7 +1092,7 @@ class LinkDestinationTests(unittest.TestCase):
             "` d.md `",
             "See `docs/README.md`.",
         ]
-        sources = {"security": rg.Source("2026-01-01", None, {"dir/g.md": "h"})}
+        sources = {"security": rg.Source(REVIEWED, None, {"dir/g.md": "h"})}
         found = rg.unsupplied("r", {("dir/g.md", "h"): "\n".join(lines) + "\n"}, sources)
         self.assertEqual(
             [(1, "docs/a.md"), (4, "docs/c.md"), (6, "docs/README.md")],
@@ -1110,7 +1112,7 @@ class LinkDestinationTests(unittest.TestCase):
             "`docs//f.md`",
         ]
         backslashed = ["docs/b.md", "/docs/c.md"] if sys.platform == "win32" else ["docs\\b.md", "\\docs\\c.md"]
-        sources = {"security": rg.Source("2026-01-01", None, {"dir/g.md": "h"})}
+        sources = {"security": rg.Source(REVIEWED, None, {"dir/g.md": "h"})}
         found = rg.unsupplied("r", {("dir/g.md", "h"): "\n".join(lines) + "\n"}, sources)
         self.assertEqual(
             [
@@ -1133,7 +1135,7 @@ class LinkDestinationTests(unittest.TestCase):
         # The stated limit: a span holding a space is more often a command that names a path than a path, so it is
         # no path, as a prose path holding one is read only from after its last space.
         lines = ["`my notes.md`", "`cat docs/a.md`"]
-        sources = {"security": rg.Source("2026-01-01", None, {"dir/g.md": "h"})}
+        sources = {"security": rg.Source(REVIEWED, None, {"dir/g.md": "h"})}
         self.assertEqual([], rg.unsupplied("r", {("dir/g.md", "h"): "\n".join(lines) + "\n"}, sources))
 
     def test_a_code_path_a_fenced_or_indented_code_block_shows_is_not_a_reference(self) -> None:
@@ -1163,7 +1165,7 @@ class LinkDestinationTests(unittest.TestCase):
             "",
             "See `docs/e.md`.",
         ]
-        sources = {"security": rg.Source("2026-01-01", None, {"dir/g.md": "h"})}
+        sources = {"security": rg.Source(REVIEWED, None, {"dir/g.md": "h"})}
         found = rg.unsupplied("r", {("dir/g.md", "h"): "\n".join(lines) + "\n"}, sources)
         self.assertEqual([(22, "docs/e.md")], [(item["line"], item["reference"]) for item in found])
 
@@ -1181,7 +1183,7 @@ class LinkDestinationTests(unittest.TestCase):
             "[f](mailto:mail.md) `[g](in-code.md)`",
             "[h](rules\\win.md#step)",
         ]
-        sources = {"security": rg.Source("2026-01-01", None, {"docs/a.md": "h"})}
+        sources = {"security": rg.Source(REVIEWED, None, {"docs/a.md": "h"})}
         found = rg.unsupplied("r", {("docs/a.md", "h"): "\n".join(lines) + "\n"}, sources)
         self.assertEqual(
             [
@@ -1225,7 +1227,7 @@ def _assert_scales_with_the_text(read: Callable[[str], object], unit: str) -> No
 def test_unsupplied_takes_work_in_proportion_to_a_line_of_links_with_code_in_their_text() -> None:
     # Each code path was checked against every link on its line, so a line of 8000 links whose text held one took
     # about 8 times as long as eight lines of 1000.
-    sources = {"security": rg.Source("2026-01-01", None, {"dir/g.md": "h"})}
+    sources = {"security": rg.Source(REVIEWED, None, {"dir/g.md": "h"})}
     _assert_scales_with_the_text(
         lambda text: rg.unsupplied("r", {("dir/g.md", "h"): text}, sources), "[`docs/a.md`](d/b.md) "
     )

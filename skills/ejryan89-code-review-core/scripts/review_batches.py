@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-from datetime import date
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
@@ -228,7 +227,7 @@ def advance_watermarks(
     batch = load_batch(batch_path)
     config = load_config(config_path)
     archive_root = Path(config["archive_root"])
-    today = date.fromisoformat(batch["today"])
+    today = calendar_date.required_date(batch["today"])
     now = (services or Services()).today()
     if today > now:
         raise PipelineError(f"{batch_path} is dated {today.isoformat()}, after today, {now.isoformat()}")
@@ -237,7 +236,7 @@ def advance_watermarks(
         if not entry["complete"]:
             candidates[repository] = WatermarkChange("failed", entry["previous_watermark"], None)
             continue
-        previous = date.fromisoformat(entry["previous_watermark"])
+        previous = calendar_date.required_date(entry["previous_watermark"])
         # A deferred merged pull request is pending like an unreviewed one, so a bounded batch skips nothing.
         merged = [pull for pull in (*entry["eligible"], *entry["deferred"]) if pull["state"] == "MERGED"]
         reviewed = latest_reviewed_commits(archive_root, repository, [pull["number"] for pull in merged])
@@ -289,7 +288,7 @@ LISTING_SCANS = ("full", "watermark")
 
 
 def _batch_date(value: object, path: str) -> str:
-    """A YYYY-MM-DD date as enumerate writes one, and nothing else `date.fromisoformat` would also take."""
+    """A YYYY-MM-DD date as enumerate writes one."""
     text = READ.string(value, path)
     if calendar_date.parse(text) is None:
         raise READ.fail(path, "a YYYY-MM-DD date", describe(text))

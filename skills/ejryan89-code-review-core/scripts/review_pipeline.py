@@ -1031,8 +1031,8 @@ def _prepare_run(
     repository, number, pull, checkout = review.repository, review.number, review.pull, review.checkout
     if checkout is not None and _inside(Path.cwd(), checkout):
         notes.append(
-            f"This session runs inside {checkout}, so its CLAUDE.md files and project memory load into every "
-            "reviewer on every turn; start review sessions from a directory outside the checkout."
+            f"This session runs inside {checkout}, so a Claude Code reviewer starts with the git status of that "
+            "working copy, not of the commit it reviews; start review sessions from a directory outside the checkout."
         )
     runtime = services.resolve_runtime(config["runtime"], host)
     created = run_directory is None
