@@ -564,7 +564,19 @@ class InFolderTests(SnapshotTestCase):
         with confined(self.root, self.manifest()):
             lines = skill_inventory.tools(skill)
         self.assertIn("RUNTIME_NEEDS sandbox-network git push scripts/push.sh", lines)
-        self.assertIn("RUNTIME_OVERCLAIMED codex sandbox-network", lines)
+        self.assertIn("RUNTIME_OVERCLAIMED codex sandbox-network,write-outside-workspace", lines)
+
+    def test_an_unread_module_of_a_sibling_the_skill_runs_with_is_withheld_never_read_as_writing_nothing(self) -> None:
+        skill = self.skill("Body.\n", {**self.FULL, "skill_deps": ["store"]})
+        write(skill.parent / "scripts" / "run.py", "import state\n")
+        store = self.root / "skills" / "store" / "scripts" / "state.py"
+        unread = self.manifest({"skills/store/scripts/state.py": "file-size-limit"})
+        with confined(self.root, unread), self.assertRaises(skill_inventory.Withheld) as raised:
+            skill_inventory.own_needs(skill.parent)
+        self.assertEqual("skills/store/scripts/state.py file-size-limit", str(raised.exception))
+        write(store, 'WRITES_OUTSIDE_WORKSPACE = "the store, in the home folder"\n')
+        with confined(self.root, self.manifest()):
+            self.assertEqual({"write-outside-workspace"}, skill_inventory.own_needs(skill.parent))
 
     def test_an_unread_file_of_the_skill_ends_the_inventory_rather_than_leaving_it_out(self) -> None:
         skill = self.skill("Run it.\n")
@@ -1236,7 +1248,8 @@ class CommandLineTests(SnapshotTestCase):
                 "RUNTIME codex full needs=none\n"
                 "RUNTIME copilot-cli full needs=none\n"
                 "RUNTIME_NEEDS sandbox-network git push scripts/update.ps1\n"
-                "RUNTIME_OVERCLAIMED codex sandbox-network\n"
+                "RUNTIME_NEEDS write-outside-workspace git push scripts/update.ps1\n"
+                "RUNTIME_OVERCLAIMED codex sandbox-network,write-outside-workspace\n"
                 "ALLOWED Read\n"
                 "IMPLIED Read 5\n"
             ),

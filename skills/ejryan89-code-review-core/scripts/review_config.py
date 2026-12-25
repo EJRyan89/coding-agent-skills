@@ -275,6 +275,13 @@ def refuse_pi(environ: Mapping[str, str], host: str | None) -> None:
 # The default configuration file's name; update-pr-dashboard names its tracker record after the configuration file.
 DEFAULT_CONFIG_NAME = "config.json"
 
+# Why finding the home folder here is no write a skill makes there, so a skill that runs with this module is not held to
+# need write-outside-workspace for it.
+HOME_READS_ALLOWED = {
+    "default_config_path": "where the configuration is read; the user runs the `write` command that replaces it, which "
+    "no skill does, and update-pr-dashboard's dashboard_pipeline states the change it makes itself"
+}
+
 
 def default_config_path() -> Path:
     override = os.environ.get("CODE_REVIEW_CONFIG")

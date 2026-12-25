@@ -68,6 +68,8 @@ READ = FieldReader(FlagFieldError)
 
 # What a refused flag store lock tells the user to keep on a local disk.
 FLAGS_LOCK_PLACE = "the flag store"
+# Codex's sandbox refuses this write, so runtime_support derives write-outside-workspace for each skill that runs it.
+WRITES_OUTSIDE_WORKSPACE = "the flag store and its lock, in .coding-agent-skills/code-review of the home folder"
 
 
 def store_lock(path: Path) -> ResourceLock:

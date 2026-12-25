@@ -118,6 +118,12 @@ def plugin_name() -> str | None:
     return name
 
 
+# Why finding the home folder here is no write there.
+HOME_READS_ALLOWED = {
+    "deployed_skill_roots": "names the deployer's folders so a script can refuse to write inside them"
+}
+
+
 def deployed_skill_roots() -> tuple[Path, ...]:
     """The directories the deployer owns, whatever skills directory this script runs from; RelativeEnvironmentPath
     where the home is not an absolute path, so a script refuses to write rather than judge a folder relative to the

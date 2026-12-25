@@ -1,9 +1,10 @@
 """Which module-level statements assign one name and nothing else, for the readers that take a table from a
 module's syntax tree without running it and refuse every other place the module may change it: validation's PENDING
 table (tests/validation/known_failures.py), audit-repository's runtime catalogue, audit-ai-config's generator
-scope, and audit-skill's RUNS_REPOSITORY_CODE. validation_support's module_allowance, which reads the `*_ALLOWED`
-sanctions, keeps a reader of its own; this module only says which statements assign one name, and which names any
-assignment or type statement binds, so a reader can refuse a name bound twice or in any other form.
+scope, audit-skill's RUNS_REPOSITORY_CODE, and runtime_support's WRITES_OUTSIDE_WORKSPACE. validation_support's
+module_allowance, which reads the `*_ALLOWED` sanctions, keeps a reader of its own; this module only says which
+statements assign one name, which names any assignment or type statement binds, so a reader can refuse a name bound
+twice or in any other form, and the reason a module states under one name.
 """
 
 from __future__ import annotations
@@ -41,3 +42,15 @@ def assigned_names(node: ast.stmt) -> list[str]:
         for stored in ast.walk(target)
         if isinstance(stored, ast.Name) and isinstance(stored.ctx, ast.Store)
     ]
+
+
+def stated_reason(tree: ast.Module, name: str) -> str | None:
+    """The reason a module states under `name`: the text one top-level statement assigns to it alone; None where the
+    module's top level never binds the name, binds it twice or in any other form, or gives it anything but one
+    non-blank string literal."""
+    binding = [node for node in tree.body if name in assigned_names(node)]
+    if len(binding) != 1 or (assignment := sole_assignment(binding[0])) is None:
+        return None
+    value = assignment[1]
+    stated = value.value if isinstance(value, ast.Constant) else None
+    return stated if isinstance(stated, str) and stated.strip() else None
