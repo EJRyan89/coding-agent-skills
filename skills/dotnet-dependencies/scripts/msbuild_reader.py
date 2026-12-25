@@ -30,7 +30,6 @@ link is the file itself, with no link to judge, so a hard link to a file elsewhe
 
 from __future__ import annotations
 
-import fnmatch
 import re
 import sys
 from collections.abc import Callable, Iterable, Sequence
@@ -416,6 +415,13 @@ def read_nuspec(path: Path, reader: TreeReader, assemblies: tuple[str, ...] = ()
     return PackageNode(package, version, dependencies, assemblies)
 
 
+def is_assembly_name(name: str) -> bool:
+    """Whether a file named `name` is an assembly: it ends `.dll` in any case, on every platform and file system, so a
+    package folder's listing and the assets file's compile entries, which `assets_assemblies` reads, name one
+    package's assemblies alike."""
+    return ordinal_fold(name).endswith(".dll")
+
+
 def package_assemblies(package_dir: Path, reader: TreeReader) -> tuple[str, ...]:
     """The stems of the assemblies a package folder ships under lib/ and every folder below it, each once, in name
     order, found by the reader's search, which judges each link entry from its own metadata and its text; or
@@ -423,14 +429,15 @@ def package_assemblies(package_dir: Path, reader: TreeReader) -> tuple[str, ...]
     it cannot be listed or an entry examined, or a link at lib/ or below it, a symbolic link or a junction alike, leads
     outside the reader's tree, which is never listed or stat. A folder link that stays inside the tree is not entered,
     as the search enters none, a Windows junction among them, nor a folder holding a `.git` entry, which the search
-    takes for a nested checkout, and the assemblies below either are not named."""
+    takes for a nested checkout, and the assemblies below either are not named. An assembly is a file
+    `is_assembly_name` accepts."""
     lib = package_dir / "lib"
     if (refused := reader.refusal(lib)) is not None:
         raise Unreadable(lib, refused)
     try:
         if not reader.folder(lib):
             return ()
-        walk = reader.search(lib, lambda name: fnmatch.fnmatch(name, "*.dll"), skipped=frozenset())
+        walk = reader.search(lib, is_assembly_name, skipped=frozenset())
     except OSError as error:
         raise os_unreadable(error, lib) from None
     for entry in walk.not_entered:
@@ -448,7 +455,7 @@ def assets_assemblies(entry: dict[str, Any], path: Path, where: str) -> tuple[st
     """The assembly stems a restored package's compile entries name, each once; `where` names the package in the
     assets file at `path`, whose compile section of another kind than an object is Unreadable."""
     compile_entries = mapping(entry, "compile", path, f"{where}.compile")
-    stems = {Path(key).stem for key in compile_entries if ordinal_fold(key).endswith(".dll")}
+    stems = {Path(key).stem for key in compile_entries if is_assembly_name(key)}
     return tuple(sorted(stems, key=ordinal_fold))
 
 

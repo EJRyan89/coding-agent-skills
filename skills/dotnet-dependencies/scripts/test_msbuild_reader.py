@@ -27,6 +27,7 @@ from folder_walk import LINKED_OUT_REASON
 from msbuild_reader import (
     PackageRef,
     Unreadable,
+    assets_assemblies,
     examined_tree,
     framework_key,
     matching_framework,
@@ -330,6 +331,17 @@ class ReaderTests(unittest.TestCase):
         for stem in ("beta", "Alpha", "Gamma"):
             self.write(f"pkg/lib/net45/{stem}.dll", "")
         self.assertEqual(("Alpha", "beta", "Gamma"), package_assemblies(self.root / "pkg", TreeReader(self.root)))
+
+    def test_an_assembly_whose_extension_is_in_another_case_is_one_on_every_file_system(self) -> None:
+        # The assets file's compile entries fold `.dll` on every platform, so a package folder's own listing does too:
+        # the two readers name one package's assemblies alike, whatever the platform or its file system.
+        self.write("pkg/lib/net45/Lantern.Json.DLL", "")
+        self.write("pkg/lib/net45/Lantern.Core.Dll", "")
+        self.write("pkg/lib/net45/Lantern.Json.dll.txt", "")
+        self.assertEqual(("Lantern.Core", "Lantern.Json"), package_assemblies(self.root / "pkg", TreeReader(self.root)))
+        self.assertEqual(
+            ("Lantern.Json",), assets_assemblies({"compile": {"lib/net45/Lantern.Json.DLL": {}}}, self.root, "x")
+        )
 
     def test_a_folder_link_below_lib_that_leads_outside_is_unreadable_and_never_listed(self) -> None:
         # lib/net45 is a folder link to a folder outside the tree: a junction on Windows, a symbolic link elsewhere.

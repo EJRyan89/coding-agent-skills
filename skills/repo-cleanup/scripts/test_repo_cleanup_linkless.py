@@ -6,8 +6,6 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import pytest
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
@@ -29,8 +27,10 @@ def test_linkless_below_holds_a_path_strictly_below_its_anchor_through_plain_fol
         assert not rc.linkless_below(str(path), str(anchor)), path
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="only Windows compares names without their case")
-def test_linkless_below_reads_the_anchor_in_any_case_where_the_platform_folds_it(tmp_path: Path) -> None:
+def test_linkless_below_reads_the_anchor_in_any_case_where_its_file_system_folds_it(tmp_path: Path) -> None:
+    # NTFS and macOS's default APFS fold case, and Linux's file systems and a case-sensitive APFS do not: the anchor's
+    # own file system answers, whatever the platform, asked here by whether the other spelling opens the folder.
     anchor = tmp_path / "Anchor"
     (anchor / "a").mkdir(parents=True)
-    assert rc.linkless_below(str(tmp_path / "ANCHOR" / "a"), str(anchor))
+    folds = (tmp_path / "ANCHOR").is_dir()
+    assert rc.linkless_below(str(tmp_path / "ANCHOR" / "a"), str(anchor)) is folds

@@ -972,16 +972,109 @@ def leg_problems(workflow: str, legs: int) -> list[str]:
     return problems
 
 
-def required_check_problems(workflow: str, jobs: tuple[str, ...]) -> list[str]:
+# validate.yml's job that says which legs a run is to have, and on which every leg it may skip waits: one script that
+# reads the event payload from the file GITHUB_EVENT_PATH names, never through an expression, since a pull request's
+# head branch is text its author writes; it only compares that branch, and its one output is `macos`, true or false.
+# The macOS legs are not to run, `macos=false`, only on a pull request's own run: a pull_request event whose head branch
+# is named and does not begin `chore/merge-train-`. A pull request's macOS coverage is its merge train's run, and a push
+# to main, the weekly schedule, and a dispatch keep it. Any other payload, one jq cannot read or whose head branch is
+# missing, empty, or not text, leaves `macos=true`, so a run the script cannot tell apart runs macOS; a branch of any
+# repository named as a train's only gains coverage, so the name is not checked further.
+SCOPE_JOB = "scope"
+SCOPE_SCRIPT = [
+    "macos=true",
+    'if [ "$GITHUB_EVENT_NAME" = pull_request ] && jq -e \'.pull_request.head.ref | type == "string" and . != "" '
+    'and (startswith("chore/merge-train-") | not)\' "$GITHUB_EVENT_PATH" > /dev/null; then',
+    "macos=false",
+    "fi",
+    'echo "macos=$macos" >> "$GITHUB_OUTPUT"',
+]
+# The scope job as `_mutation_job_shape` reads it: on Linux, with no checkout, no Python, and no env, and one step,
+# SCOPE_SCRIPT, whose id names its output; its token holds no permission, as `scope_job_problems` holds.
+SCOPE_JOB_SHAPE: dict[str, object] = {
+    "name": "Legs to run",
+    "needs": None,
+    "if": None,
+    "strategy": None,
+    "runs-on": "ubuntu-latest",
+    "timeout-minutes": "5",
+    "checkout": [],
+    "python": [],
+    "scripts": [SCOPE_SCRIPT],
+    "shells": [None],
+    "envs": [None],
+    "ids": [SCOPE_JOB],
+    "order": ["run"],
+    "artifacts": [],
+    "caches": [],
+}
+SCOPE_OUTPUTS = {"macos": f"${{{{ steps.{SCOPE_JOB}.outputs.macos }}}}"}
+# The jobs the required check lets skip, each by the job whose output of the skipping job's name says whether it is to
+# run: the job waits on it and runs unless the output reads false, so a scope job that failed, was cancelled, or wrote
+# anything else runs it, and the check lets its result be skipped only where the scope job succeeded and wrote false.
+REQUIRED_SKIPS = {"macos": SCOPE_JOB}
+
+
+def skip_condition(job: str, scope: str) -> str:
+    """The condition `job` runs under: unless the scope job's output of its name reads false, even when the scope job
+    failed, since a status function in a job's `if` runs it whatever its needs did."""
+    return f"${{{{ !cancelled() && needs.{scope}.outputs.{job} != 'false' }}}}"
+
+
+def skip_line(job: str, scope: str, runs: str, result: str) -> str:
+    """The line of the required check's script that lets `job` skip where the env `scope`, the scope job's result, is
+    success and the env `runs`, its output, reads false, and otherwise requires the env `result`, the job's result, to
+    be success: a scope job that did not succeed, or any other reading of its output, an empty one included, requires
+    success."""
+    return (
+        f'if [ "${scope}" = success ] && [ "${runs}" = false ] && [ "${result}" = skipped ]; then echo "The {job} '
+        f'legs skipped, as a pull request\'s own run skips them"; else test "${result}" = success; fi'
+    )
+
+
+def scope_job_problems(workflow: str) -> list[str]:
+    """Report how validate.yml's scope job departs from SCOPE_JOB_SHAPE and SCOPE_OUTPUTS: it holds no checkout, its
+    token holds no permission, since naming `contents: none` sets every scope it does not name to none, it gives no
+    step the token or any env, and it never skips a step or goes on after an error."""
+    jobs = _mapping(read_workflow(workflow), "jobs")
+    if SCOPE_JOB not in jobs:
+        return [f"validate.yml has no {SCOPE_JOB} job, which says whether the macOS legs run"]
+    job = _mapping(jobs, SCOPE_JOB)
+    found = _mutation_job_shape(job)
+    problems = [
+        f"the {SCOPE_JOB} job's {key} is {found[key]!r}, not {value!r}"
+        for key, value in SCOPE_JOB_SHAPE.items()
+        if found[key] != value
+    ]
+    if job.get("permissions") != {"contents": "none"}:
+        problems.append(f"the {SCOPE_JOB} job's permissions are {job.get('permissions')}, not exactly `contents: none`")
+    if job.get("outputs") != SCOPE_OUTPUTS:
+        problems.append(f"the {SCOPE_JOB} job's outputs are {job.get('outputs')}, not {SCOPE_OUTPUTS}")
+    if (
+        "env" in job
+        or "continue-on-error" in job
+        or any("continue-on-error" in step or "if" in step for step in _steps(job))
+    ):
+        problems.append(f"the {SCOPE_JOB} job sets an env, skips a step, or goes on after an error")
+    return problems
+
+
+def required_check_problems(workflow: str, jobs: tuple[str, ...], skips: Mapping[str, str] | None = None) -> list[str]:
     """Report how validate.yml's `validate` job departs from the required check over `jobs`: named `Validation`,
     as branch protection requires it, needing each of them, running when one fails, since a skipped required check
     counts as passing, and failing unless each one's result is success. None of them, nor the validate job, goes on
     after an error, at the job or at any step, since a job that does keeps the run's conclusion when one of its legs
     fails, and a step that does, such as the one that runs the validation, ends its job in success whatever it
-    found."""
+    found.
+
+    A job of `skips` waits on its scope job and runs under `skip_condition`, and the check needs the scope job too,
+    reads its result and that output in a step's env, and lets the job's result be skipped only by `skip_line`; every
+    other job of `jobs` runs with no condition, so nothing else can skip and pass."""
+    skips = {} if skips is None else skips
     tree = read_workflow(workflow)
     validate = _mapping(tree, "jobs", "validate")
     problems: list[str] = []
+    problems += _skip_problems(tree, jobs, skips)
     if validate.get("name") != "Validation":
         problems.append(f"the validate job is named {validate.get('name')!r}, not the required check 'Validation'")
     if validate.get("if") != "${{ !cancelled() }}":
@@ -1006,6 +1099,67 @@ def required_check_problems(workflow: str, jobs: tuple[str, ...]) -> list[str]:
             for index, step in enumerate(_steps(settings), start=1)
             if "continue-on-error" in step
         ]
+    return problems
+
+
+def _skip_problems(tree: Node, jobs: tuple[str, ...], skips: Mapping[str, str]) -> list[str]:
+    """How the jobs of `jobs` and the validate job depart from `skips`, as `required_check_problems` says."""
+    problems: list[str] = []
+    validate = _mapping(tree, "jobs", "validate")
+    steps = _steps(validate)
+    needs = validate.get("needs")
+    needed = [needs] if isinstance(needs, str) else needs if isinstance(needs, list) else []
+    workflow_jobs = _mapping(tree, "jobs")
+    for job, scope in skips.items():
+        if job not in jobs:
+            problems.append(f"a skip is named for the {job} job, which is not one of the jobs the check needs")
+        elif job not in workflow_jobs:
+            problems.append(f"the workflow has no {job} job, so a skip is named for nothing")
+        if scope not in workflow_jobs:
+            problems.append(f"the workflow has no {scope} job, which says whether the {job} legs run")
+    for job in jobs:
+        settings = _mapping(tree, "jobs", job)
+        found = settings.get("if")
+        if job not in skips:
+            if found is not None:
+                problems.append(f"the {job} job runs only if {found}, so it could skip and pass the check")
+            continue
+        scope = skips[job]
+        if settings.get("needs") not in (scope, [scope]):
+            problems.append(f"the {job} job needs {settings.get('needs')}, not the {scope} job alone")
+        if scope not in needed:
+            problems.append(f"the validate job does not need the {scope} job, so it cannot tell where {job} may skip")
+        condition = skip_condition(job, scope)
+        if found != condition:
+            runs = "with no condition" if found is None else f"if {found}"
+            problems.append(
+                f"the {job} job runs {runs}, not if {condition}, so it could skip where it is to run, or run where "
+                "it is not"
+            )
+        wanted = {
+            "scope": f"${{{{ needs.{scope}.result }}}}",
+            "runs": f"${{{{ needs.{scope}.outputs.{job} }}}}",
+            "result": f"${{{{ needs.{job}.result }}}}",
+        }
+        lines = []
+        for step in steps:
+            env = _mapping(step, "env")
+            names = {role: [name for name, value in env.items() if value == read] for role, read in wanted.items()}
+            lines += [
+                (step, skip_line(job, scope_name, runs, result))
+                for scope_name in names["scope"]
+                for runs in names["runs"]
+                for result in names["result"]
+            ]
+        if not lines:
+            problems.append(
+                f"no step of the validate job reads the {job} job's result with the {scope} job's result and output"
+            )
+        elif not any(line in _script_lines(step) for step, line in lines):
+            problems.append(
+                f"no step of the validate job lets the {job} job skip only where the {scope} job succeeded and wrote "
+                "false, and requires its success elsewhere"
+            )
     return problems
 
 
@@ -2921,7 +3075,12 @@ class WorkflowsPolicies(unittest.TestCase):
         # The image ships the pinned analyzer, so the cache and the install run only on an image that lacks it.
         self.assertEqual([], image_module_problems(workflow, "linux"))
         # Every supported platform gates a merge through the one check branch protection requires.
-        self.assertEqual([], required_check_problems(workflow, ("suite", "linux", "macos", "known-failures")))
+        self.assertEqual(
+            [], required_check_problems(workflow, ("suite", "linux", "macos", "known-failures"), REQUIRED_SKIPS)
+        )
+        # Only the scope job says the macOS legs may skip, from the payload, with no checkout, a token that holds no
+        # permission, and no token in its command's environment.
+        self.assertEqual([], scope_job_problems(workflow))
 
     def test_validate_workflow_runs_the_whole_run_on_macos(self) -> None:
         workflow = (REPOSITORY_ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")
