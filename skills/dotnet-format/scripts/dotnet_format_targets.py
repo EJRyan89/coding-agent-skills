@@ -144,6 +144,15 @@ TREE_READ_ALLOWED = {
 }
 
 
+# The reads here whose failure reads as no answer, each with why that is the answer.
+PRESENCE_ALLOWED = {
+    "is_sdk_style": (
+        "False only chooses the formatter: a solution with a project file it cannot read gets the dotnet-format "
+        "global tool, which opens that file itself, so a read that fails is never passed by"
+    ),
+}
+
+
 GIT_STATUS_ALLOWED = {
     "git_paths": "fails closed: refuses on any failure, ending the resolution",
     "fetch_failure": (
