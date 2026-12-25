@@ -2887,10 +2887,12 @@ def search_source(
     through an isolated `GitClient`, so no repository in the snapshot or above it, and no configuration, shapes what it
     prints. A search git reports an error in, such as a file or a blob it could not read, fails rather than answering
     for fewer files than it covers, and so does one in which git prints output of another shape than a match's
-    (`_grep_record`), naming only the path it printed. It treats every file as text, so no attribute the checkout sets
-    decides what is binary; the snapshot's own test does. A file the snapshot holds passed it when it was written, and a
-    file it lists to fetch later is read by its blob id from one
-    `git cat-file --batch` and tested the first time it matches. No textconv applies. Each line is read only as far
+    (`_grep_record`), naming only the path it printed. It matches bytes, so every machine finds the same lines and one
+    holding a byte that is not UTF-8 is matched past it: a `.` or a bracket expression matches one byte of a character
+    outside ASCII. It treats every file as text, so no attribute the checkout sets decides what is binary; the
+    snapshot's own test does. A file the snapshot holds passed it when it was written, and a file it lists to fetch
+    later is read by its blob id from one `git cat-file --batch` and tested the first time it matches. No textconv
+    applies. Each line is read only as far
     as a match can show, so a long line of a binary file is never held whole, and its text is read as UTF-8 with
     U+FFFD for any other byte, cut at MAX_MATCH_CHARACTERS. A path the snapshot excludes, such as an agent
     instruction file, is left out, and so is a document the snapshot holds as its extracted text, wherever it holds
@@ -2920,7 +2922,7 @@ def search_source(
     try:
         with ExitStack() as processes:
             stream = processes.enter_context(
-                client.stream([*arguments, "--"], directory=checkout or root, pattern=pattern)
+                client.stream([*arguments, "--"], directory=checkout or root, pattern=pattern, match_bytes=True)
             )
             stream.stdin.close()
             binary: Callable[[str], bool] | None = None

@@ -275,8 +275,8 @@ VALUE_BREAKS = frozenset({"'", *VALUE_BREAK_NAMES})
 # every path holding one, as review_snapshot's UPFRONT_CHARACTERS gives them, and a whole snapshot holds every file.
 VALUE_BREAK_REMEDIES = {
     "path": "read it from the snapshot, which holds from the start every file whose path holds one",
-    "pattern": "write . in place of each, or of the whole bracket expression or escape that holds it, since "
-    "source-search reads an extended regular expression, one line at a time",
+    "pattern": "write {form} in place of each, or of the whole bracket expression or escape that holds it, since "
+    "source-search matches the bytes of one line at a time to an extended regular expression",
 }
 # A dollar sign before a letter, which Claude Code asks about before it runs a granted command even inside single
 # quotes, so a headless review would deny it; a pattern writes a literal dollar sign as [$] instead.
@@ -1305,7 +1305,7 @@ def _check_bash(tool_input: dict[str, Any], cwd: Path, claim: Claim) -> None:
             _refuse_value_breaks(name, match.group("value"))
             raise Denied(
                 f"give the {name} on one line between the command's single quotes, as the prompt gives it, as the "
-                f"command's last word, with no single quote in it; {VALUE_BREAK_REMEDIES[name]}"
+                f"command's last word, with no single quote in it; {VALUE_BREAK_REMEDIES[name].format(form='.')}"
             )
         if name == "pattern" and DOLLAR_BEFORE_LETTER.search(value):
             raise Denied(
@@ -1379,8 +1379,11 @@ def _refuse_value_breaks(name: str, value: str) -> None:
     carry, naming each one and the way around it: advice on spelling a single quote cannot get it through."""
     held = sorted({break_name for character, break_name in VALUE_BREAK_NAMES.items() if character in value})
     if held:
+        # A . matches one byte, so it stands for no character outside ASCII.
+        form = "." if "".join(VALUE_BREAKS.intersection(value)).isascii() else "(.{1,4})"
         raise Denied(
-            f"the {name} holds {' and '.join(held)}, which no source command can carry; {VALUE_BREAK_REMEDIES[name]}"
+            f"the {name} holds {' and '.join(held)}, which no source command can carry; "
+            f"{VALUE_BREAK_REMEDIES[name].format(form=form)}"
         )
 
 
