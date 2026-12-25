@@ -4,6 +4,8 @@ Sweep this repository read-only: do not edit, commit, deploy, or open issues. Re
 
 Each fix below merged between `"v1.1.0"` (<base-commit>) and <head-commit>. For each, read its diff and name the construct it corrected, then find the same construct still uncorrected at HEAD: the lines listed are where its removed lines still stand, a start and not the whole search. Search also for its other forms: the other callers of the same reader or writer, the same call with other names, and its twin in the other shell or runtime, as the Search for of its pattern in `docs/lessons.md` says.
 
+A fix read with `git diff` landed in a merge train: its commit is its pull request's reviewed head, which is no commit of main's, and the train's own commit holds the other pull requests it landed too.
+
 A twin is a site that does what the fix stopped doing. A site is not a twin when a `*_ALLOWED` table sanctions it beside the code, when a validation policy under `tests/validation/` already holds it, when a regression suite holds it as the case the fix refuses, or when the fix itself, or a later one, keeps it.
 
 Each path and ref in this brief is a JSON string in code formatting: unquote it before you use it, and quote it again for the shell.
@@ -15,6 +17,20 @@ Each path and ref in this brief is a JSON string in code formatting: unquote it 
 Title: `"fix(deployer): refuse a link in a skill's folder"`
 
 Read it whole with `git show 0000000000000000000000000000000000000000`.
+
+Lines it removed, the construct as it stood:
+
+- `"if path.is_symlink():"`
+
+Lines HEAD still holds that contain one of them:
+
+- `"deployer/plan.py:12"`: `"    if path.is_symlink():"`
+
+### 1111111 (#2)
+
+Title: `"fix(deployer): refuse a link in a skill's folder"`
+
+Read it whole with `git diff 2222222222222222222222222222222222222222 1111111111111111111111111111111111111111`.
 
 Lines it removed, the construct as it stood:
 

@@ -295,6 +295,9 @@ OUTSIDE_THE_BOUNDARY = {
     f"{SKILL_CORE}/evaluation_results.py": (
         "reads the tables of docs/skill-evaluations.md from text it is given, opening and starting nothing"
     ),
+    f"{SKILL_CORE}/forms_considered.py": (
+        "reads a pull request title's form and a body's section in text it is given, opening and starting nothing"
+    ),
     f"{SKILL_CORE}/hidden_comments.py": (
         "reads where GitHub hides an HTML comment in text it is given, opening and starting nothing; audit-ai-config "
         "blanks those comments only to read CLAUDE.md's headings"

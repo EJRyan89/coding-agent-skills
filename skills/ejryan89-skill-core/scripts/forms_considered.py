@@ -23,7 +23,8 @@ The limit:
   as a paragraph, where GitHub reads the underline as the block's.
 
 A title is a fix's when it opens with the type `fix`, in any case, an optional scope, an optional `!`, a colon, and a
-space, by the grammar `TITLE` reads every pull request title with.
+space, by the grammar `TITLE` reads every pull request title with. `title_fault` judges a title against the typed form
+the title check holds every pull request to.
 """
 
 from __future__ import annotations
@@ -50,6 +51,9 @@ FIX_TYPE = "fix"
 FORMS_HEADING = "## Forms considered"
 # A pull request title: its type, an optional scope, an optional breaking-change mark, a colon, a space, and text.
 TITLE = re.compile(r"(?P<type>[A-Za-z]+)(?P<scope>\([^()\s][^()]*\))?(?P<mark>!?): \S.*")
+# The types a pull request title opens with. The squash commit takes the title, so main's history reads by them. A
+# breaking-change mark is refused: the Level in the body's `## Upgrade note` is the one statement of a release level.
+TITLE_TYPES = ("feat", "fix", "docs", "test", "refactor", "chore", "ci", "build")
 # The section's own heading's text, as markdown_sections' ATX_HEADING reads it, past its marks and any closing ones.
 FORMS_TITLE = FORMS_HEADING.removeprefix("## ")
 # The deepest heading that ends the section: one of the first or second level does, while a third-level one, such as a
@@ -76,6 +80,26 @@ class FormsFault(Enum):
     MISSING = "missing"
     PLACEHOLDER = "placeholder"
     EMPTY = "empty"
+
+
+class TitleFault(Enum):
+    """What is wrong with a pull request title's form: it is no typed title, its type is none of TITLE_TYPES, or it
+    marks a breaking change."""
+
+    FORM = "form"
+    TYPE = "type"
+    BREAKING = "breaking"
+
+
+def title_fault(title: str) -> TitleFault | None:
+    """The first thing wrong with a pull request title's form, or None when it opens with one of TITLE_TYPES, an
+    optional scope, a colon, and a space, then text."""
+    match = TITLE.fullmatch(title.strip())
+    if match is None:
+        return TitleFault.FORM
+    if match.group("type") not in TITLE_TYPES:
+        return TitleFault.TYPE
+    return TitleFault.BREAKING if match.group("mark") else None
 
 
 def is_fix_title(title: str) -> bool:

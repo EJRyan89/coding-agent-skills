@@ -28,6 +28,7 @@ The entrypoint sample replaces the fixture's generated commit IDs with <base-com
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import importlib.util
 import os
 import re
@@ -283,9 +284,10 @@ def _audit_repository_module() -> ModuleType:
 def audit_repository(directory: Path) -> dict[str, str]:
     """The brief of each audit a reader follows, built by the script's own brief writers from fixed inputs in place of
     what git, gh, and the guidance record give a run: the release audit's and the rotation audit's for the deployer
-    area, the guidance audit's for Claude Code with the files the script names for it, and the twin sweep's for one fix.
-    What an area or a runtime adds is the script's own, so a change to it changes the sample; the fixed changes, pages,
-    and fix stand for a run's, and the commits read as <base-commit> and <head-commit>."""
+    area, the guidance audit's for Claude Code with the files the script names for it, and the twin sweep's for a fix
+    merged on its own and one a merge train landed. What an area or a runtime adds is the script's own, so a change to
+    it changes the sample; the fixed changes, pages, and fixes stand for a run's, and the commits read as <base-commit>
+    and <head-commit>."""
     module = _audit_repository_module()
     area, base, head = module.DEPLOYER, "<base-commit>", "<head-commit>"
     changes = [module.Change("M", "deployer/pipeline.py"), module.Change("A", "deployer/plan.py")]
@@ -303,6 +305,7 @@ def audit_repository(directory: Path) -> dict[str, str]:
         False,
         removed=True,
     )
+    landed = dataclasses.replace(fix, commit="1" * 40, pull=2, base="2" * 40)
     tracked = {path for path, _ in module.RUNTIME_FACTS["claude-code"]}
     return {
         "release": module.release_brief(area, changes, "v1.1.0", base, head),
@@ -310,7 +313,7 @@ def audit_repository(directory: Path) -> dict[str, str]:
         "guidance": module.guidance_brief(
             "Claude Code", pages, module.subject_facts("claude-code", tracked), head, changelog
         ),
-        "twins": module.twin_brief([fix], "v1.1.0", base, head, 1, 1),
+        "twins": module.twin_brief([fix, landed], "v1.1.0", base, head, 1, 1),
     }
 
 
