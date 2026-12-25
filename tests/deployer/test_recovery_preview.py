@@ -563,6 +563,25 @@ class PreviewIOTests(unittest.TestCase):
             with self.subTest(folds=folds), mock.patch.object(path_keys, "folds_case", return_value=folds):
                 self.assertEqual(both if folds else [], self.preview.matching(self.root, "*.old"))
 
+    def test_a_name_moved_into_a_folder_the_preview_moved_matches_as_that_folder_on_disk_compares_names(self) -> None:
+        # The moved folder is on disk where it stood, so it is asked there, for its own entries and the one moved in.
+        beta = self.root / "beta"
+        beta.mkdir()
+        (self.alpha / "held.OLD").mkdir()
+        self.laid_out()
+        self.preview.relocate(beta, self.alpha / "moved.OLD")
+        moved = self.root / "moved"
+        self.preview.relocate(self.alpha, moved)
+        both = [moved / "held.OLD", moved / "moved.OLD"]
+        for folds in (True, False):
+            with (
+                self.subTest(folds=folds),
+                mock.patch.object(
+                    path_keys, "folds_case", side_effect=lambda folder, folds=folds: folds == (folder == self.alpha)
+                ),
+            ):
+                self.assertEqual(both if folds else [], self.preview.matching(moved, "*.old"))
+
     def test_a_name_moved_into_a_folder_the_preview_made_matches_as_that_folder_compares_names(self) -> None:
         # No such folder is on disk to list, so the folder itself is asked, and answers for the one name moved in.
         made = self.root / "made"

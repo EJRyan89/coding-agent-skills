@@ -3385,7 +3385,13 @@ def test_skill_command_policy_reads_the_tool_a_path_named_shell_wrapper_or_find_
             "run.py",
             'import subprocess\n\nsubprocess.run(["/bin/Bash", "-c", "curl x"])\n',
             "Bash",
-            id="a shell a Python list starts",
+            id="a shell a Python list starts by its path",
+        ),
+        pytest.param(
+            "run.py",
+            'import subprocess\n\nsubprocess.run(["Bash", "-c", "curl x"])\n',
+            "Bash",
+            id="a shell a Python list starts by its name",
         ),
     ],
 )
