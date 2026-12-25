@@ -30,11 +30,8 @@ JUDGMENT = "skills/audit-skill/references/judgment.md"
 DELEGATION = "skills/audit-skill/references/delegation-and-model.md"
 JUDGMENT_COPY = "skills/ejryan89-code-review-core/references/skill-audit/judgment.md"
 DELEGATION_COPY = "skills/ejryan89-code-review-core/references/skill-audit/delegation-and-model.md"
-# Bytes a transform could change: a banner, a CRLF, a character outside ASCII, and no final newline.
-RULES = (
-    b"<!-- Copied byte for byte to ejryan89-code-review-core/references/skill-audit/ by tools/audit_rules.py "
-    b"--write; edit it here. -->\r\n# Judgment\n\n- **MUST FIX** \xe2\x80\x94 a rule"
-)
+# Bytes a transform could change: a byte order mark, a CRLF, a character outside ASCII, and no final newline.
+RULES = b"\xef\xbb\xbf# Judgment\r\n\n- **MUST FIX** \xe2\x80\x94 a rule"
 WRITE = "run python tools/audit_rules.py --write"
 PROGRAM = Path(__file__).resolve().parents[2] / "tools" / "audit_rules.py"
 
@@ -116,14 +113,20 @@ class AuditRulesTestCase(unittest.TestCase):
     def test_an_edit_to_audit_skill_s_rules_makes_the_copy_stale_until_written(self) -> None:
         self.run_main("--write")
         self.write(JUDGMENT, RULES + b"\n- **SUGGESTION** \xe2\x80\x94 another rule\n")
-        self.assertEqual((1, f"STALE {JUDGMENT_COPY} differs from {JUDGMENT}; {WRITE}\n"), self.run_main())
+        self.assertEqual(
+            (1, f"STALE {JUDGMENT_COPY} differs from {JUDGMENT}; edit {JUDGMENT}, not the copy, then {WRITE}\n"),
+            self.run_main(),
+        )
         self.assertEqual((0, f"WROTE {JUDGMENT_COPY}\n"), self.run_main("--write"))
         self.assertEqual(self.read(JUDGMENT), self.read(JUDGMENT_COPY))
 
     def test_an_edit_to_the_copy_is_stale_and_written_over(self) -> None:
         self.run_main("--write")
         self.write(DELEGATION_COPY, self.read(DELEGATION).replace(b"\r\n", b"\n"))
-        self.assertEqual((1, f"STALE {DELEGATION_COPY} differs from {DELEGATION}; {WRITE}\n"), self.run_main())
+        self.assertEqual(
+            (1, f"STALE {DELEGATION_COPY} differs from {DELEGATION}; edit {DELEGATION}, not the copy, then {WRITE}\n"),
+            self.run_main(),
+        )
         self.assertEqual((0, f"WROTE {DELEGATION_COPY}\n"), self.run_main("--write"))
         self.assertEqual(self.read(DELEGATION), self.read(DELEGATION_COPY))
 
