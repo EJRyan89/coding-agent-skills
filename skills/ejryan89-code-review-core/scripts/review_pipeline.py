@@ -101,7 +101,6 @@ from review_dispatch import (
     diff_reads,
     dispatch_copilot,
     guard_errors,
-    guard_runs,
     next_role,
     read_plan,
     reviewer_seconds,
@@ -240,6 +239,7 @@ from review_specialists import (
     role_diff_file,
     role_summaries,
 )
+from review_vocabularies import guard_runs
 
 PRINT_ALLOWED = {
     "_print_workflow_script": "prints the Workflow script, many lines by design, between the markers the "
@@ -1380,6 +1380,7 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
             unread_source_lines=config["unread_source_lines"],
         ),
         dispatch=run_dispatch(state),
+        runtime=state["runtime"],  # the runtime prepare resolved, which started the reviewers
         snapshot=state.get("snapshot"),  # absent from runs prepared before snapshots were measured
         documents=state.get("documents"),  # absent from runs prepared before documents were extracted
     )

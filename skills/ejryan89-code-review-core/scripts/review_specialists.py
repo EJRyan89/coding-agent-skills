@@ -27,6 +27,7 @@ from typing import Any, NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
+import frontmatter
 import json_writer
 import private_folder
 from analyzer_config import roslyn_lower
@@ -2035,7 +2036,7 @@ def specialist_model(specialist: dict[str, Any], reviewer_root: Path) -> tuple[s
         else reviewer_root.joinpath(*PurePosixPath(profile).parts)
     )
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        text = frontmatter.document_text(path)  # as written, so a lone CR reaches the frontmatter reader
     except UnicodeError as exc:
         raise SpecialistError(f"Specialist profile {specialist['profile']} is not UTF-8 text") from exc
     return profile_model(specialist["profile"], text)

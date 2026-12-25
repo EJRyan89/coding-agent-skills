@@ -227,6 +227,7 @@ def request_to_record_input(
     scope: Scope | None = None,
     uncovered_files: list[str] | None = None,
     dispatch: DispatchMode | None = None,
+    runtime: str | None = None,
     snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     pull = READ.json_object(request.get("pull_request"), "request.pull_request")
@@ -235,6 +236,7 @@ def request_to_record_input(
         "patches": patches,
         "scope": scope,
         "dispatch": dispatch,
+        "runtime": runtime,
         "snapshot": snapshot,
         "github_comments": list(request.get("github_comments") or []),
         "head_ref": pull.get("head_ref"),
@@ -351,6 +353,7 @@ def commit_adapter_result(
     uncovered_files: list[str] | None = None,
     report: ReportInputs | None = None,
     dispatch: DispatchMode | None = None,
+    runtime: str | None = None,
     snapshot: dict[str, Any] | None = None,
     documents: dict[str, list[str]] | None = None,
 ) -> tuple[Path, Path, ReviewRecord]:
@@ -390,6 +393,7 @@ def commit_adapter_result(
         scope=scope,
         uncovered_files=uncovered_files,
         dispatch=dispatch,
+        runtime=runtime,
         snapshot=snapshot,
     )
     # A re-review judges and extends the archive's latest ledger; an initial review starts a fresh one.

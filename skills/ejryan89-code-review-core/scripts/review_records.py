@@ -38,6 +38,7 @@ from review_vocabularies import (
     LEDGER_STATE_NAMES,
     LEDGER_STATES,
     OPEN_DISPOSITIONS,
+    RUNTIMES,
     SET_ASIDE_CATEGORIES,
     SEVERITIES,
     SEVERITY_RANK,
@@ -46,8 +47,10 @@ from review_vocabularies import (
     DispatchMode,
     Disposition,
     LedgerState,
+    Runtime,
     Severity,
     Verdict,
+    guard_runs,
 )
 from text_lines import text_lines
 from typed_fields import FieldError, FieldReader, describe
@@ -484,6 +487,9 @@ class Review(TypedDict):
     patches: NotRequired[dict[str, Patch]]
     scope: NotRequired[Scope]
     dispatch: NotRequired[DispatchMode]
+    # The runtime that started the reviewers, from which the report tells whether a reviewer guard attested the
+    # dispatch; absent from records written before it was recorded.
+    runtime: NotRequired[Runtime]
     snapshot: NotRequired[Snapshot]
     # The open or unverified ledger entries the verdict set aside, by ledger ID, each with the IDs of the flags that set
     # it aside, as `set_aside_entries` gives them; absent when it set none aside, and from records written before flags
@@ -1392,6 +1398,8 @@ def _add_review_fields(review: Review, request: dict[str, Any], set_aside: dict[
         review["scope"] = copy.deepcopy(request["scope"])
     if request.get("dispatch"):
         review["dispatch"] = request["dispatch"]
+    if request.get("runtime"):
+        review["runtime"] = request["runtime"]
     if request.get("snapshot"):
         review["snapshot"] = copy.deepcopy(request["snapshot"])
     if set_aside:
@@ -1502,6 +1510,26 @@ def _unread_source(review: Review, threshold: int | None) -> list[str]:
     return [
         f"> **No source read:** {'reviewer' if len(unread) == 1 else 'reviewers'} {', '.join(unread)} read no file of "
         f"the source beyond the diff of {change}.",
+        "",
+    ]
+
+
+def _unattested(review: Review) -> bool:
+    """Whether nothing in the run attests the record's dispatch: its reviewers were dispatched, not worked inline, on a
+    runtime where no reviewer guard held them, so nothing shows that a reviewer, rather than the orchestrating session,
+    wrote each result. A record written before its runtime was recorded claims neither."""
+    if "runtime" not in review or review.get("dispatch", "inline") == "inline":
+        return False
+    return not guard_runs(review["runtime"], review["dispatch"])
+
+
+def _dispatch_notes(review: Review) -> list[str]:
+    """The note saying the record's dispatch is not attested, when `_unattested` says so."""
+    if not _unattested(review):
+        return []
+    return [
+        f"> **Dispatch not attested:** no reviewer guard ran on {review['runtime']}, so nothing in the run shows "
+        "that a reviewer, rather than the orchestrating session, wrote each result.",
         "",
     ]
 
@@ -2244,20 +2272,23 @@ def _validate_unreviewed(value: object, unavailable: set[str]) -> None:
 def _validate_review(review: dict[str, Any], version: int) -> None:
     """The review's own metadata, up to its adapter."""
     review_fields = {"version", "mode", "reviewed_at", "summary", "verdict", "counts", "adapter"}
-    # Records written before patches, scopes, dispatch modes, or snapshots were recorded omit them, and only a version
-    # 3 record may name the findings flags set aside.
+    # Records written before patches, scopes, dispatch modes, runtimes, or snapshots were recorded omit them, and only a
+    # version 3 record may name the findings flags set aside.
     optional = {
         "coverage",
         "reviewers",
         "patches",
         "scope",
         "dispatch",
+        "runtime",
         "snapshot",
         *(["flagged"] if version >= 3 else []),
     }
     READ.json_object(review, "record.review", required=review_fields, optional=optional)
     if "dispatch" in review:
         READ.one_of(review["dispatch"], "record.review.dispatch", DISPATCH_MODES)
+    if "runtime" in review:
+        READ.one_of(review["runtime"], "record.review.runtime", RUNTIMES)
     if "snapshot" in review:
         _validate_snapshot(review["snapshot"])
     if "reviewers" in review:
@@ -2893,6 +2924,7 @@ def render_markdown(
                 "",
             ]
         )
+    lines.extend(_dispatch_notes(review))
     lines.extend(_diff_notes(review))
     lines.extend(_unread_source(review, unread_source_lines))
     lines.extend(["---", "", "## Summary", "", _summary(review), "", "## Findings", ""])
@@ -2937,7 +2969,12 @@ def render_markdown(
             "| | |",
             "|---|---|",
             f"| **Mode** | {review['mode']} v{review['version']} |",
-            *([f"| **Dispatch** | {review['dispatch']} |"] if "dispatch" in review else []),
+            *(
+                [f"| **Dispatch** | {review['dispatch']}{', not attested' * _unattested(review)} |"]
+                if "dispatch" in review
+                else []
+            ),
+            *([f"| **Runtime** | {review['runtime']} |"] if "runtime" in review else []),
             *([f"| **Snapshot** | {describe_snapshot(review['snapshot'])} |"] if "snapshot" in review else []),
             *(
                 [f"| **Skill audit measured with** | {_cell(describe_measured_with(measured))} |"]

@@ -4,10 +4,10 @@ test_write_refusals.py can fail one that no row of its table drives.
 A place counts when it names `json_writer.JsonWriteRefused` or `json_writer.CONTENT_ERRORS`, on the module or by a name
 imported from it, as `from json_writer import JsonWriteRefused`: an except clause, a `contextlib.suppress`, or a
 module-level tuple of errors an entry point catches, such as an `EXPECTED_ERRORS`. A place is named as reader_scan.py
-names a reader: the function that holds it, a method by `Class.method` and a function nested in another by the
-outermost function, prefixed `tools.` under tools/, `deployer.` under deployer/, and by the module alone under a skill's
-or a repository skill's scripts/ or tests/validation/; a module-level tuple by its own name in place of a function's.
-json_writer itself, which raises the refusal, is left out.
+names a reader: the function that holds it, a method by `Class.method` and a function nested in another by the outermost
+function, prefixed `tools.` under tools/, `deployer.` under deployer/, `tests.` for a validation program directly under
+tests/, and by the module alone under a skill's or a repository skill's scripts/ or tests/validation/; a module-level
+tuple by its own name in place of a function's. json_writer itself, which raises the refusal, is left out.
 
 Limit: a function counts when it names the refusal anywhere, so one that only raises it or tests an error against it,
 as `isinstance(error, JsonWriteRefused)`, counts as a catch too, and test_write_refusals.py fails it until a row
