@@ -297,6 +297,25 @@ class CrossSkillContractTests(unittest.TestCase):
         contract = (REPOSITORY_ROOT / "skills/runtime-compatibility.md").read_text(encoding="utf-8-sig")
         self.assertIn("For `Skill`, use native skill invocation.", contract)
 
+    def test_runtime_compatibility_says_what_a_runtime_without_a_capability_does(self) -> None:
+        # Any program that reads the adapters' folder follows this file, one that never asks before a command, has no
+        # subagents, or is none of the runtimes a skill offers included.
+        contract = (REPOSITORY_ROOT / "skills/runtime-compatibility.md").read_text(encoding="utf-8-sig")
+        rules = {
+            "- A skill's `allowed-tools` list": "It may ask nothing, so where a skill leaves a command to the user's "
+            "approval, have their yes in this conversation before you run it.",
+            "- For `Agent`,": "With no subagents, take the path the skill gives for that; if it gives none, say so and "
+            "stop rather than do their work in this session.",
+            "- When a skill asks which runtime this is,": "any GitHub Copilot surface answers `copilot-cli` when that "
+            "is the Copilot choice offered, and a runtime that is not Claude Code, Codex, or Copilot says so and "
+            "stops, never naming another.",
+        }
+        for opening, rule in rules.items():
+            with self.subTest(rule=opening):
+                lines = [line for line in contract.splitlines() if line.startswith(opening)]
+                self.assertEqual(1, len(lines), lines)
+                self.assertTrue(lines[0].endswith(rule), lines[0])
+
     def test_runtime_compatibility_holds_only_rules_a_shipped_skill_uses(self) -> None:
         # Every Codex and Copilot run of any skill reads this file first, so a rule no shipped skill needs is paid for
         # on every run.
