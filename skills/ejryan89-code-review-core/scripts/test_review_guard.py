@@ -692,8 +692,8 @@ class LeftOutPathTests(GuardFixture):
         self.assertEqual({}, snapshot_manifest.unread_paths(self.source))
         # An exclusion is never assumed: a manifest that cannot be read, or a map that is no path-to-string mapping,
         # raises rather than give fewer unread paths.
-        # A path holding a backslash or a colon, which git allows outside Windows, is refused too: Windows reads either
-        # as a separator, a drive, or a stream, so a reader there could not tell the path it names.
+        # A path holding a backslash or a colon is refused too, unless it is left out as unsafe-path: prepare writes it
+        # no other way.
         for case, fields, named in (
             ("an exclusion reason that is no string", {"excluded_paths": {"assets/logo.png": 1}}, "assets/logo.png"),
             ("exclusions that are no object", {"excluded_paths": ["assets/logo.png"]}, "excluded_paths"),
@@ -721,12 +721,19 @@ class LeftOutPathTests(GuardFixture):
                     snapshot_manifest.unread_paths(self.source)
                 self.assertEqual(
                     f"Source snapshot metadata is invalid: source-snapshot.json.{named} holds a backslash or a colon,"
-                    " which Windows reads as a separator, a drive, or a stream",
+                    " which only an unsafe-path exclusion may",
                     str(raised.exception),
                 )
         (self.source / "source-snapshot.json").write_text("{", encoding="utf-8")
         with self.assertRaises(snapshot_manifest.RuntimeContractError):
             snapshot_manifest.unread_paths(self.source)
+
+    def test_an_unsafe_path_is_unread_as_the_manifest_spells_it(self) -> None:
+        # git allows a backslash and a colon in a name outside Windows, and prepare records such a path whether or not
+        # the pull request changes it, so refusing one would fail every review of a repository that tracks it.
+        left_out = dict.fromkeys(("docs/a:b.md", "docs/a\\b.md", "C:x.md", "docs/a?b.md"), "unsafe-path")
+        write_manifest(self.source, excluded_paths=left_out)
+        self.assertEqual(left_out, snapshot_manifest.unread_paths(self.source))
 
     def test_a_grep_glob_or_a_path_of_the_wrong_kind_is_denied_unlogged(self) -> None:
         # A Grep glob's literal folders are judged as a path below the snapshot, so one that is no string denies the

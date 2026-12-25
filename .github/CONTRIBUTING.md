@@ -286,7 +286,7 @@ Some gates need more than a clone and the validation tools. Run them when you ca
 
 - `runtime-canary`, for a change to skill paths, `allowed-tools`, runtime adapters, or agents. It needs Claude Code, Codex, and Copilot CLI installed and signed in, and each run calls a model.
 - `evaluate-skill`, for a change to a skill's prompt, description, model guidance, or reviewer instructions, each evaluation `change_skill.py gates` owes: the review evaluation of each skill with a review scenario, any but a trigger one, whose `skill_deps` reach a changed skill, and the trigger evaluation of a shipped skill whose description is new or changed. It runs headless Claude Code sessions, so it needs Claude Code signed in, and each run calls models.
-- `audit-skill`, for a skill change. It is a shipped skill, so it runs from a deployment of this suite into your own profile ([Installation](../docs/installation.md)); run from the worktree, it audits the source tree, not the deployed copy. Without a deployment, leave it to the maintainer.
+- `audit-skill`, for each skill whose audit `change_skill.py gates` owes, as [Audit the cost](../.claude/skills/change-skill/SKILL.md#6-audit-the-cost) says. It is a shipped skill, so it runs from a deployment of this suite into your own profile ([Installation](../docs/installation.md)); run from the worktree, it audits the source tree, not the deployed copy. Without a deployment, leave it to the maintainer.
 - The `deployable` workflow, which deploys onto a fresh GitHub-hosted runner. It is dispatched by hand before each release ([Releasing](../docs/releasing.md#before-tagging)), not for each pull request.
 
 By contributing, you agree that your contribution is licensed under the repository's [MIT License](../LICENSE).

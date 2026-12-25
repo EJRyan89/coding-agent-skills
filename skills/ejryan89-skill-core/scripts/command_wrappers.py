@@ -9,7 +9,13 @@ read through these, so they agree on every wrapper and every script a command st
 here too, and a use of one that runs text no reader reads, as `source` or `mapfile -C` does, is a program `unwrapped`
 gives as UNREAD_PROGRAM: validation's command policy refuses the script that holds it, git_subcommands reads it as a
 command that may run any git subcommand, and audit-skill's program reader names it, as each does for any wrapper it
-cannot read.
+cannot read. So is a use of tar, sort, or awk that may start a program (started_program), whose name no reader takes
+from it.
+
+Limits, each a form no repository script writes: sed's `e`, which GNU's build alone has, a compressor tar starts for a
+flag of its own, as -J starts xz, an option GNU tar takes from TAR_OPTIONS, an awk program xargs or find's -exec fills
+in from what it reads, and a program git itself starts, as `git bisect run` or a `!` alias does, are not read as
+starting one.
 """
 
 from __future__ import annotations
@@ -21,6 +27,7 @@ from collections.abc import Mapping
 from bash_syntax import ASSIGNING_BUILTINS, GLOB_TAG
 from executable_locator import program_name
 from option_reader import MACOS_ENV_LETTERS, OptionTable, option_refusal, option_table
+from powershell_commands import UNREAD_WORD
 
 # The commands that run the program a later word names, each with every option it takes, in getopt's spelling as
 # option_table reads it, and read by option_refusal, the one getopt reader: the program is the first word after the
@@ -250,6 +257,46 @@ NOT_READ = {
 }
 
 
+# The options of tar and sort that start a program, in either build's spelling. An abbreviation of a long one is read
+# as it, as getopt reads one, but for a word that is itself another option (WHOLE_OPTIONS).
+STARTING_OPTIONS = {
+    "tar": (
+        "--use-compress-program",
+        "--to-command",
+        "--checkpoint-action",
+        "--info-script",
+        "--new-volume-script",
+        "--rsh-command",
+        "--rmt-command",
+    ),
+    "sort": ("--compress-program",),
+}
+WHOLE_OPTIONS = frozenset({"--checkpoint"})
+# tar's letters that start a program, -I and -F, and those that take a value, so the rest of a dashed bundle is no
+# letter. -H and -L take one in GNU's build alone, so the letters after either are read, which may refuse a GNU value.
+TAR_STARTING_LETTERS = frozenset("IF")
+TAR_VALUED_LETTERS = frozenset("bCfgKNTVX")
+AWKS = frozenset({"awk", "mawk", "nawk"})
+# The parts of an awk program: what ends no operand, a blank, a continued line, or a comment; a string; a name; and a
+# number, an operator `|` must be told from, or any other character.
+AWK_BLANK = re.compile(r"(?:[ \t\r]|\\\r?\n|#[^\n]*+)++")
+AWK_STRING = re.compile(r'"(?:[^"\\\n]|\\.)*+"', re.DOTALL)
+AWK_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|[0-9.]+|\|\||\+\+|--|.", re.DOTALL)
+# A regular expression, up to its closing slash. One whose bracket holds a slash is not matched, since awks differ on
+# whether that slash ends it. Each repeat is possessive, so a hostile program costs one pass.
+AWK_REGEX = re.compile(r"/(?:[^/\\\n\[]|\\.|\[\^?+\]?+(?:[^\]/\\\n]|\\.)*+\])*+/")
+# The keywords a regular expression may follow; after any other name a slash divides.
+AWK_OPERATOR_WORDS = frozenset({"print", "printf", "return", "else", "do", "case"})
+# What a slash may follow both to divide and to open a regular expression, as in `(a) / b` and `if (a) /b/`.
+AWK_DOUBTFUL = frozenset({")", "$", "++", "--", "getline", "in"})
+# Why an awk program only running settles is refused, as a parameter's value or a substitution's output is.
+AWK_UNSETTLED = "runs a program only running settles"
+# What an awk program that starts another holds somewhere, the pipe never as part of `||`.
+AWK_STARTING_TEXT = re.compile(r"system|@|(?<!\|)\|(?!\|)")
+# The awk tokens that start a program, each as a refusal names it.
+AWK_STARTS = {"system": "system()", "|": "a pipe", "@": "gawk's @"}
+
+
 def bash_program(word: str) -> str:
     """The program a Bash command's word names, by its file name without .exe, in lowercase: `/usr/bin/git`, `git.exe`,
     and `Git` are git, as Bash finds them in a folder that ignores case, whichever machine reads the command. Another
@@ -277,11 +324,12 @@ def unwrapped(words: list[str], wrappers: Mapping[str, OptionTable] = COMMAND_WR
     that names no program, and `command` given -v or -V among its own options, alone or in a bundle such as `-pv`,
     which only looks one up; a -v after the program is the program's own. A wrapper option the table does not settle,
     such as an abbreviation, gives one word, UNREAD_PROGRAM and the wrapper with that option, so no word is taken for
-    the program unread, and so does a use of a builtin that runs text no reader reads (builtin_refusal), with why. The
+    the program unread, and so does a use of a builtin that runs text no reader reads (builtin_refusal), or of tar,
+    sort, or awk that may start a program (started_program), with why. The
     first word is read by its file name, as bash_program reads it, so /usr/bin/env and env.exe are env, and a
     refusal names it as written."""
     name, rest = bash_program(words[0]), words[1:]
-    refusal = builtin_refusal([name, *rest])
+    refusal = builtin_refusal([name, *rest]) or started_program(name, rest)
     if refusal is not None:
         return [f"{UNREAD_PROGRAM}{words[0]} {refusal}"]
     if name in OPTION_WRAPPERS:
@@ -345,6 +393,103 @@ def builtin_refusal(words: list[str]) -> str | None:
     if head in ASSIGNING_BUILTINS and any(compound_value(word) for word in rest):
         return COMPOUND_REASON
     return None
+
+
+def started_program(name: str, rest: list[str]) -> str | None:
+    """Why a use of tar, sort, or awk, given its words after its name, may start a program no reader reads, or None:
+    tar or sort given an option that starts one, in tar's old spelling of letters with no dash too, or awk given a
+    program that may (awk_start), or one no reader reads, a file's or one only running settles, or an option but -F
+    and -v. Each is read under a BUILD_PREFIXES prefix too, and tar as bsdtar. A parameter in `rest` is the text it is
+    given as: the command policy and git_subcommands read a command again with each UNREAD_PART, so `awk "$prog"` is
+    refused, and audit-skill's program reader does not, so its git reader reports the need. A stated limit, since no
+    script here writes one: an option word of tar or sort only running settles is read as the literal its text is."""
+    names = {*STARTING_OPTIONS, *AWKS}
+    if name == "bsdtar":
+        name = "tar"
+    elif name not in names and name[:1] in BUILD_PREFIXES and name[1:] in names:
+        name = name[1:]
+    if name in AWKS:
+        return _awk_refusal(rest)
+    if name not in STARTING_OPTIONS:
+        return None
+    for index, word in enumerate(rest):
+        if word == "--":
+            return None
+        if word.startswith("--"):
+            if option := _starting_long(name, word):
+                return option
+        elif name == "tar" and (word.startswith("-") or index == 0):
+            dash = "-" if word.startswith("-") else ""
+            letters = word.removeprefix("-")
+            for place, letter in enumerate(letters, 1):
+                if letter in TAR_STARTING_LETTERS:
+                    return f"{dash}{letter}"
+                # bsdtar's -W takes a long option without its dashes; GNU's takes no value, so the letters go on.
+                value = letters[place:] or " ".join(rest[index + 1 : index + 2])
+                if dash and letter == "W" and value and (option := _starting_long(name, f"--{value}")):
+                    return option
+                if dash and letter in TAR_VALUED_LETTERS:
+                    break
+    return None
+
+
+def _starting_long(name: str, word: str) -> str | None:
+    """The long option a word of tar or sort gives, as written, where it is one of STARTING_OPTIONS or an abbreviation
+    of one, or None."""
+    option = word.split("=", 1)[0]
+    starts = option not in WHOLE_OPTIONS and any(long.startswith(option) for long in STARTING_OPTIONS[name])
+    return option if starts else None
+
+
+def _awk_refusal(rest: list[str]) -> str | None:
+    """Why awk, given its words after its name, may start a program, as started_program says, or None."""
+    index = 0
+    while index < len(rest) and rest[index].startswith("-") and rest[index] != "-":
+        word = rest[index]
+        index += 1
+        if word == "--":
+            break
+        if word[:2] not in {"-F", "-v"}:
+            return word.split("=", 1)[0] if word.startswith("--") else word[:2]
+        index += len(word) == len("-F")
+    return awk_start(rest[index]) if index < len(rest) else None
+
+
+def awk_start(program: str) -> str | None:
+    """Why an awk program may start another, or None: it calls system, pipes to or from a command, or holds gawk's `@`,
+    read past its strings, comments, and regular expressions. One that holds none of the three anywhere starts none,
+    and in one that does, text whose reading is in doubt, a slash that may divide or open a regular expression, or a
+    string or regular expression that does not close, is refused as if it did."""
+    if UNREAD_PART in program or UNREAD_WORD in program:
+        return AWK_UNSETTLED
+    if AWK_STARTING_TEXT.search(program) is None:
+        return None
+    position, previous = 0, "\n"
+    while position < len(program):
+        if blank := AWK_BLANK.match(program, position):
+            position = blank.end()
+            continue
+        if program[position] == '"':
+            part, previous = AWK_STRING.match(program, position), '"'
+        elif program[position] == "/" and not _awk_operand(previous):
+            part, previous = None if previous in AWK_DOUBTFUL else AWK_REGEX.match(program, position), '"'
+        else:
+            part = AWK_TOKEN.match(program, position)
+            previous = part.group() if part is not None else ""
+            if previous in AWK_STARTS:
+                return f"may start a program through {AWK_STARTS[previous]}"
+        if part is None:
+            return "may start a program in text whose reading is in doubt"
+        position = part.end()
+    return None
+
+
+def _awk_operand(token: str) -> bool:
+    """Whether an awk token ends an operand, after which a slash divides: a name but a keyword a regular expression may
+    follow, a number, a string or regular expression, given as its `"`, or a `]`."""
+    if token in AWK_OPERATOR_WORDS or token in AWK_DOUBTFUL:
+        return False
+    return token in {'"', "]"} or token[0].isalnum() or token[0] in "_."
 
 
 def compound_value(word: str) -> bool:

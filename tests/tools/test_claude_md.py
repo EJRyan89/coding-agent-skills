@@ -26,6 +26,7 @@ INSTRUCTIONS = REPOSITORY_ROOT / "CLAUDE.md"
 CODEX_INSTRUCTION_LIMIT = 32768
 # Every document CLAUDE.md points into, named here so that the runner selects this suite when one of them changes.
 POINTED_DOCUMENTS = (
+    ".claude/skills/change-skill/SKILL.md",
     ".github/CONTRIBUTING.md",
     "docs/adding-a-skill.md",
     "docs/design.md",

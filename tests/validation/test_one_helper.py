@@ -25,8 +25,10 @@ import sys
 import tempfile
 import textwrap
 import unittest
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
@@ -1587,7 +1589,11 @@ class RepositoryTests(unittest.TestCase):
             ".github/workflows/reader.yml": f"on: push\njobs:\n  r:\n    steps:\n      - run: grep -E '{pair}'\n",
             "docs/reader.md": f'```python\nPAIR = r"{pair}"\n```\n',
         }
-        self.assertEqual([], self.problems(files))
+        # No module is listed, so the policy says it read nothing rather than passing.
+        self.assertEqual(
+            ["no module this policy reads was read, so the repository name policy could not judge anything"],
+            self.problems(files),
+        )
 
     def test_the_helper_s_own_pattern_is_the_form_the_rule_refuses_elsewhere(self) -> None:
         self.assertTrue(one_helper.spells_owner_and_name(github_remote.OWNER_AND_NAME))
@@ -1745,7 +1751,11 @@ class ReviewIdentityTests(unittest.TestCase):
             ),
             "docs/reader.md": f"```python\nseen[{HEAD}] = record\n```\n",
         }
-        self.assertEqual([], self.problems(files))
+        # No module is listed, so the policy says it read nothing rather than passing.
+        self.assertEqual(
+            ["no module this policy reads was read, so the review identity policy could not judge anything"],
+            self.problems(files),
+        )
 
     def test_the_names_are_the_ones_the_rule_names(self) -> None:
         # Pinned against independent literals: the helper, its reader, the head it refuses as a key, and the allowance.
@@ -2083,3 +2093,60 @@ class TimeTests(unittest.TestCase):
         problems = self.problems({"tools/broken.py": "def f(:\n"})
         self.assertEqual(1, len(problems), problems)
         self.assertTrue(problems[0].startswith("tools/broken.py"), problems)
+
+
+# A policy whose own filter keeps nothing of its listing says it could judge nothing, rather than passing as a clean
+# listing does; the file each row lists is one its policy's filter leaves out, and None lists nothing.
+@pytest.mark.parametrize(
+    ("policy", "kept_out", "line"),
+    [
+        pytest.param(
+            one_helper.closing_reference_problems,
+            "README.md",
+            "no module this policy reads was read, so the closing-reference policy could not judge anything",
+            id="closing reference",
+        ),
+        pytest.param(
+            one_helper.diff_problems,
+            "README.md",
+            "no module this policy reads was read, so the working-tree diff policy could not judge anything",
+            id="working-tree diff",
+        ),
+        pytest.param(
+            one_helper.markdown_escape_problems,
+            "README.md",
+            "no module this policy reads was read, so the Markdown escape policy could not judge anything",
+            id="markdown escape",
+        ),
+        pytest.param(
+            one_helper.repository_problems,
+            "README.md",
+            "no module this policy reads was read, so the repository name policy could not judge anything",
+            id="repository",
+        ),
+        pytest.param(
+            one_helper.review_identity_problems,
+            "README.md",
+            "no module this policy reads was read, so the review identity policy could not judge anything",
+            id="review identity",
+        ),
+        pytest.param(
+            one_helper.snapshot_path_problems,
+            "README.md",
+            "no module this policy reads was read, so the snapshot path policy could not judge anything",
+            id="snapshot path",
+        ),
+        pytest.param(
+            one_helper.status_problems,
+            "README.md",
+            "no module this policy reads was read, so the git status policy could not judge anything",
+            id="status",
+        ),
+    ],
+)
+def test_a_policy_whose_filter_keeps_nothing_of_its_listing_says_so(
+    policy: Callable[[Path, list[Path]], list[str]], kept_out: str | None, line: str, tmp_path: Path
+) -> None:
+    if kept_out is not None:
+        write_fixture_tree(tmp_path, {kept_out: "x = 1\n"})
+    assert policy(tmp_path, [] if kept_out is None else [tmp_path / kept_out]) == [line]

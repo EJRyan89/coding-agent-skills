@@ -82,6 +82,10 @@ Say what is untidy.
 """
 
 
+# File names git tracks outside Windows and Windows reads as a stream or as a file of a folder `a`.
+UNSAFE_NAMES = ("a:b.md", "a\\b.md")
+
+
 def write(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="\n")
@@ -794,6 +798,35 @@ class MeasureTests(SnapshotCase):
         )
         self.assertEqual((0, "SKILLS 1 kept=0 unaudited=1\n"), (code, stdout))
 
+    def test_an_unsafe_path_outside_the_skill_leaves_its_measurement_as_it_is(self) -> None:
+        diff = added_file(self.skill("demo", DEMO), DEMO)
+        measured = self.run_input(diff)
+        self.assertNotIn("UNAUDITED", measured[1])
+        for name in UNSAFE_NAMES:
+            with self.subTest(name=name):
+                self.output.unlink()
+                self.manifest(excluded={f"docs/{name}": "unsafe-path"})
+                self.assertEqual(measured, self.run_input(diff))
+
+    def test_an_unsafe_path_the_change_adds_to_a_skill_leaves_the_skill_unaudited_naming_it(self) -> None:
+        # Its name decides where nothing is read, so it must never read as a skill measured in full.
+        path = self.skill("demo", DEMO)
+        for name in UNSAFE_NAMES:
+            with self.subTest(name=name):
+                unsafe = f"skills/demo/references/{name}"
+                self.manifest(excluded={unsafe: "unsafe-path"})
+                code, written, _ = self.run_input(added_file(path, DEMO) + added_file(unsafe, "Run it.\n"))
+                self.assertEqual(0, code)
+                self.assertEqual(
+                    f"REFUSED {json.dumps(unsafe)}: a path that could name a file outside the snapshot, so no skill it "
+                    "belongs to was measured; judge it from the diff\nSKILL skills/demo added\n"
+                    + "".join(
+                        f"UNAUDITED skills/demo {command}: {unsafe} unsafe-path\n"
+                        for command in ("inventory", "tools", "scan")
+                    ),
+                    written,
+                )
+
     def test_a_failed_measurement_leaves_that_skill_unaudited_and_measures_the_next(self) -> None:
         broken = "---\nname: broken\n"
         first = self.skill("broken", broken)
@@ -1281,7 +1314,7 @@ class EntryPointTests(SnapshotCase):
         self.assertTrue(stdout.startswith("FAILED RuntimeContractError: "), stdout)
         self.assertFalse(self.output.exists())
 
-    def test_a_manifest_path_holding_a_colon_fails_the_review(self) -> None:
+    def test_a_manifest_path_holding_a_colon_left_out_for_a_reason_no_snapshot_gives_it_fails_the_review(self) -> None:
         self.manifest(excluded={"skills/demo/a:b.md": "big"})
         code, stdout = self.main(self.environment(changed_file("docs/readme.md", "x\n", {1})))
         self.assertEqual(2, code)

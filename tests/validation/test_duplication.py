@@ -2132,3 +2132,25 @@ def test_two_loops_that_iterate_each_other_s_names_end_and_are_read_as_before(tm
         "skills/alpha/scripts/alpha.py:8 tests containment with a startswith of a folder and its separator; call "
         "ejryan89-skill-core's path_containment, the one containment test, or state why in CONTAINMENT_ALLOWED"
     ]
+
+
+# A policy whose own filter keeps nothing of its listing says it could judge nothing, rather than passing as a clean
+# listing does; the file each row lists is one its policy's filter leaves out, and None lists nothing.
+@pytest.mark.parametrize(
+    ("policy", "kept_out", "line"),
+    [
+        pytest.param(
+            duplication.containment_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the containment policy could not judge "
+            "anything",
+            id="containment",
+        ),
+    ],
+)
+def test_a_policy_whose_filter_keeps_nothing_of_its_listing_says_so(
+    policy: Callable[[Path, list[Path]], list[str]], kept_out: str | None, line: str, tmp_path: Path
+) -> None:
+    if kept_out is not None:
+        write_fixture_tree(tmp_path, {kept_out: "x = 1\n"})
+    assert policy(tmp_path, [] if kept_out is None else [tmp_path / kept_out]) == [line]

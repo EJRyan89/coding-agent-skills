@@ -1705,6 +1705,16 @@ class SkillAuditConditionTests(SuiteConditionFixture):
         self.assertIn(f"UNAUDITED skills/demo listing: {self.SCENARIO} not fetched", given)
         self.assertEqual([], [line for line in given if line.startswith(("NO_TRIGGER_SCENARIO", "TRIGGER_SCENARIO"))])
 
+    def test_an_unchanged_file_with_an_unsafe_path_fails_no_review(self) -> None:
+        # git tracks both names on macOS and Linux, and the snapshot records each it leaves out, changed or not.
+        for name in ("docs/a:b.md", "docs/a\\b.md"):
+            with self.subTest(name=name):
+                kept = {**self.METADATA, **files({name: b"Notes.\n"})}
+                ready = self.prepare_skill_change(files({"skills/demo/SKILL.md": self.UNSCOPED}), kept=kept)
+                given = self.given(ready)
+                self.assertIn("UNSCOPED_ALLOWED Bash(*)", given)
+                self.assertEqual([], [line for line in given if line.startswith("UNAUDITED")])
+
     def test_the_longest_close_the_input_writes_is_one_core_accepts_as_stated(self) -> None:
         # review_input.py cuts its CLOSED line to its bound, as for a skill deep in an agent folder, and core refuses a
         # close longer than its own bound as unstated, failing the review: the two bounds are one contract.

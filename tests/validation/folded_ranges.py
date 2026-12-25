@@ -41,6 +41,7 @@ from validation_support import (
     REPOSITORY_ROOT,
     CallableResolver,
     call_argument,
+    nothing_read,
     python_trees,
     repository_files,
     scope_problems,
@@ -289,7 +290,7 @@ def folded_range_problems(root: Path, files: list[Path]) -> list[str]:
     entry that sanctions nothing; or, alone, that no file was read or that the private reader has changed."""
     read = read_modules(root, files)
     if not read:
-        return ["no Python file was read, so the folded range policy could not judge anything"]
+        return [nothing_read("Python file", "folded range")]
     problems: list[str] = []
     try:
         check_reader()

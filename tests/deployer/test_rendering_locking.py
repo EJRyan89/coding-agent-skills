@@ -237,7 +237,7 @@ class RenderedExecutableTests(DeployerTestCase):
             result = self.deploy_fails(
                 "--all", pattern=r"alpha/scripts/Notes\.txt and alpha/scripts/notes\.txt name one file"
             )
-        self.assertIn(render.FOLDED_PATHS_REMEDY, result.output)
+        self.assertIn("no two names differ only in letter case, then rerun.", result.output)
         # Refused before staging or the journal's first write, on a file system that folds case and one that does not.
         self.assertEqual([], written)
         paths = Paths(self.source, self.home)
