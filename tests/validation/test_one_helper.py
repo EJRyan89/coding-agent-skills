@@ -12,7 +12,8 @@ name it judged with unsafe_snapshot_name itself, and passes on one that judges i
 repository-name rule fails on a module other than github_remote.py that spells an owner/name pattern with its own
 copy of the repository characters, and passes on one that builds the pattern on the helper's. The review-identity rule
 fails on a module other than review_records.py that keys reviews by a record's head, and passes on one that keys them by
-review_identity.
+review_identity. The time rule fails on a module other than calendar_date.py that reads a written date or time itself,
+and passes on one that reads it through the helper.
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ from one_helper import (
     SAMPLE_REFERENCES,
     SNAPSHOT_HELPER,
     STATUS_HELPER,
+    TIME_HELPER,
     closing_reference_problems,
     diff_problems,
     error_attributes,
@@ -61,6 +63,7 @@ from one_helper import (
     review_identity_problems,
     snapshot_path_problems,
     status_problems,
+    time_problems,
 )
 from validation_support import REPOSITORY_ROOT, write_fixture_tree
 
@@ -1937,6 +1940,144 @@ class MarkdownEscapeTests(unittest.TestCase):
         self.assertEqual("&#32;a &#124; b", written)
         self.assertEqual(["&#32;", "&#124;"], one_helper.MARKDOWN_ESCAPE.findall(written))
         self.assertEqual(["\\|"], one_helper.MARKDOWN_ESCAPE.findall("a \\| b"))
+
+    def test_a_module_that_does_not_parse_is_named(self) -> None:
+        problems = self.problems({"tools/broken.py": "def f(:\n"})
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(problems[0].startswith("tools/broken.py"), problems)
+
+
+# Each form the time rule refuses, once in its scope `read`: a parser of datetime's classes or of time's, however the
+# module imports it, called or handed on.
+REFUSED_TIMES = {
+    "a time": "from datetime import datetime\n\n\ndef read(text):\n    return datetime.fromisoformat(text)\n",
+    "a date": "from datetime import date\n\n\ndef read(text):\n    return date.fromisoformat(text[:10])\n",
+    "a time of day": "from datetime import time\n\n\ndef read(text):\n    return time.fromisoformat(text)\n",
+    "through the module": "import datetime\n\n\ndef read(text):\n    return datetime.date.fromisoformat(text)\n",
+    "under an alias": "import datetime as dt\n\n\ndef read(text):\n    return dt.datetime.fromisoformat(text)\n",
+    "a class under an alias": (
+        "from datetime import datetime as moment\n\n\ndef read(text):\n    return moment.fromisoformat(text)\n"
+    ),
+    "a format": 'from datetime import datetime\n\n\ndef read(text):\n    return datetime.strptime(text, "%Y")\n',
+    "time's strptime": 'import time\n\n\ndef read(text):\n    return time.strptime(text, "%Y")\n',
+    "strptime imported from time": 'from time import strptime\n\n\ndef read(text):\n    return strptime(text, "%Y")\n',
+    "strptime imported under an alias": (
+        'from time import strptime as parsed\n\n\ndef read(text):\n    return parsed(text, "%Y")\n'
+    ),
+    "imported in the scope": "def read(text):\n    import datetime\n\n    return datetime.date.fromisoformat(text)\n",
+    "handed on": "from datetime import date\n\n\ndef read(texts):\n    return list(map(date.fromisoformat, texts))\n",
+    "through an instance's class": "def read(now, text):\n    return type(now).fromisoformat(text)\n",
+}
+# Each form the rule passes: the helper's readers, and a date or a time built or written without reading text.
+PASSED_TIMES = {
+    "the helper's readers": (
+        "import calendar_date\n\n\ndef read(text):\n"
+        "    return calendar_date.parse(text), calendar_date.utc_moment(text), calendar_date.required_moment(text)\n"
+    ),
+    "a time written": (
+        "from datetime import UTC, datetime\n\n\ndef stamp():\n    return datetime.now(UTC).isoformat()\n"
+    ),
+    "a time formatted": 'def label(moment):\n    return moment.strftime("%Y-%m")\n',
+    "a time from seconds": (
+        "from datetime import UTC, datetime\n\n\ndef read(seconds):\n    return datetime.fromtimestamp(seconds, UTC)\n"
+    ),
+    "a name spelled alike": "def read(strptime, text):\n    return strptime(text)\n",
+}
+SANCTIONED_TIME = (
+    'TIME_READ_ALLOWED = {"read": "a reason"}\n\n\ndef read(kind, text):\n    return kind.fromisoformat(text)\n'
+)
+
+
+class TimeTests(unittest.TestCase):
+    def problems(self, files: Mapping[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_fixture_tree(root, dict(files))
+            return time_problems(root, [root / name for name in files])
+
+    def test_each_refused_form_fails(self) -> None:
+        for name, text in REFUSED_TIMES.items():
+            with self.subTest(name):
+                problems = self.problems({"skills/x/scripts/reader.py": text})
+                self.assertEqual(1, len(problems), problems)
+                self.assertIn(" read reads a written date or time with ", problems[0])
+                self.assertIn(f"read it through {TIME_HELPER}", problems[0])
+
+    def test_each_passed_form_passes(self) -> None:
+        for name, text in PASSED_TIMES.items():
+            with self.subTest(name):
+                self.assertEqual([], self.problems({"skills/x/scripts/reader.py": text}))
+
+    def test_a_refusal_names_the_module_line_scope_and_parser(self) -> None:
+        for form, parser in (("a time", "fromisoformat"), ("strptime imported under an alias", "strptime")):
+            with self.subTest(form):
+                problems = self.problems({"tools/reader.py": REFUSED_TIMES[form]})
+                self.assertEqual(1, len(problems), problems)
+                self.assertTrue(
+                    problems[0].startswith(f"tools/reader.py:5 read reads a written date or time with {parser};"),
+                    problems,
+                )
+
+    def test_the_helper_and_suites_are_not_read(self) -> None:
+        reader = REFUSED_TIMES["a time"]
+        problems = self.problems(
+            {TIME_HELPER: reader, "skills/x/scripts/test_reader.py": reader, "skills/x/scripts/reader.py": reader}
+        )
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(problems[0].startswith("skills/x/scripts/reader.py:5 read reads"), problems)
+
+    def test_an_allowance_beside_the_code_sanctions_its_scope_and_one_that_holds_nothing_fails(self) -> None:
+        self.assertEqual([], self.problems({"tools/reader.py": SANCTIONED_TIME}))
+        stale = SANCTIONED_TIME.replace('{"read": "a reason"}', '{"read": "a reason", "g": "a reason"}')
+        self.assertEqual(
+            ["tools/reader.py: TIME_READ_ALLOWED allows g, which holds nothing it sanctions; remove the entry"],
+            self.problems({"tools/reader.py": stale}),
+        )
+        blank = SANCTIONED_TIME.replace('"a reason"', '" "')
+        self.assertEqual(
+            ["tools/reader.py: TIME_READ_ALLOWED must map each function, class, or assignment to its reason"],
+            self.problems({"tools/reader.py": blank})[:1],
+        )
+
+    def test_each_stated_limit_reads_as_its_docstring_says(self) -> None:
+        limits = {
+            # A parser reached by its name as a string is not read.
+            "getattr": (
+                'from datetime import date\n\n\ndef read(text):\n    return getattr(date, "fromisoformat")(text)\n'
+            ),
+            # A date or a time read by hand, from a match's groups or a slice, is not read.
+            "a match's groups": (
+                "import re\nfrom datetime import date\n\n\ndef read(text):\n"
+                '    return date(*map(int, re.findall("[0-9]+", text)))\n'
+            ),
+            "a slice": 'def read(record):\n    return record["reviewed_at"][:10]\n',
+            # A name bound more than once stands for no one function.
+            "a name bound twice": (
+                "try:\n    from time import strptime\nexcept ImportError:\n    strptime = None\n\n\n"
+                'def read(text):\n    return strptime(text, "%Y")\n'
+            ),
+        }
+        for name, text in limits.items():
+            with self.subTest(name):
+                self.assertEqual([], self.problems({"tools/reader.py": text}))
+
+    def test_a_script_a_workflow_and_a_markdown_fence_are_not_read(self) -> None:
+        files = {
+            "skills/x/scripts/reader.sh": "python3 -c \"import datetime; datetime.date.fromisoformat('$1')\"\n",
+            ".github/workflows/reader.yml": "on: push\njobs:\n  r:\n    steps:\n      - run: date.fromisoformat\n",
+            "docs/reader.md": "```python\ndate.fromisoformat(text)\n```\n",
+        }
+        self.assertEqual([], self.problems(files))
+
+    def test_every_module_s_refusals_are_reported(self) -> None:
+        reader = REFUSED_TIMES["a time"]
+        problems = self.problems({"tools/first.py": reader, "tools/second.py": reader})
+        self.assertEqual(["tools/first.py:5", "tools/second.py:5"], sorted(problem.split()[0] for problem in problems))
+
+    def test_the_names_are_the_ones_the_rule_names(self) -> None:
+        # Pinned against independent literals: the helper and the allowance.
+        self.assertEqual("skills/ejryan89-skill-core/scripts/calendar_date.py", TIME_HELPER)
+        self.assertEqual("TIME_READ_ALLOWED", one_helper.TIME_ALLOWANCE)
 
     def test_a_module_that_does_not_parse_is_named(self) -> None:
         problems = self.problems({"tools/broken.py": "def f(:\n"})

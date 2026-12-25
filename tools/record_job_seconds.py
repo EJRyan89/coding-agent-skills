@@ -59,11 +59,12 @@ import statistics
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import atomic_file
+import calendar_date
 import json_writer
 import whole_number
 from github_client import GitHubClient, GitHubError, subprocess_runner
@@ -333,12 +334,12 @@ def listed_runs(client: GitHubClient, arguments: Sequence[str], limit: int) -> l
 
 
 def _moment(value: object, path: str) -> datetime:
-    """A time as GitHub's API writes one, `2026-12-25T10:00:00Z`."""
+    """A time as GitHub's API writes one, with its offset."""
     text = READ.string(value, path)
-    try:
-        return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-    except ValueError:
-        raise READ.fail(path, "a time as YYYY-MM-DDTHH:MM:SSZ", repr(text)) from None
+    found = calendar_date.utc_moment(text, offset_required=True)
+    if found is None:
+        raise READ.fail(path, calendar_date.MOMENT_WITH_OFFSET, repr(text))
+    return found
 
 
 def run_legs(client: GitHubClient, run: int) -> tuple[list[Leg], str]:

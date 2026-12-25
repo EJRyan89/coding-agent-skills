@@ -1,6 +1,6 @@
 """Each concept read in one helper is read only through it: the place lookups, closing references, a
 checkout's status, a checkout's changes against a commit, a pull request's files, a repository path read from a
-snapshot, an owner/name pattern, a review's identity, and a Markdown escape.
+snapshot, an owner/name pattern, a review's identity, a Markdown escape, and a written date or time.
 
 Outside review passes kept finding one concept implemented twice, with one copy fixed and the other left behind. The
 duplication policy catches a copied definition, not a concept implemented again with other code, so this policy holds
@@ -218,6 +218,20 @@ tests/validation/test_one_helper.py shows:
 - A replacement built by an operator or an f-string's filled-in name, as `"&#%d;" % 124`, `"\\\\" + "|"`, or
   `f"{PIPE}"`, is not read.
 - A mapping given to a `maketrans` or `translate` method through a name, a module-level one included, is not read.
+- A Bash or PowerShell script, a workflow, and a Markdown fence are not read.
+
+Written dates and times. ejryan89-skill-core's calendar_date.py is the one reader of a date or a time a script did not
+write: each reader there takes one form, whatever the interpreter, and gives a time in UTC. `fromisoformat` alone also
+reads a week date and the basic form, which a slice of the text's first ten characters then reads as another day or
+none, and leaves each caller to decide what a time with no offset means. In every non-test module ruff formats but the
+helper, it fails an attribute named `fromisoformat` or `strptime`, which datetime's classes and `time` have, called or
+handed on, and a name the module's imports resolve to `time.strptime`. A module states why a scope reads one itself in a
+module-level TIME_READ_ALLOWED = {scope: reason}, as a class's own method of either name must; an entry that sanctions
+nothing, or one with no reason, fails. Its stated limits, each one a fixture in tests/validation/test_one_helper.py
+shows:
+- A parser reached by its name as a string, as `getattr(date, "fromisoformat")`, is not read, and neither is one
+  imported under a name the module binds more than once.
+- A date or a time read by hand, from a match's groups or a slice of the text, is not read.
 - A Bash or PowerShell script, a workflow, and a Markdown fence are not read.
 """
 
@@ -1444,6 +1458,54 @@ def markdown_escape_problems(root: Path, files: Iterable[Path] | None = None) ->
     return problems
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Written dates and times
+
+TIME_HELPER = "skills/ejryan89-skill-core/scripts/calendar_date.py"
+TIME_ALLOWANCE = "TIME_READ_ALLOWED"
+# The parsers of a written date or time: the methods of datetime's classes, and time's strptime, which a module may
+# also import by its name.
+TIME_PARSERS = frozenset({"fromisoformat", "strptime"})
+TIME_FUNCTION = "time.strptime"
+READ_TIME = f"read it through {TIME_HELPER}, or state why in {TIME_ALLOWANCE}; see {POLICY}"
+
+
+def _time_parser(node: ast.AST, resolver: CallableResolver) -> str | None:
+    """The parser of a written date or time a node names, or None."""
+    if isinstance(node, ast.Attribute):
+        return node.attr if node.attr in TIME_PARSERS else None
+    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and resolver.name(node) == TIME_FUNCTION:
+        return TIME_FUNCTION.rsplit(".", 1)[1]
+    return None
+
+
+def module_time_problems(name: str, tree: ast.Module) -> list[str]:
+    """Each parser of a written date or time a module names, as its line and its refusal, that the module's
+    TIME_READ_ALLOWED does not sanction, and each entry of it that sanctions nothing."""
+    resolver = CallableResolver(tree)
+    found = [
+        (getattr(node, "lineno", 0), scope, f"{scope} reads a written date or time with {parser}; {READ_TIME}")
+        for node, scope in scoped_nodes(tree.body)
+        if (parser := _time_parser(node, resolver)) is not None
+    ]
+    return sanctioned_problems(name, tree, TIME_ALLOWANCE, found)
+
+
+def time_modules(root: Path, files: Iterable[Path]) -> list[Path]:
+    """The modules the time rule reads: every non-test module ruff formats but the helper."""
+    return [root / name for name in formatted_modules(root, list(files)) if name != TIME_HELPER]
+
+
+def time_problems(root: Path, files: Iterable[Path] | None = None) -> list[str]:
+    """Report each parser of a written date or time a module other than the helper names that it does not sanction,
+    and each sanction that holds nothing."""
+    listed = repository_files(root) if files is None else list(files)
+    problems: list[str] = []
+    for _, name, tree in python_trees(time_modules(root, listed), root, problems):
+        problems += module_time_problems(name, tree)
+    return problems
+
+
 class OneHelperPolicies(unittest.TestCase):
     def test_every_path_to_a_place_lookup_treats_any_git_error_as_an_unknown_place(self) -> None:
         self.assertEqual([], place_lookup_problems(REPOSITORY_ROOT))
@@ -1485,6 +1547,15 @@ class OneHelperPolicies(unittest.TestCase):
 
     def test_markdown_is_escaped_only_by_its_one_helper(self) -> None:
         self.assertEqual([], markdown_escape_problems(REPOSITORY_ROOT))
+
+    def test_a_written_date_or_time_is_read_only_through_its_one_helper(self) -> None:
+        self.assertEqual([], time_problems(REPOSITORY_ROOT))
+
+    def test_the_time_rule_reads_every_module_its_rule_speaks_of(self) -> None:
+        listed = repository_files(REPOSITORY_ROOT)
+        modules = formatted_modules(REPOSITORY_ROOT, listed)
+        read = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in time_modules(REPOSITORY_ROOT, listed)]
+        self.assertEqual([], scope_problems("the time rule", modules, read, {TIME_HELPER: "the one helper itself"}))
 
     def test_the_pull_files_snapshot_path_repository_review_identity_and_markdown_escape_rules_read_every_module(
         self,

@@ -42,6 +42,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Any, NamedTuple, TextIO
 
+import calendar_date
 import json_reader
 from github_client import GitHubClient, GitHubError
 from typed_fields import FieldError, FieldReader
@@ -102,12 +103,9 @@ def pull_request(environment: Mapping[str, str]) -> PullRequest:
 def moment(value: object, path: str) -> datetime:
     """A time GitHub writes, an ISO 8601 text with its offset."""
     text = READ.string(value, path)
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError as error:
-        raise READ.fail(path, "an ISO 8601 time", f"string {text!r}") from error
-    if parsed.tzinfo is None:
-        raise READ.fail(path, "an ISO 8601 time with its offset", f"string {text!r}")
+    parsed = calendar_date.utc_moment(text, offset_required=True)
+    if parsed is None:
+        raise READ.fail(path, calendar_date.MOMENT_WITH_OFFSET, f"string {text!r}")
     return parsed
 
 

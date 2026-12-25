@@ -990,6 +990,7 @@ def test_a_leg_github_says_started_before_it_was_created_waited_for_nothing(tmp_
     [
         ({"created_at": None}, "created_at"),
         ({"started_at": "2026-12-25"}, "started_at"),
+        ({"started_at": "2026-12-25T10:01:00"}, "started_at"),
         ({"completed_at": "2026-12-25T10:61:00Z"}, "completed_at"),
         ({"name": 3}, "name"),
     ],

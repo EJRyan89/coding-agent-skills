@@ -147,6 +147,7 @@ How to read a table:
 - **Required** is `yes` (always present), `no` (may be absent), `with X` (may be absent only together with `X`), or `when ...` (required in the case it names, and may be absent otherwise).
 - **One of** in a field's meaning lists every value it may have, besides `null` when its type allows null.
 - A validated object rejects any field its table does not list. A field whose meaning says what it is keyed by is an object of named entries rather than of fixed fields.
+- A time **in the time form** is what ejryan89-skill-core's `calendar_date.py` reads: `YYYY-MM-DD` alone, its midnight, or followed by `T` or one space and `HH:MM`, optionally `:SS` with an optional `.` fraction, then optionally `Z` or an offset as `+HH:MM` or `-HH:MM`, in ASCII digits. One with no offset is UTC. Any other form, such as `20260131T100000Z`, a week date, an hour with no minutes, `+0000`, or hour 24, is refused, naming the value.
 - Paths are repository-relative POSIX paths: no leading `/`, no `\`, and no `..` part. Absolute paths take the platform's form: drive-letter paths on Windows, and elsewhere POSIX paths from one leading `/`, neither a filesystem root. Hashes are lowercase hexadecimal, 40 or 64 characters for a commit, 64 for SHA-256.
 - The validators in `ejryan89-code-review-core` and `validate_tracker_record` in `update_pr_dashboard.py`, which together hold every format before the [Insights report](#insights-report), read a field's type through the one typed-field reader, `typed_fields.py` in ejryan89-skill-core, by these kinds: `string` (not blank, unless its meaning allows an empty one), `repository_path` (a repository file's path as git names it: any string but an empty one, a blank one included, which these fields are read as, whatever their tables' type says: a finding's `path` in a specialist result, an adapter result, and a record; the keys of a record's `review.patches`, `review.coverage.unreviewed_files`, and `review.adapter.source_hashes`; a record's `review.coverage.unavailable_sources` and `review.coverage.uncovered_files`, and a run's `uncovered_files`; the source snapshot manifest's paths and extracted-document keys; and `fixture-pull.threads[].path`), `integer` (never `true` or a float such as `1.0`), `number` (finite), `boolean`, `hex_digest` (the hashes above), `one_of` (the values **One of** lists), `array`, `json_object` (with the fields its table lists), `optional` (a type that allows `null`), and `either` (several types joined by `or`). A value of another kind is refused as `<path> must be <expected>, found <what it is>`, the path starting with the format's name from its table's heading, as in `config.repositories.owner/repo.reviewer.id`. `review-insights` checks the types in the insights report and the synthesis result, with messages of its own.
 
@@ -621,7 +622,7 @@ A review version's JSON record, the archive's source of truth, validated by `val
 | --- | --- | --- | --- |
 | `version` | integer | yes | This version, counting from 1 per pull request. A version is never overwritten. |
 | `mode` | string | yes | One of `initial` or `re-review`. |
-| `reviewed_at` | string | yes | When it was recorded, as an ISO 8601 time. |
+| `reviewed_at` | string | yes | When it was recorded, as an ISO 8601 time in the time form. |
 | `summary` | string | yes | The reviewer's summary. |
 | `verdict` | string | yes | One of `APPROVED`, `APPROVED_WITH_FLAGGED`, `CHANGES_REQUESTED`, or `INCOMPLETE`. `INCOMPLETE` needs `coverage.unavailable_sources` or, in a record of version `4` or later, a reviewer that reviews files whose `diff_read` leaves a line unread, and `APPROVED_WITH_FLAGGED` needs `flagged`. |
 | `counts` | object | yes | Keyed by severity: `MUST_FIX`, `SHOULD_FIX`, and `SUGGESTION`, each the number of this review's findings of that severity. |
@@ -860,7 +861,7 @@ The code a finding is about, when a specialist whose manifest sets `cites` raise
 
 ### Flag store
 
-The flag store shared by `flag-review-finding` and `review-insights`, validated by `validate_store` in `review_flags.py` whenever it is read or written. A version 1 store is read as version 3 with no review versions or review hashes, and a version 2 store as version 3 with no review hashes, so their flags set no finding aside until they are added again. A store is read only up to 4194304 bytes (4 MiB), so a change that would write a larger one is refused and leaves the store as it was. `add`, `edit`, and `resolve` refuse a store, named by `--store` or `CODE_REVIEW_FLAGS`, inside a skills directory (this suite's own, `~/.claude/skills`, or `~/.agents/skills`) before anything is written, the lock's folder beside it included, as does a `review-insights` decision that would resolve flags in it.
+The flag store shared by `flag-review-finding` and `review-insights`, validated by `validate_store` in `review_flags.py` whenever it is read or written. A version 1 store is read as version 3 with no review versions or review hashes, and a version 2 store as version 3 with no review hashes, so their flags set no finding aside until they are added again. One invalid flag refuses the whole store, so none is dropped unseen; a refusal of a flag's time names the flag, the value, and the form to write in its place. A store is read only up to 4194304 bytes (4 MiB), so a change that would write a larger one is refused and leaves the store as it was. `add`, `edit`, and `resolve` refuse a store, named by `--store` or `CODE_REVIEW_FLAGS`, inside a skills directory (this suite's own, `~/.claude/skills`, or `~/.agents/skills`) before anything is written, the lock's folder beside it included, as does a `review-insights` decision that would resolve flags in it.
 
 #### Flag store (`flag-store`)
 
@@ -876,8 +877,8 @@ The flag store shared by `flag-review-finding` and `review-insights`, validated 
 | --- | --- | --- | --- |
 | `id` | string | yes | `RF-` and six digits, unique. |
 | `status` | string | yes | One of `open` or `resolved`. |
-| `created_at` | string | yes | When it was added, as an ISO 8601 time. |
-| `resolved_at` | string or null | yes | When it was resolved, as an ISO 8601 time; null while open. |
+| `created_at` | string | yes | When it was added, as an ISO 8601 time in the time form. |
+| `resolved_at` | string or null | yes | When it was resolved, as an ISO 8601 time in the time form; null while open. |
 | `repository` | string or null | yes | The `owner/repo` it is about, or null. |
 | `pull_number` | integer or null | yes | The pull request it is about, or null. `flag-review-finding add` writes one only with its `repository`; an older flag's pull request without one loads and links to nothing. |
 | `review_version` | integer or null | yes | The review version its finding is in, which needs `pull_number`; or null. `flag-review-finding add` writes one only with its `finding_id`; an older flag's review version without one loads and links to nothing. |
@@ -1095,7 +1096,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `decision` | string | yes | One of `accepted`, `rejected`, or `deferred`. |
-| `decided_at` | string | yes | When it was recorded, as an ISO 8601 time. |
+| `decided_at` | string | yes | When it was recorded, as an ISO 8601 time. Its form is not checked when read. |
 | `note` | string or null | yes | The user's reason, or null. |
 | `resolved_flags` | array | yes | The flags this decision resolved. A decision is written before its flags are resolved, and rewritten to list only those resolved when the flag store fails partway. |
 
@@ -1118,7 +1119,7 @@ The report `review-insights report` writes to `<summary_root>/<set>/<start>--<en
 | `prompt` | string or null | yes | The prompt file, in the synthesis's run under the temporary directory, which is removed once a result is recorded or a later report stages another; null when skipped. |
 | `result` | string or null | yes | The one result file `synthesize` records, in the same run; null when skipped. |
 | `previous_report` | string or null | yes | The previous period's report the input compares with, or null. |
-| `recorded_at` | string or null | yes | When the result was recorded, as an ISO 8601 time; null until then. |
+| `recorded_at` | string or null | yes | When the result was recorded, as an ISO 8601 time; null until then. Its form is not checked when read. |
 | `themes` | array | yes | The recorded result's themes; empty until one is recorded. |
 | `mistakes` | array | yes | The recorded result's mistakes. |
 | `persistent_patterns` | array | yes | The recorded result's persistent patterns. |

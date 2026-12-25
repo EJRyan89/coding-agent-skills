@@ -458,7 +458,8 @@ or removed fails validation until its pattern follows it.
   `deployer.journal:finish_backup`, the one rule a committed run's finalization and its recovery settle a backup by,
   and `review_config:REPOSITORY`, the one rule of a repository identity the mute and pull-key patterns are built
   on, and the adapter schema's repository pattern is probed against, and `markdown_sections:find_fences`, the one
-  reader of a Markdown fence, and `tools.stale_lines:report`, the one stale-file line of the tools that regenerate a
+  reader of a Markdown fence, `calendar_date:utc_moment` and `calendar_date:parse`, the one readers of a written time
+  and date, and `tools.stale_lines:report`, the one stale-file line of the tools that regenerate a
   file.
   A module more than one part of the repository needs moves to skill-core.
 - **Guard:** `tests/deployer/test_backup_settlement.py::SettlementTests`, which runs each backup through both paths,
@@ -475,6 +476,7 @@ or removed fails validation until its pattern follows it.
   function returns, an unpacking, and a range spelled another way that no re call in its module is given are
   stated limits,
   `tests/validation/python_checks.py::PythonChecksPolicies::test_json_reader_is_the_one_parse_of_json`,
+  `tests/validation/one_helper.py::OneHelperPolicies::test_a_written_date_or_time_is_read_only_through_its_one_helper`,
   `tests/validation/skill_grants.py::SkillGrantsPolicies::test_skill_markdown_names_every_status_line_its_scripts_print`,
   `tests/validation/workflows.py::WorkflowsPolicies::test_deployable_workflow_answers_every_prompt_configure_declares_in_every_job`,
   `tests/code-review/test_format_contract.py::test_the_threat_model_rows_name_each_file_the_analyzer_inventory_parses`,
@@ -498,7 +500,8 @@ or removed fails validation until its pattern follows it.
   a live step and its recovery, such as a run's finalization and the completion of an interrupted one, each deciding
   in its own code what becomes of the same state on disk; a repository walk through `file_presence.matching` or
   `os.walk` with a skip set of its own, rather than `folder_walk.walk_files`.
-- **Examples:** #1349, #1477, #1495, #1596, #1679, #2219, #2295, #2296, #2701, #2718, #2734, #2738, #2748, #2775, #2832
+- **Examples:** #1349, #1477, #1495, #1596, #1679, #2219, #2295, #2296, #2701, #2718, #2734, #2738, #2748, #2775, #2832,
+  #3242
 
 ### A promise in prose is held where its reader reads it
 
