@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-cor
 import ctypes_bindings
 import file_presence
 import json_writer
+import module_closure
 import private_folder
 import skill_roots
 import whole_number
@@ -50,7 +51,7 @@ from git_client import (
 )
 from github_client import GitHubClient, GitHubError, replace_undecodable
 from github_remote import github_repository
-from link_probe import is_link_or_junction
+from link_probe import is_link_or_junction, is_plain_file
 from path_containment import posix_within, relative_within, resolved_path, strictly_resolved_path, within
 from review_binaries import BinaryFacts
 from review_config import (
@@ -272,6 +273,13 @@ SUITE_REFERENCES = Path(__file__).resolve().parents[1] / "references"
 # The other files of the suite's references a suite profile's reviewer reads beside the profile, as the profile names
 # them, each hashed with it under its `suite:` reference, the path below the references folder.
 SUITE_PROFILE_FILES = {"skill-audit": ("skill-audit/judgment.md", "skill-audit/delegation-and-model.md")}
+# The skills whose modules a suite condition's owner imports, in the order its scripts put their folders first on
+# sys.path, each found beside this skill: this skill's own scripts, then ejryan89-skill-core's, the folder this skill
+# imports its own from. The record names their modules beside the owner's scripts.
+SUITE_CORES = (
+    ("ejryan89-code-review-core", Path(__file__).resolve().parent),
+    ("ejryan89-skill-core", module_closure.SCRIPTS),
+)
 
 
 class SuiteCondition(NamedTuple):
@@ -280,10 +288,11 @@ class SuiteCondition(NamedTuple):
     `owner` is the skill that ships it, which this skill cannot import, since the owner depends on it: the run starts
     `entry` from the owner's scripts folder by its path, under the condition protocol, and never puts that folder on
     sys.path. `hashed` names the owner's scripts the record identifies it by: the entry and every module of the
-    owner's scripts folder it imports, which a cross-skill test holds to the entry's imports. `reads` are the snapshot
-    paths it reads in any repository, declared by the suite so a manifest cannot narrow them; a manifest's own `reads`
-    add the paths only that repository keeps, such as its trigger scenarios. A specialist it runs follows the suite
-    profile of the same name and no other."""
+    owner's scripts folder it imports, which a cross-skill test holds to the entry's imports; the record names beside
+    them every module of the SUITE_CORES they import, which `suite_condition_files` derives. `reads` are the
+    snapshot paths it reads in any repository, declared by the suite so a manifest cannot narrow them; a manifest's
+    own `reads` add the paths only that repository keeps, such as its trigger scenarios. A specialist it runs follows
+    the suite profile of the same name and no other."""
 
     owner: str
     entry: str
@@ -579,9 +588,10 @@ def suite_condition(reference: str) -> SuiteCondition:
 
 def suite_condition_files(reference: str) -> dict[str, Path]:
     """Each script a `suite:<name>` condition is identified by, the entry first, by the `suite:` reference its hash is
-    kept under, `suite:<owner>/scripts/<file>`, found in the owner's scripts folder beside this skill. An owner that is
-    not deployed there, or a script it lacks, is refused with the remedy, so no review runs without the condition its
-    manifest asks for."""
+    kept under, `suite:<owner>/scripts/<file>`, found in the owner's scripts folder beside this skill, then each module
+    of the SUITE_CORES those scripts import, directly or through another, under `suite:<core>/scripts/<module>.py`.
+    An owner that is not deployed there, or a script it lacks, is refused with the remedy, so no review runs without
+    the condition its manifest asks for."""
     condition = suite_condition(reference)
     found = skill_roots.find_sibling_scripts(condition.owner)
     if isinstance(found, str):
@@ -596,7 +606,51 @@ def suite_condition_files(reference: str) -> dict[str, Path]:
                 f"deploy {condition.owner} from a source that ships it"
             )
         files[f"{SUITE_PROFILE_PREFIX}{condition.owner}/scripts/{name}"] = path
-    return files
+    return {**files, **_core_modules(files.values())}
+
+
+def _core_modules(scripts: Iterable[Path]) -> dict[str, Path]:
+    """Each module of the SUITE_CORES the files at `scripts` import, directly or through another, by the `suite:`
+    reference its hash is kept under, sorted; a name is taken from the first core that has it, as the owner's
+    sys.path finds it. The owner imports the cores beside it, which are this skill's, since a deployment puts every
+    skill of a source in one skills folder."""
+    found: dict[str, Path] = {}
+    seen: set[str] = set()
+    pending = list(scripts)
+    while pending:
+        for name in sorted(module_closure.imported_names(pending.pop().read_text(encoding="utf-8")) - seen):
+            seen.add(name)
+            for skill, folder in SUITE_CORES:
+                if file_presence.is_present(path := folder / f"{name}.py", other_is_absent=True):
+                    found[f"{SUITE_PROFILE_PREFIX}{skill}/scripts/{name}.py"] = path
+                    pending.append(path)
+                    break
+    return dict(sorted(found.items()))
+
+
+def suite_copies_differ(reference: str, source_root: Path) -> list[str] | None:
+    """The source path, `skills/<skill>/scripts/<file>`, of each file a `suite:<name>` condition measures with whose
+    copy in `source_root`, a pull request's snapshot, is not the same bytes, sorted; None when nothing stands in the
+    snapshot at any of those paths or at the entry's skill folder, as in every repository but the suite's own. Only
+    the suite's own file names are compared, the snapshot's bytes are only compared, and a copy that is not a plain
+    file inside the snapshot, a link, a folder, or nothing included, differs and is never read, the entry's too, so
+    a pull request that takes the entry away has the rest compared still."""
+    root = resolved_path(source_root)
+    copies = {
+        f"skills/{name.removeprefix(SUITE_PROFILE_PREFIX)}": deployed
+        for name, deployed in suite_condition_files(reference).items()
+    }
+    entry_skill = PurePosixPath(next(iter(copies))).parts[:2]
+    places = [*(PurePosixPath(relative).parts for relative in copies), entry_skill]
+    if not any(file_presence.is_occupied(source_root.joinpath(*parts)) for parts in places):
+        return None
+    differs: list[str] = []
+    for relative, deployed in copies.items():
+        copy = source_root.joinpath(*PurePosixPath(relative).parts)
+        held = within(resolved_path(copy), root, strict=True) and is_plain_file(copy)
+        if not held or copy.read_bytes() != deployed.read_bytes():
+            differs.append(relative)
+    return sorted(differs)
 
 
 def suite_condition_scripts(manifest: dict[str, Any]) -> list[str]:
