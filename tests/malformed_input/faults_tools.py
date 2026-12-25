@@ -309,7 +309,7 @@ DRIVERS: list[Driver] = [
     ),
     Driver(
         "tools/private_scan.py",
-        "--file",
+        "",
         ("--terms", "{work}/terms.txt", "--file", "{work}/body.md"),
         prepare=private_terms,
         inputs=("{work}/terms.txt", "{work}/body.md"),

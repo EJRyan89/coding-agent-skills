@@ -388,13 +388,10 @@ def read_terms(path: Path, unscanned: str) -> list[str]:
 
 def numbered_terms(path: Path, unscanned: str) -> list[tuple[int, str]]:
     """The private terms, one a line at LF, CRLF, or CR, each without the whitespace around it and with its line's
-    number, blank lines aside. A list that is missing or unreadable stops the run, and so do a list holding no term,
-    whose scan would check nothing; one that starts with a byte-order mark, which `str.strip` keeps, so the mark
-    would be read as part of the first term, or as a term of its own, and match nothing; and anything but a regular file at `path`, such as a folder or a FIFO, whose read would block until a
-    writer came, refused by its kind before anything opens it. A missing list's refusal and one with no term's end
-    with `unscanned`, what the caller leaves undone without the scan, such as PROFILE_UNSCANNED. A mark anywhere
-    else, as one a list joined from files that each start with one holds at the start of a later line, is refused
-    too, since it would be read as part of that line's term."""
+    number, blank lines aside. A ProbeError refuses a list that is missing, is anything but a regular file, or cannot
+    be read; one that holds no term, whose scan would check nothing; and one that holds a byte-order mark anywhere,
+    which would leave the term it sits in unmatched. The refusal of a missing list, and of one with no term, ends with
+    `unscanned`, what the caller leaves undone without the scan, such as PROFILE_UNSCANNED."""
     try:
         if not file_presence.is_present(path):
             raise ProbeError(f"no private-term list at {path}; {unscanned}")
