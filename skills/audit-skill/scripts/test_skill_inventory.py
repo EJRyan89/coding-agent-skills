@@ -4374,6 +4374,8 @@ class RuntimeSupportTests(SourceTreeTestCase):
             "{git,x} push",
             "read a['$(git push)'] <<< 1",
             "n=b; declare -a \"$n\"='($(git push) 1)'",
+            "tar --use-compress-program='git push' -cf a b",
+            'prog=\'BEGIN{system("git push")}\'; awk "$prog"',
         ):
             with self.subTest(text=text):
                 write(skill.parent / "scripts" / "update.sh", f"{text}\n")
@@ -4390,6 +4392,7 @@ class RuntimeSupportTests(SourceTreeTestCase):
             "declare -a a=(1 2)",
             "f() { local re='(^|/)x$'; }",
             "readonly PATTERN='(feat|fix)'",
+            "tar -xf a | awk '{ print $1 }' | sort -u",
         ):
             with self.subTest(text=text):
                 write(skill.parent / "scripts" / "update.sh", f"{text}\n")

@@ -13,8 +13,8 @@ cannot read. So is a use of tar, sort, or awk that may start a program (started_
 from it.
 
 Limits, each a form no repository script writes: sed's `e`, which GNU's build alone has, a compressor tar starts for a
-flag of its own, as -J starts xz, and a program git itself starts, as `git bisect run` or a `!` alias does, are not
-read as starting one.
+flag of its own, as -J starts xz, an option GNU tar takes from TAR_OPTIONS, and a program git itself starts, as `git
+bisect run` or a `!` alias does, are not read as starting one.
 """
 
 from __future__ import annotations
@@ -285,6 +285,8 @@ AWK_REGEX = re.compile(r"/(?:[^/\\\n\[]|\\.|\[\^?+\]?+(?:[^\]/\\\n]|\\.)*+\])*+/
 AWK_OPERATOR_WORDS = frozenset({"print", "printf", "return", "else", "do", "case"})
 # What a slash may follow both to divide and to open a regular expression, as in `(a) / b` and `if (a) /b/`.
 AWK_DOUBTFUL = frozenset({")", "$", "++", "--", "getline", "in"})
+# Why an awk program only running settles is refused, as a parameter's value or a substitution's output is.
+AWK_UNSETTLED = "runs a program only running settles"
 # What an awk program that starts another holds somewhere, the pipe never as part of `||`.
 AWK_STARTING_TEXT = re.compile(r"system|@|(?<!\|)\|(?!\|)")
 # The awk tokens that start a program, each as a refusal names it.
@@ -406,17 +408,29 @@ def started_program(name: str, rest: list[str]) -> str | None:
         if word == "--":
             return None
         if word.startswith("--"):
-            option = word.split("=", 1)[0]
-            if option not in WHOLE_OPTIONS and any(long.startswith(option) for long in STARTING_OPTIONS[name]):
+            if option := _starting_long(name, word):
                 return option
         elif name == "tar" and (word.startswith("-") or index == 0):
             dash = "-" if word.startswith("-") else ""
-            for letter in word.removeprefix("-"):
+            letters = word.removeprefix("-")
+            for place, letter in enumerate(letters, 1):
                 if letter in TAR_STARTING_LETTERS:
                     return f"{dash}{letter}"
+                # bsdtar's -W takes a long option without its dashes; GNU's takes no value, so the letters go on.
+                value = letters[place:] or " ".join(rest[index + 1 : index + 2])
+                if dash and letter == "W" and value and (option := _starting_long(name, f"--{value}")):
+                    return option
                 if dash and letter in TAR_VALUED_LETTERS:
                     break
     return None
+
+
+def _starting_long(name: str, word: str) -> str | None:
+    """The long option a word of tar or sort gives, as written, where it is one of STARTING_OPTIONS or an abbreviation
+    of one, or None."""
+    option = word.split("=", 1)[0]
+    starts = option not in WHOLE_OPTIONS and any(long.startswith(option) for long in STARTING_OPTIONS[name])
+    return option if starts else None
 
 
 def _awk_refusal(rest: list[str]) -> str | None:
@@ -439,7 +453,7 @@ def awk_start(program: str) -> str | None:
     and in one that does, text whose reading is in doubt, a slash that may divide or open a regular expression, or a
     string or regular expression that does not close, is refused as if it did."""
     if UNREAD_PART in program or UNREAD_WORD in program:
-        return "runs a program only running settles"
+        return AWK_UNSETTLED
     if AWK_STARTING_TEXT.search(program) is None:
         return None
     position, previous = 0, "\n"

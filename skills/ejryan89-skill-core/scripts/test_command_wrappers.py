@@ -182,6 +182,10 @@ UNSETTLED = "awk may start a program in text whose reading is in doubt"
         (["tar", "-xMF", "x"], "tar -F"),
         (["tar", "-xf", "h:a", "--rsh-command=x"], "tar --rsh-command"),
         (["tar", "-xf", "h:a", "--rmt-command=x"], "tar --rmt-command"),
+        # bsdtar's -W, whose value is a long option without its dashes.
+        (["tar", "-W", "use-compress-program=x", "-xf", "a"], "tar --use-compress-program"),
+        (["bsdtar", "-xWuse-comp=x", "-f", "a"], "bsdtar --use-comp"),
+        (["tar", "-xWF", "x"], "tar -F"),
         (["sort", "-S", "1", "--compress-program=git push"], "sort --compress-program"),
         (["sort", "f", "--comp", "x"], "sort --comp"),
         (["awk", 'BEGIN{system("git push")}'], SYSTEM),
@@ -199,6 +203,10 @@ UNSETTLED = "awk may start a program in text whose reading is in doubt"
         # A division is none either, and a line a backslash continues is one line.
         (["awk", '{ x = $1 / 2; print | "git push"; y = 1 / 2 }'], PIPE),
         (["awk", '{ x = $1 \\\n / 2; print | "git push"; y = 1 / 2 }'], PIPE),
+        # So is one after a subscript, a string, or a name that opens with an underscore.
+        (["awk", '{ x = a[1] / 2; print | "git push"; y = 1 / 2 }'], PIPE),
+        (["awk", '{ x = "4" / 2; print | "git push"; y = 1 / 2 }'], PIPE),
+        (["awk", '{ x = _n / 2; print | "git push"; y = 1 / 2 }'], PIPE),
         # Where a slash may open a regular expression or divide, or text opens and does not close, nothing is settled.
         (["awk", '{ x++ / 2; print "|"; y = 1 / 2 }'], UNSETTLED),
         (["awk", '{ if (x) /"/ ; system("git push") }'], UNSETTLED),
@@ -234,6 +242,8 @@ def test_a_use_of_tar_sort_or_awk_that_may_start_a_program_leaves_it_unread(word
         ["tar", "xzf", "I.tgz"],
         ["tar", "--extract", "--to-stdout", "--checkpoint=9", "--file=a"],
         ["tar", "-cf", "a", "--", "-I", "--to-command"],
+        # GNU tar's -W takes no value.
+        ["tar", "-cf", "a", "b", "-W"],
         ["sort"],
         ["sort", "-u", "--check", "f"],
         ["sort", "--", "--compress-program"],

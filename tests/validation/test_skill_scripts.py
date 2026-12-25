@@ -1921,6 +1921,34 @@ class SkillScriptsFixtures(unittest.TestCase):
         started = f"{UNREAD_PROGRAM}awk may start a program through system()"
         self.assertEqual({"awk", started}, shell_commands("awk 'BEGIN { system(\"x\") }'"))
 
+    def test_an_awk_program_a_parameter_holds_is_one_no_reader_reads(self) -> None:
+        # Bash hands awk the parameter's value, which may call system(), so the reader takes no literal from its name.
+        unread = f"{UNREAD_PROGRAM}awk runs a program only running settles"
+        for script, programs in (
+            ('prog=\'BEGIN{system("git push")}\'; awk "$prog"', {"awk"}),
+            ('awk "${prog}" f', {"awk"}),
+            ('awk "$1" f', {"awk"}),
+            ("awk $prog f", {"awk"}),
+            ('awk "BEGIN { $body }"', {"awk"}),
+            ('awk -F : -v "x=$y" "$prog" f', {"awk"}),
+            ('env awk "$prog"', {"env", "awk"}),
+            ("eval 'awk \"$prog\"'", {"eval", "awk"}),
+            ("bash -c \"awk '$prog' f\"", {"bash", "awk"}),
+        ):
+            with self.subTest(script=script):
+                self.assertEqual({*programs, unread}, shell_commands(script))
+        # awk's own field in single quotes or behind a backslash, and a parameter that is a value or a file, are read,
+        # and so is another command that holds a parameter.
+        for script, programs in (
+            ("awk '{ print $1 }' f", {"awk"}),
+            ('awk "{ print \\$1 }" f', {"awk"}),
+            ('awk -F "$sep" -v x="$y" \'{ print $1, x }\' "$file"', {"awk"}),
+            ('sort "$file"', {"sort"}),
+            ('eval "$setup"', {"eval"}),
+        ):
+            with self.subTest(script=script):
+                self.assertEqual(programs, shell_commands(script))
+
     def test_the_running_bash_s_own_variable_as_the_program_word_is_read_as_bash(self) -> None:
         # Bash sets BASH itself to the bash that runs the script, whatever the environment holds, so the word alone,
         # braced or not, in double quotes, names Bash; unquoted, word splitting, IFS, and globbing may make it other

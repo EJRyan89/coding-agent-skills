@@ -49,6 +49,7 @@ from bash_syntax import (
 )
 from call_tables import EVENT_LOOP, PROCESS_STARTS, TEXT_OPENERS
 from command_wrappers import (
+    AWK_UNSETTLED,
     SCRIPT_SHELLS,
     SHELL_ARGUMENT_LETTERS,
     UNREAD_PROGRAM,
@@ -65,7 +66,7 @@ from exit_calls import EXIT_CALLS, call_code, exit_argument, exit_name
 from fsops_platform import CHECKED_TEMPORARY_DIRECTORY, TEMPORARY_DIRECTORY_CALL, write_destinations, write_nodes
 from gh_shorthands import GH_VALUE_SHORTHANDS, shorthands
 from git_client import dashed_subcommand
-from git_subcommands import UNREAD_PART, powershell_program
+from git_subcommands import UNREAD_PART, parameters_unread, powershell_program
 from kinds_table import LOOKUP_METHODS
 from markdown_sections import SHELL_FENCES
 from module_assignments import assigned_names, sole_assignment
@@ -441,11 +442,24 @@ def _shell_programs(
             found.add(f"{UNREAD_PROGRAM}{program.raw}")
         if COMMAND_NAME.fullmatch(words[0]):
             found.add(words[0])
-        found |= {_as_written(name, written) for name in _wrapped_programs(words, commands)}
+        wrapped = _wrapped_programs(words, commands)
+        if not any(name.startswith(UNREAD_PROGRAM) for name in wrapped):
+            wrapped |= _parameter_awk_programs(command, words)
+        found |= {_as_written(name, written) for name in wrapped}
         if commands is not None:
             commands.append(words)
             for listed in commands[recorded:]:
                 listed[:] = [word.replace(RUNNING_BASH_TEXT, "$BASH") for word in listed]
+
+
+def _parameter_awk_programs(command: Simple, words: list[str]) -> set[str]:
+    """The UNREAD_PROGRAM of each awk a simple command runs whose program a parameter's value settles, as `awk
+    "$prog"`, given the command's words, where a parameter keeps its text: the command read again with each parameter
+    UNREAD_PART, as command_git_subcommands reads one, but for its program's word."""
+    if not any("awk" in word for word in words) or (unread := parameters_unread(command)) == command:
+        return set()
+    read = _wrapped_programs([words[0], *reading_words(unread)[0][1:]])
+    return {name for name in read if name.startswith(UNREAD_PROGRAM) and name.endswith(AWK_UNSETTLED)}
 
 
 # A part only running settles as reading_words places it: UNREAD_PART, then its word's place and a %, which no other
