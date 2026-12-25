@@ -27,6 +27,7 @@ from typing import Any, NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
+import frontmatter
 import json_writer
 import private_folder
 from analyzer_config import roslyn_lower
@@ -34,9 +35,10 @@ from bounded_process import non_interactive_environment, run_bounded
 from diff_paths import COPY_HEADERS, HUNK_HEADER, DiffPathError, git_line_path, header_path, unquote
 from flat_text import reason_line
 from job_tree import TreeNotEnded, process_tree
+from ordinal_case import ordinal_fold
 from review_analyzers import (
-    CONFIGURED_RULE,
     ConfiguredRules,
+    configured_rule,
     in_dotnet_build,
     inventory_with_rules,
     platform_families,
@@ -2020,7 +2022,7 @@ def specialist_model(specialist: dict[str, Any], reviewer_root: Path) -> tuple[s
         else reviewer_root.joinpath(*PurePosixPath(profile).parts)
     )
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        text = frontmatter.document_text(path)  # as written, so a lone CR reaches the frontmatter reader
     except UnicodeError as exc:
         raise SpecialistError(f"Specialist profile {specialist['profile']} is not UTF-8 text") from exc
     return profile_model(specialist["profile"], text)
@@ -2706,9 +2708,9 @@ def same_issue(first: dict[str, Any], second: dict[str, Any]) -> bool:
 
 
 class _Listed(NamedTuple):
-    """What a role's analyzer coverage is checked against: the inventory's tools (casefolded name -> name), the rule IDs
-    its settings configure (as the compiler lowers them -> as spelled) with the first of each family, and whether the
-    settings configured more rules than the plan kept."""
+    """What a role's analyzer coverage is checked against: the inventory's tools (name as NuGet compares it -> name),
+    the rule IDs its settings configure (as the compiler lowers them -> as kept) with the first of each family, and
+    whether the settings configured more rules than the plan kept."""
 
     tools: dict[str, str]
     rules: dict[str, str]
@@ -2721,12 +2723,12 @@ def _analyzer_listing(
 ) -> _Listed:
     """The listing a plan's tools and configured rules make; a configured ID the inventory would not keep is no
     rule, and only one shaped as a rule ID (letters, then digits) configures a family."""
-    rules = {roslyn_lower(rule): rule for rule in analyzer_rules if CONFIGURED_RULE.fullmatch(rule)}
+    rules = {roslyn_lower(kept): kept for rule in analyzer_rules if (kept := configured_rule(rule)) is not None}
     families: dict[str, str] = {}
     for key in sorted(rules):
         if family := rule_family(rules[key]):
             families.setdefault(family, rules[key])
-    return _Listed({tool.casefold(): tool for tool in analyzer_tools}, rules, families, truncated)
+    return _Listed({ordinal_fold(tool): tool for tool in analyzer_tools}, rules, families, truncated)
 
 
 def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str | None:
@@ -2741,7 +2743,7 @@ def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str
     if coverage == "custom-candidate":
         return None
     names = sorted(listed.tools.values(), key=str.casefold)
-    named = listed.tools.get(tool.casefold())
+    named = listed.tools.get(ordinal_fold(tool))
     owner = " or ".join(owners := rule_owners(rule, names))
     # The rule's owner is named first, so a reviewer that follows one refusal is never refused for following it.
     if owners and named not in owners:

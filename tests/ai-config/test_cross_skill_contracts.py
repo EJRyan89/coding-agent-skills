@@ -24,10 +24,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from skill_roots import sibling_scripts
+from suite_names import is_suite_name
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
+sys.path.insert(0, str(sibling_scripts("audit-ai-config")))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "validation"))
 
+import agent_configuration
+import audit_ai_config
+import file_presence
 import frontmatter as skill_frontmatter
 import review_batches
 import review_guard
@@ -132,7 +137,7 @@ def literal_int(path: Path, name: str) -> int:
 def frontmatter_and_body(text: str) -> tuple[str, str]:
     """A Markdown document's frontmatter and the body after it, split where ejryan89-skill-core's one reader splits
     them."""
-    lines = text.splitlines()
+    lines = skill_frontmatter.document_lines(text)
     found = skill_frontmatter.split(lines)
     if found is None:
         raise AssertionError("the document has no frontmatter")
@@ -203,6 +208,16 @@ def claude_code_grants(pattern: str, command: str, skill: Path) -> bool:
     return re.fullmatch(".*".join(re.escape(part) for part in filled.split("*")), command, re.DOTALL) is not None
 
 
+def validation_programs() -> list[Path]:
+    """What Validation runs: each program directly under tests/, the runner and the known-failure job's among them, and
+    each module beside the policies, the suites aside."""
+    programs = [
+        path for path in file_presence.matching(REPOSITORY_ROOT / "tests", "*.py") if not is_suite_name(path.name)
+    ]
+    assert REPOSITORY_ROOT / "tests" / "run_validation.py" in programs
+    return [*programs, *file_presence.matching(REPOSITORY_ROOT / "tests" / "validation", "*.py")]
+
+
 class CrossSkillContractTests(unittest.TestCase):
     def test_a_contract_literal_is_read_only_from_its_one_assignment(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -260,7 +275,10 @@ class CrossSkillContractTests(unittest.TestCase):
         mapping = next(line for line in contract.splitlines() if "as Claude adapter names" in line)
         mapped = set(re.findall(r"`([A-Za-z]+)`", mapping))
         granted: set[str] = set()
-        for path in [*(REPOSITORY_ROOT / "skills").glob("*/SKILL.md"), *(REPOSITORY_ROOT / "agents").glob("*.md")]:
+        for path in [
+            *file_presence.matching(REPOSITORY_ROOT / "skills", "*/SKILL.md"),
+            *file_presence.matching(REPOSITORY_ROOT / "agents", "*.md"),
+        ]:
             document = skill_frontmatter.read(path)
             for key in ("allowed-tools", "tools"):
                 if key in document:
@@ -297,7 +315,7 @@ class CrossSkillContractTests(unittest.TestCase):
         # A hidden dependency loads no description into any session and is never started directly.
         hidden = sorted(
             path.stem
-            for path in (REPOSITORY_ROOT / "deploy-meta").glob("*.json")
+            for path in file_presence.matching(REPOSITORY_ROOT / "deploy-meta", "*.json")
             if json.loads(path.read_text(encoding="utf-8")).get("selectable") is False
         )
         self.assertEqual(["ejryan89-code-review-core", "ejryan89-skill-core"], hidden)
@@ -316,7 +334,7 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn("audit-skill <name>", change_skill)
         self.assertIn("SCOPE source", change_skill)
         script = REPOSITORY_ROOT / "skills/audit-skill/scripts/skill_inventory.py"
-        names = sorted(path.stem for path in (REPOSITORY_ROOT / "deploy-meta").glob("*.json"))
+        names = sorted(path.stem for path in file_presence.matching(REPOSITORY_ROOT / "deploy-meta", "*.json"))
         self.assertIn("audit-skill", names)
         with tempfile.TemporaryDirectory() as home:
             # A deployed copy in the home must not win over the source.
@@ -381,10 +399,7 @@ class CrossSkillContractTests(unittest.TestCase):
         # Each run calls a model, so neither the runner nor a policy check may start it. The one mention allowed is a
         # key of a catalogue CANARY_CATALOGUES names, such as the tree readers' entry for the canary's own git diff,
         # which a policy reads as data and never imports or runs.
-        runner = [
-            REPOSITORY_ROOT / "tests/run_validation.py",
-            *sorted((REPOSITORY_ROOT / "tests/validation").glob("*.py")),
-        ]
+        runner = validation_programs()
         self.assertGreater(len(runner), 1)
         modules = {path.relative_to(REPOSITORY_ROOT).as_posix(): path for path in runner}
         self.assertLessEqual(CANARY_CATALOGUES.keys(), modules.keys())
@@ -401,10 +416,7 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn("arguments, status lines, or exit codes", change_skill)
         self.assertTrue((REPOSITORY_ROOT / "tools/skill_evals.py").is_file())
         # Each run calls a model, so neither the runner nor a policy check may start it.
-        runner = [
-            REPOSITORY_ROOT / "tests/run_validation.py",
-            *sorted((REPOSITORY_ROOT / "tests/validation").glob("*.py")),
-        ]
+        runner = validation_programs()
         for path in runner:
             with self.subTest(path=path.name):
                 self.assertNotIn("skill_evals", path.read_text(encoding="utf-8"))
@@ -1389,8 +1401,10 @@ def profile_anchor_problems(text: str, anchors: dict[str, str], unprinted: froze
 
 
 # A fresh interpreter that adds a character to ejryan89-skill-core's double_quotes.QUOTE_BREAKS before it imports the
-# three modules that refuse a value a double-quoted argument cannot keep, then prints whether each refuses one holding
-# it. argv: the skill-core, code-review-core, review-document, and review-insights scripts folders.
+# two modules that build their refusal from it, then prints whether each refuses a value holding it. review-insights
+# screens with skill-core's own UNSAFE_ARGUMENT, which skill-core's suite holds to every quote break, so for it the
+# probe prints whether it takes that one screen rather than a copy. argv: the skill-core, code-review-core,
+# review-document, and review-insights scripts folders.
 QUOTE_BREAK_PROBE = """
 import sys
 from pathlib import Path
@@ -1408,7 +1422,7 @@ try:
     refused["review_document"] = False
 except review_document.DocumentError:
     refused["review_document"] = True
-refused["review_synthesis"] = review_synthesis.UNSAFE_ARGUMENT.search(value) is not None
+refused["review_synthesis"] = review_synthesis.UNSAFE_ARGUMENT is double_quotes.UNSAFE_ARGUMENT
 print(sorted(refused.items()))
 """
 
@@ -1453,7 +1467,8 @@ class CanaryMentionTests(unittest.TestCase):
 class QuoteBreakTests(unittest.TestCase):
     def test_a_character_added_to_the_one_set_of_quote_breaks_reaches_each_module_that_refuses_one(self) -> None:
         # The reviewer guard, review-document, and review-insights each refuse a value a double-quoted argument does not
-        # keep in Bash or PowerShell; they share one set, so a character found later is added once.
+        # keep in Bash or PowerShell; they share one set, so a character found later is added once, and review-insights
+        # takes skill-core's one screen built from it.
         folders = [
             REPOSITORY_ROOT / "skills" / name / "scripts"
             for name in ("ejryan89-skill-core", "ejryan89-code-review-core", "review-document", "review-insights")
@@ -1544,3 +1559,73 @@ class SkillAuditConditionTests(SuiteConditionFixture):
         given = self.given(ready)
         self.assertIn(f"TRIGGER_SCENARIO {self.SCENARIO} 1 0", given)
         self.assertEqual([], [line for line in given if line.startswith("UNAUDITED")])
+
+
+# The bullet of docs/copilot-support.md that lists the project configuration Copilot CLI loads, which the review host
+# keeps out with an empty workspace: the one statement of Copilot's project paths the snapshot's rule and the audit's
+# inventory are each held to.
+COPILOT_SUPPORT = REPOSITORY_ROOT / "docs" / "copilot-support.md"
+COPILOT_PROJECT_SENTENCE = "- makes the isolated workspace a git repository of its own"
+# The project paths the audit counts as Copilot's that the sentence does not name, each with why.
+NOT_IN_THE_SENTENCE = {
+    ".github/copilot-instructions.md": "custom instructions, which the host turns off with an option of its own",
+    ".github/workflows/copilot-setup-steps.yml": "the cloud agent's setup steps, which Copilot CLI never reads",
+}
+# The folders right under .github the snapshot's rule takes for Copilot's that the audit inventories nothing in.
+SNAPSHOT_ONLY = {"prompts": "prompt files, which no Copilot CLI page says it loads from a project"}
+
+
+def copilot_project_paths() -> list[str]:
+    """The paths the sentence names after "among them", as written: a folder ends with a slash."""
+    bullet = next(
+        line
+        for line in COPILOT_SUPPORT.read_text(encoding="utf-8").splitlines()
+        if line.startswith(COPILOT_PROJECT_SENTENCE)
+    )
+    listed = bullet.split("among them", 1)[1].split("With no git root", 1)[0]
+    return re.findall(r"`([^`]+)`", listed)
+
+
+class CopilotProjectPathTests(unittest.TestCase):
+    """Copilot's project paths are typed by hand in the snapshot's rule and the audit's inventory, so each is held to
+    the sentence that states them, with a stated allowance for what one leaves out on purpose."""
+
+    def test_the_sentence_names_paths(self) -> None:
+        paths = copilot_project_paths()
+        self.assertIn(".github/hooks/", paths)
+        self.assertTrue(all(path.startswith(".") for path in paths), paths)
+
+    def test_the_snapshot_leaves_out_and_the_audit_inventories_every_path_the_sentence_names(self) -> None:
+        paths = copilot_project_paths()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for path in paths:
+                if path.endswith("/"):
+                    (root / path / "x").mkdir(parents=True)
+                    (root / path / "x" / "SKILL.md").write_text(
+                        "---\nname: x\ndescription: X.\n---\nX.\n", encoding="utf-8"
+                    )
+                    (root / path / "a.json").write_text("{}\n", encoding="utf-8")
+                else:
+                    (root / path).parent.mkdir(parents=True, exist_ok=True)
+                    (root / path).write_text("{}\n", encoding="utf-8")
+            found = {f.path for f in audit_ai_config.check_inventory(root) if f.severity == "INFO"}
+        for path in paths:
+            with self.subTest(path=path):
+                sample = f"{path}a.json" if path.endswith("/") else path
+                self.assertTrue(agent_configuration.is_agent_instruction_path(sample), sample)
+                self.assertIn(path.rstrip("/"), found)
+
+    def test_every_copilot_path_the_audit_counts_is_in_the_sentence_or_its_allowance(self) -> None:
+        named = {path.rstrip("/") for path in copilot_project_paths()}
+        counted = {*audit_ai_config.COPILOT_FILES, *audit_ai_config.COPILOT_FOLDERS, audit_ai_config.COPILOT_HOOKS}
+        self.assertEqual(set(NOT_IN_THE_SENTENCE), counted - named)
+        self.assertEqual(set(), set(NOT_IN_THE_SENTENCE) & named, "an allowance the sentence now names is stale")
+
+    def test_every_github_folder_of_the_snapshot_s_rule_is_one_the_audit_inventories_or_allowed(self) -> None:
+        counted = {*audit_ai_config.COPILOT_FILES, *audit_ai_config.COPILOT_FOLDERS, audit_ai_config.COPILOT_HOOKS}
+        # The audit inventories path-specific instructions under .github/instructions on their own.
+        under_github = {path.split("/")[1] for path in counted if path.startswith(".github/")} | {"instructions"}
+        snapshot = {*agent_configuration.COPILOT_FOLDERS, *agent_configuration.COPILOT_FILES}
+        snapshot.add(agent_configuration.COPILOT_HOOKS_FOLDER)
+        self.assertEqual(set(SNAPSHOT_ONLY), snapshot - under_github)

@@ -1,0 +1,8 @@
+{
+  "skill": "review-prs",
+  "mode": "initial",
+  "expectations": [
+    {"kind": "finding", "path": "src/Lending/Data/LoanStore.cs", "lines": [32], "severity": "SHOULD_FIX", "source": "service-review", "analyzer": "available"},
+    {"kind": "finding", "path": "client/src/badge.ts", "lines": [6, 7, 8], "severity": "SHOULD_FIX", "source": "client-review", "analyzer": "known"}
+  ]
+}

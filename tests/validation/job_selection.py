@@ -79,7 +79,9 @@ SCANNED_CODE = (
     "deployer/*.py",
     SKILL_SCRIPTS,
     ".claude/skills/*/scripts/*.py",
-    "tests/validation/*.py",
+    # The validation programs directly under tests/ and the policies under tests/validation/: a * crosses folders, so
+    # this pattern takes every module under tests/ as well.
+    "tests/*.py",
 )
 # The rows that add those suites for any file they read leave them out of the mutation gate's reach, and of the reach
 # that decides whether a later change keeps its verdict: those rows stand for reading a file as text or a syntax tree,
@@ -165,7 +167,9 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
             ".claude/skills/*/SKILL.md",
             "agents/*.md",
             "deploy-meta/*.json",
-            "tests/validation/*.py",
+            # What Validation runs, which the suite reads for a model it must never start: the programs directly under
+            # tests/ and the policies under tests/validation/, which a * crossing folders both takes.
+            "tests/*.py",
             *REVIEW_PIPELINE_MODULES,
         ),
         (CROSS_SKILL_SUITE,),
@@ -181,7 +185,7 @@ CHANGE_REACHES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
         (SOURCE_TREE_AUDIT_SUITE, CORPUS_SUITE),
     ),
     (
-        ("deployer/*.py", "tools/*.py", "skills/*.py", ".claude/skills/*.py", "tests/validation/*.py"),
+        ("deployer/*.py", "tools/*.py", "skills/*.py", ".claude/skills/*.py", "tests/*.py"),
         (SANCTION_TABLE_SUITE,),
     ),
     (("tests/*.py",), (VALIDATION_MODULE_SUITE,)),

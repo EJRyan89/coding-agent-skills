@@ -27,12 +27,12 @@ Do not report:
 - the fix's tests, wording, or style;
 - a gap outside the issue's scope: name it in your summary as one to file against the next milestone.
 
-End your summary with the number of open findings, reproduced or quoted, then the number of questions, then `blocked` when you report a reproduction, otherwise `clear`, as in `open 2, questions 1, blocked`.
+End your summary with the number of open findings, reproduced or quoted, then the number of questions, then `reproduced` when you report a reproduction, otherwise `clear`, as in `open 2, questions 1, reproduced`.
 
 Categories: `Missed sibling` for each finding and question.
 
 Severity:
 
-- **MUST_FIX** for a reproduction. It blocks the merge until the pull request closes the form, or names it in the contract's limits with a reason.
+- **MUST_FIX** for a reproduction, which the author answers by closing the form, or by naming it in the contract's limits with a reason.
 - **SHOULD_FIX** for a quoted line without a reproduction.
 - **SUGGESTION** for a question.

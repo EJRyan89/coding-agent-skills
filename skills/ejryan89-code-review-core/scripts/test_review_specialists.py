@@ -169,6 +169,21 @@ class ManifestTests(unittest.TestCase):
                 f"Specialist profile db.md has frontmatter that cannot be read: {message}", str(raised.exception)
             )
 
+    def test_a_profile_whose_frontmatter_line_a_lone_cr_ends_is_refused_as_it_is_written(self) -> None:
+        # The profile is read as written: universal newlines would make the lone CR a line feed and read the model
+        # from a frontmatter Codex finds none in.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary, "Reviewer Root")
+            root.mkdir()
+            (root / "db.md").write_bytes(b"---\nmodel: opus\r---\nReview.\n")
+            with self.assertRaises(RuntimeContractError) as raised:
+                rs.specialist_model({"id": "db", "profile": "db.md"}, root)
+        self.assertEqual(
+            "Specialist profile db.md has frontmatter that cannot be read: frontmatter line 2 ends with a carriage "
+            "return alone, which Codex does not read as a line break; end the line with LF or CRLF",
+            str(raised.exception),
+        )
+
     def test_uncovered_is_optional_and_stays_absent_unless_given(self) -> None:
         self.assertNotIn("uncovered", validate_adapter_manifest(manifest()))
         for value in ("review", "ignore"):
@@ -2436,6 +2451,21 @@ class AnalyzerRuleTests(unittest.TestCase):
                     "ANALYZERS_FILE lists; use available with that tool",
                     self.error("known", tool, rule),
                 )
+
+    def test_a_rule_the_compiler_reads_from_a_key_spelled_outside_ascii_is_one_the_repository_configures(self) -> None:
+        # The compiler lowers the dotted capital I to i, so dotnet_diagnostic.\u0130DE0005.severity configures IDE0005.
+        for spelled in ("\u0130DE0005", "ide0005"):
+            with self.subTest(spelled=spelled):
+                self.assertIn(
+                    "names rule IDE0005, and the repository's .editorconfig or .globalconfig configures ide0005, so",
+                    self.error("known", "T", "IDE0005", tools=(), rules=[spelled]),
+                )
+
+    def test_a_long_s_spelling_of_the_sdk_s_analyzers_is_another_package_that_provides_none_of_its_rules(self) -> None:
+        # NuGet compares package ids ordinally ignoring case, under which a long s is no s.
+        lookalike = "Micro\u017foft.CodeAnalysis.NetAnalyzers"
+        self.assertNotEqual("", self.error("available", "Microsoft.CodeAnalysis.NetAnalyzers", "CA1000", (lookalike,)))
+        self.assertEqual("", self.error("available", "MICROSOFT.CODEANALYSIS.NETANALYZERS", "CA1000", self.TOOLS))
 
     def test_an_unlisted_tool_is_refused_against_the_listed_ones_in_any_case_order_or_none(self) -> None:
         tools = ("Ruff", "bandit")

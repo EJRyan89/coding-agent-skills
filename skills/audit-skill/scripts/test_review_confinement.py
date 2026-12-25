@@ -235,6 +235,7 @@ def drivers() -> dict[str, Callable[[Path], object]]:
         "plugin_lines": lambda path: inventory.plugin_lines(path / skill),
         "trigger_scenario_lines": lambda path: inventory.trigger_scenario_lines(path / skill, "model"),
         "sample_lines": lambda path: inventory.sample_lines([(path / skill / "SKILL.md", 1)]),
+        "samples_root": lambda path: inventory.samples_root(path / ".claude" / "skills" / "x"),
         "repository_root": lambda path: inventory.repository_root(path / skill),
         "outside_scripts": inventory.outside_scripts,
         "defined_agents": lambda path: inventory.defined_agents(path / skill),
@@ -925,6 +926,10 @@ class ProbeTests(ListingTests):
         alpha = self.root / "skills" / "alpha"
         return {
             "source_root": ("deploy-meta/alpha.json", lambda: inventory.source_root(alpha)),
+            "samples_root": (
+                skill_menu.SOURCE_FILE,
+                lambda: inventory.samples_root(self.root / ".claude" / "skills" / "alpha"),
+            ),
             "read_metadata": ("deploy-meta/alpha.json", lambda: inventory.read_metadata(self.root, "alpha")),
             "plugin_lines marketplace": (skill_menu.PLUGIN_MARKETPLACE, lambda: inventory.plugin_lines(alpha)),
             "plugin_hooks": (

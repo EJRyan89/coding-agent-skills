@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "validation"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import executable_locator
+import file_presence
 import job_selection
 import known_failures
 import workflows
@@ -945,7 +946,7 @@ class PolicyModules(unittest.TestCase):
         # this process; a policy module missing from the list would never run, and a list entry with no check is dead.
         loader = unittest.TestLoader()
         defining = set()
-        for path in sorted((REPOSITORY_ROOT / "tests" / "validation").glob("*.py")):
+        for path in file_presence.matching(REPOSITORY_ROOT / "tests" / "validation", "*.py"):
             if is_suite_name(path.name):
                 continue
             module = importlib.import_module(path.stem)

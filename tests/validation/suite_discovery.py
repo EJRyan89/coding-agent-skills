@@ -56,6 +56,13 @@ from memoized_walk import MemoizedWalk
 from module_closure import MODULE_LOADERS
 from option_reader import OptionTable, option_table
 from path_containment import posix_within, relative_within, within, written_refusal
+from python_command_line import (
+    INTERPRETER_PROGRAMS,
+    INTERPRETER_SHORT_FLAGS,
+    INTERPRETER_VALUE_OPTIONS,
+    interpreter_flag,
+    started_operands,
+)
 from shell_targets import run_bash_suite
 from skill_scripts import INTERPRETER, PATH_METHODS, STANDARD_STREAMS
 from toolchain import find_powershell
@@ -1296,11 +1303,17 @@ def pytest_configuration_problems(root: Path) -> list[str]:
 # The builder of the command the runner starts a Python suite with, which the pytest-root policy reads as a pytest
 # start wherever a suite calls it.
 PYTEST_COMMAND = "suite_discovery.pytest_command"
-# The text of a module that may start pytest: a call of pytest_command, or a command list holding `-m pytest`. The
+# The text of a module that may start pytest: a call of pytest_command, or a command list holding `-m pytest`, as
+# Python reads -m, joined to the module or after short flags behind one dash, as `-mpytest` or `-Bm pytest`, and by
+# the module's top package, as `-m pytest.__main__`. The
 # pytest-root policy reads a suite whose text, or the text of a module it imports, holds one, and follows a call into
 # a module whose text holds one, a stated limit: a function that starts pytest only through a module that names
 # neither is not followed.
-PYTEST_START_TEXT = re.compile(r"""pytest_command|["']-m["']\s*,\s*["']pytest["']""")
+PYTEST_MODULE = "pytest"
+PYTEST_START_TEXT = re.compile(
+    rf"""pytest_command|["']-[{"".join(sorted(INTERPRETER_SHORT_FLAGS))}]*m"""
+    rf"""(?:{PYTEST_MODULE}(?:\.[\w.]*)?["']|["']\s*,\s*["']{PYTEST_MODULE}(?:\.[\w.]*)?["'])"""
+)
 # The text of a suite that may run a repository script as a program, whose own pytest the policy reads too: the
 # interpreter's name, however the module imports or binds it, and a literal naming a Python file, which the path of a
 # script this policy can read ends with. A suite with neither is not read for a script it starts; one with both is
@@ -1345,16 +1358,10 @@ FILE_WRITES = frozenset({"write_text", "write_bytes", "touch"})
 # The calls that give a path back in another spelling; skill_scripts' PATH_METHODS are the path methods that give
 # back the same path.
 PATH_SPELLINGS = frozenset({"str", "os.fspath", "pathlib.Path", "os.path.abspath"})
-# The interpreter's command-line options, as Python's documentation of its command line lists them, in a command that
-# starts a repository script with skill_scripts' INTERPRETER: those that take the next argument as their value, -W and
-# -X also written with the value joined, as -Wdefault; -m and -c, which end the options with a module or a program
-# text, which no script file names; and the flags, the short ones also combined behind one dash, as -IB. An option
-# none of these names is read as one this policy does not know, and a start behind it is named rather than guessed.
-INTERPRETER_VALUE_OPTIONS = frozenset({"-W", "-X", "--check-hash-based-pycs"})
-INTERPRETER_JOINED_VALUES = ("-W", "-X")
-INTERPRETER_PROGRAMS = ("-m", "-c")
-INTERPRETER_SHORT_FLAGS = frozenset("bBdEhiIOPqRsSuvVx")
-INTERPRETER_LONG_FLAGS = frozenset({"--help", "--help-env", "--help-xoptions", "--help-all", "--version"})
+# In a command that starts a repository script with skill_scripts' INTERPRETER, the interpreter's options are read
+# from python_command_line's catalogue; -m and -c end them with a module or a program text, which no script file names.
+# An option the catalogue does not name is read as one this policy does not know, and a start behind it is named rather
+# than guessed.
 # The argparse actions of an option that takes the next argument as its value; any other action is read as a flag, so
 # the argument after it is read as a suite.
 VALUE_ACTIONS = frozenset({"store", "append", "extend"})
@@ -1658,14 +1665,6 @@ def script_parser(tree: ast.Module) -> tuple[frozenset[str], bool]:
     return frozenset(options), positional
 
 
-def _interpreter_flag(option: str) -> bool:
-    """Whether an interpreter option takes no separate value: a long flag, -W or -X with its value joined, or short
-    flags behind one dash."""
-    if option in INTERPRETER_LONG_FLAGS or (option[:2] in INTERPRETER_JOINED_VALUES and len(option) > 2):
-        return True
-    return len(option) > 1 and not option.startswith("--") and set(option[1:]) <= INTERPRETER_SHORT_FLAGS
-
-
 def _script_positions(items: list[ast.expr]) -> tuple[list[int], str]:
     """Where a command list that opens with the interpreter may name its script, and an option before it that this
     policy does not know: the first item after the interpreter's options, the value an option of
@@ -1679,7 +1678,7 @@ def _script_positions(items: list[ast.expr]) -> tuple[list[int], str]:
             return [], ""
         if option in INTERPRETER_VALUE_OPTIONS:
             index += 2
-        elif _interpreter_flag(option):
+        elif interpreter_flag(option):
             index += 1
         else:
             return list(range(index + 1, len(items))), option
@@ -1888,16 +1887,9 @@ class _PytestRoots:
 
     def _list_start(self, reader: _ModuleReader, display: ast.List | ast.Tuple) -> list[_PytestStart]:
         items = display.elts
-        found = next(
-            (
-                index + 2
-                for index in range(len(items) - 1)
-                if isinstance(first := items[index], ast.Constant)
-                and first.value == "-m"
-                and isinstance(second := items[index + 1], ast.Constant)
-                and second.value == "pytest"
-            ),
-            None,
+        found = started_operands(
+            [item.value if isinstance(item, ast.Constant) and isinstance(item.value, str) else None for item in items],
+            PYTEST_MODULE,
         )
         if found is None:
             return []

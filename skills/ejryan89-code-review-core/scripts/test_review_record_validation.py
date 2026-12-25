@@ -47,6 +47,7 @@ DISPOSITION_KIND = 'one of "addressed", "partially_addressed", "still_present", 
 STATUS_KIND = 'one of "complete", "partial", "failed"'
 VERDICT_KIND = 'one of "APPROVED", "APPROVED_WITH_FLAGGED", "CHANGES_REQUESTED", "INCOMPLETE"'
 DISPATCH_KIND = 'one of "subagents", "copilot-host", "inline"'
+RUNTIME_KIND = 'one of "claude-code", "codex", "copilot-cli"'
 SNAPSHOT_SOURCE_KIND = 'one of "checkout", "checkout-lazy", "tarball"'
 ADAPTER_SOURCE_KIND = 'one of "generic", "trusted-ref", "reviewer-root", "base", "default-branch", "generic-fallback"'
 # A reviewer read from another checkout, as a record names it: its source, the checkout, and the commit.
@@ -185,6 +186,7 @@ def _full_record() -> Any:
                 "lines_total": 10,
             },
             "dispatch": "inline",
+            "runtime": "codex",
             "snapshot": SNAPSHOT,
         }
     )
@@ -340,6 +342,18 @@ ACCEPTED: list[tuple[str, Callable[[], dict[str, Any]], Mutation]] = [
     ("dispatched as subagents", _record, _set((*REVIEW, "dispatch"), "subagents")),
     ("dispatched to the Copilot CLI host", _record, _set((*REVIEW, "dispatch"), "copilot-host")),
     ("worked inline", _record, _set((*REVIEW, "dispatch"), "inline")),
+    # The runtime that started the reviewers; literal values, since a record keeps them.
+    ("started on Claude Code", _record, _set((*REVIEW, "runtime"), "claude-code")),
+    (
+        "started on Codex",
+        _record,
+        _chain(_set((*REVIEW, "dispatch"), "subagents"), _set((*REVIEW, "runtime"), "codex")),
+    ),
+    (
+        "started on Copilot CLI",
+        _record,
+        _chain(_set((*REVIEW, "dispatch"), "copilot-host"), _set((*REVIEW, "runtime"), "copilot-cli")),
+    ),
     # The snapshot and the reads a guard counted; literal values, since a record keeps them.
     ("snapshot from a checkout", _record, _set((*REVIEW, "snapshot"), SNAPSHOT)),
     (
@@ -923,6 +937,17 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
         # An unknown mode, a known one in another case, a list, and null.
         for value in ("workflow", "Inline", ["inline"], None)
     ),
+    *(
+        (
+            f"runtime {value!r}",
+            _set((*REVIEW, "runtime"), value),
+            F,
+            _wrong("record.review.runtime", RUNTIME_KIND, value),
+        )
+        # The configuration's `auto`, which a run resolves before it records, a known one in another case, a list,
+        # and null.
+        for value in ("auto", "Codex", ["codex"], None)
+    ),
     ("snapshot null", _set((*REVIEW, "snapshot"), None), F, "record.review.snapshot must be an object, found null"),
     (
         "snapshot seconds null",
@@ -1493,6 +1518,12 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         _set((*REVIEW, "dispatch"), "workflow"),
         F,
         _wrong("record.review.dispatch", DISPATCH_KIND, "workflow"),
+    ),
+    (
+        "runtime",
+        _set((*REVIEW, "runtime"), "auto"),
+        F,
+        _wrong("record.review.runtime", RUNTIME_KIND, "auto"),
     ),
     ("snapshot fields", _set((*REVIEW, "snapshot"), []), F, "record.review.snapshot must be an object, found an array"),
     (
