@@ -1029,8 +1029,9 @@ SourceCommands = tuple[str | None, str]
 
 SOURCE_RULE = """
 - SOURCE_ROOT starts with only the changed files, the analyzer settings, and every file whose
-  path holds a $, so a file missing there may still be in the head commit. It holds a code file
-  kept in an agent folder in source-snapshot-text, with each agent folder's dot spelled dot-:
+  path holds a $ or a single quote, so a file missing there may still be in the head commit. It
+  holds a code file kept in an agent folder in source-snapshot-text, with each agent folder's
+  dot spelled dot-:
   .claude/hooks/a.py as source-snapshot-text/dot-claude/hooks/a.py. To read any other file,
   run this command with its repository-relative path in place of <path>, then Read the file it
   prints:
@@ -1040,9 +1041,12 @@ SOURCE_RULE = """
   run this command with an extended regular expression in place of <pattern>, rather than
   Grep or Glob over SOURCE_ROOT:
   {search}
-  Put the path or pattern between the single quotes as it is, on one line, writing each
-  single quote in it as '"'"'. Claude Code asks before running a command in which a $
-  stands before a letter, even in single quotes, so write a dollar sign in a pattern as [$]."""
+  Put the path or pattern between the single quotes as it is, on one line. In a pattern, write
+  . in place of each single quote, or of the whole bracket expression or escape that holds it.
+  The search matches bytes, so write (.{{1,4}}) for a character outside ASCII that a . or bracket
+  expression would match, or that ?, *, + or {{ follows. Claude Code asks before running a command
+  in which a $ stands before a letter, even in single quotes, so write a dollar sign in a
+  pattern as [$], with no backslash, or last in a longer bracket expression."""
 
 # The rule a role its reviewer manifest holds to a source read (`reads_source`) is given, and no other role: check and
 # finalize refuse such a role's result when its attempt read no file of the source snapshot, where the guard counts
@@ -1790,9 +1794,12 @@ def _source_rule(source_commands: SourceCommands | None) -> str:
 - To search the code, run this command with an extended regular expression in place of
   <pattern>, rather than Grep or Glob over SOURCE_ROOT, which a runtime may not give you:
   {search}
-  Put the pattern between the single quotes as it is, on one line, writing each single
-  quote in it as '"'"'. Claude Code asks before running a command in which a $ stands
-  before a letter, even in single quotes, so write a dollar sign in a pattern as [$]."""
+  Put the pattern between the single quotes as it is, on one line, but write . in place of
+  each single quote, or of the whole bracket expression or escape that holds it. The search
+  matches bytes, so write (.{{1,4}}) for a character outside ASCII that a . or bracket expression
+  would match, or that ?, *, + or {{ follows. Claude Code asks before running a command in which a
+  $ stands before a letter, even in single quotes, so write a dollar sign in a pattern as [$],
+  with no backslash, or last in a longer bracket expression."""
 
 
 def self_check_rule(command: str | None, source_commands: SourceCommands | None) -> str:

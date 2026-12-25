@@ -850,20 +850,24 @@ def source_contract(run: str, role: str) -> str:
     script = "<core>/scripts/review_source.py"
     return (
         "- SOURCE_ROOT starts with only the changed files, the analyzer settings, and every file whose\n"
-        "  path holds a $, so a file missing there may still be in the head commit. It holds a code file\n"
-        "  kept in an agent folder in source-snapshot-text, with each agent folder's dot spelled dot-:\n"
+        "  path holds a $ or a single quote, so a file missing there may still be in the head commit. It\n"
+        "  holds a code file kept in an agent folder in source-snapshot-text, with each agent folder's\n"
+        "  dot spelled dot-:\n"
         "  .claude/hooks/a.py as source-snapshot-text/dot-claude/hooks/a.py. To read any other file,\n"
         "  run this command with its repository-relative path in place of <path>, then Read the file it\n"
         "  prints:\n"
-        f'  {PYTHON} -B "{script}" source-file --run "{run}" --role "{role}" --path=\'<path>\'\n'
+        f'  {PYTHON} -B "{script}" source-file --run "{run}" --role "{role}" -- \'<path>\'\n'
         "  It prints SOURCE_FILE <file>, EXCLUDED <path> <reason> for a file left out of the review\n"
         "  (judge it from the diff), or FAILED when the commit has no such file. To search the code,\n"
         "  run this command with an extended regular expression in place of <pattern>, rather than\n"
         "  Grep or Glob over SOURCE_ROOT:\n"
-        f'  {PYTHON} -B "{script}" source-search --run "{run}" --role "{role}" --pattern=\'<pattern>\'\n'
-        "  Put the path or pattern between the single quotes as it is, on one line, writing each\n"
-        "  single quote in it as '\"'\"'. Claude Code asks before running a command in which a $\n"
-        "  stands before a letter, even in single quotes, so write a dollar sign in a pattern as [$].\n"
+        f'  {PYTHON} -B "{script}" source-search --run "{run}" --role "{role}" -- \'<pattern>\'\n'
+        "  Put the path or pattern between the single quotes as it is, on one line. In a pattern, write\n"
+        "  . in place of each single quote, or of the whole bracket expression or escape that holds it.\n"
+        "  The search matches bytes, so write (.{1,4}) for a character outside ASCII that a . or bracket\n"
+        "  expression would match, or that ?, *, + or { follows. Claude Code asks before running a command\n"
+        "  in which a $ stands before a letter, even in single quotes, so write a dollar sign in a\n"
+        "  pattern as [$], with no backslash, or last in a longer bracket expression.\n"
     )
 
 
@@ -873,10 +877,13 @@ def search_contract(run: str, role: str) -> str:
     return (
         "- To search the code, run this command with an extended regular expression in place of\n"
         "  <pattern>, rather than Grep or Glob over SOURCE_ROOT, which a runtime may not give you:\n"
-        f'  {PYTHON} -B "{script}" source-search --run "{run}" --role "{role}" --pattern=\'<pattern>\'\n'
-        "  Put the pattern between the single quotes as it is, on one line, writing each single\n"
-        "  quote in it as '\"'\"'. Claude Code asks before running a command in which a $ stands\n"
-        "  before a letter, even in single quotes, so write a dollar sign in a pattern as [$].\n"
+        f'  {PYTHON} -B "{script}" source-search --run "{run}" --role "{role}" -- \'<pattern>\'\n'
+        "  Put the pattern between the single quotes as it is, on one line, but write . in place of\n"
+        "  each single quote, or of the whole bracket expression or escape that holds it. The search\n"
+        "  matches bytes, so write (.{1,4}) for a character outside ASCII that a . or bracket expression\n"
+        "  would match, or that ?, *, + or { follows. Claude Code asks before running a command in which a\n"
+        "  $ stands before a letter, even in single quotes, so write a dollar sign in a pattern as [$],\n"
+        "  with no backslash, or last in a longer bracket expression.\n"
     )
 
 

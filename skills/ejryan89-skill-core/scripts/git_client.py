@@ -98,7 +98,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Literal, Protocol, TypeVar
 
-from bounded_process import Streaming, isolated_git_environment, run_bounded, streaming
+from bounded_process import (
+    Streaming,
+    isolated_git_environment,
+    non_interactive_environment,
+    run_bounded,
+    streaming,
+)
 from executable_locator import Found, located_command
 from flat_text import flat_text, reason_line
 from job_tree import TreeNotEnded, process_tree
@@ -1423,9 +1429,11 @@ class GitClient:
         directory: str | Path | None = None,
         idle_timeout: float | None = None,
         pattern: str | None = None,
+        match_bytes: bool = False,
     ) -> Iterator[GitStream]:
         """Start `git <arguments>` with a pipe for requests, and stop it on leaving the block; `pattern` as `run`
-        takes it.
+        takes it. With `match_bytes`, git runs in the C locale, so a search matches bytes whatever locale the
+        environment sets.
 
         Each read fails as a `timeout` when no output arrives for `idle_timeout` seconds (the client's default when
         None), so a long answer that keeps arriving never times out. Leaving the block closes git's output, so git
@@ -1434,6 +1442,9 @@ class GitClient:
         """
         command = self._command(arguments, directory, pattern)
         located = _located_git(command)
+        env = isolated_git_environment() if self.isolated else None
+        if match_bytes:
+            env = {**(env or non_interactive_environment()), "LC_ALL": "C"}
         try:
             with ExitStack() as stack:
                 try:
@@ -1441,7 +1452,7 @@ class GitClient:
                         streaming(
                             located,
                             idle_timeout=self.timeout if idle_timeout is None else idle_timeout,
-                            env=isolated_git_environment() if self.isolated else None,
+                            env=env,
                             tree=process_tree(hidden_window=True),
                         )
                     )
