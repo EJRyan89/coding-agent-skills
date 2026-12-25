@@ -67,7 +67,7 @@ Check 7 of `audit-policy.md` resolves which instructions each surface reads; thi
 
 Code review reads its instructions from the pull request's head branch, and an `AGENTS.md` that only redirects to `CLAUDE.md` reaches it through the `CLAUDE.md` it names.
 
-Copilot CLI checks repository skills in `.github/skills`, then `.agents/skills`, then `.claude/skills`, then the `.github/skills` a parent directory holds, which a monorepo's folders inherit, and personal `~/.copilot/skills` before `~/.agents/skills` ([Skill locations](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#skill-locations)), so a higher-priority skill, one in a parent directory's `.github/skills` among them, can shadow a generated shim.
+Copilot CLI checks repository skills in `.github/skills`, then `.agents/skills`, then `.claude/skills`, then the `.github/skills` a parent directory holds, which a monorepo's folders inherit, and personal `~/.copilot/skills` before `~/.agents/skills` ([Skill locations](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#skill-locations)), with the project's `.copilot/skills` at a place in that order no page gives, so a higher-priority skill, one in a parent directory's `.github/skills` among them, can shadow a generated shim.
 
 ## Files the layout leaves to each runtime
 
@@ -77,6 +77,7 @@ The generator writes none of the runtimes' own project configuration, so the aud
 |---|---|---|
 | Claude Code | `.claude/CLAUDE.md`, `CLAUDE.local.md` | The project's `CLAUDE.md` where it lives in `.claude`, which counts as the authority's `CLAUDE.md`, and the personal one; their length and `@path` imports |
 | Claude Code | `.claude/settings.json` | Its shared `permissions` and its `hooks` |
+| Claude Code | `.claude/settings.local.json` | Its presence, inventoried as `CLAUDE.local.md` is: committed, it loads for everyone who clones the repository |
 | Claude Code | `.claude/rules/**/*.md` | Each rule's `paths` scope and length |
 | Claude Code | `.claude/agents/**/*.md` | Each subagent's `name` and `description`, and its tools, model, and hooks |
 | Codex | `.agents/skills/*/agents/openai.yaml` | Whether a user-only skill sets `policy.allow_implicit_invocation: false` |
@@ -84,3 +85,4 @@ The generator writes none of the runtimes' own project configuration, so the aud
 | Codex | `.codex/hooks.json`, the `[hooks]` tables of `.codex/config.toml` | Each hook's event, shape, matcher, and timeout |
 | Codex | `.codex/agents/*.toml` | Each custom agent's required fields and the session settings it cannot set |
 | Codex | `.codex/rules/*.rules` | Each `prefix_rule`'s pattern and decision |
+| Copilot CLI | `.github/hooks/*.json`, `.github/copilot/settings.json`, `.github/copilot/settings.local.json`, `.github/lsp.json`, `.github/extensions/`, `.copilot/skills/`, `.copilot/mcp-config.json` | Their presence, and the skills in `.copilot/skills`, which check 8 reads |

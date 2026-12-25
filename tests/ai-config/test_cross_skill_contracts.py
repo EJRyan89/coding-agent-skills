@@ -27,8 +27,11 @@ from skill_roots import sibling_scripts
 from suite_names import is_suite_name
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
+sys.path.insert(0, str(sibling_scripts("audit-ai-config")))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "validation"))
 
+import agent_configuration
+import audit_ai_config
 import file_presence
 import frontmatter as skill_frontmatter
 import review_batches
@@ -1553,3 +1556,73 @@ class SkillAuditConditionTests(SuiteConditionFixture):
         given = self.given(ready)
         self.assertIn(f"TRIGGER_SCENARIO {self.SCENARIO} 1 0", given)
         self.assertEqual([], [line for line in given if line.startswith("UNAUDITED")])
+
+
+# The bullet of docs/copilot-support.md that lists the project configuration Copilot CLI loads, which the review host
+# keeps out with an empty workspace: the one statement of Copilot's project paths the snapshot's rule and the audit's
+# inventory are each held to.
+COPILOT_SUPPORT = REPOSITORY_ROOT / "docs" / "copilot-support.md"
+COPILOT_PROJECT_SENTENCE = "- makes the isolated workspace a git repository of its own"
+# The project paths the audit counts as Copilot's that the sentence does not name, each with why.
+NOT_IN_THE_SENTENCE = {
+    ".github/copilot-instructions.md": "custom instructions, which the host turns off with an option of its own",
+    ".github/workflows/copilot-setup-steps.yml": "the cloud agent's setup steps, which Copilot CLI never reads",
+}
+# The folders right under .github the snapshot's rule takes for Copilot's that the audit inventories nothing in.
+SNAPSHOT_ONLY = {"prompts": "prompt files, which no Copilot CLI page says it loads from a project"}
+
+
+def copilot_project_paths() -> list[str]:
+    """The paths the sentence names after "among them", as written: a folder ends with a slash."""
+    bullet = next(
+        line
+        for line in COPILOT_SUPPORT.read_text(encoding="utf-8").splitlines()
+        if line.startswith(COPILOT_PROJECT_SENTENCE)
+    )
+    listed = bullet.split("among them", 1)[1].split("With no git root", 1)[0]
+    return re.findall(r"`([^`]+)`", listed)
+
+
+class CopilotProjectPathTests(unittest.TestCase):
+    """Copilot's project paths are typed by hand in the snapshot's rule and the audit's inventory, so each is held to
+    the sentence that states them, with a stated allowance for what one leaves out on purpose."""
+
+    def test_the_sentence_names_paths(self) -> None:
+        paths = copilot_project_paths()
+        self.assertIn(".github/hooks/", paths)
+        self.assertTrue(all(path.startswith(".") for path in paths), paths)
+
+    def test_the_snapshot_leaves_out_and_the_audit_inventories_every_path_the_sentence_names(self) -> None:
+        paths = copilot_project_paths()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for path in paths:
+                if path.endswith("/"):
+                    (root / path / "x").mkdir(parents=True)
+                    (root / path / "x" / "SKILL.md").write_text(
+                        "---\nname: x\ndescription: X.\n---\nX.\n", encoding="utf-8"
+                    )
+                    (root / path / "a.json").write_text("{}\n", encoding="utf-8")
+                else:
+                    (root / path).parent.mkdir(parents=True, exist_ok=True)
+                    (root / path).write_text("{}\n", encoding="utf-8")
+            found = {f.path for f in audit_ai_config.check_inventory(root) if f.severity == "INFO"}
+        for path in paths:
+            with self.subTest(path=path):
+                sample = f"{path}a.json" if path.endswith("/") else path
+                self.assertTrue(agent_configuration.is_agent_instruction_path(sample), sample)
+                self.assertIn(path.rstrip("/"), found)
+
+    def test_every_copilot_path_the_audit_counts_is_in_the_sentence_or_its_allowance(self) -> None:
+        named = {path.rstrip("/") for path in copilot_project_paths()}
+        counted = {*audit_ai_config.COPILOT_FILES, *audit_ai_config.COPILOT_FOLDERS, audit_ai_config.COPILOT_HOOKS}
+        self.assertEqual(set(NOT_IN_THE_SENTENCE), counted - named)
+        self.assertEqual(set(), set(NOT_IN_THE_SENTENCE) & named, "an allowance the sentence now names is stale")
+
+    def test_every_github_folder_of_the_snapshot_s_rule_is_one_the_audit_inventories_or_allowed(self) -> None:
+        counted = {*audit_ai_config.COPILOT_FILES, *audit_ai_config.COPILOT_FOLDERS, audit_ai_config.COPILOT_HOOKS}
+        # The audit inventories path-specific instructions under .github/instructions on their own.
+        under_github = {path.split("/")[1] for path in counted if path.startswith(".github/")} | {"instructions"}
+        snapshot = {*agent_configuration.COPILOT_FOLDERS, *agent_configuration.COPILOT_FILES}
+        snapshot.add(agent_configuration.COPILOT_HOOKS_FOLDER)
+        self.assertEqual(set(SNAPSHOT_ONLY), snapshot - under_github)
