@@ -28,7 +28,7 @@ from python_command_line import (
     MODULE_OPTION,
     interpreter_flag,
 )
-from skill_layout import embedded_program_problems, output_placeholder_problems
+from skill_layout import embedded_program_problems, output_placeholder_problems, page_sentences
 from skill_roots import sibling_scripts
 from skill_scripts import (
     PYTHON_PROGRAM,
@@ -931,38 +931,47 @@ def description_problems(root: Path, skill_files: list[Path]) -> list[str]:
     return problems
 
 
-# A code span that starts a skill as a user types it in Claude Code and Copilot CLI, and Claude Code's tool for it.
+# A code span that starts a skill as a user types it in Claude Code and Copilot CLI, and Claude Code's tool for it as a
+# code span writes it.
 TYPED_START = re.compile(r"/([\w-]+)(?:\s|$)")
-SKILL_TOOL = "Skill"
+SKILL_TOOL = "`Skill`"
+SKILL_TOOL_RUNTIME = "Claude Code"
 
 
 def runtime_wording_problems(root: Path) -> list[str]:
-    """Report each code span in a repository skill's Markdown that starts a skill this source holds in a form some
-    runtimes do not read: `/<name>`, which Codex does not, and Claude Code's `Skill` tool.
+    """Report each start of a skill in a repository skill's Markdown in a form some runtimes do not read: a code span
+    `/<name>` for a skill this source holds, which Codex does not read, and a sentence that names the `Skill` tool in a
+    code span without naming Claude Code, the one runtime that has it. A step may name the tool beside its runtime, as
+    in "start `<name>`, in Claude Code through the `Skill` tool", which the grant policy needs to count a `Skill` grant
+    as used. A sentence is read as skill_layout's page_sentences gives it, and reported at its block's first line.
 
-    Limits: a span that describes what a Claude Code session did, rather than telling the agent what to do, is refused
-    too, since the text alone does not say which it is; name the skill without the slash there. A code block, such as
-    a quoted transcript, is not read, nor is text outside a code span. User documentation, which gives each runtime's
-    own form, is not read."""
+    Limits: a `/<name>` that describes what a Claude Code session did, rather than telling the agent what to do, is
+    refused too, since the text alone does not say which it is; name the skill without the slash there. A sentence
+    that names Claude Code passes whatever it says of the tool, so one that sends every runtime to Claude Code's tool
+    is not refused; no repository skill writes one. A code block, such as a quoted transcript, is not read, nor is text
+    outside a code span. User documentation, which gives each runtime's own form, is not read."""
     files = file_presence.matching(root / REPOSITORY_SKILLS, "*/**/*.md")
     if not files:
         return [nothing_read("repository skill's Markdown", "code span")]
     held = {*skills_by_name(root), *(path.parent.name for path in repository_skill_files(root))}
     problems: list[str] = []
     for path in files:
-        lines = text_lines(path.read_text(encoding="utf-8"))
-        for index, span in prose_code_spans(lines):
+        name = path.relative_to(root).as_posix()
+        text = path.read_text(encoding="utf-8")
+        for index, span in prose_code_spans(text_lines(text)):
             typed = TYPED_START.match(span)
             if typed is not None and typed[1] in held:
-                found, name = f"starts {typed[1]} as `/{typed[1]}`", typed[1]
-            elif span == SKILL_TOOL:
-                found, name = f"names Claude Code's `{SKILL_TOOL}` tool", "<name>"
-            else:
-                continue
-            problems.append(
-                f'{path.relative_to(root).as_posix()}:{index + 1} {found}; write "start `{name}`", which every '
-                f"runtime can follow; see {VALIDATION_DOC}"
-            )
+                problems.append(
+                    f'{name}:{index + 1} starts {typed[1]} as `/{typed[1]}`; write "start `{typed[1]}`", which every '
+                    f"runtime can follow; see {VALIDATION_DOC}"
+                )
+        problems += [
+            f"{name}:{block.start + 1} names the {SKILL_TOOL} tool in a sentence that does not name "
+            f'{SKILL_TOOL_RUNTIME}, the one runtime that has it; write "start `<name>`", which every runtime can '
+            f"follow; see {VALIDATION_DOC}"
+            for block, sentence in page_sentences(text)
+            if SKILL_TOOL in sentence and SKILL_TOOL_RUNTIME not in sentence
+        ]
     return problems
 
 

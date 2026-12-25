@@ -456,13 +456,40 @@ class SkillGrantsFixtures(unittest.TestCase):
                     f"see {VALIDATION_DOC}",
                     f".claude/skills/local/SKILL.md:5 starts local as `/local`; {start.format('local')}; "
                     f"see {VALIDATION_DOC}",
-                    f".claude/skills/local/SKILL.md:6 names Claude Code's `Skill` tool; {start.format('<name>')}; "
-                    f"see {VALIDATION_DOC}",
+                    f".claude/skills/local/SKILL.md:5 names the `Skill` tool in a sentence that does not name Claude "
+                    f"Code, the one runtime that has it; {start.format('<name>')}; see {VALIDATION_DOC}",
                     f".claude/skills/local/references/steps.md:1 starts review as `/review`; "
                     f"{start.format('review')}; see {VALIDATION_DOC}",
                 ],
                 runtime_wording_problems(root),
             )
+
+    def test_wording_policy_reads_the_skill_tool_in_a_sentence_that_names_claude_code(self) -> None:
+        # The grant policy counts a `Skill` grant as used only where a step names the tool, so a step may name it for
+        # the one runtime that has it.
+        named = "From here only, start `review`, in Claude Code through the `Skill` tool, once."
+        passing = {
+            "one sentence": named,
+            "a sentence over two lines": "Start `review`, in Claude Code through\nthe `Skill` tool.",
+            "a list item": f"- `DUE`: a review is due. {named}",
+            "a table row": "| Start `review` | in Claude Code, the `Skill` tool |",
+        }
+        refused = {
+            "no runtime named": "Start `review` through the `Skill` tool.",
+            "named in the sentence before": "Run this in Claude Code. Start `review` through the `Skill` tool.",
+            "named in the sentence after": "Start `review` through the `Skill` tool. Claude Code asks first.",
+            "named in another block": "In Claude Code:\n\n- Start `review` through the `Skill` tool.",
+            "beside a sentence that names it": f"{named} Then use the `Skill` tool again.",
+            "after a span that holds a sentence's end": "Run `a. b`, then the `Skill` tool.",
+        }
+        for expected, texts in ((0, passing), (1, refused)):
+            for case, text in texts.items():
+                with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
+                    root = Path(temporary)
+                    write_fixture_tree(root, {".claude/skills/local/SKILL.md": f"{text}\n"})
+                    found = runtime_wording_problems(root)
+                    self.assertEqual(expected, len(found), found)
+                    self.assertTrue(all("names the `Skill` tool" in problem for problem in found), found)
 
     def test_wording_policy_cannot_pass_when_it_reads_no_repository_skill(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
