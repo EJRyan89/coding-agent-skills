@@ -39,11 +39,11 @@ Each finding contains:
 
 ## Severities
 
-| Severity | Meaning | Exit code impact |
-|---|---|---|
-| `ERROR` | Actionable, blocks compliance. Missing generated files, drift, ownership failures. | Causes `RESULT ERRORS` and exit code 1 |
-| `WARNING` | Should address. Manual-verification items, potential issues. | Does not change exit code |
-| `INFO` | Informational. Inventory observations, authority classification result. | Does not change exit code |
+| Severity | Meaning |
+|---|---|
+| `ERROR` | Actionable, blocks compliance. Missing generated files, drift, ownership failures. |
+| `WARNING` | Should address. Manual-verification items, potential issues. |
+| `INFO` | Informational. Inventory observations, authority classification result. |
 
 ## Exit Codes
 
@@ -84,12 +84,11 @@ SUMMARY INFO inventory 1
 | INFO | inventory | CLAUDE&#46;md |  | Found CLAUDE&#46;md |
 ```
 
-`Authority` and `Scope` print the same lowercase values as the JSON `authority` and `scopeStatus`. A finding with no
-path or line leaves that cell empty. A path or message is text the audited repository controls, so it is written as
-literal text by ejryan89-skill-core's `markdown_literal.markdown_line`: each run of whitespace, a line break, U+0085, U+2028, or
-U+2029 among it, is written as one space, and every ASCII punctuation character as a character entity (`.` as
-`&#46;`, `|` as `&#124;`, `<` as `&lt;`), so each finding stays one row of five cells and no text in it opens markup,
-an HTML comment included, that would hide the rows after it; the JSON output carries the text as it is.
+`Authority` and `Scope` print the same lowercase values as the JSON `authority` and `scopeStatus`. A path or message
+is text the audited repository controls, so it is written as literal text by ejryan89-skill-core's
+`markdown_literal.markdown_line`: each run of whitespace, a line break, U+0085, U+2028, or U+2029 among it, is
+written as one space, and every ASCII punctuation character as a character entity (`.` as `&#46;`, `|` as `&#124;`,
+`<` as `&lt;`); the JSON output carries the text as it is.
 
 The `SUMMARY` lines come before the findings: one per severity, always in `ERROR`, `WARNING`, `INFO` order and
 printed even when the count is `0`, then one per check that produced an `INFO` finding, sorted by check name. JSON
@@ -106,7 +105,7 @@ tab characters where the table says so, in this order.
 | `AUTHORITY` | Tab-separated, as the JSON `authority` |
 | `SCOPE` | Tab-separated, as the JSON `scopeStatus` |
 | `RESULT` | The result, space-separated, as the Markdown report's |
-| `SUMMARY` | The counts, space-separated, as the Markdown report's, every one printed |
+| `SUMMARY` | The counts, space-separated, as the Markdown report's |
 | `FINDING` | The findings step 1 of `SKILL.md` names, in the report's order; the other `INFO` findings are counted by the `SUMMARY` lines alone |
 | `REVIEW` | The path of a file the skill's step 2 reads, tab-separated, as check 7 of `audit-policy.md` lists them, sorted by path |
 | `UNREVIEWED` | The path and the reason, tab-separated, for each such source that step 2 must not open: one behind a link that leads out of the repository, which the runtime loads but the audit does not follow, one with a step on its path that cannot be examined, one the engine's own read refuses, as one that is not a regular file or is past the reader's bound, or one whose path would not print as it is, in the same order as the `REVIEW` lines |
@@ -114,9 +113,9 @@ tab characters where the table says so, in this order.
 
 A path, a message, and the repository's name are text the audited repository controls, so each is printed through
 ejryan89-skill-core's `flat_text.fact_line`: a control character or line break in it, such as a newline, becomes a
-space, and each run of whitespace one space, so each fact stays on its line, and each character that renders as
-nothing, such as a bidirectional override, a zero-width space, or a variation selector, is shown as its escape, such as
-`\u202e`; its punctuation stays as it is, never a character entity.
+space, and each run of whitespace one space, and each character that renders as nothing, such as a bidirectional
+override, a zero-width space, or a variation selector, is shown as its escape, such as `\u202e`; its punctuation
+stays as it is, never a character entity.
 
 ### JSON (for CI integration)
 
@@ -169,10 +168,10 @@ such list.
 
 With `--provenance`, the JSON report adds `provenance`, an object keyed by each check its findings name, whose value
 lists what that check derives from, each a published page and the passage it rests on, `{"page": "<url>", "passage":
-"<sentence>"}`, or a decision of this source, `{"decision": "<sentence>"}`; the Markdown report ends with a `Sources`
-section holding the same, a line per source. Both come from `references/provenance.json`, which holds an entry for
-every check; when that file cannot be read, or leaves a check out, the run prints no report and ends with a
-`FAILED <reason>` line naming the file.
+"<sentence>"}`, or a decision of this source, `{"decision": "<sentence>"}`; the Markdown report ends with a
+`Sources` section holding the same, a line per source. Both come from `references/provenance.json`; when that file
+cannot be read, or leaves a check out, the run prints no report and ends with a `FAILED <reason>` line naming the
+file.
 
 ## Manual-Verification Warnings
 

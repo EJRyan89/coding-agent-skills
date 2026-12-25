@@ -6,7 +6,7 @@ allowed-tools: ["Bash({{PYTHON}} -B \"${CLAUDE_SKILL_DIR}/scripts/audit_ai_confi
 
 # Audit AI Agent Configuration
 
-Assess a repository's AI agent configuration across Claude Code, Codex, and Copilot and report findings by severity. The audit engine performs every deterministic check; you run it, relay its report, and add only the judgment it cannot make. Never write, modify, or delete files, and do not read the engine to redo its checks by hand.
+Never write, modify, or delete files, and do not read the audit engine to redo its checks by hand.
 
 ## 1. Run the engine
 
@@ -20,7 +20,7 @@ Run it; it audits the Git repository holding the current folder, or the one `--r
 
 Relay its lines as printed: they are the repository's name (`REPOSITORY`), the authority (`AUTHORITY`), the scope status (`SCOPE`), the result, the `SUMMARY` counts per severity and of `INFO` findings per check, and a `FINDING` line, tab-separated as severity, check, path, line, and message, for every `ERROR` and `WARNING` finding, every `limitation` finding, which names a documented limitation that applies to this repository, and every `layering` finding, which names a surface's effective sources; then a `REVIEW` line for each file step 2 reads, and an `UNREVIEWED` line, tab-separated as path and reason, for each source it must not open. Run it again without `--relay` for the full Markdown report, which lists every `INFO` finding too, only when the user asks for those; it writes each path's and message's punctuation as character entities, such as `&#46;` for `.`. Use `--json` instead of `--relay` when the user wants machine-readable output. Add `--provenance` when they ask why a finding holds or what guidance a check follows: the relay then adds a `SOURCE` line, tab-separated as check, page or `decision`, and passage, for each check its findings name, naming the published page and the passage the check rests on, or this source's decision where no page governs it. Cite that source beside the finding.
 
-The report states its result on one line, before the `SUMMARY` lines; report by that line, not the exit code:
+Report by the result line, not the exit code:
 
 | Line | Meaning | Report as |
 |---|---|---|

@@ -1,6 +1,6 @@
 # Generated Layout
 
-The layout a repository's own generator, `ai_config.py` at `.github/scripts/ai_config.py` or `scripts/ai_config.py`, produces from `CLAUDE.md`. The audit checks it in a conforming repository, as described in `audit-policy.md`. This source no longer ships a skill that writes this layout. The page records what the audit expects, so that a finding about a generated file can be explained and the file fixed by hand.
+The layout a repository's own generator, `ai_config.py` at `.github/scripts/ai_config.py` or `scripts/ai_config.py`, produces from `CLAUDE.md`. This source no longer ships a skill that writes this layout. The page records what the audit expects, so that a finding about a generated file can be explained and the file fixed by hand.
 
 ## Declared scope
 
@@ -21,7 +21,7 @@ When `copilot_sections` is absent, the projection holds the four default section
 |---|---|
 | Any Copilot surface | `.github/copilot-instructions.md` |
 | `codex` runtime | `AGENTS.md` adapter, `.agents/skills/<name>/SKILL.md` shim per `.claude/skills` skill, and `.codex/config.toml` when a server targets `codex` |
-| Server targeting `claude` | `.mcp.json` (also read by Copilot CLI/app) |
+| Server targeting `claude` | `.mcp.json` |
 | Server targeting `copilot_local` but not `claude` | `.github/mcp.json` |
 | Server targeting `vscode`, with the `vscode` surface | `.vscode/mcp.json` |
 | `ci_parity` feature | `.github/workflows/ai-config-parity.yml`, a reusable `workflow_call` workflow that runs the generator tests and `--check` |
@@ -41,7 +41,7 @@ The manifest's `mcp_servers` entries:
 | `command`, `args`, `cwd` | Required `command` for `stdio` and `local` |
 | `url` | Required for `http` and `sse` |
 | `env` | String-to-string map of literal values; `.codex/config.toml` receives it for stdio servers only |
-| `copilot_local.tools` | Must be `null` or `["*"]` when the server also targets `claude`, because the shared `.mcp.json` cannot enforce any other allowlist |
+| `copilot_local.tools` | Must be `null` or `["*"]` when the server also targets `claude` |
 
 ### Transport compatibility
 
@@ -69,4 +69,4 @@ Copilot CLI checks repository skills in `.github/skills`, then `.agents/skills`,
 
 ## Files the layout leaves to each runtime
 
-The generator writes none of the runtimes' own project configuration, so the audit reads it as the runtime's pages describe it, whether or not a generator exists: check 1 of `audit-policy.md` inventories each file, check 8 reads the skills and agents, check 12 reads Claude Code's files, check 13 Codex's, and check 14 Copilot CLI's hooks. A committed `.claude/settings.local.json` is inventoried because it loads for everyone who clones the repository.
+The generator writes none of the runtimes' own project configuration. A committed `.claude/settings.local.json` is inventoried because it loads for everyone who clones the repository.
