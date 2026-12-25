@@ -6,12 +6,12 @@ evaluation of each project that owns a changed file.
 It prints `PACKAGE Roslynator.Formatting.Analyzers present|missing`, or `... unknown <reason>`, one tab-separated fact
 per line. The package is present when MSBuild's evaluation of each project of the solution that owns a listed file
 (`dotnet msbuild -getItem`, conditions and imports settled as a build settles them) holds a PackageReference to it, or
-an Analyzer item of its assembly, as a packages.config project does; missing when one project's holds neither; and
-unknown when dotnet is not installed or MSBuild cannot evaluate a project. The evaluation follows the project's imports
-and may resolve its SDK, as `dotnet format` does when it loads the solution, so it runs nothing a `dotnet format` of the
-same solution would not; it runs the SDK the repository's global.json picks and the tasks and imports its project files
-name, so the skill grants this script to no runtime, and the runtime asks the user before each run. It never adds a
-package reference: the package is advice the skill cannot act on, so its state is never a finding.
+an Analyzer item of its assembly, as a packages.config project does; missing when one project's holds neither, or when
+no project of the solution owns a listed file; and unknown when dotnet is not installed or MSBuild cannot evaluate a
+project. The evaluation follows the project's imports and may resolve its SDK, as `dotnet format` does when it loads the
+solution, so it runs nothing a `dotnet format` of the same solution would not; it runs the SDK the repository's
+global.json picks and the tasks and imports its project files name, so the skill grants this script to no runtime. It
+never adds a package reference: the package is advice the skill cannot act on, so its state is never a finding.
 
 It acts only inside the repository. A FILE_LIST entry is read only when it lies inside the repository root, judged
 from its text before anything touches it and then by its links, as csharp_layout.py judges one: an entry outside the
@@ -66,7 +66,7 @@ from tree_reader import TreeReader
 from xml_reader import XmlRefused
 
 # MSBuild and the .NET host that starts it read and run what the repository's global.json and project files name, so
-# the skill leaves this script ungranted and the user approves each run.
+# the skill leaves this script ungranted.
 RUNS_REPOSITORY_CODE = (
     "starts dotnet msbuild, whose .NET host and MSBuild read and run what the target repository's global.json and"
     " project files name"

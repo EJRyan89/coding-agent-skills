@@ -30,7 +30,7 @@ Check the C# files changed on the current branch with the .NET SDK's `dotnet for
    {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/msbuild_packages.py" package --repo-root "<REPO_ROOT>" --solution "<SOLUTION>" --file-list "<FILE_LIST>"
    ```
 
-   It evaluates each project that owns a changed file with MSBuild (`dotnet msbuild -getItem`), which runs what the repository's `global.json` and project files name, so the user approves the run; if they decline, report that the package was not checked and go on. If `PACKAGE Roslynator.Formatting.Analyzers missing`, tell the user the `RCS*` layout rules run only once the solution references that NuGet package (for example a `PackageReference` with `PrivateAssets="all"` in `Directory.Build.props`, followed by a restore or build, since the formatter runs with `--no-restore`). If `PACKAGE Roslynator.Formatting.Analyzers unknown <reason>`, report the reason: whether the `RCS*` rules run could not be told. Never add the package yourself.
+   If the user declines this run, report that the package was not checked and go on. If `PACKAGE Roslynator.Formatting.Analyzers missing`, tell the user the `RCS*` layout rules run only once the solution references that NuGet package (for example a `PackageReference` with `PrivateAssets="all"` in `Directory.Build.props`, followed by a restore or build, since the formatter runs with `--no-restore`). If `PACKAGE Roslynator.Formatting.Analyzers unknown <reason>`, report the reason: whether the `RCS*` rules run could not be told. Never add the package yourself.
 
 3. **Check.** Run both commands from step 1's values as two parallel calls, giving the formatter run a 600000 ms timeout:
 
@@ -39,7 +39,7 @@ Check the C# files changed on the current branch with the .NET SDK's `dotnet for
    {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/csharp_layout.py" check --repo-root "<REPO_ROOT>" --file-list "<FILE_LIST>"
    ```
 
-   Each prints `DIAGNOSTIC` or `VIOLATION` lines and a `SUMMARY <count> <files> <rules>` line; the formatter also prints `LOG <path>` with its full output when it ran. Report each `UNREADABLE <file> <reason>` line: the layout checker left that file unchecked and unfixed. The formatter runs what the repository names, as the package check does, so the user approves each formatter run; if they decline one, report that its rules went unchecked, and go on with the layout checker's lines alone, in step 4 and in step 5.
+   Each prints `DIAGNOSTIC` or `VIOLATION` lines and a `SUMMARY <count> <files> <rules>` line; the formatter also prints `LOG <path>` with its full output when it ran. Report each `UNREADABLE <file> <reason>` line: the layout checker left that file unchecked and unfixed. If the user declines a formatter run, report that its rules went unchecked, and go on with the layout checker's lines alone, in step 4 and in step 5.
 
 4. **If both summaries count 0** and no command printed a `REFUSED` or `UNREADABLE` line, report "no formatting issues found on changed files" and stop. When both count 0 but a line was `REFUSED` or `UNREADABLE`, report that no issues were found in the files checked, name the files left unchecked, and stop. Otherwise report the counts, files, and distinct rules, and call `AskUserQuestion` with **Fix** / **Skip**. `region-scope` violations are report-only: tell the user which `#endregion` to move into the scope where its `#region` opened.
 

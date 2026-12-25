@@ -33,7 +33,7 @@ starts with `@` or `-` is passed to the formatter as `./<name>`, since either fo
 response file or an option. Files too many for one command line, which Windows limits to 32,767 characters, are
 formatted in several runs within the one time limit, and the log holds every run's output in order. Either formatter
 runs what the repository names, the SDK its global.json picks, MSBuild's tasks and imports, and the analyzers its
-packages bring, so the skill grants this script to no runtime, and the runtime asks the user before each run.
+packages bring, so the skill grants this script to no runtime.
 
 `fix` judges every file it would pass before the formatter writes any, as the layout fixer does through
 dotnet_format_targets' `write_refusal`: a file that is a symbolic link or junction, lies below one inside the root, or
@@ -88,7 +88,7 @@ from path_containment import relative_within
 from seconds_option import positive_seconds
 
 # The formatter this starts loads the solution through MSBuild and runs its analyzers, and the .NET host picks the SDK
-# by the repository's global.json, so the skill leaves this script ungranted and the user approves each run.
+# by the repository's global.json, so the skill leaves this script ungranted.
 RUNS_REPOSITORY_CODE = (
     "starts dotnet format or the dotnet-format global tool, whose .NET host, MSBuild, and analyzers read and run what"
     " the target repository's global.json, project files, and packages name"

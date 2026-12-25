@@ -32,6 +32,7 @@ from skill_grants import (
     repository_code_declaration_problems,
     repository_skill_files,
     repository_skill_problems,
+    repository_tool_grant_problems,
     repository_tool_problems,
     root_option_problems,
     skill_grant_problems,
@@ -39,7 +40,7 @@ from skill_grants import (
     suite_profile_word_problems,
     tool_grant_problems,
 )
-from skill_scripts import RESULTS_DOC
+from skill_scripts import RESULTS_DOC, client_command_problems
 from validation_support import UnreadablePython, parse_python, write_fixture_tree
 
 # The allowance a script that starts the command a repository configures states, since its program is not the
@@ -1170,6 +1171,79 @@ def test_an_entry_point_that_names_a_marked_tool_and_starts_a_program_through_an
 
 
 @pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param('COMMAND = ("dotnet", "msbuild")\n', id="tuple"),
+        pytest.param('DOTNET = "dotnet"\nCOMMAND = [DOTNET, "msbuild"]\n', id="constant"),
+        pytest.param('import shutil\nCOMMAND = [shutil.which("dotnet"), "msbuild"]\n', id="lookup in the command"),
+        pytest.param('import shutil\nDOTNET = shutil.which("dotnet")\n', id="lookup kept in a name"),
+        pytest.param('import shlex\nCOMMAND = shlex.split("dotnet msbuild")\n', id="split"),
+        pytest.param('COMMAND = ["dotnet.exe", "msbuild"]\n', id="exe"),
+        pytest.param('COMMAND = ["/usr/share/dotnet/dotnet", "msbuild"]\n', id="path"),
+        pytest.param('import subprocess\nsubprocess.run("dotnet msbuild", shell=True)\n', id="shell"),
+    ],
+)
+@pytest.mark.parametrize("folder", ["skills/a/scripts", ".claude/skills/a/scripts"])
+def test_each_form_that_names_a_marked_tool_as_a_program_holds_the_entry_point_to_the_declaration(
+    tmp_path: Path, folder: str, source: str
+) -> None:
+    files = {
+        f"{folder}/check.py": f"import build\nimport runner\n{ENTRY_HEAD}{ENTRY_TAIL}",
+        f"{folder}/build.py": source,
+        f"{folder}/runner.py": STARTER,
+    }
+    assert tool_problems(tmp_path, files) == [
+        f"{folder}/check.py: starts a program, and {folder}/build.py names dotnet, whose start runs"
+        f" code the target repository names ({MARKED['dotnet']}); declare RUNS_REPOSITORY_CODE so no grant covers it"
+    ]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "dotnet build",
+        "dotnet.exe build",
+        "/usr/share/dotnet/dotnet build",
+        "env CI=1 dotnet build",
+    ],
+)
+def test_a_grant_whose_command_starts_a_marked_tool_is_refused_wherever_it_is_given(
+    tmp_path: Path, command: str
+) -> None:
+    grants = [f"Bash({command})", f"PowerShell({command})"]
+    skill = f"---\nname: a\nallowed-tools: {json.dumps(grants)}\n---\n\n```bash\n{command}\n```\n"
+    session = (
+        "from tools.claude_grants import grant_list\n"
+        f'command = [\n    "claude",\n    "--allowedTools",\n    grant_list({grants!r}),\n]\n'
+    )
+    write_fixture_tree(tmp_path, {"skills/a/SKILL.md": skill, "tools/start.py": session})
+    skill_md = tmp_path / "skills/a/SKILL.md"
+    assert skill_grant_problems(tmp_path, [skill_md]) == [], "no other rule refuses it"
+
+    def refused(where: str, reason: str) -> list[str]:
+        return [
+            f"{where} grants {grant}, which starts dotnet, whose start runs code the target repository names"
+            f" ({reason}); leave the command to prompt; see {GRANTS_DOC}"
+            for grant in grants
+        ]
+
+    assert repository_tool_grant_problems(tmp_path, [skill_md], MARKED) == refused(
+        "skills/a/SKILL.md", MARKED["dotnet"]
+    )
+    assert tool_grant_problems(tmp_path) == refused("tools/start.py:4", REPOSITORY_CODE_TOOLS["dotnet"])
+
+
+def test_a_grant_that_starts_no_marked_tool_passes(tmp_path: Path) -> None:
+    script = 'python -B "${CLAUDE_SKILL_DIR}/scripts/dotnet.py" *'
+    grants = [
+        f"{shell}({command})" for command in (script, "git diff *", "echo dotnet") for shell in ("Bash", "PowerShell")
+    ]
+    skill = f"---\nname: a\nallowed-tools: {json.dumps([*grants, 'Read'])}\n---\n\nText.\n"
+    write_fixture_tree(tmp_path, {"skills/a/SKILL.md": skill})
+    assert repository_tool_grant_problems(tmp_path, [tmp_path / "skills/a/SKILL.md"], MARKED) == []
+
+
+@pytest.mark.parametrize(
     "files",
     [
         pytest.param(
@@ -1194,11 +1268,13 @@ def test_an_entry_point_that_names_a_marked_tool_and_starts_a_program_through_an
         ),
         pytest.param(
             {
-                "skills/a/scripts/check.py": f'import runner\nimport shutil\nshutil.which("dotnet")\n{ENTRY_HEAD}'
-                f"{ENTRY_TAIL}",
+                "skills/a/scripts/check.py": "import runner\nimport shutil\nready = True\n"
+                'if ready and not shutil.which("dotnet"):\n    print("no dotnet")\n'
+                'found = shutil.which("dotnet") is not None\n'
+                f"{ENTRY_HEAD}{ENTRY_TAIL}",
                 "skills/a/scripts/runner.py": STARTER,
             },
-            id="a lookup of the tool names no command",
+            id="a lookup that is only tested names no command",
         ),
         pytest.param(
             {"skills/a/scripts/runner.py": STARTER + 'run(["dotnet", "build"])\n'},
@@ -1247,6 +1323,24 @@ def test_a_module_an_entry_point_runs_with_that_cannot_be_read_is_reported_never
     for problems in (repository_tool_problems(tmp_path, MARKED), repository_code_declaration_problems(tmp_path)):
         assert "skills/a/scripts/runner.py does not parse: invalid syntax at line 1" in problems
         assert not any("starts no process" in problem for problem in problems), "what it starts could not be read"
+
+
+@pytest.mark.parametrize("folder", ["skills/a/scripts", ".claude/skills/a/scripts"])
+def test_a_program_no_reader_can_read_is_refused_where_it_is_started_until_the_module_says_why(
+    tmp_path: Path, folder: str
+) -> None:
+    # The tool policy names no tool here, so the policy that reads every skill's commands is what holds the script.
+    source = (
+        "import os\nimport subprocess\n{0}\n\ndef start() -> None:\n    subprocess.run([os.environ['TOOL'], 'build'])\n"
+    )
+    files = {f"{Path(folder).parent.as_posix()}/SKILL.md": "Text.\n"}
+    files[f"{folder}/check.py"] = source.format("") + f"\n\n{ENTRY_HEAD}{ENTRY_TAIL}"
+    assert tool_problems(tmp_path, files) == []
+    (problem,) = client_command_problems(tmp_path)
+    assert problem.startswith(f"{folder}/check.py:6 cannot read the program in `os.environ['TOOL']`"), problem
+    allowed = 'COMMANDS_ALLOWED = {"start": "runs the tool the user names"}\n'
+    write_fixture_tree(tmp_path, {f"{folder}/check.py": source.format(allowed) + f"\n\n{ENTRY_HEAD}{ENTRY_TAIL}"})
+    assert client_command_problems(tmp_path) == []
 
 
 def test_a_declaration_is_current_when_a_module_the_script_runs_with_starts_the_process(tmp_path: Path) -> None:

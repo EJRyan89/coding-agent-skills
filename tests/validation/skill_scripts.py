@@ -11,7 +11,7 @@ import itertools
 import re
 import unittest
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
@@ -677,6 +677,7 @@ LOOKUP_NAMES = frozenset(
     {"which", "path_programs", "find_executable", "find_executables", "find_program", "find_only_program"}
 )
 LOOKUP_KEYWORDS = frozenset({"cmd", "name"})
+COMMAND_SPLIT = "shlex.split"
 # Calls whose result names the program their first argument does: a path or text conversion, a copy into a list or a
 # tuple, a split or a join of a command, ejryan89-skill-core's located_command, which names a command's program by the
 # path the locator finds for it, and path_containment's resolutions of a path; and the path methods that do the same for
@@ -696,7 +697,7 @@ PROGRAM_CONVERSIONS = frozenset(
         "pathlib.Path",
         "pathlib.PurePath",
         "shlex.join",
-        "shlex.split",
+        COMMAND_SPLIT,
     }
 )
 PATH_METHODS = frozenset({"absolute", "resolve"})
@@ -1030,6 +1031,7 @@ class CommandReader:
         self.clients = self._client_classes()
         self._texts: dict[int, ast.Constant] = {}
         self._commands: dict[frozenset[str], set[str]] = {}
+        self._named_programs: set[str] | None = None
         self._problems: dict[str, list[str]] = {}
         self._unreadable: list[Unreadable] | None = None
 
@@ -1506,6 +1508,60 @@ class CommandReader:
                     found |= {name for _, name in self.started(node)}
             self._commands[key] = found
         return self._commands[key]
+
+    def named(self, tools: Collection[str]) -> set[str]:
+        """Which of `tools` the module names as a command's program, wherever the command is started: what a runner
+        here starts, what each list, tuple, and shlex.split begins with, and what each lookup finds.
+
+        A lookup whose result is only tested asks whether the tool is installed and names no command; one kept in a
+        name counts, though the module may only test the name later. A program the reader cannot read is not named
+        here: `problems` reports it where it is started, unless COMMANDS_ALLOWED says why. A stated limit: a command
+        handed to another module's runner as one plain string, or with a program the reader cannot read, is not named;
+        that runner's module states under COMMANDS_ALLOWED where its programs are read."""
+        if self._named_programs is None:
+            self._named_programs = self._read_named_programs()
+        return self._named_programs & set(tools)
+
+    def _read_named_programs(self) -> set[str]:
+        tested = _only_tested(self.tree)
+        found = {name for call in self.calls for _, name in self.started(call)}
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.List | ast.Tuple):
+                names_a_program = bool(node.elts)
+            elif isinstance(node, ast.Call):
+                names_a_program = self.resolver.name(node.func) == COMMAND_SPLIT or (
+                    id(node) not in tested and _is_lookup(node, self.resolver.aliases(node.func))
+                )
+            else:
+                continue
+            if names_a_program:
+                found |= {name for _, name in self._named(_read_literals(self.program_literals(node)))}
+        return {platform_support.program_name(name) for name in found}
+
+
+def _only_tested(tree: ast.Module) -> set[int]:
+    """The expressions whose value a module only tests, by `not`, a condition, or a comparison with None, or drops."""
+    pending: list[ast.expr] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If | ast.While | ast.IfExp | ast.Assert):
+            pending.append(node.test)
+        elif isinstance(node, ast.comprehension):
+            pending += node.ifs
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            pending.append(node.operand)
+        elif isinstance(node, ast.Expr):
+            pending.append(node.value)
+        elif isinstance(node, ast.Compare) and any(
+            isinstance(side, ast.Constant) and side.value is None for side in node.comparators
+        ):
+            pending.append(node.left)
+    found: set[int] = set()
+    while pending:
+        node = pending.pop()
+        found.add(id(node))
+        if isinstance(node, ast.BoolOp):
+            pending += node.values
+    return found
 
 
 def _client_command(clients: Mapping[str, str], name: str) -> str | None:

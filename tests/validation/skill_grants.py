@@ -5,13 +5,14 @@
 from __future__ import annotations
 
 import ast
+import functools
 import re
 import shutil
 import sys
 import tempfile
 import unittest
 from collections.abc import Mapping
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import file_presence
 import frontmatter
@@ -19,20 +20,21 @@ from exit_tables import runs_the_runner
 from module_closure import imported_names
 from skill_layout import embedded_program_problems, output_placeholder_problems
 from skill_roots import sibling_scripts
-from skill_scripts import RESULTS_DOC, command_reader, import_folders
+from skill_scripts import RESULTS_DOC, command_reader, import_folders, shell_commands
 from validation_support import (
     REPOSITORY_ROOT,
     REPOSITORY_SKILLS,
     UnreadablePython,
     import_aliases,
     parse_python,
+    parse_source,
     python_source,
     python_trees,
     qualified_name,
     skills_by_name,
 )
 
-from deployer import render, tools
+from deployer import platform_support, render, tools
 
 # The audit-skill inventory owns the grant rules, so the audit and this policy cannot disagree. It stays in that
 # skill rather than ejryan89-skill-core because it is the audit program the deployed skill runs, and the rules are its
@@ -457,7 +459,7 @@ def _tool_option_problems(
         problem = pattern_problem(where, kind, detail)
         if problem is not None:
             problems.append(problem)
-    return problems
+    return problems + started_tool_problems(where, skill_inventory.allowed_entries(grants))
 
 
 def root_option_problems(root: Path, skill_files: list[Path]) -> list[str]:
@@ -539,6 +541,13 @@ def repository_code_declaration_problems(root: Path) -> list[str]:
     return problems
 
 
+@functools.cache
+def _imports(source: str) -> frozenset[str]:
+    """The modules Python source imports, read once for each content in a validation run, or UnreadablePython."""
+    parse_source(source, "<imports>")
+    return frozenset(imported_names(source))
+
+
 def run_with(root: Path, script: Path) -> list[Path]:
     """The modules a skill's script runs with: itself and each module it imports by its bare name, directly or through
     another, from the first of the folders `import_folders` gives that holds it, in the order found. A module no
@@ -554,10 +563,9 @@ def run_with(root: Path, script: Path) -> list[Path]:
             continue
         found.append(module)
         try:
-            parse_python(module)
+            names = _imports(python_source(module))
         except UnreadablePython:
             continue
-        names = imported_names(python_source(module))
         for imported in sorted(names):
             held = next(
                 (
@@ -580,21 +588,6 @@ def may_start_a_process(module: Path) -> bool:
         return True
 
 
-def named_tools(tree: ast.Module, marked: Mapping[str, str]) -> list[str]:
-    """The marked tools a module names as a command's program: the first item, a string literal, of a list or tuple."""
-    return sorted(
-        {
-            node.elts[0].value
-            for node in ast.walk(tree)
-            if isinstance(node, ast.List | ast.Tuple)
-            and node.elts
-            and isinstance(node.elts[0], ast.Constant)
-            and isinstance(node.elts[0].value, str)
-            and node.elts[0].value in marked
-        }
-    )
-
-
 def repository_tool_problems(root: Path, marked: Mapping[str, str] = REPOSITORY_CODE_TOOLS) -> list[str]:
     """Report each skill's entry point that starts a program and runs with a module naming a tool `marked` holds, and
     does not declare RUNS_REPOSITORY_CODE.
@@ -602,6 +595,7 @@ def repository_tool_problems(root: Path, marked: Mapping[str, str] = REPOSITORY_
     Such a tool runs code the target repository names wherever it starts, so an entry point that may start it is one
     no grant may cover, which the declaration lets the grant policy hold. The start and the name are read across the
     modules the entry point runs with, since a skill builds a command in one module and starts it through another.
+    A program the command reader cannot read is client_command_problems' to refuse, in every skill's scripts.
     """
     declaration = skill_inventory.REPOSITORY_CODE_DECLARATION
     problems: list[str] = []
@@ -619,15 +613,56 @@ def repository_tool_problems(root: Path, marked: Mapping[str, str] = REPOSITORY_
             continue
         for module in modules:
             try:
-                named = named_tools(parse_python(module), marked)
+                named = command_reader(module).named(marked)
             except UnreadablePython:
                 continue
-            for tool in named:
+            for tool in sorted(named):
                 where = module.relative_to(root).as_posix()
                 problems.append(
                     f"{name}: starts a program, and {where} names {tool}, whose start runs code the target repository"
                     f" names ({marked[tool]}); declare {declaration} so no grant covers it"
                 )
+    return problems
+
+
+def started_tool_problems(
+    where: str, entries: list[tuple[str, str | None]], marked: Mapping[str, str] = REPOSITORY_CODE_TOOLS
+) -> list[str]:
+    """Report each shell grant given at `where` whose command starts a tool `marked` holds, by its name or a path."""
+    problems: list[str] = []
+    for shell, pattern in entries:
+        if shell not in skill_inventory.SHELL_TOOLS or pattern is None:
+            continue
+        commands: list[list[str]] = []
+        named = shell_commands(pattern, commands) | {words[0] for words in commands if words}
+        started = {platform_support.program_name(PureWindowsPath(name).name).casefold() for name in named}
+        problems += [
+            f"{where} grants {shell}({pattern}), which starts {tool}, whose start runs code the target repository"
+            f" names ({marked[tool]}); leave the command to prompt; see {GRANTS_DOC}"
+            for tool in sorted(started & set(marked))
+        ]
+    return problems
+
+
+def repository_tool_grant_problems(
+    root: Path, skill_files: list[Path], marked: Mapping[str, str] = REPOSITORY_CODE_TOOLS
+) -> list[str]:
+    """Report each grant of a skill whose command starts a tool `marked` holds.
+
+    A stated limit: a granted `.sh` or `.ps1` script that starts such a tool is not read, since only a Python script
+    can state RUNS_REPOSITORY_CODE; no skill holds a shell script that starts one."""
+    problems: list[str] = []
+    for skill_md in skill_files:
+        name = skill_md.relative_to(root).as_posix()
+        try:
+            found = frontmatter.split(frontmatter.document_lines(frontmatter.document_text(skill_md)))
+        except frontmatter.FrontmatterError as error:
+            problems.append(f"{name}: its frontmatter cannot be read: {error}")
+            continue
+        entries = skill_inventory.allowed_entries(
+            frontmatter.Frontmatter(found[0] if found else []).value("allowed-tools")
+        )
+        problems += started_tool_problems(name, entries, marked)
     return problems
 
 
@@ -703,6 +738,11 @@ class SkillGrantsPolicies(unittest.TestCase):
         # A tool's --root redirects every write it makes, so a grant whose * covers it must find the tool refusing a
         # directory that is not a checkout of this repository, such as a home whose .agents/skills the deployer owns.
         self.assertEqual([], root_option_problems(REPOSITORY_ROOT, repository_skill_files(REPOSITORY_ROOT)))
+
+    def test_no_skill_grants_a_command_that_starts_a_tool_running_repository_code(self) -> None:
+        # Such a tool runs what the target repository names wherever it starts, so each start waits for the user.
+        skills = [*shipped_skill_files(REPOSITORY_ROOT), *repository_skill_files(REPOSITORY_ROOT)]
+        self.assertEqual([], repository_tool_grant_problems(REPOSITORY_ROOT, skills))
 
     def test_repository_tools_grant_their_sessions_by_the_skill_grant_rules(self) -> None:
         # A tool that starts Claude Code with --allowedTools pre-approves those commands for the whole session, so a

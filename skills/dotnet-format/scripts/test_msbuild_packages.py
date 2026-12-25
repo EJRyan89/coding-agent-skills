@@ -202,6 +202,13 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(["present"], self.package())
         self.assertEqual(["src/App/App.csproj", "src/Lib/Lib.csproj"], self.msbuild.evaluated())
 
+    def test_a_file_no_project_owns_leaves_the_package_missing_with_nothing_evaluated(self) -> None:
+        (self.root / "tools").mkdir()
+        self.changed("tools/Script.cs")
+        self.services.which = lambda name: None
+        self.assertEqual(["missing"], self.package(), "no project needs dotnet, so its absence leaves nothing unknown")
+        self.assertEqual([], self.msbuild.calls)
+
     def test_an_evaluation_that_cannot_tell_leaves_the_package_unknown_with_the_reason(self) -> None:
         cases = (
             (Completed(1, b"error MSB4019: The imported project was not found.\n"), "could not evaluate"),
@@ -287,7 +294,7 @@ class PackageTests(unittest.TestCase):
         (failure,) = [kind for kind in grouped if kind.startswith("FAILED ")]
         self.assertTrue(failure.startswith(f"FAILED {self.root / 'App.slnx'} cannot be read: "), failure)
         self.assertIn("not well-formed", failure)
-        self.assertNotIn("SETTING", grouped)
+        self.assertEqual([failure], list(grouped), "no PACKAGE line stands for a solution it could not read")
 
     def test_a_solution_above_the_read_bound_fails_with_the_reason(self) -> None:
         limit = 16
@@ -297,7 +304,7 @@ class PackageTests(unittest.TestCase):
         bound = f"the file is larger than the reader's bound of {limit} bytes, so it is not read"
         (failure,) = [kind for kind in grouped if kind.startswith("FAILED ")]
         self.assertEqual(f"FAILED {self.root / 'App.sln'} cannot be read: {bound}", failure)
-        self.assertNotIn("SETTING", grouped)
+        self.assertEqual([failure], list(grouped), "no PACKAGE line stands for a solution it could not read")
 
     def test_a_solution_entry_outside_the_repository_is_refused_and_never_touched(self) -> None:
         outside = outside_directory(self)
