@@ -419,7 +419,8 @@ def pre_push_direct_suites(root: Path, paths: list[str], suites: list[Path], fil
     over that folder's files alone, one that names a changed file, by path or by an end of its path no other path in
     `files` ends with, and each suite CHANGE_REACHES adds for the change, but for the patterns in PRE_PUSH_LEFT_OUT. A
     suite that reaches a change only through another skill's modules, a module outside a skill, the skill it shares, or
-    a PRE_PUSH_LEFT_OUT pattern is left out."""
+    a PRE_PUSH_LEFT_OUT pattern is left out, and so, a stated limit, is one that runs an importer of a changed module by
+    its path without importing it."""
     changed = {module_name(path) for path in paths if path.endswith(".py")}
     labels = {suite: suite.relative_to(root).as_posix() for suite in suites}
     imports = python_imports(root, labels.values())

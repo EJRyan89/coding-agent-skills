@@ -984,8 +984,12 @@ class ChangedSelectionFixtures(unittest.TestCase):
     def test_a_wide_pre_push_run_keeps_a_suite_reaching_a_change_through_its_own_skill_s_modules_alone(self) -> None:
         # test_tool.py runs helper.py through tool.py, a module of the same skill, so it runs the change. test_b.py
         # reaches it only through skill a's tool.py, and test_c.py imports skill b's own tool.py, which shares the name
-        # but imports skill b's helper; neither runs the change through its own skill's modules.
+        # but imports skill b's helper; neither runs the change through its own skill's modules. test_bridge.py, in
+        # skill a, and tests/tools/test_bridge.py reach it only through tools/bridge.py, a module outside any skill.
         tree = {
+            "tools/bridge.py": "import helper\n",
+            "skills/a/scripts/test_bridge.py": "import bridge\n",
+            "tests/tools/test_bridge.py": "import bridge\n",
             "skills/a/scripts/helper.py": "VALUE = 1\n",
             "skills/a/scripts/tool.py": "import helper\n",
             "skills/a/scripts/test_tool.py": "import tool\n",

@@ -28,9 +28,8 @@ suites for a tool floor. A change it cannot determine runs everything.
 selection for a narrow change. For a wide one, a change to the deployer or ejryan89-skill-core, which most suites
 import, or one whose selection holds more than job_selection.PRE_PUSH_WIDE_SHARE of the recorded seconds of every job,
 it runs the policy checks, the static checks of each kind of file changed, and the suites that read or run a changed
-file: those that import or name it, and those job_selection.CHANGE_REACHES adds, such as the fault corpus, which runs
-every entry point as a program, but for the near-full runs job_selection.PRE_PUSH_LEFT_OUT names; on at most
-job_selection.PRE_PUSH_WORKERS workers; it names each job it runs and says continuous integration runs the rest. A
+file, as job_selection.pre_push_direct_suites selects them, on at most job_selection.PRE_PUSH_WORKERS workers; it names
+each job it runs and says continuous integration runs the rest. A
 change it cannot determine is a usage error naming the base, since running everything instead would be the full local
 run no session makes.
 
