@@ -233,15 +233,26 @@ def fence_context(fence: Fence) -> str:
     return "text" if label in TEXT_FENCES else UNKNOWN_FENCE
 
 
-def _line_contexts(lines: list[str]) -> list[str]:
-    """Each line's substitution context: yaml in the frontmatter, its fence's context in a fence's body, and text for an
-    opening or closing line and for prose."""
+def _body_start(text: str, logical: str) -> int:
+    """The index of a Markdown file's first body line, as frontmatter's `document_lines` splits it: 0 when it has no
+    frontmatter or one that is never closed. A frontmatter line a lone carriage return ends is refused, since Codex
+    reads no frontmatter there, so the frontmatter's lines are the same whether a reader ends a line at CR, LF, and CRLF
+    or at LF alone, and its body starts at the same index under both."""
+    try:
+        lines = frontmatter.document_lines(text)
+    except frontmatter.FrontmatterError as exc:
+        raise SourceRefusal(f"ERROR: {logical} cannot be read alike by every runtime: {exc}", LONE_CR_REMEDY) from None
     try:
         found = frontmatter.split(lines)
     except frontmatter.FrontmatterError:
         found = None  # An opening rule that is never closed is Markdown, not frontmatter.
+    return found[1] if found is not None else 0
+
+
+def _line_contexts(lines: list[str], start: int) -> list[str]:
+    """Each line's substitution context: yaml in the frontmatter, the lines before `start`, its fence's context in a
+    fence's body, and text for an opening or closing line and for prose."""
     # The frontmatter is YAML, and the deployer re-reads it to write the runtime adapters.
-    start = found[1] if found is not None else 0
     contexts = ["yaml"] * start + ["text"] * (len(lines) - start)
     for fence in find_fences(lines[start:]):
         for index in fence.body():
@@ -257,9 +268,10 @@ def _substitute_markdown(text: str, values: dict[str, str], logical: str) -> str
     # both readings, and a value either context refuses, or that the two render differently, is refused: a lone CR
     # never moves a line into a context that checks less.
     lines, breaks = lines_and_breaks(text)
-    commonmark = _line_contexts(lines)
+    start = _body_start(text, logical)
+    commonmark = _line_contexts(lines, start)
     # The LF reading splits at LF alone on purpose, keeping each CR in its line, as such a reader does.
-    at_lf = _line_contexts(text.split("\n"))
+    at_lf = _line_contexts(text.split("\n"), start)
     rendered: list[str] = []
     lf_index = 0
     for line, end, context in zip(lines, breaks, commonmark, strict=True):

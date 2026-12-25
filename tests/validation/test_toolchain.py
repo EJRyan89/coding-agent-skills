@@ -361,6 +361,95 @@ def test_a_workflow_installs_only_its_locks_with_hash_checking() -> None:
     assert hash_install_problems("          Xpip install ruff==0.17.1\n", ()) == []
 
 
+# A pip command is read as pip reads it: started by Python's -m joined to pip, its general options, each value they
+# take skipped, before its subcommand, and every subcommand that may resolve or fetch a distribution, or one pip does
+# not list, read as an install, which must be the pinned one. A pip word with nothing after it, as a cache key, runs
+# nothing.
+@pytest.mark.parametrize(
+    ("command", "refused"),
+    [
+        pytest.param("python -mpip install ruff", True, id="-mpip install"),
+        pytest.param("python -Impip install ruff", True, id="-Impip install"),
+        pytest.param("python -Im pip install ruff", True, id="-Im pip install"),
+        pytest.param("python -m pip.__main__ install ruff", True, id="-m pip.__main__ install"),
+        pytest.param("python -mpip --version", False, id="-mpip --version"),
+        # A quote inside a word is not removed, a stated limit beside PIP_MODULE.
+        pytest.param('python -m"pip" install ruff', False, id='-m"pip", a stated limit'),
+        pytest.param("python -m'pip' install ruff", False, id="-m'pip', a stated limit"),
+        pytest.param(
+            "python -mpip install --require-hashes --only-binary :all: -r requirements/requirements-dev.txt",
+            False,
+            id="-mpip installing the lock as pinned",
+        ),
+        pytest.param("pip wheel -r requirements/requirements-dev.in", True, id="pip wheel"),
+        pytest.param("pip download somepkg", True, id="pip download"),
+        pytest.param("pip lock -r requirements/requirements-dev.in", True, id="pip lock"),
+        pytest.param("pip frobnicate", True, id="a subcommand pip does not list"),
+        pytest.param("pip --cache-dir d download x", True, id="--cache-dir d download"),
+        pytest.param("pip --cache-dir=d download x", True, id="--cache-dir=d download"),
+        pytest.param("pip --cache-dir d list download", True, id="a resolving word after a listed subcommand"),
+        pytest.param("pip --frobnicate list", True, id="a general option pip does not list"),
+        pytest.param("pip --cache d list", True, id="an abbreviated general option is read as unlisted"),
+        pytest.param("pip --cache-dir=d frobnicate", True, id="--cache-dir=d before a subcommand pip does not list"),
+        pytest.param("pip -x list", True, id="a short option pip does not list"),
+        pytest.param(
+            "python -m pip install --upgrade pip setuptools wheel", True, id="an install naming pip, reported once"
+        ),
+        pytest.param(
+            "python -mpip --python pip install --require-hashes --only-binary :all: "
+            "-r requirements/requirements-dev.txt",
+            True,
+            id="the first pip the words start is read",
+        ),
+        pytest.param("pip 'list'", False, id="a quoted subcommand"),
+        pytest.param("pip --version", False, id="--version"),
+        pytest.param("pip list", False, id="list"),
+        pytest.param("pip -qq freeze", False, id="-qq freeze"),
+        pytest.param("pip --cache-dir d list", False, id="--cache-dir d list"),
+        pytest.param("pip --cache-dir=d list", False, id="--cache-dir=d list"),
+        pytest.param("python -m pip --proxy http://proxy:3128 --timeout 30 show pip", False, id="valued options"),
+        pytest.param("python -m pip --disable-pip-version-check --no-color check", False, id="flags"),
+    ],
+)
+def test_a_pip_command_is_read_as_pip_reads_it(command: str, refused: bool) -> None:
+    workflow = f"      - run: {command}\n        cache: pip\n"
+    problems = hash_install_problems(workflow, ("requirements/requirements-dev.txt",))
+    expected = (
+        "line 1 does not install only ['requirements/requirements-dev.txt'] with --require-hashes --only-binary "
+        f":all:: {'- run: ' + command!r}"
+    )
+    assert problems == ([expected] if refused else [])
+
+
+def test_pip_s_subcommands_and_general_options_are_its_own() -> None:
+    # pip 26's `pip help`: its commands, those that resolve or fetch a distribution, and its general options that take
+    # a value and those that take none.
+    assert (
+        frozenset(
+            {"install", "lock", "download", "uninstall", "freeze", "inspect", "list", "show", "check", "config"}
+            | {"search", "cache", "index", "wheel", "hash", "completion", "debug", "help"}
+        )
+        == toolchain.PIP_SUBCOMMANDS
+    )
+    assert frozenset({"install", "lock", "download", "wheel"}) == toolchain.PIP_RESOLVING_SUBCOMMANDS
+    assert (
+        frozenset(
+            {"--python", "--log", "--keyring-provider", "--proxy", "--retries", "--timeout", "--exists-action"}
+            | {"--trusted-host", "--cert", "--client-cert", "--cache-dir", "--use-feature", "--use-deprecated"}
+            | {"--resume-retries"}
+        )
+        == toolchain.PIP_VALUED_OPTIONS
+    )
+    assert (
+        frozenset(
+            {"-h", "--help", "--debug", "--isolated", "--require-virtualenv", "-v", "--verbose", "-V", "--version"}
+            | {"-q", "--quiet", "--no-input", "--no-proxy-env", "--no-cache-dir", "--disable-pip-version-check"}
+            | {"--no-color"}
+        )
+        == toolchain.PIP_FLAG_OPTIONS
+    )
+
+
 @pytest.mark.parametrize(
     "install",
     [

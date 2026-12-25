@@ -309,6 +309,22 @@ class ShellTargetsFixtures(unittest.TestCase):
                 interpreter_problems(root),
             )
 
+    def test_interpreter_policy_names_a_skill_whose_frontmatter_line_a_lone_cr_ends_rather_than_skip_it(self) -> None:
+        # Its grants cannot be read, so the policy names the refusal, never passes a grant it did not check.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            skill = root / "skills" / "alpha" / "SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.write_bytes(b'---\nname: alpha\rallowed-tools: ["Bash(python x.py)"]\n---\nBody.\n')
+            self.assertEqual(
+                [
+                    "skills/alpha/SKILL.md: its allowed-tools cannot be checked for Python named by hand: frontmatter "
+                    "line 2 ends with a carriage return alone, which Codex does not read as a line break; end the line "
+                    "with LF or CRLF"
+                ],
+                interpreter_problems(root),
+            )
+
     def test_every_spelling_of_python_named_by_hand_is_reported(self) -> None:
         # Python is read by any name an interpreter answers to, in any case and with .exe: python, python3, python3.N,
         # and py, since a command written with one runs on some machines and not others.

@@ -137,11 +137,32 @@ def is_build_file(path: str, globs: Iterable[str] = ()) -> bool:
     return any(fnmatch.fnmatchcase(name, pattern.lower()) for pattern in (*BINARY_REFERENCE_GLOBS, *globs))
 
 
+def case_forms(char: str) -> list[str]:
+    """The characters a file's name may hold in place of `char` and still name the same file on Windows, which
+    compares names ignoring case one character for one, by its upper-case table: `char`'s lower, upper, and title
+    case, each when it is one character, and `char` itself, in that order. So ß is never SS, while ᾀ is ᾈ, its title
+    case, as the table maps it. Every character the table equates with `char` is among them, and some it keeps apart,
+    as S for the long s and I for the dotless i, which the table leaves as themselves: a form too many only names one
+    more build file for the reviewer to read, while one too few would hide a file that names the binary."""
+    forms = (char.lower(), char.upper(), char.title(), char)
+    return list(dict.fromkeys(form for form in forms if len(form) == 1))
+
+
 def search_pattern(path: str) -> str:
     """The extended regular expression that finds the file's name, its own characters only, in any line and in any
-    case, as a build file written on Windows may name it: each letter is a bracket of its two cases."""
-    escaped = ERE_SPECIAL.sub(r"\\\1", PurePosixPath(path).name)
-    return "".join(f"[{char.lower()}{char.upper()}]" if char.lower() != char.upper() else char for char in escaped)
+    case, as a build file written on Windows may name it: each character as one of its `case_forms`. Two ASCII forms
+    are a bracket; any other form is matched whole in an alternation, since in the C locale `git grep` reads a bracket
+    as a set of bytes."""
+    parts = []
+    for char in PurePosixPath(path).name:
+        forms = case_forms(char)
+        if len(forms) == 1:
+            parts.append(ERE_SPECIAL.sub(r"\\\1", char))
+        elif all(form.isascii() for form in forms):
+            parts.append(f"[{''.join(forms)}]")
+        else:
+            parts.append(f"({'|'.join(forms)})")
+    return "".join(parts)
 
 
 def references(
@@ -215,7 +236,7 @@ def checkout_deletions(
                     "--no-renames",
                     f"{base}..{head}",
                     "--",
-                    path,
+                    f":(literal){path}",
                 ],
                 directory=checkout,
             ).split("\n")
