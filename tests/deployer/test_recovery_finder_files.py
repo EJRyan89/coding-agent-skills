@@ -6,18 +6,45 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 from unittest import mock
 
-from harness import Result, tree_state
+from harness import DeployerTestCase, Result, tree_state
 from test_recovery_migration import Killed, RecoveryTestCase
 
-from deployer import fsops, journal
+from deployer import fsops, hashing, journal
 
 # The first bytes of a .DS_Store Finder wrote, its alignment word and "Bud1", then more of its store, written out so the
 # deployer is held to the bytes Finder writes, not to the constant it uses.
 FINDER_BYTES = b"\x00\x00\x00\x01Bud1\x00\x00\x10\x00\x00\x00\x08\x00"
 STOPPED = "the interrupted run is not recovered, so its copies, its journal, and the lock stay"
+
+
+class JournaledDigestsTests(DeployerTestCase):
+    """What a deletion may record of a copy holding Finder's file: the file only when the journaled hash counts it."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.copy = self.root / "copy"
+        self.write(self.copy / "SKILL.md", "alpha\n")
+        self.without = hashing.file_digests(self.copy)
+        (self.copy / ".DS_Store").write_bytes(FINDER_BYTES)
+        self.counted = {**self.without, ".DS_Store": hashing.file_hash(FINDER_BYTES)}
+
+    def test_finders_file_is_named_when_only_the_hash_counting_it_is_the_journaled_one(self) -> None:
+        journaled = hashing.hash_of_digests(self.counted)
+        self.assertEqual(self.counted, hashing.journaled_digests(self.copy, journaled))
+
+    def test_finders_file_is_not_named_when_the_hash_leaving_it_out_is_the_journaled_one(self) -> None:
+        journaled = hashing.hash_of_digests(self.without)
+        self.assertEqual(self.without, hashing.journaled_digests(self.copy, journaled))
+
+    def test_finders_file_is_not_named_when_neither_hash_is_the_journaled_one(self) -> None:
+        journaled = hashing.hash_of_digests(self.counted)
+        self.write(self.copy / "SKILL.md", "my own edit\n")
+        digests = hashing.journaled_digests(self.copy, journaled)
+        self.assertEqual({"SKILL.md": hashing.file_hash(b"my own edit\n")}, digests)
 
 
 class FinderFileRecoveryTests(RecoveryTestCase):
@@ -183,7 +210,12 @@ class FinderFileRecoveryTests(RecoveryTestCase):
         self.interrupted(self.killed_while_journaling("install", "beta"))
         with mock.patch.object(journal, "clear_run", side_effect=Killed), self.assertRaises(Killed):
             self.deploy("--all", changes_home="recovery is killed once it rolled the run back")
+        restored = {name: tree_state(self.skills_dir / name) for name in ("alpha", "beta")}
         self.assertEqual(FINDER_BYTES, (self.skills_dir / "alpha" / ".DS_Store").read_bytes())
+        # Killed at the same point, before its deployment replaces them, the second recovery shows what it kept.
+        with mock.patch.object(journal, "clear_run", side_effect=Killed), self.assertRaises(Killed):
+            self.deploy("--all", changes_home="recovery is killed once it replayed the rollback")
+        self.assertEqual(restored, {name: tree_state(self.skills_dir / name) for name in ("alpha", "beta")})
         result = self.deploy_ok("--all")
         self.assertNotIn("Cannot rollback", result.output)
         self.assertEqual([], list(self.paths.staging_root.iterdir()))
