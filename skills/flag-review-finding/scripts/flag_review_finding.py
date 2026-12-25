@@ -3,7 +3,7 @@
 Every command prints one fact per line:
   add       ADDED <id>. A pull request is named with its repository, and a review version with its finding; a flag
             that names a finding is refused unless that review of the pull request is archived and has that finding,
-            and names that review by its record's payload hash, so it sets the finding aside only in that review.
+            and names that review by its record's payload hash.
             --finding takes the finding's report label, as findings prints it (v2 F003), or its ID (F003) beside
             --review-version; a --review-version beside a label must be the version the label names.
             A category or body past its length limit is refused, naming the limit, and so is a write that would take
