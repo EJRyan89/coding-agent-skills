@@ -984,9 +984,12 @@ or removed fails validation until its pattern follows it.
   agreeing, so the run answers from a decision the first read made on a state that is gone.
 - **Use:** `deployer.journal:dry_run_baseline`, which takes the manifest's digest from
   `deployer.pipeline:_reject_other_checkout`'s read, the dry run's first, the one that decides which checkout owns the
-  source, and `deployer.journal:refuse_a_deployment_meanwhile`, which compares the manifest there at the end with it.
+  source, and lists the run folders before any check judges one, and
+  `deployer.journal:refuse_a_deployment_meanwhile`, which compares what is there at the end with it.
 - **Guard:** `tests/deployer/test_dry_run_race.py::DryRunOwnershipRaceTests`, a takeover from a second checkout, and a
-  rewrite of the manifest, each committed right after the ownership read, each refusing the dry run.
+  rewrite of the manifest, each committed right after the ownership read, each refusing the dry run; and
+  `tests/deployer/test_dry_run_race.py::DryRunBaselineRaceTests`, a deployment committed or interrupted after each of
+  the dry run's first reads, none meeting a plan.
 - **Search for:** a digest, a listing, or a stamp a run without the lock compares at its end, taken from a read other
   than its first of that state; a second `manifest.load(` in the dry run whose result the re-check compares; a
   baseline taken after a check that already decided from the same state.

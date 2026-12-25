@@ -21,7 +21,7 @@ It prints `FINDING v<version> <finding> <severity> <path>:<line> <headline>` per
 {{PYTHON}} -B "${CLAUDE_SKILL_DIR}/scripts/flag_review_finding.py" add --repository "<owner/repo>" --pull "<number>" --finding "<label>" -- "<category>" "<rationale>"
 ```
 
-Without a finding, leave out the options before `--`. It prints `ADDED <flag id>`. When the user says a finding is wrong, add the flag with `--finding` and the category `false-positive` for a problem that is not there or `incorrect-claim` for a finding whose stated facts are wrong, spelled exactly so: the next re-review of that pull request then does not count the finding toward its verdict, which reads approved with flagged findings when only such findings stood in the way, and still shows them. A flag without `--finding`, or of any other category, such as `over-rated` or `missed`, leaves the finding counting.
+Without a finding, leave out the options before `--`. It prints `ADDED <flag id>`. When the user says a finding is wrong, add the flag with `--finding` and the category `false-positive` for a problem that is not there or `incorrect-claim` for a finding whose stated facts are wrong, spelled exactly so: the next re-review of that pull request then does not count the finding toward its verdict. A flag without `--finding`, or of any other category, such as `over-rated` or `missed`, leaves the finding counting.
 
 List the open flags:
 
