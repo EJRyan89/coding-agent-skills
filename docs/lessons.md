@@ -661,7 +661,9 @@ or removed fails validation until its pattern follows it.
   `tests/validation/language_readers.py::LanguageReaderPolicies::test_no_pattern_spells_a_language_s_structure_outside_its_owner`,
   which refuses a pattern that spells a Bash function header, a comment test, a brace-depth count, an ATX heading, a
   single-backtick code span, a console fence's prompt, or a prose path outside the module that owns its reading,
-  unless the module's sanction states why
+  unless the module's sanction states why, and
+  `tests/validation/folded_ranges.py::FoldedRangePolicies::test_a_range_of_ascii_letters_that_ignores_case_is_read_in_ascii`,
+  which refuses a range of ASCII letters that also takes a letter folding to one
 - **Search for:** `str.splitlines()` of a file an author writes, which breaks at characters YAML, CommonMark, and .NET
   read as text, rather than `text_lines`; `.replace("\r\n", "\n").split("\n")` or a `split("\n")` of a parameter
   holding such a file, which misses a lone CR, a line end to each of them, and which the policy does not trace to a
@@ -983,11 +985,13 @@ or removed fails validation until its pattern follows it.
 - **Use:** `deployer.journal:dry_run_baseline`, which takes the manifest's digest from
   `deployer.pipeline:_reject_other_checkout`'s read, the dry run's first, the one that decides which checkout owns the
   source, and lists the run folders before any check judges one, and
-  `deployer.journal:refuse_a_deployment_meanwhile`, which compares what is there at the end with it.
+  `deployer.journal:refuse_a_deployment_meanwhile`, which compares what is there with it at the end and before the
+  dry run refuses what it read.
 - **Guard:** `tests/deployer/test_dry_run_race.py::DryRunOwnershipRaceTests`, a takeover from a second checkout, and a
   rewrite of the manifest, each committed right after the ownership read, each refusing the dry run; and
   `tests/deployer/test_dry_run_race.py::DryRunBaselineRaceTests`, a deployment committed or interrupted after each of
-  the dry run's first reads, none meeting a plan.
+  the dry run's first reads, none meeting a plan; and `tests/deployer/test_dry_run_race.py::DryRunRefusedPlanRaceTests`,
+  a deployment running or killed as the dry run meets what it refuses, none meeting that refusal's advice.
 - **Search for:** a digest, a listing, or a stamp a run without the lock compares at its end, taken from a read other
   than its first of that state; a second `manifest.load(` in the dry run whose result the re-check compares; a
   baseline taken after a check that already decided from the same state.
@@ -1446,6 +1450,7 @@ or removed fails validation until its pattern follows it.
   `tests/validation/python_checks.py::PythonChecksPolicies::test_every_process_starts_without_git_repository_variables`,
   `tests/tools/test_mutation_gate.py::test_a_mutant_on_a_continuation_line_runs_against_the_suite_that_executed_its_statement`,
   `.claude/skills/audit-repository/scripts/test_audit_repository.py::ReleaseTests::test_every_brief_carries_the_kinds_of_drift_and_the_report_template`,
+  `.claude/skills/audit-repository/scripts/test_audit_repository.py::TrainTests::test_a_train_s_fix_is_listed_with_its_own_diff_after_the_fixes_before_it`,
   `.claude/skills/review-repository/scripts/test_review_repository.py::ManifestTests::test_every_file_the_design_trust_model_names_reaches_the_trust_boundary_reviewer`,
   `skills/ejryan89-skill-core/scripts/test_runtime_support.py::test_a_python_git_call_names_its_subcommand`,
   `skills/ejryan89-skill-core/scripts/test_exit_calls.py::ExitCallTests::test_a_call_python_refuses_for_its_arguments_exits_1_and_any_other_reads_its_code_argument`,
@@ -1465,10 +1470,11 @@ or removed fails validation until its pattern follows it.
   is held to, which compares a list with itself; a second reader of a fact another module already reads, such as a
   module's own reader of relative imports, parser bindings, or exit calls beside the shared one, which drift apart;
   a `continue-on-error`, or another way to go on after an error, checked at a job but not at its steps; a reader of
-  an exit call's code that takes a keyword the call refuses.
+  an exit call's code that takes a keyword the call refuses; a reader of `main`'s history that takes each commit for
+  one pull request by its squash title, where a merge train's commit lands several.
 - **Examples:** #1366, #1598, #1678, #1722, #2260, #2352, #1884, which adds the check that holds a policy's scope
-  to its rule, #2315, whose resolver spellings the indirection policies refuse at the source, #2388, #2730, and
-  #2699
+  to its rule, #2315, whose resolver spellings the indirection policies refuse at the source, #2388, #2730, #2699, and
+  #4516
 
 ### A check pins the form it accepts when the forms it refuses are open
 

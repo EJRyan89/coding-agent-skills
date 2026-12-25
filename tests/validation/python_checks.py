@@ -148,7 +148,7 @@ FORMAT_ROOTS = ("deployer", "tools", "tests", "skills", ".claude/skills", "deplo
 NOQA = re.compile(r"#\s*noqa\b", re.IGNORECASE)
 NOQA_WITH_REASON = re.compile(r"#\s*noqa:\s*[A-Z]+[0-9]+(?:\s*,\s*[A-Z]+[0-9]+)*\s+-\s+\S")
 # The codes a noqa comment names, separated by commas or spaces as ruff reads them.
-NOQA_CODES = re.compile(r"#\s*noqa:\s*((?:[A-Z]+[0-9]+[\s,]*)+)", re.IGNORECASE)
+NOQA_CODES = re.compile(r"#\s*noqa:\s*((?:(?a:[A-Z]+)[0-9]+[\s,]*)+)", re.IGNORECASE)
 # Function complexity and length take no noqa: a function over either ceiling is split instead.
 CEILING_CODES = frozenset({"C901", "PLR0915"})
 # The areas mypy checks in strict mode, which pyproject.toml's [tool.validation] mypy-strict lists. Every type-check

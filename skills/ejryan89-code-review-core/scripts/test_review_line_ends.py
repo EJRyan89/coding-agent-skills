@@ -18,7 +18,8 @@ import review_runtime
 
 
 def test_a_guard_log_line_is_read_whole_through_a_line_separator_a_path_holds(tmp_path: Path) -> None:
-    # The guard writes one JSON string to a line, ended by LF; a path it records may hold U+2028, unescaped.
+    # The guard writes one JSON string to a line, ended as the platform ends a line; a path it records may hold U+2028,
+    # unescaped.
     source = tmp_path / "source"
     source.mkdir()
     (source / "a\u2028b.md").write_bytes(b"12345")

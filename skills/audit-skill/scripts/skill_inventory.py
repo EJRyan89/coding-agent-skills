@@ -610,7 +610,7 @@ CUES = (
     (
         "generated-code",
         re.compile(
-            rf"(?i)<<-?\s*['\"]?[A-Z_]+['\"]?|"
+            rf"(?i)<<-?\s*['\"]?(?a:[A-Z_]+)['\"]?|"
             rf"{WORD_START}(?:write|writes|generate|generates|compose)"
             rf"{WORD_END}.{{0,40}}{WORD_START}(?:script|code|glue|program|one-liner){WORD_END}"
         ),
@@ -643,7 +643,7 @@ CUES = (
 # sentence, or follows "then" or "and". A list item's marker and the space and the tab around it are read as
 # markdown_sections reads them.
 VALUE_SPAN = r"`(?!--)[^`\n]+`"
-STATUS_SPAN = r"`[A-Z][A-Z0-9_]+[^`\n]*`"
+STATUS_SPAN = r"`(?a:[A-Z][A-Z0-9_]+)[^`\n]*`"
 FLAG_SPAN = r"`--[\w-]+[^`\n]*`"
 INSTRUCTION = rf"(?:^[ \t]*(?:{LIST_MARKER})?[ \t]*|[.:;]\s+|,\s+(?=print\b)|\b(?:then|and)\s+)"
 # The cue patterns that find a code span by single backticks, VALUE_SPAN, STATUS_SPAN, and FLAG_SPAN among the cue
@@ -878,7 +878,7 @@ POWERSHELL_INVOKED = re.compile(
 # must provide a value expression following the '??' operator"), so the reader reads its text, not the parse failure's
 # exit 1. The form that runs there, `?? $(throw 'x')`, is read through its `$(`.
 POWERSHELL_PREFERENCE = re.compile(r"(?i)\$\{?(?:(?:global|script|local|private):)?erroractionpreference\}?\s*=")
-POWERSHELL_ERROR_ACTION = re.compile(r"(?i)(?<![^\s(])-(?P<name>ea|errora[a-z]*)(?![\w-]):?")
+POWERSHELL_ERROR_ACTION = re.compile(r"(?i)(?<![^\s(])-(?P<name>ea|errora(?a:[a-z]*))(?![\w-]):?")
 POWERSHELL_THROW = re.compile(r"(?i)(?P<lead>^|[;{}=]|[$@]\()\s*throw(?![\w-])(?!\s*=)")
 POWERSHELL_THROW_CALL = re.compile(r"(?i)\.\s*ThrowTerminatingError\s*\(")
 # The ErrorAction values under which an error ends no script, by name and by number, in case-folded text, and the

@@ -1728,6 +1728,9 @@ class PullRequestTests(PipelineTestCase):
             ("https://github.com/octo-org/widgets/pull/7/files", f"is not a pull request URL; name one as {form}"),
             ("https://example.com/octo-org/widgets/pull/7", f"is not a pull request URL; name one as {form}"),
             ("http://github.com/octo-org/widgets/pull/7", f"is not a pull request URL; name one as {form}"),
+            # Hosts of their own, which Unicode case folding reads as github.com's.
+            ("https://g\u0131thub.com/octo-org/widgets/pull/7", f"is not a pull request URL; name one as {form}"),
+            ("https://G\u0130THUB.com/octo-org/widgets/pull/7", f"is not a pull request URL; name one as {form}"),
         ):
             with self.subTest(reference):
                 code, lines = run_main("build", reference, "--output", str(self.output), github=stub.client())

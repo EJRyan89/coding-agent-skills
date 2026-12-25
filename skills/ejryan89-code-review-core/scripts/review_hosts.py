@@ -1,11 +1,7 @@
 """Closed runtime-host interface; native hosts delegate, Copilot CLI has a bounded driver.
 
-The Copilot CLI host runs detached from the command that starts it. Its run directory holds:
-
-    copilot-host.json            the current claim: attempt, token, generation, and the host's PID and start time
-    copilot-host-N.log           the detached host's own output
-    copilot-result-N.json        the result Copilot writes; the host renames it into place only while its claim holds
-    copilot-outcome-N.json       the host's verdict: dispatched, failed, or superseded, with the reason
+The Copilot CLI host runs detached from the command that starts it, and keeps its claim and each attempt's files in
+the run directory.
 """
 
 from __future__ import annotations
@@ -56,7 +52,7 @@ from review_runtime import (
     negotiate_capabilities,
     verify_stamped_snapshot,
 )
-from review_specialists import parse_unified_diff, render_entrypoint_prompt, symbolic_links
+from review_specialists import entrypoint_analyzers_file, parse_unified_diff, render_entrypoint_prompt, symbolic_links
 from search_boundary import bound_search
 from snapshot_manifest import REWRITABLE
 from typed_fields import FieldError
@@ -603,7 +599,13 @@ def run_copilot(
     executable = executable or find_copilot()
     version = _copilot_version(runner, executable, execution_directory, environment, diagnostic_path)
     prompt = _copilot_prompt(
-        request.value, request_path, entrypoint_resolved, materialized_resolved, source_resolved, staging_path
+        request.value,
+        request_path,
+        entrypoint_resolved,
+        materialized_resolved,
+        source_resolved,
+        staging_path,
+        entrypoint_analyzers_file(run_directory),
     )
     result = _run_bounded(
         runner,
@@ -736,9 +738,11 @@ def _copilot_prompt(
     materialized_resolved: Path,
     source_resolved: Path,
     staging_path: Path,
+    analyzers: Path,
 ) -> str:
-    """The prepared entrypoint's contracts, with the host's staging destination and no shell-based self-check
-    or source commands. The caller has verified the reviewer and source snapshot before rendering."""
+    """The prepared entrypoint's contracts, with the host's staging destination, the run's analyzer inventory at
+    `analyzers`, and no shell-based self-check or source commands. The caller has verified the reviewer and source
+    snapshot before rendering."""
     request = {**request, "source_snapshot": {**request["source_snapshot"], "root": str(source_resolved)}}
     metadata = read_json(materialized_resolved / MATERIALIZATION_FILE, reviewer_written=True)
     snapshot = read_json(source_resolved / SOURCE_SNAPSHOT_MANIFEST, reviewer_written=True)
@@ -751,6 +755,7 @@ def _copilot_prompt(
             reviewer_root=materialized_resolved,
             entrypoint=entrypoint_resolved.relative_to(materialized_resolved).as_posix(),
             result_file=staging_path,
+            analyzers=analyzers,
             self_check="",
             links=links,
         )

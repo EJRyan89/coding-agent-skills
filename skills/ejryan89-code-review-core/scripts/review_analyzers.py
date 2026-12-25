@@ -471,11 +471,11 @@ def rule_family(rule: str) -> str | None:
 
 
 def rule_owners(rule: str, listed: Iterable[str]) -> list[str]:
-    """The listed analyzers, by their listed names, that a rule belongs to by a family the platform fixes; empty for a
-    rule of any other family, or one whose analyzer is not listed. Names are matched without regard to case, as the
-    inventory merges them, as NuGet compares them."""
-    owners = {ordinal_fold(name) for name in RULE_FAMILIES.get(rule_family(rule) or "", ())}
-    return sorted((name for name in listed if ordinal_fold(name) in owners), key=str.casefold)
+    """The listed analyzers that a rule belongs to by a family the platform fixes, each as the platform spells it, never
+    as the repository's files do; empty for a rule of any other family, or one whose analyzer is not listed. Names are
+    matched without regard to case, as the inventory merges them, as NuGet compares them."""
+    held = {ordinal_fold(name) for name in listed}
+    return sorted(name for name in RULE_FAMILIES.get(rule_family(rule) or "", ()) if ordinal_fold(name) in held)
 
 
 def platform_families(tool: str) -> list[str]:

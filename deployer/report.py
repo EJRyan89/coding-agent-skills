@@ -50,6 +50,8 @@ KEPT_WITH_SKILL = "its skill stays"
 # holds what the hash leaves out, whose backup finalization keeps (journal.backup_disposition). The dry run says so as
 # the deployment's BACKED UP and warning will, and an adapter whose line says so keeps its own line (_fold_adapters).
 BACKUP_KEPT = "previous copy backed up"
+# What a deployment's line says instead once finalization found no copy to keep.
+NO_BACKUP = "no backup kept"
 # An unmodified owned copy that holds what the hash leaves out.
 HELD = f"holds files the comparison leaves out, {BACKUP_KEPT}"
 
@@ -98,7 +100,11 @@ def _fold_adapters(lines: list[ReportLine]) -> list[ReportLine]:
     skill_actions = {line.name: line.action for line in lines if not line.kind}
 
     def repeats_skill(line: ReportLine) -> bool:
-        if line.kind != ADAPTER or line.name not in skill_actions or BACKUP_KEPT in line.detail:
+        if (
+            line.kind != ADAPTER
+            or line.name not in skill_actions
+            or any(words in line.detail for words in (BACKUP_KEPT, NO_BACKUP))
+        ):
             return False
         if line.action == "UNCHANGED" or line.detail in (SKIPPED_WITH_SKILL, KEPT_WITH_SKILL):
             return True

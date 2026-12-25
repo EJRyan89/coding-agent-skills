@@ -3417,7 +3417,7 @@ POWERSHELL_TEMPORARY = re.compile(
 # the env: drive given no name after it, as `Join-Path Env: TEMP` and "Env:$name" give, and a lookup through the
 # Environment class given anything but one string literal that expands no variable.
 POWERSHELL_UNREAD_VARIABLE = re.compile(
-    r"(?<![\w-])env:(?![\\/]?[A-Za-z_]\w*)"
+    r"(?<![\w-])env:(?![\\/]?[^\W\d]\w*)"
     r"|GetEnvironmentVariable\(\s*(?!['\"][^'\"$]*['\"]\s*[,)])"
     r"|GetEnvironmentVariables\(\)\s*(?:\[|\.(?:get_)?Item\()\s*(?!['\"][^'\"$]*['\"]\s*[\])])",
     re.IGNORECASE,
