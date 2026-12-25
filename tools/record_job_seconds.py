@@ -59,7 +59,7 @@ from typed_fields import FieldError, FieldReader
 from deployer import platform_support
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-TABLE = REPOSITORY_ROOT / "tests" / "validation" / "job_seconds.json"
+TABLE_PATH = Path("tests/validation/job_seconds.json")
 WORKFLOW_FILE = "validate.yml"
 WORKFLOW_NAME = "Validation"
 # The runs the table is taken from when none are named: five, so the median ignores the two slowest and the two fastest
@@ -242,7 +242,7 @@ def run_seconds(client: GitHubClient, run: int) -> dict[str, dict[str, float]]:
     return seconds
 
 
-def main(arguments: list[str] | None = None, client: GitHubClient | None = None, table: Path = TABLE) -> int:
+def main(arguments: list[str] | None = None, client: GitHubClient | None = None, root: Path = REPOSITORY_ROOT) -> int:
     parser = argparse.ArgumentParser(
         description="Record each validation job's median seconds on each platform from validate runs."
     )
@@ -268,8 +268,9 @@ def main(arguments: list[str] | None = None, client: GitHubClient | None = None,
         return 2
     seconds = combine(per_run)
     # Replaced through a copy beside it, so a symbolic link in its place, a link to nothing included, is replaced
-    # itself and never followed to create or change the file it leads to.
-    atomic_file.replace_text(table, render_table(runs, seconds), mode=atomic_file.TRACKED_FILE_MODE)
+    # itself and never followed to create or change the file it leads to, and a link at a folder on the way raises
+    # OSError before anything is written.
+    atomic_file.replace_tracked(root, TABLE_PATH, render_table(runs, seconds))
     named = ", ".join(str(run) for run in sorted(runs))
     platforms = "; ".join(
         f"{platform} {len(jobs)} jobs and policy checks, {sum(jobs.values()):.1f} seconds"
@@ -277,7 +278,7 @@ def main(arguments: list[str] | None = None, client: GitHubClient | None = None,
     )
     print(
         f"Recorded {platforms}, as the median of {len(runs)} run{'s' if len(runs) != 1 else ''} ({named}) in "
-        f"{table.name}."
+        f"{TABLE_PATH.name}."
     )
     return 0
 

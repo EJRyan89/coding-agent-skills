@@ -56,6 +56,7 @@ conditions = module_at(REPOSITORY_SKILLS / "review-repository" / "scripts" / "co
 pull_request = module_at(REPOSITORY_SKILLS / "implement-change" / "scripts" / "pull_request.py")
 untested_functions = module_at(REPOSITORY_SKILLS / "review-repository" / "scripts" / "untested_functions.py")
 shepherd = module_at(REPOSITORY_SKILLS / "shepherd-pull-requests" / "scripts" / "shepherd_pull_requests.py")
+pull_request_base = module_at(REPOSITORY / "tests" / "pull_request_base.py")
 
 GUIDANCE_SUBJECTS = [*RUNTIMES, PYTHON_SUBJECT]
 GUIDANCE = (REPOSITORY / GUIDANCE_PATH).read_bytes()
@@ -181,6 +182,10 @@ MUTATION_VERDICT = {
 def _mutation_leg(path: Path) -> object:
     selected = mutation_gate.read_selection(path.with_name(mutation_gate.MUTANTS_FILE))
     return mutation_gate.read_leg(path, selected, mutation_gate.WINDOWS_LEG)
+
+
+def _base_pull_request(path: Path) -> object:
+    return pull_request_base.pull_request({"GITHUB_EVENT_PATH": str(path)})
 
 
 def _mutation_merge_train(path: Path) -> str:
@@ -745,6 +750,20 @@ READERS = [
         mutation_gate.read_verdict,
         (mutation_gate.RecordError,),
         filename=mutation_gate.VERDICT_FILE,
+    ),
+    Reader(
+        "tests.pull_request_base.pull_request",
+        "json",
+        json.dumps(
+            {
+                "action": "edited",
+                "pull_request": {"number": 7, "head": {"sha": "0123456789abcdef0123456789abcdef01234567"}},
+                "repository": {"full_name": "example/project"},
+            }
+        ).encode(),
+        _base_pull_request,
+        (pull_request_base.CheckError,),
+        filename="event.json",
     ),
     Reader(
         "tools.mutation_gate.read_selection",

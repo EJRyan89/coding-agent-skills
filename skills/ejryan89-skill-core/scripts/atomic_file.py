@@ -21,6 +21,11 @@ that refuses an existing entry there too. So a caller whose readers may see an e
 with the copy; any other caller gets the link's refusal. That reservation is the one thing a failure may leave at the
 target: an interrupt as it is made, a failed check of it, or a kill before the replace leaves it empty there, as
 `create_bytes` says.
+
+`replace_tracked` is the one write of a file a checkout tracks by the repository's tools and scripts, such as a
+generated reference or a record. A link a branch commits at a folder on the way would put the file wherever it leads,
+so `refuse_linked_folders` refuses one before anything is written, and the replace puts the file in the place of a
+link at its own path rather than writing through it.
 """
 
 from __future__ import annotations
@@ -33,7 +38,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from file_presence import MISSING, NotAFile, is_occupied, is_present, refusal_reason
 from link_probe import is_link_or_junction
@@ -153,6 +158,39 @@ def refuse_uncreatable(path: Path) -> None:
             probe.unlink()
         except OSError as removal:
             raise UnfinishedCopyError(target=path, copy=probe, failure=removal, removal=removal) from removal
+
+
+class LinkedFolderError(OSError):
+    """A write of a tracked file refused before anything is written, because a folder on the way to it is a link."""
+
+
+def refuse_linked_folders(root: Path, relative: PurePath) -> None:
+    """Raise LinkedFolderError naming the first folder below `root` on the way to `root / relative` that is a link of
+    any kind, a symbolic link, a junction, or another reparse point, a link to nothing included: a link a branch
+    commits there would put the write wherever it leads. `root` is the caller's choice and is not judged, nor is the
+    last part of `relative`, the file a replace puts in a link's place. A missing folder ends the walk, since none
+    below it exists and the replace makes each one; a folder whose metadata cannot be read raises its OSError. A
+    `relative` that is empty, absolute, or climbs with `..` names no place below `root` and raises ValueError."""
+    if not relative.parts or relative.anchor or ".." in relative.parts:
+        raise ValueError(f"{relative.as_posix()} is no path below the checkout")
+    place = root
+    for part in relative.parts[:-1]:
+        place = place / part
+        try:
+            linked = is_link_or_junction(place)
+        except (FileNotFoundError, NotADirectoryError):
+            return
+        if linked:
+            raise LinkedFolderError(f"{place} is a link, which a write of a tracked file never goes through")
+
+
+def replace_tracked(root: Path, relative: PurePath, content: str | bytes) -> None:
+    """Replace the tracked file `root / relative` with `content`, text encoded as UTF-8, given TRACKED_FILE_MODE, as
+    replace_bytes does, once refuse_linked_folders finds no link at a folder on the way: a link at the file's own
+    path, to a file or to nothing, is replaced and never written through."""
+    refuse_linked_folders(root, relative)
+    data = content.encode("utf-8") if isinstance(content, str) else content
+    replace_bytes(root / relative, data, mode=TRACKED_FILE_MODE)
 
 
 def replace_text(path: Path, content: str, *, mode: int = 0o600) -> None:

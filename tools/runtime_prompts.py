@@ -98,6 +98,22 @@ WRITE_HINT = "run python tools/runtime_prompts.py --write"
 PLACEHOLDER_PATH = re.compile(r"(<temp>|<source>)([\\/][^\s`'\"<>]*)")
 
 
+# Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
+# file, with why.
+TRACKED_WRITES_ALLOWED = {
+    "tempfile.mkdtemp": "makes the folder the samples are rendered in, under the temporary directory",
+    "shutil.copytree": "copies the pull request fixture into the folder tempfile.mkdtemp made",
+    "shutil.copyfile": "copies the design document fixture into the folder tempfile.mkdtemp made",
+    "json_writer.write": "writes a fixture's configuration or pull record in the folder tempfile.mkdtemp made",
+    "mkdir": "makes a fixture's folder in the folder tempfile.mkdtemp made",
+    "write_text": "writes a fixture's staged result in the folder tempfile.mkdtemp made",
+    "shutil.rmtree": "removes the folder tempfile.mkdtemp made once the samples are rendered",
+    "unlink": "removes a sample no role renders any more, after refuse_linked_folders refuses a link on the way to it",
+    "rmdir": "removes a role's folder no sample is left in, after refuse_linked_folders refuses a link on the "
+    "way to it",
+}
+
+
 INDIRECTION_ALLOWED = {
     "_audit_repository_module": (
         "loads audit-repository's script from its file, since a repository skill is no sibling sibling_scripts "
@@ -452,17 +468,19 @@ def _removable(root: Path, expected: Mapping[Path, str]) -> tuple[list[Path], li
 def write(root: Path, renderers: Renderers | None = None) -> None:
     """Render every sample again and remove the extra ones. Each sample is replaced through a copy beside it, so a
     symbolic link in a sample's place, a link to nothing included, is replaced itself and never followed to create
-    or change the file it leads to."""
+    or change the file it leads to, and nothing is written or removed through a link at a folder on the way, which
+    atomic_file.replace_tracked and refuse_linked_folders refuse with a RenderError naming it."""
     expected = rendered(RENDERERS if renderers is None else renderers)
     extras, emptied = _removable(root, expected)
     for relative, text in expected.items():
         try:
-            atomic_file.replace_text(root / relative, text, mode=atomic_file.TRACKED_FILE_MODE)
+            atomic_file.replace_tracked(root, relative, text)
         except OSError as exc:
             raise RenderError(f"cannot write {relative.as_posix()}: {exc}") from exc
     # Each extra file, then each folder left empty, the deepest first.
     for path in [*extras, *reversed(emptied)]:
         try:
+            atomic_file.refuse_linked_folders(root, path.relative_to(root))
             if path in extras:
                 path.unlink()
             else:

@@ -36,8 +36,12 @@ NO_OPTIONAL_LOCKS = "--no-optional-locks"
 # files from it, and fail it with --ignored, so the untracked-files mode is named rather than taken from the user's
 # configuration.
 STATUS_ARGUMENTS = ("status", "--porcelain", "-z", "--untracked-files=normal")
-# The listing of every untracked file git does not ignore, named from the checkout's top wherever it runs.
-UNTRACKED_ARGUMENTS = ("ls-files", "-z", "--others", "--exclude-standard", "--full-name", "--", ":(top)")
+# The listing of the untracked files git does not ignore, each named from the checkout's top by --full-name. It ends
+# at `--` and names no pathspec: `untracked_files` adds each one it reads, prefixed with TOP, or TOP alone for every
+# file, so what it covers does not depend on the folder git runs in.
+UNTRACKED_ARGUMENTS = ("ls-files", "-z", "--others", "--exclude-standard", "--full-name", "--")
+# The pathspec magic that reads a pattern from the checkout's top, wherever in it git runs; alone, the whole checkout.
+TOP = ":(top)"
 BRANCH_PREFIX = "refs/heads/"
 # The status code `git status --porcelain` gives an untracked path.
 UNTRACKED = "??"
@@ -136,13 +140,15 @@ def changes(client: GitClient, directory: str | Path, *options: str) -> list[Cha
     return [change for change in found if change.code != UNTRACKED or change.path not in sidecars]
 
 
-def untracked_files(client: GitClient, directory: str | Path) -> list[str]:
+def untracked_files(client: GitClient, directory: str | Path, *pathspecs: str) -> list[str]:
     """Each untracked file git does not ignore in the checkout at `directory`, as `ls-files --others` names it from the
     checkout's top, in git's order, but the AppleDouble sidecars macOS writes beside each file on a FAT, exFAT, or SMB
     volume, which no ignore rule names, as `file_presence.untracked_sidecars` finds them: the one reading of a
-    checkout's untracked files through `GitClient`. The top is asked for only when a name starts with `._`. A GitError
-    when git's listing is cut short, its last name with no NUL after it."""
-    listing = client.output([NO_OPTIONAL_LOCKS, *UNTRACKED_ARGUMENTS], directory=directory)
+    checkout's untracked files through `GitClient`. With `pathspecs`, only the files one of them matches, each read
+    from the top, as `:(top)` reads it. The top is asked for only when a name starts with `._`. A GitError when git's
+    listing is cut short, its last name with no NUL after it."""
+    scope = [f"{TOP}{pathspec}" for pathspec in pathspecs] if pathspecs else [TOP]
+    listing = client.output([NO_OPTIONAL_LOCKS, *UNTRACKED_ARGUMENTS, *scope], directory=directory)
     names = [name for name in nul_fields(listing, "git ls-files") if name]
     candidates = [name for name in names if _may_be_sidecar(name)]
     if not candidates:

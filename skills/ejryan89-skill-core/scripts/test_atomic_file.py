@@ -26,6 +26,7 @@ import atomic_file
 import file_presence
 from atomic_file import (
     NO_HARD_LINK_ERRNOS,
+    LinkedFolderError,
     ReadOnlyTargetError,
     UnfinishedCopyError,
     UnfinishedReservationError,
@@ -34,9 +35,11 @@ from atomic_file import (
     present_when_replaced,
     read_refusals,
     refusal_reason_when_replaced,
+    refuse_linked_folders,
     refuse_uncreatable,
     replace_bytes,
     replace_text,
+    replace_tracked,
     while_refused,
 )
 from file_presence import is_occupied
@@ -159,6 +162,82 @@ class ProbeTests(unittest.TestCase):
             self.assertRegex(left.name, r"^\.state\.json\..+\.tmp$")
             self.assertEqual([left.name], names_in(temporary))
             unlink(left)
+
+
+def link_folder(target: Path, link: Path) -> None:
+    """A real link to a folder: a junction on Windows, which needs no privilege, else a symbolic link."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+class ReplaceTrackedTests(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name) / "checkout"
+        self.outside = Path(temporary.name) / "outside"
+        self.root.mkdir()
+        self.outside.mkdir()
+
+    def test_a_tracked_file_is_written_with_the_tracked_mode_making_its_folders(self) -> None:
+        replace_tracked(self.root, Path("docs/new/notes.md"), "notes\n")
+        written = self.root / "docs" / "new" / "notes.md"
+        self.assertEqual(b"notes\n", written.read_bytes())
+        if sys.platform != "win32":
+            self.assertEqual(0o644, stat.S_IMODE(written.stat().st_mode))
+        replace_tracked(self.root, Path("record.bin"), b"\x00\x01")
+        self.assertEqual(b"\x00\x01", (self.root / "record.bin").read_bytes())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_link_at_the_file_s_path_is_replaced_and_never_written_through(self) -> None:
+        kept = self.outside / "kept.md"
+        kept.write_text("outside\n", encoding="utf-8")
+        (self.root / "notes.md").symlink_to(kept)
+        (self.root / "dangling.md").symlink_to(self.outside / "created.md")
+        replace_tracked(self.root, Path("notes.md"), "inside\n")
+        replace_tracked(self.root, Path("dangling.md"), "inside\n")
+        self.assertEqual("outside\n", kept.read_text(encoding="utf-8"))
+        self.assertFalse((self.outside / "created.md").exists())
+        for name in ("notes.md", "dangling.md"):
+            self.assertFalse((self.root / name).is_symlink())
+            self.assertEqual("inside\n", (self.root / name).read_text(encoding="utf-8"))
+
+    def test_a_link_at_a_folder_on_the_way_is_refused_before_anything_is_written(self) -> None:
+        (self.root / "docs").mkdir()
+        link_folder(self.outside, self.root / "docs" / "linked")
+        for relative in ("docs/linked/notes.md", "docs/linked/deeper/notes.md"):
+            with self.subTest(relative=relative):
+                with self.assertRaisesRegex(LinkedFolderError, "linked is a link, which a write of a tracked file"):
+                    replace_tracked(self.root, Path(relative), "inside\n")
+                self.assertEqual([], list(self.outside.iterdir()))
+
+    def test_the_root_itself_is_the_caller_s_choice_and_a_missing_folder_ends_the_walk(self) -> None:
+        linked_root = self.outside.parent / "linked-root"
+        link_folder(self.root, linked_root)
+        refuse_linked_folders(linked_root, Path("absent/deeper/notes.md"))
+        replace_tracked(linked_root, Path("notes.md"), "inside\n")
+        self.assertEqual("inside\n", (self.root / "notes.md").read_text(encoding="utf-8"))
+
+    def test_a_path_that_names_no_place_below_the_root_raises_value_error(self) -> None:
+        for relative in ("", "../outside/notes.md", "docs/../../notes.md", str(self.outside / "notes.md")):
+            with self.subTest(relative=relative), self.assertRaises(ValueError):
+                replace_tracked(self.root, Path(relative), "inside\n")
+        self.assertEqual([], list(self.outside.iterdir()))
+
+    def test_a_folder_whose_metadata_cannot_be_read_raises_its_oserror(self) -> None:
+        (self.root / "docs").mkdir()
+        refused = PermissionError(errno.EACCES, "Permission denied")
+        with (
+            mock.patch.object(atomic_file, "is_link_or_junction", side_effect=refused),
+            self.assertRaises(PermissionError) as raised,
+        ):
+            refuse_linked_folders(self.root, Path("docs/notes.md"))
+        self.assertIs(refused, raised.exception)
 
 
 class ReplaceTests(unittest.TestCase):
