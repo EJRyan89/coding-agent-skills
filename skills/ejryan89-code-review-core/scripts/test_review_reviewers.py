@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -33,6 +34,7 @@ from review_reviewers import (
     resolve_reviewer,
 )
 from review_runtime import RuntimeContractError
+from test_pattern_shapes import assert_known_shapes, short_texts
 from test_steps_in_proportion import assert_steps_alike, derived_bound
 from test_text_reading import LINE_HELPERS, assert_reads_per_character
 
@@ -826,3 +828,29 @@ def test_inspecting_a_skill_takes_work_in_proportion_to_a_line_of_links_with_pat
     _assert_scales_with_the_text(
         lambda text: inspect_skill(SKILL, text, COMMIT, files), "[`docs/a.md` docs/a.md](d/b.md) "
     )
+
+
+def test_no_pattern_reads_a_run_of_a_skill_s_text_again() -> None:
+    known = {
+        "review_reviewers.re.compile in _names_agent": (
+            ["UNKNOWN"],
+            "an agent file's own name, each character as written, which repeats nothing",
+        )
+    }
+    assert_known_shapes(known, review_reviewers)
+
+
+def test_a_line_that_delegates_is_found_as_the_earlier_pattern_found_it() -> None:
+    earlier = re.compile(
+        r"\bdelegat(?:e|es|ed|ing|ion)\b|\b(?:start|launch|run|dispatch|invoke)\w*\b.*\bagents?\b", re.IGNORECASE
+    )
+    for text in short_texts(["run", "ning", "agent", "s", " ", "delegate", "a", "-"], 5):
+        found = review_reviewers.DELEGATION_PHRASE.search(text)
+        assert (found is None) == (earlier.search(text) is None), text
+
+
+def test_a_bare_path_is_read_where_the_earlier_pattern_read_it() -> None:
+    earlier = re.compile(r"(?<![\w%./\\-])[\w.%-][\w%+@~&./\\-]*/[\w%+@~&./\\-]*\.\w+")
+    for text in short_texts("a/.+% \\", 6):
+        found = [match.span(1) for match in review_reviewers.BARE_PATH.finditer(text)]
+        assert found == [match.span() for match in earlier.finditer(text)], text

@@ -41,7 +41,7 @@ from file_presence import NotAFile
 from flat_text import single_line
 from git_client import GitClient, GitError, GitResult
 from path_containment import resolved_path
-from test_pattern_shapes import short_texts
+from test_pattern_shapes import assert_known_shapes, assert_matched_alike, short_texts
 from test_powershell_commands import unhurried
 from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
 from test_text_reading import LINE_HELPERS, assert_reads_per_character
@@ -10560,3 +10560,142 @@ def test_a_name_an_import_binds_as_a_print_and_an_assignment_rebinds_may_print_w
         'def go(report):\n    report("READY")\n'
     )
     assert skill_inventory.python_facts(script).lines == {"READY": 10}
+
+
+def test_no_pattern_reads_a_run_of_a_skill_s_text_again() -> None:
+    a_name = "a name's own characters, as written, which repeat nothing, and what may follow them once"
+    known = {
+        "skill_inventory.PROSE_REFERENCE": (
+            ["LEAD"],
+            "each lookbehind asks for the text's start or a character no path holds, so none starts inside a path",
+        ),
+        "skill_inventory.re.compile in powershell_views": (["UNKNOWN"], "a line break, one quote of a class, and an @"),
+        "skill_inventory.re.finditer in subagent_mentions": (["UNKNOWN"], a_name),
+        "skill_inventory.re.match in line_references": (["UNKNOWN"], a_name),
+        "skill_inventory.re.search in line_references": (["UNKNOWN"], a_name),
+        "skill_inventory.re.search in status_lines": (["UNKNOWN"], a_name),
+    }
+    assert_known_shapes(known, skill_inventory)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "method", "texts"),
+    [
+        pytest.param(
+            r"\s*(?:&&|\|\||\||\\)\s*$",
+            skill_inventory.COMMAND_JOIN,
+            "search",
+            short_texts("a &|\\\n", 5),
+            id="a-command-s-join",
+        ),
+        pytest.param(
+            r"`([^`\n]*\s[^`\n]*)`:\s([^.]*)",
+            skill_inventory.DECOMPOSED_VALUE,
+            "search",
+            short_texts("`a :.\t", 6),
+            id="a-decomposed-value",
+        ),
+        pytest.param(
+            r"[^\s;&|<>()*`]+\.(?:bash|cjs|js|mjs|ps1|py|sh|ts)",
+            skill_inventory.SCRIPT_FILE,
+            "search",
+            short_texts(["a", ".", ".py", ".sh", " ", "`", ";", ".js"], 5),
+            id="a-script-s-name",
+        ),
+        pytest.param(
+            r"[\w./{}$-]*scripts/[\w.-]+\.(?:py|sh|bash|ps1|js|mjs)",
+            skill_inventory.SCRIPT_PATH,
+            "search",
+            short_texts(["scripts/", "a", ".", "/", " ", ".py", "-", "$"], 5),
+            id="a-script-s-path",
+        ),
+        pytest.param(
+            r"^(-\s+)?([A-Za-z][\w-]*)\s*:(?:\s+(.*))?$",
+            skill_inventory.HOOK_KEY,
+            "match",
+            short_texts("a-: \n", 6),
+            id="a-hook-s-key",
+        ),
+    ],
+)
+def test_a_pattern_written_again_matches_as_it_did(
+    old: str, new: re.Pattern[str], method: str, texts: Iterator[str]
+) -> None:
+    assert_matched_alike(re.compile(old, new.flags), new, method, texts)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "texts"),
+    [
+        pytest.param(
+            r"(?i)\bread <[^>]*\bprompt\b[^>]*>|\bread <[^>]+>,?\s+and follow it\b",
+            skill_inventory.RUNTIME_PROMPT,
+            short_texts(["read <", "prompt", ">", " ", "a", ",", " and follow it", "<"], 5),
+            id="a-runtime-prompt",
+        ),
+        pytest.param(
+            r"(?i)[\w`]+,\s+\Z", skill_inventory.LISTED_NOUN_BEFORE, short_texts("a`, .\n", 6), id="a-listed-noun"
+        ),
+        pytest.param(
+            r"(?i)`--[\w-]+[^`\n]*`[^.;]{0,40}?\bfor each `(?!--)[^`\n]+`"
+            r"|\bfor each `(?!--)[^`\n]+`[^.;]{0,60}?`--[\w-]+[^`\n]*`",
+            dict(skill_inventory.PROSE_CUES)["assembled-arguments"],
+            short_texts(["`--a", "`", "b", "-", " for each "], 6),
+            id="an-assembled-argument",
+        ),
+        pytest.param(
+            r"^[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t]+\*\*`[a-z][^`]*\s[^`]*`",
+            dict(skill_inventory.PROSE_CUES)["parsed-output"],
+            short_texts("` a\n", 7, ("- **`a", "1. **`")),
+            id="an-item-keyed-on-a-message",
+        ),
+        pytest.param(
+            r"(?i)(?:^[ \t]*(?:(?:[-*+]|[0-9]{1,9}[.)]))?[ \t]*|[.:;]\s+|\b(?:then|and)\s+)"
+            r"print\s+`[^`]*<[^`>]+>[^`]*`",
+            dict(skill_inventory.PROSE_CUES)["hand-drafted"],
+            short_texts("<>`a", 7, ("print `", " \t- \tprint `", ". print `", "a print `")),
+            id="a-form-the-agent-prints",
+        ),
+    ],
+)
+def test_a_pattern_asked_only_whether_it_matches_answers_as_it_did(
+    old: str, new: re.Pattern[str], texts: Iterator[str]
+) -> None:
+    earlier = re.compile(old)
+    for text in texts:
+        assert (new.search(text) is None) == (earlier.search(text) is None), text
+
+
+def test_an_interpreter_is_found_where_the_earlier_pattern_found_it() -> None:
+    earlier = re.compile(
+        r"(?<![\w.{}$/\\-])[\"']?(?:[\w.:~/\\-]*[/\\])?"
+        r"(\{\{PYTHON\}\}|python(?:\d+(?:\.\d+)*)?|py|node|pwsh|powershell)(?:\.exe)?[\"']?(?=\s|$|[`|;&)])",
+        re.IGNORECASE,
+    )
+
+    def read(pattern: re.Pattern[str], text: str) -> object:
+        # Its callers read the program's name, the match's end, and whether a whole word is one, never where it starts.
+        whole = pattern.fullmatch(text)
+        return [(found.span(1), found.end()) for found in pattern.finditer(text)], whole and whole.span(1)
+
+    for text in short_texts(["py", "/", "\\", ":", "~", "$", "{", '"', " ", ".", "a", ".exe", "-"], 4):
+        assert read(skill_inventory.INTERPRETER, text) == read(earlier, text), text
+
+
+def test_a_prompt_s_lead_ends_where_the_earlier_pattern_ended_it() -> None:
+    earlier = re.compile(r"(?i)\bprompts?\b[^`\"\n]*?:\s*")
+    for text in short_texts(["prompt", "s", ":", " ", "`", '"', "a"], 6):
+        ends = [found.end("blanks") for found in skill_inventory.SUBAGENT_PROMPT_LEAD.finditer(text)]
+        assert ends == [found.end() for found in earlier.finditer(text)], text
+
+
+def test_a_command_s_script_in_the_skill_s_folder_is_the_one_the_earlier_pattern_read() -> None:
+    earlier = re.compile(r"\$\{CLAUDE_SKILL_DIR\}/([^\"'\s]+\.py)")
+    for text in short_texts(["${CLAUDE_SKILL_DIR}/", ".py", "a", " ", '"', "$"], 6):
+        assert skill_inventory.SKILL_DIR_SCRIPT.findall(text) == earlier.findall(text), text
+
+
+def test_a_status_word_s_start_at_a_string_s_end_is_the_one_the_earlier_pattern_read() -> None:
+    earlier = re.compile(r"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_)$")
+    for text in short_texts("A1_a\n", 7):
+        assert [skill_inventory.word_prefix(text)] == (earlier.findall(text) or [""]), text

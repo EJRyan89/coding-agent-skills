@@ -346,6 +346,7 @@ import ast
 import errno
 import os
 import re
+import string
 import tempfile
 from collections import Counter, deque
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
@@ -524,7 +525,9 @@ GOVERNED_LIST_ITEM = re.compile(r"(?i)(?:,\s*(?:(?:or|and|nor)\s+)?|\s(?:or|and|
 # The prompt is the code span, as markdown_sections' code_spans pairs whole backtick runs, or the double-quoted string,
 # that starts right after it. Its verbs are the subagent's actions, not the skill's, so they neither use nor imply a
 # tool.
-SUBAGENT_PROMPT_LEAD = re.compile(r"(?i)\bprompts?\b[^`\"\n]*?:\s*")
+SUBAGENT_PROMPT_LEAD = re.compile(
+    r"(?i)(?<![^:`\"\n])(?:(?!\bprompts?\b)[^:`\"\n])*+\bprompts?\b[^:`\"\n]*+:(?=(?P<blanks>\s*))"
+)
 QUOTED_PROMPT = re.compile(r"\"[^\"\n]+\"")
 # Wording that marks a skill as internal; such a skill should not sit in the model's skill list.
 INTERNAL_WORDING = re.compile(r"(?i)\binternal\b|not intended for direct invocation|do not invoke")
@@ -539,19 +542,22 @@ UNSCOPED_PATTERNS = frozenset({"", "*", ":*"})
 # leaves the sibling's file open matches every script of that skill and every `..` path out of it.
 SIBLING_PATH = "${CLAUDE_SKILL_DIR}/../"
 # A trailing && or | joins a fence's command to the next line, which Claude Code checks as its own command.
-COMMAND_JOIN = re.compile(r"\s*(?:&&|\|\||\||\\)\s*$")
+COMMAND_JOIN = re.compile(r"(?<!\s)\s*+(?:&&|\|\||\||\\)\s*$")
 # Shell expansion other than the values Claude Code fills in before the command runs. A command holding one is
 # never pre-approved, so it prompts in both shells whatever allowed-tools grants.
 SHELL_EXPANSION = re.compile(r"(?<!\\)\$(?!\{CLAUDE_SKILL_DIR\}|ARGUMENTS\b)(?:[A-Za-z_{(])")
 # The module-level string a script declares when it starts code the target repository configures, and the script a
 # fence command runs through the skill's directory.
 REPOSITORY_CODE_DECLARATION = "RUNS_REPOSITORY_CODE"
-SKILL_DIR_SCRIPT = re.compile(r"\$\{CLAUDE_SKILL_DIR\}/([^\"'\s]+\.py)")
+SKILL_DIR_SCRIPT = re.compile(
+    r"(?<![^\"'\s])(?:(?!\$\{CLAUDE_SKILL_DIR\}/)[^\"'\s])*+\$\{CLAUDE_SKILL_DIR\}/([^\"'\s]+\.py)"
+)
 # A command's words: a quoted string, or a run of other text up to a space or a quote.
 COMMAND_WORD = re.compile(r"\"[^\"]*\"?|'[^']*'?|[^\s\"']+")
 # A script's path, as a command or a grant names the file it runs.
 SCRIPT_FILE = re.compile(
-    rf"[^\s;&|<>()*`]+\.(?:{'|'.join(sorted(suffix[1:] for suffix in HELPER_SUFFIXES))})", re.IGNORECASE
+    rf"(?<![^\s;&|<>()*`])[^\s;&|<>()*`]+\.(?:{'|'.join(sorted(suffix[1:] for suffix in HELPER_SUFFIXES))})",
+    re.IGNORECASE,
 )
 # The programs a grant may name by a subcommand, which must follow the program directly.
 SUBCOMMAND_PROGRAMS = frozenset({"git", "gh"})
@@ -585,7 +591,7 @@ WORD_END = r"(?![\w-])"
 # deployment renders as python or python3; python with any version or .exe; py, the Windows launcher; node; and
 # PowerShell. inline_code reads the options after it.
 INTERPRETER = re.compile(
-    r"(?<![\w.{}$/\\-])[\"']?(?:[\w.:~/\\-]*[/\\])?"
+    r"[\"']?(?:(?<![\w.:~/\\-])(?:(?<![{}$])|[\w./\\-]*+[:~])[\w.:~/\\-]*[/\\]|(?<![\w.{}$/\\-]))"
     r"(\{\{PYTHON\}\}|python(?:\d+(?:\.\d+)*)?|py|node|pwsh|powershell)(?:\.exe)?[\"']?(?=\s|$|[`|;&)])",
     re.IGNORECASE,
 )
@@ -675,9 +681,9 @@ CUES = (
 # sentence, or follows "then" or "and". A list item's marker and the space and the tab around it are read as
 # markdown_sections reads them.
 VALUE_SPAN = r"`(?!--)[^`\n]+`"
-STATUS_SPAN = r"`(?a:[A-Z][A-Z0-9_]+)[^`\n]*`"
-FLAG_SPAN = r"`--[\w-]+[^`\n]*`"
-INSTRUCTION = rf"(?:^[ \t]*(?:{LIST_MARKER})?[ \t]*|[.:;]\s+|,\s+(?=print\b)|\b(?:then|and)\s+)"
+STATUS_SPAN = r"`(?a:[A-Z][A-Z0-9_]++)[^`\n]*`"
+FLAG_SPAN = r"`--[\w-]++[^`\n]*`"
+INSTRUCTION = rf"(?:^[ \t]*+(?:{LIST_MARKER}[ \t]*+)?|[.:;]\s+|,\s+(?=print\b)|\b(?:then|and)\s+)"
 # The cue patterns that find a code span by single backticks, VALUE_SPAN, STATUS_SPAN, and FLAG_SPAN among the cue
 # table's fragments: each match is a candidate scan prints as a CUE for the agent to judge in its context, never a
 # finding or a fact scan acts on, so they read no Markdown structure for a reader. Every span whose text the audit acts
@@ -741,7 +747,8 @@ PROSE_CUES = (
         re.compile(
             r"(?i)\bsplit(?:s|ting)?\s+(?:its|the|their|each)\s+(?:[\w-]+\s+)?(?:list|lines?|output|label)\s+"
             r"(?:by|between|into)\b|\bin (?:groups|batches) of up to\b|"
-            rf"(?-i:^[ \t]*{LIST_MARKER}[ \t]+\*\*`[a-z][^`]*\s[^`]*`)|\breport (?:it|them|that|this) as {STATUS_SPAN}"
+            rf"(?-i:^[ \t]*{LIST_MARKER}[ \t]+\*\*`[a-z][^`\s]*+\s[^`]*`)|"
+            rf"\breport (?:it|them|that|this) as {STATUS_SPAN}"
         ),
     ),
     # A count, a summary, or a last-seen value carried from one step to a later one.
@@ -768,13 +775,13 @@ PROSE_CUES = (
             rf"(?i){INSTRUCTION}(?:write|draft|compose|fill|build)\b[^.;]{{0,80}}\bfrom the\b[^.;]{{0,40}}\btemplate\b|"
             rf"\b(?:copy|paste|cite|include|quote|put)\b[^.;]{{0,40}}{STATUS_SPAN}(?:,\s*{STATUS_SPAN})+,?\s*(?:and|or)\s*"
             rf"{STATUS_SPAN}\s+lines?|"
-            rf"{INSTRUCTION}(?:print|stop with|finish with|end with|reply with)\s+`[^`]*<[^`>]+>[^`]*`"
+            rf"{INSTRUCTION}(?:print|stop with|finish with|end with|reply with)\s+`(?:[^`<]|<>)*+<[^`>]++>[^`]*`"
         ),
     ),
 )
 # A printed value split into its parts by hand: a span holding a space, a colon, and then two spans that are its parts,
 # as "the label `v2 F002`: review version `2` and finding `F002`".
-DECOMPOSED_VALUE = re.compile(r"`([^`\n]*\s[^`\n]*)`:\s([^.]*)")
+DECOMPOSED_VALUE = re.compile(r"`([^`\s]*+\s[^`\n]*+)`:\s([^.]*)")
 VALUE_PART = re.compile(r"`([^`\s<-][^`\s]*)`")
 # Inside code (fences and script files) only these cues apply; the rest describe prose.
 CODE_CUES = frozenset({"wide-glob", "generated-code"})
@@ -852,7 +859,6 @@ STATUS_WORD = r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*"
 STATUS_WORD_LENGTH = 3
 ANY_STATUS_WORD = re.compile(rf"(?<![\w-])({STATUS_WORD})(?![\w-])")
 LINE_WORD = re.compile(rf"(?:^|\n)({STATUS_WORD})(?= |=|$)")
-WORD_PREFIX = re.compile(rf"({STATUS_WORD}_)$")
 # A word's start that a non-word character follows anywhere in a text, as CONFIG_ in `CONFIG_${kind}`.
 OPEN_WORD_PREFIX = re.compile(rf"(?<![\w-])({STATUS_WORD}_)(?=[^\w]|$)")
 LOWER_VALUE = re.compile(r"[a-z][a-z0-9_]*")
@@ -996,7 +1002,7 @@ SUBAGENT_MODIFIER = re.compile(
 SUBAGENT_STRANDED = re.compile(r"(?i)\s+\w+s\s+(?:on|at|with|in|for|from|to|by|under|through)(?=\s*(?:[,.;:)]|\Z))")
 # An item of a list of nouns, "its hooks, subagents, and rules pages", which names what something holds: the mention
 # follows a bare item and its comma, and a comma and a conjunction follow it.
-LISTED_NOUN_BEFORE = re.compile(r"(?i)[\w`]+,\s+\Z")
+LISTED_NOUN_BEFORE = re.compile(r"[\w`],\s+\Z")
 LISTED_NOUN_AFTER = re.compile(r"(?i),\s+(?:and|or)\s")
 # The subject of a form of "be", "A subagent on haiku is cheaper", which says what a subagent is: the mention, any one
 # prepositional phrase after it, then the verb.
@@ -1033,8 +1039,11 @@ CLAUSE_START = re.compile(r"[,;:\u2014]")
 # A subagent told to read a prompt file, or to read and follow the file any placeholder names, such as a brief a script
 # prints: the real prompt is written at runtime and the audit cannot see it. A stated limit, since no skill here writes
 # either: a placeholder in backticks, as in read `<brief>`, and "then follow it" for "and follow it" are not matched.
-RUNTIME_PROMPT = re.compile(r"(?i)\bread <[^>]*\bprompt\b[^>]*>|\bread <[^>]+>,?\s+and follow it\b")
-SCRIPT_PATH = re.compile(r"[\w./{}$-]*scripts/[\w.-]+\.(?:py|sh|bash|ps1|js|mjs)")
+# Read from the first `read <` after the last `>`, and only where a `>` closes it.
+RUNTIME_PROMPT = re.compile(
+    r"(?i)(?<![^>])(?:(?!\bread <)[^>])*+\bread <(?=[^>]*+>)(?:[^>]*\bprompt\b|[^>]++>,?\s+and follow it\b)"
+)
+SCRIPT_PATH = re.compile(r"(?<![\w./{}$-])[\w./{}$-]*scripts/[\w.-]+\.(?:py|sh|bash|ps1|js|mjs)")
 # Where a runtime prompt's output contract starts, a block the prompt marks as untrusted data, and an emphatic word
 # in capitals; a word of a status value such as MUST_FIX or NOT_FOUND is not emphasis.
 OUTPUT_CONTRACT = re.compile(r"(?i)^\s*(?:output contract\b|write (?:exactly )?one\b.*\b(?:object|file|line)\b)")
@@ -1070,7 +1079,7 @@ TYPE_AFTER = re.compile(r"\s+(?:type|subagent|agent)s?\b")
 SUBAGENT_TYPE = re.compile(rf"\bsubagent_type\b\W{{0,4}}({AGENT_NAME})")
 GENERAL_PURPOSE = re.compile(r"(?i)(?<![\w-])general-purpose(?![\w-])")
 # A key of a hooks value's line, after any sequence item's dash, and a block scalar's header.
-HOOK_KEY = re.compile(r"^(-\s+)?([A-Za-z][\w-]*)\s*:(?:\s+(.*))?$")
+HOOK_KEY = re.compile(r"^(-\s++)?([A-Za-z][\w-]*+)\s*+:(?:\s++(.*))?$")
 BLOCK_SCALAR = re.compile(r"[|>][+-]?")
 # A subagent's model or effort. A sentence that gives a subagent a task (starts_subagent) names a literal one as
 # "on haiku" or "at low effort", or relays a printed line's value as a code span whose status word holds MODEL or
@@ -3116,10 +3125,11 @@ def without_subagent_prompts(line: str) -> str:
     if DELEGATION.search(line):
         spans = {span.start: span.end for span in code_spans(line)}
         for lead in SUBAGENT_PROMPT_LEAD.finditer(line):
-            if (end := spans.get(lead.end())) is None and (quoted := QUOTED_PROMPT.match(line, lead.end())) is not None:
+            start = lead.end("blanks")
+            if (end := spans.get(start)) is None and (quoted := QUOTED_PROMPT.match(line, start)) is not None:
                 end = quoted.end()
             if end is not None:
-                line = blanked(line, lead.end(), end)
+                line = blanked(line, start, end)
     return line
 
 
@@ -4389,13 +4399,22 @@ def printed_text(node: ast.Constant, parents: dict[int, ast.AST], calls: CallTar
     return node.value if re.match(rf"{STATUS_WORD} \S", node.value) else None
 
 
+def word_prefix(value: str) -> str:
+    """The start of a status word a string ends with, as CONFIG_ in `CONFIG_{kind}`, or "" for none."""
+    text = value.removesuffix("\n")
+    letters = text.rstrip(string.ascii_uppercase + string.digits + "_")
+    word = text[len(letters) :].rpartition("__")[2].lstrip(string.digits + "_")
+    return word if word.endswith("_") else ""
+
+
 def string_facts(
     facts: ScriptFacts, node: ast.Constant, value: str, parents: dict[int, ast.AST], calls: CallTargets
 ) -> None:
     facts.words.update(ANY_STATUS_WORD.findall(value))
     if LOWER_VALUE.fullmatch(value):  # a state such as "overdue" the script may print upper-cased
         facts.words.add(value.upper())
-    facts.prefixes.update(WORD_PREFIX.findall(value))
+    if prefix := word_prefix(value):
+        facts.prefixes.add(prefix)
     text = printed_text(node, parents, calls)
     for match in LINE_WORD.finditer(text or ""):
         if len(match.group(1)) >= STATUS_WORD_LENGTH:
