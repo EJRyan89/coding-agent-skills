@@ -4624,6 +4624,32 @@ class GuardClaimTests(PipelineFixture):
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
         self.assertEqual([], sorted((run / "work").glob("reads-*")), "no guard holds the run, so no log is made")
 
+    def finalized_report(self, ready: Mapping[str, Any], *, claimed: bool) -> tuple[dict[str, Any], str]:
+        """Write every role's result, check and finalize the run, and give the record's review and the report."""
+        for role in ready["roles"]:
+            self.write_role_result(role, claimed=claimed)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(ready["run"])))
+        code, out, err = self.run_main("finalize", "--run", str(ready["run"]))
+        self.assertEqual((0, ""), (code, err), out)
+        report = (pull_directory(self.archive, REPOSITORY, 12) / "review.md").read_text(encoding="utf-8")
+        return dict(archived_record(self.archive, 12)["review"]), report
+
+    def test_a_codex_review_records_its_runtime_and_reports_its_dispatch_not_attested(self) -> None:
+        # No reviewer guard runs on Codex, so the orchestrating session may have written the result it records.
+        self.services.resolve_runtime = lambda configured, host: "codex"
+        review, report = self.finalized_report(self.prepare(), claimed=False)
+        self.assertEqual(("subagents", "codex"), (review["dispatch"], review.get("runtime")))
+        self.assertIn("| **Dispatch** | subagents, not attested |", report)
+        self.assertIn("| **Runtime** | codex |", report)
+        self.assertIn("> **Dispatch not attested:** no reviewer guard ran on codex,", report)
+
+    def test_a_guarded_claude_code_review_records_its_runtime_and_reports_its_dispatch_as_recorded(self) -> None:
+        review, report = self.finalized_report(self.prepare(), claimed=True)
+        self.assertEqual(("subagents", "claude-code"), (review["dispatch"], review.get("runtime")))
+        self.assertIn("| **Dispatch** | subagents |", report)
+        self.assertIn("| **Runtime** | claude-code |", report)
+        self.assertNotIn("not attested", report)
+
     def prepare_claimed_pair(self) -> tuple[Path, dict[str, Any], dict[str, Any]]:
         """A run of two roles the guard claimed, each reading one snapshot file: the first's result passes check, and
         the second's is not JSON, so check sets it aside for a retry."""

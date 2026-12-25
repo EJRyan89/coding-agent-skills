@@ -802,8 +802,12 @@ class FsopsPlatformFixtures(unittest.TestCase):
             )
             write("tools/gone.py", 'PLATFORM_ALLOWED = {"cygpath": "the module no longer names it"}\n')
             write("tools/unexplained.py", 'PLATFORM_ALLOWED = {"cygpath": " "}\nSNIPPET = "cygpath -m x"\n')
-            # The runner and every module of the validation package are scanned; the policy module's own table is not.
+            # The runner, every other validation program directly under tests/, and every module of the validation
+            # package are scanned; the policy module's own table is not, nor is a suite or a fixture under tests/.
             write("tests/run_validation.py", 'HOME = "APPDATA"\n')
+            write("tests/known_failure_issues.py", 'HOME = "LOCALAPPDATA"\n')
+            write("tests/test_known_failure_issues.py", "import sys\nPLATFORM = sys.platform\n")
+            write("tests/fixtures/sample/module.py", "import sys\nPLATFORM = sys.platform\n")
             write("tests/validation/job_pool.py", "import sys\nPLATFORM = sys.platform\n")
             write(
                 "tests/validation/fsops_platform.py",
@@ -831,6 +835,7 @@ class FsopsPlatformFixtures(unittest.TestCase):
                     f"deployer/files.py:12 names LOCALAPPDATA{move}",
                     f"deployer/files.py:12 names ProgramFiles{move}",
                     f"deployer/files.py:12 names os.name{move}",
+                    f"tests/known_failure_issues.py:1 names LOCALAPPDATA{move}",
                     f"tests/run_validation.py:1 names APPDATA{move}",
                     f"tests/validation/fsops_platform.py:10 names USERPROFILE{move}",
                     f"tests/validation/job_pool.py:2 names sys.platform{move}",
