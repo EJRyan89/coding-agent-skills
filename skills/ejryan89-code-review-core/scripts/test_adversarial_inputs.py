@@ -37,9 +37,12 @@ from xml.parsers import expat
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import analyzer_config
 import bounded_process
 import executable_locator
 import file_lock
+import flat_text
+import review_analyzers
 import review_batches
 import review_canary
 import review_dispatch
@@ -67,6 +70,7 @@ from review_operation import reviewed_head
 from review_records import Comment, ReviewRecord, payload_hash, render_markdown
 from review_runtime import materialize_source_snapshot, verify_github_tarball
 from skill_roots import sibling_scripts
+from test_pattern_shapes import whole_line_shapes
 from test_review_archive import unlistable
 from test_review_documents import (
     OUTLASTING_SECONDS,
@@ -1128,6 +1132,27 @@ class AnalyzerInventoryTests(AdversarialFixture):
         )
         self.assertEqual({}, tools)
         self.assertEqual([(".editorconfig", UNREAD), ("build/team.globalconfig", UNREAD)], settings)
+
+    def test_a_long_editorconfig_line_is_read_once_and_its_section_s_name_listed_cut(self) -> None:
+        # A section's name is listed with each setting under it, and an invisible character as its escape, so a long
+        # name of them is the most a line could make the inventory clean and list.
+        for pattern in (analyzer_config.SECTION_LINE, analyzer_config.PROPERTY_LINE):
+            self.assertEqual([], whole_line_shapes(pattern), "no run of a line's characters is read again")
+        keys = "".join(f"dotnet_diagnostic.ZZ{index:03}.severity = none\n" for index in range(300))
+        cleaned: list[int] = []
+
+        def counted(text: str) -> str:
+            cleaned.append(len(text))
+            return flat_text.flat_text(text)
+
+        for name, listed in (("a" * 50_000, "a"), ("\u200b" * 50_000, "\\u200b"), ("b" * 200, None)):
+            cleaned.clear()
+            with self.subTest(name[:1]), mock.patch.object(review_analyzers, "flat_text", counted):
+                _, settings = self.inventoried({".editorconfig": f"[{name}]\n{keys}".encode()})
+                shown = name if listed is None else listed * 200 + "..."
+                self.assertEqual(300, len(settings))
+                self.assertEqual((".editorconfig", f"[{shown}] dotnet_diagnostic.ZZ000.severity = none"), settings[0])
+                self.assertLess(max(cleaned), 300, "a name is cut before it is cleaned")
 
     def test_configured_rule_ids_reach_only_the_plan_shaped_as_identifiers_and_bounded(self) -> None:
         # A head's EditorConfig names any key the compiler reads: prompt-like text, letters beyond ASCII, and more IDs

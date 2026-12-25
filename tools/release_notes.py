@@ -152,7 +152,8 @@ UPGRADE_NOTES = "docs/upgrade-notes.md"
 BODY_HEADING = "## Upgrade note"
 UNRELEASED_HEADING = "## Unreleased"
 RELEASE_BRANCH = "origin/main"
-NOTES_FIELD = re.compile(r"- (Level|Contract|User action|Pull request):[ \t]*(.*?)[ \t]*")
+# A field's value runs to its last character that is no blank, so a run of blanks is read once.
+NOTES_FIELD = re.compile(r"- (Level|Contract|User action|Pull request):[ \t]*+((?:.*[^ \t\n])?)[ \t]*")
 # The deepest heading that starts an entry, or that, above one, ends the entry before it, and an entry's own marks.
 ENTRY_LEVEL = 3
 ENTRY_MARKS = "#" * ENTRY_LEVEL

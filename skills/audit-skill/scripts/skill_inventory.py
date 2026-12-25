@@ -1796,12 +1796,27 @@ def grants(pattern: str, command: str) -> bool:
 
 
 def grants_one(pattern: str, command: str) -> bool:
-    """Whether a pattern matches one command, which joins no other."""
+    """Whether a pattern matches one command, which joins no other.
+
+    The text between the pattern's wildcards is found in order, each piece at its first place after the one before,
+    never through a regular expression, which tries every place of each piece: a pull request's author writes both the
+    grant and the command."""
     pattern = trailing_wildcard(pattern)
     if pattern.endswith(" *") and pattern.count("*") == 1 and command == pattern[:-2]:
         return True
-    expression = ".*".join(re.escape(part) for part in pattern.split("*"))
-    return re.fullmatch(expression, command, re.DOTALL) is not None
+    first, *pieces = pattern.split("*")
+    if not pieces:
+        return command == pattern
+    last = pieces.pop()
+    position, end = len(first), len(command) - len(last)
+    if position > end or not command.startswith(first) or not command.endswith(last):
+        return False
+    for piece in pieces:
+        found = command.find(piece, position, end)
+        if found < 0:
+            return False
+        position = found + len(piece)
+    return True
 
 
 def trailing_wildcard(pattern: str) -> str:
