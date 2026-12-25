@@ -42,6 +42,9 @@ FILES = {".claude/agents/review.md", ".claude/agents/db-review.md", "docs/rules.
 COMMIT = "a" * 40
 CHECKOUT = Path("C:/fixture/checkout")
 SKILL = ".claude/skills/review/SKILL.md"
+UNCLEAR_END = (
+    "a quoted or escaped parenthesis changes where the pattern of Bash ends; take it, or the quote, out of the pattern"
+)
 
 
 def inspect(text: str, skill: str = ".claude/agents/review.md") -> Inspection:
@@ -273,8 +276,13 @@ class InspectionTests(unittest.TestCase):
             ),
             ("---\ntools: Read\nSpawn reviewers.\n", "frontmatter is not closed"),
             ("---\ntools: *\n---\nReview it.\n", "tools: an alias is not supported"),
-            # The open pattern's text holds the Agent grant written after it.
-            ('---\ntools: Read, Bash(grep "(" *), Agent\n---\nReview it.\n', "leaves the pattern of Bash open"),
+            # The pattern's text would hold the Agent grant written after it.
+            (
+                "---\ntools: Read, Bash(a (b), Agent\n---\nReview it.\n",
+                "leaves the pattern of Bash open; close its parenthesis",
+            ),
+            ('---\ntools: Read, Bash(grep "(" *), Agent\n---\nReview it.\n', UNCLEAR_END),
+            ('---\ntools: Bash(grep "(" *), Agent, Bash(grep ")" *)\n---\nReview it.\n', UNCLEAR_END),
         ):
             with self.subTest(text=text), self.assertRaises(RuntimeContractError) as raised:
                 inspect(text)

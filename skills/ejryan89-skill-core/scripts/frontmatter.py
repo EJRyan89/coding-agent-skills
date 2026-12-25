@@ -68,6 +68,10 @@ ENTRY_NAME = re.compile(r"""[\w*](?:[^\s,"'()]*[\w*-])?""")
 ENTRY_SEPARATOR = re.compile(r"""[\s,"']""")
 # The names the strict reader takes: a tool's, an MCP server's, or Copilot's server/tool, with any wildcard.
 WRITTEN_NAME = re.compile(r"[\w*][\w*./-]*")
+# Every parenthesis of a pattern, and each that no quote holds and no backslash escapes, as a shell reads the command: a
+# quoted text, one between two escaped quotes included, and an escaped character are each one part.
+PARENTHESIS = re.compile(r"[()]")
+BARE_PARENTHESIS = re.compile(r"""[()]|"(?:[^"\\]|\\.)*"|'[^']*'|\\(["']).*?\\\1|\\.""", re.DOTALL)
 KEY = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_.-]*)[ \t]*:(?:[ \t]+(.*?))?[ \t]*$")
 NESTED_KEY = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*[ \t]*:(?:[ \t]|$)")
 BLOCK_HEADER = re.compile(r"^([|>])([+-]?)$")
@@ -323,8 +327,7 @@ class _ScannedEntry:
 
 def _scanned_entries(text: str) -> list[_ScannedEntry]:
     """The entries of one allowed-tools text, in order, each with its span: the one scan split_entries and
-    written_grants share, so the lenient and the strict reader split a text at the same places. A pattern left open is
-    refused, since its text would hold the entries written after it."""
+    written_grants share, so the lenient and the strict reader split a text at the same places."""
     entries: list[_ScannedEntry] = []
     position = 0
     while (name := ENTRY_NAME.search(text, position)) is not None:
@@ -334,16 +337,34 @@ def _scanned_entries(text: str) -> list[_ScannedEntry]:
                 continue
             entries.append(_ScannedEntry(name.group(0), None, name.start(), position))
             continue
-        depth = 0
-        for index in range(position, len(text)):
-            depth += {"(": 1, ")": -1}.get(text[index], 0)
-            if depth == 0:
-                entries.append(_ScannedEntry(name.group(0), text[position + 1 : index], name.start(), index + 1))
-                position = index + 1
-                break
-        else:
-            raise FrontmatterError(f"leaves the pattern of {name.group(0)} open")
+        end = _pattern_end(name.group(0), text, position)
+        entries.append(_ScannedEntry(name.group(0), text[position + 1 : end - 1], name.start(), end))
+        position = end
     return entries
+
+
+def _pattern_end(name: str, text: str, start: int) -> int:
+    """Where the pattern that the parenthesis at `start` opens ends, past the one that closes it."""
+    end = _closed_at(text, start, PARENTHESIS)
+    if end != _closed_at(text, start, BARE_PARENTHESIS):
+        # No runtime's page says how it reads one, and either reading may take the entries after the pattern into it.
+        raise FrontmatterError(
+            f"a quoted or escaped parenthesis changes where the pattern of {name} ends; take it, or the quote, out of "
+            "the pattern"
+        )
+    if end is None:
+        raise FrontmatterError(f"leaves the pattern of {name} open; close its parenthesis")
+    return end
+
+
+def _closed_at(text: str, start: int, parts: re.Pattern[str]) -> int | None:
+    """Where the parenthesis at `start` is closed, counting each one `parts` finds alone; None when it never is."""
+    depth = 0
+    for part in parts.finditer(text, start):
+        depth += {"(": 1, ")": -1}.get(part.group(0), 0)
+        if depth == 0:
+            return part.end()
+    return None
 
 
 def _stands_alone(text: str, start: int, end: int) -> bool:
@@ -359,8 +380,9 @@ def split_entries(text: str) -> list[tuple[str, str | None]]:
     A pattern ends at the parenthesis that closes its opening one, so `Bash(a), PowerShell(a)` is two entries and
     `Bash(echo $(date))` one. A `*` is an entry, which names every tool, only when it is all that stands between two
     separators; one that touches other text is part of that name, as in `github/*`. Between entries, separators,
-    quotes, and stray text are skipped. A pattern left open raises FrontmatterError, naming its entry: every
-    parenthesis counts, one inside quotes too, so no grant written after it goes unread.
+    quotes, and stray text are skipped. Raises FrontmatterError, naming the entry, for a pattern left open, and for one
+    that ends elsewhere when the parentheses its quotes hold or a backslash escapes are not counted, so no grant
+    written after it goes unread. A quote nothing closes quotes nothing.
     """
     return [(entry.name, entry.pattern) for entry in _scanned_entries(text)]
 

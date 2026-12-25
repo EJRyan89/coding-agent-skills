@@ -1143,17 +1143,18 @@ def test_a_grant_whose_pattern_is_left_open_is_named_by_the_policies_that_read_g
         {
             "tools/open.py": 'import argparse\nparser = argparse.ArgumentParser()\nparser.add_argument("--root")\n',
             ".claude/skills/star/SKILL.md": (
-                '---\nname: star\nallowed-tools: Bash(a "(" *), Bash(python tools/open.py *)\n---\n'
+                "---\nname: star\nallowed-tools: Bash(a (b), Bash(python tools/open.py *)\n---\n"
             ),
-            "tools/start.py": "COMMAND = ['claude', '--allowedTools', 'Bash(a \"(\" *)']\n",
+            "tools/start.py": "COMMAND = ['claude', '--allowedTools', 'Bash(a (b)']\n",
         },
     )
     assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == [
-        ".claude/skills/star/SKILL.md: its allowed-tools cannot be read: leaves the pattern of Bash open"
+        ".claude/skills/star/SKILL.md: its allowed-tools cannot be read: leaves the pattern of Bash open; "
+        "close its parenthesis"
     ]
     assert tool_grant_problems(tmp_path) == [
-        "tools/start.py:1 passes --allowedTools grants that cannot be read: leaves the pattern of Bash open; "
-        f"see {GRANTS_DOC}"
+        "tools/start.py:1 passes --allowedTools grants that cannot be read: leaves the pattern of Bash open; close its "
+        f"parenthesis; see {GRANTS_DOC}"
     ]
 
 

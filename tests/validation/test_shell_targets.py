@@ -330,12 +330,12 @@ class ShellTargetsFixtures(unittest.TestCase):
             root = Path(temporary)
             write_fixture_tree(
                 root,
-                {"skills/alpha/SKILL.md": '---\nname: alpha\nallowed-tools: Bash(a "(" *), Bash(python x.py)\n---\n'},
+                {"skills/alpha/SKILL.md": "---\nname: alpha\nallowed-tools: Bash(a (b), Bash(python x.py)\n---\n"},
             )
             self.assertEqual(
                 [
                     "skills/alpha/SKILL.md: its allowed-tools cannot be checked for Python named by hand: leaves the "
-                    "pattern of Bash open"
+                    "pattern of Bash open; close its parenthesis"
                 ],
                 interpreter_problems(root),
             )

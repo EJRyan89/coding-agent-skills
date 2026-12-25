@@ -948,11 +948,11 @@ class SkillLayoutFixtures(unittest.TestCase):
                 {
                     "deploy-meta/broken.json": json.dumps({"runtime_support": full}),
                     "skills/broken/SKILL.md": (
-                        '---\nname: broken\ndescription: d\nallowed-tools: Read, Bash(printf "(" *), Agent\n---\n'
+                        "---\nname: broken\ndescription: d\nallowed-tools: Read, Bash(a (b), Agent\n---\n"
                     ),
                 },
             )
-            problem = "cannot read skills/broken/SKILL.md: leaves the pattern of Bash open"
+            problem = "cannot read skills/broken/SKILL.md: leaves the pattern of Bash open; close its parenthesis"
             self.assertEqual(
                 [f"deploy-meta/broken.json: {problem}; see {METADATA_DOC}"], runtime_support_problems(root)
             )

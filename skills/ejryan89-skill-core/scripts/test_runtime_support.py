@@ -118,8 +118,10 @@ def test_a_list_item_that_holds_two_grants_shows_the_needs_of_both() -> None:
     assert needs == {"git-bash", "agent-delegation"}
 
 
-def test_a_grant_whose_pattern_is_left_open_is_refused_rather_than_hiding_the_needs_after_it() -> None:
-    with pytest.raises(FrontmatterError, match=r"^leaves the pattern of Bash open$"):
+def test_a_grant_whose_pattern_s_end_is_unclear_is_refused_rather_than_hiding_the_needs_after_it() -> None:
+    with pytest.raises(
+        FrontmatterError, match=r"^a quoted or escaped parenthesis changes where the pattern of Bash ends; "
+    ):
         runtime_support.frontmatter_needs(['Read, Bash(printf "(" *), Agent, Workflow'], user_only=False)
 
 

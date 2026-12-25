@@ -690,23 +690,57 @@ class GrantTests(unittest.TestCase):
         # A `*` outside a pattern names every tool.
         self.assertEqual(["*", "Bash(a, b)"], frontmatter.allowed_grants('"*", Bash(a, b)'))
 
-    def test_a_pattern_left_open_is_refused_by_every_reader_rather_than_taking_the_entries_after_it(self) -> None:
+    def test_a_pattern_whose_end_is_unclear_is_refused_by_every_reader_rather_than_taking_the_entries_after_it(
+        self,
+    ) -> None:
         # Its text would hold the grants written after it, so a reader would report a skill that grants Agent as one
-        # that does not. A parenthesis counts inside quotes too, since no runtime's page says how it reads one there.
-        for value in (
-            'Read, Bash(grep "(" *), Agent',
-            'Read, Bash(printf "(" *), Agent, Workflow',
-            "Bash(a, b",
-            ["Agent", "Bash(x"],
+        # that does not. No runtime's page says how it reads a quoted or an escaped parenthesis, so where one changes
+        # the end, neither reading is taken.
+        opened = "leaves the pattern of Bash open; close its parenthesis"
+        quoted = (
+            "a quoted or escaped parenthesis changes where the pattern of Bash ends; take it, or the quote, out of "
+            "the pattern"
+        )
+        for value, reason in (
+            ("Bash(a, b", opened),
+            ("Read, Bash(a (b), Agent", opened),
+            (["Agent", "Bash(x"], opened),
+            ('Read, Bash(grep "(" *), Agent', quoted),
+            ('Read, Bash(printf "(" *), Agent, Workflow', quoted),
+            ("Read, Bash(grep '(' *), Agent", quoted),
+            ('Bash(printf ")" *), Agent', quoted),
+            # Nothing is left open: the second grant's parenthesis closes the first's.
+            ('Bash(grep "(" *), Agent, Bash(grep ")" *)', quoted),
+            (r"Bash(grep \( *), Agent, Bash(grep \) *)", quoted),
+            (r"Bash(grep \"(\" *), Agent, Bash(grep \")\" *)", quoted),
+            (r'Bash(grep "\"(" *), Agent, Bash(grep ")\"" *)', quoted),
+            (['Bash(grep "(" *)', "Agent"], quoted),
+            # Two apostrophes in one text quote what stands between them, the first pattern's end included.
+            ("Bash(echo don't *), Agent, Bash(echo won't *)", quoted),
         ):
             for reader in (frontmatter.allowed_entries, frontmatter.allowed_grants, frontmatter.written_grants):
-                with (
-                    self.subTest(value=value, reader=reader.__name__),
-                    self.assertRaisesRegex(FrontmatterError, "^leaves the pattern of Bash open$"),
-                ):
-                    reader(value)
-        # One a quoted parenthesis closes early leaves the grants after it read.
-        self.assertIn("Agent", frontmatter.allowed_grants('Bash(printf ")" *), Agent'))
+                with self.subTest(value=value, reader=reader.__name__):
+                    with self.assertRaises(FrontmatterError) as raised:
+                        reader(value)
+                    self.assertEqual(reason, str(raised.exception))
+
+    def test_a_quote_that_changes_no_pattern_s_end_leaves_every_entry_read(self) -> None:
+        for expected in (
+            ['Bash(grep "(a)" *)', "Agent"],
+            ['Bash(echo "$(date)" *)', "Agent"],
+            [r"Bash(grep \(a\) *)", "Agent"],
+            # An apostrophe that nothing closes quotes nothing.
+            ["Bash(echo don't *)", "Agent"],
+            ["Bash(echo don't (x) *)", "Agent"],
+            ['Bash(echo 5" *)', "Agent"],
+        ):
+            for value in (expected, ", ".join(expected), " ".join(expected)):
+                with self.subTest(value=value):
+                    self.assertEqual(expected, frontmatter.allowed_grants(value))
+                    self.assertEqual(expected, frontmatter.written_grants(value))
+        # Each item of a list is read alone, so an apostrophe in one never pairs with another's.
+        apart = ["Bash(echo don't *)", "Agent", "Bash(echo won't *)"]
+        self.assertEqual(apart, frontmatter.allowed_grants(apart))
 
     def test_a_name_keeps_its_wildcard_in_every_form(self) -> None:
         # Claude Code's sub-agents page grants every tool of one MCP server as `mcp__github__*`; cut at its `*`, the
