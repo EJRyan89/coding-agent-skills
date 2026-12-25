@@ -434,6 +434,7 @@ class EntryPointFloorFixtures(unittest.TestCase):
             "a refusal let through": shape.replace('raise RuntimeError("refused") from refusal', "pass"),
             "another exception": shape.replace("RuntimeError", "SystemExit"),
             "a refusal dropped": shape.replace(" from refusal", ""),
+            "a refusal raised from another": shape.replace(" from refusal", " from other"),
             "an else": shape + "else:\n    pass\n",
             "a finally": shape + "finally:\n    pass\n",
         }
@@ -444,6 +445,20 @@ class EntryPointFloorFixtures(unittest.TestCase):
                     'before it runs; start it as docs/adding-a-skill.md\'s "Script results" says',
                     self.problems({name: script(head + other + sanction)}),
                 )
+
+    def test_a_try_of_that_shape_around_another_import_is_not_the_check(self) -> None:
+        name = "skills/alpha/scripts/alpha.py"
+        other = (
+            "\ntry:\n    import json_reader\nexcept SystemExit as refusal:\n"
+            '    raise RuntimeError("refused") from refusal\n\nfrom console import run_main\n'
+        )
+        self.assertEqual(
+            [
+                f"{name}:15: `try:` runs before `from console import run_main` checks the Python floor; move it below "
+                "that import"
+            ],
+            self.problems({name: script("import sys\nfrom pathlib import Path\n\n" + CORE_LINE + other)}),
+        )
 
     def test_a_missing_console_or_floor_module_fails(self) -> None:
         problems = self.problems({"skills/alpha/scripts/alpha.py": good_script()}, core=False)

@@ -2318,7 +2318,8 @@ def console_setup_problems(root: Path) -> list[str]:
     """Report a program, a module program_modules lists, whose __main__ block does not start by calling
     ejryan89-skill-core's run_main(), unless the module says why beside it as `MAIN_ALLOWED = {"__main__": reason}`, or
     that runs main outside one; such a table that excuses nothing; and a module console_entry_points lists that
-    reconfigures a stream's encoding itself.
+    reconfigures a stream's encoding itself. A stated limit: a program with no __main__ block that runs no main is not
+    read as one.
 
     Skill scripts, deploy.py, the deployer, and tools/ print paths and text the user wrote, which a Windows pipe's
     legacy code page cannot encode, and promise a FAILED line, never a traceback, when they fail; one runner sets up

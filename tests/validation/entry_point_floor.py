@@ -3,8 +3,10 @@
 ejryan89-skill-core's python_floor module declares the floor and refuses an older interpreter when it is imported,
 naming the floor and the interpreter's version, and console imports it first, so an entry point refuses it at its
 `from console import run_main`. An entry point is what tests/validation/exit_tables.py reads as one, a module whose
-`__main__` block calls run_main; skill_scripts.py's console_setup_problems refuses a program that never calls it, so
-none goes unread here. The policy holds:
+`__main__` block calls run_main; skill_scripts.py's console_setup_problems refuses a `__main__` block that does not
+start with that call and gives no reason. A stated limit of both: a program with no `__main__` block, whose top-level
+statements are the program, is read by neither, since a module that only defines things may run such statements too, as
+python_floor does. The policy holds:
 
 - each entry point's module-level statements before its `from console import run_main` to its docstring, `from
   __future__ import ...`, `import sys`, `from pathlib import ...` of pathlib's classes, and one statement that puts
@@ -33,13 +35,15 @@ none goes unread here. The policy holds:
 The policy reads no further than that closure: a module an entry point or console imports after the check runs
 only once the floor has passed, so widening the closure would hold code to a grammar nothing older ever runs.
 
-Stated limits, each failing closed, with a SyntaxError or an AttributeError before anything runs:
+Stated limits, each failing closed, with a SyntaxError, a TypeError, or an AttributeError before anything runs:
 - `ast.parse(feature_version=...)` is best-effort, as Python's documentation says: a construct the parse accepts as
   OLDEST_GRAMMAR's grammar but that version's own parser refuses fails to compile there, before the refusal. The
   suite's stand-in sets sys.version_info on the running interpreter, so it holds the order the check runs in, not the
   grammar.
 - An interpreter older than OLDEST_GRAMMAR may fail to compile an entry point before it reaches the check.
-- A call in python_floor.py of a standard-library function newer than the interpreter that runs it is not read.
+- A call in python_floor.py of a standard-library function newer than the interpreter that runs it is not read, nor is
+  a built-in type subscripted outside an annotation, as `tuple[int, ...]`, which parses as OLDEST_GRAMMAR's grammar
+  but which Python 3.8 cannot evaluate.
 """
 
 from __future__ import annotations
