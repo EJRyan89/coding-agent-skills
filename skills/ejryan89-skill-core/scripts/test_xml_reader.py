@@ -157,7 +157,7 @@ class NamespaceTests(ReaderTestCase):
     def test_a_refused_namespace_never_reaches_the_parser_that_expands_names(self) -> None:
         # That parser reads on past a refusal its target raises, and expands each later element's attributes too.
         text = f'<Project xmlns:x="{"u" * 201}"><a x:b="1"/></Project>'
-        with mock.patch.object(xml_reader.ElementTree, "fromstring") as parsed:
+        with mock.patch("xml.etree.ElementTree.fromstring") as parsed:
             self.assert_refused(text, LONG_NAMESPACE)
         parsed.assert_not_called()
 
