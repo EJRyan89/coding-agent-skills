@@ -1977,6 +1977,14 @@ REFUSED_TIMES = {
     "imported in the scope": "def read(text):\n    import datetime\n\n    return datetime.date.fromisoformat(text)\n",
     "handed on": "from datetime import date\n\n\ndef read(texts):\n    return list(map(date.fromisoformat, texts))\n",
     "through an instance's class": "def read(now, text):\n    return type(now).fromisoformat(text)\n",
+    "a class's own fromisoformat": (
+        "class Week:\n    @classmethod\n    def fromisoformat(cls, text):\n        return cls()\n\n\n"
+        "def read(text):\n    return Week.fromisoformat(text)\n"
+    ),
+    "a class's own strptime": (
+        "class Week:\n    @classmethod\n    def strptime(cls, text, form):\n        return cls()\n\n\n"
+        'def read(text):\n    return Week.strptime(text, "%Y")\n'
+    ),
 }
 # Each form the rule passes: the helper's readers, and a date or a time built or written without reading text.
 PASSED_TIMES = {
@@ -2077,7 +2085,11 @@ class TimeTests(unittest.TestCase):
             ".github/workflows/reader.yml": "on: push\njobs:\n  r:\n    steps:\n      - run: date.fromisoformat\n",
             "docs/reader.md": "```python\ndate.fromisoformat(text)\n```\n",
         }
-        self.assertEqual([], self.problems(files))
+        # No module is listed, so the policy says it read nothing rather than passing.
+        self.assertEqual(
+            ["no module this policy reads was read, so the written time policy could not judge anything"],
+            self.problems(files),
+        )
 
     def test_every_module_s_refusals_are_reported(self) -> None:
         reader = REFUSED_TIMES["a time"]
@@ -2141,6 +2153,12 @@ class TimeTests(unittest.TestCase):
             "README.md",
             "no module this policy reads was read, so the git status policy could not judge anything",
             id="status",
+        ),
+        pytest.param(
+            one_helper.time_problems,
+            "README.md",
+            "no module this policy reads was read, so the written time policy could not judge anything",
+            id="written time",
         ),
     ],
 )

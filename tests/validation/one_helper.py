@@ -1515,9 +1515,11 @@ def time_modules(root: Path, files: Iterable[Path]) -> list[Path]:
 def time_problems(root: Path, files: Iterable[Path] | None = None) -> list[str]:
     """Report each parser of a written date or time a module other than the helper names that it does not sanction,
     and each sanction that holds nothing."""
-    listed = repository_files(root) if files is None else list(files)
+    modules = time_modules(root, repository_files(root) if files is None else list(files))
+    if not modules:
+        return [nothing_read("module this policy reads", "written time")]
     problems: list[str] = []
-    for _, name, tree in python_trees(time_modules(root, listed), root, problems):
+    for _, name, tree in python_trees(modules, root, problems):
         problems += module_time_problems(name, tree)
     return problems
 

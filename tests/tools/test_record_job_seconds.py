@@ -985,6 +985,15 @@ def test_a_leg_github_says_started_before_it_was_created_waited_for_nothing(tmp_
     assert "  Linux: waited 0.0 minutes at the median, 0.0 at most; ran 10.0" in output
 
 
+def test_a_leg_s_time_with_an_offset_or_a_fraction_is_read_as_the_moment_it_names(tmp_path: Path) -> None:
+    jobs = legs_of((0, 10), (0, 20), (0, 15))
+    # Four minutes after the leg was created at 10:00Z, and sixteen and a half after that.
+    jobs[0].update({"started_at": "2026-12-25T12:04:00+02:00", "completed_at": "2026-12-25T10:20:30.5Z"})
+    code, output, errors, _ = run_record(["--legs"], legs_stub([listed(20)], [], {20: jobs}), tmp_path)
+    assert (code, errors) == (0, "")
+    assert "  Linux: waited 4.0 minutes at the median, 4.0 at most; ran 16.5, 16.5 at most" in output
+
+
 @pytest.mark.parametrize(
     ("job", "reason"),
     [
