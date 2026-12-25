@@ -46,6 +46,8 @@ COLLECT_FLAG = "__test__"
 # What _collect_flag answers for a class whose body binds __test__ in a form other than a plain assignment, an annotated
 # one with a value, or a method at the top of its body, whose value the suite alone does not settle.
 UNREAD_FLAG = "unread"
+# What _collect_flag gives for __test__ bound to a value other than the literal True or False, a method included.
+OTHER_FLAG = "other"
 # The nodes that bind the name their `name` field holds: a definition, an exception handler's, and a match capture's.
 NAMED_BINDINGS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler, ast.MatchAs, ast.MatchStar)
 # The base every class has, which adds nothing to what pytest decides.
@@ -92,13 +94,18 @@ def reference(value: str) -> tuple[str, str] | None:
 
 
 # Why a suite does not define a test a reference names, each read after "whose suite": it defines nothing of that name
-# pytest could collect; it defines the method in a class pytest does not collect; or it defines the method in a class
-# whose collection the suite alone does not settle.
+# pytest could collect; it defines the method in a class pytest does not collect; it defines the method in a class
+# whose collection turns on the truth of a value this reader does not judge; or it defines the method in a class whose
+# collection the suite alone does not settle.
 NO_TEST = "defines no test of that name"
 UNCOLLECTED = (
-    "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, "
-    "or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a "
-    "lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+    "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no "
+    "unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that "
+    "defines __init__ or __new__, or whose bases Python can put in no order"
+)
+UNJUDGED = (
+    "defines it in a class pytest collects by its name or as a unittest TestCase when its __test__ is true, whose "
+    "lineage binds __test__ nearest to a value other than the literal True or False, which is refused unjudged"
 )
 UNSETTLED = (
     "defines it in a class whose collection the suite alone does not settle, through a base imported from another "
@@ -108,22 +115,24 @@ UNSETTLED = (
 
 
 def refusal(tree: ast.Module, name: str) -> str | None:
-    """Why a suite does not define the test a qualified name names as pytest, at its defaults, collects one, as
-    NO_TEST, UNCOLLECTED, or UNSETTLED; None when it does: a top-level function, or a method of a top-level class
-    pytest collects, whose name starts with `test`. Never a function nested in another, a helper of another name, or
-    an assignment.
+    """Why a suite does not define the test a qualified name names as pytest, at its defaults, collects one, as NO_TEST,
+    UNCOLLECTED, UNJUDGED, or UNSETTLED; None when it does: a top-level function, or a method of a top-level class
+    pytest collects, whose name starts with `test`. Never a function nested in another, a helper of another name, or an
+    assignment.
 
     pytest collects a class that is a unittest TestCase, through any import of one or through the suite's own subclass
     of one, and any other class whose name starts with `Test` or whose __test__ is True, and whose lineage defines no
     __init__ or __new__; it collects neither when its __test__ is false. Its __test__ is what the nearest class in the
     order Python looks an attribute up in that binds it, by a plain assignment, an annotated one with a value, or a
-    method at the top of its body, binds it to last: True only as the literal True, and false as any other value, so a
-    `Test` class, or a TestCase, that binds it to another true value, a method included, is refused though pytest
-    collects it. An annotation with no value binds nothing. A class whose bases Python can put in no order is refused,
-    since Python refuses to define it. A class whose lineage the suite alone does not settle is refused though pytest
-    may collect it: one with a base imported from another module or defined only later in the suite, a metaclass or
-    another class keyword, or a decorator, and one whose nearest class to bind __test__ binds it in any other form,
-    such as an augmented assignment, a `del`, a loop, an import, or a binding under an `if` or a `try`."""
+    method at the top of its body, binds it to last, read only as the literal True or False: a `Test` class whose
+    lineage defines no __init__ or __new__, or a TestCase, that binds it to any other value, a method included, is
+    refused as UNJUDGED, though pytest collects it when the value is true, and any other class that does is refused as
+    UNCOLLECTED, since pytest collects it only for a __test__ of True itself. An annotation with no value binds nothing.
+    A class whose bases Python can put in no order is refused, since Python refuses to define it. A class whose lineage
+    the suite alone does not settle is refused though pytest may collect it: one with a base imported from another
+    module or defined only later in the suite, a metaclass or another class keyword, or a decorator, and one whose
+    nearest class to bind __test__ binds it in any other form, such as an augmented assignment, a `del`, a loop, an
+    import, or a binding under an `if` or a `try`."""
     owner, _, method = name.rpartition(".")
     if not method.startswith(TEST_PREFIX):
         return NO_TEST
@@ -163,15 +172,13 @@ def _class_decision(classes: Classes, aliases: dict[str, str], name: str) -> str
     if order is None:
         return UNCOLLECTED
     flag = next((bound for member in order if (bound := _collect_flag(member)) is not None), None)
-    if isinstance(flag, str):
+    if flag == UNREAD_FLAG:
         return UNSETTLED
-    collected = flag is not False and (
-        test_case
-        or (
-            (flag or node.name.startswith(TEST_CLASS_PREFIX))
-            and not any(_binds(member, CONSTRUCTORS) for member in order)
-        )
-    )
+    constructed = any(_binds(member, CONSTRUCTORS) for member in order)
+    named = node.name.startswith(TEST_CLASS_PREFIX)
+    if flag == OTHER_FLAG:
+        return UNJUDGED if test_case or (named and not constructed) else UNCOLLECTED
+    collected = flag is not False and (test_case or ((flag is True or named) and not constructed))
     return None if collected else UNCOLLECTED
 
 
@@ -237,14 +244,14 @@ def _merged(
 
 def _collect_flag(node: ast.ClassDef) -> bool | str | None:
     """What a class's own body binds __test__ to last, by a plain assignment, an annotated one with a value, or a
-    method at the top of its body: True for the literal True, False for any other value or a method; None when its
-    body binds none, and UNREAD_FLAG when it binds it in any other form."""
-    flag = None
+    method at the top of its body: True for the literal True, False for the literal False, and OTHER_FLAG for any
+    other value or a method; None when its body binds none, and UNREAD_FLAG when it binds it in any other form."""
+    flag: bool | str | None = None
     read: list[ast.AST] = []
     for child in node.body:
         if COLLECT_FLAG in _bound(child):
             value = child.value if isinstance(child, ast.Assign | ast.AnnAssign) else None
-            flag = isinstance(value, ast.Constant) and value.value is True
+            flag = value.value if isinstance(value, ast.Constant) and isinstance(value.value, bool) else OTHER_FLAG
             if isinstance(child, ast.Assign):
                 read += [target for target in child.targets if isinstance(target, ast.Name)]
             else:

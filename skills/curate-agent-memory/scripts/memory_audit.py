@@ -196,7 +196,7 @@ from flat_text import flat_text, prints_as_is, single_line
 from folder_walk import LINK_LIMIT, followed_inside
 from git_client import GitClient, GitError
 from link_destinations import link_destinations, written_destination
-from link_probe import is_link_or_junction
+from link_probe import UnreadableLink, is_link_or_junction, link_text
 from markdown_sections import ATX_HEADING, CODE, EMPTY_ATX_HEADING, HEADING, blocks, prose_code_spans
 from path_containment import refused_in, resolved_path, within, without_extended_prefix
 from path_keys import name_key, opens_as, path_key
@@ -926,10 +926,9 @@ def walked_into(
         if links > LINK_LIMIT:
             raise TreeRefused(path, f"{UNPLACED}: more than {LINK_LIMIT} links lie on the way to it")
         try:
-            written = candidate.readlink()
-        except ValueError as error:
-            # Windows's os.readlink reads only a symbolic link or a mount point; another reparse point, such as an app
-            # execution alias or a WSL link, raises ValueError, and where it leads cannot be told.
+            written = Path(link_text(candidate))
+        except UnreadableLink as error:
+            # Where a reparse point Windows cannot read leads cannot be told; any other OSError is raised as before.
             raise TreeRefused(
                 path, f"{UNPLACED}: {candidate} is a link whose target cannot be read: {error}"
             ) from error

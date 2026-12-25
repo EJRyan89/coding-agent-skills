@@ -208,9 +208,9 @@ class SpecialistFieldError(FieldError, SpecialistError):
 
 
 READ = FieldReader(SpecialistFieldError)
-# A specialist's result: the reviewer chooses its keys, steered by the pull request under review, so a refusal of a
-# field it adds counts the fields and quotes none.
-RESULT = FieldReader(SpecialistFieldError, name_unknown=False)
+# A specialist's result: the reviewer chooses its keys and its text, steered by the pull request under review, so a
+# refusal of a field it adds counts the fields and quotes none, and a refused string is named by its length.
+RESULT = FieldReader(SpecialistFieldError, name_unknown=False, quote_strings=False)
 
 
 # What a reviewer that reports another model is told, after the model it reported.
@@ -2834,31 +2834,29 @@ def _analyzer_error(analyzer: Any, listed: _Listed, path: str, file: str) -> str
     names = sorted(listed.tools.values(), key=str.casefold)
     named = listed.tools.get(ordinal_fold(tool))
     owner = " or ".join(owners := rule_owners(rule, names))
-    # The rule's owner is named first, so a reviewer that follows one refusal is never refused for following it.
+    # The rule's owner is named first, so a reviewer that follows one refusal is never refused for following it. No
+    # refusal quotes the tool or the rule the reviewer wrote, which the pull request under review may steer: each names
+    # them as the finding's, and the analyzers by the names ANALYZERS_FILE and the platform give them.
     if owners and named not in owners:
         if coverage == "available":
             return (
-                f"names {tool} for rule {rule}, which belongs to {owner}, an analyzer ANALYZERS_FILE lists; use that "
-                "tool"
+                f"names a tool for its rule, which belongs to {owner}, an analyzer ANALYZERS_FILE lists; use that tool"
             )
-        return (
-            f"names rule {rule}, which belongs to {owner}, an analyzer ANALYZERS_FILE lists; use available with that "
-            "tool"
-        )
+        return f"names a rule which belongs to {owner}, an analyzer ANALYZERS_FILE lists; use available with that tool"
     if (families := platform_families(tool)) and rule_family(rule) not in families:
         return (
-            f"names {tool} for rule {rule}, but {tool} provides only {'/'.join(families).upper()} rules; name the "
-            f"analyzer that provides {rule}, or leave analyzer out"
+            f"names a tool that provides only {'/'.join(families).upper()} rules for a rule of another family; name "
+            "the analyzer that provides its rule, or leave analyzer out"
         )
     if coverage == "available":
         if named is None:
             return (
-                f"names {tool}, which ANALYZERS_FILE does not list; an available tool is one it lists "
+                "names a tool ANALYZERS_FILE does not list; an available tool is one it lists "
                 f"({', '.join(names) or 'none'}), otherwise use known"
             )
         return None
     if named is not None:
-        return f"names {tool}, which ANALYZERS_FILE lists as {named}; use available"
+        return f"names a tool ANALYZERS_FILE lists as {named}; use available"
     return _configured_error(rule, listed, names, file)
 
 
@@ -2878,13 +2876,13 @@ def _configured_error(rule: str, listed: _Listed, names: list[str], file: str) -
     if configured is not None:
         which = configured if exact else f"{configured} of its family"
         return (
-            f"names rule {rule}, and the repository's .editorconfig or .globalconfig configures {which}, so the "
+            f"names a rule, and the repository's .editorconfig or .globalconfig configures {which}, so the "
             f"repository has its analyzer; {advice}"
         )
     if listed.truncated:
         return (
-            f"names rule {rule}, but the repository's .editorconfig and .globalconfig files configure more rules than "
-            f"the check keeps, so whether the repository has its analyzer is unknown; {advice}"
+            "names a rule, but the repository's .editorconfig and .globalconfig files configure more rules than the "
+            f"check keeps, so whether the repository has its analyzer is unknown; {advice}"
         )
     return None
 
@@ -2909,17 +2907,17 @@ def _check_finding(
     when its evidence is its anchor's added line."""
     name = role["id"]
     path = f"{name}: specialist-result.findings[{index}]"
-    READ.json_object(finding, path)
-    READ.one_of(finding.get("severity"), f"{path}.severity", tuple(SEVERITY))
+    RESULT.json_object(finding, path)
+    RESULT.one_of(finding.get("severity"), f"{path}.severity", tuple(SEVERITY))
     if "cited" in finding and not role.get("cites"):
         raise SpecialistError(f"{name}: finding {index} gives cited; {UNASKED_CITED}")
     if unlisted := len(set(finding) - FINDING_FIELDS - ({"cited"} if role.get("cites") else set())):
         raise SpecialistError(f"{name}: finding {index} has {_fields(unlisted)} the output contract does not list")
-    file = READ.repository_path(finding.get("path"), f"{path}.path")
-    line = READ.integer(finding.get("line"), f"{path}.line")
-    READ.string(finding.get("body"), f"{path}.body")
-    read_title(READ, finding.get("title"), f"{path}.title")
-    category = READ.string(finding["category"], f"{path}.category", empty=True) if "category" in finding else None
+    file = RESULT.repository_path(finding.get("path"), f"{path}.path")
+    line = RESULT.integer(finding.get("line"), f"{path}.line")
+    RESULT.string(finding.get("body"), f"{path}.body")
+    read_title(RESULT, finding.get("title"), f"{path}.title")
+    category = RESULT.string(finding["category"], f"{path}.category", empty=True) if "category" in finding else None
     categories = role.get("finding_categories")
     if categories and canonical_category(category, categories) is None:
         raise SpecialistError(f"{name}: finding {index} category must be one of: {', '.join(categories)}")
@@ -2928,7 +2926,7 @@ def _check_finding(
     on_binary = line == BINARY_ANCHOR_LINE and file in role.get("binaries", ())
     if not on_binary and (file not in role["files"] or str(line) not in added.get(file, {})):
         raise SpecialistError(
-            f"{name}: finding {index} at {file}:{line} is not an added line in its files; "
+            f"{name}: finding {index} at line {line} of the path it names is not an added line in its files; "
             "take the path from DIFF_FILE and the line from the number shown on one of its added (+) lines"
         )
     if role.get("cites") and "cited" not in finding:
@@ -2980,11 +2978,14 @@ def _cited_evidence(cited: Cited, source: CitedSource | None, where: str, remedy
     """The evidence of code a finding cites outside its anchor's line, `<path>:<line>[-<end>] holds: <first line>`,
     once the review's snapshot holds that file and those lines. A site no line of which can be quoted is refused with
     `remedy`, as is a fetch past the snapshot's size limit; a cited file the snapshot lists but cannot give as it lists
-    it raises CitedFileError, which no reviewer can fix, as does a check given no snapshot to read it in."""
+    it raises CitedFileError, which no reviewer can fix, as does a check given no snapshot to read it in. A refusal
+    names the site by `where` and its line, never by the path the reviewer wrote, which the pull request under review
+    may steer, nor by an error's text, which may name that path: a file the snapshot cannot give is named by what
+    failed, an OSError's own reason or the snapshot's refusal."""
     relative = cited["path"]
     if source is None:
         raise CitedFileError(
-            f"{where} cites {relative}, but this check was given no source snapshot to read it in; pass the run's "
+            f"{where} cites a path, but this check was given no source snapshot to read it in; pass the run's "
             "CitedSource"
         )
     try:
@@ -2997,21 +2998,20 @@ def _cited_evidence(cited: Cited, source: CitedSource | None, where: str, remedy
             staging=source.staging,
         )
     except SnapshotFull:
-        raise SpecialistError(
-            f"{where} cites {relative}, which the source snapshot has no room left to fetch; {remedy}"
-        ) from None
+        raise SpecialistError(f"{where} cites a path the source snapshot has no room left to fetch; {remedy}") from None
     except (RuntimeContractError, OSError) as exc:
+        failed = (exc.strerror or type(exc).__name__) if isinstance(exc, OSError) else "the snapshot refused it"
         raise CitedFileError(
-            f"{where} cites {relative}, which could not be read from the source snapshot: {exc}"
+            f"{where} cites a path which could not be read from the source snapshot: {failed}"
         ) from exc
     if isinstance(content, str):
         why = UNCITABLE.get(content, f"is left out of the source snapshot ({content})")
-        raise SpecialistError(f"{where} cites {relative}, which {why}; {remedy}")
+        raise SpecialistError(f"{where} cites a path which {why}; {remedy}")
     lines = cited_lines(content)
     end = cited.get("end_line", cited["line"])
     if end > len(lines):
         raise SpecialistError(
-            f"{where} cites {cited_place(cited)}, past the end of {relative}, which holds {len(lines)} lines as "
+            f"{where} cites line {end}, past the end of the file it names, which holds {len(lines)} lines as "
             "SOURCE_ROOT holds it; number its lines there"
         )
     return f"{cited_place(cited)} holds: {cited_text(lines[cited['line'] - 1])}"
@@ -3048,14 +3048,14 @@ def load_role_result(
     except CONTENT_ERRORS as exc:
         raise SpecialistError(f"{name}: result file is not valid JSON: {content_reason(exc)}") from exc
     root = f"{name}: specialist-result"
-    result = READ.json_object(value, root)
-    summary = READ.string(result.get("summary"), f"{root}.summary")
+    result = RESULT.json_object(value, root)
+    summary = RESULT.string(result.get("summary"), f"{root}.summary")
     # Reported by the reviewer itself, so a run that silently landed on a different model shows in the record.
     try:
-        model = read_model(READ, result.get("model"), f"{root}.model")
+        model = read_model(RESULT, result.get("model"), f"{root}.model")
     except FieldError as exc:
-        raise READ.fail(exc.path, exc.expected, f"{exc.found}; {MODEL_ADVICE}") from None
-    findings = READ.array(result.get("findings"), f"{root}.findings")
+        raise RESULT.fail(exc.path, exc.expected, f"{exc.found}; {MODEL_ADVICE}") from None
+    findings = RESULT.array(result.get("findings"), f"{root}.findings")
     if unlisted := len(set(result) - RESULT_FIELDS):
         raise SpecialistError(f"{name}: result has {_fields(unlisted)} its output contract does not list")
     cited_evidence = [
@@ -3088,30 +3088,40 @@ def _role_ci_dispositions(name: str, value: Any, ids: list[str], findings: int) 
     """Exactly one account of each failing check run the role was given, by its ID: `reported`, naming the finding in
     the result that reports it, or `unrelated`, with a rationale. A role given none gives none."""
     root = f"{name}: specialist-result.ci_dispositions"
-    entries = READ.array(value, root)
+    entries = RESULT.array(value, root)
     accounted: list[dict[str, Any]] = []
     for index, entry in enumerate(entries):
         path = f"{root}[{index}]"
         item = RESULT.json_object(entry, path, required={"check_id", "disposition"}, optional={"finding", "rationale"})
-        check = READ.string(item["check_id"], f"{path}.check_id")
+        check = RESULT.string(item["check_id"], f"{path}.check_id")
         if check not in ids:
             raise SpecialistError(
-                f"{name}: ci_dispositions names {check}, which is no failing check run listed for you"
+                f"{name}: ci_dispositions[{index}] names a check_id that is no failing check run listed for you; "
+                "take each check_id from CI_RESULTS_FILE"
             )
+        # Each refusal names the entry by its position: a check_id is the reviewer's text even when it is listed.
         if any(account["check_id"] == check for account in accounted):
-            raise SpecialistError(f"{name}: ci_dispositions accounts for {check} twice")
-        disposition = READ.one_of(item["disposition"], f"{path}.disposition", CI_DISPOSITIONS)
+            raise SpecialistError(
+                f"{name}: ci_dispositions[{index}] accounts for a check_id an earlier entry accounts for"
+            )
+        disposition = RESULT.one_of(item["disposition"], f"{path}.disposition", CI_DISPOSITIONS)
         if disposition == "reported":
             if "rationale" in item:
-                raise SpecialistError(f"{name}: ci_dispositions reports {check} as a finding, so it gives no rationale")
-            finding = READ.integer(item.get("finding"), f"{path}.finding", minimum=0)
+                raise SpecialistError(
+                    f"{name}: ci_dispositions[{index}] reports its check as a finding, so it gives no rationale"
+                )
+            finding = RESULT.integer(item.get("finding"), f"{path}.finding", minimum=0)
             if finding >= findings:
-                raise SpecialistError(f"{name}: ci_dispositions reports {check} as finding {finding}, which is not one")
+                raise SpecialistError(
+                    f"{name}: ci_dispositions[{index}] reports its check as finding {finding}, which is not one"
+                )
             accounted.append({"check_id": check, "disposition": disposition, "finding": finding})
         else:
             if "finding" in item:
-                raise SpecialistError(f"{name}: ci_dispositions calls {check} unrelated, so it names no finding")
-            rationale = READ.string(item.get("rationale"), f"{path}.rationale")
+                raise SpecialistError(
+                    f"{name}: ci_dispositions[{index}] calls its check unrelated, so it names no finding"
+                )
+            rationale = RESULT.string(item.get("rationale"), f"{path}.rationale")
             accounted.append({"check_id": check, "disposition": disposition, "rationale": rationale.strip()})
     if missing := [check for check in ids if all(account["check_id"] != check for account in accounted)]:
         raise SpecialistError(
@@ -3132,14 +3142,14 @@ def _check_repeats(
     for index, finding in enumerate(normalized):
         if "repeats" not in finding:
             continue
-        target = READ.either(
-            finding["repeats"], f"{name}: specialist-result.findings[{index}].repeats", READ.integer, READ.string
+        target = RESULT.either(
+            finding["repeats"], f"{name}: specialist-result.findings[{index}].repeats", RESULT.integer, RESULT.string
         )
         if type(target) is int and not 0 <= target < len(findings):
             raise SpecialistError(f"{name}: finding {index} repeats {target}, which is not a finding in this result")
         if type(target) is str and target not in role["prior_ids"]:
             raise SpecialistError(
-                f"{name}: finding {index} repeats {target}, which is not a prior finding listed for you"
+                f"{name}: finding {index} repeats a finding_id that is no prior finding listed for you"
             )
         linked = normalized[target] if type(target) is int else None
         try:
