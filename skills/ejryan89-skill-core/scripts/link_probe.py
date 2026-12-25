@@ -7,7 +7,8 @@ link.
 
 `is_link_or_junction` reads that metadata from the `lstat` result a listing already holds, or else with one `lstat`,
 and lets an `OSError` through, for a caller that tells a missing path from an unreadable one. `is_plain_directory`
-and `is_plain_file` fail closed: a path whose metadata cannot be read is neither.
+and `is_plain_file` fail closed: a path whose metadata cannot be read is neither. `link_text` reads where a link says
+it leads, and names a link Windows cannot read rather than raising ValueError.
 """
 
 from __future__ import annotations
@@ -25,6 +26,22 @@ def is_link_or_junction(path: StrPath, metadata: os.stat_result | None = None) -
         metadata = os.lstat(path)
     attributes = getattr(metadata, "st_file_attributes", 0)
     return stat.S_ISLNK(metadata.st_mode) or bool(attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+
+
+class UnreadableLink(OSError):
+    """A link whose text cannot be read: Windows's os.readlink reads only a symbolic link or a junction, and raises
+    ValueError for another reparse point, such as an app execution alias or a WSL link, whose target cannot be told.
+    Its text is that reason."""
+
+
+def link_text(path: StrPath) -> str:
+    """The text of the link at `path`, as os.readlink gives it, repeated separators kept. A reparse point Windows
+    cannot read raises UnreadableLink, an OSError, so a caller that catches the whole family names it; any other
+    OSError, such as of a path that is no link, is raised as it is."""
+    try:
+        return os.readlink(path)  # noqa: PTH115 - Path.readlink collapses repeated separators in the target
+    except ValueError as error:
+        raise UnreadableLink(str(error)) from error
 
 
 def is_plain_directory(path: StrPath, metadata: os.stat_result | None = None) -> bool:

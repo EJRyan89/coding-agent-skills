@@ -50,7 +50,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 import apple_double
-from link_probe import is_link_or_junction
+from link_probe import is_link_or_junction, link_text
 from path_containment import within, without_extended_prefix
 from path_keys import opens_as
 
@@ -165,13 +165,9 @@ def followed_inside(path: Path, tree: Path) -> tuple[Path | None, str | None]:
         if links > LINK_LIMIT:
             return None, f"more than {LINK_LIMIT} links lie on the way to it, {NOT_FOLLOWED}"
         try:
-            written = candidate.readlink()
-        except OSError as error:
+            written = Path(link_text(candidate))
+        except OSError as error:  # UnreadableLink included: a reparse point Windows cannot read
             return None, unreadable_link(candidate, error.strerror or str(error))
-        except ValueError as error:
-            # Windows' os.readlink reads only a symbolic link or a junction; another reparse point, an app execution
-            # alias or a WSL link, raises ValueError, and where it leads cannot be told.
-            return None, unreadable_link(candidate, str(error))
         target = without_extended_prefix(written)
         followed = names_below(target, root) if target.anchor else list(target.parts)
         if followed is None:

@@ -3,7 +3,6 @@ in docs/design.md, and tracked Claude Code settings that hold only the schema an
 
 from __future__ import annotations
 
-import os
 import re
 import stat
 import sys
@@ -15,7 +14,7 @@ import json_reader
 import whole_number
 from file_presence import is_present
 from flat_text import flat_text
-from link_probe import is_link_or_junction
+from link_probe import UnreadableLink, is_link_or_junction, link_text
 from markdown_sections import top_level_sections
 from text_lines import text_lines
 from validation_support import REPOSITORY_ROOT, repository_files, repository_paths
@@ -107,7 +106,11 @@ def private_references(root: Path, paths: list[Path]) -> list[str]:
         except (FileNotFoundError, NotADirectoryError):
             continue
         if is_link_or_junction(path, metadata):
-            target = os.readlink(path)  # noqa: PTH115 - Path.readlink collapses repeated separators in the target
+            try:
+                target = link_text(path)
+            except UnreadableLink as error:
+                found.append(f"{flat_text(relative)}: a link whose target cannot be read: {flat_text(str(error))}")
+                continue
             if PRIVATE_REFERENCE.search(target):
                 found.append(f"{flat_text(relative)}: link to {flat_text(target)}")
         elif stat.S_ISREG(metadata.st_mode):

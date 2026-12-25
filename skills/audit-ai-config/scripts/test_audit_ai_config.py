@@ -8766,6 +8766,31 @@ class CodexConfigurationTests(unittest.TestCase):
         hooks = {"SessionEnd": [{"hooks": [{"type": "command", "command": "x", "timeout": 30}]}]}
         self.assertEqual([], audit.hook_problems(audit.CLAUDE_HOOKS, hooks))
 
+    def test_an_mcp_tool_hook_on_codex_s_session_end_is_an_error_that_claims_no_outcome(self) -> None:
+        # The hooks page, under MCP tool hooks: "SessionEnd doesn't support MCP tool hooks." It does not say whether
+        # Codex skips such a hook or refuses the configuration, so the finding names no outcome.
+        message = "Hook on 'SessionEnd': Codex does not support an mcp_tool hook on this event"
+        mcp = {"type": "mcp_tool", "server": "s", "tool": "t", "timeout": 1}
+        self.assertEqual(
+            [("ERROR", "codex-hook", ".codex/hooks.json", None, message)],
+            codex_rows({".codex/hooks.json": json.dumps({"hooks": {"SessionEnd": [{"hooks": [mcp]}]}})}),
+        )
+        self.assertEqual(
+            [("ERROR", "codex-hook", ".codex/config.toml", None, message)],
+            codex_rows(
+                {
+                    ".codex/config.toml": '[[hooks.SessionEnd]]\n[[hooks.SessionEnd.hooks]]\ntype = "mcp_tool"\n'
+                    'server = "s"\ntool = "t"\ntimeout = 1\n'
+                }
+            ),
+        )
+        # A command hook on SessionEnd runs, and an mcp_tool hook on any other event is no such case.
+        command = {"type": "command", "command": "x", "timeout": 1}
+        self.assertEqual([], audit.hook_problems(audit.CODEX_HOOKS, {"SessionEnd": [{"hooks": [command]}]}))
+        for event in sorted(audit.CODEX_HOOKS.events - {"SessionEnd"}):
+            with self.subTest(event=event):
+                self.assertEqual([], audit.hook_problems(audit.CODEX_HOOKS, {event: [{"hooks": [mcp]}]}))
+
     def test_the_types_an_event_runs_name_only_events_and_types_the_runtime_knows(self) -> None:
         # A misspelt event in the table would leave that event's limit unread, and an unknown type would hide nothing.
         for rules in (audit.CLAUDE_HOOKS, audit.CODEX_HOOKS):

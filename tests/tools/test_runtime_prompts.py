@@ -298,6 +298,52 @@ class RuntimePromptsTestCase(unittest.TestCase):
         self.assertFalse(os.path.lexists(nowhere), "the link to nothing's target is never created")
         self.assertEqual("Kept.\n", kept.read_text(encoding="utf-8"), "the file a link leads to is never changed")
 
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_link_at_a_folder_on_the_way_to_a_sample_exits_2_and_nothing_is_written_or_removed_through_it(
+        self,
+    ) -> None:
+        renderers = {"alpha": renderer({"reviewer": "Review it."})}
+        elsewhere = self.root.parent / "elsewhere"
+        (elsewhere / "alpha").mkdir(parents=True)
+        (elsewhere / "alpha" / "extra.txt").write_text("Kept.\n", encoding="utf-8")
+        (self.root / "docs").mkdir()
+        for linked in ("docs/runtime-prompts", "docs/runtime-prompts/alpha"):
+            with self.subTest(linked=linked):
+                link = self.root / linked
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(
+                    elsewhere if linked.endswith("prompts") else elsewhere / "alpha", target_is_directory=True
+                )
+                try:
+                    code, stdout, stderr = self.run_main(renderers, "--write")
+                finally:
+                    link.unlink()
+                refusal = f"{link} is a link, which a write of a tracked file never goes through"
+                self.assertEqual(
+                    (2, "", f"FAILED cannot write docs/runtime-prompts/alpha/reviewer.txt: {refusal}\n"),
+                    (code, stdout, stderr),
+                )
+                self.assertEqual(
+                    ["alpha/extra.txt"],
+                    sorted(path.relative_to(elsewhere).as_posix() for path in elsewhere.rglob("*.txt")),
+                )
+
+    def test_a_linked_samples_folder_holding_only_extra_samples_refuses_their_removal_through_it(self) -> None:
+        # No role renders, so nothing is written and the removal, not a write, meets the link. A link to a folder
+        # below the samples folder is not listed at all, so the removal can meet a link only at a folder above it.
+        elsewhere = self.root.parent / "elsewhere"
+        (elsewhere / "alpha").mkdir(parents=True)
+        (elsewhere / "alpha" / "extra.txt").write_text("Kept.\n", encoding="utf-8")
+        link = self.root / "docs" / "runtime-prompts"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(elsewhere, target_is_directory=True)
+        code, stdout, stderr = self.run_main({}, "--write")
+        refusal = f"{link} is a link, which a write of a tracked file never goes through"
+        self.assertEqual(
+            (2, "", f"FAILED cannot remove docs/runtime-prompts/alpha/extra.txt: {refusal}\n"), (code, stdout, stderr)
+        )
+        self.assertTrue((elsewhere / "alpha" / "extra.txt").exists())
+
     def test_a_sample_or_the_samples_folder_misplaced_or_unexamined_exits_2_never_reads_as_missing(self) -> None:
         renderers = {"alpha": renderer({"reviewer": "Review it."})}
         samples = self.root / "docs" / "runtime-prompts"

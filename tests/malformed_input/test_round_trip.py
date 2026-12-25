@@ -63,8 +63,8 @@ def test_the_rotation_record_reads_back_every_entry_written(tmp_path: Path, size
         )
         for index in range(size)
     ]
-    path = tmp_path / "rotation.json"
-    audit_repository.write_record(path, entries)
+    path = tmp_path / audit_repository.RECORD_PATH
+    audit_repository.write_record(tmp_path, entries)
     assert audit_repository.read_record(path) == entries
 
 
@@ -93,8 +93,8 @@ def test_the_guidance_record_reads_back_every_page_and_changelog_written(
             for _ in range(changelogs)
         ],
     )
-    path = tmp_path / "guidance.json"
-    audit_repository.write_guidance(path, record)
+    path = tmp_path / audit_repository.GUIDANCE_PATH
+    audit_repository.write_guidance(tmp_path, record)
     assert audit_repository.read_guidance_record(path, GUIDANCE_SUBJECTS) == record
 
 

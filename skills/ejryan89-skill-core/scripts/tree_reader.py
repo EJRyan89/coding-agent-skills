@@ -156,6 +156,12 @@ class TreeReader:
         self.judged(path.parent)
         return is_link_or_junction(path)
 
+    def link_text(self, path: Path) -> str:
+        """The text of the link at `path`, read from the link itself, never followed, after the folder holding it is
+        judged: a place outside the tree it names is never reached."""
+        self.judged(path.parent)
+        return str(path.readlink())
+
     def opens_as(self, path: Path, name: str) -> bool:
         """`path_keys.opens_as` after the folder holding `path` is judged: whether that folder gives `path`'s own entry
         when a program opens `name` there, as the folder's file system compares names. The folder is listed and the
