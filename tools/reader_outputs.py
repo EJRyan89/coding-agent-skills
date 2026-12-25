@@ -285,6 +285,14 @@ def frontmatter_grid() -> dict[str, str]:
         }
     )
     forms.update({f"value: {name}": f"---\n{line}\n---\nbody\n" for name, line in FRONTMATTER_VALUES.items()})
+    # A lone CR ending a delimiter, which Codex reads as no break, so it finds no frontmatter; the CR forms above each
+    # come before an LF, a CRLF.
+    forms.update(
+        {
+            "a lone CR ending the opening delimiter": "---\rname: x\n---\nbody\n",
+            "a lone CR ending the closing delimiter": "---\nname: x\n---\rbody\n",
+        }
+    )
     return forms
 
 

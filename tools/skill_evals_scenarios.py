@@ -46,7 +46,7 @@ from review_document import specialists_manifest
 from review_documents import document_format
 from review_flags import FlagError, load_store
 from review_io import PersistenceError
-from review_records import FLAG_ID, LEDGER_ID, source_parts
+from review_records import ANALYZER_COVERAGES, FLAG_ID, LEDGER_ID, source_parts
 from review_runtime import (
     DOCUMENT_STAGES,
     GENERIC_SPECIALIST,
@@ -294,7 +294,7 @@ def _citing(cited: Mapping[str, Any] | None) -> str:
 Place = tuple[str, tuple[int, ...]]
 
 # The fields a `finding` expectation may give beside its place or places and its severity.
-FINDING_OPTIONS = frozenset({"category", "source", "cited"})
+FINDING_OPTIONS = frozenset({"category", "source", "cited", "analyzer"})
 
 
 def _places(spec: Mapping[str, object]) -> tuple[Place, ...]:
@@ -346,11 +346,16 @@ def finding_expectation(spec: Mapping[str, object]) -> Expectation:
             raise ScenarioError("category must be a category name; leave it out for any category")
         category = spec["category"].strip()
     source = _source(spec)
+    # The coverage alone is judged, never the tool or rule: a model may name a sibling rule correctly, and the pipeline
+    # holds an `available` tool to the repository's analyzer inventory before the record is written.
+    analyzer = _choice(spec["analyzer"], ANALYZER_COVERAGES, "analyzer") if "analyzer" in spec else None
 
     def matches(finding: Mapping[str, Any]) -> bool:
         if not _raised_by(finding, source):
             return False
         if category is not None and str(finding.get("category", "")).casefold() != category.casefold():
+            return False
+        if analyzer is not None and _coverage(finding) != analyzer:
             return False
         return cited is None or _cites(finding.get("cited"), cited)
 
@@ -377,12 +382,20 @@ def finding_expectation(spec: Mapping[str, object]) -> Expectation:
         kind = f" {finding.get('category')}" if category is not None else ""
         raised = f" by {finding.get('source')}" if source is not None else ""
         citing = f" citing {_citing(finding.get('cited'))}" if cited is not None else ""
-        return f"{finding['severity']}{kind}{raised} at line {finding['line']}{citing}"
+        covered = "" if analyzer is None else f" with {_coverage(finding) or 'no'} analyzer coverage"
+        return f"{finding['severity']}{kind}{raised} at line {finding['line']}{citing}{covered}"
 
     wanted = severity if category is None else f"{severity} {category}"
     wanted = wanted if source is None else f"{wanted} by {source}"
     wanted = wanted if cited is None else f"{wanted} citing {_where(*cited)}"
+    wanted = wanted if analyzer is None else f"{wanted} with {analyzer} analyzer coverage"
     return Expectation(f"finding {_wheres(places)} {wanted}", check)
+
+
+def _coverage(finding: Mapping[str, Any]) -> str | None:
+    """A finding's analyzer coverage as its record holds it, or None when it gives no analyzer."""
+    given = finding.get("analyzer")
+    return str(given.get("coverage")) if isinstance(given, Mapping) and "coverage" in given else None
 
 
 def _cites(given: object, cited: tuple[str, tuple[int, ...]]) -> bool:
@@ -1761,7 +1774,7 @@ def reviewed_fixture(scenario: Scenario) -> Iterator[Path]:
     copy = resolved_path(tempfile.mkdtemp(prefix="skill-evals-fixture-", dir=private_folder.temporary_directory()))
     try:
         fixture = copy / scenario.name
-        shutil.copytree(scenario.directory, fixture)
+        shutil.copytree(scenario.directory, fixture, ignore=file_presence.sidecars)
         for relative in scenario.held:
             held = fixture / relative
             held.rename(held.with_name(held.name.removesuffix(HELD)))

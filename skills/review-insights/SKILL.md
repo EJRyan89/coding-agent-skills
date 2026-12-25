@@ -44,4 +44,4 @@ Run the commands below exactly as shown; do not read the archive, the flag store
 
 Finish by giving the user the Markdown report path and the decisions and flags recorded.
 
-A synthesized recommendation can resolve any open flag it names, including one that names no finding. A flag no recommendation names stays open; use `flag-review-finding` to resolve it directly.
+A flag no recommendation names stays open; use `flag-review-finding` to resolve it directly.

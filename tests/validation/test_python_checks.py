@@ -46,9 +46,13 @@ from python_checks import (
     BLIND_EXCEPT_CEILING,
     CEILING_REMEDIES,
     CEILINGS,
+    CLAIM_ROOTS,
     FORMAT_ROOTS,
     blind_except_noqa,
     ceiling_noqa,
+    claim_files,
+    claim_omissions,
+    claim_roots,
     comments,
     ctypes_declaration_problems,
     discarded_result_problems,
@@ -117,6 +121,45 @@ VOCABULARY_IMPORTS = (
     "from review_runtime import negotiate_capabilities",
     "from review_vocabularies import LEDGER_STATES, SEVERITY_RANK, LedgerState, Verdict",
 )
+
+
+class ClaimScopeFixtures(unittest.TestCase):
+    def test_the_claim_policies_read_every_validation_program_directly_under_tests(self) -> None:
+        # A program directly under tests/ runs in Validation, as tests/run_validation.py does, so the claims hold it;
+        # a suite beside it, and a suite's support or fixture below tests/, are what claim_omissions leaves out.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            names = [
+                "conftest.py",
+                "deploy.py",
+                "tests/run_validation.py",
+                "tests/known_failure_issues.py",
+                "tests/new_program.py",
+                "tests/test_new_program.py",
+                "tests/deployer/harness.py",
+                "tests/fixtures/sample/module.py",
+                "tests/validation/policy.py",
+            ]
+            for name in names:
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text("VALUE = 1\n", encoding="utf-8")
+            files = [root / name for name in names]
+            self.assertEqual(
+                [
+                    "conftest.py",
+                    "deploy.py",
+                    "tests/known_failure_issues.py",
+                    "tests/new_program.py",
+                    "tests/run_validation.py",
+                    "tests/validation/policy.py",
+                ],
+                [path.relative_to(root).as_posix() for path in claim_files(root, files)],
+            )
+            modules = [name for name in names if not name.startswith("tests/test_")]
+            self.assertEqual(
+                [], scope_problems("the claim policies", modules, claim_roots(root, files), claim_omissions())
+            )
+            self.assertNotIn("tests/run_validation.py", CLAIM_ROOTS)
 
 
 class PythonChecksFixtures(unittest.TestCase):
@@ -3050,8 +3093,8 @@ def test_resolve_policy_names_a_module_it_cannot_read_and_refuses_a_listing_it_r
 def run_claim_policy(
     policy: Callable[[Path, list[Path]], list[str]], allowance: str, source: str, owner: str
 ) -> list[str]:
-    """What a claim policy reports over the claim fixture: `source` in a skill's module, a suite, a tests/ helper, and
-    the claim's owner `owner`, and a tools/ module whose `allowance` maps a scope to an empty reason."""
+    """What a claim policy reports over the claim fixture: `source` in a skill's module, a suite, a suites' helper below
+    tests/, and the claim's owner `owner`, and a tools/ module whose `allowance` maps a scope to an empty reason."""
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         write_fixture_tree(
@@ -3059,7 +3102,7 @@ def run_claim_policy(
             {
                 "skills/alpha/scripts/alpha.py": source,
                 "skills/alpha/scripts/test_alpha.py": source,
-                "tests/helper.py": source,
+                "tests/support/helper.py": source,
                 owner: source,
                 "tools/broken.py": f"{allowance} = {{'scope': ''}}\n",
             },
@@ -3454,7 +3497,7 @@ def test_option_default_policy_refuses_an_empty_default_or_const_on_an_option() 
             {
                 alpha: OPTION_DEFAULT_SOURCE,
                 "skills/alpha/scripts/test_alpha.py": OPTION_DEFAULT_SOURCE,
-                "tests/helper.py": OPTION_DEFAULT_SOURCE,
+                "tests/support/helper.py": OPTION_DEFAULT_SOURCE,
                 "tools/conforming.py": "import argparse\n\nargparse.ArgumentParser().add_argument('--x', const='-')\n",
                 "tools/broken.py": "OPTION_DEFAULT_ALLOWED = {'--x': ''}\n",
             },
@@ -3981,7 +4024,7 @@ def test_encoding_policy_refuses_text_io_that_names_no_encoding() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         # A skill's module, its suite, and a suites' support module are all read: suites are what drift by version.
-        names = ["skills/alpha/scripts/alpha.py", "skills/alpha/scripts/test_alpha.py", "tests/helper.py"]
+        names = ["skills/alpha/scripts/alpha.py", "skills/alpha/scripts/test_alpha.py", "tests/support/helper.py"]
         write_fixture_tree(
             root,
             {
@@ -5416,16 +5459,24 @@ def test_ctypes_policy_refuses_a_foreign_function_called_undeclared() -> None:
     # Declared, CloseHandle passes; with neither declaration, it lacks both.
     restype = "    kernel32.CloseHandle.restype = wintypes.BOOL\n"
     declared = CTYPES_SOURCE.replace(CLOSE_HANDLE_ARGUMENTS, f"{CLOSE_HANDLE_ARGUMENTS}{restype}")
-    assert run_claim_policy(python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", declared, "tests/x.py")[
-        :2
-    ] == [
+    # The whole report, so a fixture module the claim policies read by mistake fails it.
+    stale = f"{alpha}: CTYPES_ALLOWED allows stale, which holds nothing it sanctions; remove the entry"
+    broken = "tools/broken.py: CTYPES_ALLOWED must map each function, class, or assignment to its reason"
+    owner = "tests/support/x.py"
+    assert run_claim_policy(python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", declared, owner) == [
         f"{alpha}:18 calls GetCurrentProcessId through ctypes with no restype {passes}",
         f"{alpha}:19 calls GetForegroundWindow through ctypes with no restype {passes}",
+        stale,
+        broken,
     ]
     undeclared = CTYPES_SOURCE.replace(CLOSE_HANDLE_ARGUMENTS, "")
-    assert run_claim_policy(python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", undeclared, "tests/x.py")[
-        0
-    ] == (f"{alpha}:15 calls CloseHandle through ctypes with no argtypes or restype {passes}")
+    assert run_claim_policy(python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", undeclared, owner) == [
+        f"{alpha}:15 calls CloseHandle through ctypes with no argtypes or restype {passes}",
+        f"{alpha}:16 calls GetCurrentProcessId through ctypes with no restype {passes}",
+        f"{alpha}:17 calls GetForegroundWindow through ctypes with no restype {passes}",
+        stale,
+        broken,
+    ]
 
 
 DISCARD_SOURCE = """\
@@ -5468,7 +5519,7 @@ def test_discarded_result_policy_refuses_a_runner_result_left_unread() -> None:
     # output raises on a failure, and a run of what is no GitClient is no runner.
     alpha = "skills/alpha/scripts/alpha.py"
     found = run_claim_policy(
-        python_checks.discarded_result_problems, "RESULT_DISCARD_ALLOWED", DISCARD_SOURCE, "tests/x.py"
+        python_checks.discarded_result_problems, "RESULT_DISCARD_ALLOWED", DISCARD_SOURCE, "tests/support/x.py"
     )
     judge = "whose exit status the caller must judge; check it, or state why in RESULT_DISCARD_ALLOWED"
     assert found == [
@@ -6876,10 +6927,13 @@ def test_ctypes_policy_refuses_a_foreign_function_referenced_undeclared(body: st
 
 def test_ctypes_policy_names_the_declarations_a_held_function_lacks() -> None:
     held = "import ctypes\n\n\ndef f():\n    lib = ctypes.WinDLL('k')\n    return lib.Probe\n"
-    assert run_claim_policy(python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", held, "tests/x.py")[0] == (
+    assert run_claim_policy(
+        python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", held, "tests/support/x.py"
+    ) == [
         "skills/alpha/scripts/alpha.py:6 hands out Probe through ctypes, which any caller may call with arguments, "
-        "with no argtypes or restype assigned in the module; assign both, or state why in CTYPES_ALLOWED"
-    )
+        "with no argtypes or restype assigned in the module; assign both, or state why in CTYPES_ALLOWED",
+        "tools/broken.py: CTYPES_ALLOWED must map each function, class, or assignment to its reason",
+    ]
 
 
 OUTPUT_IMPORTS = "import json\nimport subprocess\n\nfrom text_lines import program_lines, text_lines\n\n\n"
@@ -11151,6 +11205,83 @@ def test_line_split_policy_refuses_each_split_its_comment_names_and_passes_the_r
         found = python_checks.line_split_problems(root, sorted(root.rglob("*.py")))
     lines = [number for number, text in enumerate(source.split("\n"), 1) if text.endswith("# read")]
     assert [problem.split(" ", 1)[0] for problem in found] == [f"skills/alpha/scripts/alpha.py:{n}" for n in lines]
+
+
+FRONTMATTER_TEXT_FORMS = [
+    # Each line ending "# read" is refused: universal newlines would make a lone CR a line feed before the reader
+    # could refuse it.
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(path.read_text(encoding='utf-8'))"
+        "  # read\n",
+        id="parse of read_text is refused",
+    ),
+    pytest.param(
+        "import frontmatter as fm\n\n\ndef f(path):\n    return fm.document_lines(path.read_text().strip())  # read\n",
+        id="document_lines of read_text through an alias and a strip is refused",
+    ),
+    pytest.param(
+        "from frontmatter import document_lines as lines_of\n\n\ndef f(path):\n"
+        "    text = path.read_text(encoding='utf-8', newline=None)\n    return lines_of(text)  # read\n",
+        id="a name the scope binds to read_text, under an imported alias, is refused",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    text: str = path.read_text()\n"
+        "    return frontmatter.parse(text)  # read\n",
+        id="a name an annotated assignment binds to read_text is refused",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    if text := path.read_text():\n"
+        "        return frontmatter.document_lines(text)  # read\n    return None\n",
+        id="a name an assignment expression binds to read_text is refused",
+    ),
+    # Each passes: text read as written, or not traced to a file.
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(frontmatter.document_text(path))\n",
+        id="document_text passes",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(path.read_bytes().decode('utf-8'))\n",
+        id="read_bytes decoded passes",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(path.read_text(newline=''))\n",
+        id="read_text keeping every line end passes",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.read(path)\n", id="read of a path passes"
+    ),
+    pytest.param(
+        "import other\n\n\ndef f(path):\n    return other.parse(path.read_text())\n",
+        id="another module's parse passes",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    text = path.read_text()\n    return text\n\n\ndef g(text):\n"
+        "    return frontmatter.parse(text)\n",
+        id="a name another scope binds passes",
+    ),
+]
+
+
+@pytest.mark.parametrize("source", FRONTMATTER_TEXT_FORMS)
+def test_frontmatter_text_policy_refuses_each_universal_read_and_passes_the_rest(source: str) -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"skills/alpha/scripts/alpha.py": source}, newline="\n")
+        found = python_checks.frontmatter_text_problems(root, sorted(root.rglob("*.py")))
+    lines = [number for number, text in enumerate(source.split("\n"), 1) if text.endswith("# read")]
+    assert [problem.split(" ", 1)[0] for problem in found] == [f"skills/alpha/scripts/alpha.py:{n}" for n in lines]
+
+
+def test_frontmatter_text_policy_names_the_reader_and_the_remedy() -> None:
+    source = "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(path.read_text())\n"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"tools/alpha.py": source}, newline="\n")
+        found = python_checks.frontmatter_text_problems(root, sorted(root.rglob("*.py")))
+    assert found == [
+        "tools/alpha.py:5 hands frontmatter.parse text read_text() read with universal newlines, which turn a lone CR "
+        "into a line feed before the reader can refuse it; read the file with frontmatter.document_text"
+    ]
 
 
 def test_line_split_policy_names_each_remedy_and_skips_text_lines_itself() -> None:

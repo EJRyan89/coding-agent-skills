@@ -54,13 +54,14 @@ def record_files(root: Path, repository: str) -> list[Path]:
     chain and any pair beside it, such as one converted from another tool, which list_versions leaves out. Empty when
     the repository has no pulls folder; anything else in its place, or a folder it cannot stat or list, is the
     OSError file_presence or the listing raises. Each folder is listed with iterdir, which raises where glob would
-    match nothing in a folder it cannot list."""
+    match nothing in a folder it cannot list. A record's name is matched as the pipeline writes it, in its case on
+    every platform."""
     pulls = pulls_directory(root, repository)
     if not file_presence.is_directory(pulls):
         return []
     pull_folders = [entry for entry in pulls.iterdir() if file_presence.is_directory(entry, other_is_absent=True)]
     return sorted(
-        path for folder in pull_folders for path in folder.iterdir() if fnmatch.fnmatch(path.name, "review*.json")
+        path for folder in pull_folders for path in folder.iterdir() if fnmatch.fnmatchcase(path.name, "review*.json")
     )
 
 

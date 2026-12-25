@@ -393,7 +393,14 @@ REJECTED: list[tuple[str, Mutation, type[Exception], Message]] = [
         "Source snapshot metadata is invalid: Expecting value: line 1 column 1 (char 0)",
     ),
     ("metadata that is a list", _attribute("metadata", []), F, _wrong(SNAPSHOT, "an object", [])),
-    ("metadata that is a string", _attribute("metadata", "x"), F, _wrong(SNAPSHOT, "an object", "x")),
+    # A reviewer outside the guard can rewrite the metadata, so a string found where the object belongs is named by its
+    # length alone, never quoted.
+    (
+        "metadata that is a string",
+        _attribute("metadata", "x"),
+        F,
+        f"{SNAPSHOT} must be an object, found a string of 1 character",
+    ),
     *(
         (f"metadata without {field}", _without(field), F, _missing(SNAPSHOT, field))
         for field in ("schema_version", "repository", "source_commit", "source_hashes", "excluded_paths")

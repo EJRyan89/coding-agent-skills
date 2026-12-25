@@ -1531,7 +1531,7 @@ class SelfCheckTests(PipelineFixture):
         code, out, _ = self.run_main("validate-result", "--run", str(ready["run"]), "--role", "generic-review")
         self.assertEqual(1, code)
         reason = out.removeprefix("INVALID ").rstrip("\n")
-        self.assertIn("app/service.py", reason)
+        self.assertIn("finding 0 at line 1 of the path it names is not an added line", reason)
         self.assertTrue(Path(role["result_file"]).exists(), "validate-result must not set the result aside")
         self.assertEqual([], list(Path(role["result_file"]).parent.glob("*.rejected-*")))
         self.assertEqual(before, run_file.read_bytes(), "validate-result must not count a retry")
@@ -4624,6 +4624,32 @@ class GuardClaimTests(PipelineFixture):
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
         self.assertEqual([], sorted((run / "work").glob("reads-*")), "no guard holds the run, so no log is made")
 
+    def finalized_report(self, ready: Mapping[str, Any], *, claimed: bool) -> tuple[dict[str, Any], str]:
+        """Write every role's result, check and finalize the run, and give the record's review and the report."""
+        for role in ready["roles"]:
+            self.write_role_result(role, claimed=claimed)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(ready["run"])))
+        code, out, err = self.run_main("finalize", "--run", str(ready["run"]))
+        self.assertEqual((0, ""), (code, err), out)
+        report = (pull_directory(self.archive, REPOSITORY, 12) / "review.md").read_text(encoding="utf-8")
+        return dict(archived_record(self.archive, 12)["review"]), report
+
+    def test_a_codex_review_records_its_runtime_and_reports_its_dispatch_not_attested(self) -> None:
+        # No reviewer guard runs on Codex, so the orchestrating session may have written the result it records.
+        self.services.resolve_runtime = lambda configured, host: "codex"
+        review, report = self.finalized_report(self.prepare(), claimed=False)
+        self.assertEqual(("subagents", "codex"), (review["dispatch"], review.get("runtime")))
+        self.assertIn("| **Dispatch** | subagents, not attested |", report)
+        self.assertIn("| **Runtime** | codex |", report)
+        self.assertIn("> **Dispatch not attested:** no reviewer guard ran on codex,", report)
+
+    def test_a_guarded_claude_code_review_records_its_runtime_and_reports_its_dispatch_as_recorded(self) -> None:
+        review, report = self.finalized_report(self.prepare(), claimed=True)
+        self.assertEqual(("subagents", "claude-code"), (review["dispatch"], review.get("runtime")))
+        self.assertIn("| **Dispatch** | subagents |", report)
+        self.assertIn("| **Runtime** | claude-code |", report)
+        self.assertNotIn("not attested", report)
+
     def prepare_claimed_pair(self) -> tuple[Path, dict[str, Any], dict[str, Any]]:
         """A run of two roles the guard claimed, each reading one snapshot file: the first's result passes check, and
         the second's is not JSON, so check sets it aside for a retry."""
@@ -5338,10 +5364,11 @@ class CitedPipelineTests(PipelineFixture):
         self.assertTrue(out.rstrip("\n").endswith(" python-review gave no result"), out)
         self.assertFalse(self.archive.exists(), "nothing is recorded")
 
-    # Literal: how a step that could not read a cited file as the snapshot lists it fails, after the step's name.
+    # Literal: how a step that could not read a cited file as the snapshot lists it fails, after the step's name. The
+    # snapshot's own reason names the path a reviewer wrote, so the line names the finding and not that reason.
     UNREADABLE = (
-        " could not read the code a finding cites: python-review: finding 0 cites app/service.py, which could not be "
-        "read from the source snapshot: Source snapshot hash mismatch: app/service.py"
+        " could not read the code a finding cites: python-review: finding 0 cites a path which could not be read from "
+        "the source snapshot: the snapshot refused it"
     )
 
     def test_a_cited_file_the_snapshot_cannot_give_as_it_lists_it_fails_the_step_naming_it(self) -> None:

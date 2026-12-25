@@ -43,6 +43,7 @@ from command_wrappers import UNREAD_PROGRAM, find_actions, unwrapped
 from job_pool import refuse_termination, run_process
 from path_containment import posix_within
 from shell_home import user_modules_environment
+from skill_scripts import PYTHON_NAMES
 from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts, program_lines
 from toolchain import (
     VALIDATION_FLOORS,
@@ -80,11 +81,14 @@ SHELL_WORD_BREAKS = " \t\n;|&()"
 # back is placed where the value would stand.
 TOKEN_MARKER = re.compile(r"TEMPLATE_TOKEN_([0-9]+)_")
 # Python named by hand, as a word of its own, where a shipped skill writes {{PYTHON}} so that the command renders as the
-# platform names it: python on Windows and python3 elsewhere.
-HAND_WRITTEN_INTERPRETER = re.compile(r"(?<![\w./{}-])python3?(?![\w./}-])")
+# platform names it: python on Windows and python3 elsewhere. Python is read by any name skill_scripts' PYTHON_NAMES
+# gives, in any case and with or without .exe, as `Python3`, `python3.12`, `python.exe`, and `py`, since each runs on
+# some machines and not others.
+HAND_WRITTEN_PYTHON = rf"(?:{PYTHON_NAMES})(?:\.exe)?"
+HAND_WRITTEN_INTERPRETER = re.compile(rf"(?<![\w./{{}}-]){HAND_WRITTEN_PYTHON}(?![\w./}}-])", re.IGNORECASE)
 # An inline code span in a shipped skill's Markdown prose that runs Python named by hand: the interpreter, its options,
 # then what it runs. A span naming the interpreter or an option alone, such as `python -c`, names no command.
-HAND_WRITTEN_SPAN_COMMAND = re.compile(r"\s*python3?(?:\s+-\S*)*\s+[^-\s]")
+HAND_WRITTEN_SPAN_COMMAND = re.compile(rf"\s*{HAND_WRITTEN_PYTHON}(?:\s+-\S*)*\s+[^-\s]", re.IGNORECASE)
 INTERPRETER_DOC = '"Template values" in docs/adding-a-skill.md'
 # A token config.OPTIONAL_VARIABLES lets render empty, quoted as a word of its own. Windows PowerShell 5.1 drops an
 # empty argument, so the option before it takes the next one; joined to its option, as --name="{{TOKEN}}", the
@@ -482,9 +486,13 @@ def interpreter_problems(root: Path) -> list[str]:
         if path.name != "SKILL.md":
             continue
         try:
-            grants = frontmatter.parse(path.read_text(encoding="utf-8")).value("allowed-tools")
-        except frontmatter.FrontmatterError:
+            grants = frontmatter.parse(frontmatter.document_text(path)).value("allowed-tools")
+        except frontmatter.LoneCarriageReturnError as error:
+            # Refused for Codex, so its grants are read by no reader here: named, never passed unchecked.
+            problems.append(f"{name}: its allowed-tools cannot be checked for Python named by hand: {error}")
             continue
+        except frontmatter.FrontmatterError:
+            continue  # skill_layout names a frontmatter the reader refuses otherwise
         problems += [
             f"{name} grants {grant}, which names Python by hand; write {{{{PYTHON}}}}; see {INTERPRETER_DOC}"
             for grant in (grants if isinstance(grants, list) else [])

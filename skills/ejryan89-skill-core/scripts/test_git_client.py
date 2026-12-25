@@ -455,13 +455,21 @@ class ClientTests(unittest.TestCase):
                 self.assertEqual(message, str(context.exception))
                 self.assertEqual((kind, returncode), (context.exception.kind, context.exception.returncode))
                 self.assertEqual(listed.stderr if returncode else None, context.exception.stderr)
-        runner, calls = scripted(GitResult(1, "", ""), GitResult(1, "", ""))
+        runner, calls = scripted(GitResult(1, "", ""), GitResult(1, "", ""), GitResult(1, "", ""))
         self.assertIsNone(GitClient(runner).ref_commit("refs/heads/main", directory="d"), "absent")
         self.assertEqual(
-            [("refs/heads/main^{commit}", False), ("refs/heads/main", True)],
-            [(command[-1], "--symbolic-full-name" in command) for command, _timeout in calls],
-            "no commit found, commit_of asks whether the name is a ref, and no show-ref confirms what is not found",
+            [
+                ("refs/heads/main^{commit}", "rev-parse"),
+                ("refs/heads/main", "rev-parse"),
+                ("refs/heads/main", "show-ref"),
+            ],
+            [(command[-1], command[3]) for command, _timeout in calls],
+            "no commit found, commit_of asks whether the name is a ref, and show-ref whether it is there all the same",
         )
+        # A ref show-ref finds where commit_of finds no commit names no commit, so it is refused, never absent.
+        runner, _calls = scripted(GitResult(1, "", ""), GitResult(1, "", ""), GitResult(0, "b" * 40 + "\n", ""))
+        with self.assertRaisesRegex(GitError, "^refs/heads/main names no commit$"):
+            GitClient(runner).ref_commit("refs/heads/main", directory="d")
         runner, _calls = scripted(found, GitResult(128, "", "fatal: bad config line 1\n"))
         with self.assertRaises(GitError) as context:
             GitClient(runner).ref_commit("refs/heads/main", directory="d")
@@ -1106,6 +1114,23 @@ class ThreeAnswerTests(unittest.TestCase):
                     self.assertNotIn("leads to an object", str(error))
                 else:
                     self.assertIsNone(found)
+
+    def test_a_present_ref_that_names_no_commit_is_refused_never_read_as_absent(self) -> None:
+        # ref_commit answers None only where git holds no ref of exactly that name; a tag of a tree or of a blob is
+        # present, so reading it as absent would let a caller take a ref that is there for one that is not. A git that
+        # says why its peel fails raises with its own message, and one that answers as for an absent name raises with
+        # ref_commit's.
+        tree = plumbing(self.repository, "rev-parse", "HEAD^{tree}")
+        blob = plumbing(self.repository, "hash-object", "-w", "--stdin", data=b"blob text\n")
+        plumbing(self.repository, "tag", "-a", "-m", "a tree", "treetag", tree)
+        plumbing(self.repository, "tag", "blobtag", blob)
+        for ref in ("refs/tags/treetag", "refs/tags/blobtag"):
+            expected = f"^({ref} names no commit|error: {ref}\\^{{commit}}: expected commit type, .*)$"
+            with self.subTest(ref=ref), self.assertRaisesRegex(GitError, expected) as raised:
+                self.client.ref_commit(ref, directory=self.repository)
+            self.assertTrue(raised.exception.answered)
+        # An absent ref beside them is still absent.
+        self.assertIsNone(self.client.ref_commit("refs/tags/nothing", directory=self.repository))
 
     def test_a_ref_is_read_by_its_full_name_alone_so_a_lookalike_never_stands_in_for_an_absent_one(self) -> None:
         def read(ref: str) -> str | None:

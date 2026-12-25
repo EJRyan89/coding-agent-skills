@@ -35,7 +35,7 @@ SPECIAL_KINDS = (
 
 
 PRESENCE_ALLOWED = {
-    "hash_path": (
+    "file_digests": (
         "a path it cannot stat is read as a file, whose own metadata's read raises the error, so a failed stat is "
         "never hashed as anything"
     ),
@@ -48,12 +48,26 @@ def file_hash(content: bytes) -> str:
 
 def tree_hash(files: dict[str, bytes]) -> str:
     """Hash a tree from its sorted POSIX relative paths and each file's content digest."""
+    return _hash_of_parts({relative: hashlib.sha256(content).digest() for relative, content in files.items()})
+
+
+def _hash_of_parts(parts: dict[str, bytes]) -> str:
     digest = hashlib.sha256()
-    for relative in sorted(files, key=lambda path: path.encode("utf-8")):
+    for relative in sorted(parts, key=lambda path: path.encode("utf-8")):
         digest.update(relative.encode("utf-8"))
         digest.update(b"\0")
-        digest.update(hashlib.sha256(files[relative]).digest())
+        digest.update(parts[relative])
     return "sha256:" + digest.hexdigest()
+
+
+def hash_of_digests(digests: dict[str, str]) -> str:
+    """The hash hash_path gives the tree or file whose file_digests are `digests`: the one digest of a file, keyed by
+    "", or the tree hash of a folder's, built from each file's digest as tree_hash builds it from each file."""
+    if set(digests) == {""}:
+        return digests[""]
+    return _hash_of_parts(
+        {relative: bytes.fromhex(value.removeprefix("sha256:")) for relative, value in digests.items()}
+    )
 
 
 def special_kind(metadata: os.stat_result) -> str | None:
@@ -236,9 +250,15 @@ def _read(
     return files, skipped
 
 
+def file_digests(path: Path) -> dict[str, str]:
+    """Each file's own hash from the one read hash_path makes of `path`, by its POSIX relative path, or by "" for a
+    path that is a file, refusing what hash_path refuses; hash_of_digests gives hash_path's hash from them."""
+    if path.is_dir() or platform_support.is_link_or_junction(path):
+        return {relative: file_hash(content) for relative, content in read_tree(path).items()}
+    refuse_special(path)
+    return {"": file_hash(path.read_bytes())}
+
+
 def hash_path(path: Path) -> str:
     """The hash of the tree or file at `path`, a special file refused unopened as read_tree refuses one beneath it."""
-    if path.is_dir() or platform_support.is_link_or_junction(path):
-        return tree_hash(read_tree(path))
-    refuse_special(path)
-    return file_hash(path.read_bytes())
+    return hash_of_digests(file_digests(path))

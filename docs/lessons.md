@@ -595,6 +595,8 @@ or removed fails validation until its pattern follows it.
 - **Guard:** `tests/tools/test_bash_syntax.py::ArrayAssignmentTests::test_an_array_assignment_to_a_subscript_is_read_where_bash_reads_an_array`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_git_command_is_read_wherever_bash_starts_a_command`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_git_or_a_shell_named_by_a_path_or_with_exe_is_read_as_bash_runs_it`,
+  `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_dashed_git_program_is_read_as_its_git_subcommand`,
+  `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_command_whose_own_program_only_running_names_may_run_any_git_subcommand`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_here_document_s_body_is_read_as_data`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_bash_line_ends_at_lf_alone`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_script_the_grammar_refuses_raises_its_error`,
@@ -634,6 +636,10 @@ or removed fails validation until its pattern follows it.
   and `tests/validation/python_checks.py::PythonChecksPolicies::test_text_is_split_into_lines_where_its_program_ends_one`,
   which refuse a splitlines() of anything but plain bytes, and a split at LF alone of a file an author writes, outside
   a stated reason,
+  `tests/validation/test_python_checks.py::test_frontmatter_text_policy_refuses_each_universal_read_and_passes_the_rest`
+  and `tests/validation/python_checks.py::PythonChecksPolicies::test_frontmatter_is_read_from_text_as_written`, which
+  refuse handing the frontmatter reader a read_text() whose universal newlines make a lone CR, which Codex does not
+  break at, a line feed before the reader can refuse it,
   `tests/deployer/test_rendering_locking.py::RenderedExecutableTests::test_an_unexpanded_token_after_lone_cr_line_ends_is_reported_on_its_true_line`,
   which holds the deployer's token refusal to the line an editor shows,
   `tests/deployer/test_frontmatter.py::DocumentTests::test_a_line_breaks_only_where_yaml_breaks_one`,
@@ -654,7 +660,9 @@ or removed fails validation until its pattern follows it.
 - **Search for:** `str.splitlines()` of a file an author writes, which breaks at characters YAML, CommonMark, and .NET
   read as text, rather than `text_lines`; `.replace("\r\n", "\n").split("\n")` or a `split("\n")` of a parameter
   holding such a file, which misses a lone CR, a line end to each of them, and which the policy does not trace to a
-  file; a `^` or `$` under `re.MULTILINE` over such a file, which anchors at LF alone; a split that rejoins the lines it
+  file; a SKILL.md, agent, or other frontmatter file read with `Path.read_text`, or a helper of the module's own that
+  normalizes its line ends, before its frontmatter is read, including through a parameter, which the policy does not
+  trace, rather than with `frontmatter.document_text`; a `^` or `$` under `re.MULTILINE` over such a file, which anchors at LF alone; a split that rejoins the lines it
   keeps with `"\n"`, which rewrites each CR, rather than `text_lines.lines_and_breaks`; a `---` delimiter judged after `str.strip()` or `str.rstrip()`, which strip
   characters YAML reads as text or forbids; a reader of Markdown that skips fenced code but not indented code; a Python parser or folding, `float(`, `int(` with or without a base, `casefold()`, `lower()`,
   `strip()`, or a pattern with `re.IGNORECASE` and no `re.ASCII`, applied to a value another program reads, each
@@ -1146,7 +1154,8 @@ or removed fails validation until its pattern follows it.
 - **Use:** `versions:find`, `versions:read`, and `versions:latest`, the one version reader, which reads a version's
   numbers and orders by them; `release_tags:release_order` and `release_tags:highest_release`, a release tag through
   it; `path_keys:path_key`, the one form a path is compared in, which the deployer reaches as
-  `deployer.platform_support:path_key`, with `path_keys:name_key`, a name in its directory, and
+  `deployer.platform_support:path_key`, with `path_keys:name_key`, a name in its directory, `path_keys:name_matches`,
+  a listed name against a glob pattern as its directory compares names, and
   `path_keys:same_parts`, a path against a trusted one, asking only the trusted one's directories;
   `path_keys:opens_as`, whether a folder gives an entry when a program opens a fixed name there, which asks the
   folder's file system rather than any key, and `agent_skills:is_skill_file`, a skill's main file through it;
@@ -1622,18 +1631,20 @@ or removed fails validation until its pattern follows it.
 - **Why:** A deletion a kill or an error stops partway leaves a remainder that matches nothing, which a recovery that
   reads it where the copy stood takes for someone's change and keeps or refuses.
 - **Use:** `deployer.journal:_delete_checked` and `deployer.journal:_delete_backup`, which rename the copy to
-  `deployer.names:checking_name` and judge it again there, `deployer.journal:_delete_judged`, which renames a copy
-  proven the run's to `deployer.names:deletion_name` before deleting it, or to `deployer.names:spare_deletion_name`
-  while a held leftover stays there, and
-  `deployer.journal:_finish_deletion`, which finishes what a stopped deletion left under either name and only names
-  what it cannot delete, so a held leftover fails no later run.
+  `deployer.names:checking_name` and judge it again there, `deployer.journal:_to_deletion_name`, which journals the
+  second look's record of each file and then renames a copy proven the run's to `deployer.names:deletion_name`, or to
+  `deployer.names:spare_deletion_name` while a leftover stays there, `deployer.journal:_delete_recorded`, which deletes
+  it file by file against that record and keeps what changed after the look, and `deployer.journal:_finish_deletion`,
+  which finishes what a stopped deletion left under either name and only names what it cannot delete, so a leftover
+  fails no later run.
 - **Guard:** `tests/deployer/test_backup_settlement.py::SettlementTests::test_finalization_and_recovery_settle_each_backup_alike`,
   whose rows include a deletion killed partway and one failing partway, and
   `tests/deployer/test_recovery_migration.py::RecoveryTests::test_a_rollback_killed_partway_through_deleting_the_installed_copy_is_finished_by_the_next`,
-  and, for a leftover that cannot be deleted, `tests/deployer/test_recovery_migration.py::RecoveryFailureTests::test_a_held_leftover_at_the_deletion_name_fails_no_later_rollback_or_finalization`
+  and, for a leftover that cannot be deleted, `tests/deployer/test_recovery_migration.py::RecoveryFailureTests::test_a_leftover_with_no_record_at_the_deletion_name_fails_no_later_rollback_or_finalization`
   and the tests of a deletion stopped partway beside one, such as
   `tests/deployer/test_recovery_migration.py::RecoveryFailureTests::test_a_rollback_killed_partway_through_its_deletion_beside_a_held_leftover_is_finished_by_the_next`,
-  and, for a copy written into before its rename, `tests/deployer/test_recovery_migration.py::CheckedRemovalTests`
+  and, for a copy written into before its rename, `tests/deployer/test_recovery_migration.py::CheckedRemovalTests`,
+  and, for a file written or added after the second look, `tests/deployer/test_deletion_record.py::DeletionRecordTests`
 - **Search for:** `fsops.remove(` or `shutil.rmtree(` of a path a later step reads with `hash_path(`, `_hash_existing(`,
   or `backup_unchanged(`; a retry that compares a tree it may have been deleting when it stopped; a deletion name
   given a copy before the copy is proven the run's.

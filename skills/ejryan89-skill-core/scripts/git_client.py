@@ -1353,16 +1353,20 @@ class GitClient:
         answers an absent one, so it only confirms the name of what `commit_of`, which names a broken ref, found. Where
         a broken `ref` stands beside a lookalike, `commit_of` warns and answers with the lookalike's commit, and
         `show-ref` answers absent; so `ref` reads as absent only when `for-each-ref`, given its name, warns of nothing
-        and lists no ref of that name, and otherwise raises GitError with git's warning. A failure of any of the three
-        raises GitError, the second's and third's messages naming their command."""
+        and lists no ref of that name, and otherwise raises GitError with git's warning. Where `commit_of` finds no
+        commit, `show-ref` asks whether `ref` is there all the same, naming a tree or a blob as a tag may, and a ref
+        that is there raises GitError saying it names no commit, so it never reads as absent. A failure of any of the
+        three raises GitError, the second's and third's messages naming their command."""
         commit = self.commit_of(ref, directory=directory)
-        if commit is None:
-            return None
         arguments = ["show-ref", "--verify", "--quiet", "--end-of-options", ref]
         try:
             exact = self.quiet_output(arguments, directory=directory)
         except GitError as exc:
             raise GitError(f"git show-ref: {exc}", kind=exc.kind, returncode=exc.returncode, stderr=exc.stderr) from exc
+        if commit is None:
+            if exact is not None:
+                raise GitError(f"{flat_text(ref)} names no commit")
+            return None
         if exact is not None:
             return commit
         listing = ["for-each-ref", "--format=%(refname)", "--end-of-options", ref]
