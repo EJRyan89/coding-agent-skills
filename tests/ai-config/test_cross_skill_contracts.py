@@ -1105,7 +1105,7 @@ class CrossSkillContractTests(unittest.TestCase):
         review = grouped.split("3. **Review.**", 1)[1].split("4. **Check**", 1)[0]
         check = grouped.split("4. **Check**", 1)[1].split("5. **Finalize**", 1)[0]
         waits = re.findall(
-            r"Once the subagents are started, wait for them in this turn, never by ending it: run "
+            r"Once the subagents are started, run "
             r'`wait-reviewers --runs "<run list>" --timeout (\d+)`, which waits for every run that printed '
             r"`ROLE` lines, with a command timeout of at least (\d+) minutes, again each time it prints a "
             r"`RUNNING <selector> <id> <seconds>s` line\. ",
@@ -1154,6 +1154,25 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn("Never end the turn or schedule a wakeup while a prepared run is not finalized", document)
         for text in (body, document):
             self.assertNotIn("has returned", text)
+
+    def test_review_document_runs_unfinalized_only_after_finalize_and_report(self) -> None:
+        # finalize removes a recorded run's directory, so an unfinalized started while finalize still goes names a run
+        # about to be recorded as failed. Each is a line of one command, which runs them in order.
+        _, document = frontmatter_and_body(
+            (REPOSITORY_ROOT / "skills/review-document/SKILL.md").read_text(encoding="utf-8-sig")
+        )
+        finalize, before_reporting = document.split("\n5. **Finalize**", 1)[1].split("\n6. **Before reporting**", 1)
+        fence = finalize.split("```bash\n", 1)[1].split("```", 1)[0]
+        self.assertEqual(
+            ["finalize", "report"], re.findall(r'\.py" (\S+) --runs "<run list>"\n', fence), "one command, in order"
+        )
+        step = before_reporting.split("\n\n", 1)[0]
+        self.assertIn(
+            "run the pipeline's `unfinalized --runs \"<run list>\"`, as the last line of step 5's command once the "
+            "last `RUNS` line's `pending` is 0;",
+            step,
+        )
+        self.assertNotIn("parallel", step)
 
     def test_review_prs_runs_unfinalized_over_the_run_list_even_when_nothing_was_prepared(self) -> None:
         # unfinalized once needed a --run, so with no RUN line step 7 named a usage error, which the next sentence
