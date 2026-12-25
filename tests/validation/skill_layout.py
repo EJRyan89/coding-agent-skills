@@ -5,6 +5,7 @@ judges the description of each skill the model may start, and the plugins assemb
 
 from __future__ import annotations
 
+import ast
 import re
 import unittest
 from collections.abc import Iterator, Mapping
@@ -32,11 +33,14 @@ from markdown_sections import (
     code_spans,
     markdown_section,
 )
+from module_assignments import assigned_names, stated_reason
 from path_containment import within
+from python_checks import sanctioned_problems
+from python_names import import_aliases, qualified_name
 from runtime_support import RUNTIME_TITLES, RUNTIMES
 from skill_menu import PLUGIN_HOOKS, PLUGIN_MANIFEST
 from skill_roots import SKILL_CORE
-from skill_scripts import WORKING_FILES_DOC, powershell_script_commands
+from skill_scripts import WORKING_FILES_DOC, import_folders, powershell_script_commands
 from suite_names import is_suite_name
 from text_lines import lines_and_breaks, text_lines
 from validation_support import (
@@ -58,6 +62,7 @@ from validation_support import (
     listed_names,
     path_order,
     python_trees,
+    scoped_nodes,
     scripts_entries,
     scripts_put_on_path,
     skill_directories,
@@ -222,7 +227,9 @@ def own_needs(root: Path, name: str) -> set[str]:
 
     A skill that grants Agent and names, in backticks, an agent whose definition declares hooks starts that agent
     under them, and one whose deploy-meta declares a network tool, required or optional, or one of whose Bash,
-    PowerShell, or Python scripts runs a git subcommand that may reach a remote, needs network access. The scripts are
+    PowerShell, or Python scripts, or a script of a sibling's its grants run, runs a git subcommand that may reach a
+    remote, needs network access, as one that may write the repository, or a module such a script runs with that states
+    a write outside the workspace, needs that write. The scripts are
     listed with `file_presence.listed`, so an AppleDouble sidecar macOS writes beside one on a FAT, exFAT, or SMB volume
     is never read as a script. Raises UnreadGrants, naming the SKILL.md, for one whose frontmatter or grants cannot
     be read. Limit: a backticked name of a hooked agent inside a code block is read as naming it.
@@ -246,13 +253,80 @@ def own_needs(root: Path, name: str) -> set[str]:
         [*listed_names(metadata, declared, "tools", None), *listed_names(metadata, declared, "optional_tools", None)]
     )
     scripts = skills[name] / "scripts"
-    git_subcommands = frozenset(
-        subcommand
+    run = [
+        script
         for script in (file_presence.listed(scripts) if file_presence.is_directory(scripts) else [])
         if not is_test_script(script)
-        for subcommand in script_git_subcommands(script)
+    ]
+    siblings = [
+        root / "skills" / sibling / "scripts" / script
+        for sibling, script in runtime_support.granted_sibling_scripts(granted)
+    ]
+    run += [script for script in siblings if file_presence.is_present(script, other_is_absent=True)]
+    git_subcommands = frozenset(subcommand for script in run for subcommand in script_git_subcommands(script))
+    writes_outside = any(outside_write_modules(root, script) for script in run)
+    return runtime_support.frontmatter_needs(
+        granted, user_only(document), starts_hooked, tools, git_subcommands, writes_outside
     )
-    return runtime_support.frontmatter_needs(granted, user_only(document), starts_hooked, tools, git_subcommands)
+
+
+def outside_write_modules(root: Path, script: Path) -> list[str]:
+    """The modules a skill's Python script runs with that state a write outside the workspace, by ejryan89-skill-core's
+    runtime_support, the derivation audit-skill's script shares: each from the first of the folders import_folders
+    gives that holds it; none for a script in another language."""
+    import runtime_support
+
+    if script.suffix != ".py":
+        return []
+    folders = import_folders(root, PurePosixPath(script.parent.relative_to(root).as_posix()))
+
+    def module(name: str) -> str | None:
+        paths = [root / folder / f"{name}.py" for folder in folders]
+        found = next((path for path in paths if file_presence.is_present(path, other_is_absent=True)), None)
+        return None if found is None else found.read_text(encoding="utf-8")
+
+    return runtime_support.outside_writers(script.read_text(encoding="utf-8"), script.stem, module)
+
+
+# A write to the home folder is one Codex's sandbox refuses, which no reader of a script's calls can tell from a read
+# there, so the module that finds the home folder says which it does: WRITES_OUTSIDE_WORKSPACE, from which own_needs
+# derives the need, or HOME_READS_ALLOWED = {scope: reason} for a scope that only reads. A write to a folder the user's
+# configuration or an argument names is not read here.
+HOME_LOOKUP = "executable_locator.absolute_home"
+HOME_READ_ALLOWANCE = "HOME_READS_ALLOWED"
+
+
+def outside_write_problems(root: Path) -> list[str]:
+    """Report each use of absolute_home in a skill's Python module that neither states what it writes there nor says why
+    it only reads, and each WRITES_OUTSIDE_WORKSPACE the derivation of a skill's needs would not read."""
+    import runtime_support
+
+    declaration = runtime_support.OUTSIDE_WRITE_DECLARATION
+    scripts = [path for path in file_presence.matching(root / "skills", "*/scripts/*.py") if not is_test_script(path)]
+    if not scripts:
+        return ["could not measure: skills/ holds no Python script"]
+    problems: list[str] = []
+    for _, name, tree in python_trees(scripts, root, problems):
+        stated = stated_reason(tree, declaration) is not None
+        bound = any(isinstance(node, ast.stmt) and declaration in assigned_names(node) for node in ast.walk(tree))
+        if bound and not stated:
+            problems.append(f"{name}: {declaration} must be one module-level assignment of a non-empty reason")
+            continue
+        aliases = import_aliases(tree)
+        found = [
+            (
+                node.lineno,
+                scope,
+                f"finds the home folder, which Codex's sandbox lets no command write; state what the module writes "
+                f"there in {declaration}, or why it only reads in {HOME_READ_ALLOWANCE}; see {METADATA_DOC}",
+            )
+            for node, scope in scoped_nodes(tree.body)
+            if not stated
+            and isinstance(node, ast.Name | ast.Attribute)
+            and qualified_name(node, aliases) == HOME_LOOKUP
+        ]
+        problems += sanctioned_problems(name, tree, HOME_READ_ALLOWANCE, found)
+    return problems
 
 
 class UnreadGrants(ValueError):
@@ -1660,6 +1734,9 @@ class SkillLayoutPolicies(unittest.TestCase):
 
     def test_runtime_support_follows_from_what_each_skill_needs(self) -> None:
         self.assertEqual([], runtime_support_problems(REPOSITORY_ROOT))
+
+    def test_each_module_that_finds_the_home_folder_states_what_it_writes_there(self) -> None:
+        self.assertEqual([], outside_write_problems(REPOSITORY_ROOT))
 
     def test_runtime_pages_state_each_skills_support_as_its_metadata_declares(self) -> None:
         self.assertEqual([], runtime_page_problems(REPOSITORY_ROOT))

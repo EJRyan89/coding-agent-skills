@@ -19,6 +19,7 @@ from frontmatter import FrontmatterError
 from git_client import GitClient
 from powershell_commands import UNREAD_WORD
 
+OUTSIDE = "write-outside-workspace"
 PARTIAL = {"level": "partial", "needs": ["sandbox-network"], "reason": "Its gh calls need the network."}
 
 
@@ -72,7 +73,13 @@ def test_the_needs_follow_from_grants_start_hooks_tools_and_git() -> None:
     }
     assert runtime_support.frontmatter_needs([], False, tools=frozenset({"pdftotext", "gh"})) == {"sandbox-network"}
     assert runtime_support.frontmatter_needs([], False, git_subcommands=frozenset({"status"})) == set()
-    assert runtime_support.frontmatter_needs([], False, git_subcommands=frozenset({"fetch"})) == {"sandbox-network"}
+    assert runtime_support.frontmatter_needs([], False, git_subcommands=frozenset({"ls-remote"})) == {"sandbox-network"}
+    assert runtime_support.frontmatter_needs([], False, git_subcommands=frozenset({"commit"})) == {OUTSIDE}
+    assert runtime_support.frontmatter_needs([], False, git_subcommands=frozenset({"fetch"})) == {
+        "sandbox-network",
+        OUTSIDE,
+    }
+    assert runtime_support.frontmatter_needs([], False, writes_outside=True) == {OUTSIDE}
 
 
 @pytest.mark.parametrize(
@@ -141,25 +148,111 @@ def test_only_claude_code_offers_git_bash_and_the_declaration_follows() -> None:
 
 
 # A subcommand no literal names, recorded as the word that stands for it, may be any subcommand, one that reaches a
-# remote included; a subcommand a literal names reaches one only when it is one of NETWORK_GIT_SUBCOMMANDS.
+# remote or writes the repository included; a subcommand a literal names does either only when the catalogue lists it.
 @pytest.mark.parametrize(
-    ("subcommand", "reaches"),
+    ("subcommand", "reaches", "writes"),
     [
-        ("push", True),
-        ("ls-remote", True),
-        ("status", False),
-        ("rev-parse", False),
-        ("$sub", True),
-        ("${subcommand}", True),
-        ("<value>", True),
-        ("Push", True),
-        ("", True),
+        ("push", True, True),
+        ("pull", True, True),
+        ("ls-remote", True, False),
+        ("archive", True, False),
+        ("fetch-pack", True, True),
+        ("send-pack", True, False),
+        ("submodule", True, False),
+        # A new repository lands where the command names it, which the sandbox judges as any other folder.
+        ("clone", True, False),
+        ("init", False, False),
+        ("commit", False, True),
+        ("update-ref", False, True),
+        ("fast-import", False, True),
+        ("mktag", False, True),
+        ("mktree", False, True),
+        ("unpack-objects", False, True),
+        # Each reads alone and writes or reaches a remote with more words, which the readers do not record.
+        ("remote", False, False),
+        ("branch", False, False),
+        ("config", False, False),
+        ("status", False, False),
+        ("rev-parse", False, False),
+        ("$sub", True, True),
+        ("${subcommand}", True, True),
+        ("<value>", True, True),
+        ("Push", True, True),
+        ("", True, True),
     ],
 )
-def test_a_subcommand_no_literal_names_may_reach_a_remote(subcommand: str, reaches: bool) -> None:
+def test_a_subcommand_shows_what_it_may_reach_and_write(subcommand: str, reaches: bool, writes: bool) -> None:
     assert runtime_support.reaches_remote(subcommand) is reaches
+    assert runtime_support.writes_repository(subcommand) is writes
     needs = runtime_support.frontmatter_needs([], False, git_subcommands=frozenset({subcommand}))
-    assert needs == ({"sandbox-network"} if reaches else set())
+    assert needs == ({"sandbox-network"} if reaches else set()) | ({OUTSIDE} if writes else set())
+
+
+def test_codex_alone_withholds_a_write_outside_the_workspace() -> None:
+    assert OUTSIDE in runtime_support.CAPABILITIES
+    offered = {runtime for runtime, offers in runtime_support.RUNTIME_CAPABILITIES.items() if OUTSIDE in offers}
+    assert offered == {"claude-code", "copilot-cli"}
+    pointer = 'See "Writing outside the workspace" in docs/codex-support.md for the ways to allow the write.'
+    assert runtime_support.guide_pointer("codex", OUTSIDE) == pointer
+    assert runtime_support.declaration({OUTSIDE}) == {
+        "claude-code": "full",
+        "codex": {
+            "level": "partial",
+            "needs": [OUTSIDE],
+            "reason": f"{runtime_support.DEFAULT_REASONS[OUTSIDE]} {pointer}",
+        },
+        "copilot-cli": "full",
+    }
+
+
+STATES = 'WRITES_OUTSIDE_WORKSPACE = "the store, in the home folder"\n'
+
+
+@pytest.mark.parametrize(
+    ("modules", "found"),
+    [
+        pytest.param({"entry": STATES}, ["entry"], id="the script itself"),
+        pytest.param(
+            {"entry": "import a\n", "a": "from b import x\n", "b": STATES}, ["b"], id="through another module"
+        ),
+        pytest.param({"entry": "def f():\n    import b\n", "b": STATES}, ["b"], id="an import inside a function"),
+        pytest.param({"entry": "import a, b\n", "a": STATES, "b": STATES}, ["a", "b"], id="each module that states it"),
+        pytest.param({"entry": "import a\n", "a": "import entry\n"}, [], id="a cycle"),
+        pytest.param({"entry": "import json\n"}, [], id="a module no folder holds"),
+        pytest.param({"entry": "", "b": STATES}, [], id="a module it never imports"),
+        pytest.param({"entry": 'WRITES_OUTSIDE_WORKSPACE = ""\n'}, [], id="an empty statement"),
+        pytest.param({"entry": f"if True:\n    {STATES}"}, [], id="a statement below the top level"),
+    ],
+)
+def test_a_script_writes_outside_the_workspace_when_a_module_it_runs_with_states_it(
+    modules: dict[str, str], found: list[str]
+) -> None:
+    assert runtime_support.outside_writers(modules["entry"], "entry", modules.get) == found
+
+
+def test_a_module_that_does_not_parse_is_named_never_read_as_writing_nothing() -> None:
+    with pytest.raises(python_reader.PythonRefused, match=r"^a\.py: "):
+        runtime_support.outside_writers("import a\n", "entry", {"a": "def (\n"}.get)
+
+
+@pytest.mark.parametrize(
+    ("grants", "scripts"),
+    [
+        (['Bash(python -B "${CLAUDE_SKILL_DIR}/../core/scripts/run.py" *)'], [("core", "run.py")]),
+        (["Bash(${CLAUDE_SKILL_DIR}/../core/scripts/run.sh)", "Read"], [("core", "run.sh")]),
+        (
+            [
+                'Bash(python "${CLAUDE_SKILL_DIR}/../b/scripts/two.py" *)',
+                'PowerShell(python "${CLAUDE_SKILL_DIR}/../a/scripts/one.py" *)',
+                'Bash(python "${CLAUDE_SKILL_DIR}/../a/scripts/one.py" *)',
+            ],
+            [("a", "one.py"), ("b", "two.py")],
+        ),
+        (['Bash(python "${CLAUDE_SKILL_DIR}/scripts/run.py" *)', "Read(${CLAUDE_SKILL_DIR}/../core/notes.md)"], []),
+    ],
+)
+def test_the_scripts_of_a_sibling_skill_a_grant_runs(grants: list[str], scripts: list[tuple[str, str]]) -> None:
+    assert runtime_support.granted_sibling_scripts(grants) == scripts
 
 
 @pytest.mark.parametrize(

@@ -35,6 +35,7 @@ from skill_layout import (
     marketplace_problems,
     metadata_format_problems,
     output_placeholder_problems,
+    outside_write_problems,
     own_needs,
     plugin_tree_problems,
     repository_skill_name_problems,
@@ -791,6 +792,11 @@ class SkillLayoutFixtures(unittest.TestCase):
             "reads-git-locally": {"runtime_support": full},
             # A Python script's git call that reaches a remote needs it as a Bash script's does.
             "fetches-from-python": {"runtime_support": full},
+            # A module a script runs with that states a write outside the workspace, its own or a dependency's, needs
+            # what Codex's sandbox refuses; one the scripts never import does not.
+            "stores-in-the-home": {"runtime_support": full},
+            "stores-through-a-dependency": {"skill_deps": ["stores-in-the-home"], "runtime_support": full},
+            "never-imports-the-store": {"skill_deps": ["stores-in-the-home"], "runtime_support": full},
         }
         user_only_md = "---\nname: {0}\ndescription: d\ndisable-model-invocation: true\n---\n"
         plain_md = "---\nname: {0}\ndescription: d\n---\n"
@@ -822,6 +828,9 @@ class SkillLayoutFixtures(unittest.TestCase):
                     "skills/reads-git-locally/scripts/test_status.sh": 'git -C "$CLONE" fetch origin\n',
                     "skills/reads-git-locally/scripts/test_status.py": 'git(root, "fetch", "origin")\n',
                     "skills/fetches-from-python/scripts/update.py": 'services.git.run(["fetch", "origin"])\n',
+                    "skills/stores-in-the-home/scripts/store.py": 'WRITES_OUTSIDE_WORKSPACE = "the store"\n',
+                    "skills/stores-through-a-dependency/scripts/run.py": "import store\n",
+                    "skills/never-imports-the-store/scripts/run.py": "import json\n",
                 },
             )
             doc = '"Metadata" in docs/adding-a-skill.md'
@@ -831,9 +840,9 @@ class SkillLayoutFixtures(unittest.TestCase):
                     "deploy-meta/delegates.json declares copilot-cli needs agent-delegation, "
                     f"but copilot-cli lacks workflow; see {doc}",
                     "deploy-meta/fetches-from-python.json declares codex full, but codex lacks sandbox-network, "
-                    f"so it is partial or none; see {doc}",
+                    f"write-outside-workspace, so it is partial or none; see {doc}",
                     "deploy-meta/fetches.json declares codex full, but codex lacks sandbox-network, "
-                    f"so it is partial or none; see {doc}",
+                    f"write-outside-workspace, so it is partial or none; see {doc}",
                     "deploy-meta/guarded.json declares codex full, but codex lacks fail-closed-agent-hooks, "
                     f"so it is partial or none; see {doc}",
                     f"deploy-meta/hidden-full.json declares claude-code full, {hidden_rule}",
@@ -848,6 +857,10 @@ class SkillLayoutFixtures(unittest.TestCase):
                     f"so it is partial or none; see {doc}",
                     "deploy-meta/over-claims.json declares codex none, but codex offers everything the skill needs, "
                     f"so it is full; see {doc}",
+                    "deploy-meta/stores-in-the-home.json declares codex full, but codex lacks "
+                    f"write-outside-workspace, so it is partial or none; see {doc}",
+                    "deploy-meta/stores-through-a-dependency.json declares codex full, but codex lacks "
+                    f"write-outside-workspace, so it is partial or none; see {doc}",
                     f"deploy-meta/undeclared.json declares no runtime_support; see {doc}",
                     "deploy-meta/user-only-claimed-full.json declares copilot-cli full, but copilot-cli lacks "
                     f"user-only-start, so it is partial or none; see {doc}",
@@ -873,7 +886,9 @@ class SkillLayoutFixtures(unittest.TestCase):
                     ),
                     "deploy-meta/unguided.json": codex("It uses the Workflow tool.", ("workflow",)),
                     "deploy-meta/malformed.json": json.dumps({"runtime_support": {"codex": "full"}}),
-                    "docs/codex-support.md": "# Codex support\n\n## Network access\n\nProse.\n",
+                    "docs/codex-support.md": (
+                        "# Codex support\n\n## Network access\n\nProse.\n\n## Writing outside the workspace\n\nProse.\n"
+                    ),
                 },
             )
             self.assertEqual(
@@ -895,7 +910,7 @@ class SkillLayoutFixtures(unittest.TestCase):
             "could not measure: no readable deploy-meta declaration lacks a capability "
             "runtime_support.CAPABILITY_GUIDES names, so no reason was held to its guide"
         )
-        guide = "# Codex support\n\n## Network access\n\nProse.\n"
+        guide = "# Codex support\n\n## Network access\n\nProse.\n\n## Writing outside the workspace\n\nProse.\n"
         unguided = {"level": "partial", "needs": ["workflow"], "reason": "It uses the Workflow tool."}
         for files in (
             {"docs/codex-support.md": guide},
@@ -1706,6 +1721,73 @@ def test_a_skill_file_of_another_kind_is_named_so_never_as_no_skill_file(tmp_pat
         "skills/alpha/SKILL.md is not a file",
         "skills/beta holds no SKILL.md and source.json declares no such shared asset",
     ]
+
+
+HOME_IMPORT = "from executable_locator import absolute_home\n\n\n"
+HOME_READ = HOME_IMPORT + "def folder():\n    return absolute_home()\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "problems"),
+    [
+        pytest.param(HOME_READ + '\n\nWRITES_OUTSIDE_WORKSPACE = "the store"\n', [], id="a stated write"),
+        pytest.param(HOME_READ + '\n\nHOME_READS_ALLOWED = {"folder": "only read"}\n', [], id="a sanctioned read"),
+        pytest.param("import json\n", [], id="a module that never looks the home folder up"),
+        pytest.param(
+            HOME_READ,
+            [
+                "skills/alpha/scripts/run.py:5 finds the home folder, which Codex's sandbox lets no command write; "
+                "state what the module writes there in WRITES_OUTSIDE_WORKSPACE, or why it only reads in "
+                'HOME_READS_ALLOWED; see "Metadata" in docs/adding-a-skill.md'
+            ],
+            id="neither",
+        ),
+        pytest.param(
+            'import executable_locator as e\n\nHOME = e.absolute_home()\nHOME_READS_ALLOWED = {"folder": "read"}\n',
+            [
+                "skills/alpha/scripts/run.py:3 finds the home folder, which Codex's sandbox lets no command write; "
+                "state what the module writes there in WRITES_OUTSIDE_WORKSPACE, or why it only reads in "
+                'HOME_READS_ALLOWED; see "Metadata" in docs/adding-a-skill.md',
+                "skills/alpha/scripts/run.py: HOME_READS_ALLOWED allows folder, which holds nothing it sanctions; "
+                "remove the entry",
+            ],
+            id="an aliased module, and an entry for another scope",
+        ),
+        pytest.param(
+            HOME_READ + '\n\nWRITES_OUTSIDE_WORKSPACE = "a"\nHOME_READS_ALLOWED = {"folder": "only read"}\n',
+            [
+                "skills/alpha/scripts/run.py: HOME_READS_ALLOWED allows folder, which holds nothing it sanctions; "
+                "remove the entry"
+            ],
+            id="a read sanctioned in a module that states a write",
+        ),
+        *(
+            pytest.param(
+                text,
+                [
+                    "skills/alpha/scripts/run.py: WRITES_OUTSIDE_WORKSPACE must be one module-level assignment of a "
+                    "non-empty reason"
+                ],
+                id=name,
+            )
+            for name, text in {
+                "an empty statement": 'WRITES_OUTSIDE_WORKSPACE = ""\n',
+                "a statement inside a function": 'def f():\n    WRITES_OUTSIDE_WORKSPACE = "a"\n',
+                "a statement made twice": 'WRITES_OUTSIDE_WORKSPACE = "a"\nWRITES_OUTSIDE_WORKSPACE = "b"\n',
+            }.items()
+        ),
+    ],
+)
+def test_a_module_that_finds_the_home_folder_states_what_it_writes_there(
+    tmp_path: Path, text: str, problems: list[str]
+) -> None:
+    write_fixture_tree(tmp_path, {"skills/alpha/scripts/run.py": text, "skills/alpha/scripts/test_run.py": HOME_READ})
+    assert outside_write_problems(tmp_path) == problems
+
+
+def test_the_home_policy_cannot_pass_when_it_reads_no_script(tmp_path: Path) -> None:
+    (tmp_path / "skills").mkdir()
+    assert outside_write_problems(tmp_path) == ["could not measure: skills/ holds no Python script"]
 
 
 def test_a_capability_guide_of_another_kind_is_named_so_never_as_one_without_its_section(tmp_path: Path) -> None:

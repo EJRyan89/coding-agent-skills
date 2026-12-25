@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from module_assignments import assigned_names, sole_assignment
+from module_assignments import assigned_names, sole_assignment, stated_reason
 
 
 @pytest.mark.parametrize(
@@ -43,6 +43,25 @@ def test_a_statement_assigning_one_name_gives_the_name_and_its_value(source: str
 )
 def test_any_other_statement_assigns_no_one_name(source: str) -> None:
     assert sole_assignment(ast.parse(source).body[0]) is None
+
+
+@pytest.mark.parametrize(
+    ("source", "reason"),
+    [
+        pytest.param('A = "why"', "why", id="a plain assignment"),
+        pytest.param('A: str = "why"', "why", id="an annotated assignment"),
+        pytest.param('A = ("wh" "y")', "why", id="joined literals"),
+        pytest.param('B = "why"', None, id="another name"),
+        pytest.param('A = " "', None, id="a blank reason"),
+        pytest.param("A = 1", None, id="a value that is no text"),
+        pytest.param('A = f"{x}"', None, id="a value no literal gives"),
+        pytest.param('A = B = "why"', None, id="a chained assignment"),
+        pytest.param('A = "why"\nA += "."', None, id="a name bound twice"),
+        pytest.param('def f():\n    A = "why"', None, id="an assignment inside a function"),
+    ],
+)
+def test_a_module_states_a_reason_only_by_one_top_level_literal(source: str, reason: str | None) -> None:
+    assert stated_reason(ast.parse(source), "A") == reason
 
 
 @pytest.mark.parametrize(

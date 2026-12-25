@@ -953,6 +953,12 @@
       ]
     },
     {
+      "url": "https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/about-cloud-and-local-sandboxes",
+      "subject": "copilot-cli",
+      "governs": "sandboxes: the local sandbox, off by default, and where a command may write without it, as docs/copilot-support.md states it",
+      "read": []
+    },
+    {
       "url": "https://docs.github.com/en/copilot/concepts/customizations/lsp-servers",
       "subject": "copilot-cli",
       "governs": "language servers: the project's .github/lsp.json, which Copilot CLI loads ahead of plugins and the user's own",

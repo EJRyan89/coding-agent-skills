@@ -146,38 +146,42 @@ def both_needs(root: Path, scripts: dict[str, str]) -> tuple[set[str], set[str]]
     return printed_needs(skill_md), derived_needs(root, "alpha")
 
 
+# What a git subcommand that reaches a remote and writes the repository shows, as a push, a fetch, or one no literal
+# names does.
+REACHES_AND_WRITES = {"sandbox-network", "write-outside-workspace"}
+
 # The issue's forms: a git push in a Bash or PowerShell script, run directly, by Start-Process, behind a wrapper, or in
-# the script a shell or PowerShell start-up runs, needs network access in both derivations; one in a regression suite
-# or a comment needs none.
+# the script a shell or PowerShell start-up runs, needs network access and a write to .git in both derivations; one in
+# a regression suite or a comment needs none.
 GIT_SUBCOMMAND_SCRIPTS: tuple[tuple[str, str, set[str]], ...] = (
-    ("update.ps1", "git push origin\n", {"sandbox-network"}),
-    ("update.ps1", "Start-Process git -ArgumentList 'push', 'origin'\n", {"sandbox-network"}),
-    ("update.ps1", "& git.exe -C $root fetch\n", {"sandbox-network"}),
-    ("update.ps1", "Git push\n", {"sandbox-network"}),
-    ("update.ps1", "GIT.EXE fetch\n", {"sandbox-network"}),
-    ("update.sh", "Git push\n", {"sandbox-network"}),
-    ("update.ps1", "pwsh -NoProfile -Command 'git pull'\n", {"sandbox-network"}),
+    ("update.ps1", "git push origin\n", REACHES_AND_WRITES),
+    ("update.ps1", "Start-Process git -ArgumentList 'push', 'origin'\n", REACHES_AND_WRITES),
+    ("update.ps1", "& git.exe -C $root fetch\n", REACHES_AND_WRITES),
+    ("update.ps1", "Git push\n", REACHES_AND_WRITES),
+    ("update.ps1", "GIT.EXE fetch\n", REACHES_AND_WRITES),
+    ("update.sh", "Git push\n", REACHES_AND_WRITES),
+    ("update.ps1", "pwsh -NoProfile -Command 'git pull'\n", REACHES_AND_WRITES),
     ("update.ps1", "bash -c 'git ls-remote origin'\n", {"sandbox-network"}),
     ("update.ps1", "git status\n# git push\n", set()),
     ("update.PS1", "git clone $url\n", {"sandbox-network"}),
     ("test_update.ps1", "git push\n", set()),
-    ("update.sh", "git push origin\n", {"sandbox-network"}),
-    ("update.sh", "pwsh -c 'git push'\n", {"sandbox-network"}),
+    ("update.sh", "git push origin\n", REACHES_AND_WRITES),
+    ("update.sh", "pwsh -c 'git push'\n", REACHES_AND_WRITES),
     ("update.sh", "git status\n", set()),
     # A case item's or a function body's command, and git or a shell named by a path or with .exe.
-    ("update.sh", 'case "$x" in\n  up) git push ;;\nesac\n', {"sandbox-network"}),
-    ("update.sh", "f() { git push; }\n", {"sandbox-network"}),
-    ("update.sh", "/usr/bin/git push\n", {"sandbox-network"}),
-    ("update.sh", "git.exe push origin\n", {"sandbox-network"}),
-    ("update.sh", '/bin/bash -c "git push"\n', {"sandbox-network"}),
-    ("update.ps1", "& 'C:/Program Files/Git/cmd/git' push\n", {"sandbox-network"}),
+    ("update.sh", 'case "$x" in\n  up) git push ;;\nesac\n', REACHES_AND_WRITES),
+    ("update.sh", "f() { git push; }\n", REACHES_AND_WRITES),
+    ("update.sh", "/usr/bin/git push\n", REACHES_AND_WRITES),
+    ("update.sh", "git.exe push origin\n", REACHES_AND_WRITES),
+    ("update.sh", '/bin/bash -c "git push"\n', REACHES_AND_WRITES),
+    ("update.ps1", "& 'C:/Program Files/Git/cmd/git' push\n", REACHES_AND_WRITES),
     # A program only running names may be git running any subcommand, so both fail closed; a literal one is read.
-    ("update.ps1", "$git = 'git'; & $git push origin main\n", {"sandbox-network"}),
-    ("update.ps1", "\\Invoke-Expression 'git push origin main'\n", {"sandbox-network"}),
+    ("update.ps1", "$git = 'git'; & $git push origin main\n", REACHES_AND_WRITES),
+    ("update.ps1", "\\Invoke-Expression 'git push origin main'\n", REACHES_AND_WRITES),
     ("update.ps1", "& 'git' status\n", set()),
     # A function is the script's own only where it is defined at the script's top level before the call.
-    ("update.ps1", "git push origin main; function git { }\n", {"sandbox-network"}),
-    ("update.ps1", "if ($true) { function git { } }; git push origin main\n", {"sandbox-network"}),
+    ("update.ps1", "git push origin main; function git { }\n", REACHES_AND_WRITES),
+    ("update.ps1", "if ($true) { function git { } }; git push origin main\n", REACHES_AND_WRITES),
     ("update.ps1", "function git { }; git push origin main\n", set()),
 )
 
@@ -203,8 +207,8 @@ UNNAMED_SUBCOMMAND_SCRIPTS = (
 
 
 @pytest.mark.parametrize(("name", "text"), UNNAMED_SUBCOMMAND_SCRIPTS)
-def test_a_git_subcommand_no_literal_names_needs_network_access_in_both(tmp_path: Path, name: str, text: str) -> None:
-    assert both_needs(tmp_path, {name: text}) == ({"sandbox-network"}, {"sandbox-network"})
+def test_a_git_subcommand_no_literal_names_needs_the_same_in_both(tmp_path: Path, name: str, text: str) -> None:
+    assert both_needs(tmp_path, {name: text}) == (REACHES_AND_WRITES, REACHES_AND_WRITES)
 
 
 # Every wrapper form both readers' suites hold, as a fixture script, gives both derivations the same needs.
@@ -215,8 +219,8 @@ WRAPPED_GIT_PUSHES = (
 
 
 @pytest.mark.parametrize(("name", "text"), WRAPPED_GIT_PUSHES)
-def test_a_wrapped_git_push_needs_network_access_in_both(tmp_path: Path, name: str, text: str) -> None:
-    assert both_needs(tmp_path, {name: text + "\n"}) == ({"sandbox-network"}, {"sandbox-network"})
+def test_a_wrapped_git_push_needs_the_same_in_both(tmp_path: Path, name: str, text: str) -> None:
+    assert both_needs(tmp_path, {name: text + "\n"}) == (REACHES_AND_WRITES, REACHES_AND_WRITES)
 
 
 def test_validation_and_audit_skill_read_a_script_through_one_reader(
@@ -248,3 +252,29 @@ def test_a_grant_that_starts_bash_by_its_bare_name_needs_git_bash_in_both(tmp_pa
     )
     assert "git-bash" in printed_needs(skill_md)
     assert printed_needs(skill_md) == derived_needs(tmp_path, "alpha")
+
+
+STATES = 'WRITES_OUTSIDE_WORKSPACE = "the store, in the home folder"\n'
+
+
+def test_a_module_that_states_an_outside_write_needs_the_same_in_both(tmp_path: Path) -> None:
+    scripts = {"run.py": "import state\n", "state.py": STATES}
+    assert both_needs(tmp_path, scripts) == ({"write-outside-workspace"}, {"write-outside-workspace"})
+
+
+def test_a_sibling_s_script_a_grant_runs_needs_the_same_in_both(tmp_path: Path) -> None:
+    # As review-prs, which holds no script of its own and grants its core's: what the script runs, and what a module of
+    # a skill the sibling itself depends on states, are the granting skill's needs.
+    skill_md = fixture_skill(tmp_path, {})
+    grant = 'Bash({{PYTHON}} -B "${CLAUDE_SKILL_DIR}/../core/scripts/run.py" *)'
+    skill_md.write_text(
+        f"---\nname: alpha\ndescription: Runs.\nallowed-tools: [{grant!r}]\n---\nBody.\n", encoding="utf-8"
+    )
+    for name, text in {
+        "skills/core/scripts/run.py": 'import state\n\ngit(root, "ls-remote", "origin")\n',
+        "skills/base/scripts/state.py": STATES,
+        "deploy-meta/core.json": '{"skill_deps": ["base"]}\n',
+    }.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    assert printed_needs(skill_md) == derived_needs(tmp_path, "alpha") == REACHES_AND_WRITES
