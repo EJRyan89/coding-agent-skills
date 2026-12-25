@@ -1217,7 +1217,9 @@ class CrossSkillContractTests(unittest.TestCase):
         # A role whose result is valid while its reviewer still reads lines of its diff is running, not ready, and a
         # subagent that returned owing lines would otherwise hold the wait to the reviewer limit.
         self.assertIn(
-            "`READY <selector>` means every role of that run has a valid result and owes no line of its diff.", review
+            "`READY <selector>` means every role of that run has a valid result and owes no line of its diff, or its "
+            "reviewer has ended, whatever it left, which step 4 judges.",
+            review,
         )
         self.assertIn(
             "`OVERDUE <selector> <id> <seconds>s` means that role ran past the reviewer limit; step 4 retries it.",

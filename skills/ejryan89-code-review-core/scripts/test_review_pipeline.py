@@ -985,15 +985,15 @@ class GenericReviewTests(PipelineFixture):
         self.assertNotIn("Never read anything under", prompt, "no checkout is configured")
 
     def test_prepare_warns_when_the_session_runs_inside_the_checkout(self) -> None:
-        # Then the checkout's CLAUDE.md files and project memory load into every reviewer on every turn.
+        # Then a Claude Code reviewer starts with the git status of that working copy, not of the reviewed commit.
         previous = Path.cwd()
         os.chdir(self.checkout / "app")
         self.addCleanup(os.chdir, previous)
         code, out, err = self.run_main("prepare", "--pull", SELECTOR)
         self.assertEqual(0, code, err)
         self.assertIn(
-            f"NOTE {SELECTOR} This session runs inside {self.checkout}, so its CLAUDE.md files and project "
-            "memory load into every reviewer on every turn; start review sessions from a directory outside "
+            f"NOTE {SELECTOR} This session runs inside {self.checkout}, so a Claude Code reviewer starts with the git "
+            "status of that working copy, not of the commit it reviews; start review sessions from a directory outside "
             "the checkout.",
             out.splitlines(),
         )
