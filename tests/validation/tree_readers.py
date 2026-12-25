@@ -574,13 +574,14 @@ SHELL_SCRIPTS = frozenset({".sh", ".bash", ".ps1"})
 # it, with the bytes it promises: one of PROMISES.
 TREE_READERS: dict[str, dict[str, str]] = {
     # The files a range changes, by status; a fix's removed lines, a diff of its commit against its parent; and the
-    # names and subjects of a range's commits, a log's listing.
+    # names and messages of a range's commits, a log's listing; and an object's type.
     ".claude/skills/audit-repository/scripts/audit_repository.py": {
         "tracked_files": ENTRIES,
         "search_construct": COMMITTED,
         "changes": ENTRIES,
         "construct_of": COMMITTED,
         "merged_fixes": ENTRIES,
+        "member_commit": ENTRIES,
     },
     ".claude/skills/change-skill/scripts/change_skill.py": {"Tree.base": COMMITTED},
     # The pre-push statement sweep, which asks git grep, with no revision, which files of the working tree hold an old

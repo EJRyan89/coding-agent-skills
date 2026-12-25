@@ -508,10 +508,22 @@ def _github_releases(path: Path) -> object:
     )
 
 
+# A merge train's squash message: its title, then its body, which lists what it landed.
+TRAIN_MESSAGE = (
+    b"chore: merge train 3: land #7 and #8 (#9)\n\nTwo pull requests.\n\n## Changes\n\n"
+    b"- example/project#7 at `0123abcd`:\nfix: read the limit\n- example/project#8 at `4567cdef`: docs: a page\n"
+)
+
+
 def _briefs_marker(path: Path) -> object:
     if not audit_repository.names_directory(path, Path("briefs")):
         raise Refused("the marker does not name the briefs directory")
     return True
+
+
+def _train_members(path: Path) -> object:
+    title, _, body = text_of(path).partition("\n\n")
+    return audit_repository.train_members(title, body)
 
 
 def _frontmatter_value(path: Path) -> object:
@@ -554,6 +566,15 @@ READERS = [
         (REPOSITORY / audit_repository.RECORD_PATH).read_bytes(),
         _rotation,
         (audit_repository.AuditError,),
+    ),
+    Reader(
+        "audit_repository.train_members",
+        "text",
+        TRAIN_MESSAGE,
+        _train_members,
+        (audit_repository.AuditError, NotText),
+        accepts={"nul_bytes": "git refuses a commit message holding a NUL, so none reaches the reader"},
+        number=lambda digits: TRAIN_MESSAGE.replace(b"#7", b"#" + digits),
     ),
     Reader(
         "audit_repository.supported_runtimes",

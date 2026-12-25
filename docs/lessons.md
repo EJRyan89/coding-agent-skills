@@ -1424,6 +1424,7 @@ or removed fails validation until its pattern follows it.
   `tests/validation/python_checks.py::PythonChecksPolicies::test_every_process_starts_without_git_repository_variables`,
   `tests/tools/test_mutation_gate.py::test_a_mutant_on_a_continuation_line_runs_against_the_suite_that_executed_its_statement`,
   `.claude/skills/audit-repository/scripts/test_audit_repository.py::ReleaseTests::test_every_brief_carries_the_kinds_of_drift_and_the_report_template`,
+  `.claude/skills/audit-repository/scripts/test_audit_repository.py::TrainTests::test_a_train_s_fix_is_listed_with_its_own_diff_after_the_fixes_before_it`,
   `.claude/skills/review-repository/scripts/test_review_repository.py::ManifestTests::test_every_file_the_design_trust_model_names_reaches_the_trust_boundary_reviewer`,
   `skills/ejryan89-skill-core/scripts/test_runtime_support.py::test_a_python_git_call_names_its_subcommand`,
   `skills/ejryan89-skill-core/scripts/test_exit_calls.py::ExitCallTests::test_a_call_python_refuses_for_its_arguments_exits_1_and_any_other_reads_its_code_argument`,
@@ -1443,10 +1444,11 @@ or removed fails validation until its pattern follows it.
   is held to, which compares a list with itself; a second reader of a fact another module already reads, such as a
   module's own reader of relative imports, parser bindings, or exit calls beside the shared one, which drift apart;
   a `continue-on-error`, or another way to go on after an error, checked at a job but not at its steps; a reader of
-  an exit call's code that takes a keyword the call refuses.
+  an exit call's code that takes a keyword the call refuses; a reader of `main`'s history that takes each commit for
+  one pull request by its squash title, where a merge train's commit lands several.
 - **Examples:** #1366, #1598, #1678, #1722, #2260, #2352, #1884, which adds the check that holds a policy's scope
-  to its rule, #2315, whose resolver spellings the indirection policies refuse at the source, #2388, #2730, and
-  #2699
+  to its rule, #2315, whose resolver spellings the indirection policies refuse at the source, #2388, #2730, #2699, and
+  #4516
 
 ### A check pins the form it accepts when the forms it refuses are open
 
