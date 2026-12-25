@@ -40,6 +40,10 @@ BYTE_ORDER_MARK = (
 LATER_MARK = (
     "holds a byte-order mark on line {line}, which the scan would read as part of that line's term; save it without one"
 )
+OUTSIDE_ASCII = (
+    "holds a term with a character outside ASCII on line {line}, which git finds in its other case only under some"
+    " locales; list the whole ASCII part beside that character instead"
+)
 
 
 class RecordingClient(GitClient):
@@ -529,6 +533,49 @@ def test_a_list_the_scan_would_not_read_whole_is_refused_before_git_starts(
     client = RecordingClient()
     assert run(listed, repository, capsys, client) == (1, [f"FAILED the private-term list at {listed} {reason}"])
     assert client.calls == []
+
+
+@pytest.mark.parametrize(
+    ("content", "line"),
+    [
+        (b"caf\xc3\xa9\n", 1),
+        (b"alpha\n\n \ncaf\xc3\xa9 corp\ngamma\n", 4),
+        (b"alpha\r\n\xc3\x89QZV\r\n", 2),
+        (b"alpha\rgamma\r\xe2\x84\xaa", 3),
+    ],
+    ids=["only-term", "after-blank-lines", "crlf", "cr-only-last"],
+)
+def test_a_term_outside_ascii_is_refused_by_its_line_before_git_starts(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str], content: bytes, line: int
+) -> None:
+    listed = write_list(tmp_path, content)
+    client = RecordingClient()
+    refusal = f"FAILED the private-term list at {listed} {OUTSIDE_ASCII.format(line=line)}"
+    assert run(listed, repository, capsys, client) == (1, [refusal])
+    assert client.calls == []
+
+
+def test_whitespace_outside_ascii_around_a_term_is_no_part_of_it(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    listed = write_list(tmp_path, "\u00a0alpha\u3000\n".encode())
+    assert run(listed, repository, capsys) == (1, [ALPHA, "MATCHED"])
+
+
+@pytest.mark.parametrize("locale", ["C", "C.UTF-8", "en_US.UTF-8"])
+def test_the_ascii_part_the_refusal_asks_for_finds_the_name_in_either_case_under_every_locale(
+    tmp_path: Path,
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    locale: str,
+) -> None:
+    monkeypatch.setenv("LC_ALL", locale)
+    (repository / "names.txt").write_text("Caf\u00e9 one\nCAF\u00c9 two\ncafe three\n", encoding="utf-8")
+    commit_all(repository)
+    code, found = run(write_list(tmp_path, b"caf\n"), repository, capsys)
+    assert code == 1
+    assert [line.split(" ")[1] for line in found[:-1]] == ["names.txt:1", "names.txt:2"]
 
 
 def test_a_missing_list_is_refused_before_git_starts(
