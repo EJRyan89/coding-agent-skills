@@ -283,10 +283,12 @@ or removed fails validation until its pattern follows it.
   reaches the user. The step is one its reader can take from where the refusal reaches them.
 - **Why:** A refusal that names only what is wrong leaves its reader to guess the fix, a step inside the
   `ERROR:` line reads as part of the failure, and a step the refusal's own context rules out sends its reader to a fix
-  that changes nothing.
+  that changes nothing. A command a refusal prints is run as printed, so it works in the state refused, and it holds a
+  setting's name only when Bash and PowerShell both read every character of the name as written: no one quoting serves
+  both shells, so any other name is given in words, flattened, with no command.
 - **Use:** `deployer.errors:see_recovery`, `deployer.errors:DEBUG_HINT`, `deployer.source:COMPLETE_CHECKOUT`,
   `deployer.source:SOURCE_JSON_REMEDY`, `deployer.errors:SourceRefusal`, `deployer.source_ref:exported_refusals`,
-  `file_lock:refusal_step`
+  `file_lock:refusal_step`, `remote_url:setting_step`, `remote_url:several_urls`
 - **Guard:** `tests/validation/refusal_steps.py::RefusalStepPolicies::test_every_deployer_refusal_ends_with_a_step`,
   `tests/validation/refusal_steps.py::RefusalStepPolicies::test_no_deployer_suite_checks_a_refusal_and_its_step_apart`,
   `tests/deployer/test_remedies.py::RefusalStepTests`,
