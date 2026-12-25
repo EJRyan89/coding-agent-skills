@@ -1853,7 +1853,8 @@ def skill_command_problems(root: Path, known: set[str], standard: set[str]) -> l
         unread = sorted(name for name in [*used, *reached] if name.startswith(UNREAD_PROGRAM))
         problems += [
             f"skill {skill} runs a program it names by `{name.removeprefix(UNREAD_PROGRAM)}`, which the policy cannot "
-            f"read; name the program with a literal; see {COMMANDS_DOC}"
+            f"read; name the program with a literal, or, where an option or an awk program starts it, declare it and "
+            f"run it as a command of its own, or move the work to a tested script; see {COMMANDS_DOC}"
             for name in dict.fromkeys(unread)
         ]
         used -= set(unread)

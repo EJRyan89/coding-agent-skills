@@ -1914,6 +1914,12 @@ class SkillScriptsFixtures(unittest.TestCase):
 
     def test_shell_command_extraction_marks_a_program_it_cannot_read(self) -> None:
         self.assertIn(f"{UNREAD_PROGRAM}$tool", shell_commands('xargs "$tool" foo'))
+        self.assertEqual({"tar", f"{UNREAD_PROGRAM}tar -I"}, shell_commands("tar -I zstd -xf a"))
+        self.assertEqual(
+            {"sort", f"{UNREAD_PROGRAM}sort --compress-program"}, shell_commands("sort --compress-program=x")
+        )
+        started = f"{UNREAD_PROGRAM}awk may start a program through system()"
+        self.assertEqual({"awk", started}, shell_commands("awk 'BEGIN { system(\"x\") }'"))
 
     def test_the_running_bash_s_own_variable_as_the_program_word_is_read_as_bash(self) -> None:
         # Bash sets BASH itself to the bash that runs the script, whatever the environment holds, so the word alone,
@@ -2643,7 +2649,8 @@ class SkillScriptsFixtures(unittest.TestCase):
             self.assertEqual(
                 [
                     "skill beta runs a program it names by `$env:TOOL`, which the policy cannot read; name the "
-                    f"program with a literal; see {doc}",
+                    "program with a literal, or, where an option or an awk program starts it, declare it and run it "
+                    f"as a command of its own, or move the work to a tested script; see {doc}",
                     "skill beta runs copilot without declaring it in tools",
                     "skill beta runs dotnet-format without declaring it in tools",
                     f"skill beta runs Invoke-ScriptAnalyzer, which a standard install lacks; see {doc}",

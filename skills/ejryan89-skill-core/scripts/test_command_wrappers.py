@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from command_wrappers import (
     COMMAND_WRAPPERS,
     FIND_COMMANDS,
+    UNREAD_PART,
     UNREAD_PROGRAM,
     find_actions,
     shell_script_index,
@@ -21,6 +22,7 @@ from command_wrappers import (
     wrapper_name,
 )
 from option_reader import option_table
+from powershell_commands import UNREAD_WORD
 
 
 def test_the_catalogue_names_each_wrapper_and_find_s_actions() -> None:
@@ -155,6 +157,106 @@ def test_unwrapped_reads_past_a_wrapper_to_the_command_it_runs(words: list[str],
 )
 def test_an_option_the_table_does_not_settle_leaves_the_program_unread(words: list[str], unread: str) -> None:
     assert unwrapped(words) == [f"{UNREAD_PROGRAM}{unread}"]
+
+
+SYSTEM = "awk may start a program through system()"
+PIPE = "awk may start a program through a pipe"
+UNSETTLED = "awk may start a program in text whose reading is in doubt"
+
+
+@pytest.mark.parametrize(
+    ("words", "unread"),
+    [
+        (["tar", "--use-compress-program=git push", "-cf", "a", "b"], "tar --use-compress-program"),
+        (["tar", "--use-compress-program", "git push", "-cf", "a", "b"], "tar --use-compress-program"),
+        (["tar", "-xf", "a", "--use-comp=zstd"], "tar --use-comp"),
+        (["tar", "-I", "zstd", "-cf", "a", "b"], "tar -I"),
+        (["tar", "-Izstd", "-cf", "a", "b"], "tar -I"),
+        (["tar", "-cIf", "zstd", "a", "b"], "tar -I"),
+        # The old spelling, a first word of letters with no dash, whose values are the words after it.
+        (["tar", "cfI", "a", "zstd", "b"], "tar I"),
+        (["tar", "-xf", "a", "--to-command=git push"], "tar --to-command"),
+        (["tar", "-xf", "a", "--checkpoint=1", "--checkpoint-action=exec=git push"], "tar --checkpoint-action"),
+        (["tar", "-xf", "a", "--info-script=x"], "tar --info-script"),
+        (["tar", "-xf", "a", "--new-volume-script=x"], "tar --new-volume-script"),
+        (["tar", "-xMF", "x"], "tar -F"),
+        (["tar", "-xf", "h:a", "--rsh-command=x"], "tar --rsh-command"),
+        (["tar", "-xf", "h:a", "--rmt-command=x"], "tar --rmt-command"),
+        (["sort", "-S", "1", "--compress-program=git push"], "sort --compress-program"),
+        (["sort", "f", "--comp", "x"], "sort --comp"),
+        (["awk", 'BEGIN{system("git push")}'], SYSTEM),
+        (["awk", "-F", ":", "-vx=1", "--", 'BEGIN { system ("git push") }'], SYSTEM),
+        (["awk", '{ print | "git push" }'], PIPE),
+        (["awk", '"git fetch" | getline x'], PIPE),
+        (["awk", 'BEGIN { "git fetch" |& getline }'], PIPE),
+        (["awk", 'BEGIN { f = "system"; @f("git push") }'], "awk may start a program through gawk's @"),
+        # A quote in a regular expression opens no string, and one in a string or a comment none either, so none hides
+        # the call after it.
+        (["awk", '/"/ { system("git push") } /"/'], SYSTEM),
+        (["awk", '{ sub(/["]/, ""); system("git push " "") }'], SYSTEM),
+        (["awk", '# a "\n{ system("git push") } # "'], SYSTEM),
+        (["awk", '{ x = "\\\\"; system("git push"); y = "" }'], SYSTEM),
+        # A division is none either, and a line a backslash continues is one line.
+        (["awk", '{ x = $1 / 2; print | "git push"; y = 1 / 2 }'], PIPE),
+        (["awk", '{ x = $1 \\\n / 2; print | "git push"; y = 1 / 2 }'], PIPE),
+        # Where a slash may open a regular expression or divide, or text opens and does not close, nothing is settled.
+        (["awk", '{ x++ / 2; print "|"; y = 1 / 2 }'], UNSETTLED),
+        (["awk", '{ if (x) /"/ ; system("git push") }'], UNSETTLED),
+        (["awk", '/[/]/ { print "|" }'], UNSETTLED),
+        (["awk", '{ print "| }'], UNSETTLED),
+        (["awk", f"{{ print {UNREAD_PART} }}"], "awk runs a program only running settles"),
+        # A PowerShell command's word no literal holds, as powershell_commands writes it.
+        (["awk", UNREAD_WORD], "awk runs a program only running settles"),
+        # The program -f names is a file no reader reads, and an option but -F and -v is one of a build's own.
+        (["awk", "-f", "run.awk", "f"], "awk -f"),
+        (["awk", "--file=run.awk"], "awk --file"),
+        (["awk", "-F:", "-e", "x"], "awk -e"),
+        (["/usr/bin/tar", "-I", "zstd"], "/usr/bin/tar -I"),
+        (["gtar", "-I", "zstd"], "gtar -I"),
+        (["bsdtar", "--use-compress-program", "x"], "bsdtar --use-compress-program"),
+        (["gsort", "--compress-program=x"], "gsort --compress-program"),
+        (["gawk", 'BEGIN{system("x")}'], "gawk may start a program through system()"),
+        (["mawk", 'BEGIN{system("x")}'], "mawk may start a program through system()"),
+        (["nawk", 'BEGIN{system("x")}'], "nawk may start a program through system()"),
+    ],
+)
+def test_a_use_of_tar_sort_or_awk_that_may_start_a_program_leaves_it_unread(words: list[str], unread: str) -> None:
+    assert unwrapped(words) == [f"{UNREAD_PROGRAM}{unread}"]
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["tar"],
+        ["tar", "-x", "-f", "-", "-C", "folder"],
+        ["tar", "-czf", "I.tgz", "-CFolder", "Images"],
+        ["tar", "-cfI", "Images"],
+        ["tar", "xzf", "I.tgz"],
+        ["tar", "--extract", "--to-stdout", "--checkpoint=9", "--file=a"],
+        ["tar", "-cf", "a", "--", "-I", "--to-command"],
+        ["sort"],
+        ["sort", "-u", "--check", "f"],
+        ["sort", "--", "--compress-program"],
+        ["awk"],
+        ["awk", "-F"],
+        ["awk", "--"],
+        ["awk", "-F", "\\t", '$2 != "deploy.py"'],
+        ["awk", "-F|", "-v", "x=1", '$1 ~ /a|b/ || $2 { print "x|y" } # a | b'],
+        ["awk", 'BEGIN { for (n in ENVIRON) if (n ~ /^GIT_(TRACE|DIR)[|"]/) print n }'],
+        ["awk", "{ print $1 / 2, systems }", "a|b", "-f"],
+        # A slash whose reading is in doubt matters only in a program that holds what may start another.
+        ["awk", "{ if (x || (a + b) / 2) print }"],
+        ["awk", 'function f(x) { return /a|b/ }\n/c|d/ && !/e|f/ { print "system(" }'],
+    ],
+)
+def test_a_use_of_tar_sort_or_awk_that_starts_no_program_runs_nothing_more(words: list[str]) -> None:
+    assert unwrapped(words) == []
+
+
+def test_an_awk_program_built_to_make_the_reading_retry_costs_one_pass() -> None:
+    # Each bracket reads two ways, and the line ends before the regular expression closes, so a pattern that retried
+    # would not finish.
+    assert unwrapped(["awk", "/" + "[^a]" * 5000 + "\n|"]) == [f"{UNREAD_PROGRAM}{UNSETTLED}"]
 
 
 # A wrapper a package manager installs under a g or u prefix, as Homebrew installs GNU's coreutils and findutils and the

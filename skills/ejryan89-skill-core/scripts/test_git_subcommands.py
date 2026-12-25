@@ -545,6 +545,9 @@ def test_a_glob_or_brace_word_is_read_as_one_the_text_does_not_settle(script: st
     [
         ("timeout --sig TERM 5 git push", {UNREAD_WORD}),
         ("gtimeout --sig TERM 5 git push", {UNREAD_WORD}),
+        ("tar --use-compress-program='git push' -cf a b", {UNREAD_WORD}),
+        ("env awk 'BEGIN { system(\"git push\") }'", {UNREAD_WORD}),
+        ("tar -xf a | awk '/x|y/' | sort -u", set()),
         ("source lib.sh", {UNREAD_WORD}),
         (". lib.sh", {UNREAD_WORD}),
         ("printf -v 'a[$(git push)]' x", {UNREAD_WORD}),
