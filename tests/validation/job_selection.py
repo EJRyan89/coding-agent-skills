@@ -24,7 +24,14 @@ from job_pool import COMMAND_TIMEOUT_SECONDS, NEAR_LIMIT_SECONDS, UNSPLIT_SUITE_
 from path_containment import posix_within
 from python_checks import static_format_check, static_lint_check, type_check_jobs
 from shell_targets import static_markdown_shell_check, static_powershell_check, static_shell_check
-from suite_discovery import FIXTURE_ROOT, MAXIMUM_SHARDS, policy_module_files, regression_suites, suite_jobs
+from suite_discovery import (
+    FIXTURE_ROOT,
+    RECORDED_TEST_SECONDS,
+    policy_module_files,
+    regression_suites,
+    shorter_process_advice,
+    suite_jobs,
+)
 from type_check_roots import DEVELOPMENT_DEPENDENCIES, PYTHON_CHECK_FILES, REPOSITORY_SKILLS
 from validation_notes import note_line
 from validation_support import REPOSITORY_ROOT, UnreadablePython, parse_python, relative, repository_files
@@ -680,21 +687,12 @@ def stale_job_seconds_problems(
     ]
 
 
-def _shorter_process(count: int) -> str:
-    """What shortens the slowest process of a suite dealt in `count` shards, for shard_time_problems' refusal."""
-    if count == 1:
-        return "Move part of it to a suite of its own, since no shard count splits a suite that runs in one process"
-    if count < MAXIMUM_SHARDS:
-        return (
-            "Split its slowest test, or record its seconds in RECORDED_TEST_SECONDS, which gives it a shard of its own"
-        )
-    return "Split its slowest test, or raise MAXIMUM_SHARDS"
-
-
 def shard_time_problems(
     shards: Mapping[str, int],
     seconds: Mapping[str, Mapping[str, float]],
     slowest: Mapping[str, Mapping[str, float]],
+    root: Path = REPOSITORY_ROOT,
+    recorded: Mapping[str, Mapping[str, float]] = RECORDED_TEST_SECONDS,
 ) -> tuple[list[str], list[str]]:
     """Report each suite of `shards`, which gives each suite's shard count, whose slowest process took more than
     NEAR_LIMIT_SECONDS on a platform: its slowest shard, or the whole suite when it runs in one process. Then name
@@ -710,10 +708,11 @@ def shard_time_problems(
                 lacking.append(platform)
             elif measured > NEAR_LIMIT_SECONDS:
                 named = suite if count == 1 else f"{suite}'s slowest shard"
+                advice = shorter_process_advice(root / suite, recorded.get(suite, {}))
                 problems.append(
                     f"{JOB_SECONDS.name} records {named} at {measured} seconds on {platform}, past "
                     f"{NEAR_LIMIT_SECONDS} of the {COMMAND_TIMEOUT_SECONDS} a job may run, so a slow runner can end "
-                    f"it. {_shorter_process(count)}. Then remove this entry, which the next record measures again"
+                    f"it. {advice}. Then remove this entry, which the next record measures again"
                 )
         if lacking:
             unmeasured.append(f"{suite} on {', '.join(lacking)}")

@@ -115,8 +115,8 @@ MAXIMUM_SHARDS = 18
 # collects only as its cases; any other test counts as one. The suite gets shards for its total, and conftest.py deals
 # the heaviest test first onto the lightest shard, so a recorded test runs on a shard of its own instead of lengthening
 # a shared one, as long as the suite's other tests fit on its other shards; recorded_shard_problems holds that, which
-# can fail once a suite outgrows MAXIMUM_SHARDS. Measured on 2026-10-08 on a 24-CPU Windows machine, each test run
-# alone.
+# can fail once a suite outgrows MAXIMUM_SHARDS, or for a test whose seconds are about what a shard's other tests take.
+# Measured on 2026-10-08 on a 24-CPU Windows machine, each test run alone.
 RECORDED_TEST_SECONDS: dict[str, dict[str, float]] = {
     "skills/ejryan89-code-review-core/scripts/test_adversarial_inputs.py": {
         # Writes and reads back a path at this machine's limit, which with long paths enabled is 32,507 units.
@@ -281,10 +281,30 @@ def defined_test_count(suite: Path) -> int:
 def shard_count(suite: Path, recorded: Mapping[str, float] | None = None) -> int:
     """A suite's shards: one per TESTS_PER_SHARD of its cost, up to MAXIMUM_SHARDS, and never more than the tests it
     defines, since a shard dealt no test collects none, which pytest fails."""
+    return min(MAXIMUM_SHARDS, uncapped_shard_count(suite, recorded or {}))
+
+
+def uncapped_shard_count(suite: Path, recorded: Mapping[str, float]) -> int:
+    """The shards shard_count would give a suite were there no MAXIMUM_SHARDS."""
     if suite.suffix.casefold() != ".py":
         return 1
-    cost = int(suite_cost(suite, recorded or {})) // TESTS_PER_SHARD
-    return max(1, min(MAXIMUM_SHARDS, defined_test_count(suite), cost))
+    return max(1, min(defined_test_count(suite), int(suite_cost(suite, recorded)) // TESTS_PER_SHARD))
+
+
+def shorter_process_advice(suite: Path, recorded: Mapping[str, float], *, shared: bool = False) -> str:
+    """The step that shortens a suite's slowest process or, when `shared`, that parts one of its `recorded` tests from
+    the tests it shares a shard with."""
+    tests = defined_test_count(suite) if suite.suffix.casefold() == ".py" else 1
+    shards = uncapped_shard_count(suite, recorded)
+    if tests == 1:
+        return "Move part of it to a suite of its own, since no shard count splits a shell suite or a single test"
+    if shards > MAXIMUM_SHARDS:
+        return "Split its slowest test, raise MAXIMUM_SHARDS, or move part of it to a suite of its own"
+    if shards == tests:
+        return "Split its slowest test, since each of its tests already runs on a shard of its own"
+    if shared:
+        return "Remove the test's recorded seconds, which are too few to give it a shard of its own"
+    return "Split its slowest test, or record its seconds in RECORDED_TEST_SECONDS, which gives it a shard of its own"
 
 
 def shard_options(index: int, count: int, recorded: Mapping[str, float]) -> list[str]:
@@ -453,8 +473,8 @@ def recorded_shard_problems(
     """Report a recorded test that conftest.py would deal onto a shard beside another test.
 
     The heaviest test goes first onto an empty shard, and another test joins it only once every other shard carries as
-    much. Below MAXIMUM_SHARDS a suite's shard count grows with its tests, so the others fit around a recorded test; at
-    the cap a growing suite fills them, and the recorded test would lengthen a shared shard again.
+    much. That happens once a suite outgrows MAXIMUM_SHARDS, or when the test's seconds are about what a shard's other
+    tests take.
     """
     problems: list[str] = []
     for name, seconds in recorded.items():
@@ -467,8 +487,7 @@ def recorded_shard_problems(
             continue
         shards = deal(defined, shard_count(path, seconds), seconds)
         problems.extend(
-            f"{name} deals {test} onto a shard beside other tests, since the suite fills its "
-            f"{MAXIMUM_SHARDS} shards; raise MAXIMUM_SHARDS or split the suite"
+            f"{name} deals {test} onto a shard beside other tests. {shorter_process_advice(path, seconds, shared=True)}"
             for test in sorted(set(seconds) & set(shards))
             if list(shards.values()).count(shards[test]) > 1
         )
@@ -2496,7 +2515,7 @@ class SuiteDiscoveryPolicies(unittest.TestCase):
         # would pass as having none.
         known = {
             "tests/test_conftest.py:120",
-            "tests/validation/test_suite_discovery.py:75",
+            "tests/validation/test_suite_discovery.py:76",
             "tests/validation/test_job_pool.py:620",
             "tests/tools/test_python_diagnostics.py:125",
             "tests/tools/test_python_diagnostics.py:177",

@@ -67,7 +67,7 @@ from job_selection import (
 )
 from suite_discovery import regression_suites
 from suite_names import is_suite_name
-from validation_support import REPOSITORY_ROOT, relative, repository_files
+from validation_support import REPOSITORY_ROOT, relative, repository_files, write_fixture_tree
 
 from deployer import platform_support
 from tools import release_notes
@@ -403,6 +403,17 @@ class JobSecondsFixtures(unittest.TestCase):
             "tests/test_whole.sh": 1,
             "tests/test_brief.sh": 1,
         }
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        write_fixture_tree(
+            root,
+            {
+                "tests/test_capped.py": "".join(f"def test_{number}(): ...\n" for number in range(200)),
+                "tests/test_near.py": "".join(f"def test_{number}(): ...\n" for number in range(72)),
+                "tests/test_whole.sh": "true\n",
+            },
+        )
         seconds = {
             "Windows": {
                 "tests/test_capped.py": 9000.0,
@@ -428,18 +439,30 @@ class JobSecondsFixtures(unittest.TestCase):
         self.assertEqual(
             (
                 [
-                    # Only a suite at the cap gains a shard when the cap is raised.
                     f"job_seconds.json records tests/test_capped.py's slowest shard at 800.0 {past}. Split its slowest "
-                    f"test, or raise MAXIMUM_SHARDS. {then}",
+                    f"test, raise MAXIMUM_SHARDS, or move part of it to a suite of its own. {then}",
                     f"job_seconds.json records tests/test_near.py's slowest shard at 720.1 {past}. Split its slowest "
                     f"test, or record its seconds in RECORDED_TEST_SECONDS, which gives it a shard of its own. {then}",
                     f"job_seconds.json records tests/test_whole.sh at 720.1 {past}. Move part of it to a suite of its "
-                    f"own, since no shard count splits a suite that runs in one process. {then}",
+                    f"own, since no shard count splits a shell suite or a single test. {then}",
                 ],
                 [],
             ),
-            shard_time_problems(shards, seconds, slowest),
+            shard_time_problems(shards, seconds, slowest, root),
         )
+
+    def test_a_suite_s_recorded_tests_decide_the_step_its_refusal_names(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(root, {"tests/test_a.py": "def test_one(): ...\ndef test_two(): ...\n"})
+            for recorded, count, step in (
+                ({}, 1, "or record its seconds in RECORDED_TEST_SECONDS"),
+                ({"tests/test_a.py": {"test_one": 800.0}}, 2, "since each of its tests already runs on a shard"),
+            ):
+                table = {"Windows": {"tests/test_a.py": 800.0}}
+                with self.subTest(count=count):
+                    problems, _ = shard_time_problems({"tests/test_a.py": count}, table, table, root, recorded)
+                    self.assertEqual([True], [step in problem for problem in problems])
 
     def test_a_suite_with_no_measured_process_is_named_as_skipped_and_never_refused_by_its_total(self) -> None:
         # A suite's seconds are its shards' total, which says nothing of one shard's: a suite dealt in shards since the
@@ -465,11 +488,13 @@ class JobSecondsFixtures(unittest.TestCase):
     def test_a_suite_dealt_whole_since_the_record_is_held_to_its_total_and_never_to_an_old_shard(self) -> None:
         # One process now runs what the shards ran between them.
         for total, shard, refused in ((1500.0, 100.0, True), (90.0, 800.0, False)):
-            with self.subTest(total=total):
+            with self.subTest(total=total), tempfile.TemporaryDirectory() as temporary:
+                write_fixture_tree(Path(temporary), {"tests/test_a.py": "def test_one(): ...\n"})
                 problems, skipped = shard_time_problems(
                     {"tests/test_a.py": 1},
                     {"Windows": {"tests/test_a.py": total}},
                     {"Windows": {"tests/test_a.py": shard}},
+                    Path(temporary),
                 )
                 self.assertEqual((refused, []), (bool(problems), skipped))
                 if refused:
