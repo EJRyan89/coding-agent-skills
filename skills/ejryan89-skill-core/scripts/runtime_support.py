@@ -73,46 +73,93 @@ NETWORK_TOOLS = frozenset({"gh", "copilot"})
 # python_git_subcommands, needs sandbox-network as a network tool's does. `remote` is left out: `git remote get-url` and
 # its like read the configuration alone, and a reader records the subcommand without the words after it.
 NETWORK_GIT_SUBCOMMANDS = frozenset(
-    {"archive", "clone", "fetch", "fetch-pack", "ls-remote", "pull", "push", "send-pack", "submodule"}
+    {
+        "archive",
+        "backfill",
+        "clone",
+        "cvsimport",
+        "fetch",
+        "fetch-pack",
+        "http-fetch",
+        "http-push",
+        "imap-send",
+        "ls-remote",
+        "p4",
+        "pull",
+        "push",
+        "request-pull",
+        "send-email",
+        "send-pack",
+        "submodule",
+        "subtree",
+        "svn",
+    }
 )
 # The git subcommands that write the repository they run in, its refs, index, or objects, so a skill whose script runs
 # one needs write-outside-workspace. A subcommand that only reads in one form and writes in another, such as `branch`,
-# `config`, `remote`, or `worktree`, is left out for the reason `remote` is above, and `clone` and `init` make a new
-# repository where the command names it, which a sandbox judges as it does any other folder.
+# `config`, `notes`, `remote`, `stash`, `tag`, or `worktree`, is left out for the reason `remote` is above, and `clone`
+# and `init` make a new repository where the command names it, which a sandbox judges as it does any other folder.
 REPOSITORY_WRITE_SUBCOMMANDS = frozenset(
     {
         "add",
         "am",
+        "archimport",
+        "backfill",
         "checkout",
         "cherry-pick",
+        "citool",
         "commit",
         "commit-tree",
+        "cvsimport",
         "fast-import",
         "fetch",
         "fetch-pack",
+        "filter-branch",
         "gc",
+        "history",
+        "http-fetch",
+        "index-pack",
+        "instaweb",
         "merge",
+        "merge-octopus",
+        "merge-one-file",
+        "merge-recursive",
+        "merge-recursive-ours",
+        "merge-recursive-theirs",
+        "merge-resolve",
+        "merge-subtree",
+        "mergetool",
         "mktag",
         "mktree",
         "mv",
         "pack-refs",
         "prune",
+        "prune-packed",
         "pull",
         "push",
+        "quiltimport",
         "read-tree",
         "rebase",
+        "receive-pack",
         "repack",
+        "replay",
         "reset",
         "restore",
         "revert",
         "rm",
+        "stage",
+        "subtree",
         "switch",
         "unpack-objects",
         "update-index",
         "update-ref",
+        "update-server-info",
         "write-tree",
     }
 )
+# A shell grant whose command starts git, with the words after the program, which name the subcommand past git's own
+# options as a script's do. A legacy `:*` ends a word as a space does.
+GIT_GRANT = re.compile(r"(?:Bash|PowerShell)\(git(?:\.exe)?[\s:](.*)\)", re.IGNORECASE | re.DOTALL)
 # The module-level string by which a skill's module states what it writes outside the workspace, and where, so a skill
 # whose script runs with the module needs write-outside-workspace. The module that owns the store states it, and
 # repository validation holds each one that looks the home folder up to state it or to say why it only reads there.
@@ -255,15 +302,19 @@ def frontmatter_needs(
     """The capabilities a skill's frontmatter, metadata, and scripts show it needs: its allowed-tools grants, a shell
     grant that starts bash by its bare name among them, user-only start, for a skill that grants Agent and starts an
     agent whose definition declares hooks, those hooks, for a skill that declares a network tool among its tools,
-    required or optional, or whose scripts run a git subcommand that may reach a remote, as reaches_remote reads it,
-    network access, and, for a skill whose scripts run one that may write the repository, as writes_repository reads
-    it, or a module outside_writers finds, as `writes_outside` says, a write outside the workspace."""
+    required or optional, or whose scripts or grants run a git subcommand that may reach a remote, as reaches_remote
+    reads it, network access, and, for a skill whose scripts or grants run one that may write the repository, as
+    writes_repository reads it, or a module outside_writers finds, as `writes_outside` says, a write outside the
+    workspace."""
     entries = allowed_entries(allowed_tools)
     needs = {CAPABILITY_GRANTS[name] for name, _ in entries if name in CAPABILITY_GRANTS}
     if any(BARE_BASH_GRANT.match(entry_text(name, pattern)) for name, pattern in entries):
         needs.add("git-bash")
     if starts_hooked_agent and "agent-delegation" in needs:
         needs.add("fail-closed-agent-hooks")
+    started = [GIT_GRANT.fullmatch(entry_text(name, pattern)) for name, pattern in entries]
+    granted = {git_client.subcommand(re.split(r"[\s:]+", grant[1].strip())) for grant in started if grant}
+    git_subcommands |= {subcommand for subcommand in granted if subcommand is not None}
     if tools & NETWORK_TOOLS or any(reaches_remote(subcommand) for subcommand in git_subcommands):
         needs.add("sandbox-network")
     if writes_outside or any(writes_repository(subcommand) for subcommand in git_subcommands):

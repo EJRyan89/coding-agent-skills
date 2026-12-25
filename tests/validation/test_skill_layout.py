@@ -797,6 +797,12 @@ class SkillLayoutFixtures(unittest.TestCase):
             "stores-in-the-home": {"runtime_support": full},
             "stores-through-a-dependency": {"skill_deps": ["stores-in-the-home"], "runtime_support": full},
             "never-imports-the-store": {"skill_deps": ["stores-in-the-home"], "runtime_support": full},
+            # A script's suffix is read in any case.
+            "stores-from-a-capital-suffix": {"runtime_support": full},
+            # A git command only a grant names needs what a script's does, and a sibling's script that is not there
+            # shows nothing.
+            "commits-by-a-grant": {"runtime_support": full},
+            "grants-a-missing-script": {"runtime_support": full},
         }
         user_only_md = "---\nname: {0}\ndescription: d\ndisable-model-invocation: true\n---\n"
         plain_md = "---\nname: {0}\ndescription: d\n---\n"
@@ -808,6 +814,11 @@ class SkillLayoutFixtures(unittest.TestCase):
             "invoker": invoker_md,
             "guarded": '---\nname: {0}\ndescription: d\nallowed-tools: ["Agent"]\n---\nStart `guarded-reviewer`.\n',
             "mentions-agent": plain_md + "Never start `guarded-reviewer`.\n",
+            "commits-by-a-grant": '---\nname: {0}\ndescription: d\nallowed-tools: ["Bash(git commit *)"]\n---\n',
+            "grants-a-missing-script": (
+                "---\nname: {0}\ndescription: d\nallowed-tools:\n"
+                "  - 'Bash(python \"${{CLAUDE_SKILL_DIR}}/../stores-in-the-home/scripts/gone.py\" *)'\n---\n"
+            ),
         }
         hooked_agent = "---\nname: guarded-reviewer\ndescription: d\nhooks:\n  PreToolUse:\n    - matcher: Bash\n---\n"
         with tempfile.TemporaryDirectory() as temporary:
@@ -831,12 +842,15 @@ class SkillLayoutFixtures(unittest.TestCase):
                     "skills/stores-in-the-home/scripts/store.py": 'WRITES_OUTSIDE_WORKSPACE = "the store"\n',
                     "skills/stores-through-a-dependency/scripts/run.py": "import store\n",
                     "skills/never-imports-the-store/scripts/run.py": "import json\n",
+                    "skills/stores-from-a-capital-suffix/scripts/store.PY": 'WRITES_OUTSIDE_WORKSPACE = "the store"\n',
                 },
             )
             doc = '"Metadata" in docs/adding-a-skill.md'
             hidden_rule = "but a hidden skill is none on every runtime"
             self.assertEqual(
                 [
+                    "deploy-meta/commits-by-a-grant.json declares codex full, but codex lacks "
+                    f"write-outside-workspace, so it is partial or none; see {doc}",
                     "deploy-meta/delegates.json declares copilot-cli needs agent-delegation, "
                     f"but copilot-cli lacks workflow; see {doc}",
                     "deploy-meta/fetches-from-python.json declares codex full, but codex lacks sandbox-network, "
@@ -857,6 +871,8 @@ class SkillLayoutFixtures(unittest.TestCase):
                     f"so it is partial or none; see {doc}",
                     "deploy-meta/over-claims.json declares codex none, but codex offers everything the skill needs, "
                     f"so it is full; see {doc}",
+                    "deploy-meta/stores-from-a-capital-suffix.json declares codex full, but codex lacks "
+                    f"write-outside-workspace, so it is partial or none; see {doc}",
                     "deploy-meta/stores-in-the-home.json declares codex full, but codex lacks "
                     f"write-outside-workspace, so it is partial or none; see {doc}",
                     "deploy-meta/stores-through-a-dependency.json declares codex full, but codex lacks "

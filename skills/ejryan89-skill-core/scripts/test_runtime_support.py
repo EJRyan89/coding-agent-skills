@@ -168,7 +168,42 @@ def test_only_claude_code_offers_git_bash_and_the_declaration_follows() -> None:
         ("mktag", False, True),
         ("mktree", False, True),
         ("unpack-objects", False, True),
+        ("archimport", False, True),
+        ("citool", False, True),
+        ("filter-branch", False, True),
+        ("history", False, True),
+        ("index-pack", False, True),
+        ("instaweb", False, True),
+        ("merge-one-file", False, True),
+        ("merge-octopus", False, True),
+        ("merge-recursive", False, True),
+        ("merge-recursive-ours", False, True),
+        ("merge-recursive-theirs", False, True),
+        ("merge-resolve", False, True),
+        ("merge-subtree", False, True),
+        ("mergetool", False, True),
+        ("prune-packed", False, True),
+        ("quiltimport", False, True),
+        ("receive-pack", False, True),
+        ("replay", False, True),
+        ("stage", False, True),
+        ("update-server-info", False, True),
+        ("backfill", True, True),
+        ("cvsimport", True, True),
+        ("http-fetch", True, True),
+        ("subtree", True, True),
+        ("http-push", True, False),
+        ("imap-send", True, False),
+        ("p4", True, False),
+        ("request-pull", True, False),
+        ("send-email", True, False),
+        ("svn", True, False),
         # Each reads alone and writes or reaches a remote with more words, which the readers do not record.
+        ("bisect", False, False),
+        ("maintenance", False, False),
+        ("notes", False, False),
+        ("stash", False, False),
+        ("tag", False, False),
         ("remote", False, False),
         ("branch", False, False),
         ("config", False, False),
@@ -186,6 +221,29 @@ def test_a_subcommand_shows_what_it_may_reach_and_write(subcommand: str, reaches
     assert runtime_support.writes_repository(subcommand) is writes
     needs = runtime_support.frontmatter_needs([], False, git_subcommands=frozenset({subcommand}))
     assert needs == ({"sandbox-network"} if reaches else set()) | ({OUTSIDE} if writes else set())
+
+
+@pytest.mark.parametrize(
+    ("grant", "needs"),
+    [
+        ("Bash(git commit *)", {OUTSIDE}),
+        ("PowerShell(git commit *)", {OUTSIDE}),
+        ("Bash(git commit:*)", {OUTSIDE}),
+        ("Bash(git.exe commit)", {OUTSIDE}),
+        ("Bash(git -C * commit *)", {OUTSIDE}),
+        ("Bash(git fetch *)", {"sandbox-network", OUTSIDE}),
+        ("Bash(git ls-remote *)", {"sandbox-network"}),
+        ("Bash(git status *)", set()),
+        # A pattern that names no subcommand covers every one.
+        ("Bash(git *)", {"sandbox-network", OUTSIDE}),
+        ("Bash(git:*)", {"sandbox-network", OUTSIDE}),
+        ("Bash(git)", set()),
+        ("Bash(gitk commit *)", set()),
+        ("Read(git commit *)", set()),
+    ],
+)
+def test_a_git_command_a_grant_names_needs_what_a_script_s_does(grant: str, needs: set[str]) -> None:
+    assert runtime_support.frontmatter_needs([grant], False) == needs
 
 
 def test_codex_alone_withholds_a_write_outside_the_workspace() -> None:

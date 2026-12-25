@@ -226,10 +226,10 @@ def own_needs(root: Path, name: str) -> set[str]:
     """The runtime capabilities a skill's own frontmatter, metadata, and scripts show it needs.
 
     A skill that grants Agent and names, in backticks, an agent whose definition declares hooks starts that agent
-    under them, and one whose deploy-meta declares a network tool, required or optional, or one of whose Bash,
-    PowerShell, or Python scripts, or a script of a sibling's its grants run, runs a git subcommand that may reach a
-    remote, needs network access, as one that may write the repository, or a module such a script runs with that states
-    a write outside the workspace, needs that write. The scripts are
+    under them, and one whose deploy-meta declares a network tool, required or optional, or one of whose grants, or of
+    whose Bash, PowerShell, or Python scripts, or a script of a sibling's its grants run, runs a git subcommand that may
+    reach a remote, needs network access, as one that may write the repository, or a module such a script runs with that
+    states a write outside the workspace, needs that write. The scripts are
     listed with `file_presence.listed`, so an AppleDouble sidecar macOS writes beside one on a FAT, exFAT, or SMB volume
     is never read as a script. Raises UnreadGrants, naming the SKILL.md, for one whose frontmatter or grants cannot
     be read. Limit: a backticked name of a hooked agent inside a code block is read as naming it.
@@ -276,7 +276,7 @@ def outside_write_modules(root: Path, script: Path) -> list[str]:
     gives that holds it; none for a script in another language."""
     import runtime_support
 
-    if script.suffix != ".py":
+    if script.suffix.casefold() != ".py":
         return []
     folders = import_folders(root, PurePosixPath(script.parent.relative_to(root).as_posix()))
 
@@ -298,7 +298,11 @@ HOME_READ_ALLOWANCE = "HOME_READS_ALLOWED"
 
 def outside_write_problems(root: Path) -> list[str]:
     """Report each use of absolute_home in a skill's Python module that neither states what it writes there nor says why
-    it only reads, and each WRITES_OUTSIDE_WORKSPACE the derivation of a skill's needs would not read."""
+    it only reads, and each WRITES_OUTSIDE_WORKSPACE the derivation of a skill's needs would not read.
+
+    Limit: a Bash or PowerShell script's write to the home folder is not read. No script here makes one that its skill's
+    declaration leaves out: update-coding-agent-skills' update.sh, the one shell script a skill ships, starts the
+    deployer, which writes the installed skills there, and its git commands show the same need."""
     import runtime_support
 
     declaration = runtime_support.OUTSIDE_WRITE_DECLARATION

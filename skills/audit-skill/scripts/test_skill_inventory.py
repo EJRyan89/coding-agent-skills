@@ -4489,6 +4489,24 @@ class RuntimeSupportTests(SourceTreeTestCase):
             [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
         )
 
+    def test_a_sibling_script_a_grant_names_that_is_not_there_shows_no_needs(self) -> None:
+        grant = 'Bash(python "${CLAUDE_SKILL_DIR}/../store/scripts/gone.py" *)'
+        skill = self.skill("Body.\n", self.full(), frontmatter=f"allowed-tools: [{grant!r}]\n")
+        write(self.root / "skills" / "store" / "scripts" / "save.py", 'git(root, "commit")\n')
+        self.assertEqual(
+            [], [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))]
+        )
+
+    def test_a_git_command_only_a_grant_names_shows_its_need(self) -> None:
+        skill = self.skill("Body.\n", self.full(), frontmatter="allowed-tools: ['Bash(git commit *)']\n")
+        self.assertEqual(
+            [
+                "RUNTIME_NEEDS write-outside-workspace grant Bash(git commit *)",
+                "RUNTIME_OVERCLAIMED codex write-outside-workspace",
+            ],
+            [line for line in self.runtime(skill) if line.startswith(("RUNTIME_NEEDS", "RUNTIME_OVERCLAIMED"))],
+        )
+
     def test_a_skill_with_readable_metadata_or_none_at_all_has_its_needs_derived(self) -> None:
         readable = self.skill("Body.\n", self.full(tools=["gh"]))
         self.assertEqual({"sandbox-network"}, skill_inventory.own_needs(readable.parent))

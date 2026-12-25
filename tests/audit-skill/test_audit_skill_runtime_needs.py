@@ -262,6 +262,10 @@ def test_a_module_that_states_an_outside_write_needs_the_same_in_both(tmp_path: 
     assert both_needs(tmp_path, scripts) == ({"write-outside-workspace"}, {"write-outside-workspace"})
 
 
+def test_a_script_s_suffix_is_read_in_any_case_in_both(tmp_path: Path) -> None:
+    assert both_needs(tmp_path, {"run.PY": STATES}) == ({"write-outside-workspace"}, {"write-outside-workspace"})
+
+
 def test_a_sibling_s_script_a_grant_runs_needs_the_same_in_both(tmp_path: Path) -> None:
     # As review-prs, which holds no script of its own and grants its core's: what the script runs, and what a module of
     # a skill the sibling itself depends on states, are the granting skill's needs.
