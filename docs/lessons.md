@@ -1791,10 +1791,11 @@ or removed fails validation until its pattern follows it.
   link, pipe, or device is opened to decide; and `ds_store:is_ds_store`, the one test of the file Finder writes there,
   by its name and its header, which the deployer's tree hash and agents listing apply to a regular file, and
   `folder_walk:is_ds_store_entry` applies to a listed entry that is a regular file by its own metadata, so
-  `folder_walk:walk_files`, `file_presence:listed`, and `file_presence:matching` leave it out. A checkout's
-  untracked files, which git lists sidecars among, are read through `git_worktrees:changes` or
-  `git_worktrees:untracked_files`, or validation's `tests.validation.validation_support:untracked_paths`, each of which drops what
-  `file_presence:untracked_sidecars` finds; a tracked file, a sidecar committed by mistake included, stays a change.
+  `folder_walk:walk_files`, `file_presence:listed`, and `file_presence:matching` leave it out. A regression suite lists
+  the checkout through the last two as well. A checkout's untracked files, which git lists sidecars among, are read
+  through `git_worktrees:changes` or `git_worktrees:untracked_files`, or validation's
+  `tests.validation.validation_support:untracked_paths`, each of which drops what `file_presence:untracked_sidecars`
+  finds; a tracked file, a sidecar committed by mistake included, stays a change.
 - **Guard:** `skills/ejryan89-skill-core/scripts/test_folder_walk.py::SidecarTests`,
   `skills/ejryan89-skill-core/scripts/test_apple_double.py::SidecarTests`,
   `skills/ejryan89-skill-core/scripts/test_file_presence.py::SidecarTests`,
@@ -1805,7 +1806,9 @@ or removed fails validation until its pattern follows it.
   `skills/audit-ai-config/scripts/test_audit_ai_config.py::FinderStoreTests`,
   `skills/audit-skill/scripts/test_skill_inventory.py::test_the_inventory_leaves_out_a_ds_store_finder_wrote_and_counts_any_other`,
   `tests/deployer/test_agents.py::AgentDeploymentTests::test_a_ds_store_finder_wrote_in_the_source_or_a_deployed_folder_is_neither_read_nor_deployed`,
-  `tests/validation/python_checks.py::PythonChecksPolicies::test_every_untracked_listing_leaves_out_the_sidecars_macos_writes`, and
+  `tests/validation/python_checks.py::PythonChecksPolicies::test_every_untracked_listing_leaves_out_the_sidecars_macos_writes`,
+  `tests/validation/one_helper.py::OneHelperPolicies::test_a_suite_lists_the_checkout_only_through_its_one_helper`,
+  `tests/validation/test_one_helper.py::CheckoutListingTests::test_each_refused_form_fails`, and
   `skills/ejryan89-code-review-core/scripts/test_review_canary.py::FixtureChangeTests::test_an_apple_double_sidecar_beside_its_file_or_folder_is_left_out_and_any_other_dot_underscore_file_kept`
 - **Search for:** `os.scandir(`, `.iterdir()`, `os.walk(`, `.rglob(`, and `file_presence.matching(` over a folder a
   user names, whose names are matched by `fnmatch.fnmatch(`, `.endswith(`, or a `lambda _name: True`, with no
