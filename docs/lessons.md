@@ -184,7 +184,8 @@ or removed fails validation until its pattern follows it.
 - **Use:** `conditions:snapshot_exclusions`, `conditions:snapshot_held`
 - **Guard:** `.claude/skills/review-repository/scripts/test_review_repository.py::SnapshotTests::test_a_changed_script_the_snapshot_excludes_opens_the_route_with_its_reason_and_the_rest_still_run`,
   `.claude/skills/review-repository/scripts/test_untested_functions.py::ConditionTests::test_a_changed_script_the_snapshot_records_as_excluded_opens_the_route_for_review_from_the_diff`,
-  `.claude/skills/review-repository/scripts/test_review_repository.py::SnapshotTests::test_a_changed_script_and_its_suite_in_an_agent_folder_are_read_where_the_snapshot_holds_them`
+  `.claude/skills/review-repository/scripts/test_review_repository.py::SnapshotTests::test_a_changed_script_and_its_suite_in_an_agent_folder_are_read_where_the_snapshot_holds_them`,
+  `skills/audit-skill/scripts/test_review_input.py::FolderTests::test_a_skill_file_whose_path_the_diff_reader_refuses_opens_the_route_naming_it`
 - **Search for:** `rg -n "\.(is_file|exists)\(\)" .claude/skills/review-repository/scripts`, a condition testing a
   snapshot path without `snapshot_exclusions`; a glob over the snapshot for paths its exclusions always leave out, such
   as an instruction or settings file under `.claude/`; a read of a code file kept in an agent folder, such as a
@@ -232,7 +233,7 @@ or removed fails validation until its pattern follows it.
   `skills/dotnet-dependencies/scripts/test_dependency_graph.py::PresenceReadTests::test_an_output_that_is_a_symbolic_link_loop_is_refused_naming_it_on_every_python_version`,
   `skills/ejryan89-code-review-core/scripts/test_review_runtime.py::CommittedReadTests::test_a_failed_cat_file_is_named_with_the_reason_git_gave_and_a_wrong_answer_apart_from_it`,
   `skills/ejryan89-code-review-core/scripts/test_review_runtime.py::BatchFailureTests::test_a_batch_that_answers_and_then_fails_is_named_by_its_stderr_on_one_line_or_its_exit_code`,
-  `skills/dotnet-format/scripts/test_csharp_layout.py::ConfigTests::test_a_failed_evaluation_is_named_by_msbuild_s_error_lines_on_one_bounded_line_or_its_exit_code`,
+  `skills/dotnet-format/scripts/test_msbuild_packages.py::PackageTests::test_a_failed_evaluation_is_named_by_msbuild_s_error_lines_on_one_bounded_line_or_its_exit_code`,
   `tests/tools/test_mutation_gate.py::CoverageReachFixtures::test_a_suite_failed_unmutated_is_named_by_the_end_of_pytest_s_output_or_its_exit_code`,
   `skills/audit-skill/scripts/test_skill_inventory.py::SubagentSettingTests::test_a_doc_that_is_not_utf8_text_fails_tools_whether_the_skill_or_a_dependency_holds_it`,
   `tests/tools/test_worktrees.py::NewWorktreeTests::test_a_check_ignore_that_fails_is_named_by_git_s_reason_never_as_an_unignored_folder`,
@@ -286,10 +287,12 @@ or removed fails validation until its pattern follows it.
   reaches the user. The step is one its reader can take from where the refusal reaches them.
 - **Why:** A refusal that names only what is wrong leaves its reader to guess the fix, a step inside the
   `ERROR:` line reads as part of the failure, and a step the refusal's own context rules out sends its reader to a fix
-  that changes nothing.
+  that changes nothing. A command a refusal prints is run as printed, so it works in the state refused, and it holds a
+  setting's name only when Bash and PowerShell both read every character of the name as written: no one quoting serves
+  both shells, so any other name is given in words, flattened, with no command.
 - **Use:** `deployer.errors:see_recovery`, `deployer.errors:DEBUG_HINT`, `deployer.source:COMPLETE_CHECKOUT`,
   `deployer.source:SOURCE_JSON_REMEDY`, `deployer.errors:SourceRefusal`, `deployer.source_ref:exported_refusals`,
-  `file_lock:refusal_step`
+  `file_lock:refusal_step`, `remote_url:setting_step`, `remote_url:several_urls`
 - **Guard:** `tests/validation/refusal_steps.py::RefusalStepPolicies::test_every_deployer_refusal_ends_with_a_step`,
   `tests/validation/refusal_steps.py::RefusalStepPolicies::test_no_deployer_suite_checks_a_refusal_and_its_step_apart`,
   `tests/deployer/test_remedies.py::RefusalStepTests`,
@@ -345,9 +348,12 @@ or removed fails validation until its pattern follows it.
   `guidance_record:CONTENT_ERRORS`, `check_provenance:CONTENT_ERRORS`, and `diff_paths:CONTENT_ERRORS`, named whole in
   the handler, and the readers each module names, such as `json_reader:CONTENT_READERS`; `review_json:CONTENT_ERRORS`
   and `file_presence:NotAFile`; `review_io:PersistenceError`, the family of `review_io:read_json`, which the
-  content-errors policy's `tests.validation.python_checks:core_reader_families` names for that reader; and
-  `deployer.journal:RECOVERY_FAILURES`, every failure a recovery step meets that a rerun would meet again.
+  content-errors policy's `tests.validation.python_checks:core_reader_families` names for that reader;
+  `deployer.journal:RECOVERY_FAILURES`, every failure a recovery step meets that a rerun would meet again; and
+  `link_probe:link_text`, which reads a link's text and raises `link_probe:UnreadableLink`, an OSError, where
+  Windows' os.readlink raises ValueError for a reparse point it cannot read.
 - **Guard:** `tests/validation/python_checks.py::PythonChecksPolicies::test_each_handler_around_a_reader_catches_its_whole_content_family`,
+  `tests/validation/test_repository_hygiene.py::PrivateReferenceLinkTests::test_a_link_whose_target_windows_cannot_read_is_named_rather_than_raising`,
   `tests/malformed_input/test_malformed_input.py::test_each_reader_refuses_or_documents_accepting_each_case`,
   `tests/validation/python_checks.py::PythonChecksPolicies::test_json_reader_is_the_one_parse_of_json`,
   `tests/validation/test_python_checks.py::test_content_errors_policy_reads_read_json_as_raising_persistence_error`,
@@ -449,7 +455,8 @@ or removed fails validation until its pattern follows it.
   the owner moves on.
 - **Use:** `tests.validation.duplication:_shared_facts`, the registry of facts each read from its owner; where a fact
   is a behavior, the owner's function, such as `frontmatter:Frontmatter.user_only`, `frontmatter:user_only_value` for
-  another reader's values, `agent_skills:NAME_PATTERN`, the one Agent Skills name grammar the deployer, audit-ai-config,
+  another reader's values, `frontmatter:allowed_entries`, the one reader of a grant list, as a list or a scalar,
+  `agent_skills:NAME_PATTERN`, the one Agent Skills name grammar the deployer, audit-ai-config,
   and the evaluation runner read, `typed_text:read_typed`, the read of a title or body file without its byte-order mark, and
   `deployer.journal:finish_backup`, the one rule a committed run's finalization and its recovery settle a backup by,
   and `review_config:REPOSITORY`, the one rule of a repository identity the mute and pull-key patterns are built
@@ -458,6 +465,7 @@ or removed fails validation until its pattern follows it.
   file.
   A module more than one part of the repository needs moves to skill-core.
 - **Guard:** `tests/deployer/test_backup_settlement.py::SettlementTests`, which runs each backup through both paths,
+  `tests/deployer/test_frontmatter.py::GrantTests::test_allowed_tools_gives_the_same_grants_in_every_form_claude_code_reads`,
   `skills/ejryan89-code-review-core/scripts/test_review_config.py::ConfigurationTests::test_a_repository_identity_holds_githubs_name_rule_and_every_reader_built_on_it_agrees`,
   `tests/validation/duplication.py::DuplicationPolicies::test_repository_owners_hold_every_shared_fact`,
   `tests/validation/duplication.py::DuplicationPolicies::test_repository_copies_only_what_it_sanctions`,
@@ -598,6 +606,8 @@ or removed fails validation until its pattern follows it.
 - **Guard:** `tests/tools/test_bash_syntax.py::ArrayAssignmentTests::test_an_array_assignment_to_a_subscript_is_read_where_bash_reads_an_array`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_git_command_is_read_wherever_bash_starts_a_command`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_git_or_a_shell_named_by_a_path_or_with_exe_is_read_as_bash_runs_it`,
+  `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_dashed_git_program_is_read_as_its_git_subcommand`,
+  `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_command_whose_own_program_only_running_names_may_run_any_git_subcommand`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_here_document_s_body_is_read_as_data`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_bash_line_ends_at_lf_alone`,
   `skills/ejryan89-skill-core/scripts/test_git_subcommands.py::test_a_script_the_grammar_refuses_raises_its_error`,
@@ -609,6 +619,8 @@ or removed fails validation until its pattern follows it.
   `tests/validation/test_shell_targets.py::ShellTargetsFixtures::test_a_bash_token_is_quoted_where_bash_keeps_its_rendered_value_whole`,
   which renders each template form with a spaced value and runs it in Bash, so a token is quoted only where Bash keeps
   the value whole,
+  `tests/validation/test_shell_targets.py::ShellPresenceFixtures::test_a_presence_test_however_its_program_is_reached_is_refused`,
+  which reads a presence test's program past each wrapper, path, and assignment Bash runs it through,
   `tests/validation/test_suite_discovery.py::test_each_bash_form_the_policy_refuses_fails_under_pipefail_in_bash`,
   which runs each form the pipe-race policy refuses in Bash under pipefail, where each exits 141,
   `tests/tools/test_bash_syntax.py::test_each_command_keeps_the_line_its_first_word_stands_on_as_bash_traces_it`,
@@ -637,6 +649,10 @@ or removed fails validation until its pattern follows it.
   and `tests/validation/python_checks.py::PythonChecksPolicies::test_text_is_split_into_lines_where_its_program_ends_one`,
   which refuse a splitlines() of anything but plain bytes, and a split at LF alone of a file an author writes, outside
   a stated reason,
+  `tests/validation/test_python_checks.py::test_frontmatter_text_policy_refuses_each_universal_read_and_passes_the_rest`
+  and `tests/validation/python_checks.py::PythonChecksPolicies::test_frontmatter_is_read_from_text_as_written`, which
+  refuse handing the frontmatter reader a read_text() whose universal newlines make a lone CR, which Codex does not
+  break at, a line feed before the reader can refuse it,
   `tests/deployer/test_rendering_locking.py::RenderedExecutableTests::test_an_unexpanded_token_after_lone_cr_line_ends_is_reported_on_its_true_line`,
   which holds the deployer's token refusal to the line an editor shows,
   `tests/deployer/test_frontmatter.py::DocumentTests::test_a_line_breaks_only_where_yaml_breaks_one`,
@@ -653,11 +669,15 @@ or removed fails validation until its pattern follows it.
   `tests/validation/language_readers.py::LanguageReaderPolicies::test_no_pattern_spells_a_language_s_structure_outside_its_owner`,
   which refuses a pattern that spells a Bash function header, a comment test, a brace-depth count, an ATX heading, a
   single-backtick code span, a console fence's prompt, or a prose path outside the module that owns its reading,
-  unless the module's sanction states why
+  unless the module's sanction states why, and
+  `tests/validation/folded_ranges.py::FoldedRangePolicies::test_a_range_of_ascii_letters_that_ignores_case_is_read_in_ascii`,
+  which refuses a range of ASCII letters that also takes a letter folding to one
 - **Search for:** `str.splitlines()` of a file an author writes, which breaks at characters YAML, CommonMark, and .NET
   read as text, rather than `text_lines`; `.replace("\r\n", "\n").split("\n")` or a `split("\n")` of a parameter
   holding such a file, which misses a lone CR, a line end to each of them, and which the policy does not trace to a
-  file; a `^` or `$` under `re.MULTILINE` over such a file, which anchors at LF alone; a split that rejoins the lines it
+  file; a SKILL.md, agent, or other frontmatter file read with `Path.read_text`, or a helper of the module's own that
+  normalizes its line ends, before its frontmatter is read, including through a parameter, which the policy does not
+  trace, rather than with `frontmatter.document_text`; a `^` or `$` under `re.MULTILINE` over such a file, which anchors at LF alone; a split that rejoins the lines it
   keeps with `"\n"`, which rewrites each CR, rather than `text_lines.lines_and_breaks`; a `---` delimiter judged after `str.strip()` or `str.rstrip()`, which strip
   characters YAML reads as text or forbids; a reader of Markdown that skips fenced code but not indented code; a Python parser or folding, `float(`, `int(` with or without a base, `casefold()`, `lower()`,
   `strip()`, or a pattern with `re.IGNORECASE` and no `re.ASCII`, applied to a value another program reads, each
@@ -695,7 +715,8 @@ or removed fails validation until its pattern follows it.
   `git_output`'s call, or by a word of its name alone, so an exception class or a helper named for git that starts
   none counts as a git call, rather than through `runtime_support.starts_git`; a reader of a Markdown body that runs a `<!--` left unclosed inside a paragraph to the
   end of the body, where GitHub shows it as text, that reads one body's fences or list items with a walk of its own
-  beside the block walker's, or that removes comments with `HTML_COMMENT` without reading which code shows them.
+  beside the block walker's, or that removes comments with a pattern of its own, such as `<!--.*?-->`, rather than through `hidden_comments`,
+  which reads which code shows them.
 - **Examples:** #1412, #1429, #1430, #1592, #1606, #1843, #1851, #1865, #2032, #2088, #2089, #2134, #2135, #2136,
   #2137, #2138, #2139, #2140, #2188, #2225, #2232, #2233, #2234, #2251, #2262, #2274, #2276, #2316, #2411,
   #2418, #2203, #2450, #2476, #2481, #2478, #2555, #2474, #2616, #2776, #2792, #2725, #2753, #2811, #2812, #2820,
@@ -972,13 +993,39 @@ or removed fails validation until its pattern follows it.
   agreeing, so the run answers from a decision the first read made on a state that is gone.
 - **Use:** `deployer.journal:dry_run_baseline`, which takes the manifest's digest from
   `deployer.pipeline:_reject_other_checkout`'s read, the dry run's first, the one that decides which checkout owns the
-  source, and `deployer.journal:refuse_a_deployment_meanwhile`, which compares the manifest there at the end with it.
+  source, and lists the run folders before any check judges one, and
+  `deployer.journal:refuse_a_deployment_meanwhile`, which compares what is there with it at the end and before the
+  dry run refuses what it read.
 - **Guard:** `tests/deployer/test_dry_run_race.py::DryRunOwnershipRaceTests`, a takeover from a second checkout, and a
-  rewrite of the manifest, each committed right after the ownership read, each refusing the dry run.
+  rewrite of the manifest, each committed right after the ownership read, each refusing the dry run; and
+  `tests/deployer/test_dry_run_race.py::DryRunBaselineRaceTests`, a deployment committed or interrupted after each of
+  the dry run's first reads, none meeting a plan; and `tests/deployer/test_dry_run_race.py::DryRunRefusedPlanRaceTests`,
+  a deployment running or killed as the dry run meets what it refuses, none meeting that refusal's advice.
 - **Search for:** a digest, a listing, or a stamp a run without the lock compares at its end, taken from a read other
   than its first of that state; a second `manifest.load(` in the dry run whose result the re-check compares; a
   baseline taken after a check that already decided from the same state.
 - **Examples:** #4424
+
+### A bound on a file's size holds on the bytes read
+
+- **Rule:** A reader that refuses a file past a size reads at most that size and one byte more, and refuses on what it
+  read, whatever the file's status said before it was opened.
+- **Why:** A file that grows between the status and the read is read whole, so a bound checked on the status alone
+  does not hold for a file a writer can still append to, such as a reviewer's result.
+- **Use:** `review_io:read_text_at_most` for text, and `dotnet_solution:read_bounded` or
+  `tree_reader:TreeReader.contents` for bytes, given the caller's bound, each reading one byte past its bound and
+  refusing a file that holds it, the last two with `dotnet_solution:FileTooLarge`, which a caller can answer apart from
+  any other `dotnet_solution:FileRefused`.
+- **Guard:** `skills/ejryan89-code-review-core/scripts/test_review_io.py::ReadJsonTests::test_a_file_that_grows_past_the_bound_after_its_size_is_checked_is_refused`,
+  `skills/ejryan89-code-review-core/scripts/test_review_runtime_validation.py::AdapterManifestValidationTests::test_a_local_manifest_that_grows_past_its_bound_after_its_size_is_checked_is_refused`,
+  `skills/ejryan89-code-review-core/scripts/test_review_specialists.py::SuiteConditionTests::test_a_closed_line_that_grows_past_its_bound_after_its_size_is_checked_states_no_close`,
+  `skills/review-insights/scripts/test_review_guidance.py::ReadTests::test_a_working_copy_that_grows_past_the_read_bound_after_its_size_is_checked_is_not_read`,
+  `skills/review-insights/scripts/test_review_guidance.py::ReadTests::test_a_working_copy_over_the_read_bound_is_read_to_one_byte_past_it_and_no_further`,
+  `skills/review-document/scripts/test_review_document.py::LooseFileTests::test_a_document_over_the_limit_whose_status_understates_it_is_read_to_one_byte_past_it_and_refused`
+- **Search for:** an `st_size` compared with a bound before a `read_text(`, a `read_bytes(`, or a `.read()` given no
+  size, with no check of the length read; and one before a reader whose own bound is larger, such as
+  `TreeReader.contents` given no `maximum_bytes` under a bound below `dotnet_solution:READ_LIMIT_BYTES`.
+- **Examples:** #4348
 
 ### A folder whose contents a later step trusts is one no other account can swap
 
@@ -1149,7 +1196,8 @@ or removed fails validation until its pattern follows it.
 - **Use:** `versions:find`, `versions:read`, and `versions:latest`, the one version reader, which reads a version's
   numbers and orders by them; `release_tags:release_order` and `release_tags:highest_release`, a release tag through
   it; `path_keys:path_key`, the one form a path is compared in, which the deployer reaches as
-  `deployer.platform_support:path_key`, with `path_keys:name_key`, a name in its directory, and
+  `deployer.platform_support:path_key`, with `path_keys:name_key`, a name in its directory, `path_keys:name_matches`,
+  a listed name against a glob pattern as its directory compares names, and
   `path_keys:same_parts`, a path against a trusted one, asking only the trusted one's directories;
   `path_keys:opens_as`, whether a folder gives an entry when a program opens a fixed name there, which asks the
   folder's file system rather than any key, and `agent_skills:is_skill_file`, a skill's main file through it;
@@ -1362,6 +1410,23 @@ or removed fails validation until its pattern follows it.
   no `timeout=` while the failed call had one, or run for a failure whose class it cannot change, such as a timeout.
 - **Examples:** #2031, #2087, #2092, #2132, #2184, #2462, #2853
 
+### Work that grows toward a fixed limit is measured against it
+
+- **Rule:** Work that grows with the repository and runs under a fixed limit has its largest unit recorded and refused
+  while it still fits, and no one unit takes on every item a folder gains.
+- **Why:** The limit is met on the slowest machine first, so the failure lands on whichever change runs next, whatever
+  it touches, and reads as that change's fault or as chance.
+- **Use:** `tests.validation.job_selection:shard_time_problems`
+- **Guard:** `tests/validation/job_selection.py::JobSelectionPolicies::test_no_suite_s_slowest_shard_nears_the_time_limit`,
+  `tests/validation/suite_discovery.py::SuiteDiscoveryPolicies::test_each_recorded_test_runs_on_a_shard_of_its_own`
+- **Search for:** a `MAXIMUM_` or `MAX_` constant that caps how far work is split, checked for what watches each part's
+  size once the cap is reached; a `for` loop over every scenario, fixture, or tracked file inside one test, where
+  `pytest.mark.parametrize` would let the suite's shards share its cases; one run of every scenario on every model where
+  one scenario of each kind proves the same thing; a `setUp` that loads every item of a folder to pick a few, which each
+  test of its class then repeats; a total, such as a suite's summed seconds, read where the limit holds
+  the largest part.
+- **Examples:** #4625
+
 ### A test's time-out is injected, never raced
 
 - **Rule:** A test that expects a step to run out of time makes it run out, by a stub that raises the time-out or a
@@ -1415,6 +1480,7 @@ or removed fails validation until its pattern follows it.
   `tests/validation/python_checks.py::PythonChecksPolicies::test_every_process_starts_without_git_repository_variables`,
   `tests/tools/test_mutation_gate.py::test_a_mutant_on_a_continuation_line_runs_against_the_suite_that_executed_its_statement`,
   `.claude/skills/audit-repository/scripts/test_audit_repository.py::ReleaseTests::test_every_brief_carries_the_kinds_of_drift_and_the_report_template`,
+  `.claude/skills/audit-repository/scripts/test_audit_repository.py::TrainTests::test_a_train_s_fix_is_listed_with_its_own_diff_after_the_fixes_before_it`,
   `.claude/skills/review-repository/scripts/test_review_repository.py::ManifestTests::test_every_file_the_design_trust_model_names_reaches_the_trust_boundary_reviewer`,
   `skills/ejryan89-skill-core/scripts/test_runtime_support.py::test_a_python_git_call_names_its_subcommand`,
   `skills/ejryan89-skill-core/scripts/test_exit_calls.py::ExitCallTests::test_a_call_python_refuses_for_its_arguments_exits_1_and_any_other_reads_its_code_argument`,
@@ -1434,10 +1500,11 @@ or removed fails validation until its pattern follows it.
   is held to, which compares a list with itself; a second reader of a fact another module already reads, such as a
   module's own reader of relative imports, parser bindings, or exit calls beside the shared one, which drift apart;
   a `continue-on-error`, or another way to go on after an error, checked at a job but not at its steps; a reader of
-  an exit call's code that takes a keyword the call refuses.
+  an exit call's code that takes a keyword the call refuses; a reader of `main`'s history that takes each commit for
+  one pull request by its squash title, where a merge train's commit lands several.
 - **Examples:** #1366, #1598, #1678, #1722, #2260, #2352, #1884, which adds the check that holds a policy's scope
-  to its rule, #2315, whose resolver spellings the indirection policies refuse at the source, #2388, #2730, and
-  #2699
+  to its rule, #2315, whose resolver spellings the indirection policies refuse at the source, #2388, #2730, #2699, and
+  #4516
 
 ### A check pins the form it accepts when the forms it refuses are open
 
@@ -1625,18 +1692,20 @@ or removed fails validation until its pattern follows it.
 - **Why:** A deletion a kill or an error stops partway leaves a remainder that matches nothing, which a recovery that
   reads it where the copy stood takes for someone's change and keeps or refuses.
 - **Use:** `deployer.journal:_delete_checked` and `deployer.journal:_delete_backup`, which rename the copy to
-  `deployer.names:checking_name` and judge it again there, `deployer.journal:_delete_judged`, which renames a copy
-  proven the run's to `deployer.names:deletion_name` before deleting it, or to `deployer.names:spare_deletion_name`
-  while a held leftover stays there, and
-  `deployer.journal:_finish_deletion`, which finishes what a stopped deletion left under either name and only names
-  what it cannot delete, so a held leftover fails no later run.
+  `deployer.names:checking_name` and judge it again there, `deployer.journal:_to_deletion_name`, which journals the
+  second look's record of each file and then renames a copy proven the run's to `deployer.names:deletion_name`, or to
+  `deployer.names:spare_deletion_name` while a leftover stays there, `deployer.journal:_delete_recorded`, which deletes
+  it file by file against that record and keeps what changed after the look, and `deployer.journal:_finish_deletion`,
+  which finishes what a stopped deletion left under either name and only names what it cannot delete, so a leftover
+  fails no later run.
 - **Guard:** `tests/deployer/test_backup_settlement.py::SettlementTests::test_finalization_and_recovery_settle_each_backup_alike`,
   whose rows include a deletion killed partway and one failing partway, and
   `tests/deployer/test_recovery_migration.py::RecoveryTests::test_a_rollback_killed_partway_through_deleting_the_installed_copy_is_finished_by_the_next`,
-  and, for a leftover that cannot be deleted, `tests/deployer/test_recovery_migration.py::RecoveryFailureTests::test_a_held_leftover_at_the_deletion_name_fails_no_later_rollback_or_finalization`
+  and, for a leftover that cannot be deleted, `tests/deployer/test_recovery_migration.py::RecoveryFailureTests::test_a_leftover_with_no_record_at_the_deletion_name_fails_no_later_rollback_or_finalization`
   and the tests of a deletion stopped partway beside one, such as
   `tests/deployer/test_recovery_migration.py::RecoveryFailureTests::test_a_rollback_killed_partway_through_its_deletion_beside_a_held_leftover_is_finished_by_the_next`,
-  and, for a copy written into before its rename, `tests/deployer/test_recovery_migration.py::CheckedRemovalTests`
+  and, for a copy written into before its rename, `tests/deployer/test_recovery_migration.py::CheckedRemovalTests`,
+  and, for a file written or added after the second look, `tests/deployer/test_deletion_record.py::DeletionRecordTests`
 - **Search for:** `fsops.remove(` or `shutil.rmtree(` of a path a later step reads with `hash_path(`, `_hash_existing(`,
   or `backup_unchanged(`; a retry that compares a tree it may have been deleting when it stopped; a deletion name
   given a copy before the copy is proven the run's.
@@ -1671,7 +1740,9 @@ or removed fails validation until its pattern follows it.
   `file_presence:refusal_reason`, which answer a link to nothing as missing; `file_presence:is_occupied`, the writer's
   question, which counts it as occupying its place and which no reader asks; `file_presence:link_to_nothing_on`,
   which a writer asks of a path as given before it resolves it; `atomic_file:replace_bytes`, which replaces the
-  link itself; and `atomic_file:create_exclusive`, the one exclusive create of a new file, which looks for any entry
+  link itself; `atomic_file:replace_tracked`, the one write of a file a checkout tracks by the repository's tools and
+  scripts, which also refuses, through `atomic_file:refuse_linked_folders`, a link at a folder on the way that would
+  put the file wherever it leads; and `atomic_file:create_exclusive`, the one exclusive create of a new file, which looks for any entry
   first and checks after that the file it made is the path's own, since Windows' exclusive create follows a link to
   nothing and creates the file it leads to (golang/go#73702).
 - **Guard:** `tests/malformed_input/test_faults_link.py::test_each_command_reads_a_link_to_nothing_as_the_file_missing_and_never_writes_through_it`,
@@ -1681,12 +1752,15 @@ or removed fails validation until its pattern follows it.
   `tests/deployer/test_presence_reads.py::DeployerPresenceTests::test_a_link_to_nothing_reads_as_missing_and_no_write_creates_its_target`,
   which drives each deployer write,
   `skills/ejryan89-skill-core/scripts/test_file_lock.py::FileLockTests::test_a_link_to_nothing_in_the_files_place_is_refused_and_its_target_never_created`,
+  `skills/ejryan89-skill-core/scripts/test_atomic_file.py::ReplaceTrackedTests::test_a_link_at_a_folder_on_the_way_is_refused_before_anything_is_written`,
+  the tracked-write policy,
+  `tests/validation/fsops_platform.py::FsopsPlatformPolicies::test_tools_write_tracked_files_only_through_replace_tracked`,
   and `skills/ejryan89-skill-core/scripts/test_atomic_file.py::LinkAtTheTargetTests::test_the_platforms_own_exclusive_create_follows_a_link_to_nothing_on_windows_alone`,
   which pins on Windows that its exclusive create follows such a link
 - **Search for:** `is_occupied(path) and not is_present(path, other_is_absent=True)`, which names a link to nothing as
   of another kind; `not path.is_file()` or `other_is_absent=True` worded as `is not a file`, which names a missing path
   so too; `.write_text(` or `open(path, "w")` after a reading of absence, or with no reading at all, which follows the
-  link; `open(path, "a")` or `os.open(` with `O_CREAT` and without `O_EXCL`, which create through it too; an
+  link; a write of a tracked file under `tools/` or a repository skill's `scripts/` by anything but `replace_tracked`; `open(path, "a")` or `os.open(` with `O_CREAT` and without `O_EXCL`, which create through it too; an
   exclusive create anywhere but `create_exclusive`, `os.open(` with `O_CREAT | O_EXCL` or `open(path, "x")` or
   `"xb"`, which creates through it on Windows;
   `path.resolve()` or `resolved_path(` before a write or a `mkdir` that creates a missing target; a missing path handed
@@ -1708,7 +1782,9 @@ or removed fails validation until its pattern follows it.
 - **Use:** `apple_double:is_sidecar`, the one test of a sidecar given its folder's listing, and
   `folder_walk:is_sidecar_entry`, which applies it to a listed entry that is a regular file by its own metadata, so no
   link, pipe, or device is opened to decide; and `ds_store:is_ds_store`, the one test of the file Finder writes there,
-  by its name and its header, which the deployer's tree hash and agents listing apply to a regular file. A checkout's
+  by its name and its header, which the deployer's tree hash and agents listing apply to a regular file, and
+  `folder_walk:is_ds_store_entry` applies to a listed entry that is a regular file by its own metadata, so
+  `folder_walk:walk_files`, `file_presence:listed`, and `file_presence:matching` leave it out. A checkout's
   untracked files, which git lists sidecars among, are read through `git_worktrees:changes` or
   `git_worktrees:untracked_files`, or validation's `tests.validation.validation_support:untracked_paths`, each of which drops what
   `file_presence:untracked_sidecars` finds; a tracked file, a sidecar committed by mistake included, stays a change.
@@ -1717,6 +1793,10 @@ or removed fails validation until its pattern follows it.
   `skills/ejryan89-skill-core/scripts/test_file_presence.py::SidecarTests`,
   `skills/ejryan89-skill-core/scripts/test_tree_reader.py::SidecarListingTests`,
   `skills/ejryan89-skill-core/scripts/test_ds_store.py::DsStoreTests`,
+  `skills/ejryan89-skill-core/scripts/test_folder_walk.py::FinderStoreTests`,
+  `skills/ejryan89-skill-core/scripts/test_file_presence.py::SidecarTests::test_a_ds_store_finder_wrote_is_neither_listed_nor_matched_and_any_other_is`,
+  `skills/audit-ai-config/scripts/test_audit_ai_config.py::FinderStoreTests`,
+  `skills/audit-skill/scripts/test_skill_inventory.py::test_the_inventory_leaves_out_a_ds_store_finder_wrote_and_counts_any_other`,
   `tests/deployer/test_agents.py::AgentDeploymentTests::test_a_ds_store_finder_wrote_in_the_source_or_a_deployed_folder_is_neither_read_nor_deployed`,
   `tests/validation/python_checks.py::PythonChecksPolicies::test_every_untracked_listing_leaves_out_the_sidecars_macos_writes`, and
   `skills/ejryan89-code-review-core/scripts/test_review_canary.py::FixtureChangeTests::test_an_apple_double_sidecar_beside_its_file_or_folder_is_left_out_and_any_other_dot_underscore_file_kept`
@@ -1726,7 +1806,7 @@ or removed fails validation until its pattern follows it.
   the same walks, or a refusal of each name a folder may not hold, with no `is_ds_store` beside them; and a git
   `ls-files --others` or names-listing `status` read as a checkout's changes outside `git_worktrees` and
   `validation_support`.
-- **Examples:** #3109, #3111, #3131, #3176, #4260
+- **Examples:** #3109, #3111, #3131, #3176, #4260, #4353
 
 ### A grant is earned by a step that names its tool
 
@@ -1876,7 +1956,7 @@ or removed fails validation until its pattern follows it.
   alone, sent as an unredirected header.
 - **Guard:** `tests/tools/test_runtime_changelogs.py::test_the_token_goes_to_github_s_api_over_https_alone`,
   `tests/tools/test_runtime_changelogs.py::test_a_fetch_sends_the_token_to_the_api_and_never_on_to_a_redirect`,
-  `tests/validation/test_workflows.py::test_the_changelog_watch_alone_is_given_the_token_beside_the_open_issue_query`
+  `tests/validation/test_workflows.py::test_the_steps_given_the_token_are_the_open_issue_query_the_changelog_watch_and_the_base_check`
 - **Search for:** `api.github.com` in a module under `tools/`, `deployer/`, or a skill's `scripts/` that a workflow
   runs and that reads it through `urllib.request` rather than `gh`; a workflow step that runs such a module with no
   `GH_TOKEN` in its `env`; `add_header("Authorization"` or `headers={"Authorization"`, which a redirect carries to
@@ -2005,6 +2085,25 @@ or removed fails validation until its pattern follows it.
   `systemctl` with no macOS term; `rg -n -i 'on linux' -g '*.md'` in a sentence that also names Windows, `python3`, or
   a `bin/` path, and no macOS term.
 - **Examples:** #4275
+
+### A read of a checkout never writes its index
+
+- **Rule:** A read of what a checkout holds or has changed takes no lock on its index: its status through
+  ejryan89-skill-core's `git_worktrees.changes`, and its changes against a commit through
+  `working_tree_changes.changed_since`, or, for a patch, which compares content itself, a `diff` given `NO_REFRESH`
+  first.
+- **Why:** git refreshes each index entry whose stat data no longer matches its file and writes the index back under
+  `index.lock`, and `--no-optional-locks` stops that for `status` but not for `diff`, so a commit made in the same
+  checkout during the read fails on the lock. Turning the refresh off alone lists a file touched but unchanged as
+  modified, so a listing hashes what that read cannot settle.
+- **Use:** `git_worktrees:changes`, `working_tree_changes:changed_since`, `working_tree_changes:NO_REFRESH`
+- **Guard:**
+  `tests/validation/one_helper.py::OneHelperPolicies::test_a_checkout_s_status_is_read_only_through_its_one_helper`,
+  `tests/validation/one_helper.py::OneHelperPolicies::test_a_checkout_s_changes_against_a_commit_are_read_only_through_their_one_helper`
+- **Search for:** `"status"` or `"diff"` given to git outside those helpers, a `diff` naming at most one revision and
+  no `--cached`, `--staged`, or `--no-index`; `git describe --dirty`, which writes the index whatever the options;
+  a `git diff` or `git status` in a Bash or PowerShell script outside the suites.
+- **Examples:** #3256, #3260
 
 ## Prompt patterns
 

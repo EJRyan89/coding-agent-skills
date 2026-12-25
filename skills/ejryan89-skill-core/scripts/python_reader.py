@@ -65,11 +65,12 @@ def _bounded[Tree: ast.AST](tree: Tree) -> Tree:
     return tree
 
 
-def parse(source: str, filename: str = "<unknown>") -> ast.Module:
+def parse(source: str, filename: str = "<unknown>", *, feature_version: tuple[int, int] | None = None) -> ast.Module:
     """The module `source` is, or `PythonRefused` when it does not parse or nests past the parser's limits or
-    `TREE_DEPTH_LIMIT`."""
+    `TREE_DEPTH_LIMIT`. Given `feature_version`, it parses as that Python's grammar, which `ast.parse` reads
+    best-effort, refusing a construct newer than it."""
     try:
-        tree = ast.parse(source, filename=filename)
+        tree = ast.parse(source, filename=filename, feature_version=feature_version)
     except (SyntaxError, ValueError, MemoryError, RecursionError) as error:
         raise _refused(error) from None
     return _bounded(tree)

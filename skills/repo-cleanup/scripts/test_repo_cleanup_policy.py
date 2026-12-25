@@ -240,6 +240,15 @@ class ListedNameTests(WorktreeTestCase):
         self.assertEqual('plain, "a, b", "c;d", "e\\"f", "ü, ï", and 2 more', rc.named(names))
         # A name that begins as the count of the rest does is quoted too, so it never reads as that count.
         self.assertEqual('g\\h, "and 3 more", andy', rc.named(["g\\h", "and 3 more", "andy"]))
+        # So is one that the printed line makes begin so, its tab or line break made a space, or its leading blanks
+        # gone where a reader collapses them.
+        for name, quoted in (
+            ("and\t3 more", '"and\\t3 more"'),
+            (" and 3 more", '" and 3 more"'),
+            ("and\n3", '"and\\n3"'),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(f"a, {quoted}", rc.named(["a", name]))
         self.assertEqual("", rc.named([]))
         # Only those marks quote: a name holding any other character, a letter X among them, stays bare.
         self.assertEqual("X, Y.txt", rc.named(["X", "Y.txt"]))

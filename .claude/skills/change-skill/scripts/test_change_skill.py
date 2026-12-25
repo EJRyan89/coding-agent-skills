@@ -286,6 +286,18 @@ class GateTests(unittest.TestCase):
         (self.root / "skills" / "alpha" / "._alone.md").write_bytes(sidecar)
         self.assertEqual(["GATE audit-skill alpha"], self.gates())
 
+    def test_a_touched_unchanged_file_is_no_change_and_the_listing_leaves_the_index_as_it_was(self) -> None:
+        # changed: the listing ran a working-tree git diff, which refreshes each entry whose stat data moved and
+        # writes the index back under its lock, so a commit made in the checkout during the listing failed on it.
+        skill = self.root / "skills" / "alpha" / "SKILL.md"
+        moved = skill.stat().st_mtime + 7
+        os.utime(skill, (moved, moved))
+        index = self.root / ".git" / "index"
+        before = index.read_bytes()
+        code, lines = run(["gates", "--base", "main"], self.root)
+        self.assertEqual((0, "CHANGED 0"), (code, lines[1]), lines)
+        self.assertEqual(before, index.read_bytes(), "the listing wrote the index")
+
     def test_a_body_change_owes_the_cost_audit_alone(self) -> None:
         body = skill_text("Alpha does a thing. Use it when asked.", body="Run it twice.\n")
         self.assertEqual(["GATE audit-skill alpha"], self.gates(committed={"skills/alpha/SKILL.md": body}))
@@ -688,18 +700,25 @@ class RuntimePromptSourceTests(unittest.TestCase):
             with self.subTest(module=module):
                 self.assertIn(f"tools/{module}.py", change_skill.RUNTIME_PROMPT_SOURCES)
 
-    def test_the_sources_hold_each_repository_reviewer_the_tool_renders_and_its_scenarios(self) -> None:
-        # A repository reviewer's sample is rendered from its scenarios, with the reviewer's own files placed from
-        # this checkout.
-        reviewers = {name for name in runtime_prompts.RENDERERS if (REPOSITORY / ".claude" / "skills" / name).is_dir()}
-        self.assertEqual({"review-repository"}, reviewers)
-        for name in sorted(reviewers):
-            with self.subTest(reviewer=name):
+    def test_the_sources_hold_each_repository_skill_the_tool_renders_and_the_reviewers_scenarios(self) -> None:
+        # A repository skill's sample is rendered from its own files in this checkout, so each one's folder is a
+        # source; a repository reviewer's is rendered from its scenarios too, so only the reviewer's are a source.
+        repository_skills = {
+            name for name in runtime_prompts.RENDERERS if (REPOSITORY / ".claude" / "skills" / name).is_dir()
+        }
+        self.assertEqual({"audit-repository", "review-repository"}, repository_skills)
+        for name in sorted(repository_skills):
+            with self.subTest(skill=name):
                 self.assertIn(f".claude/skills/{name}/", change_skill.RUNTIME_PROMPT_SOURCES)
-                self.assertIn(f"tests/fixtures/skill-evals/{name}/", change_skill.RUNTIME_PROMPT_SOURCES)
         self.assertEqual(
             REPOSITORY / "tests" / "fixtures" / "skill-evals" / "review-repository", runtime_prompts.REVIEWER_SCENARIOS
         )
+        scenarios = {
+            source.split("/")[3]
+            for source in change_skill.RUNTIME_PROMPT_SOURCES
+            if source.startswith("tests/fixtures/skill-evals/") and source.split("/")[3] in repository_skills
+        }
+        self.assertEqual({"review-repository"}, scenarios)
 
 
 class RegenerationCatalogueTests(unittest.TestCase):
@@ -889,3 +908,19 @@ def test_frontmatter_lines_break_only_where_yaml_breaks_one(separator: str) -> N
     assert change_skill.frontmatter_block(f"---\nname: a{separator}---\n") == ["---", f"name: a{separator}---"]
     expected = change_skill.UNREADABLE if separator in YAML_FORBIDDEN else None
     assert change_skill.frontmatter_value(text, "description") is expected
+
+
+def test_a_frontmatter_line_a_lone_cr_ends_is_unreadable_to_every_frontmatter_reader() -> None:
+    # Codex finds no frontmatter in such a file, so it is read as one that cannot be read: its whole text is its block,
+    # each value is UNREADABLE, and only the user starting it is never claimed.
+    text = "---\nname: a\rdescription: b\ndisable-model-invocation: true\n---\nBody.\n"
+    assert change_skill.frontmatter_block(text) == [
+        "---",
+        "name: a",
+        "description: b",
+        "disable-model-invocation: true",
+        "---",
+        "Body.",
+    ]
+    assert change_skill.frontmatter_value(text, "description") is change_skill.UNREADABLE
+    assert change_skill.user_only(text) is False

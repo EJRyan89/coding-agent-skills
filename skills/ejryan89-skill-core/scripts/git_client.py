@@ -98,7 +98,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Literal, Protocol, TypeVar
 
-from bounded_process import Streaming, isolated_git_environment, run_bounded, streaming
+from bounded_process import (
+    Streaming,
+    isolated_git_environment,
+    non_interactive_environment,
+    run_bounded,
+    streaming,
+)
 from executable_locator import Found, located_command
 from flat_text import flat_text, reason_line
 from job_tree import TreeNotEnded, process_tree
@@ -119,6 +125,8 @@ NO_REPOSITORY = f"--git-dir={os.devnull}"
 # The subcommands that, given `--no-index`, read the files they are pointed at rather than a repository, which only an
 # isolated client runs. `check-ignore --no-index` still reads its repository's ignore rules, so it is not one.
 ISOLATED_SUBCOMMANDS = frozenset({"grep", "diff", "difftool"})
+# The prefix of the dashed program git installs for each of its commands, as git-fetch, which it runs as `git fetch`.
+DASHED_PROGRAM = "git-"
 # git's option that runs its `git-<name>` programs from another folder, given as `--exec-path=<folder>`; alone, it
 # prints the folder and runs nothing.
 EXEC_PATH_OPTION = "--exec-path="
@@ -705,6 +713,15 @@ def subcommand(arguments: Sequence[str]) -> str | None:
     """The git subcommand `arguments` run, after any of git's own options, or None when they name none."""
     index = subcommand_index(arguments)
     return None if index is None else arguments[index]
+
+
+def dashed_subcommand(program: str) -> str | None:
+    """The subcommand git's dashed program runs, by the program's name, as `fetch` for git-fetch: git installs
+    `git-<name>` for each of its commands and runs it as `git <name>`, with none of git's own options before the name.
+    None for any other name, git's own included; the caller reads the name as it reads `git`'s, by its file name or as
+    written."""
+    name = program.removeprefix(DASHED_PROGRAM)
+    return name if program.startswith(DASHED_PROGRAM) and name else None
 
 
 def output_line(output: str) -> str:
@@ -1342,16 +1359,20 @@ class GitClient:
         answers an absent one, so it only confirms the name of what `commit_of`, which names a broken ref, found. Where
         a broken `ref` stands beside a lookalike, `commit_of` warns and answers with the lookalike's commit, and
         `show-ref` answers absent; so `ref` reads as absent only when `for-each-ref`, given its name, warns of nothing
-        and lists no ref of that name, and otherwise raises GitError with git's warning. A failure of any of the three
-        raises GitError, the second's and third's messages naming their command."""
+        and lists no ref of that name, and otherwise raises GitError with git's warning. Where `commit_of` finds no
+        commit, `show-ref` asks whether `ref` is there all the same, naming a tree or a blob as a tag may, and a ref
+        that is there raises GitError saying it names no commit, so it never reads as absent. A failure of any of the
+        three raises GitError, the second's and third's messages naming their command."""
         commit = self.commit_of(ref, directory=directory)
-        if commit is None:
-            return None
         arguments = ["show-ref", "--verify", "--quiet", "--end-of-options", ref]
         try:
             exact = self.quiet_output(arguments, directory=directory)
         except GitError as exc:
             raise GitError(f"git show-ref: {exc}", kind=exc.kind, returncode=exc.returncode, stderr=exc.stderr) from exc
+        if commit is None:
+            if exact is not None:
+                raise GitError(f"{flat_text(ref)} names no commit")
+            return None
         if exact is not None:
             return commit
         listing = ["for-each-ref", "--format=%(refname)", "--end-of-options", ref]
@@ -1408,9 +1429,11 @@ class GitClient:
         directory: str | Path | None = None,
         idle_timeout: float | None = None,
         pattern: str | None = None,
+        match_bytes: bool = False,
     ) -> Iterator[GitStream]:
         """Start `git <arguments>` with a pipe for requests, and stop it on leaving the block; `pattern` as `run`
-        takes it.
+        takes it. With `match_bytes`, git runs in the C locale, so a search matches bytes whatever locale the
+        environment sets.
 
         Each read fails as a `timeout` when no output arrives for `idle_timeout` seconds (the client's default when
         None), so a long answer that keeps arriving never times out. Leaving the block closes git's output, so git
@@ -1419,6 +1442,9 @@ class GitClient:
         """
         command = self._command(arguments, directory, pattern)
         located = _located_git(command)
+        env = isolated_git_environment() if self.isolated else None
+        if match_bytes:
+            env = {**(env or non_interactive_environment()), "LC_ALL": "C"}
         try:
             with ExitStack() as stack:
                 try:
@@ -1426,7 +1452,7 @@ class GitClient:
                         streaming(
                             located,
                             idle_timeout=self.timeout if idle_timeout is None else idle_timeout,
-                            env=isolated_git_environment() if self.isolated else None,
+                            env=env,
                             tree=process_tree(hidden_window=True),
                         )
                     )

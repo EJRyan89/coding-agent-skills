@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import python_floor
+
 import os
 import re
 import sys
@@ -17,6 +19,7 @@ import file_presence
 import json_reader
 import json_writer
 from job_pool import Terminated, program_output, refuse_termination, run_process
+from python_command_line import started_operands
 from shell_home import user_modules_environment
 from text_lines import program_lines, text_lines
 from validation_support import REPOSITORY_ROOT, continued_lines, find_fences, markdown_section, repository_files
@@ -255,7 +258,7 @@ def missing_prerequisites(
 # collect and report tests differently in an unchanged tree.
 DEPENDENCY_DOC = "docs/dependency-updates.md"
 VALIDATION_FLOORS: dict[str, tuple[int, ...]] = {
-    "Python": tools.MINIMUM_PYTHON,
+    "Python": python_floor.MINIMUM_PYTHON,
     platform_support.BASH_NAME: (5, 2),
     "ShellCheck": (0, 9, 0),
     "PSScriptAnalyzer": (1, 25, 0),
@@ -386,22 +389,76 @@ def lock_problems(lock: str, inputs: str, shared: Mapping[str, Locked] | None = 
 # A word that runs pip: pip, pip3, or pip3.11, as a name or the last part of a path, with or without .exe, as in
 # `python -m pip`, `pip3`, or `uv pip`.
 PIP_PROGRAM = re.compile(r"(?:.*[/\\])?pip(?:3(?:\.\d+)*)?(?:\.exe)?", re.IGNORECASE)
+# The module Python's -m starts pip as, joined to -m, as `python -mpip`, or as the next word. A word is read with the
+# quotes that open or close it taken off, not a quote inside it, so `-m"pip"` and `-m'pip'`, which a shell runs as
+# -mpip, start no pip this reads, a stated limit no workflow or fence writes.
+PIP_MODULE = "pip"
 # What ends one command and starts the next on a line, in Bash and PowerShell: a list operator, a pipe, or `;`.
 COMMAND_BREAK = re.compile(r"&&|\|\||[;|&]")
 
 
+# pip's commands, as pip's own `pip help` lists them, and those of them that may resolve or fetch a distribution, each
+# read as an install, which must be the pinned one.
+PIP_SUBCOMMANDS = frozenset(
+    {"install", "lock", "download", "uninstall", "freeze", "inspect", "list", "show", "check", "config", "search"}
+    | {"cache", "index", "wheel", "hash", "completion", "debug", "help"}
+)
+PIP_RESOLVING_SUBCOMMANDS = frozenset({"install", "lock", "download", "wheel"})
+# pip's general options, which stand before its command, as `pip help` lists them: those that take a value, as the next
+# word or after =, and those that take none, the short ones also clustered behind one dash, as -qq.
+PIP_VALUED_OPTIONS = frozenset(
+    {"--python", "--log", "--keyring-provider", "--proxy", "--retries", "--timeout", "--exists-action"}
+    | {"--trusted-host", "--cert", "--client-cert", "--cache-dir", "--use-feature", "--use-deprecated"}
+    | {"--resume-retries"}
+)
+PIP_FLAG_OPTIONS = frozenset(
+    {"-h", "--help", "--debug", "--isolated", "--require-virtualenv", "-v", "--verbose", "-V", "--version", "-q"}
+    | {"--quiet", "--no-input", "--no-proxy-env", "--no-cache-dir", "--disable-pip-version-check", "--no-color"}
+)
+PIP_SHORT_FLAGS = frozenset(option[1] for option in PIP_FLAG_OPTIONS if len(option) == len("-q"))
+
+
+def _runs_install(words: list[str]) -> bool:
+    """Whether a pip given these words may resolve or fetch a distribution: a command of PIP_RESOLVING_SUBCOMMANDS
+    among them, or, past pip's general options and the values they take, a command pip does not list; or a general
+    option pip does not list, whose value pip may take, which fails closed. A pip given no words, or only general
+    options, runs no command."""
+    words = [word.strip("'\"") for word in words]
+    if PIP_RESOLVING_SUBCOMMANDS.intersection(words):
+        return True
+    index = 0
+    while index < len(words):
+        word = words[index]
+        name, equals, _ = word.partition("=")
+        if name in PIP_VALUED_OPTIONS:
+            index += 1 if equals else 2
+        elif word in PIP_FLAG_OPTIONS or (
+            len(word) > 1 and word.startswith("-") and not word.startswith("--") and set(word[1:]) <= PIP_SHORT_FLAGS
+        ):
+            index += 1
+        elif word.startswith("-"):
+            return True
+        else:
+            return word not in PIP_SUBCOMMANDS
+    return False
+
+
 def pip_installs(workflow: str) -> list[tuple[int, list[str], str]]:
-    """Each command of a workflow that runs pip with an install among its words after it, as the number of its first
-    line, the words after the pip, and the command, however its options and spacing fall, onto however many lines a
-    trailing backslash or backtick continues it, and wherever among the commands a list operator, a pipe, or `;` joins
-    on one line it stands."""
+    """Each command of a workflow that runs pip as an install, as _runs_install reads its words, as the number of its
+    first line, the words after the pip, or after the -m that starts it, as started_operands reads one, and the
+    command, however its options and spacing fall, onto however many lines a trailing backslash or backtick continues
+    it, and wherever among the commands a list operator, a pipe, or `;` joins on one line it stands."""
     found: list[tuple[int, list[str], str]] = []
     for number, line in continued_lines(workflow):
         for command in COMMAND_BREAK.split(line):
             words = command.split()
-            for index, word in enumerate(words):
-                if PIP_PROGRAM.fullmatch(word.strip("'\"")) and "install" in words[index + 1 :]:
-                    found.append((number, words[index + 1 :], command))
+            unquoted = [word.strip("'\"") for word in words]
+            starts = [index + 1 for index, word in enumerate(unquoted) if PIP_PROGRAM.fullmatch(word)]
+            if (module := started_operands(unquoted, PIP_MODULE)) is not None:
+                starts.append(module)
+            for start in sorted(starts):
+                if _runs_install(words[start:]):
+                    found.append((number, words[start:], command))
                     break
     return found
 
@@ -469,9 +526,10 @@ def checks_hashes(words: list[str], locks: tuple[str, ...]) -> bool:
 
 
 def hash_install_problems(workflow: str, locks: tuple[str, ...]) -> list[str]:
-    """Report each line of a workflow whose pip install does not check hashes, may build a source distribution, or
-    installs anything but a lock: pip must be followed by `install --require-hashes --only-binary :all:` and then only
-    `-r <lock>` for one of `locks`, so a workflow with no locks may run no pip install at all."""
+    """Report each line of a workflow whose pip command, which may resolve or fetch a distribution as pip_installs
+    reads one, does not check hashes, may build a source distribution, or installs anything but a lock: pip must be
+    followed by `install --require-hashes --only-binary :all:` and then only `-r <lock>` for one of `locks`, so a
+    workflow with no locks may run no such pip command at all."""
     return [
         f"line {number} does not install only {list(locks)} with {HASH_CHECKED_INSTALL}: {line.strip()!r}"
         for number, words, line in pip_installs(workflow)
@@ -844,7 +902,7 @@ class ToolchainPolicies(unittest.TestCase):
     def test_each_documented_copy_of_a_floor_is_the_floor_and_the_dependency_document_names_it(self) -> None:
         catalogue = {**tools.SKILL_TOOLS, **tools.VERIFY_TOOLS}
         floors = {name: tools.format_version(tool.minimum) for name, tool in catalogue.items() if tool.minimum}
-        python = tools.format_version(tools.MINIMUM_PYTHON)
+        python = tools.format_version(python_floor.MINIMUM_PYTHON)
         shellcheck = tools.format_version(VALIDATION_FLOORS["ShellCheck"])
         found_python = r"Python (\d+\.\d+\.\d+)"
         copilot = r"Copilot CLI (?:older than )?(\d+(?:\.\d+)+)"
@@ -935,7 +993,8 @@ class ToolchainPolicies(unittest.TestCase):
             r"(?m)^  - package-ecosystem: pip\n    directory: /requirements\n    schedule:\n      interval: weekly$",
         )
         # The aggregate job keeps the one required status check context of this workflow that branch protection names,
-        # over the Windows legs, the Linux job, the macOS job, and the known-failure issues' job alike.
+        # over the Windows legs, the Linux job, the macOS job, and the known-failure issues' job alike, and the scope
+        # job that says whether the macOS legs run.
         self.assertRegex(
-            workflow, r"(?m)^  validate:\n(?:    .*\n)*?    needs: \[suite, linux, macos, known-failures\]$"
+            workflow, r"(?m)^  validate:\n(?:    .*\n)*?    needs: \[scope, suite, linux, macos, known-failures\]$"
         )

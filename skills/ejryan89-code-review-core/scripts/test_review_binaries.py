@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -33,14 +34,13 @@ RENAMED = (
 )
 
 
-def test_a_binary_block_is_one_whose_header_says_so_before_any_hunk() -> None:
+def test_a_block_shows_no_line_when_it_holds_no_hunk_whether_or_not_it_names_a_binary() -> None:
     new = "diff --git a/a.dll b/a.dll\nnew file mode 100644\nindex 0000000..1234567\n"
-    assert review_binaries.is_binary_block(new + "Binary files /dev/null and b/a.dll differ\n")
-    assert review_binaries.is_binary_block(new + "GIT binary patch\nliteral 3\nKcmZ?wbP4~V0Q3O(\n")
+    assert review_binaries.shows_no_line(new + "Binary files /dev/null and b/a.dll differ\n")
+    assert review_binaries.shows_no_line(new + "GIT binary patch\nliteral 3\nKcmZ?wbP4~V0Q3O(\n")
+    assert review_binaries.shows_no_line("diff --git a/a.dll b/a.dll\nold mode 100644\nnew mode 100755\n")
     text = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n"
-    assert not review_binaries.is_binary_block(text + "+y\n")
-    # A hunk's line that reads like the header is the file's text, never a binary's header.
-    assert not review_binaries.is_binary_block(text.replace("-x\n", " x\n") + "Binary files a and b differ\n")
+    assert not review_binaries.shows_no_line(text + "+y\n")
 
 
 def test_change_kind_reads_each_binary_block_s_header() -> None:
@@ -232,6 +232,39 @@ def test_the_checkout_route_finds_a_binary_the_branch_deleted_and_later_added_ag
     assert answers == {"native/Bar.dll": Deletion("no", ""), "native/Foo.dll": Deletion("yes", removed)}
 
 
+def deleted_then_added(directory: Path, deleted: str, added: str) -> tuple[str, str]:
+    """A repository whose branch deletes `deleted` and then adds `added`, and the branch's base and head."""
+    git(directory, "init", "-q", "-b", "main")
+    (directory / deleted).parent.mkdir(parents=True, exist_ok=True)
+    (directory / deleted).write_bytes(b"MZ\0\1")
+    git(directory, "add", "-A")
+    git(directory, "commit", "-q", "-m", "base")
+    base = git(directory, "rev-parse", "HEAD")
+    (directory / deleted).unlink()
+    git(directory, "add", "-A")
+    git(directory, "commit", "-q", "-m", "remove one")
+    (directory / added).parent.mkdir(parents=True, exist_ok=True)
+    (directory / added).write_bytes(b"MZ\0\2")
+    git(directory, "add", "-A")
+    git(directory, "commit", "-q", "-m", "add another")
+    return base, git(directory, "rev-parse", "HEAD")
+
+
+def test_the_checkout_route_matches_a_name_holding_wildcard_characters_literally(tmp_path: Path) -> None:
+    base, head = deleted_then_added(tmp_path, "lib/a.dll", "lib/[ab].dll")
+    answers = review_binaries.checkout_deletions(tmp_path, base, head, ["lib/[ab].dll"])
+    assert answers == {"lib/[ab].dll": Deletion("no", "")}, "the deletion of lib/a.dll is another file's"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows refuses a colon in a file's name")
+def test_the_checkout_route_reads_a_name_beginning_with_a_colon_as_its_name_never_as_pathspec_magic(
+    tmp_path: Path,
+) -> None:
+    base, head = deleted_then_added(tmp_path, "lib/a.dll", ":(top)lib/a.dll")
+    answers = review_binaries.checkout_deletions(tmp_path, base, head, [":(top)lib/a.dll"])
+    assert answers == {":(top)lib/a.dll": Deletion("no", "")}, "the deletion of lib/a.dll is another file's"
+
+
 def test_the_checkout_route_names_a_signed_deletion_by_its_commit_where_the_log_shows_signatures(
     tmp_path: Path,
 ) -> None:
@@ -372,6 +405,73 @@ def test_the_search_pattern_matches_the_name_in_any_case_as_windows_build_files_
     assert re.search(pattern, '<Content Include="native\\FOO.interop.DLL" />')
 
 
+@pytest.mark.parametrize(
+    ("name", "same", "other"),
+    [
+        # A letter whose upper or lower case is several letters keeps only its one-letter forms, as Windows compares a
+        # file's name ignoring case one character for one: ß is not SS, ﬁ is not FI, İ is not i.
+        ("ß.dll", ["ß.dll", "ß.DLL"], ["S.dll", "SS.dll", "ss.dll"]),
+        ("ﬁ.dll", ["ﬁ.dll"], ["F.dll", "I.dll", "FI.dll", "fi.dll"]),
+        ("İ.dll", ["İ.dll"], ["i.dll", "I.dll"]),
+        ("café.dll", ["café.dll", "CAFÉ.DLL", "Café.Dll"], ["cafe.dll", "caf.dll"]),
+        ("ǅ.dll", ["ǅ.dll", "ǆ.dll", "Ǆ.dll"], ["d.dll", "DŽ.dll"]),
+        # Windows' upper-case table maps a Greek letter with a subscript iota onto its title case, one character, though
+        # Unicode's upper case of it is two: so ᾀ and ᾈ name one file.
+        ("\u1f80.dll", ["\u1f80.dll", "\u1f88.dll"], ["\u1f00.dll", "\u1f08\u0399.dll"]),
+        ("\u1f88.dll", ["\u1f88.dll", "\u1f80.dll"], ["\u1f08.dll"]),
+        ("\u1ff3.dll", ["\u1ff3.dll", "\u1ffc.dll"], ["\u03c9.dll"]),
+    ],
+)
+def test_the_search_pattern_matches_a_name_by_its_one_character_case_forms_only(
+    name: str, same: list[str], other: list[str]
+) -> None:
+    pattern = review_binaries.search_pattern(f"native/{name}")
+    for spelling in same:
+        assert re.fullmatch(pattern, spelling), spelling
+    for spelling in other:
+        assert not re.fullmatch(pattern, spelling), spelling
+
+
+@pytest.mark.parametrize(
+    ("name", "same", "other"),
+    [
+        ("\u017f.dll", ["\u017f.dll", "S.dll"], ["s.dll"]),
+        ("s.dll", ["s.dll", "S.dll"], ["\u017f.dll"]),
+        ("\u0131.dll", ["\u0131.dll", "I.dll"], ["i.dll"]),
+        ("i.dll", ["i.dll", "I.dll"], ["\u0131.dll", "\u0130.dll"]),
+    ],
+)
+def test_the_search_pattern_matches_more_than_windows_equates_for_the_long_s_and_the_dotless_i(
+    name: str, same: list[str], other: list[str]
+) -> None:
+    # Windows' upper-case table maps neither the long s nor the dotless i, so it keeps each apart from S and from I,
+    # while Unicode upper-cases them to S and I. The search matches those too: a match it need not make only names
+    # one more build file for the reviewer to read, while one it missed would say no build file names the binary.
+    pattern = review_binaries.search_pattern(f"native/{name}")
+    for spelling in same:
+        assert re.fullmatch(pattern, spelling), spelling
+    for spelling in other:
+        assert not re.fullmatch(pattern, spelling), spelling
+
+
+def test_the_search_pattern_finds_a_name_with_a_letter_outside_ascii_in_any_locale_git_grep_runs_in(
+    tmp_path: Path,
+) -> None:
+    # In the C locale, a bracket expression is a set of bytes, so a bracket of two letters outside ASCII matches
+    # neither: the name must be spelled so each case form is matched whole.
+    (tmp_path / "App.csproj").write_text('<Content Include="native\\CAFÉ.dll" />\n', encoding="utf-8")
+    found = subprocess.run(
+        ["git", "grep", "--no-index", "-n", "-E", "-e", review_binaries.search_pattern("native/café.dll"), "--"],
+        cwd=tmp_path,
+        env={**os.environ, "LC_ALL": "C"},
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert found.returncode == 0, found.stderr
+    assert found.stdout.startswith("App.csproj:1:")
+
+
 def test_a_search_that_fails_leaves_the_references_unknown_naming_why_never_none() -> None:
     def search(pattern: str) -> tuple[list[tuple[str, str, str]], bool]:
         raise review_binaries.SearchError("git grep could not search every file: error: unable to read 1234")
@@ -420,4 +520,4 @@ def test_the_checkout_route_runs_git_through_the_runner_it_is_given(tmp_path: Pa
     answers = review_binaries.checkout_deletions(tmp_path, "a" * 40, "b" * 40, ["native/Foo.dll"], runner=runner)
     assert answers == {"native/Foo.dll": Deletion("no", "")}
     assert len(calls) == 1
-    assert calls[0][-3:] == [f"{'a' * 40}..{'b' * 40}", "--", "native/Foo.dll"]
+    assert calls[0][-3:] == [f"{'a' * 40}..{'b' * 40}", "--", ":(literal)native/Foo.dll"]

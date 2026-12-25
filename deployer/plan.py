@@ -28,6 +28,7 @@ from .report import (
     DRY_RUN_ACTIONS,
     HELD,
     KEPT_WITH_SKILL,
+    NO_BACKUP,
     SKIPPED_WITH_SKILL,
     Action,
     ReportLine,
@@ -73,12 +74,12 @@ class PlanEntry:
     previous: str = ""  # for a rename, the owned item's old name, whose copy the rendered one replaces
     held: bool = False  # the current copy holds what its hash leaves out (hashing.left_out), so its backup is kept
 
-    def report_line(self, title: str) -> ReportLine:
+    def report_line(self, title: str, *, backed_up: bool = True) -> ReportLine:
+        """The item's line in the report `title` names; a deployment whose backup of it is gone claims none."""
         dry = title == DRY_RUN
+        reason = self.reason if backed_up else self.reason.replace(BACKUP_KEPT, NO_BACKUP)
         label = ACTION_LABELS[self.action][0 if dry else 1]
-        return ReportLine(
-            self.name, label, self.reason, self.diff if dry else reported_diff(self.diff), self.kind.label
-        )
+        return ReportLine(self.name, label, reason, self.diff if dry else reported_diff(self.diff), self.kind.label)
 
 
 def reported_diff(diff: tuple[str, ...]) -> tuple[str, ...]:
@@ -135,7 +136,7 @@ def _plan_selected(
 
     forced = context.forced(kind, name)
     if owned_hash is not None:
-        if _matches_owned(destination, existing, owned_hash):
+        if hashing.matches_recorded(destination, existing, owned_hash):
             if existing == staged_hash:
                 return found("unmodified", "UNCHANGED")
             # An update replaces the copy, and finalization keeps its backup when it holds what the hash leaves out.
@@ -152,18 +153,6 @@ def _plan_selected(
         return found("unmanaged and differs", "REPLACE", f"forced, was unmanaged, {BACKUP_KEPT}")
     diff = _tree_diff(destination, staged_tree, f"staged/{name}") if staged_tree is not None else []
     return found("unmanaged and differs", "SKIP", kind.unmanaged_reason, diff)
-
-
-def _matches_owned(destination: Path, existing: str, owned_hash: str) -> bool:
-    """Whether the copy at `destination`, whose hash is `existing`, is the one the manifest recorded as `owned_hash`.
-
-    Besides an equal hash, the transition `docs/design.md` records for Finder's `.DS_Store`: a copy holding one whose
-    hash counting it, as a deployment before the hash left it out recorded it, equals the recorded hash exactly. A
-    copy that holds none never has that hash computed, and one that matches neither hash is modified.
-    """
-    if existing == owned_hash:
-        return True
-    return hashing.holds_ds_store(destination) and hashing.hash_counting_ds_store(destination) == owned_hash
 
 
 def _claims(context: Context, kind: ItemKind, name: str) -> list[tuple[ItemKind, str, str]]:
@@ -191,7 +180,7 @@ def _plan_unselected(context: Context, kind: ItemKind, name: str, owned_hash: st
     destination = journal.root_directory(context.paths, kind.root) / name
     if kind.has_expected_type(destination):
         existing = hashing.hash_path(destination)
-        if _matches_owned(destination, existing, owned_hash):
+        if hashing.matches_recorded(destination, existing, owned_hash):
             held = bool(hashing.left_out(destination))
             reason = f"{kind.removal_reason}, {HELD}" if held else kind.removal_reason
             return PlanEntry(name, kind, "unmodified", "REMOVE", reason, existing, held=held)

@@ -79,18 +79,20 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import re
 import shlex
-import sys
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
-from pathlib import Path, PurePosixPath
 from typing import Any, override
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import catalogue_tests
 import file_presence
@@ -98,7 +100,6 @@ import lessons_patterns
 import private_folder
 import python_reader
 import whole_number
-from console import run_main
 from flat_text import fact_line, flat_text
 from git_client import GitClient, GitError
 from github_client import GitHubClient, GitHubError, subprocess_runner

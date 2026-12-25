@@ -12,16 +12,11 @@ from __future__ import annotations
 import os
 
 from closing_references import title_holds_closing_reference
-from forms_considered import TITLE
+from forms_considered import TITLE, TITLE_TYPES, TitleFault, title_fault
 from git_client import output_line
 from validation_support import REPOSITORY_ROOT, PullRequestChecks, listed, markdown_section
 
 from tools.release_notes import ReleaseNotesError, git_output
-
-# The squash commit takes the pull request's title, so main's history reads by these types, which tools/worktrees.py
-# also takes as a worktree's kind. A breaking-change `!` is refused: the Level in the body's `## Upgrade note` is the
-# one statement of a release level.
-from tools.worktrees import TITLE_TYPES
 
 # The documents that state the convention, by the section that states it; each must name every type.
 TITLE_GUIDES = (
@@ -40,6 +35,7 @@ def title_problems(title: str, branch: str | None) -> list[str]:
     A branch named `<kind>/<name>` whose kind is a type constrains the title's type to it; any other branch does not.
     """
     title = title.strip()
+    fault = title_fault(title)
     match = TITLE.fullmatch(title)
     if match is None:
         return [
@@ -47,7 +43,7 @@ def title_problems(title: str, branch: str | None) -> list[str]:
             f"and a space, as in `fix(deployer): ...`; the types are {_either(TITLE_TYPES)}"
         ]
     kind = match.group("type")
-    if kind not in TITLE_TYPES:
+    if fault is TitleFault.TYPE:
         return [
             f"the pull request title {title!r} opens with {kind!r}, which is not a known type: {_either(TITLE_TYPES)}"
         ]
@@ -57,7 +53,7 @@ def title_problems(title: str, branch: str | None) -> list[str]:
             f"the pull request title {title!r} holds a closing reference, which the squash commit carries; name the "
             "issue in a `Closes #<number>` line of the body instead"
         )
-    if match.group("mark"):
+    if fault is TitleFault.BREAKING:
         problems.append(
             f"the pull request title {title!r} marks a breaking change with `!`; drop it, since the Level under "
             "`## Upgrade note` in the body states the release level"

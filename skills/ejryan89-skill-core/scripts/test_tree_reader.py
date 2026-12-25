@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atomic_file
 import file_presence
 import folder_walk
-from dotnet_solution import FileRefused, refusal, same_path
+from dotnet_solution import FileRefused, FileTooLarge, refusal, same_path
 from folder_walk import LINKED, LINKED_OUT_REASON, LINKED_REASON, LOOP, LOOP_REASON, NotEntered
 from test_atomic_file import BACK_OFF, hidden_for_a_moment, without_waits
 from test_folder_walk import link_folder, reached, recording, remove_link
@@ -113,6 +113,16 @@ class InsideTests(TreeReaderCase):
         self.assertEqual([project], self.reader.listing(self.root / "Lib"))
         self.assertEqual(project.stat().st_size, self.reader.status(project).st_size)
         self.assertFalse(self.reader.read_only(project))
+
+    def test_a_caller_s_bound_holds_on_the_read_whether_or_not_the_file_is_replaced(self) -> None:
+        project = self.root / "Lib" / "Lib.csproj"
+        size = len(b"<Project />\n")
+        for replaced in (False, True):
+            with self.subTest(replaced=replaced):
+                self.assertEqual(b"<Project />\n", self.reader.contents(project, replaced=replaced, maximum_bytes=size))
+                with self.assertRaises(FileTooLarge) as refused:
+                    self.reader.contents(project, replaced=replaced, maximum_bytes=size - 1)
+                self.assertIn(f"bound of {size - 1} bytes", refused.exception.reason)
         self.assertEqual(same_path(project), self.reader.key(project))
         self.assertEqual([project], self.reader.search(self.root, lambda name: name.endswith(".csproj")).files)
         self.assertEqual([self.root / "Lib", self.root], list(self.reader.climb(self.root / "Lib")))
@@ -217,6 +227,19 @@ class FileLinkTests(TreeReaderCase):
         self.assertFalse(self.reader.present(dangling))
         self.assertEqual([], reached(touched, [link], self.outside))
 
+    def test_a_link_s_own_text_is_read_without_following_it_and_one_below_a_link_leading_out_is_refused(self) -> None:
+        # A checkout's listing hashes a link from its text, which names a place outside as readily as one inside.
+        link = self.root / "Linked.csproj"
+        link.symlink_to(self.outside / "Out.csproj")
+        out = self.link(self.outside / "sub", "Out")
+        touched: list[tuple[str, bool]] = []
+        with recording(touched):
+            self.assertEqual(str(self.outside / "Out.csproj"), self.reader.link_text(link))
+            with self.assertRaises(TreeRefused) as caught:
+                self.reader.link_text(out / "Deep.csproj")
+        self.assertEqual(self.outside_reason(out, self.outside / "sub"), caught.exception.reason)
+        self.assertEqual([], reached(touched, [link, out], self.outside))
+
     def test_a_dot_dot_after_a_link_to_the_trees_own_folder_climbs_out_and_is_refused(self) -> None:
         # `Here` leads to the tree's top, so `Here/../outside` is outside once Linux and macOS follow it, though its
         # text reads as inside.
@@ -235,14 +258,14 @@ class UnreadableReparsePointTests(TreeReaderCase):
         # execution alias or a WSL link; a real folder link whose readlink raises it stands in on every platform.
         alias = self.link(self.root / "Lib", "Alias")
         reason = f"{alias.as_posix()} is a link whose target cannot be read: not a symbolic link"
-        real_readlink = Path.readlink
+        real_readlink = os.readlink
 
-        def readlink(path: Path) -> Path:
-            if path == alias:
+        def readlink(path: Any, *rest: Any, **options: Any) -> Any:
+            if Path(path) == alias:
                 raise ValueError("not a symbolic link")
-            return real_readlink(path)
+            return real_readlink(path, *rest, **options)
 
-        with mock.patch.object(Path, "readlink", readlink):
+        with mock.patch.object(os, "readlink", side_effect=readlink):
             self.assertEqual(reason, self.reader.refusal(alias / "Lib.csproj"))
             self.assertFalse(self.reader.leads_out(alias / "Lib.csproj"))
             with self.assertRaises(TreeRefused) as raised:

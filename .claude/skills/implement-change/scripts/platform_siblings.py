@@ -54,23 +54,25 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import ast
 import contextlib
 import functools
 import io
 import re
-import sys
 import tokenize
 from collections.abc import Callable, Iterator, Sequence
-from pathlib import Path, PurePosixPath
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
+import hidden_comments
 import markdown_sections
 import python_reader
-from console import run_main
 from flat_text import fact_line
 from git_client import GitClient, GitError
 from lessons_patterns import Refused, target_name
@@ -112,7 +114,7 @@ LANGUAGE_READER_ALLOWED = {
 }
 
 # One line's fact: its key, then its fields, which main prints through fact_line.
-type Fact = tuple[str, ...]
+Fact = tuple[str, ...]
 
 
 def platform_test(node: ast.expr, values: dict[str, str], names: frozenset[str]) -> bool | None:
@@ -242,8 +244,13 @@ def python_facts(name: str, source: str) -> list[Fact]:
 
 
 def markdown_facts(name: str, text: str) -> list[Fact]:
-    # A comment becomes as many line ends as it holds, so every line after it keeps its number.
-    lines = text_lines(markdown_sections.HTML_COMMENT.sub(lambda match: "\n" * match.group().count("\n"), text))
+    # A comment GitHub hides becomes as many line ends as it holds, so every line after it keeps its number.
+    kept: list[str] = []
+    at = 0
+    for start, end in hidden_comments.hidden_spans(text):
+        kept += [text[at:start], "\n" * text.count("\n", start, end)]
+        at = end
+    lines = text_lines("".join([*kept, text[at:]]))
     facts: list[Fact] = []
     for block in markdown_sections.blocks(lines):
         if block.kind == markdown_sections.CODE:

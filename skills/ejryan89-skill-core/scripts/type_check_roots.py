@@ -45,6 +45,8 @@ PYTHON_CHECK_FILES = (PYPROJECT, *DEVELOPMENT_DEPENDENCIES)
 PACKAGE_ROOTS = ("deployer", "tools")
 # How each mypy_path entry starts: the folder holding pyproject.toml, which mypy fills in.
 MYPY_PATH_PREFIX = "$MYPY_CONFIG_FILE_DIR/"
+# Why a [tool.mypy] mypy_path is refused, as each reader of it names the refusal.
+MYPY_PATH_REFUSAL = f"[tool.mypy] mypy_path is not a list of paths starting {MYPY_PATH_PREFIX}"
 # The words every type-check job's name starts with, so a runner pattern of them alone selects every job.
 JOB_PREFIX = "static type check"
 # The environment variable that, set to a platform validation supports, such as win32, has every type-check job check
@@ -86,15 +88,28 @@ def type_check_skill_roots(root: Path) -> list[Path]:
     return [scripts for scripts in skill_script_directories(root) if any(file_presence.matching(scripts, "*.py"))]
 
 
-def _tool_paths(pyproject: Path, table: str, key: str) -> list[str] | None:
-    """The list of strings `pyproject`'s [tool.<table>] holds under `key`, or None when it holds no such list, a
-    `tool` or `tool.<table>` that is not a table included. A file that cannot be read, or is not UTF-8 TOML, raises
-    OSError, UnicodeDecodeError, or tomllib's TOMLDecodeError."""
+class MypyPathRefused(ValueError):
+    """A [tool.mypy] mypy_path that is set but is no list of paths from the folder holding pyproject.toml."""
+
+
+def _tool_entry(pyproject: Path, table: str, key: str) -> tuple[bool, object]:
+    """Whether `pyproject` sets `key` in [tool.<table>], a `tool` or `tool.<table>` that is not a table counted as set,
+    and what it holds there, None for such a table. A file that cannot be read, or is not UTF-8 TOML, raises OSError,
+    UnicodeDecodeError, or tomllib's TOMLDecodeError."""
     values: object = tomllib.loads(pyproject.read_text(encoding="utf-8"))
     for name in ("tool", table, key):
         if not isinstance(values, dict):
-            return None
-        values = values.get(name)
+            return True, None
+        if name not in values:
+            return False, None
+        values = values[name]
+    return True, values
+
+
+def _tool_paths(pyproject: Path, table: str, key: str) -> list[str] | None:
+    """The list of strings `pyproject`'s [tool.<table>] holds under `key`, or None when it holds no such list, a
+    `tool` or `tool.<table>` that is not a table included. It raises as `_tool_entry` does."""
+    _, values = _tool_entry(pyproject, table, key)
     if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
         return None
     return values
@@ -106,14 +121,28 @@ def strict_type_check_areas(pyproject: Path) -> list[str] | None:
     return _tool_paths(pyproject, "validation", "mypy-strict")
 
 
+def mypy_path_folders(pyproject: Path) -> list[str] | None:
+    """Each folder `pyproject`'s [tool.mypy] mypy_path lists, as a path from the folder holding it, or None when it
+    sets no mypy_path. One that is set but holds no list of paths, or names one from anywhere else, raises
+    MypyPathRefused with MYPY_PATH_REFUSAL; otherwise it raises as `_tool_entry` does."""
+    set_, value = _tool_entry(pyproject, "mypy", "mypy_path")
+    if not set_:
+        return None
+    entries = value if isinstance(value, list) else None
+    if entries is None or not all(isinstance(entry, str) and entry.startswith(MYPY_PATH_PREFIX) for entry in entries):
+        raise MypyPathRefused(MYPY_PATH_REFUSAL)
+    return [entry.removeprefix(MYPY_PATH_PREFIX) for entry in entries]
+
+
 def imported_folders(pyproject: Path) -> list[str] | None:
     """The folders other type-check roots import modules from, as paths from the folder holding `pyproject`:
-    PACKAGE_ROOTS, then each folder its [tool.mypy] mypy_path lists from that folder, or None when mypy_path holds no
-    list of paths or names one from anywhere else. It raises as `_tool_paths` does."""
-    entries = _tool_paths(pyproject, "mypy", "mypy_path")
-    if entries is None or not all(entry.startswith(MYPY_PATH_PREFIX) for entry in entries):
+    PACKAGE_ROOTS, then each of `mypy_path_folders`, or None when it sets no mypy_path or one it refuses. It raises as
+    `_tool_entry` does."""
+    try:
+        folders = mypy_path_folders(pyproject)
+    except MypyPathRefused:
         return None
-    return [*PACKAGE_ROOTS, *(entry.removeprefix(MYPY_PATH_PREFIX) for entry in entries)]
+    return None if folders is None else [*PACKAGE_ROOTS, *folders]
 
 
 def every_job_reasons(paths: Iterable[str], imported: Iterable[str]) -> list[tuple[str, str]]:

@@ -24,26 +24,54 @@ never parsed, so a skill or agent may carry hooks or other structured settings t
 indented with a tab, which YAML forbids anywhere, is refused when the frontmatter is parsed. Lines break only where YAML
 1.2 breaks them, at CR, LF, and CRLF, as `text_lines` splits them, so a line separator in a value is text, and a
 frontmatter line holding a character YAML does not allow in a stream at all, such as a form feed, is refused when the
-frontmatter is parsed. A delimiter is `---` followed by nothing but spaces and tabs, as YAML reads a document marker,
-and one holding a character YAML forbids is refused as it is found.
+frontmatter is parsed. A frontmatter line a carriage return alone ends, either delimiter included, is refused as the
+document's lines are split: YAML and Claude Code break the line there, but Codex splits a SKILL.md's lines at LF and
+CRLF alone and finds no frontmatter in such a file, so a reader that read it would answer for one runtime only. A
+document's lines are split by `document_lines`, the one producer of the DocumentLines `split` takes, which raises a
+LoneCarriageReturnError naming the line. So every reader of a document's frontmatter refuses such a file given its text
+as written, which `document_text` reads and `read` reads through: the bytes decoded as they are, where Path.read_text's
+universal newlines would turn the carriage return into a line feed first. Validation refuses a module that hands
+`document_lines` or `parse` a read_text(), or a name its scope binds to one. A delimiter is `---` followed by nothing
+but spaces and tabs, as YAML reads a document marker, and one holding a character YAML forbids is refused as it is
+found.
 
 This is the one reader. ejryan89-skill-core is the home of the repository's shared modules, so skill scripts, the
-deployer, the repository tools, and the tests all import it from here as `frontmatter`.
+deployer, the repository tools, and the tests all import it from here as `frontmatter`. It is also the one reader of
+the grants an allowed-tools value, or an agent's tools, lists (allowed_entries and allowed_grants), in every form
+Claude Code reads one: a list, or a scalar whose entries commas, spaces, or lines separate.
 """
 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
+from typing import NewType
 
 import json_reader
-from text_lines import text_lines
+from text_lines import lines_and_breaks
 
 Value = str | list[str] | None
+# A document's lines as `document_lines` splits them, having refused a frontmatter line a lone carriage return ends:
+# the only lines `split` reads.
+DocumentLines = NewType("DocumentLines", list[str])
 
 DELIMITER = "---"
 # The key whose value true, in any case, lets only the user start a skill; user_only is its one reading.
 USER_ONLY_KEY = "disable-model-invocation"
+# The key that names the tools a skill grants, and the name of one of its entries, before the pattern its parentheses
+# may hold: all the text up to the next separator or parenthesis, whatever it holds, less punctuation at either end. So
+# `mcp__github__*` and GitHub Copilot's `github/*`, one server's tools, are never cut at a character this left out.
+ALLOWED_TOOLS_KEY = "allowed-tools"
+EVERY_TOOL = "*"
+ENTRY_NAME = re.compile(r"""[\w*](?:[^\s,"'()]*[\w*-])?""")
+ENTRY_SEPARATOR = re.compile(r"""[\s,"']""")
+# The names the strict reader takes: a tool's, an MCP server's, or Copilot's server/tool, with any wildcard.
+WRITTEN_NAME = re.compile(r"[\w*][\w*./-]*")
+# Every parenthesis of a pattern, and each that no quote holds and no backslash escapes, as a shell reads the command: a
+# quoted text, one between two escaped quotes included, and an escaped character are each one part.
+PARENTHESIS = re.compile(r"[()]")
+BARE_PARENTHESIS = re.compile(r"""[()]|"(?:[^"\\]|\\.)*"|'[^']*'|\\(["']).*?\\\1|\\.""", re.DOTALL)
 KEY = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_.-]*)[ \t]*:(?:[ \t]+(.*?))?[ \t]*$")
 NESTED_KEY = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*[ \t]*:(?:[ \t]|$)")
 BLOCK_HEADER = re.compile(r"^([|>])([+-]?)$")
@@ -94,14 +122,65 @@ class FrontmatterError(ValueError):
     """The frontmatter, or the value of a key that was read, is not in a form this reader supports."""
 
 
-# What `split`, `parse`, `read`, and a `Frontmatter`'s readers raise on bad content.
+class LoneCarriageReturnError(FrontmatterError):
+    """A frontmatter line, either delimiter included, a carriage return alone ends: `line` is its number, from 1."""
+
+    def __init__(self, line: int) -> None:
+        super().__init__(
+            f"frontmatter line {line} ends with a carriage return alone, which Codex does not read as a line break; "
+            "end the line with LF or CRLF"
+        )
+        self.line = line
+
+
+# What the functions CONTENT_READERS names, and a `Frontmatter`'s readers, raise on bad content.
 CONTENT_ERRORS: tuple[type[Exception], ...] = (FrontmatterError,)
 # The functions that raise CONTENT_ERRORS on content.
-CONTENT_READERS = ("split", "parse", "read")
+CONTENT_READERS = (
+    "document_lines",
+    "split",
+    "parse",
+    "read",
+    "split_entries",
+    "written_grants",
+    "allowed_entries",
+    "allowed_grants",
+)
 
 
-def split(lines: list[str]) -> tuple[list[str], int] | None:
+def document_text(path: Path) -> str:
+    """A Markdown file's text as written, decoded as UTF-8 with an optional byte-order mark, as `read` decodes it:
+    never through `Path.read_text`, whose universal newlines turn a lone carriage return into a line feed before
+    `document_lines` could refuse it. A file that cannot be read raises its OSError, and one that is not UTF-8 its
+    UnicodeDecodeError, as `Path.read_text` raises them."""
+    return path.read_bytes().decode("utf-8-sig")
+
+
+def document_lines(text: str) -> DocumentLines:
+    """A document's lines, each without its break, split where YAML 1.2 and CommonMark break a line, at CR, LF, and
+    CRLF, as `text_lines` splits them; FrontmatterError when a line of its frontmatter, either delimiter included, ends
+    with a carriage return alone, which YAML and Claude Code read as a break and Codex does not. A document whose
+    frontmatter is never closed, or has none, has none for any runtime, and a lone carriage return in its body is
+    CommonMark's break, so neither is refused here. The refusal is a LoneCarriageReturnError, naming the line."""
+    lines, breaks = lines_and_breaks(text)
+    try:
+        found = _delimited(lines)
+    except FrontmatterError:
+        found = None  # split refuses it, as it refuses a frontmatter never closed.
+    if found is not None:
+        for number, end in enumerate(breaks[: found[1]], start=1):
+            if end == "\r":
+                raise LoneCarriageReturnError(number)
+    return DocumentLines(lines)
+
+
+def split(lines: DocumentLines) -> tuple[list[str], int] | None:
     """The frontmatter lines and the index of the first body line, or None when there is no frontmatter."""
+    return _delimited(lines)
+
+
+def _delimited(lines: list[str]) -> tuple[list[str], int] | None:
+    """The frontmatter lines and the index of the first body line of `lines`, or None when there is no frontmatter."""
     if not lines or not is_delimiter(lines[0], 1):
         return None
     for index in range(1, len(lines)):
@@ -226,7 +305,7 @@ def user_only_value(value: object) -> bool:
 
 def parse(text: str) -> Frontmatter:
     """The frontmatter of a Markdown document; an empty one when the document has none."""
-    found = split(text_lines(text))
+    found = split(document_lines(text))
     return Frontmatter(found[0] if found else [])
 
 
@@ -234,15 +313,144 @@ def read(path: Path) -> Frontmatter:
     """The frontmatter of a UTF-8 Markdown file, which must have one; a file that cannot be read or decoded, such as
     a directory in its place, raises FrontmatterError too."""
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        text = document_text(path)
     except OSError as error:
         raise FrontmatterError(f"{path} cannot be read: {error.strerror or error}") from error
     except UnicodeError as error:
         raise FrontmatterError(f"{path} is not UTF-8: {error}") from error
-    found = split(text_lines(text))
+    found = split(document_lines(text))
     if found is None:
         raise FrontmatterError("no frontmatter")
     return Frontmatter(found[0])
+
+
+@dataclass(frozen=True)
+class _ScannedEntry:
+    """One entry of an allowed-tools text, with where it starts and ends."""
+
+    name: str
+    pattern: str | None
+    start: int
+    end: int
+
+
+def _scanned_entries(text: str) -> list[_ScannedEntry]:
+    """The entries of one allowed-tools text, in order, each with its span: the one scan split_entries and
+    written_grants share, so the lenient and the strict reader split a text at the same places."""
+    entries: list[_ScannedEntry] = []
+    position = 0
+    while (name := ENTRY_NAME.search(text, position)) is not None:
+        position = name.end()
+        if not text.startswith("(", position):
+            if name.group(0) == EVERY_TOOL and not _stands_alone(text, name.start(), position):
+                continue
+            entries.append(_ScannedEntry(name.group(0), None, name.start(), position))
+            continue
+        end = _pattern_end(name.group(0), text, position)
+        entries.append(_ScannedEntry(name.group(0), text[position + 1 : end - 1], name.start(), end))
+        position = end
+    return entries
+
+
+def _pattern_end(name: str, text: str, start: int) -> int:
+    """Where the pattern that the parenthesis at `start` opens ends, past the one that closes it."""
+    end = _closed_at(text, start, PARENTHESIS)
+    if end != _closed_at(text, start, BARE_PARENTHESIS):
+        # No runtime's page says how it reads one, and either reading may take the entries after the pattern into it.
+        raise FrontmatterError(
+            f"a quoted or escaped parenthesis changes where the pattern of {name} ends; take it, or the quote, out of "
+            "the pattern"
+        )
+    if end is None:
+        raise FrontmatterError(f"leaves the pattern of {name} open; close its parenthesis")
+    return end
+
+
+def _closed_at(text: str, start: int, parts: re.Pattern[str]) -> int | None:
+    """Where the parenthesis at `start` is closed, counting each one `parts` finds alone; None when it never is."""
+    depth = 0
+    for part in parts.finditer(text, start):
+        depth += {"(": 1, ")": -1}.get(part.group(0), 0)
+        if depth == 0:
+            return part.end()
+    return None
+
+
+def _stands_alone(text: str, start: int, end: int) -> bool:
+    """Whether nothing but a separator, or the text's own end, touches either end of a span."""
+    return all(
+        not beside or ENTRY_SEPARATOR.match(beside) for beside in (text[max(start - 1, 0) : start], text[end : end + 1])
+    )
+
+
+def split_entries(text: str) -> list[tuple[str, str | None]]:
+    """The entries of one allowed-tools text: each tool name, and the pattern its parentheses hold.
+
+    A pattern ends at the parenthesis that closes its opening one, so `Bash(a), PowerShell(a)` is two entries and
+    `Bash(echo $(date))` one. A `*` is an entry, which names every tool, only when it is all that stands between two
+    separators; one that touches other text is part of that name, as in `github/*`. Between entries, separators,
+    quotes, and stray text are skipped. Raises FrontmatterError, naming the entry, for a pattern left open, and for one
+    that ends elsewhere when the parentheses its quotes hold or a backslash escapes are not counted, so no grant
+    written after it goes unread. A quote nothing closes quotes nothing.
+    """
+    return [(entry.name, entry.pattern) for entry in _scanned_entries(text)]
+
+
+def written_grants(value: str | list[str]) -> list[str]:
+    """The grants of a tool list read strictly, once each, in the order written: a text a person typed, as for a
+    command-line option, or a value whose every entry a reader must account for, as an agent definition's tools.
+    Each text, or each item of a list, splits where split_entries splits a skill's allowed-tools, so a comma inside
+    a pattern stays in it, as in `Agent(worker, researcher)`. Unlike split_entries, which reads what a runtime reads,
+    it raises FrontmatterError, naming what it found, for any text between entries other than commas and whitespace,
+    two entries with no comma or space between them, and a pattern left open, so no text it cannot read is skipped or
+    taken for a grant. A value that names no tool gives no grant."""
+    texts = value if isinstance(value, list) else [value]
+    return list(dict.fromkeys(grant for text in texts for grant in _strict_grants(text)))
+
+
+def _strict_grants(text: str) -> list[str]:
+    """The grants of one text, as written_grants reads it."""
+    entries = _scanned_entries(text)
+    if not entries:
+        if stray := text.strip(", \t\n"):
+            raise FrontmatterError(f"holds text that is no entry: {stray!r}")
+        return []
+    ends = [0, *(entry.end for entry in entries)]
+    for previous, entry, gap_start in zip([None, *entries], entries, ends, strict=False):
+        gap = text[gap_start : entry.start]
+        stray = gap.strip(", \t\n")
+        if stray:
+            raise FrontmatterError(f"holds text that is no entry: {stray!r}")
+        if previous is not None and not gap:
+            first, second = entry_text(previous.name, previous.pattern), entry_text(entry.name, entry.pattern)
+            raise FrontmatterError(f"puts no comma or space between {first} and {second}")
+        if not WRITTEN_NAME.fullmatch(entry.name):
+            raise FrontmatterError(f"holds text that is no entry: {entry.name!r}")
+    stray = text[entries[-1].end :].strip(", \t\n")
+    if stray:
+        raise FrontmatterError(f"holds text that is no entry: {stray!r}")
+    return [entry_text(entry.name, entry.pattern) for entry in entries]
+
+
+def allowed_entries(value: Value) -> list[tuple[str, str | None]]:
+    """Each entry of an allowed-tools value, as its tool name and its pattern, or None for a bare tool name, once
+    each, in the order written: each item of a list, and each entry of a scalar, whether commas, spaces, or the lines
+    of a block scalar separate them, since Claude Code reads each of those forms as the same grants. This is the one
+    reader of a grant list, so no reader splits a scalar its own way or takes it for one grant."""
+    if value is None:
+        return []
+    texts = value if isinstance(value, list) else [value]
+    return list(dict.fromkeys(entry for text in texts for entry in split_entries(text)))
+
+
+def entry_text(name: str, pattern: str | None) -> str:
+    """An entry as allowed-tools writes it: the tool name, and its pattern in parentheses."""
+    return name if pattern is None else f"{name}({pattern})"
+
+
+def allowed_grants(value: Value) -> list[str]:
+    """Each entry of an allowed-tools value as allowed-tools writes it, read by allowed_entries."""
+    return [entry_text(name, pattern) for name, pattern in allowed_entries(value)]
 
 
 def _indent(line: str) -> int:

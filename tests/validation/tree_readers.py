@@ -574,15 +574,16 @@ SHELL_SCRIPTS = frozenset({".sh", ".bash", ".ps1"})
 # it, with the bytes it promises: one of PROMISES.
 TREE_READERS: dict[str, dict[str, str]] = {
     # The files a range changes, by status; a fix's removed lines, a diff of its commit against its parent; and the
-    # names and subjects of a range's commits, a log's listing.
+    # names and messages of a range's commits, a log's listing; and an object's type.
     ".claude/skills/audit-repository/scripts/audit_repository.py": {
         "tracked_files": ENTRIES,
         "search_construct": COMMITTED,
         "changes": ENTRIES,
         "construct_of": COMMITTED,
         "merged_fixes": ENTRIES,
+        "member_commit": ENTRIES,
     },
-    ".claude/skills/change-skill/scripts/change_skill.py": {"Tree.base": COMMITTED, "print_gates": ENTRIES},
+    ".claude/skills/change-skill/scripts/change_skill.py": {"Tree.base": COMMITTED},
     # The pre-push statement sweep, which asks git grep, with no revision, which files of the working tree hold an old
     # statement's search term: the files as the checkout holds them, which it then reads from there.
     # The change since a merge base, committed and uncommitted, is a diff against the working tree's files.
@@ -617,6 +618,9 @@ TREE_READERS: dict[str, dict[str, str]] = {
         "github_tarball_fetcher": COMMITTED,
     },
     "skills/ejryan89-skill-core/scripts/git_client.py": {"GitClient.file_at": COMMITTED},
+    # The paths of a checkout that differ from a commit, a raw listing of their modes and object names, and the
+    # working tree's files hashed only to settle which of them still match the commit.
+    "skills/ejryan89-skill-core/scripts/working_tree_changes.py": {"changed_since": ENTRIES},
     "skills/review-document/scripts/review_document.py": {"committed_blob": ENTRIES, "committed_base": COMMITTED},
     "skills/repo-cleanup/scripts/pr_status.py": {"change_match.change": ENTRIES},
     "skills/review-insights/scripts/review_guidance.py": {"read_committed": COMMITTED},
@@ -647,7 +651,6 @@ TREE_READERS: dict[str, dict[str, str]] = {
     "tools/private_scan.py": {"GREP": COMMITTED, "LS_TREE": ENTRIES, "link_target": COMMITTED},
     # The notes file at a revision, and the names, subjects, and messages of a range's commits, a log's listing.
     "tools/release_notes.py": {"_notes_at": COMMITTED, "commits": ENTRIES, "notes_commits": ENTRIES},
-    "tools/runtime_canary.py": {"changed_paths": ENTRIES},
 }
 # Each reader whose promise rests on a check, by its module's path and its scope, with the check: a function its module
 # defines that its scope calls by name. An archive's read gives the committed bytes in a scope that calls its check,
@@ -683,11 +686,12 @@ def scanned_files(root: Path, files: Iterable[Path] | None = None) -> list[Path]
 
 
 def _words(values: Sequence[ast.expr], spliced: Mapping[str, tuple[str, ...]] | None = None) -> list[str]:
-    """The words a sequence of values gives git, from its first string literal on, with a first word that names the
-    git program passed over. A starred name `spliced` holds gives its words, and any other starred value is read as
-    UNREAD_SPREAD; an f-string is read as the text it renders, each part it formats read as one word, after
-    UNREAD_PART when it opens with a formatted value or a `-`, which may make it an option, unless its text up to an
-    `=` is literal, as `f"--contains={commit}"`, which names that option; each other value is read as UNREAD_PART."""
+    """The words a sequence of values gives git, from its first string literal on, with a first word that names the git
+    program passed over, and one that names its dashed program, as git-cat-file, read as its subcommand. A starred name
+    `spliced` holds gives its words, and any other starred value is read as UNREAD_SPREAD; an f-string is read as the
+    text it renders, each part it formats read as one word, after UNREAD_PART when it opens with a formatted value or a
+    `-`, which may make it an option, unless its text up to an `=` is literal, as `f"--contains={commit}"`, which names
+    that option; each other value is read as UNREAD_PART."""
     words: list[str] = []
     for value in values:
         name = value.value.id if isinstance(value, ast.Starred) and isinstance(value.value, ast.Name) else None
@@ -709,6 +713,9 @@ def _words(values: Sequence[ast.expr], spliced: Mapping[str, tuple[str, ...]] | 
             words.append(UNREAD_PART)
     if words and powershell_program(words[0]) == GIT:
         words = words[1:]
+    elif words and (subcommand := git_client.dashed_subcommand(powershell_program(words[0]))) is not None:
+        # git runs its dashed program, git-<name>, as `git <name>`, with none of git's own options before the name.
+        words = [subcommand, *words[1:]]
     return words
 
 
@@ -1183,11 +1190,14 @@ def python_tree_reads(
 
 def _opens_with_git(values: Sequence[ast.expr]) -> bool:
     """Whether a list's or tuple's first item is a string literal that names the git program, as `_words` reads one, as
-    in `subprocess.run(["git", "blame", path])` or `["/usr/bin/git", ...]`, whose words are git's wherever the list is
-    passed; a subscript's, as `Literal["git", ...]`, is a type or an index, never a command, and python_tree_reads
-    passes it over."""
+    in `subprocess.run(["git", "blame", path])`, `["/usr/bin/git", ...]`, or the dashed `["git-blame", ...]`, whose
+    words are git's wherever the list is passed; a subscript's, as `Literal["git", ...]`, is a type or an index, never a
+    command, and python_tree_reads passes it over."""
     first = values[0] if values else None
-    return isinstance(first, ast.Constant) and isinstance(first.value, str) and powershell_program(first.value) == GIT
+    if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+        return False
+    program = powershell_program(first.value)
+    return program == GIT or git_client.dashed_subcommand(program) is not None
 
 
 def _runs_git_words(function: ast.expr) -> bool:

@@ -8,24 +8,25 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import fnmatch
 import ntpath
 import os
 import posixpath
 import re
-import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
 import json_reader
 import json_writer
-from console import run_main
 from device_names import is_reserved_device_name
 from executable_locator import RelativeEnvironmentPath, absolute_home
 from flat_text import LINE_UNSAFE, flat_text, prints_as_is, reason_line, single_line
@@ -35,7 +36,7 @@ from github_remote import REPOSITORY_CHARACTERS
 from path_containment import refused_in, resolved_path, within
 from path_keys import path_key
 from review_io import CONTENT_ERRORS, PersistenceError, atomic_write_json, read_json
-from review_vocabularies import SEVERITIES, Severity
+from review_vocabularies import RUNTIMES, SEVERITIES, Severity
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader, describe
 
@@ -70,7 +71,7 @@ PULL_NUMBER = r"[1-9][0-9]{0,9}"
 # update-pr-dashboard reads. That skill lists and clears a key by this rule, so every key that loads can be removed,
 # matches a pull request only by a key whose repository is an identity, and sets only such a key.
 STATUS_OVERRIDE_KEY_PATTERN = re.compile(rf"[{REPOSITORY_CHARACTERS}]+/[{REPOSITORY_CHARACTERS}]+#{PULL_NUMBER}")
-RUNTIME_HOSTS = {"auto", "claude-code", "codex", "copilot-cli"}
+RUNTIME_HOSTS = {"auto", *RUNTIMES}
 # Pi (https://github.com/earendil-works/pi) reads the runtime adapters under ~/.agents/skills too, but code review does
 # not run there yet: a Pi session cannot start the subagents a review's roles need, nor ask before a command runs, and a
 # review records the runtime that runs it. `--host pi` is refused as support in progress until that support lands, and
@@ -892,8 +893,8 @@ def _validate_re_review_scope(value: Any) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class VerdictPolicy:
-    """When a review's open findings request changes: one open finding of a severity in `request_changes_for`, or
-    `should_fix_threshold` open SHOULD_FIX findings. `verdict_policy` reads one, its defaults filled."""
+    """When the findings a review's verdict counts request changes: one of a severity in `request_changes_for`, or
+    `should_fix_threshold` SHOULD_FIX findings. `verdict_policy` reads one, its defaults filled."""
 
     request_changes_for: frozenset[Severity]
     should_fix_threshold: int

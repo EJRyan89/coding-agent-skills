@@ -657,12 +657,14 @@ def record_fixtures() -> list[ReviewRecord]:
             ],
             patches={"src/file.cs": {"sha256": "c" * 64, "lines": 12}},
             dispatch="inline",
+            runtime="claude-code",
             snapshot={
                 "source": "checkout",
                 "files": 120,
                 "bytes": 409_600,
                 "excluded": {"agent-instruction": 2, "configured": 31},
                 "seconds": {"fetch": 0.5, "materialize": 2, "prompts": 0.1},
+                "measured_with": {"copy": "deployed", "differs": ["skills/ejryan89-skill-core/scripts/flat_text.py"]},
             },
         ),
         _result(
@@ -720,6 +722,7 @@ def record_fixtures() -> list[ReviewRecord]:
             "lines_total": 40,
         },
         dispatch="copilot-host",
+        runtime="copilot-cli",
         ci=CI_UNREAD,
         snapshot={
             "source": "tarball",

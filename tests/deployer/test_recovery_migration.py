@@ -17,7 +17,7 @@ import types
 import unittest
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, ClassVar, get_args, override
+from typing import Any, ClassVar, get_args, get_type_hints, override
 from unittest import mock
 
 import file_presence
@@ -33,6 +33,7 @@ from harness import (
     Result,
     assert_recovery_previewed,
     backup_entry,
+    delete_entry,
     forward,
     install_entry,
     journal_line,
@@ -68,6 +69,8 @@ LINKED_RUN_STEP = (
 # The first bytes macOS writes in an AppleDouble sidecar on a FAT, exFAT, or SMB volume, written out so the deployer is
 # held to the bytes macOS writes, not to the constant it uses.
 SIDECAR_BYTES = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02"
+# The first bytes of a .DS_Store Finder wrote, written out for the same reason.
+FINDER_BYTES = b"\x00\x00\x00\x01Bud1\x00\x00\x10\x00\x00\x00\x08\x00"
 # The warning a rollback stops at for an installed copy holding what its hash leaves out, written out here so a changed
 # line fails a test.
 HOLDS_LEFT_OUT = "  WARNING: Cannot rollback install of alpha: it holds {}, which the deployer's comparison leaves out"
@@ -89,6 +92,11 @@ LINES_APART_ALLOWED = {
     "RecoveryBranchTests.assert_rollback_stopped": (
         "each line a caller passes is one recovery reports on its way through the run, a warning or a failed step's "
         "ERROR line, never a refusal's step; assert_unreconciled holds the run's refusal with its steps"
+    ),
+    "RecoveryFailureTests."
+    "test_a_leftover_with_no_record_at_the_deletion_name_fails_no_later_rollback_or_finalization": (
+        "the line held_leftover returns is the warning each run gives on its way past a leftover it cannot read, never "
+        "a refusal's step: the run it is checked in succeeds"
     ),
     "CheckedRemovalTests.assert_stopped_with": (
         "each line a caller passes is a warning recovery reports on its way through the run, never a refusal's step; "
@@ -261,13 +269,15 @@ class RecoveryTests(RecoveryTestCase):
     def test_a_rollback_that_restored_the_replaced_copy_finishes_the_installed_copys_deletion_leftover(self) -> None:
         # An earlier rollback's deletion of the installed copy failed partway and left part of it under the deletion
         # name, and that rollback then put the replaced copy back. The next rollback finds the replaced copy at alpha
-        # with no backup beside it, and finishes the deletion the earlier one left.
+        # with no backup beside it, and finishes the deletion the earlier one left, against the record it journaled.
         self.deployed(("alpha", "Alpha content"))
         original = hashing.hash_path(self.skills_dir / "alpha")
         leftover = self.skills_dir / deletion_name("alpha")
-        self.write(leftover / "notes.md", "part of the copy the run installed\n")
+        part = "part of the copy the run installed\n"
+        self.write(leftover / "notes.md", part)
         run = "20260101-000000-restored"
-        self.write_journal(run, backup_entry("alpha", original), install_entry("alpha", ZERO_HASH))
+        recorded = delete_entry("alpha", {"SKILL.md": ZERO_HASH, "notes.md": hashing.file_hash(part.encode())})
+        self.write_journal(run, backup_entry("alpha", original), install_entry("alpha", ZERO_HASH), recorded)
         result = self.deploy_ok("--all")
         self.assertIn(f"Recovering uncommitted run {run} (rolling back)...\n  Recovery complete.", result.output)
         self.assertNotIn("WARNING", result.output)
@@ -285,16 +295,15 @@ class RecoveryTests(RecoveryTestCase):
         replacement = hashing.hash_path(self.skills_dir / "alpha")
         run = "20260101-000000-kill"
         self.write_journal(run, backup_entry("alpha", original), install_entry("alpha", replacement))
-        deleted = {self.skills_dir / "alpha", self.skills_dir / deletion_name("alpha")}
-        real_remove = fsops.remove
+        real_remove_file = fsops.remove_file
 
         def killed_partway(path: Path) -> None:
-            if path in deleted:
-                real_remove(path / "SKILL.md")
+            # The copy is deleted file by file at its deletion name, SKILL.md first.
+            if path == self.skills_dir / deletion_name("alpha") / "notes.md":
                 raise Killed
-            real_remove(path)
+            real_remove_file(path)
 
-        with mock.patch.object(fsops, "remove", side_effect=killed_partway), self.assertRaises(Killed):
+        with mock.patch.object(fsops, "remove_file", side_effect=killed_partway), self.assertRaises(Killed):
             journal.recover_incomplete(self.paths)
         result = self.deploy_ok("--all")
         self.assertIn(f"Recovering uncommitted run {run} (rolling back)...\n  Recovery complete.", result.output)
@@ -762,7 +771,7 @@ class RecoveryFailureTests(RecoveryTestCase):
         # left stays there, named whole, and the journal is cleared.
         journal_file = self.committed_fixture(retain=False)
         deletion = self.skills_dir / deletion_name("alpha")
-        with failing_at("remove", deletion):
+        with failing_at("remove_file", deletion / "SKILL.md"):
             result = self.deploy_ok("--all")
         self.assert_lines(
             result.output,
@@ -775,17 +784,12 @@ class RecoveryFailureTests(RecoveryTestCase):
         self.assertFalse((self.skills_dir / "alpha.deploying-bak").exists())
         self.assertTrue((deletion / "SKILL.md").is_file())
 
-    def test_a_held_leftover_at_the_deletion_name_fails_no_later_rollback_or_finalization(self) -> None:
-        # What a deletion a held file stopped left at the deletion name is named each time a later run meets it, and
-        # that run deletes its own copy under a spare deletion name, so the leftover holds up no run, however many
-        # follow.
+    def test_a_leftover_with_no_record_at_the_deletion_name_fails_no_later_rollback_or_finalization(self) -> None:
+        # What a finished run's deletion left at the deletion name, its journal cleared, has no record of what it held,
+        # so it is never deleted unread: it is named each time a later run meets it, and that run deletes its own copy
+        # under a spare deletion name, so the leftover holds up no run, however many follow.
         self.deployed(("alpha", "Alpha content"))
-        deletion = self.skills_dir / deletion_name("alpha")
-        self.write(deletion / "SKILL.md", "left by a deletion a held file stopped\n")
-        named = (
-            f"  WARNING: What is left of a copy the deployer was deleting stays at {forward(deletion)}: Access is "
-            f"denied. Delete it once nothing holds it open. {SEE_RECOVERY_BACKUPS}"
-        )
+        deletion, named = self.held_leftover()
         transient = self.skills_dir / transient_name("alpha")
         for attempt in range(2):
             with self.subTest(attempt=attempt):
@@ -795,8 +799,7 @@ class RecoveryFailureTests(RecoveryTestCase):
                 installed = hashing.hash_path(self.skills_dir / "alpha")
                 run = f"20260101-00000{attempt}-roll"
                 self.write_journal(run, backup_entry("alpha", original), install_entry("alpha", installed))
-                with failing_at("remove", deletion):
-                    result = self.deploy_ok("--all")
+                result = self.deploy_ok("--all")
                 self.assert_lines(
                     result.output, f"Recovering uncommitted run {run} (rolling back)...", named, "  Recovery complete."
                 )
@@ -806,40 +809,38 @@ class RecoveryFailureTests(RecoveryTestCase):
         # A deployment's own finalization deletes the unkept copy it replaced under a spare deletion name, beside the
         # same leftover.
         self.make_skill("alpha", "Updated alpha")
-        with failing_at("remove", deletion):
-            result = self.deploy_ok("--all")
+        result = self.deploy_ok("--all")
         self.assert_lines(result.output, named)
         self.assertIn("Updated alpha", self.skill_text("alpha"))
         self.assertFalse(transient.exists())
         self.assertTrue((deletion / "SKILL.md").is_file())
 
     def held_leftover(self) -> tuple[Path, str]:
-        """A leftover at alpha's deletion name, from a deletion a held file stopped, and the warning that names it."""
+        """A leftover at alpha's deletion name from a finished run's deletion a held file stopped, which no journal
+        records, and the warning that names it, which every later run that meets it gives."""
         deletion = self.skills_dir / deletion_name("alpha")
         self.write(deletion / "SKILL.md", "left by a deletion a held file stopped\n")
         return deletion, (
-            f"  WARNING: What is left of a copy the deployer was deleting stays at {forward(deletion)}: Access is "
-            f"denied. Delete it once nothing holds it open. {SEE_RECOVERY_BACKUPS}"
+            f"  WARNING: What is left of a copy of alpha the deployer was deleting stays at {forward(deletion)}: no "
+            f"record of what it held remains, so it is not deleted. Move out of it anything you want to keep, then "
+            f"delete {forward(deletion)}. {SEE_RECOVERY_BACKUPS}"
         )
 
     def deletion_stopped_partway(
-        self, deletion: Path, copy: Path, fault: BaseException
+        self, deletion: Path, fault: BaseException
     ) -> mock._patch[mock.MagicMock | mock.AsyncMock]:
-        """Hold the leftover at deletion, and stop the first deletion of the copy, under whichever name it is deleted,
-        after its SKILL.md is gone, by fault."""
-        real_remove = fsops.remove
+        """Stop the first deletion of a copy under a spare deletion name, beside the leftover at deletion, by fault once
+        its SKILL.md is gone: the copy is deleted there file by file, SKILL.md first."""
+        real_remove_file = fsops.remove_file
         stopped: list[Path] = []
 
-        def remove(path: Path) -> None:
-            if path == deletion:
-                raise denied(path)
-            if not stopped and (path == copy or path.name.startswith(f"{deletion.name}.")):
+        def remove_file(path: Path) -> None:
+            if not stopped and path.name == "notes.md" and path.parent.name.startswith(f"{deletion.name}."):
                 stopped.append(path)
-                real_remove(path / "SKILL.md")
                 raise fault
-            real_remove(path)
+            real_remove_file(path)
 
-        return mock.patch.object(fsops, "remove", side_effect=remove)
+        return mock.patch.object(fsops, "remove_file", side_effect=remove_file)
 
     def assert_no_spare_deletion_names(self) -> None:
         spares = [child.name for child in self.skills_dir.iterdir() if child.name.startswith(".alpha.deploying-del.")]
@@ -867,12 +868,11 @@ class RecoveryFailureTests(RecoveryTestCase):
         deletion, named = self.held_leftover()
         run = self.replaced_by_an_uncommitted_run()
         alpha = self.skills_dir / "alpha"
-        with self.deletion_stopped_partway(deletion, alpha, fault), contextlib.suppress(Killed):
+        with self.deletion_stopped_partway(deletion, fault), contextlib.suppress(Killed):
             journal.recover_incomplete(self.paths)
         # Nothing of the installed copy is left at alpha, where recovery would judge it by its hash.
         self.assertFalse((alpha / "notes.md").exists())
-        with failing_at("remove", deletion):
-            result = self.deploy_ok("--all")
+        result = self.deploy_ok("--all")
         self.assert_lines(result.output, f"Recovering uncommitted run {run} (rolling back)...", named)
         self.assertIn("  Recovery complete.", result.output)
         self.assertNotIn("hash mismatch", result.output)
@@ -880,11 +880,16 @@ class RecoveryFailureTests(RecoveryTestCase):
         self.assertFalse((self.skills_dir / transient_name("alpha")).exists())
         self.assertTrue((deletion / "SKILL.md").is_file())
         self.assert_no_spare_deletion_names()
-        # Once released, the leftover goes with the next run that deletes a copy of alpha.
+        # The leftover has no record, so the next run that deletes a copy of alpha names it again and keeps it; once
+        # the user deletes it, as the warning says, no run names it.
         self.make_skill("alpha", "Updated alpha")
         result = self.deploy_ok("--all")
+        self.assert_lines(result.output, named)
+        self.assertTrue((deletion / "SKILL.md").is_file())
+        shutil.rmtree(deletion)
+        self.make_skill("alpha", "Alpha once more")
+        result = self.deploy_ok("--all")
         self.assertNotIn("WARNING", result.output)
-        self.assertFalse(deletion.exists())
         self.assert_no_spare_deletion_names()
 
     def test_a_rollback_whose_deletion_fails_partway_beside_a_held_leftover_is_finished_by_the_next(self) -> None:
@@ -910,10 +915,9 @@ class RecoveryFailureTests(RecoveryTestCase):
             backup_entry("alpha", hashing.hash_path(transient), False, self.HELD),
             install_entry("alpha", hashing.hash_path(self.skills_dir / "alpha")),
         )
-        with self.deletion_stopped_partway(deletion, transient, Killed()), self.assertRaises(Killed):
+        with self.deletion_stopped_partway(deletion, Killed()), self.assertRaises(Killed):
             journal.recover_incomplete(self.paths)
-        with failing_at("remove", deletion):
-            result = self.deploy_ok("--all")
+        result = self.deploy_ok("--all")
         self.assert_lines(result.output, f"Recovering committed run {self.HELD} (completing finalization)...", named)
         self.assertIn("  Recovery complete.", result.output)
         self.assertNotIn("changed after run", result.output)
@@ -1831,9 +1835,9 @@ class RecoveryBranchTests(RecoveryTestCase):
         alpha = self.skills_dir / "alpha"
         read = journal._hash_existing
 
-        def appearing(recovery: RecoveryIO, path: Path) -> str | None:
+        def appearing(recovery: RecoveryIO, path: Path, journaled: str) -> str | None:
             # Absent when hashed, present when checked: something wrote it between the two reads.
-            return None if path == alpha else read(recovery, path)
+            return None if path == alpha else read(recovery, path, journaled)
 
         with mock.patch("deployer.journal._hash_existing", side_effect=appearing):
             self.assert_rollback_stopped(
@@ -2784,6 +2788,54 @@ class MigrationTests(DeployerTestCase):
         deployed = self.report_groups(self.deploy_ok("--all").output, "DEPLOYED")
         self.assertEqual(["alpha", "reviewer.md (agent)"], deployed["UNCHANGED"])
 
+    def old_source_that_shipped_finders_ds_store(self) -> Path:
+        """Deploy alpha from test/old as a deployer that read Finder's .DS_Store as the skill's own did, shipping the
+        file and recording a hash counting it, then make this source define alpha. The deployed copy's .DS_Store."""
+        self.make_source_json("test/old")
+        self.make_skill("alpha", "Alpha")
+        stored = self.source / "skills" / "alpha" / ".DS_Store"
+        stored.write_bytes(FINDER_BYTES)
+        self.make_config("test/old")
+        with mock.patch("ds_store.is_ds_store", return_value=False):
+            self.deploy_from(self.snapshot_source("old"), "--all")
+        stored.unlink()
+        self.make_source_json()
+        self.make_config()
+        return self.skills_dir / "alpha" / ".DS_Store"
+
+    def test_a_copy_deployed_with_finders_ds_store_before_it_was_left_out_is_migrated(self) -> None:
+        deployed = self.old_source_that_shipped_finders_ds_store()
+        self.assertEqual(FINDER_BYTES, deployed.read_bytes())
+        recorded = self.owned("skills", "test/old")["alpha"]["hash"]
+        self.assertNotEqual(hashing.hash_path(deployed.parent), recorded)
+        result = self.deploy_ok("--migrate-from", "test/old")
+        self.assertEqual(["alpha"], self.report_groups(result.output, "MIGRATED")["MIGRATED"])
+        self.assertNotIn("test/old", self.manifest()["sources"])
+        # The migration moves the entry as it was recorded, and the next deployment, which judges the copy unmodified
+        # too, records the hash leaving the file out.
+        self.assertEqual(recorded, self.owned("skills")["alpha"]["hash"])
+        groups = self.report_groups(self.deploy_ok("--all").output, "DEPLOYED")
+        self.assertEqual(["alpha"], groups["UNCHANGED"])
+        self.assertEqual(hashing.hash_path(deployed.parent), self.owned("skills")["alpha"]["hash"])
+
+    def test_a_copy_holding_finders_ds_store_that_its_user_edited_is_not_migrated(self) -> None:
+        deployed = self.old_source_that_shipped_finders_ds_store()
+        self.append(deployed.parent / "SKILL.md", "edited by the user\n")
+        self.assertEqual(FINDER_BYTES, deployed.read_bytes())
+        before = self.manifest_file.read_bytes()
+        self.deploy_fails("--migrate-from", "test/old", pattern="'alpha': destination differs from the old manifest")
+        self.assertEqual(before, self.manifest_file.read_bytes())
+
+    def test_migrating_a_copy_holding_no_finders_ds_store_never_computes_the_hash_counting_one(self) -> None:
+        self.old_source_with_agent()
+        notes = self.skills_dir / "alpha" / ".DS_Store"
+        with mock.patch.object(hashing, "hash_counting_ds_store", side_effect=AssertionError("computed")):
+            # A file of that name Finder did not write is the user's own, and an edit like any other.
+            notes.write_bytes(b"my own notes\n")
+            self.deploy_fails("--migrate-from", "test/old", pattern="destination differs from the old manifest")
+            notes.unlink()
+            self.deploy_ok("--migrate-from", "test/old")
+
     def test_a_migration_from_an_entry_with_a_malformed_hash_or_an_unsafe_shared_name_is_refused_on_load(self) -> None:
         self.old_source_with_agent()
         original = self.manifest()
@@ -3660,9 +3712,14 @@ class ManifestStateTests(RecoveryTestCase):
 
 
 def test_each_journal_op_tags_one_entry_shape() -> None:
-    assert get_args(journal.Op) == ("backup", "install", "preserve")
-    shapes = (journal.BackupEntry, journal.InstallEntry, journal.PreserveEntry)
-    assert [get_args(shape.__annotations__["op"]) for shape in shapes] == [("backup",), ("install",), ("preserve",)]
+    assert get_args(journal.Op) == ("backup", "install", "preserve", "delete")
+    shapes = (journal.BackupEntry, journal.InstallEntry, journal.PreserveEntry, journal.DeleteEntry)
+    assert [get_args(get_type_hints(shape)["op"]) for shape in shapes] == [
+        ("backup",),
+        ("install",),
+        ("preserve",),
+        ("delete",),
+    ]
 
 
 class KeptBesideItsItemTests(DeployerTestCase):

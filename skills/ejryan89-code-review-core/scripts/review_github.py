@@ -34,7 +34,7 @@ COMMIT_FILES_LISTED = 3000
 NOT_FILE_ENTRIES = {"symlink": "symbolic link", "submodule": "submodule"}
 # GitHub's diff endpoint refuses a pull request whose diff is over one of its limits with HTTP 406, naming the limit,
 # as in `the diff exceeded the maximum number of files (300)`.
-DIFF_LIMIT = re.compile(r"diff exceeded the maximum number of ([a-z]+) \((\d+)\)", re.IGNORECASE)
+DIFF_LIMIT = re.compile(r"diff exceeded the maximum number of ((?a:[a-z]+)) \((\d+)\)", re.IGNORECASE)
 # Each status GitHub's files endpoint gives a changed file.
 FILE_STATUSES = ("added", "removed", "modified", "renamed", "copied", "changed", "unchanged")
 # A check run's status and conclusion as GitHub's checks API names them, and an annotation's level. A value outside

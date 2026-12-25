@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from console import INTERRUPTED_EXIT
+
 import ast
 import contextlib
 import functools
@@ -11,7 +13,7 @@ import itertools
 import re
 import unittest
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
@@ -56,13 +58,13 @@ from command_wrappers import (
     trap_action,
     unwrapped,
 )
-from console import INTERRUPTED_EXIT
 from device_names import is_reserved_device_name
 from diff_paths import DRIVE
 from duplication import SKILL_CORE_SCRIPTS
 from exit_calls import EXIT_CALLS, call_code, exit_argument, exit_name
 from fsops_platform import CHECKED_TEMPORARY_DIRECTORY, TEMPORARY_DIRECTORY_CALL, write_destinations, write_nodes
 from gh_shorthands import GH_VALUE_SHORTHANDS, shorthands
+from git_client import dashed_subcommand
 from git_subcommands import UNREAD_PART, powershell_program
 from kinds_table import LOOKUP_METHODS
 from markdown_sections import SHELL_FENCES
@@ -80,6 +82,7 @@ from python_checks import (
     _process_start,
     _top_functions,
     git_client_classes,
+    is_validation_program,
     reaches,
     sanctioned_problems,
 )
@@ -393,6 +396,31 @@ def shell_commands(script: str, commands: list[list[str]] | None = None) -> set[
     return found - functions
 
 
+def _program_names(commands: Iterable[Sequence[str]]) -> set[str]:
+    """The program of each command, by its name in lower case: a path's base name, without .exe."""
+    return {platform_support.program_name(PureWindowsPath(words[0]).name).casefold() for words in commands if words}
+
+
+def shell_program_names(script: str) -> set[str]:
+    """The program of each command a Bash script starts, as _program_names names it."""
+    commands: list[list[str]] = []
+    shell_commands(script, commands)
+    return _program_names(commands)
+
+
+def powershell_program_names(script: str) -> set[str]:
+    """The program of each command a PowerShell script starts, as _program_names names it."""
+    return _program_names(_powershell_script_reading(script).commands)
+
+
+def _command_program_names(words: list[str]) -> set[str]:
+    """The program a command's words start, and each one a wrapper, a shell's -c, or a PowerShell start-up among them
+    runs, as _program_names names it. UNREAD_WORD stands for a word that is no literal."""
+    commands = [words]
+    _wrapped_programs(words, commands, UNREAD_WORD)
+    return _program_names(commands)
+
+
 def _shell_programs(
     read: list[Command],
     functions: set[str],
@@ -677,6 +705,7 @@ LOOKUP_NAMES = frozenset(
     {"which", "path_programs", "find_executable", "find_executables", "find_program", "find_only_program"}
 )
 LOOKUP_KEYWORDS = frozenset({"cmd", "name"})
+COMMAND_SPLIT = "shlex.split"
 # Calls whose result names the program their first argument does: a path or text conversion, a copy into a list or a
 # tuple, a split or a join of a command, ejryan89-skill-core's located_command, which names a command's program by the
 # path the locator finds for it, and path_containment's resolutions of a path; and the path methods that do the same for
@@ -696,7 +725,7 @@ PROGRAM_CONVERSIONS = frozenset(
         "pathlib.Path",
         "pathlib.PurePath",
         "shlex.join",
-        "shlex.split",
+        COMMAND_SPLIT,
     }
 )
 PATH_METHODS = frozenset({"absolute", "resolve"})
@@ -1030,6 +1059,7 @@ class CommandReader:
         self.clients = self._client_classes()
         self._texts: dict[int, ast.Constant] = {}
         self._commands: dict[frozenset[str], set[str]] = {}
+        self._named_programs: set[str] | None = None
         self._problems: dict[str, list[str]] = {}
         self._unreadable: list[Unreadable] | None = None
 
@@ -1507,6 +1537,57 @@ class CommandReader:
             self._commands[key] = found
         return self._commands[key]
 
+    def named(self, tools: Collection[str]) -> set[str]:
+        """Which of `tools` the module names as a command's program, wherever the command is started: what a runner
+        here starts, what each list and tuple begins with or runs through a wrapper or a shell, what each shlex.split
+        begins with, and what each lookup finds.
+
+        A lookup whose result is only tested asks whether the tool is installed and names no command; one kept in a
+        name counts, though the module may only test the name later. A program the reader cannot read is not named
+        here: `problems` reports it where it is started, unless COMMANDS_ALLOWED says why. A stated limit: a command
+        handed to another module's runner as one plain string, or with a program the reader cannot read, is not named;
+        that runner's module states under COMMANDS_ALLOWED where its programs are read."""
+        if self._named_programs is None:
+            self._named_programs = self._read_named_programs()
+        return self._named_programs & set(tools)
+
+    def _read_named_programs(self) -> set[str]:
+        tested = _only_tested(self.tree)
+        found: set[str] = set()
+        for call in self.calls:
+            found |= {name for _, name in self.started(call)}
+            # started names no program a shell's string gives by its path.
+            for argument in self._command_arguments(call) if self._runs_a_shell(call) else []:
+                sources = [] if isinstance(argument, Unreadable) else self.program_literals(argument)
+                for source in sources:
+                    if isinstance(source, ast.Constant):
+                        found |= shell_program_names(str(source.value))
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.List | ast.Tuple) and node.elts:
+                texts = [_text_constant(item).value if isinstance(item, ast.Constant) else None for item in node.elts]
+                found |= _command_program_names([text if isinstance(text, str) else UNREAD_WORD for text in texts])
+            elif not isinstance(node, ast.Call) or not (
+                self.resolver.name(node.func) == COMMAND_SPLIT
+                or (id(node) not in tested and _is_lookup(node, self.resolver.aliases(node.func)))
+            ):
+                continue
+            found |= {name for _, name in self._named(_read_literals(self.program_literals(node)))}
+        return _program_names([name] for name in found)
+
+
+def _only_tested(tree: ast.Module) -> set[int]:
+    """The expressions a module only tests: an if statement's condition, what `not` negates, and what is compared with
+    None. A lookup tested in another form counts as naming its program, which errs towards refusing."""
+    found: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If):
+            found.add(id(node.test))
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            found.add(id(node.operand))
+        elif isinstance(node, ast.Compare) and ast.unparse(node.comparators[0]) == "None":
+            found.add(id(node.left))
+    return found
+
 
 def _client_command(clients: Mapping[str, str], name: str) -> str | None:
     """The command a client class of `clients` runs when a qualified name reaches it: the same name, or either one the
@@ -1947,6 +2028,20 @@ def console_entry_points(root: Path) -> list[Path]:
     )
 
 
+def program_modules(root: Path) -> list[Path]:
+    """The Python whose __main__ block is held to run_main: console_entry_points, ejryan89-skill-core's modules, and
+    everything under tests/ but its fixtures, regression suites aside."""
+    fixtures = root / "tests" / "fixtures"
+    more = [
+        *file_presence.matching(root / SKILL_CORE_SCRIPTS, "*.py"),
+        *file_presence.matching(root / "tests", "**/*.py", skip=lambda folder: folder == fixtures),
+    ]
+    return sorted(
+        {*console_entry_points(root), *(path for path in more if not is_test_script(path))},
+        key=lambda path: path.relative_to(root).as_posix(),
+    )
+
+
 # The standard streams run_main configures, under every name sys gives them.
 STANDARD_STREAMS = frozenset(
     f"sys.{name}" for stream in ("stdin", "stdout", "stderr") for name in (stream, f"__{stream}__")
@@ -2278,9 +2373,33 @@ def _runs_through_the_runner(statement: ast.stmt, aliases: dict[str, str]) -> bo
     )
 
 
+# The table that excuses a module's __main__ block from starting with run_main, and its one key.
+MAIN_ALLOWANCE = "MAIN_ALLOWED"
+MAIN_BLOCK = "__main__"
+
+
+def _main_block_problems(name: str, tree: ast.Module, aliases: dict[str, str]) -> list[str]:
+    """Each __main__ block that does not start with run_main in a module that gives no reason in MAIN_ALLOWED, or the
+    table when every block does."""
+    bypassing = [node.lineno for node in main_blocks(tree) if not _runs_through_the_runner(node.body[0], aliases)]
+    allowed = module_allowance(tree, MAIN_ALLOWANCE)
+    if not bypassing:
+        unused = f"every __main__ block starts with {CONSOLE_RUNNER}(), so delete it"
+        return [] if allowed == {} else [f"{name}: {MAIN_ALLOWANCE} sanctions nothing: {unused}"]
+    if allowed is not None and set(allowed) == {MAIN_BLOCK}:
+        return []
+    return [
+        f"{name}:{line} does not call {SKILL_CORE}'s {CONSOLE_RUNNER}() first in its __main__ block; see {CONSOLE_DOC}"
+        for line in bypassing
+    ]
+
+
 def console_setup_problems(root: Path) -> list[str]:
-    """Report an entry point whose __main__ block does not start by calling ejryan89-skill-core's run_main(), and a
-    module that reconfigures a stream's encoding itself.
+    """Report a program, a module program_modules lists, whose __main__ block does not start by calling
+    ejryan89-skill-core's run_main(), unless the module says why beside it as `MAIN_ALLOWED = {"__main__": reason}`, or
+    that runs main outside one; such a table that excuses nothing; and a module console_entry_points lists that
+    reconfigures a stream's encoding itself. A stated limit: a program with no __main__ block that runs no main is not
+    read as one.
 
     Skill scripts, deploy.py, the deployer, and tools/ print paths and text the user wrote, which a Windows pipe's
     legacy code page cannot encode, and promise a FAILED line, never a traceback, when they fail; one runner sets up
@@ -2291,19 +2410,16 @@ def console_setup_problems(root: Path) -> list[str]:
     through a function's parameter or return, an attribute, a container, or a descriptor that arithmetic computes.
     """
     problems: list[str] = []
-    for _, name, tree in python_trees(console_entry_points(root), root, problems):
+    held_to_streams = set(console_entry_points(root))
+    for path, name, tree in python_trees(program_modules(root), root, problems):
         aliases = import_aliases(tree)
-        problems += [
-            f"{name}:{line} reconfigures a stream itself; call {CONSOLE_RUNNER}() from {SKILL_CORE} instead; "
-            f"see {CONSOLE_DOC}"
-            for line in _stream_change_lines(tree, aliases)
-        ]
-        for node in main_blocks(tree):
-            if not _runs_through_the_runner(node.body[0], aliases):
-                problems.append(
-                    f"{name}:{node.lineno} does not call {SKILL_CORE}'s {CONSOLE_RUNNER}() first in its __main__ "
-                    f"block; see {CONSOLE_DOC}"
-                )
+        if path in held_to_streams:
+            problems += [
+                f"{name}:{line} reconfigures a stream itself; call {CONSOLE_RUNNER}() from {SKILL_CORE} instead; "
+                f"see {CONSOLE_DOC}"
+                for line in _stream_change_lines(tree, aliases)
+            ]
+        problems += _main_block_problems(name, tree, aliases)
         problems += [
             f'{name}:{line} runs main outside an `if __name__ == "__main__":` block, so importing it runs it; run '
             f"{SKILL_CORE}'s {CONSOLE_RUNNER}(main) first in that block instead; see {CONSOLE_DOC}"
@@ -2795,7 +2911,7 @@ def _catches_interrupt(handler: ast.ExceptHandler, resolver: CallableResolver) -
 
 class _ConstantsFinder:
     """Finds the constants of a module a skill's script imports by its dotted name, as Python's import finds it from
-    _import_folders, each module read once a run; None for one it does not find or cannot parse, whose names are
+    import_folders, each module read once a run; None for one it does not find or cannot parse, whose names are
     unread."""
 
     def __init__(self, root: Path) -> None:
@@ -2814,7 +2930,7 @@ class _ConstantsFinder:
 
     def locator(self, folder: PurePosixPath) -> exit_constants.Locate:
         """The locator for a script in `folder`, relative to the root."""
-        folders = _import_folders(self.root, folder)
+        folders = import_folders(self.root, folder)
 
         def locate(dotted: str) -> exit_constants.ModuleConstants | None:
             relative = PurePosixPath(*dotted.split("."))
@@ -3083,7 +3199,7 @@ class _PassedPrints:
         return passed
 
 
-def _import_folders(root: Path, folder: PurePosixPath) -> list[PurePosixPath]:
+def import_folders(root: Path, folder: PurePosixPath) -> list[PurePosixPath]:
     """The folders a skill's script imports a module from by its bare name, in the order Python finds it: the script's
     own folder, ejryan89-skill-core's scripts, which every dependent puts on its path, and the scripts of each skill
     its skill_deps reach."""
@@ -3096,13 +3212,13 @@ def _import_folders(root: Path, folder: PurePosixPath) -> list[PurePosixPath]:
 def _passed_prints(root: Path, modules: Sequence[tuple[str, ast.Module, CallableResolver]]) -> dict[str, _PassedPrints]:
     """Each module's passed prints by its name, each parameter a call in another module passes print seeded, read
     again until no module seeds a parameter of another's it had not. A module another names by its stem is the one
-    the first of _import_folders holding that stem holds, or, where none does, each module of that stem."""
+    the first of import_folders holding that stem holds, or, where none does, each module of that stem."""
     readers = {name: _PassedPrints(tree, resolver, name) for name, tree, resolver in modules}
     placed = {(reader.folder, reader.stem): reader for reader in readers.values()}
     by_stem: dict[str, list[_PassedPrints]] = defaultdict(list)
     for reader in readers.values():
         by_stem[reader.stem].append(reader)
-    folders = {folder: _import_folders(root, folder) for folder in {reader.folder for reader in readers.values()}}
+    folders = {folder: import_folders(root, folder) for folder in {reader.folder for reader in readers.values()}}
 
     def importer(reader: _PassedPrints) -> Callable[[str], Sequence[_PassedPrints]]:
         def imported(stem: str) -> Sequence[_PassedPrints]:
@@ -3338,7 +3454,7 @@ POWERSHELL_TEMPORARY = re.compile(
 # the env: drive given no name after it, as `Join-Path Env: TEMP` and "Env:$name" give, and a lookup through the
 # Environment class given anything but one string literal that expands no variable.
 POWERSHELL_UNREAD_VARIABLE = re.compile(
-    r"(?<![\w-])env:(?![\\/]?[A-Za-z_]\w*)"
+    r"(?<![\w-])env:(?![\\/]?[^\W\d]\w*)"
     r"|GetEnvironmentVariable\(\s*(?!['\"][^'\"$]*['\"]\s*[,)])"
     r"|GetEnvironmentVariables\(\)\s*(?:\[|\.(?:get_)?Item\()\s*(?!['\"][^'\"$]*['\"]\s*[\])])",
     re.IGNORECASE,
@@ -4048,15 +4164,18 @@ def script_contract_problems(root: Path) -> list[str]:
     return problems
 
 
-# The command each shared client runs, and the client a skill script runs it through.
+# The command each shared client runs, and the client a skill script runs it through. A program is read as one of them
+# by its name as written, after its path and .exe, so git in another case, as `Git`, is not read as git, a stated
+# limit no repository code writes: it is no declared tool, which skill_command_problems refuses.
 CLIENT_COMMANDS = {"git": "git_client.py's GitClient", "gh": "github_client.py's GitHubClient"}
 CLIENTS_DOC = '"Script results" in docs/adding-a-skill.md'
 
 
 def _client_commands(node: ast.AST, reader: CommandReader) -> list[tuple[int, str]]:
     """The line and the git or gh command a node starts: a list or tuple that begins with it, or a call that runs a
-    command given it, such as `subprocess.run("git fetch", shell=True)`, directly or through a name bound to it; and
-    UNREAD_BASH for Bash such a call hands a shell that the grammar refuses, which may run either."""
+    command given it, such as `subprocess.run("git fetch", shell=True)`, directly or through a name bound to it, git's
+    dashed program, as git-fetch, read as git; and UNREAD_BASH for Bash such a call hands a shell that the grammar
+    refuses, which may run either."""
     found: list[tuple[int, str]] = []
     if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
         first = node.elts[0]
@@ -4064,6 +4183,8 @@ def _client_commands(node: ast.AST, reader: CommandReader) -> list[tuple[int, st
             found = [(first.lineno, str(_text_constant(first).value).split(" ", 1)[0])]
     elif isinstance(node, ast.Call):
         found = reader.started(node)
+    # git runs its dashed program, git-<name>, as `git <name>`.
+    found = [(line, "git" if dashed_subcommand(command) else command) for line, command in found]
     return [(line, command) for line, command in found if command in CLIENT_COMMANDS or command.startswith(UNREAD_BASH)]
 
 
@@ -4153,8 +4274,9 @@ SCRIPT_ANALYZER_RUNNER = ("tests/validation/shell_targets.py", "SCRIPT_ANALYZER_
 SCRIPT_ANALYZER_SETTINGS = "-Settings @{}"
 SCRIPT_ANALYZER_COMMAND = "Invoke-ScriptAnalyzer"
 # Where every command a module starts must name a program the reader can read, or say why in COMMANDS_ALLOWED: the
-# deployer, the tools, and validation. A skill's scripts are held to it by skill_command_problems.
-READABLE_COMMAND_ROOTS = ("deployer", "tools", "tests/validation", "deploy.py", "tests/run_validation.py")
+# deployer, the tools, and validation, whose programs directly under tests/, the runner and the known-failure job's
+# among them, python_checks.is_validation_program names. A skill's scripts are held to it by skill_command_problems.
+READABLE_COMMAND_ROOTS = ("deployer", "tools", "tests/validation", "deploy.py")
 CHECKER_ROOTS = (*READABLE_COMMAND_ROOTS, "skills", ".claude/skills", "conftest.py")
 # The reader's problem with a call through an alias it cannot resolve, and the alias.
 UNRESOLVED_ALIAS = re.compile(r" cannot resolve callable alias (\S+);")
@@ -4236,7 +4358,8 @@ def _checker_files(root: Path, files: list[Path]) -> list[tuple[Path, str]]:
     return sorted(
         (path, name)
         for path, name in names
-        if not is_test_script(path) and any(posix_within(name, top) for top in CHECKER_ROOTS)
+        if not is_test_script(path)
+        and (is_validation_program(name) or any(posix_within(name, top) for top in CHECKER_ROOTS))
     )
 
 
@@ -4244,8 +4367,8 @@ def checker_command_problems(root: Path, files: list[Path]) -> list[str]:
     """Each process start outside its checker's runner that may start ShellCheck, ruff, mypy, or a `bash -n`; each
     import of mypy or ruff but CHECKER_IMPORTS, which would run it in this process; each function but a runner that
     names a runner's settings; each PSScriptAnalyzer run written outside SCRIPT_ANALYZER_RUNNER, and that runner without
-    SCRIPT_ANALYZER_SETTINGS; and, under READABLE_COMMAND_ROOTS, each command whose program the reader cannot read where
-    the module's COMMANDS_ALLOWED does not say why.
+    SCRIPT_ANALYZER_SETTINGS; and, under READABLE_COMMAND_ROOTS or in a validation program, each command whose
+    program the reader cannot read where the module's COMMANDS_ALLOWED does not say why.
 
     A start is read as its program reads its words, as started_checkers says, and PSScriptAnalyzer's command in any
     case, as PowerShell resolves it. The runner's SCRIPT_ANALYZER_SETTINGS is read in the case written, so the runner
@@ -4274,7 +4397,7 @@ def checker_command_problems(root: Path, files: list[Path]) -> list[str]:
         problems += _checker_import_problems(reader, name)
         problems += _checker_setting_problems(reader, name)
         problems += _script_analyzer_problems(reader, name)
-        if any(posix_within(name, top) for top in READABLE_COMMAND_ROOTS):
+        if is_validation_program(name) or any(posix_within(name, top) for top in READABLE_COMMAND_ROOTS):
             problems += _readable_command_problems(reader, name)
     return problems
 

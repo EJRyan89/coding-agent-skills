@@ -46,9 +46,13 @@ from python_checks import (
     BLIND_EXCEPT_CEILING,
     CEILING_REMEDIES,
     CEILINGS,
+    CLAIM_ROOTS,
     FORMAT_ROOTS,
     blind_except_noqa,
     ceiling_noqa,
+    claim_files,
+    claim_omissions,
+    claim_roots,
     comments,
     ctypes_declaration_problems,
     discarded_result_problems,
@@ -117,6 +121,45 @@ VOCABULARY_IMPORTS = (
     "from review_runtime import negotiate_capabilities",
     "from review_vocabularies import LEDGER_STATES, SEVERITY_RANK, LedgerState, Verdict",
 )
+
+
+class ClaimScopeFixtures(unittest.TestCase):
+    def test_the_claim_policies_read_every_validation_program_directly_under_tests(self) -> None:
+        # A program directly under tests/ runs in Validation, as tests/run_validation.py does, so the claims hold it;
+        # a suite beside it, and a suite's support or fixture below tests/, are what claim_omissions leaves out.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            names = [
+                "conftest.py",
+                "deploy.py",
+                "tests/run_validation.py",
+                "tests/known_failure_issues.py",
+                "tests/new_program.py",
+                "tests/test_new_program.py",
+                "tests/deployer/harness.py",
+                "tests/fixtures/sample/module.py",
+                "tests/validation/policy.py",
+            ]
+            for name in names:
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text("VALUE = 1\n", encoding="utf-8")
+            files = [root / name for name in names]
+            self.assertEqual(
+                [
+                    "conftest.py",
+                    "deploy.py",
+                    "tests/known_failure_issues.py",
+                    "tests/new_program.py",
+                    "tests/run_validation.py",
+                    "tests/validation/policy.py",
+                ],
+                [path.relative_to(root).as_posix() for path in claim_files(root, files)],
+            )
+            modules = [name for name in names if not name.startswith("tests/test_")]
+            self.assertEqual(
+                [], scope_problems("the claim policies", modules, claim_roots(root, files), claim_omissions())
+            )
+            self.assertNotIn("tests/run_validation.py", CLAIM_ROOTS)
 
 
 class PythonChecksFixtures(unittest.TestCase):
@@ -683,6 +726,8 @@ class PythonChecksFixtures(unittest.TestCase):
                         f"def both():  {marker}: c901 plr0915 - lower case still counts",
                         f"import sys  {marker}: F401 - imported for its effect",
                         f'TEXT = "{marker}: C901 - in a string"',
+                        # A long s names no code, so the codes end before it.
+                        f"def odd():  {marker}: \u017f1 C901 - no code",
                         "",
                     ]
                 ),
@@ -943,6 +988,36 @@ class PythonChecksFixtures(unittest.TestCase):
                 ],
                 mypy_path_problems(root, sorted(root.rglob("*"))),
             )
+
+    def test_mypy_path_policy_reads_the_setting_as_the_type_check_runs_do(self) -> None:
+        # The policy reads mypy_path through type_check_roots, so a setting the type-check runs refuse, such as an entry
+        # not starting from the folder holding pyproject.toml, is refused here too rather than compared as written; a
+        # pyproject.toml that sets none names no folder, so each one a module puts on sys.path is missing.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "skills" / "user" / "scripts").mkdir(parents=True)
+            suite = 'sys.path.insert(0, str(ROOT / "skills" / "core" / "scripts"))\n'
+            (root / "skills" / "user" / "scripts" / "user.py").write_text(suite, encoding="utf-8")
+            for setting, expected in (
+                (
+                    'mypy_path = ["skills/core/scripts"]\n',
+                    ["pyproject.toml: [tool.mypy] mypy_path is not a list of paths starting $MYPY_CONFIG_FILE_DIR/"],
+                ),
+                (
+                    'mypy_path = "$MYPY_CONFIG_FILE_DIR/skills/core/scripts"\n',
+                    ["pyproject.toml: [tool.mypy] mypy_path is not a list of paths starting $MYPY_CONFIG_FILE_DIR/"],
+                ),
+                (
+                    "strict = true\n",
+                    [
+                        "pyproject.toml: [tool.mypy] mypy_path lacks $MYPY_CONFIG_FILE_DIR/skills/core/scripts, which "
+                        "skills/user/scripts/user.py puts on sys.path"
+                    ],
+                ),
+            ):
+                with self.subTest(setting=setting):
+                    (root / "pyproject.toml").write_text(f"[tool.mypy]\n{setting}", encoding="utf-8")
+                    self.assertEqual(expected, mypy_path_problems(root, sorted(root.rglob("*"))))
 
 
 def test_the_type_check_refuses_a_misspelled_member_of_each_closed_vocabulary() -> None:
@@ -1845,6 +1920,31 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
         "from github_client import GitHubClient\n\n\ndef f():\n    GitHubClient().run(['pr', 'list'])\n",
         refused=False,
     ),
+    # "a call that drops the paths ... `unified_diff.read_files`, or `review-repository`'s `conditions.read_files` over
+    # it, refused: a bare call, a tuple of two names whose second opens with `_`, or index 0 of the call. It reads those
+    # spellings alone, so ... passes, a stated limit".
+    **{
+        f"refused paths {drop} in {module}": _form(
+            discarded_result_problems, f"import {module}\n\n\ndef f(text, root):\n    {code}\n", refused=refused
+        )
+        for module in ("unified_diff", "conditions")
+        for drop, code, refused in (
+            ("dropped by a bare call", f"{module}.read_files(text, root)", True),
+            ("dropped by name", f"files, _ = {module}.read_files(text, root)", True),
+            ("dropped by a longer name", f"files, _refused = {module}.read_files(text, root)", True),
+            ("dropped by index", f"return {module}.read_files(text, root)[0]", True),
+            ("kept by name", f"files, refused = {module}.read_files(text, root)", False),
+            ("kept by index", f"return {module}.read_files(text, root)[1]", False),
+            ("in a list target", f"[files, _] = {module}.read_files(text, root)", False),
+            ("in a starred name", f"files, *_ = {module}.read_files(text, root)", False),
+            ("in a chained assignment", f"held = files, _ = {module}.read_files(text, root)", False),
+            ("in a result held whole", f"held = {module}.read_files(text, root)\n    return held[0]", False),
+            ("in a name nothing reads", f"files, refused = {module}.read_files(text, root)\n    return files", False),
+        )
+    },
+    "a second result dropped of another reader": _form(
+        discarded_result_problems, "import other\n\n\ndef f():\n    files, _ = other.read_files()\n", refused=False
+    ),
     # "a formatted string that names the exit status a command ended with ... names the reason the command gave too".
     "an exit status named alone": _form(
         reason_problems, "def f(result):\n    raise RuntimeError(f'git exited {result.returncode}')\n"
@@ -2060,6 +2160,39 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
     "a git listing given -z": _form(
         git_separator_problems, "def f(run):\n    return run(['git', 'ls-files', '-z'])\n", refused=False
     ),
+    # git runs its dashed program, git-<name>, as `git <name>`.
+    "a git listing by its dashed program": _form(
+        git_separator_problems, "def f(run):\n    return run(['git-ls-files'])\n"
+    ),
+    # git reads a dashed word after its name as a command of that name, which no git installs, never as a listing.
+    "a dashed word after git": _form(
+        git_separator_problems, "def f(run):\n    return run(['git', 'git-ls-files'])\n", refused=False
+    ),
+    "a git listing by its dashed program given -z": _form(
+        git_separator_problems, "def f(run):\n    return run(['git-ls-files', '-z'])\n", refused=False
+    ),
+    # "a `log` or `show` given a format where the last of `--no-show-signature` and `--show-signature` the same
+    # reading finds is not the first", the dashed program read as the subcommand git runs it as.
+    "a git log format by its dashed program": _form(
+        git_separator_problems, "def f(run):\n    return run(['git-log', '-z', '--format=%H%x00%s'])\n"
+    ),
+    "a git log format by its dashed program given --no-show-signature": _form(
+        git_separator_problems,
+        "def f(run):\n    return run(['git-log', '-z', '--no-show-signature', '--format=%H%x00%s'])\n",
+        refused=False,
+    ),
+    # "a path to either or a name ending `.exe`, as `/usr/bin/git` or `git-ls-files.exe`, is not read"
+    **{
+        f"a git listing {words}, a stated limit": _form(
+            git_separator_problems, f"def f(run):\n    return run({words})\n", refused=False
+        )
+        for words in (
+            "['/usr/bin/git', 'ls-files']",
+            "['git.exe', 'ls-files']",
+            "['/usr/lib/git-core/git-ls-files']",
+            "['git-ls-files.exe']",
+        )
+    },
     # "`GitClient.names` adds `-z`, and a call of it is not read."
     "a listing through GitClient.names": _form(
         git_separator_problems,
@@ -2137,6 +2270,23 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
     "a trim of a call starting with a literal git": _form(
         git_separator_problems, "def f(run):\n    return run(['git', 'update-ref', 'x']).strip()\n"
     ),
+    "a trim of a call starting with a dashed git program": _form(
+        git_separator_problems, "def f(run):\n    return run(['git-update-ref', 'x']).strip()\n"
+    ),
+    # "a call whose first argument is a path to git or to a dashed program, or `git.exe`, is git's only when its
+    # function's name says git, while one that opens with `git-` names git whatever follows, as `git-update-ref.exe`".
+    **{
+        f"a trim of {call}, {'refused' if refused else 'a stated limit'}": _form(
+            git_separator_problems, f"def f(run, git_run):\n    return {call}.strip()\n", refused=refused
+        )
+        for call, refused in (
+            ("run(['/usr/bin/git', 'update-ref', 'x'])", False),
+            ("run(['git.exe', 'update-ref', 'x'])", False),
+            ("run(['/usr/lib/git-core/git-update-ref', 'x'])", False),
+            ("run(['git-update-ref.exe', 'x'])", True),
+            ("git_run(['/usr/bin/git', 'update-ref', 'x'])", True),
+        )
+    },
     "a trim of a git-named call whose subcommand is a name its caller gives": _form(
         git_separator_problems,
         "def f(git_in, checkout, runner, command):\n    return git_in(checkout, runner, command).stdout.strip()\n",
@@ -3000,8 +3150,8 @@ def test_resolve_policy_names_a_module_it_cannot_read_and_refuses_a_listing_it_r
 def run_claim_policy(
     policy: Callable[[Path, list[Path]], list[str]], allowance: str, source: str, owner: str
 ) -> list[str]:
-    """What a claim policy reports over the claim fixture: `source` in a skill's module, a suite, a tests/ helper, and
-    the claim's owner `owner`, and a tools/ module whose `allowance` maps a scope to an empty reason."""
+    """What a claim policy reports over the claim fixture: `source` in a skill's module, a suite, a suites' helper below
+    tests/, and the claim's owner `owner`, and a tools/ module whose `allowance` maps a scope to an empty reason."""
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         write_fixture_tree(
@@ -3009,7 +3159,7 @@ def run_claim_policy(
             {
                 "skills/alpha/scripts/alpha.py": source,
                 "skills/alpha/scripts/test_alpha.py": source,
-                "tests/helper.py": source,
+                "tests/support/helper.py": source,
                 owner: source,
                 "tools/broken.py": f"{allowance} = {{'scope': ''}}\n",
             },
@@ -3404,7 +3554,7 @@ def test_option_default_policy_refuses_an_empty_default_or_const_on_an_option() 
             {
                 alpha: OPTION_DEFAULT_SOURCE,
                 "skills/alpha/scripts/test_alpha.py": OPTION_DEFAULT_SOURCE,
-                "tests/helper.py": OPTION_DEFAULT_SOURCE,
+                "tests/support/helper.py": OPTION_DEFAULT_SOURCE,
                 "tools/conforming.py": "import argparse\n\nargparse.ArgumentParser().add_argument('--x', const='-')\n",
                 "tools/broken.py": "OPTION_DEFAULT_ALLOWED = {'--x': ''}\n",
             },
@@ -3931,7 +4081,7 @@ def test_encoding_policy_refuses_text_io_that_names_no_encoding() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         # A skill's module, its suite, and a suites' support module are all read: suites are what drift by version.
-        names = ["skills/alpha/scripts/alpha.py", "skills/alpha/scripts/test_alpha.py", "tests/helper.py"]
+        names = ["skills/alpha/scripts/alpha.py", "skills/alpha/scripts/test_alpha.py", "tests/support/helper.py"]
         write_fixture_tree(
             root,
             {
@@ -5366,16 +5516,24 @@ def test_ctypes_policy_refuses_a_foreign_function_called_undeclared() -> None:
     # Declared, CloseHandle passes; with neither declaration, it lacks both.
     restype = "    kernel32.CloseHandle.restype = wintypes.BOOL\n"
     declared = CTYPES_SOURCE.replace(CLOSE_HANDLE_ARGUMENTS, f"{CLOSE_HANDLE_ARGUMENTS}{restype}")
-    assert run_claim_policy(python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", declared, "tests/x.py")[
-        :2
-    ] == [
+    # The whole report, so a fixture module the claim policies read by mistake fails it.
+    stale = f"{alpha}: CTYPES_ALLOWED allows stale, which holds nothing it sanctions; remove the entry"
+    broken = "tools/broken.py: CTYPES_ALLOWED must map each function, class, or assignment to its reason"
+    owner = "tests/support/x.py"
+    assert run_claim_policy(python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", declared, owner) == [
         f"{alpha}:18 calls GetCurrentProcessId through ctypes with no restype {passes}",
         f"{alpha}:19 calls GetForegroundWindow through ctypes with no restype {passes}",
+        stale,
+        broken,
     ]
     undeclared = CTYPES_SOURCE.replace(CLOSE_HANDLE_ARGUMENTS, "")
-    assert run_claim_policy(python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", undeclared, "tests/x.py")[
-        0
-    ] == (f"{alpha}:15 calls CloseHandle through ctypes with no argtypes or restype {passes}")
+    assert run_claim_policy(python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", undeclared, owner) == [
+        f"{alpha}:15 calls CloseHandle through ctypes with no argtypes or restype {passes}",
+        f"{alpha}:16 calls GetCurrentProcessId through ctypes with no restype {passes}",
+        f"{alpha}:17 calls GetForegroundWindow through ctypes with no restype {passes}",
+        stale,
+        broken,
+    ]
 
 
 DISCARD_SOURCE = """\
@@ -5418,13 +5576,48 @@ def test_discarded_result_policy_refuses_a_runner_result_left_unread() -> None:
     # output raises on a failure, and a run of what is no GitClient is no runner.
     alpha = "skills/alpha/scripts/alpha.py"
     found = run_claim_policy(
-        python_checks.discarded_result_problems, "RESULT_DISCARD_ALLOWED", DISCARD_SOURCE, "tests/x.py"
+        python_checks.discarded_result_problems, "RESULT_DISCARD_ALLOWED", DISCARD_SOURCE, "tests/support/x.py"
     )
     judge = "whose exit status the caller must judge; check it, or state why in RESULT_DISCARD_ALLOWED"
     assert found == [
         f"{alpha}:12 discards the result of bounded_process.run_bounded, {judge}",
         f"{alpha}:13 discards the result of platform_support.run_tool, {judge}",
         *(f"{alpha}:{line} discards the result of GitClient.run, {judge}" for line in (14, 15, 16, 18)),
+        f"{alpha}: RESULT_DISCARD_ALLOWED allows stale, which holds nothing it sanctions; remove the entry",
+        "tools/broken.py: RESULT_DISCARD_ALLOWED must map each function, class, or assignment to its reason",
+    ]
+
+
+REFUSED_SOURCE = """\
+from unified_diff import read_files
+
+
+def drops(text, root):
+    files, _ = read_files(text, root)
+    return files
+
+
+def sanctioned(text, root):
+    return read_files(text, root)[0]
+
+
+def reports(text, root):
+    files, refused = read_files(text, root)
+    return files, refused
+
+
+RESULT_DISCARD_ALLOWED = {"sanctioned": "a reason", "stale": "a reason"}
+"""
+
+
+def test_discarded_result_policy_refuses_a_diff_reader_s_refused_paths_left_unread() -> None:
+    alpha = "skills/alpha/scripts/alpha.py"
+    found = run_claim_policy(
+        python_checks.discarded_result_problems, "RESULT_DISCARD_ALLOWED", REFUSED_SOURCE, "tests/support/x.py"
+    )
+    assert found == [
+        f"{alpha}:5 drops the paths unified_diff.read_files refused, which the caller must report; read them, or state "
+        "why in RESULT_DISCARD_ALLOWED",
         f"{alpha}: RESULT_DISCARD_ALLOWED allows stale, which holds nothing it sanctions; remove the entry",
         "tools/broken.py: RESULT_DISCARD_ALLOWED must map each function, class, or assignment to its reason",
     ]
@@ -6090,6 +6283,20 @@ def test_output_split_policy_refuses_a_split_of_any_programs_output_but_at_its_l
         pytest.param('client.output(["grep", "-n", "pattern"])', True, id="grep"),
         pytest.param('client.output(["check-ignore", "--stdin"])', True, id="check-ignore"),
         pytest.param('client.output(["check-attr", "eol", "--", "a"])', True, id="check-attr"),
+        # git reads an abbreviation of a long option, and a short option in a bundle, as the option.
+        pytest.param('client.output(["status", "--porc"])', True, id="status --porc"),
+        pytest.param('client.output(["worktree", "list", "--porc"])', True, id="worktree list --porc"),
+        pytest.param('client.output(["status", "-sb"])', True, id="status -sb"),
+        pytest.param('client.output(["status", "-bs"])', True, id="status -bs"),
+        # git refuses a prefix two options share, as --sh and --sho for --short and --show-stash, which is read as a
+        # listing all the same and refused, which fails closed; --shor is the first prefix git reads as --short.
+        pytest.param('client.output(["status", "--sh"])', True, id="status --sh is ambiguous and refused anyway"),
+        pytest.param('client.output(["status", "--shor"])', True, id="status --shor"),
+        pytest.param('client.output(["diff", "--name-o", "main"])', True, id="diff --name-o"),
+        pytest.param('client.output(["log", "--nu", "main"])', True, id="log --nu"),
+        pytest.param('client.output(["show", "--ra", "HEAD"])', True, id="show --ra"),
+        # Read no further than an abbreviation, a later -z is not read, which fails closed.
+        pytest.param('client.output(["status", "--porc", "-z"])', True, id="status --porc before -z"),
         pytest.param('client.output(["diff-tree", "-z", "-r", "HEAD"])', False, id="diff-tree -z"),
         pytest.param('client.output(["worktree", "list", "--porcelain", "-z"])', False, id="worktree list -z"),
         pytest.param('client.output(["grep", "--null", "-n", "pattern"])', False, id="grep --null"),
@@ -6097,6 +6304,13 @@ def test_output_split_policy_refuses_a_split_of_any_programs_output_but_at_its_l
         pytest.param('client.run(["diff-index", "--quiet", "HEAD"])', False, id="diff-index --quiet is silent"),
         pytest.param('client.output(["worktree", "list"])', False, id="worktree list without --porcelain"),
         pytest.param('client.output(["log", "--stat", "main"])', False, id="log --stat"),
+        pytest.param('client.output(["status", "-b"])', False, id="status -b"),
+        pytest.param('client.output(["log", "-n5", "main"])', False, id="log -n5 holds no listing letter"),
+        pytest.param('client.output(["worktree", "add", "--detach", "x"])', False, id="worktree add --detach"),
+        pytest.param('client.output(["diff", "--no-renames", "main"])', False, id="diff --no-renames"),
+        pytest.param('client.output(["status", "--", "x"])', False, id="status --"),
+        # A stated limit: an option known only at run time is not read as one that lists names.
+        pytest.param('client.output(["status", *failure])', False, id="status given a run-time option"),
         pytest.param('failure(root, "grep", error)', False, id="a label beside an error is no grep"),
     ],
 )
@@ -6117,6 +6331,9 @@ def test_git_separator_policy_reads_every_name_listing_its_catalogue_names(call:
         pytest.param('client.output(["ls-files", "--others", "--exclude-standard", "-z"])', True, id="--others"),
         pytest.param('client.output(["ls-files", "-z", "--oth"])', True, id="--others abbreviated"),
         pytest.param('subprocess.run(["git", "ls-files", "-oz"])', True, id="-o in a bundle"),
+        pytest.param('subprocess.run(["git-ls-files", "-oz"])', True, id="the dashed program"),
+        pytest.param('subprocess.run(["/usr/lib/git-core/git-ls-files", "-oz"])', False, id="a path, a stated limit"),
+        pytest.param('subprocess.run(["git-ls-files.exe", "-oz"])', False, id="a dashed .exe, a stated limit"),
         pytest.param('git.output(["status", "--porcelain", "-z"])', True, id="status --porcelain"),
         pytest.param('git.output(["status", "--porcelain=v2", "-z"])', True, id="status --porcelain=v2"),
         pytest.param('git.output(["status", "-sz"])', True, id="status -sz"),
@@ -6823,10 +7040,13 @@ def test_ctypes_policy_refuses_a_foreign_function_referenced_undeclared(body: st
 
 def test_ctypes_policy_names_the_declarations_a_held_function_lacks() -> None:
     held = "import ctypes\n\n\ndef f():\n    lib = ctypes.WinDLL('k')\n    return lib.Probe\n"
-    assert run_claim_policy(python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", held, "tests/x.py")[0] == (
+    assert run_claim_policy(
+        python_checks.ctypes_declaration_problems, "CTYPES_ALLOWED", held, "tests/support/x.py"
+    ) == [
         "skills/alpha/scripts/alpha.py:6 hands out Probe through ctypes, which any caller may call with arguments, "
-        "with no argtypes or restype assigned in the module; assign both, or state why in CTYPES_ALLOWED"
-    )
+        "with no argtypes or restype assigned in the module; assign both, or state why in CTYPES_ALLOWED",
+        "tools/broken.py: CTYPES_ALLOWED must map each function, class, or assignment to its reason",
+    ]
 
 
 OUTPUT_IMPORTS = "import json\nimport subprocess\n\nfrom text_lines import program_lines, text_lines\n\n\n"
@@ -7595,6 +7815,28 @@ PRESENCE_STAT_CALLS = {
     "open": "open(p, 'rb').read()",
     "io.open": "io.open(p, 'rb').read()",
     "os.open": "os.open(p, os.O_RDONLY)",
+    # tree_reader.TreeReader's tests, each the file_presence test it wraps, on any receiver.
+    "a reader's present": "reader.present(p)",
+    "a reader's folder": "reader.folder(p)",
+    "a reader's there": "reader.there(p)",
+    "a reader's occupied": "reader.occupied(p)",
+    "file_presence.listed": "file_presence.listed(p)",
+    # tree_reader.TreeReader's reads, each of which stats, lists, or reads the path, on any receiver.
+    "a reader's status": "reader.status(p)",
+    "a reader's read_only": "reader.read_only(p)",
+    "a reader's contents": "reader.contents(p)",
+    "a reader's text": "reader.text(p)",
+    "a reader's listing": "reader.listing(p)",
+    # tree_reader.TreeReader's methods that judge the path, which raise TreeRefused, an OSError, for one it refuses.
+    "a reader's is_link": "reader.is_link(p)",
+    "a reader's opens_as": "reader.opens_as(p, 'a')",
+    "a reader's judged": "reader.judged(p)",
+    "a reader's climb": "list(reader.climb(p))",
+    # atomic_file's present_when_replaced, file_presence.is_present of a path another process replaces.
+    "atomic_file.present_when_replaced": "atomic_file.present_when_replaced(p)",
+    "an imported present_when_replaced": "present_when_replaced(p)",
+    # Its search, read only on a receiver the module binds to a TreeReader, since a pattern's search shares the name.
+    "a TreeReader's search": "TreeReader(p).search(p, fail)",
 }
 PRESENCE_HANDLERS = {
     "OSError": "except OSError:",
@@ -7608,14 +7850,63 @@ PRESENCE_HANDLERS = {
     "os.error": "except os.error:",
     "a name the module binds to a tuple with OSError": "except ERRORS:",
 }
+_READER_IMPORT = "from tree_reader import TreeReader\n\n\n"
+# Each way a module binds a name to a TreeReader: (its imports, the function's parameters after `p, keep`, the
+# statements before the try, and the receiver called).
+READER_RECEIVERS = {
+    "a TreeReader made in place": (_READER_IMPORT, "", "", "TreeReader(p)"),
+    "a TreeReader the module reaches by its module": ("import tree_reader\n\n\n", "", "", "tree_reader.TreeReader(p)"),
+    "a name assigned a TreeReader": (_READER_IMPORT, "", "    reader = TreeReader(p)\n", "reader"),
+    "a name annotated as a TreeReader": (_READER_IMPORT, "", "    reader: TreeReader = make(p)\n", "reader"),
+    "a parameter annotated as a TreeReader": (_READER_IMPORT, ", reader: TreeReader", "", "reader"),
+    "a parameter annotated as a quoted TreeReader": (_READER_IMPORT, ', reader: "TreeReader"', "", "reader"),
+    "a parameter annotated as a TreeReader or None": (_READER_IMPORT, ", reader: TreeReader | None", "", "reader"),
+    "a parameter annotated through its module": (
+        "import tree_reader\n\n\n",
+        ", reader: tree_reader.TreeReader",
+        "",
+        "reader",
+    ),
+    "a parameter annotated as a TreeReader imported under another name": (
+        "from tree_reader import TreeReader as Reader\n\n\n",
+        ", reader: Reader",
+        "",
+        "reader",
+    ),
+}
+# Each way a class binds an attribute of its instances to a TreeReader.
+READER_ATTRIBUTES = {
+    "an attribute a class annotates as a TreeReader": "    reader: TreeReader\n",
+    "an attribute an instance is assigned a TreeReader": (
+        "    def __init__(self, tree):\n        self.reader = TreeReader(tree)\n"
+    ),
+}
 PRESENCE_HANDLED = {
     **{
         f"{handler} around {call}": (
-            "import io\nimport os\nimport file_presence\n\nERRORS = (ValueError, OSError)\n\n\ndef f(p, fail):\n"
+            "import atomic_file\nimport io\nimport os\nimport file_presence\n"
+            "from atomic_file import present_when_replaced\nfrom tree_reader import TreeReader\n\n"
+            "ERRORS = (ValueError, OSError)\n\n\ndef f(p, fail):\n"
             f"    try:\n        x = {expression}\n    {clause}\n        return []\n    return x\n"
         )
         for call, expression in PRESENCE_STAT_CALLS.items()
         for handler, clause in PRESENCE_HANDLERS.items()
+    },
+    # A reader's search, on each receiver the module binds to a TreeReader.
+    **{
+        f"an OSError handler around search on {receiver}": (
+            f"{header}def f(p, keep{parameters}):\n{before}    try:\n        x = {called}.search(p, keep)\n"
+            "    except OSError:\n        return []\n    return x\n"
+        )
+        for receiver, (header, parameters, before, called) in READER_RECEIVERS.items()
+    },
+    **{
+        f"an OSError handler around search on {receiver}": (
+            f"from tree_reader import TreeReader\n\n\nclass Finder:\n{binding}\n"
+            "    def find(self, p, keep):\n        try:\n            x = self.reader.search(p, keep)\n"
+            "        except OSError:\n            return []\n        return x\n"
+        )
+        for receiver, binding in READER_ATTRIBUTES.items()
     },
     # An opener named by its own name rather than as a method, as `from codecs import open as copen` binds it.
     **{
@@ -8350,10 +8641,15 @@ PRESENCE_ABSENT_OTHERS = {
     "an imported is_directory": "is_directory(p, other_is_absent=True)",
     "other_is_absent given a name": "file_presence.is_present(p, other_is_absent=flag)",
     "other_is_absent given through an unpacking": "file_presence.is_present(p, **{'other_is_absent': flag})",
+    "a reader's present": "reader.present(p, other_is_absent=True)",
+    "a reader's folder": "self.reader.folder(p, other_is_absent=True)",
+    "atomic_file.present_when_replaced": "atomic_file.present_when_replaced(p, other_is_absent=True)",
+    "an imported present_when_replaced": "present_when_replaced(p, other_is_absent=True)",
 }
 # The imports and names each refusal shape is read with.
 PRESENCE_REFUSAL_HEADER = (
-    "import builtins\nimport os\nimport file_presence\nfrom file_presence import is_directory\n\nflag = True\n\n\n"
+    "import atomic_file\nimport builtins\nimport os\nimport file_presence\n"
+    "from atomic_file import present_when_replaced\nfrom file_presence import is_directory\n\nflag = True\n\n\n"
 )
 PRESENCE_REFUSED = {
     **{
@@ -8493,6 +8789,77 @@ PRESENCE_PASSED = {
         "import file_presence\n\n\ndef f(p, report):\n    report(file_presence.is_present(p, other_is_absent=True))\n"
     ),
     # A refusal whose test also needs something at the path names another kind there, never nothing.
+    "a refusal after a reader's occupied rules out nothing there": (
+        "def f(reader, p):\n    if reader.occupied(p) and not reader.folder(p, other_is_absent=True):\n"
+        "        raise OSError(f'{p} is not a folder')\n    return 1\n"
+    ),
+    "a refusal after a reader's there rules out nothing there": (
+        "def f(reader, p):\n    if reader.there(p) and not reader.present(p, other_is_absent=True):\n"
+        "        raise OSError(f'{p} is not a file')\n    return 1\n"
+    ),
+    # A handler around a reader's read that lets the error through, or reports the path, reads no path as nothing there.
+    "an OSError handler that re-raises around a reader's text": (
+        "def f(reader, p):\n    try:\n        return reader.text(p)\n    except OSError:\n        raise\n"
+    ),
+    "an OSError handler that reports the path around a reader's listing": (
+        "def f(reader, p):\n    try:\n        return reader.listing(p)\n    except OSError as error:\n"
+        "        raise ValueError(f'{p} cannot be listed: {error}') from error\n"
+    ),
+    # A handler around a reader's judging method, or its search, that lets the error through reads no path as
+    # nothing there.
+    **{
+        f"an OSError handler that re-raises around a reader's {method}": (
+            f"{_READER_IMPORT}def f(reader: TreeReader, p, keep):\n    try:\n        return {called}\n"
+            "    except OSError:\n        raise\n"
+        )
+        for method, called in (
+            ("is_link", "reader.is_link(p)"),
+            ("opens_as", "reader.opens_as(p, 'a')"),
+            ("judged", "reader.judged(p)"),
+            ("climb", "list(reader.climb(p))"),
+            ("search", "reader.search(p, keep)"),
+        )
+    },
+    "an OSError handler that reports the path around a reader's search": (
+        f"{_READER_IMPORT}def f(reader: TreeReader, p, keep):\n    try:\n        return reader.search(p, keep)\n"
+        "    except OSError as error:\n        raise ValueError(f'{p} cannot be searched: {error}') from error\n"
+    ),
+    # A search on a receiver the module binds to no TreeReader is a pattern's, or one the policy does not read.
+    **{
+        f"a broad handler around {receiver}'s search": (
+            f"import re\n\nPATTERN = re.compile('a')\n\n\ndef f(text, reader):\n    try:\n"
+            f"        return {called}.search(text)\n    except Exception:\n        return None\n"
+        )
+        for receiver, called in (
+            ("a compiled pattern", "PATTERN"),
+            ("a pattern compiled in place", "re.compile('a')"),
+            ("re", "re"),
+            ("a name bound to no TreeReader", "reader"),
+        )
+    },
+    # A handler around present_when_replaced that lets the error through, or reports the path, reads no path as nothing
+    # there, and a refusal on its False without other_is_absent names nothing of another kind as missing.
+    "an OSError handler that re-raises around present_when_replaced": (
+        "import atomic_file\n\n\ndef f(p):\n    try:\n        return atomic_file.present_when_replaced(p)\n"
+        "    except OSError:\n        raise\n"
+    ),
+    "an OSError handler that reports the path around present_when_replaced": (
+        "from atomic_file import present_when_replaced\n\n\ndef f(p):\n    try:\n"
+        "        return present_when_replaced(p)\n    except OSError as error:\n"
+        "        raise ValueError(f'{p} cannot be examined: {error}') from error\n"
+    ),
+    "a refusal on present_when_replaced, its other kinds not absent": (
+        "import atomic_file\n\n\ndef f(p):\n    if not atomic_file.present_when_replaced(p):\n"
+        "        raise OSError(p)\n    return 1\n"
+    ),
+    # A reader's missing_reason and require name each cause, as file_presence.refusal_reason and require do.
+    "an OSError handler around a reader's missing_reason": (
+        "def f(reader, p):\n    try:\n        return reader.missing_reason(p)\n    except OSError:\n"
+        "        return None\n"
+    ),
+    "a refusal on a reader's present, its other kinds not absent": (
+        "def f(reader, p):\n    if not reader.present(p):\n        raise OSError(p)\n    return 1\n"
+    ),
     "a refusal after is_occupied rules out nothing there": (
         "import file_presence\n\n\ndef f(p):\n"
         "    if file_presence.is_occupied(p) and not file_presence.is_directory(p, other_is_absent=True):\n"
@@ -9011,9 +9378,15 @@ PRESENCE_PASSED = {
 }
 
 
-def test_presence_policy_names_the_test_a_refusal_turns_on_and_the_helper_that_names_each_cause() -> None:
+@pytest.mark.parametrize(
+    "test",
+    ["file_presence.is_present", "atomic_file.present_when_replaced"],
+    ids=["file_presence.is_present", "present_when_replaced, as the file_presence test it wraps"],
+)
+def test_presence_policy_names_the_test_a_refusal_turns_on_and_the_helper_that_names_each_cause(test: str) -> None:
+    module = test.partition(".")[0]
     source = (
-        "import file_presence\n\n\ndef f(p):\n    if not file_presence.is_present(p, other_is_absent=True):\n"
+        f"import {module}\n\n\ndef f(p):\n    if not {test}(p, other_is_absent=True):\n"
         "        raise OSError(p)\n    return 1\n"
     )
     with tempfile.TemporaryDirectory() as temporary:
@@ -11106,6 +11479,83 @@ def test_line_split_policy_refuses_each_split_its_comment_names_and_passes_the_r
     assert [problem.split(" ", 1)[0] for problem in found] == [f"skills/alpha/scripts/alpha.py:{n}" for n in lines]
 
 
+FRONTMATTER_TEXT_FORMS = [
+    # Each line ending "# read" is refused: universal newlines would make a lone CR a line feed before the reader
+    # could refuse it.
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(path.read_text(encoding='utf-8'))"
+        "  # read\n",
+        id="parse of read_text is refused",
+    ),
+    pytest.param(
+        "import frontmatter as fm\n\n\ndef f(path):\n    return fm.document_lines(path.read_text().strip())  # read\n",
+        id="document_lines of read_text through an alias and a strip is refused",
+    ),
+    pytest.param(
+        "from frontmatter import document_lines as lines_of\n\n\ndef f(path):\n"
+        "    text = path.read_text(encoding='utf-8', newline=None)\n    return lines_of(text)  # read\n",
+        id="a name the scope binds to read_text, under an imported alias, is refused",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    text: str = path.read_text()\n"
+        "    return frontmatter.parse(text)  # read\n",
+        id="a name an annotated assignment binds to read_text is refused",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    if text := path.read_text():\n"
+        "        return frontmatter.document_lines(text)  # read\n    return None\n",
+        id="a name an assignment expression binds to read_text is refused",
+    ),
+    # Each passes: text read as written, or not traced to a file.
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(frontmatter.document_text(path))\n",
+        id="document_text passes",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(path.read_bytes().decode('utf-8'))\n",
+        id="read_bytes decoded passes",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(path.read_text(newline=''))\n",
+        id="read_text keeping every line end passes",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    return frontmatter.read(path)\n", id="read of a path passes"
+    ),
+    pytest.param(
+        "import other\n\n\ndef f(path):\n    return other.parse(path.read_text())\n",
+        id="another module's parse passes",
+    ),
+    pytest.param(
+        "import frontmatter\n\n\ndef f(path):\n    text = path.read_text()\n    return text\n\n\ndef g(text):\n"
+        "    return frontmatter.parse(text)\n",
+        id="a name another scope binds passes",
+    ),
+]
+
+
+@pytest.mark.parametrize("source", FRONTMATTER_TEXT_FORMS)
+def test_frontmatter_text_policy_refuses_each_universal_read_and_passes_the_rest(source: str) -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"skills/alpha/scripts/alpha.py": source}, newline="\n")
+        found = python_checks.frontmatter_text_problems(root, sorted(root.rglob("*.py")))
+    lines = [number for number, text in enumerate(source.split("\n"), 1) if text.endswith("# read")]
+    assert [problem.split(" ", 1)[0] for problem in found] == [f"skills/alpha/scripts/alpha.py:{n}" for n in lines]
+
+
+def test_frontmatter_text_policy_names_the_reader_and_the_remedy() -> None:
+    source = "import frontmatter\n\n\ndef f(path):\n    return frontmatter.parse(path.read_text())\n"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_fixture_tree(root, {"tools/alpha.py": source}, newline="\n")
+        found = python_checks.frontmatter_text_problems(root, sorted(root.rglob("*.py")))
+    assert found == [
+        "tools/alpha.py:5 hands frontmatter.parse text read_text() read with universal newlines, which turn a lone CR "
+        "into a line feed before the reader can refuse it; read the file with frontmatter.document_text"
+    ]
+
+
 def test_line_split_policy_names_each_remedy_and_skips_text_lines_itself() -> None:
     source = "def f(text, path):\n    return text.splitlines(), path.read_bytes().decode().split('\\n')\n"
     with tempfile.TemporaryDirectory() as temporary:
@@ -11714,6 +12164,13 @@ def test_reference_walk_recurses_no_deeper_for_the_longest_chain_python_reader_t
             "no Python file under the format roots was read, so "
             "the issue-number comment policy could not judge anything",
             id="issue numbers in comments",
+        ),
+        pytest.param(
+            python_checks.frontmatter_text_problems,
+            "tools/test_tool.py",
+            "no non-test Python module under the claim roots was read, so the "
+            "frontmatter text policy could not judge anything",
+            id="frontmatter text",
         ),
         pytest.param(
             python_checks.indirection_problems,

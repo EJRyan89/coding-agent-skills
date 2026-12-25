@@ -34,8 +34,10 @@ from workflows import (
     PINNED_TOOL_LINES,
     POWERSHELL_PACKAGE_LINES,
     PULL_REQUEST_CODE_STATEMENT,
+    REQUIRED_SKIPS,
     RETIRED_TOKEN_CLAIMS,
     SAME_REPOSITORY_STATEMENT,
+    SCOPE_SCRIPT,
     TEXT_WORKFLOW,
     TOKEN_CLAIM_OMISSIONS,
     TOKEN_CLAIM_SPANS,
@@ -68,7 +70,10 @@ from workflows import (
     powershell_package_problems,
     read_workflow,
     required_check_problems,
+    scope_job_problems,
     shared_pin_problems,
+    skip_condition,
+    skip_line,
     step_limit_problems,
     text_workflow_problems,
     token_claim_problems,
@@ -83,6 +88,8 @@ from workflows import (
     verify_log_problems,
     workflow_guard_problems,
 )
+
+from deployer import platform_support
 
 
 class WorkflowsFixtures(unittest.TestCase):
@@ -170,6 +177,11 @@ class WorkflowsFixtures(unittest.TestCase):
                     "github.event.draft",
                     "github.event.label.name",
                     "github.event_name.pull_request.draft",
+                    # The action GitHub names is allowed whole, and nothing below or beside it.
+                    "github.event.action.x",
+                    "github.event.actions",
+                    "github.event.pull_request.action",
+                    "github.head_ref",
                 )
             ),
             (clean + "          data: ${{ toJSON(github) }}\n", "github context"),
@@ -281,6 +293,8 @@ class WorkflowsFixtures(unittest.TestCase):
         "!github.event.pull_request.draft",
         "!cancelled() && !GitHub.Event.Pull_Request.Draft",
         "github.event.pull_request.draft == false",
+        "github.event.action == 'closed'",
+        "!cancelled() && GitHub.Event.Action != 'closed'",
     ],
 )
 def test_the_allowed_github_fields_and_other_contexts_pass(expression: str) -> None:
@@ -308,6 +322,9 @@ BARE_CONDITION = (
         ("true", "toJSON(github)"),
         ("true", "secrets.TOKEN != ''"),
         ("true", "github.event_name == `schedule`"),
+        # A pull request's head branch is its author's text, refused even where GitHub evaluates it itself.
+        ("${{ !startsWith(github.head_ref, 'chore/merge-train-') }}", "true"),
+        ("startsWith(github.event.pull_request.head.ref, 'chore/merge-train-') == false", "true"),
     ],
 )
 def test_a_bare_condition_is_read_as_the_expression_github_evaluates(job: str, step: str) -> None:
@@ -322,6 +339,7 @@ def test_a_bare_condition_is_read_as_the_expression_github_evaluates(job: str, s
     [
         ("github.event_name == 'schedule'", "github.ref != 'refs/heads/main' && matrix.shard == '1/2'"),
         ("${{ !cancelled() }}", "steps.cache.outputs.cache-hit != 'true'"),
+        ("${{ github.event.action == 'closed' }}", "github.event.action != 'closed'"),
     ],
 )
 def test_a_bare_condition_reading_only_the_allowed_fields_passes(job: str, step: str) -> None:
@@ -1029,6 +1047,308 @@ class RequiredCheckFixtures(unittest.TestCase):
 def test_a_required_check_that_passes_without_every_platform_fails(drifted: str, problem: str) -> None:
     problems = required_check_problems(drifted, REQUIRED_PLATFORM_JOBS)
     assert any(problem in found for found in problems), problems
+
+
+# The required check with the macOS legs waiting on the scope job, which says whether they are to run, and the check
+# reading its result and output to let them skip.
+SKIP_CONDITION = skip_condition("macos", "scope")
+SKIPPING_CHECK = (
+    REQUIRED_CHECK.replace("  suite:\n", "  scope:\n    runs-on: ubuntu-latest\n  suite:\n")
+    .replace("    runs-on: macos-latest\n", f"    runs-on: macos-latest\n    needs: scope\n    if: {SKIP_CONDITION}\n")
+    .replace("    needs: [suite, linux, macos]\n", "    needs: [scope, suite, linux, macos]\n")
+    .replace(
+        "          MACOS: ${{ needs.macos.result }}\n",
+        "          MACOS: ${{ needs.macos.result }}\n          SCOPE: ${{ needs.scope.result }}\n"
+        "          MACOS_RUNS: ${{ needs.scope.outputs.macos }}\n",
+    )
+    .replace('          test "$MACOS" = success\n', f"          {skip_line('macos', 'SCOPE', 'MACOS_RUNS', 'MACOS')}\n")
+)
+
+
+def test_a_required_check_that_lets_the_macos_legs_skip_on_a_pull_requests_own_run_passes() -> None:
+    assert required_check_problems(SKIPPING_CHECK, REQUIRED_PLATFORM_JOBS, REQUIRED_SKIPS) == []
+
+
+def test_the_macos_legs_skip_only_where_the_scope_job_succeeded_and_wrote_false() -> None:
+    assert REQUIRED_SKIPS == {"macos": "scope"}
+    assert SKIP_CONDITION == "${{ !cancelled() && needs.scope.outputs.macos != 'false' }}"
+    assert skip_line("macos", "SCOPE", "MACOS_RUNS", "MACOS") == (
+        'if [ "$SCOPE" = success ] && [ "$MACOS_RUNS" = false ] && [ "$MACOS" = skipped ]; then echo "The macos '
+        'legs skipped, as a pull request\'s own run skips them"; else test "$MACOS" = success; fi'
+    )
+
+
+@pytest.mark.parametrize(
+    ("drifted", "problem"),
+    [
+        # Main's workflow before the legs skipped: a pull request's own run waits for macOS runners.
+        pytest.param(REQUIRED_CHECK, "the macos job runs with no condition", id="the macos legs on every run"),
+        # A scope job that failed writes no output, so a condition that needs it true skips the legs on a train.
+        pytest.param(
+            SKIPPING_CHECK.replace(
+                f"    if: {SKIP_CONDITION}\n", "    if: ${{ !cancelled() && needs.scope.outputs.macos == 'true' }}\n"
+            ),
+            "the macos job runs if",
+            id="skipped where the scope job failed",
+        ),
+        # Without a status function, a scope job that failed skips the legs on main.
+        pytest.param(
+            SKIPPING_CHECK.replace(
+                f"    if: {SKIP_CONDITION}\n", "    if: ${{ needs.scope.outputs.macos != 'false' }}\n"
+            ),
+            "the macos job runs if",
+            id="skipped where the scope job did not succeed",
+        ),
+        pytest.param(
+            SKIPPING_CHECK.replace("    needs: scope\n", ""),
+            "the macos job needs None, not the scope job alone",
+            id="the macos legs wait on no scope",
+        ),
+        pytest.param(
+            SKIPPING_CHECK.replace("    needs: [scope, suite, linux, macos]\n", "    needs: [suite, linux, macos]\n"),
+            "the validate job does not need the scope job",
+            id="the check does not wait on the scope",
+        ),
+        # The check lets the legs skip on any run, main's included.
+        pytest.param(
+            SKIPPING_CHECK.replace('[ "$SCOPE" = success ] && [ "$MACOS_RUNS" = false ] && ', ""),
+            "lets the macos job skip only where the scope job succeeded and wrote false",
+            id="a skip passes on main",
+        ),
+        pytest.param(
+            SKIPPING_CHECK.replace('[ "$SCOPE" = success ] && ', ""),
+            "lets the macos job skip only where the scope job succeeded and wrote false",
+            id="a skip passes where the scope job failed",
+        ),
+        pytest.param(
+            SKIPPING_CHECK.replace('[ "$MACOS_RUNS" = false ]', '[ "$MACOS_RUNS" != true ]'),
+            "lets the macos job skip only where the scope job succeeded and wrote false",
+            id="an empty output lets the legs skip",
+        ),
+        pytest.param(
+            SKIPPING_CHECK.replace("          MACOS_RUNS: ${{ needs.scope.outputs.macos }}\n", ""),
+            "reads the macos job's result with the scope job's result and output",
+            id="the check reads no output",
+        ),
+        pytest.param(
+            SKIPPING_CHECK.replace("          SCOPE: ${{ needs.scope.result }}\n", ""),
+            "reads the macos job's result with the scope job's result and output",
+            id="the check reads no scope result",
+        ),
+        pytest.param(
+            SKIPPING_CHECK.replace(
+                "    runs-on: ubuntu-latest\n  macos:",
+                f"    runs-on: ubuntu-latest\n    if: {SKIP_CONDITION}\n  macos:",
+            ),
+            "the linux job runs only if",
+            id="the linux legs skip too",
+        ),
+    ],
+)
+def test_a_required_check_that_lets_a_leg_skip_where_it_is_to_run_fails(drifted: str, problem: str) -> None:
+    problems = required_check_problems(drifted, REQUIRED_PLATFORM_JOBS, REQUIRED_SKIPS)
+    assert any(problem in found for found in problems), problems
+
+
+SCOPE_JOB_TEXT = (
+    "jobs:\n  scope:\n    name: Legs to run\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n"
+    "    permissions:\n      contents: none\n    outputs:\n      macos: ${{ steps.scope.outputs.macos }}\n"
+    "    steps:\n      - name: Say whether the macOS legs run\n        id: scope\n        run: |\n"
+    + "".join(f"          {line}\n" for line in SCOPE_SCRIPT)
+)
+
+
+def test_a_scope_job_that_reads_the_payload_with_no_checkout_and_no_permission_passes() -> None:
+    assert scope_job_problems(SCOPE_JOB_TEXT) == []
+
+
+@pytest.mark.parametrize(
+    ("drifted", "problem"),
+    [
+        pytest.param(
+            SCOPE_JOB_TEXT.replace(
+                "    steps:\n",
+                "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+                "        with:\n          persist-credentials: false\n",
+            ),
+            "the scope job's checkout",
+            id="a checkout",
+        ),
+        pytest.param(
+            SCOPE_JOB_TEXT.replace("        id: scope\n", "        id: scope\n        env:\n          GH_TOKEN: x\n"),
+            "the scope job's envs",
+            id="a token given to the step",
+        ),
+        pytest.param(
+            SCOPE_JOB_TEXT.replace("    timeout-minutes: 5\n", "    timeout-minutes: 5\n    env:\n      GH_TOKEN: x\n"),
+            "sets an env",
+            id="a token given to the job",
+        ),
+        # Setting one scope to none sets every other to none, so the job's token holds no permission at all.
+        pytest.param(
+            SCOPE_JOB_TEXT.replace("      contents: none\n", "      contents: read\n"),
+            "not exactly `contents: none`",
+            id="reading contents",
+        ),
+        pytest.param(
+            SCOPE_JOB_TEXT.replace("      contents: none\n", "      contents: none\n      pull-requests: read\n"),
+            "not exactly `contents: none`",
+            id="reading pull requests",
+        ),
+        pytest.param(
+            SCOPE_JOB_TEXT.replace("    permissions:\n      contents: none\n", ""),
+            "permissions",
+            id="the default token",
+        ),
+        # The branch read through an expression, pasted into the script.
+        pytest.param(
+            SCOPE_JOB_TEXT.replace('"$GITHUB_EVENT_PATH"', '<<< "${{ toJSON(github.event) }}"'),
+            "the scope job's scripts",
+            id="the payload through an expression",
+        ),
+        pytest.param(
+            SCOPE_JOB_TEXT.replace("          macos=true\n", "          macos=false\n"),
+            "the scope job's scripts",
+            id="the legs skipped by default",
+        ),
+        pytest.param(
+            SCOPE_JOB_TEXT.replace("      macos: ${{ steps.scope.outputs.macos }}\n", "      macos: 'false'\n"),
+            "the scope job's outputs",
+            id="an output the script does not write",
+        ),
+        pytest.param(
+            SCOPE_JOB_TEXT.replace("        id: scope\n", "        id: scope\n        continue-on-error: true\n"),
+            "goes on after an error",
+            id="a step that goes on after an error",
+        ),
+    ],
+)
+def test_a_scope_job_that_reaches_beyond_the_payload_or_skips_by_default_fails(drifted: str, problem: str) -> None:
+    problems = scope_job_problems(drifted)
+    assert any(problem in found for found in problems), problems
+
+
+def test_a_workflow_with_no_scope_job_fails_the_scope_policy() -> None:
+    assert scope_job_problems("jobs:\n  suite:\n    runs-on: windows-latest\n") == [
+        "validate.yml has no scope job, which says whether the macOS legs run"
+    ]
+
+
+def test_a_required_check_whose_scope_job_is_gone_fails() -> None:
+    drifted = SKIPPING_CHECK.replace("  scope:\n    runs-on: ubuntu-latest\n", "")
+    assert "the workflow has no scope job, which says whether the macos legs run" in required_check_problems(
+        drifted, REQUIRED_PLATFORM_JOBS, REQUIRED_SKIPS
+    )
+
+
+def test_a_skip_for_a_job_the_check_does_not_need_or_the_workflow_lacks_fails() -> None:
+    # A skip named for no job of the check, so nothing holds the job it names.
+    assert required_check_problems(SKIPPING_CHECK, ("suite", "linux"), REQUIRED_SKIPS) == [
+        "a skip is named for the macos job, which is not one of the jobs the check needs"
+    ]
+    drifted = SKIPPING_CHECK.replace("  macos:\n", "  mac:\n")
+    assert "the workflow has no macos job, so a skip is named for nothing" in required_check_problems(
+        drifted, REQUIRED_PLATFORM_JOBS, REQUIRED_SKIPS
+    )
+
+
+def _validate_step_script(job: str, name: str) -> str:
+    """The script of validate.yml's step `name` in `job`, as the workflow holds it."""
+    workflow = read_workflow((REPOSITORY_ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8"))
+    assert isinstance(workflow, dict)
+    jobs = workflow["jobs"]
+    assert isinstance(jobs, dict)
+    settings = jobs[job]
+    assert isinstance(settings, dict)
+    steps = settings["steps"]
+    assert isinstance(steps, list)
+    (step,) = [step for step in steps if isinstance(step, dict) and step.get("name") == name]
+    assert isinstance(step, dict)
+    return str(step["run"])
+
+
+def _bash(script: str, environment: dict[str, str], tmp_path: Path) -> subprocess.CompletedProcess[bytes]:
+    """`script` run as Actions runs a bash step: errexit and pipefail, and no profile."""
+    path = tmp_path / "step.sh"
+    path.write_text(script, encoding="utf-8")
+    return subprocess.run(
+        [str(platform_support.find_bash()), "--noprofile", "--norc", "-eo", "pipefail", str(path)],
+        env=environment,
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+
+
+# The scope job's result, its output, and the macOS legs' result, against whether the check passes: it lets a skip
+# pass only where the scope job succeeded and wrote false, a pull request's own run, and requires success anywhere
+# else, where the output reads true or anything but false, an empty or unset reading included, or the scope job failed.
+@pytest.mark.parametrize(
+    ("scope", "runs", "macos", "passes"),
+    [
+        pytest.param("success", "false", "skipped", True, id="skipped on a pull request's own run"),
+        pytest.param("success", "false", "success", True, id="run anyway on a pull request's own run"),
+        pytest.param("success", "true", "success", True, id="passed on a merge train or main"),
+        pytest.param("failure", "", "success", True, id="run where the scope job failed"),
+        pytest.param("success", "false", "failure", False, id="failed on a pull request's own run"),
+        pytest.param("success", "false", "cancelled", False, id="cancelled on a pull request's own run"),
+        pytest.param("success", "true", "skipped", False, id="skipped on a merge train or main"),
+        pytest.param("success", "true", "cancelled", False, id="cancelled on main"),
+        pytest.param("success", "", "skipped", False, id="skipped with an empty output"),
+        pytest.param("success", None, "skipped", False, id="skipped with no output"),
+        pytest.param("failure", "false", "skipped", False, id="skipped where the scope job failed"),
+    ],
+)
+def test_the_required_check_lets_the_macos_legs_skip_only_on_a_pull_requests_own_run(
+    scope: str, runs: str | None, macos: str, passes: bool, tmp_path: Path
+) -> None:
+    environment = {key: value for key, value in os.environ.items() if key != "MACOS_RUNS"}
+    environment |= {"WINDOWS": "success", "LINUX": "success", "ISSUES": "success", "MACOS": macos, "SCOPE": scope}
+    if runs is not None:
+        environment["MACOS_RUNS"] = runs
+    finished = _bash(_validate_step_script("validate", "Require every leg to pass"), environment, tmp_path)
+    assert (finished.returncode == 0) == passes, finished.stdout + finished.stderr
+
+
+# The event and its payload, against what the scope job writes: false only for a pull request whose head branch is
+# named, text, and not a merge train's; true for every other event and payload, one jq cannot read included.
+@pytest.mark.parametrize(
+    ("event", "payload", "output"),
+    [
+        pytest.param("pull_request", {"pull_request": {"head": {"ref": "fix/a"}}}, "false", id="a pull request"),
+        pytest.param(
+            "pull_request", {"pull_request": {"head": {"ref": "chore/merge-train-12"}}}, "true", id="a merge train"
+        ),
+        pytest.param(
+            "pull_request",
+            {"pull_request": {"head": {"ref": "fix/chore/merge-train-1"}}},
+            "false",
+            id="a train's name inside",
+        ),
+        pytest.param("push", {"ref": "refs/heads/main"}, "true", id="a push to main"),
+        pytest.param("push", {"pull_request": {"head": {"ref": "fix/a"}}}, "true", id="a push carrying a pull request"),
+        pytest.param("schedule", {}, "true", id="the schedule"),
+        pytest.param("workflow_dispatch", {"ref": "refs/heads/fix/a"}, "true", id="a dispatch"),
+        pytest.param("pull_request", {"pull_request": {"head": {"ref": ""}}}, "true", id="an empty head branch"),
+        pytest.param("pull_request", {"pull_request": {"head": {}}}, "true", id="no head branch"),
+        pytest.param("pull_request", {"pull_request": {"head": {"ref": 12}}}, "true", id="a head branch not text"),
+        pytest.param("pull_request", {}, "true", id="no pull request"),
+        pytest.param("pull_request", "not json", "true", id="a payload jq cannot read"),
+        pytest.param("pull_request", None, "true", id="no payload"),
+    ],
+)
+def test_the_scope_job_says_the_macos_legs_skip_only_on_a_pull_requests_own_run(
+    event: str, payload: object, output: str, tmp_path: Path
+) -> None:
+    event_path = tmp_path / "event.json"
+    if payload is not None:
+        event_path.write_text(payload if isinstance(payload, str) else json.dumps(payload), encoding="utf-8")
+    outputs = tmp_path / "outputs"
+    environment = dict(os.environ)
+    environment |= {"GITHUB_EVENT_NAME": event, "GITHUB_EVENT_PATH": str(event_path), "GITHUB_OUTPUT": str(outputs)}
+    finished = _bash(_validate_step_script("scope", "Say whether the macOS legs run"), environment, tmp_path)
+    assert finished.returncode == 0, finished.stdout + finished.stderr
+    assert outputs.read_text(encoding="utf-8") == f"macos={output}\n"
 
 
 VERIFY_LOGS = (
@@ -1979,8 +2299,25 @@ class ValidateTextFixtures(unittest.TestCase):
 TEXT_WORKFLOW_FIXTURE = (
     "name: Pull request title and body\n\non:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\n\n"
     "permissions:\n  contents: read\n\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n"
-    "  cancel-in-progress: true\n\njobs:\n  title-and-body:\n    name: Pull request title and body\n"
+    "  cancel-in-progress: true\n\njobs:\n  base:\n    name: Pull request base\n"
+    "    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    permissions:\n      contents: read\n      issues: read\n"
+    "      actions: read\n    steps:\n"
+    "      - name: Check out source\n        uses: actions/checkout@x\n        with:\n"
+    "          persist-credentials: false\n"
+    "      - name: Set up Python\n        uses: actions/setup-python@x\n        with:\n"
+    "          python-version: '3.12'\n"
+    "      - name: Ask whether the base changed since Validation started\n        env:\n"
+    "          GH_TOKEN: ${{ github.token }}\n        run: python -B tests/pull_request_base.py\n\n"
+    "  title-and-body:\n    name: Pull request title and body\n    needs: base\n    if: ${{ !cancelled() }}\n"
     "    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    permissions:\n      contents: read\n    steps:\n"
+    "      - name: Require the base check to pass\n        env:\n          BASE: ${{ needs.base.result }}\n"
+    "        run: |\n"
+    '          if [ "$BASE" != success ]; then\n'
+    '            echo "::error::The base check did not pass: $BASE."\n'
+    '            echo "======================================================================"\n'
+    '            echo "FAILED Pull request base"\n'
+    "            exit 1\n"
+    "          fi\n"
     "      - name: Check out source\n        uses: actions/checkout@x\n        with:\n"
     "          persist-credentials: false\n          fetch-depth: 0\n"
     "      - name: Set up Python\n        uses: actions/setup-python@x\n        with:\n"
@@ -1989,6 +2326,8 @@ TEXT_WORKFLOW_FIXTURE = (
     '          if jq -e \'.action == "edited" and .changes.base != null\' "$GITHUB_EVENT_PATH" > /dev/null; then\n'
     '            echo "::error::The base changed, which reruns no Validation: push, or close and reopen the pull '
     'request."\n'
+    '            echo "======================================================================"\n'
+    '            echo "FAILED Pull request base"\n'
     "            exit 1\n"
     "          fi\n"
     '          jq -j \'.pull_request.title // ""\' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pull-request-title.txt"\n'
@@ -2021,20 +2360,116 @@ class TextWorkflowFixtures(unittest.TestCase):
             ),
             (TEXT_WORKFLOW_FIXTURE.replace(", edited]", "]"), "runs on pull request events"),
             (TEXT_WORKFLOW_FIXTURE.replace("cancel-in-progress: true", "cancel-in-progress: false"), "concurrency"),
-            (TEXT_WORKFLOW_FIXTURE.replace("  title-and-body:\n", "  text:\n"), "the workflow's jobs are ['text']"),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("  title-and-body:\n", "  text:\n"),
+                "the workflow's jobs are ['base', 'text']",
+            ),
             (TEXT_WORKFLOW_FIXTURE.replace("          fetch-depth: 0\n", ""), "the title-and-body job's checkout"),
-            (TEXT_WORKFLOW_FIXTURE.replace("'3.12'", "'3.x'"), "the title-and-body job's python"),
+            (TEXT_WORKFLOW_FIXTURE.replace("'3.12'", "'3.x'"), "the base job's python"),
             (TEXT_WORKFLOW_FIXTURE.replace("ubuntu-latest", "windows-latest"), "runs-on is 'windows-latest'"),
             (
                 TEXT_WORKFLOW_FIXTURE.replace("      contents: read\n    steps", "      contents: write\n    steps"),
                 "the title-and-body job's permissions",
             ),
-            (TEXT_WORKFLOW_FIXTURE.replace("            exit 1\n", "            exit 0\n"), script),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "            exit 1\n          fi\n      - name: Check out",
+                    "            exit 0\n          fi\n      - name: Check out",
+                ),
+                script,
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "            exit 1\n          fi\n          jq", "            exit 0\n          fi\n          jq"
+                ),
+                script,
+            ),
             (TEXT_WORKFLOW_FIXTURE.replace(' --pr-body "$RUNNER_TEMP/pull-request-body.md"', ""), script),
             (TEXT_WORKFLOW_FIXTURE.replace(" -v --pr-title", " -v --shard 1/1 --pr-title"), script),
+            # Neither job goes on after an error, at a step or at its own key.
             (
-                TEXT_WORKFLOW_FIXTURE.replace("        run: |\n", "        continue-on-error: true\n        run: |\n"),
-                "goes on after an error",
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "        run: python -B tests/pull_request_base.py\n",
+                    "        continue-on-error: true\n        run: python -B tests/pull_request_base.py\n",
+                ),
+                "the base job skips a step or goes on after an error",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "        run: |\n", "        continue-on-error: true\n        run: |\n", 1
+                ),
+                "the title-and-body job skips a step or goes on after an error",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "      - name: Check the title and the body\n        run: |\n",
+                    "      - name: Check the title and the body\n        continue-on-error: true\n        run: |\n",
+                ),
+                "the title-and-body job skips a step or goes on after an error",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "    timeout-minutes: 5\n", "    timeout-minutes: 5\n    continue-on-error: true\n"
+                ),
+                "the base job skips a step or goes on after an error",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "    timeout-minutes: 10\n", "    timeout-minutes: 10\n    continue-on-error: true\n"
+                ),
+                "the title-and-body job skips a step or goes on after an error",
+            ),
+            # The base change read from the pull request's state, not from the event alone.
+            (TEXT_WORKFLOW_FIXTURE.replace("  base:\n", "  pull-request-base:\n"), "the workflow's jobs are"),
+            (TEXT_WORKFLOW_FIXTURE.replace("    name: Pull request base\n", "    name: Base\n"), "the base job's name"),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("run: python -B tests/pull_request_base.py", "run: echo skipped"),
+                "the base job's scripts",
+            ),
+            (TEXT_WORKFLOW_FIXTURE.replace("      actions: read\n", ""), "the base job's permissions"),
+            # The base check reads GitHub with the run's own read-only token, and with nothing else.
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("        env:\n          GH_TOKEN: ${{ github.token }}\n", ""),
+                "the base job's envs",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("GH_TOKEN: ${{ github.token }}", "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}"),
+                "the base job's envs",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace(
+                    "          GH_TOKEN: ${{ github.token }}\n",
+                    "          GH_TOKEN: ${{ github.token }}\n          GH_REPO: example/other\n",
+                ),
+                "the base job's envs",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("      actions: read\n", "      actions: write\n"),
+                "the base job's permissions",
+            ),
+            (TEXT_WORKFLOW_FIXTURE.replace("    timeout-minutes: 5\n", "    timeout-minutes: 30\n"), "the base job's"),
+            # The required check runs, and fails, when the base job fails or is skipped, since a skipped required check
+            # would count as passing.
+            (TEXT_WORKFLOW_FIXTURE.replace("    needs: base\n", ""), "the title-and-body job's needs"),
+            (TEXT_WORKFLOW_FIXTURE.replace("    if: ${{ !cancelled() }}\n", ""), "the title-and-body job's if"),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("    if: ${{ !cancelled() }}\n", "    if: ${{ always() }}\n"),
+                "the title-and-body job's if",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace("BASE: ${{ needs.base.result }}", "BASE: success"),
+                "the title-and-body job's envs",
+            ),
+            (
+                TEXT_WORKFLOW_FIXTURE.replace('if [ "$BASE" != success ]', 'if [ "$BASE" = failure ]'),
+                script,
+            ),
+            # The gate and the refusal of a base change each name the base check where the shepherd reads a failing
+            # check's name.
+            (TEXT_WORKFLOW_FIXTURE.replace('            echo "FAILED Pull request base"\n', "", 1), script),
+            (
+                "".join(TEXT_WORKFLOW_FIXTURE.rsplit('            echo "FAILED Pull request base"\n', 1)),
+                script,
             ),
             (
                 TEXT_WORKFLOW_FIXTURE.replace(
@@ -2415,7 +2850,19 @@ def mutation_reach(leg: str, runner: str, shellcheck: str) -> str:
     )
 
 
-MUTATION_DEAL_IF = "${{ !cancelled() && needs.select.result == 'success' }}"
+MUTATION_SELECT_IF = "${{ !github.event.pull_request.draft && github.event.action != 'closed' }}"
+MUTATION_DEAL_IF = (
+    "${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.merge_train != 'true' }}"
+)
+MUTATION_JOIN_IF = (
+    "${{ !cancelled() && !github.event.pull_request.draft && github.event.action != 'closed' "
+    "&& needs.select.outputs.merge_train != 'true' }}"
+)
+MUTATION_CLOSED = (
+    "  closed:\n    name: Mutation run closed\n    if: ${{ github.event.action == 'closed' }}\n"
+    "    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n"
+    "      - name: Cancel\n        run: echo \"This run's group cancels the pull request's earlier run.\"\n"
+)
 MUTATION_DEAL = (
     "  deal:\n    name: Mutation gate deal\n    needs: [select, reach-linux, reach-windows]\n"
     f"    if: {MUTATION_DEAL_IF}\n"
@@ -2458,11 +2905,13 @@ def mutation_leg(leg: str, runner: str, shellcheck: str) -> str:
 
 
 MUTATION = (
-    "on:\n  pull_request:\n    types: [opened, reopened, ready_for_review]\n"
-    "jobs:\n  select:\n    name: Mutation gate mutants\n    if: ${{ !github.event.pull_request.draft }}\n"
+    "on:\n  pull_request:\n    types: [opened, reopened, ready_for_review, closed]\n"
+    "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\n"
+    f"jobs:\n  select:\n    name: Mutation gate mutants\n    if: {MUTATION_SELECT_IF}\n"
     "    runs-on: ubuntu-latest\n    timeout-minutes: 15\n"
     "    outputs:\n      linux_reach: ${{ steps.select.outputs.linux_reach }}\n"
-    "      windows_reach: ${{ steps.select.outputs.windows_reach }}\n    steps:\n"
+    "      windows_reach: ${{ steps.select.outputs.windows_reach }}\n"
+    "      merge_train: ${{ steps.select.outputs.merge_train }}\n    steps:\n"
     "      - uses: actions/checkout@abc\n        with:\n          persist-credentials: false\n"
     "          fetch-depth: 0\n"
     f"{MUTATION_SETUP}      - name: Install\n        run: |\n{MUTATION_INSTALL_STEP}"
@@ -2476,14 +2925,14 @@ MUTATION = (
     + mutation_leg("Linux", "ubuntu-latest", MUTATION_LINUX_SHELLCHECK)
     + mutation_leg("Windows", "windows-latest", MUTATION_WINDOWS_SHELLCHECK)
     + "  mutation:\n    name: Mutation gate\n    needs: [select, deal, linux, windows]\n"
-    "    if: ${{ !cancelled() && !github.event.pull_request.draft }}\n"
+    f"    if: {MUTATION_JOIN_IF}\n"
     "    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    steps:\n      - uses: actions/checkout@abc\n"
     "        with:\n          persist-credentials: false\n"
     "      - uses: actions/setup-python@abc\n        with:\n          python-version: '3.12'\n"
     "      - uses: actions/download-artifact@abc\n        with:\n          pattern: mutation-*\n"
     "          path: mutation\n          merge-multiple: true\n"
     "      - name: Join\n        id: join\n        run: python -B tools/mutation_gate.py join mutation\n"
-    f"{MUTATION_SAVE}"
+    f"{MUTATION_SAVE}" + MUTATION_CLOSED
 )
 
 
@@ -2495,42 +2944,116 @@ def test_the_mutation_jobs_make_the_mutants_on_linux_run_both_legs_and_join_them
     ("drifted", "problem"),
     [
         pytest.param(
-            MUTATION.replace(", ready_for_review]", ", ready_for_review, edited]"),
+            MUTATION.replace(", ready_for_review, closed]", ", ready_for_review, closed, edited]"),
             "pull request events",
             id="on an edit",
         ),
         # The gate runs once a pull request is ready, never on each push to it.
         pytest.param(
-            MUTATION.replace("[opened, reopened, ready_for_review]", "[opened, synchronize, reopened]"),
+            MUTATION.replace("[opened, reopened, ready_for_review, closed]", "[opened, synchronize, reopened, closed]"),
             "pull request events",
             id="on every push, as it once ran",
         ),
         pytest.param(
-            MUTATION.replace(", ready_for_review]", ", ready_for_review, synchronize]"),
+            MUTATION.replace(", ready_for_review, closed]", ", ready_for_review, closed, synchronize]"),
             "pull request events",
             id="on a push too",
         ),
         pytest.param(
-            MUTATION.replace("[opened, reopened, ready_for_review]", "[opened, reopened]"),
+            MUTATION.replace("[opened, reopened, ready_for_review, closed]", "[opened, reopened, closed]"),
             "pull request events",
             id="never when a draft is marked ready",
+        ),
+        # Closing or merging a pull request starts a run whose group cancels the earlier one, and whose one job does
+        # nothing and reports no verdict.
+        pytest.param(
+            MUTATION.replace(", ready_for_review, closed]", ", ready_for_review]"),
+            "pull request events",
+            id="a closed pull request's run left holding the runners",
+        ),
+        pytest.param(
+            MUTATION.replace("  cancel-in-progress: true\n", "  cancel-in-progress: false\n"),
+            "concurrency",
+            id="a close that queues behind the run it should cancel",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "  group: ${{ github.workflow }}-${{ github.ref }}\n", "  group: ${{ github.workflow }}\n"
+            ),
+            "concurrency",
+            id="one pull request's run cancelling another's",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\n", ""
+            ),
+            "concurrency",
+            id="a close in no group, which cancels nothing",
+        ),
+        pytest.param(
+            MUTATION.replace(MUTATION_SELECT_IF, "${{ !github.event.pull_request.draft }}"),
+            "select job's if",
+            id="a close that makes mutants",
+        ),
+        pytest.param(
+            MUTATION.replace(" && github.event.action != 'closed' && needs", " && needs"),
+            "mutation job's if",
+            id="a close that reports a verdict",
+        ),
+        pytest.param(
+            MUTATION.replace("    if: ${{ github.event.action == 'closed' }}\n", ""),
+            "closed job's if",
+            id="a job that does nothing on every run",
+        ),
+        pytest.param(
+            MUTATION.replace("    name: Mutation run closed\n", "    name: Mutation gate\n"),
+            "closed job's name",
+            id="a close reported as the gate's verdict",
+        ),
+        pytest.param(
+            MUTATION.replace(MUTATION_CLOSED, ""),
+            "jobs are",
+            id="no job for a close",
+        ),
+        # A merge train's select job reads its branch from the event payload and selects nothing, and the deal and
+        # the join skip on its output, so the train holds one runner for its select job alone.
+        pytest.param(
+            MUTATION.replace("      merge_train: ${{ steps.select.outputs.merge_train }}\n", ""),
+            "select job's outputs",
+            id="a train the later jobs cannot tell",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                " && needs.select.outputs.merge_train != 'true' }}\n    runs-on: ubuntu-latest\n"
+                "    timeout-minutes: 15\n    outputs:\n      linux:",
+                " }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    outputs:\n      linux:",
+            ),
+            "deal job's if",
+            id="a train's deal",
+        ),
+        pytest.param(
+            MUTATION.replace(
+                " && needs.select.outputs.merge_train != 'true' }}\n    runs-on: ubuntu-latest\n"
+                "    timeout-minutes: 15\n    steps:",
+                " }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    steps:",
+            ),
+            "mutation job's if",
+            id="a train's join",
         ),
         # A draft's opening or reopening starts nothing: the select job and the join both skip a draft, and the legs
         # need the select job, so they skip with it.
         pytest.param(
-            MUTATION.replace("    if: ${{ !github.event.pull_request.draft }}\n", ""),
+            MUTATION.replace(f"    if: {MUTATION_SELECT_IF}\n", ""),
             "select job's if",
             id="a draft's select job",
         ),
         pytest.param(
-            MUTATION.replace("!cancelled() && !github.event.pull_request.draft", "!cancelled()"),
+            MUTATION.replace("!cancelled() && !github.event.pull_request.draft && ", "!cancelled() && "),
             "mutation job's if",
             id="a draft's join",
         ),
         pytest.param(
-            MUTATION.replace(
-                "    if: ${{ !github.event.pull_request.draft }}\n", "    if: github.event.pull_request.draft\n"
-            ),
+            MUTATION.replace(f"    if: {MUTATION_SELECT_IF}\n", "    if: github.event.pull_request.draft\n"),
             "select job's if",
             id="only a draft",
         ),
@@ -2652,7 +3175,7 @@ def test_the_mutation_jobs_make_the_mutants_on_linux_run_both_legs_and_join_them
             id="a join that waits for no deal",
         ),
         pytest.param(
-            MUTATION.replace("    if: ${{ !cancelled() && !github.event.pull_request.draft }}\n", ""),
+            MUTATION.replace(f"    if: {MUTATION_JOIN_IF}\n", ""),
             "mutation job's if",
             id="a join skipped by a leg",
         ),
@@ -2923,8 +3446,9 @@ def test_a_token_job_given_its_own_permissions_holds_exactly_those() -> None:
     ]
 
 
-def test_the_changelog_watch_alone_is_given_the_token_beside_the_open_issue_query() -> None:
-    # Pinned against literals: the steps given the token, their commands, and the watch job's permissions.
+def test_the_steps_given_the_token_are_the_open_issue_query_the_changelog_watch_and_the_base_check() -> None:
+    # Pinned against literals: the steps given the token, their commands, and the jobs' permissions where they are not
+    # the open-issue query's.
     assert {name: dict(steps) for name, steps in TOKEN_STEPS.items()} == {
         "validate.yml": {
             ("known-failures", "Ask whether each known failure's issue is open"): (
@@ -2936,8 +3460,14 @@ def test_the_changelog_watch_alone_is_given_the_token_beside_the_open_issue_quer
                 'python3 tools/runtime_changelogs.py --summary "$GITHUB_STEP_SUMMARY"'
             )
         },
+        "pull-request-text.yml": {
+            ("base", "Ask whether the base changed since Validation started"): "python -B tests/pull_request_base.py"
+        },
     }
-    assert TOKEN_STEP_PERMISSIONS == {"runtime-changelogs.yml": {"contents": "read"}}
+    assert TOKEN_STEP_PERMISSIONS == {
+        "runtime-changelogs.yml": {"contents": "read"},
+        "pull-request-text.yml": {"contents": "read", "issues": "read", "actions": "read"},
+    }
 
 
 @pytest.mark.parametrize(

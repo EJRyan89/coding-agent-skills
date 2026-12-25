@@ -2388,21 +2388,21 @@ class ConfigurationRewriteReadRefusedForAMomentTests(TrackerPipelineFixture):
     def rewrite(self, absences: int | None) -> tuple[Any, list[float], int]:
         """rewrite_config, adding an author name, over a configuration whose read finds its name absent `absences`
         times, or every time for None. Returns the path or what it raised, the waits, and the absences."""
-        real_read_text = Path.read_text
+        real_open = Path.open
         raised: list[OSError] = []
         waits: list[float] = []
         config = self.config_path
 
-        def read_text(self: Path, *arguments: Any, **keywords: Any) -> str:
+        def open_(self: Path, *arguments: Any, **keywords: Any) -> Any:
             if self == config and (absences is None or len(raised) < absences):
                 raised.append(FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(self)))
                 raise raised[-1]
-            return real_read_text(self, *arguments, **keywords)
+            return real_open(self, *arguments, **keywords)
 
         def edit(raw: dict[str, Any], _: dict[str, Any]) -> None:
             raw["dashboard"]["author_names"] = {"bob": "Bob"}
 
-        with mock.patch.object(Path, "read_text", read_text), mock.patch.object(time, "sleep", waits.append):
+        with mock.patch.object(Path, "open", open_), mock.patch.object(time, "sleep", waits.append):
             try:
                 result: Any = tp.rewrite_config(edit, config)
             except review_io.PersistenceError as error:
@@ -2496,7 +2496,7 @@ class TrackerRecordReadRefusedForAMomentTests(unittest.TestCase):
     def read(self, refusals: int | None, kinds: Sequence[type[OSError]]) -> tuple[Any, list[float], list[OSError]]:
         """read_tracker_record over a record whose reads fail `refusals` times, or every time for None, each try with
         the next of `kinds` in turn. Returns the record or what it raised, the waits, and each error."""
-        real_read_text = Path.read_text
+        real_open = Path.open
         raised: list[OSError] = []
         waits: list[float] = []
         codes = {PermissionError: errno.EACCES, FileNotFoundError: errno.ENOENT, IsADirectoryError: errno.EISDIR}
@@ -2504,14 +2504,14 @@ class TrackerRecordReadRefusedForAMomentTests(unittest.TestCase):
             record = Path(temporary) / "tracker.json"
             record.write_text(json.dumps(self.RECORD), encoding="utf-8")
 
-            def read_text(self: Path, *arguments: Any, **keywords: Any) -> str:
+            def open_(self: Path, *arguments: Any, **keywords: Any) -> Any:
                 if self == record and (refusals is None or len(raised) < refusals):
                     kind = kinds[len(raised) % len(kinds)]
                     raised.append(kind(codes[kind], os.strerror(codes[kind]), str(self)))
                     raise raised[-1]
-                return real_read_text(self, *arguments, **keywords)
+                return real_open(self, *arguments, **keywords)
 
-            with mock.patch.object(Path, "read_text", read_text), mock.patch.object(time, "sleep", waits.append):
+            with mock.patch.object(Path, "open", open_), mock.patch.object(time, "sleep", waits.append):
                 try:
                     result: Any = tp.read_tracker_record(record)
                 except review_io.PersistenceError as error:

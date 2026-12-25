@@ -455,13 +455,21 @@ class ClientTests(unittest.TestCase):
                 self.assertEqual(message, str(context.exception))
                 self.assertEqual((kind, returncode), (context.exception.kind, context.exception.returncode))
                 self.assertEqual(listed.stderr if returncode else None, context.exception.stderr)
-        runner, calls = scripted(GitResult(1, "", ""), GitResult(1, "", ""))
+        runner, calls = scripted(GitResult(1, "", ""), GitResult(1, "", ""), GitResult(1, "", ""))
         self.assertIsNone(GitClient(runner).ref_commit("refs/heads/main", directory="d"), "absent")
         self.assertEqual(
-            [("refs/heads/main^{commit}", False), ("refs/heads/main", True)],
-            [(command[-1], "--symbolic-full-name" in command) for command, _timeout in calls],
-            "no commit found, commit_of asks whether the name is a ref, and no show-ref confirms what is not found",
+            [
+                ("refs/heads/main^{commit}", "rev-parse"),
+                ("refs/heads/main", "rev-parse"),
+                ("refs/heads/main", "show-ref"),
+            ],
+            [(command[-1], command[3]) for command, _timeout in calls],
+            "no commit found, commit_of asks whether the name is a ref, and show-ref whether it is there all the same",
         )
+        # A ref show-ref finds where commit_of finds no commit names no commit, so it is refused, never absent.
+        runner, _calls = scripted(GitResult(1, "", ""), GitResult(1, "", ""), GitResult(0, "b" * 40 + "\n", ""))
+        with self.assertRaisesRegex(GitError, "^refs/heads/main names no commit$"):
+            GitClient(runner).ref_commit("refs/heads/main", directory="d")
         runner, _calls = scripted(found, GitResult(128, "", "fatal: bad config line 1\n"))
         with self.assertRaises(GitError) as context:
             GitClient(runner).ref_commit("refs/heads/main", directory="d")
@@ -1107,6 +1115,23 @@ class ThreeAnswerTests(unittest.TestCase):
                 else:
                     self.assertIsNone(found)
 
+    def test_a_present_ref_that_names_no_commit_is_refused_never_read_as_absent(self) -> None:
+        # ref_commit answers None only where git holds no ref of exactly that name; a tag of a tree or of a blob is
+        # present, so reading it as absent would let a caller take a ref that is there for one that is not. A git that
+        # says why its peel fails raises with its own message, and one that answers as for an absent name raises with
+        # ref_commit's.
+        tree = plumbing(self.repository, "rev-parse", "HEAD^{tree}")
+        blob = plumbing(self.repository, "hash-object", "-w", "--stdin", data=b"blob text\n")
+        plumbing(self.repository, "tag", "-a", "-m", "a tree", "treetag", tree)
+        plumbing(self.repository, "tag", "blobtag", blob)
+        for ref in ("refs/tags/treetag", "refs/tags/blobtag"):
+            expected = f"^({ref} names no commit|error: {ref}\\^{{commit}}: expected commit type, .*)$"
+            with self.subTest(ref=ref), self.assertRaisesRegex(GitError, expected) as raised:
+                self.client.ref_commit(ref, directory=self.repository)
+            self.assertTrue(raised.exception.answered)
+        # An absent ref beside them is still absent.
+        self.assertIsNone(self.client.ref_commit("refs/tags/nothing", directory=self.repository))
+
     def test_a_ref_is_read_by_its_full_name_alone_so_a_lookalike_never_stands_in_for_an_absent_one(self) -> None:
         def read(ref: str) -> str | None:
             return self.client.ref_commit(ref, directory=self.repository)
@@ -1251,6 +1276,28 @@ class StreamTests(unittest.TestCase):
             with GitClient(timeout=20).stream(["cat-file", "--batch"], directory="here", idle_timeout=5):
                 pass
         self.assertEqual([20, 5], bounds)
+
+    def test_a_stream_that_matches_bytes_starts_git_in_the_c_locale_and_changes_nothing_else(self) -> None:
+        environments: list[object] = []
+
+        @contextlib.contextmanager
+        def recording(
+            command: Sequence[str], *, idle_timeout: float, env: object, tree: object
+        ) -> Iterator[bounded_process.Streaming]:
+            environments.append(env)
+            with bounded_process.streaming([sys.executable, "-c", "pass"], idle_timeout=idle_timeout) as running:
+                running.stdin.close()
+                yield running
+
+        with (
+            mock.patch.dict(os.environ, {"LC_ALL": "en_US.UTF-8", "LC_CTYPE": "en_US.UTF-8"}),
+            mock.patch.object(git_client, "streaming", recording),
+        ):
+            for isolated in (False, True):
+                with GitClient(isolated=isolated).stream(["grep"], pattern="x", match_bytes=True):
+                    pass
+            plain, alone = bounded_process.non_interactive_environment(), bounded_process.isolated_git_environment()
+        self.assertEqual([{**plain, "LC_ALL": "C"}, {**alone, "LC_ALL": "C"}], environments)
 
     def test_a_program_git_left_running_is_ended_once_the_stream_closes(self) -> None:
         program = (
@@ -2483,6 +2530,24 @@ def test_the_subcommand_is_found_after_git_options(arguments: list[str]) -> None
     client, sleeper, _calls = retrying(GitResult(128, "", UNRESOLVED), GitResult(0, "", ""))
     assert client.run(arguments).returncode == 0
     assert sleeper.waits == [2.0]
+
+
+@pytest.mark.parametrize(
+    ("program", "subcommand"),
+    [
+        ("git-fetch", "fetch"),
+        ("git-cat-file", "cat-file"),
+        ("git-lfs", "lfs"),
+        ("git", None),
+        ("git-", None),
+        ("gitk", None),
+        ("github", None),
+        ("legit-fetch", None),
+    ],
+)
+def test_a_dashed_program_names_the_subcommand_git_runs_it_as(program: str, subcommand: str | None) -> None:
+    # git runs `git-<name>`, the program it installs for each of its commands, as `git <name>`.
+    assert git_client.dashed_subcommand(program) == subcommand
 
 
 def test_a_git_error_names_one_of_the_classes_its_documentation_gives() -> None:

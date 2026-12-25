@@ -12,6 +12,7 @@ request (cli/cli pkg/cmd/pr/checkout/checkout.go, cmdsForExistingRemote and cmds
 cannot tell the two apart. A branch with no upstream is the user's own, so the refusal names the way out: unset the
 upstream, which a later push without -u leaves unset, since a push without -u never clears one. Every other refusal
 ends with its step too, after a semicolon: a detached HEAD's names putting the commit on a branch of the user's own.
+A step that changes a setting has the limit `remote_url.setting_step` states.
 
 Each setting is read as every value git holds for it, each whole: git takes a branch's upstream from the first value of
 `branch.<name>.merge` and reads the last of `branch.<name>.remote`, while `git config --get` answers the last, so a
@@ -22,29 +23,26 @@ from __future__ import annotations
 
 import functools
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+from flat_text import flat_text
 from git_client import GitClient, GitError, output_line, output_lines
+from remote_url import redacted, setting_step
 
 # The upstreams of a branch that is the user's own: none, a local branch, or this repository's origin.
 OWN_REMOTES = frozenset({"", ".", "origin"})
 
-# The way out for a branch of the user's own that follows their fork, after the refusal names why it is refused.
-OWN_FORK_STEP = (
-    "if the branch is your own, run git branch --unset-upstream, and push it to your fork without -u from then on"
-)
-
-# The step each other refusal ends with, after its cause, so a contributor whose own checkout is refused has a way out.
+# The steps that hold no setting's name, each after its refusal's cause, so a contributor whose own checkout is refused
+# has a way out.
 PULL_REQUEST_STEP = "check out a branch of your own, one that follows origin or nothing, and run it from there"
 DETACHED_STEP = (
-    "if the commit is your own, run git switch -c <branch> to put it on a branch of your own, or push it to a branch"
-    " of origin"
+    "if the commit is your own, finish what git has under way there, such as a rebase, then run git switch -c <branch>"
+    " to put it on a branch of your own, or push it to a branch of origin"
 )
 NOT_A_BRANCH_STEP = "check out a branch with git switch <branch>, then run it again"
-UPSTREAM_STEP = "if the branch is your own, run git branch --unset-upstream"
 UNREADABLE_STEP = "check that git can read the checkout, then run it again"
 
 
@@ -108,6 +106,17 @@ def origin_branches_holding_head(git: GitClient, directory: Path) -> list[str]:
     return [ref for ref in held if is_origin_branch(refspecs, ref)]
 
 
+def upstream_step(name: str, settings: Mapping[str, Sequence[str]]) -> str:
+    """The step that clears the upstream of the user's own branch `name`, whose `settings` hold each value of its remote
+    and its merge ref: git's own command when both hold a value that is not empty, or else to remove by hand each one it
+    holds, since `git branch --unset-upstream` fails on a branch that holds only one, on an empty remote, and on a merge
+    ref with no value, which reads as an empty one."""
+    if all(any(values) for values in settings.values()):
+        return "if the branch is your own, run git branch --unset-upstream"
+    held = " and ".join(flat_text(f"branch.{name}.{key}") for key, values in settings.items() if values)
+    return f"if the branch is your own, remove {held} with git config --edit"
+
+
 def foreign_checkout(git: GitClient, directory: Path) -> str | None:
     """Why the checkout at `directory` follows another repository's pull request, or None when it does not: its
     branch's upstream is a pull request's ref, a remote other than origin, which gh pr checkout sets for a fork's pull
@@ -124,27 +133,32 @@ def foreign_checkout(git: GitClient, directory: Path) -> str | None:
         return f"its HEAD is detached at a commit no branch of origin holds; {DETACHED_STEP}"
     ref = output_line(head)
     if not ref.startswith(BRANCH_PREFIX):
-        return f"its HEAD names {ref}, not a branch; {NOT_A_BRANCH_STEP}"
+        return f"its HEAD names {flat_text(ref)}, not a branch; {NOT_A_BRANCH_STEP}"
     name = ref.removeprefix(BRANCH_PREFIX)
     settings = {key: config_values(git, directory, f"branch.{name}.{key}") for key in ("remote", "merge")}
+    # A fork's author chooses the names gh pr checkout gives the branch and its merge ref, so each is flattened.
+    shown = flat_text(name)
     pull_request = next((merge for merge in settings["merge"] if merge.startswith("refs/pull/")), None)
     if pull_request is not None:
-        return f"its branch {name} follows {pull_request}, a pull request's ref; {PULL_REQUEST_STEP}"
+        return f"its branch {shown} follows {flat_text(pull_request)}, a pull request's ref; {PULL_REQUEST_STEP}"
     for key, values in settings.items():
         if len(values) > 1:
-            return (
-                f"its branch {name} sets branch.{name}.{key} more than once: {', '.join(values)}; keep one value: run"
-                f" git config --unset-all branch.{name}.{key}, then set the one you mean"
+            listed = ", ".join(flat_text(redacted(value) if key == "remote" else value) for value in values)
+            setting = f"branch.{name}.{key}"
+            step = setting_step(
+                setting, f"keep one value: run git config --unset-all {setting}, then set the one you mean"
             )
+            return f"its branch {shown} sets {flat_text(setting)} more than once: {listed}; {step}"
     remote = next(iter(settings["remote"]), "")
     merge = next(iter(settings["merge"]), None)
+    step = upstream_step(name, settings)
     if remote not in OWN_REMOTES:
         return (
-            f"its branch {name} follows {remote}, a remote other than origin, as gh pr checkout sets for a fork's pull"
-            f" request; {OWN_FORK_STEP}"
+            f"its branch {shown} follows {flat_text(redacted(remote))}, a remote other than origin, as gh pr checkout"
+            f" sets for a fork's pull request; {step}, and push it to your fork without -u from then on"
         )
     if merge is not None and not merge.startswith(BRANCH_PREFIX):
-        return f"its branch {name} follows {merge or 'an empty name'}, not a branch; {UPSTREAM_STEP}"
+        return f"its branch {shown} follows {flat_text(merge) or 'an empty name'}, not a branch; {step}"
     return None
 
 
@@ -160,5 +174,5 @@ def refusal(checkout: Callable[[], str | None]) -> str | None:
     try:
         foreign = checkout()
     except GitError as exc:
-        return f"cannot read the checkout's branch: {exc}; {UNREADABLE_STEP}"
+        return f"cannot read the checkout's branch: {flat_text(str(exc))}; {UNREADABLE_STEP}"
     return None if foreign is None else f"the checkout may follow another repository's pull request: {foreign}"

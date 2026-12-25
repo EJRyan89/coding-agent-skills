@@ -49,7 +49,11 @@ module's whole text, as an earlier release of the gate wrote it, stops a step th
 makes one it reads. The gate keeps a mutant only when the first line it changes is a changed line too, so a mutation
 anchored on an expression that starts on an unchanged line, such as removing an argument from a call that opens above
 the change, is left out. A changed module whose changed lines yield no mutant is named in the summary, never left out of
-it.
+it. A merge train's select step makes no mutants: when the pull request's head branch, which it reads from the event
+payload GITHUB_EVENT_PATH names, never from an expression, is a branch of the base repository and starts with
+MERGE_TRAIN_BRANCH, it writes an empty selection, adds the step output `merge_train=true`, on which the workflow's deal
+and join skip, and names the train, since each of its members had its own gate and it adds no lines of its own. A
+fork's branch named the same way is no train, since anyone can name one.
 
 mutmut's own runner is not used: it records which tests reach a function only inside its pytest process and finds a
 mutant by a module name it derives from the file's path, while the suites here reach most modules through the
@@ -243,6 +247,12 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import ast
 import bisect
@@ -259,7 +269,6 @@ import os
 import queue
 import re
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -268,12 +277,10 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, TypeVar, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests" / "validation"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
 import json_reader
@@ -282,7 +289,6 @@ import private_folder
 import python_reader
 import whole_number
 from bounded_process import run_bounded
-from console import run_main
 from dealing import deal
 from duplication import SANCTION_SUFFIX
 from flat_text import flat_text
@@ -556,6 +562,9 @@ PLATFORM_VALUES = frozenset(
 # The files the steps of a run split across jobs hand on, in the folder each step is given: the selection, a whole
 # leg's outcomes, one shard's, and a local run's that completed a leg.
 MUTANTS_FILE = "mutants.json"
+# The branch a merge train's pull request is opened from, `chore/merge-train-<n>`, as the worktree of its kind and
+# name is: its members each had their own gate, and it adds no lines of its own, so its run has nothing to judge.
+MERGE_TRAIN_BRANCH = "chore/merge-train-"
 OUTCOMES_FILE = "outcomes-{leg}.json"
 SHARD_FILE = "outcomes-{leg}-{shard}.json"
 LOCAL_FILE = "local-{leg}.json"
@@ -2823,7 +2832,8 @@ def read_selection(path: Path) -> Selected:
 def read_leg_name(value: str, where: str) -> str:
     """A leg's name as a key of a record's object at `where`."""
     if value not in LEGS:
-        raise READ.fail(f"{where}.{value}", f"a leg, one of {', '.join(f'"{leg}"' for leg in LEGS)}", f'"{value}"')
+        legs = ", ".join(f'"{leg}"' for leg in LEGS)
+        raise READ.fail(f"{where}.{value}", f"a leg, one of {legs}", f'"{value}"')
     return value
 
 
@@ -4134,10 +4144,53 @@ def append_step_outputs(environment: Mapping[str, str], outputs: Mapping[str, st
             output.write("".join(f"{name}={value}\n" for name, value in outputs.items()))
 
 
+def merge_train(environment: Mapping[str, str]) -> str:
+    """The pull request's head branch when it is a merge train's, a branch of the base repository starting with
+    MERGE_TRAIN_BRANCH, read from the event payload GITHUB_EVENT_PATH names, or empty, as it is outside GitHub Actions,
+    where no payload is named. Anyone can name a fork's branch like a train, and only a collaborator can push a branch
+    to the base repository, so a head in another repository, or in a fork GitHub no longer has, whose repository the
+    payload holds as null, is no train. GitHub writes a pull request's payload for every run, its head branch and each
+    repository's full name as text, so a payload that cannot be read, or that holds none of them as text, stops the
+    select step: it is not the payload of a pull request's run."""
+    named = environment.get("GITHUB_EVENT_PATH")
+    if not named:
+        return ""
+    path = Path(named)
+    try:
+        event = json_reader.read_file(path)
+    except (OSError, ValueError) as error:
+        raise RecordError(f"the event payload {path.name} cannot be read: {error}") from error
+    pull_request = READ.json_object(READ.json_object(event, path.name).get("pull_request"), f"{path.name}.pull_request")
+    head = READ.json_object(pull_request.get("head"), f"{path.name}.pull_request.head")
+    branch = READ.string(head.get("ref"), f"{path.name}.pull_request.head.ref")
+    base = READ.json_object(pull_request.get("base"), f"{path.name}.pull_request.base")
+    base_repository = READ.json_object(base.get("repo"), f"{path.name}.pull_request.base.repo")
+    base_name = READ.string(base_repository.get("full_name"), f"{path.name}.pull_request.base.repo.full_name")
+    if "repo" not in head:
+        raise READ.fail(f"{path.name}.pull_request.head.repo", "an object or null", "nothing")
+    if head["repo"] is None:
+        return ""
+    head_repository = READ.json_object(head["repo"], f"{path.name}.pull_request.head.repo")
+    head_name = READ.string(head_repository.get("full_name"), f"{path.name}.pull_request.head.repo.full_name")
+    return branch if head_name == base_name and branch.startswith(MERGE_TRAIN_BRANCH) else ""
+
+
 def select_step(gate: Gate, folder: Path, environment: Mapping[str, str]) -> None:
     """Write the selection to `folder`, carrying the earlier verdict `folder`'s VERDICT_FOLDER holds when carry_problem
     finds nothing against it, and, as step outputs, the shards of each leg, as a JSON list of their numbers, empty for
-    a leg with no mutant to run."""
+    a leg with no mutant to run; for a merge train, as merge_train names one, an empty selection, no shard, and the
+    output `merge_train=true`."""
+    train = merge_train(environment)
+    if train:
+        folder.mkdir(parents=True, exist_ok=True)
+        json_writer.write(folder / MUTANTS_FILE, selection_record(Selected(gate.base, gate.version(), ())))
+        append_step_outputs(environment, {**{f"{leg.casefold()}_reach": "[]" for leg in LEGS}, "merge_train": "true"})
+        print(
+            f"{train} is a merge train, whose members each had their own gate and which adds no lines of its own, "
+            "so it makes no mutants",
+            flush=True,
+        )
+        return
     selected = gate.selection()
     if needed_legs(selected):
         selected = replace(selected, carried=gate.carry(selected, folder / VERDICT_FOLDER / VERDICT_FILE))
@@ -4287,7 +4340,8 @@ def main(argv: Sequence[str] | None = None, environment: Mapping[str, str] = os.
     if result.finished:
         return 0
     # A workflow command, which puts the summary's first line on the run's annotations.
-    print(f"::error title=Mutation gate unfinished::{result.text.split('\n', 1)[0]}", flush=True)
+    summary = result.text.split("\n", 1)[0]
+    print(f"::error title=Mutation gate unfinished::{summary}", flush=True)
     return 1
 
 

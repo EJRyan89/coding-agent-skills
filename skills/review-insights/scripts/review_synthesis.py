@@ -16,8 +16,10 @@ The agent works in a run of its own (`Staged.stage_run`): a `code-review-run-*` 
 holding the prompt, a copy of the input, and a `run.json` naming the one role, `synthesis`, with its prompt, its result
 file, and its self-check. That is the run shape ejryan89-code-review-core's reviewer guard binds a
 `code-review-reviewer` to, so in Claude Code the agent reads only that run, writes only its result, and runs only its
-self-check. The prompt names the input copy and the one result file the agent may write. The run is removed once its
-result is recorded or a later report stages another. On Claude Code a result from a subagent the guard never claimed
+self-check. The prompt names the input copy and the one result file the agent may write. `run.json` records the SHA-256
+of the prompt and the input copy, and a result is refused once either changed (`staged_run_changed`), since the agent
+reads those, not the sealed input beside the report. The run is removed once its result is recorded or a later report
+stages another. On Claude Code a result from a subagent the guard never claimed
 is not recorded (`unclaimed`): `run.json` names the synthesis's current attempt, the guard's claim of that attempt
 starts its read log in the run, and an attempt with none had no hook holding its agent. Recording a guarded result
 spends its attempt (`spend_claim`) before it reads the result, so whatever it then decides, a rerun of the same prompt
@@ -52,7 +54,8 @@ import json_reader
 import json_writer
 import private_folder
 from atomic_file import present_when_replaced
-from double_quotes import QUOTE_BREAKS
+from double_quotes import UNSAFE_ARGUMENT as UNSAFE_ARGUMENT
+from double_quotes import UNSAFE_TEXT as UNSAFE_TEXT
 from executable_locator import PYTHON
 from flat_text import flat_text
 from markdown_literal import markdown_line
@@ -78,6 +81,7 @@ from review_records import (
     valid_analyzer,
 )
 from review_vocabularies import SEVERITIES, SEVERITY_RANK
+from review_words import flat_words
 
 # A review by the repository, lowercase, the pull request, and the review version; a finding by those and its ID
 # there; and an analyzed finding with its record and the key of its ledger entry, the first review to raise it.
@@ -163,15 +167,6 @@ HEADLINE = 120
 EXAMPLES_LIMIT = 3
 EVIDENCE_LIMIT = 10
 TEXT_LIMITS = {"short": 300, "rationale": 1500, "change": 2000}
-# A title, category, or analyzer name is passed back on the command line inside double quotes as the subject of a
-# decision, and printed on a fact line, so it holds none of skill-core's QUOTE_BREAKS, at which a shell expands or ends
-# double quotes there, no backslash, and no control character or line separator.
-UNSAFE_ARGUMENT = re.compile("[" + "".join(map(re.escape, QUOTE_BREAKS)) + r"\\\x00-\x1f\x7f-\x9f\u2028\u2029" + "]")
-# What UNSAFE_ARGUMENT matches, as the prompt states the limit and a problem names it.
-UNSAFE_TEXT = (
-    "quotes, backticks, dollar signs, backslashes, the line separators U+2028 and U+2029, or control characters such "
-    "as tabs and line breaks"
-)
 # A `move-to-script` target names a file no record lists, chosen by the synthesis, and is printed on a fact line, so
 # it holds no character UNSAFE_ARGUMENT matches and is at most this long.
 TARGET_PATH = 260
@@ -221,7 +216,12 @@ TREE_READ_ALLOWED = {
     "_run_state": (
         "reads the run.json the skill wrote in the run folder it made under the private temporary directory, for the "
         "synthesis's current attempt: the skill's own run",
-        ("unclaimed", "spend_claim"),
+        ("unclaimed", "spend_claim", "staged_run_changed"),
+    ),
+    "_staged_digest": (
+        "hashes the prompt and input copy the skill wrote in the run folder it made under the private temporary "
+        "directory: the skill's own run",
+        ("staged_run_changed",),
     ),
     "Staged.stage_run": (
         "resolves the new run folder the skill makes under the private temporary directory: the skill's own output"
@@ -275,8 +275,7 @@ def headline(finding: Finding) -> str:
 
 
 def group_key(record: ReviewRecord, finding: Finding) -> tuple[str, str, str]:
-    normalized = re.sub(r"[^a-z]+", " ", headline(finding).lower()).strip()
-    return record["repository"].lower(), finding["category"], normalized
+    return record["repository"].lower(), finding["category"], flat_words(headline(finding), digits=False)
 
 
 @dataclass
@@ -547,7 +546,8 @@ class Staged:
     def stage_run(self) -> None:
         """Make the run the synthesis's agent works in and name its prompt and result in the synthesis: a folder under
         the temporary directory, named as the reviewer guard finds a run, holding the prompt, a copy of the sealed
-        input, and `run.json` naming the one role's prompt, result file, and self-check. A pending synthesis only."""
+        input, and `run.json` naming the one role's prompt, result file, and self-check, and recording, as `prepared`,
+        the SHA-256 of the prompt and the copy, which `staged_run_changed` holds them to. A pending synthesis only."""
         if self.facts is None:
             return
         temporary = private_folder.temporary_directory()
@@ -556,25 +556,31 @@ class Staged:
         self.run = run
         prompt, result = run / PROMPT_NAME, run / RESULT_NAME
         try:
-            atomic_write_text(run / INPUT_NAME, self.files[Path(self.synthesis["input"])])
             facts = self.facts
-            atomic_write_text(
-                prompt,
-                prompt_text(
+            staged = {
+                INPUT_NAME: self.files[Path(self.synthesis["input"])],
+                PROMPT_NAME: prompt_text(
                     run,
                     script=facts.script,
                     report_path=facts.report_path,
                     repositories=facts.repositories,
                     span=facts.span,
                 ),
-            )
+            }
+            for name, text in staged.items():
+                atomic_write_text(run / name, text)
             role = {
                 "id": SYNTHESIS_ROLE,
                 "prompt_file": str(prompt),
                 "result_file": str(result),
                 "self_check": check_command(self.facts.script, self.facts.report_path, result),
             }
-            state = {"schema_version": RUN_SCHEMA_VERSION, "roles": [role], "attempts": {SYNTHESIS_ROLE: 0}}
+            state = {
+                "schema_version": RUN_SCHEMA_VERSION,
+                "roles": [role],
+                "attempts": {SYNTHESIS_ROLE: 0},
+                "prepared": {name: hashlib.sha256(text.encode("utf-8")).hexdigest() for name, text in staged.items()},
+            }
             atomic_write_text(run / RUN_FILE, json_writer.dumps(state, indent=1) + "\n")
         except BaseException:
             self.discard_run()
@@ -643,6 +649,60 @@ def spend_claim(synthesis: Mapping[str, Any]) -> None:
         raise ClaimError(
             f"the synthesis run's attempt could not be recorded as judged: {exc}; record it again"
         ) from exc
+
+
+# The files of a synthesis run its agent reads, which `run.json`'s `prepared` hashes as `stage_run` wrote them.
+STAGED_FILES = (PROMPT_NAME, INPUT_NAME)
+
+# Why a synthesis run that records no hash of the files report staged is refused, ending with the remedy.
+UNPREPARED_RUN = (
+    "the synthesis run records no hash of the files report staged, as one an earlier release staged, so the prompt "
+    "its agent read cannot be checked; run report again"
+)
+
+
+def staged_run_changed(synthesis: Mapping[str, Any]) -> str | None:
+    """Why a pending synthesis's result is not recorded because a file its agent reads in the run `stage_run` made,
+    the prompt or the copy of the input, changed or went missing after `report` staged it, or None when each still has
+    the SHA-256 `run.json`'s `prepared` records, as a review run's prompts are held to the hashes `prepare` records.
+    `load_context` holds the sealed input beside the report, but the agent reads the copy. A run that records no
+    hashes, as one an earlier release staged, and a `run.json` that cannot be read, are refused naming the remedy,
+    never taken as unchanged. A synthesis no run was staged for has nothing to check."""
+    prompt = synthesis.get("prompt")
+    if not prompt:
+        return None
+    run = Path(prompt).parent
+    try:
+        state = _run_state(run)
+    except ClaimError as exc:
+        return str(exc)
+    prepared = state.get("prepared")
+    if (
+        not isinstance(prepared, dict)
+        or set(prepared) != set(STAGED_FILES)
+        or not all(isinstance(digest, str) for digest in prepared.values())
+    ):
+        return UNPREPARED_RUN
+    changed = []
+    for name in STAGED_FILES:
+        try:
+            digest = _staged_digest(run / name)
+        except OSError as exc:
+            return f"the synthesis run's {name} could not be read: {exc.strerror or exc}; run report again"
+        if digest != prepared[name]:
+            changed.append(name)
+    if changed:
+        return f"synthesis run files changed after report staged them: {', '.join(changed)}; run report again"
+    return None
+
+
+def _staged_digest(path: Path) -> str | None:
+    """The SHA-256 of the regular file at `path`, read in chunks, or None when none is there, as when something else
+    stands in its place."""
+    if not file_presence.is_present(path, other_is_absent=True):
+        return None
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def _run_state(run: Path) -> dict[str, Any]:

@@ -8,6 +8,7 @@ import contextlib
 import fnmatch
 import inspect
 import io
+import itertools
 import json
 import os
 import re
@@ -24,10 +25,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from skill_roots import sibling_scripts
+from suite_names import is_suite_name
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
+sys.path.insert(0, str(sibling_scripts("audit-ai-config")))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "validation"))
 
+import agent_configuration
+import audit_ai_config
 import file_presence
 import frontmatter as skill_frontmatter
 import review_batches
@@ -133,7 +138,7 @@ def literal_int(path: Path, name: str) -> int:
 def frontmatter_and_body(text: str) -> tuple[str, str]:
     """A Markdown document's frontmatter and the body after it, split where ejryan89-skill-core's one reader splits
     them."""
-    lines = text.splitlines()
+    lines = skill_frontmatter.document_lines(text)
     found = skill_frontmatter.split(lines)
     if found is None:
         raise AssertionError("the document has no frontmatter")
@@ -204,6 +209,16 @@ def claude_code_grants(pattern: str, command: str, skill: Path) -> bool:
     return re.fullmatch(".*".join(re.escape(part) for part in filled.split("*")), command, re.DOTALL) is not None
 
 
+def validation_programs() -> list[Path]:
+    """What Validation runs: each program directly under tests/, the runner and the known-failure job's among them, and
+    each module beside the policies, the suites aside."""
+    programs = [
+        path for path in file_presence.matching(REPOSITORY_ROOT / "tests", "*.py") if not is_suite_name(path.name)
+    ]
+    assert REPOSITORY_ROOT / "tests" / "run_validation.py" in programs
+    return [*programs, *file_presence.matching(REPOSITORY_ROOT / "tests" / "validation", "*.py")]
+
+
 class CrossSkillContractTests(unittest.TestCase):
     def test_a_contract_literal_is_read_only_from_its_one_assignment(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -250,9 +265,56 @@ class CrossSkillContractTests(unittest.TestCase):
                 run = closure(condition.entry.removesuffix(".py"), scripts=scripts)
                 self.assertEqual(sorted(f"{module}.py" for module in run), sorted(condition.hashed))
 
+    def test_a_suite_condition_s_record_names_every_core_module_its_scripts_load(self) -> None:
+        # The record names the modules of both cores a suite condition's scripts import, which the pipeline derives
+        # by reading their imports; loading the scripts in a process of their own shows independently that the
+        # reading missed none of the modules they run with.
+        cores = {sibling_scripts(core).resolve(): core for core in ("ejryan89-code-review-core", "ejryan89-skill-core")}
+        for name, condition in review_runtime.SUITE_CONDITIONS.items():
+            owner = sibling_scripts(condition.owner)
+            modules = [script.removesuffix(".py") for script in condition.hashed]
+            program = (
+                "import importlib, json, sys\n"
+                f"sys.path.insert(0, {str(owner)!r})\n"
+                f"for module in {modules!r}:\n"
+                "    importlib.import_module(module)\n"
+                "print(json.dumps({name: getattr(module, '__file__', None) for name, module in sys.modules.items()}))\n"
+            )
+            run = subprocess.run(
+                [sys.executable, "-B", "-c", program], capture_output=True, encoding="utf-8", check=True
+            )
+            loaded = {
+                f"suite:{cores[folder]}/scripts/{module}.py"
+                for module, location in json.loads(run.stdout).items()
+                if location is not None and (folder := Path(location).resolve().parent) in cores
+            }
+            with self.subTest(condition=name):
+                self.assertIn("suite:ejryan89-skill-core/scripts/runtime_support.py", loaded)
+                self.assertIn("suite:ejryan89-code-review-core/scripts/review_vocabularies.py", loaded)
+                self.assertLessEqual(loaded, set(review_runtime.suite_condition_files(f"suite:{name}")))
+
     def test_runtime_compatibility_keeps_skill_tool_mapping(self) -> None:
         contract = (REPOSITORY_ROOT / "skills/runtime-compatibility.md").read_text(encoding="utf-8-sig")
         self.assertIn("For `Skill`, use native skill invocation.", contract)
+
+    def test_runtime_compatibility_says_what_a_runtime_without_a_capability_does(self) -> None:
+        # Any program that reads the adapters' folder follows this file, one that never asks before a command, has no
+        # subagents, or is none of the runtimes a skill offers included.
+        contract = (REPOSITORY_ROOT / "skills/runtime-compatibility.md").read_text(encoding="utf-8-sig")
+        rules = {
+            "- A skill's `allowed-tools` list": "It may ask nothing, so where a skill leaves a command to the user's "
+            "approval, have their yes in this conversation before you run it.",
+            "- For `Agent`,": "With no subagents, take the path the skill gives for that; if it gives none, say so and "
+            "stop rather than do their work in this session.",
+            "- When a skill asks which runtime this is,": "any GitHub Copilot surface answers `copilot-cli` when that "
+            "is the Copilot choice offered, and a runtime that is not Claude Code, Codex, or Copilot says so and "
+            "stops, never naming another.",
+        }
+        for opening, rule in rules.items():
+            with self.subTest(rule=opening):
+                lines = [line for line in contract.splitlines() if line.startswith(opening)]
+                self.assertEqual(1, len(lines), lines)
+                self.assertTrue(lines[0].endswith(rule), lines[0])
 
     def test_runtime_compatibility_holds_only_rules_a_shipped_skill_uses(self) -> None:
         # Every Codex and Copilot run of any skill reads this file first, so a rule no shipped skill needs is paid for
@@ -267,10 +329,7 @@ class CrossSkillContractTests(unittest.TestCase):
         ]:
             document = skill_frontmatter.read(path)
             for key in ("allowed-tools", "tools"):
-                if key in document:
-                    value = document.value(key)
-                    entries = value if isinstance(value, list) else str(value).split(",")
-                    granted |= {entry.strip().split("(", 1)[0] for entry in entries if entry.strip()}
+                granted |= {name for name, _ in skill_frontmatter.allowed_entries(document.value(key))}
         self.assertTrue(mapped, "the tool-mapping line was not found")
         self.assertEqual(set(), mapped - granted, "runtime-compatibility.md maps a tool nothing shipped grants")
         for unused in ("EnterWorktree", "CLAUDE_SESSION_ID", "model:", "MCP", "<usage>", "gh pr review", "KEY=value"):
@@ -385,10 +444,7 @@ class CrossSkillContractTests(unittest.TestCase):
         # Each run calls a model, so neither the runner nor a policy check may start it. The one mention allowed is a
         # key of a catalogue CANARY_CATALOGUES names, such as the tree readers' entry for the canary's own git diff,
         # which a policy reads as data and never imports or runs.
-        runner = [
-            REPOSITORY_ROOT / "tests/run_validation.py",
-            *file_presence.matching(REPOSITORY_ROOT / "tests/validation", "*.py"),
-        ]
+        runner = validation_programs()
         self.assertGreater(len(runner), 1)
         modules = {path.relative_to(REPOSITORY_ROOT).as_posix(): path for path in runner}
         self.assertLessEqual(CANARY_CATALOGUES.keys(), modules.keys())
@@ -405,10 +461,7 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn("arguments, status lines, or exit codes", change_skill)
         self.assertTrue((REPOSITORY_ROOT / "tools/skill_evals.py").is_file())
         # Each run calls a model, so neither the runner nor a policy check may start it.
-        runner = [
-            REPOSITORY_ROOT / "tests/run_validation.py",
-            *file_presence.matching(REPOSITORY_ROOT / "tests/validation", "*.py"),
-        ]
+        runner = validation_programs()
         for path in runner:
             with self.subTest(path=path.name):
                 self.assertNotIn("skill_evals", path.read_text(encoding="utf-8"))
@@ -565,11 +618,17 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn('REVIEWER = "code-review-reviewer"', guard.read_text(encoding="utf-8"))
         skill = (REPOSITORY_ROOT / "skills/review-prs/SKILL.md").read_text(encoding="utf-8-sig")
         self.assertIn("start one fresh native subagent of type `code-review-reviewer`", skill)
-        # Claude Code refuses a result no guard held, so the general-purpose fallback is for the other runtimes, and
-        # on Claude Code each skill takes the remedy the refusal names.
+        # Claude Code refuses a result no guard held, so the general-purpose fallback is Codex's, and on Claude Code
+        # each skill takes the remedy the refusal names. Copilot CLI never reaches it: the review core does not
+        # delegate there, so prepare works a suite's roles inline and prints no ROLE line.
+        self.assertNotIn("agent-delegation", review_runtime.RUNTIME_CAPABILITIES["copilot-cli"])
+        for kind in ("generic", "specialists"):
+            with self.subTest(kind=kind):
+                self.assertEqual("inline", review_runtime.choose_dispatch("copilot-cli", kind))
+        self.assertEqual("copilot-host", review_runtime.choose_dispatch("copilot-cli", "entrypoint"))
         fallback = (
-            "on Codex or Copilot CLI, use a general-purpose subagent{} on Claude Code, which refuses a result no "
-            "reviewer guard held, start none"
+            "on Codex, use a general-purpose subagent{} on Claude Code, which refuses a result no reviewer guard "
+            "held, start none"
         )
         self.assertIn("If this session has no `code-review-reviewer` type", skill)
         self.assertIn(fallback.format(" instead;"), skill)
@@ -580,11 +639,38 @@ class CrossSkillContractTests(unittest.TestCase):
         # The review-insights synthesis reads finding and flag text, so it runs as the guarded agent too.
         insights = (REPOSITORY_ROOT / "skills/review-insights/SKILL.md").read_text(encoding="utf-8-sig")
         self.assertIn("Start one fresh subagent of type `code-review-reviewer`", insights)
-        self.assertIn(fallback.format(" instead;"), insights)
+        # A synthesis is no review run: no dispatch keeps it from a subagent on Copilot CLI, so its fallback names both.
+        self.assertIn(
+            "on Codex or Copilot CLI, use a general-purpose subagent instead; on Claude Code, which refuses a result "
+            "no reviewer guard held, start none",
+            insights,
+        )
         self.assertIn(
             "start none, tell the user a new session loads the agent, and follow the prompt yourself", insights
         )
         self.assertNotIn("general-purpose subagent with exactly this prompt", insights)
+        # The skill reference says which roles the session works itself on Copilot CLI, which is the dispatch above, not
+        # that it cannot start a subagent, and claims no runtime does the dashboard alike: Codex's sandbox refuses its
+        # gh calls.
+        reference = (REPOSITORY_ROOT / "docs/skills.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "In Copilot CLI, which can, the review core hands a subagent no role: the session works the generic "
+            "reviewer's and the specialists' roles itself, and a repository entrypoint reviewer runs on the bounded "
+            "Copilot host",
+            reference,
+        )
+        self.assertNotIn("(Copilot CLI, or a review started from inside a subagent)", reference)
+        self.assertNotIn("works the same in every runtime", reference)
+        # The operations documents give the code reviews' fallback to Codex alone too, and the synthesis's to both.
+        operations = (REPOSITORY_ROOT / "docs/code-review-operations.md").read_text(encoding="utf-8")
+        self.assertIn("so on Codex `review-prs` and `review-document` fall back to a general-purpose", operations)
+        self.assertEqual(2, operations.count("the general-purpose subagent `review-prs` falls back to on Codex"))
+        contract = (REPOSITORY_ROOT / "docs/code-review-operations-contract.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "the general-purpose subagent `review-prs` and `review-document` fall back to on Codex, and "
+            "`review-insights` on Codex or Copilot CLI,",
+            contract,
+        )
         # Claude Code loads an agent deployed into a watched folder with no restart; only a session started before
         # ~/.claude/agents existed lacks the type, so no skill says that every earlier session does.
         for text in (skill, document, insights):
@@ -640,14 +726,15 @@ class CrossSkillContractTests(unittest.TestCase):
             "PowerShell": (platform_support.find_pwsh(os.environ.get("PATH", "")), ["-NoProfile", "-Command", command]),
         }
 
-    def reviewer_hook_command(self) -> str:
+    def reviewer_hook_command(self, event: str = "PreToolUse") -> str:
+        """The command the reviewer agent runs at `event`, and no other event's."""
         frontmatter, _ = frontmatter_and_body(
             (REPOSITORY_ROOT / "agents/code-review-reviewer.md").read_text(encoding="utf-8")
         )
         # As the deployer renders it, with Python named as this platform names it.
         lines = frontmatter.replace("{{PYTHON}}", platform_support.PYTHON).splitlines()
-        start = lines.index("          command: >-") + 1
-        folded = [line.strip() for line in lines[start:] if line.startswith("            ")]
+        start = lines.index("          command: >-", lines.index(f"  {event}:")) + 1
+        folded = [line.strip() for line in itertools.takewhile(lambda line: line.startswith(" " * 12), lines[start:])]
         command = " ".join(folded)  # a folded block scalar joins its lines with single spaces
         self.assertNotIn("$", command, "neither shell may expand anything in the command")
         return command
@@ -660,12 +747,12 @@ class CrossSkillContractTests(unittest.TestCase):
             script.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
             run = root / "code-review-run-spaced"
             role = "generic-review"
-            # A path or pattern goes between single quotes, each of its own written as '"'"'; a PowerShell smart
-            # single quote, which ends a single-quoted string there, is one the guard refuses. This test hands the
+            # A path or pattern goes between single quotes, and the guard refuses one holding a single quote, a
+            # PowerShell smart one included. This test hands the
             # command to each shell as an argument, so an ASCII double quote in a value passes Windows' command-line
             # quoting too; test_review_source.py's ShellValueTests run one through both shells from stdin.
-            value = "src/O'Neil \u201cservice\u201d [new] (old) & newer;|.cs"
-            pattern = "class [A-Z]+Service;|GetAssignments( |[(])|it's `x` $(y) \\d"
+            value = "src/ONeil \u201cservice\u201d [new] (old) & newer;|.cs"
+            pattern = "class [A-Z]+Service;|GetAssignments( |[(])|it.s `x` $(y) \\d"
             commands = [
                 (
                     review_run.SELF_CHECK_COMMAND.format(script=script.as_posix(), run=run.as_posix(), role=role),
@@ -677,24 +764,22 @@ class CrossSkillContractTests(unittest.TestCase):
                     (
                         test_review_source.filled(command, chosen),
                         review_guard.SOURCE_COMMAND,
-                        (option, chosen),
-                        [name, "--run", str(run), "--role", role, f"--{option}={chosen}"],
+                        chosen,
+                        [name, "--run", str(run), "--role", role, "--", chosen],
                     )
-                    for command, chosen, name, option in zip(
+                    for command, chosen, name in zip(
                         review_source.source_commands(run, role, script=script.as_posix()),
                         (value, pattern),
                         ("source-file", "source-search"),
-                        ("path", "pattern"),
                         strict=True,
                     )
                 ],
             ]
-            for command, validator, chosen_value, expected in commands:
+            for command, validator, chosen, expected in commands:
                 self.assertIsNotNone(validator.fullmatch(command))
-                if chosen_value is not None:
+                if chosen is not None:
                     # The guard reads the whole command, and the value it reads is the one the script receives.
-                    option, chosen = chosen_value
-                    self.assertEqual(chosen, review_guard.source_value(command, option))
+                    self.assertEqual(chosen, review_guard.source_value(command))
                 for shell, (executable, arguments) in self.reviewer_hook_shells(command).items():
                     with self.subTest(command=command, shell=shell):
                         if executable is None:
@@ -746,10 +831,10 @@ class CrossSkillContractTests(unittest.TestCase):
                 statements = json.loads(result.stdout)[0]
                 if breaks_out:
                     self.assertLess(1, statements, "PowerShell runs what follows the quote")
-                    self.assertIsNone(review_guard.source_value(command, "path"))
+                    self.assertIsNone(review_guard.source_value(command))
                 else:
                     self.assertEqual(1, statements)
-                    self.assertEqual(value, review_guard.source_value(command, "path"))
+                    self.assertEqual(value, review_guard.source_value(command))
 
     def test_the_reviewer_hook_blocks_the_call_when_the_guard_is_missing_or_broken(self) -> None:
         # onFailure: block covers a guard that cannot load. The hook exits 0 with a denial so Claude Code can
@@ -808,6 +893,54 @@ class CrossSkillContractTests(unittest.TestCase):
                             },
                             json.loads(result.stdout),
                         )
+
+    def test_the_reviewer_hooks_answer_a_python_below_the_floor_as_a_guard_that_cannot_run(self) -> None:
+        # Python calls no sys.excepthook for the SystemExit the floor refuses with, so the guard makes it an exception
+        # the commands answer: a denial before the call, and nothing after it or at the end. A floor above every
+        # Python stands in for a Python below it, so the commands run unchanged.
+        denial = {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": "Code-review reviewer boundary: the guard could not run (RuntimeError).",
+            }
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            profile = Path(temporary).resolve()
+            skills = profile / ".claude/skills"
+            for skill in ("ejryan89-code-review-core", "ejryan89-skill-core"):
+                shutil.copytree(
+                    REPOSITORY_ROOT / "skills" / skill / "scripts",
+                    skills / skill / "scripts",
+                    ignore=shutil.ignore_patterns("__pycache__", "test_*"),
+                )
+            floor = skills / "ejryan89-skill-core/scripts/python_floor.py"
+            raised, count = re.subn(
+                r"(?m)^MINIMUM_PYTHON = \(.*\)$", "MINIMUM_PYTHON = (99, 0, 0)", floor.read_text(encoding="utf-8")
+            )
+            self.assertEqual(1, count)
+            floor.write_text(raised, encoding="utf-8")
+            environment = {**os.environ, HOME_VARIABLE: str(profile)}
+            hook_event = json.dumps({"tool_name": "Read", "tool_input": {"file_path": "C:/anything.txt"}, "cwd": "C:/"})
+            for event, answer in (("PreToolUse", denial), ("PostToolUse", None), ("Stop", None)):
+                command = self.reviewer_hook_command(event)
+                for shell, (executable, arguments) in self.reviewer_hook_shells(command).items():
+                    with self.subTest(event=event, shell=shell):
+                        if executable is None:
+                            self.fail(f"{shell} is a validation prerequisite")
+                        result = subprocess.run(
+                            [executable, *arguments],
+                            input=hook_event,
+                            capture_output=True,
+                            text=True,
+                            encoding="utf-8",
+                            cwd=profile,
+                            env=environment,
+                            check=False,
+                        )
+                        self.assertIn("ERROR: Python 99.0.0 or newer is required; this is Python ", result.stderr)
+                        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                        self.assertEqual(answer, json.loads(result.stdout) if result.stdout else None)
 
     def test_the_reviewer_hook_runs_the_deployed_guard_whatever_home_says(self) -> None:
         # Claude Code runs hooks in Git Bash, whose $HOME follows HOME, or in PowerShell when it finds no Git Bash,
@@ -999,6 +1132,8 @@ class CrossSkillContractTests(unittest.TestCase):
         # wait-reviewers refuses an inline run, so review-document waits with it only for its subagents.
         document = (REPOSITORY_ROOT / "skills/review-document/SKILL.md").read_text(encoding="utf-8-sig")
         check = document.split("\n4. **Check**", 1)[1].split("\n5. **", 1)[0]
+        # One check may print a RETRY for several documents, whose subagents start together, as step 3's do.
+        self.assertIn("all of them in one turn as parallel calls", check)
         self.assertNotIn("(or, inline, `next-role` until `INLINE_DONE`), wait for it with `wait-reviewers`", check)
         pipeline = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_dispatch.py"
         self.assertIn(
@@ -1014,15 +1149,17 @@ class CrossSkillContractTests(unittest.TestCase):
         _, body = frontmatter_and_body(skill)
         self.assertIn(
             "Never end the turn, reply, or schedule a wakeup (ScheduleWakeup, CronCreate, `/loop`) while a "
-            "prepared run is not finalized",
+            "prepared run is not finalized.",
             body,
         )
+        # The prohibition is stated once, for every mode; the steps say which command waits.
+        self.assertEqual(1, body.lower().count("never end the turn"))
         workflow = body.split("## With the Workflow tool", 1)[1]
         self.assertNotIn(
             "Wait for it to finish", workflow, "the Workflow tool returns at once; there is nothing to wait on"
         )
         minutes = re.findall(
-            r"Never end the turn to wait for it: run `wait-reviewers` with the run list and a "
+            r"no other input; do not pass `scriptPath`\. Run `wait-reviewers` with the run list and a "
             r"command timeout of at least (\d+) minutes, again each time it prints a "
             r"`RUNNING <selector> <id> <seconds>s` line",
             workflow,
@@ -1065,10 +1202,10 @@ class CrossSkillContractTests(unittest.TestCase):
         review = grouped.split("3. **Review.**", 1)[1].split("4. **Check**", 1)[0]
         check = grouped.split("4. **Check**", 1)[1].split("5. **Finalize**", 1)[0]
         waits = re.findall(
-            r"Once the subagents are started, wait for them in this turn, never by ending it: run "
+            r"Once the subagents are started, run "
             r'`wait-reviewers --runs "<run list>" --timeout (\d+)`, which waits for every run that printed '
             r"`ROLE` lines, with a command timeout of at least (\d+) minutes, again each time it prints a "
-            r"`RUNNING <selector> <id> <seconds>s` line; never end the turn to wait for a subagent\.",
+            r"`RUNNING <selector> <id> <seconds>s` line\. ",
             review,
         )
         self.assertEqual(1, len(waits), "step 3 waits for the native subagents in repeated bounded calls")
@@ -1106,12 +1243,40 @@ class CrossSkillContractTests(unittest.TestCase):
         )
         self.assertIn(
             f'Then run `wait-reviewers --runs "<run list>" --timeout {timeout}` with a command timeout of at least '
-            f"{command_minutes} minutes, again each time it prints `RUNNING`; never end the turn to wait for a "
-            "subagent.",
+            f"{command_minutes} minutes, again each time it prints `RUNNING`.",
             document,
         )
+        # The prohibition is stated once, for the whole run.
+        self.assertEqual(1, document.lower().count("never end the turn"))
+        self.assertIn("Never end the turn or schedule a wakeup while a prepared run is not finalized", document)
         for text in (body, document):
             self.assertNotIn("has returned", text)
+
+    def test_review_document_runs_unfinalized_only_after_finalize_and_report(self) -> None:
+        # finalize removes a recorded run's directory, so an unfinalized started while finalize still goes names a run
+        # about to be recorded as failed. Each is a line of one command, which runs them in order.
+        _, document = frontmatter_and_body(
+            (REPOSITORY_ROOT / "skills/review-document/SKILL.md").read_text(encoding="utf-8-sig")
+        )
+        finalize, before_reporting = document.split("\n5. **Finalize**", 1)[1].split("\n6. **Before reporting**", 1)
+        fence = finalize.split("```bash\n", 1)[1].split("```", 1)[0]
+        self.assertEqual(
+            ["finalize", "report"], re.findall(r'\.py" (\S+) --runs "<run list>"\n', fence), "one command, in order"
+        )
+        step = before_reporting.split("\n\n", 1)[0]
+        self.assertIn(
+            "run the pipeline's `unfinalized --runs \"<run list>\"`, as the last line of step 5's last command, the "
+            "one no `prepare` follows, or on its own when no step 5 command is left to run;",
+            step,
+        )
+        # Step 5 also stops preparing at a RUNS line that ends unwritten or unread, whose pending may be above 0.
+        self.assertNotIn("pending", step)
+        self.assertIn(
+            "a `FAILED <reason>` line, as after a `RUNS` line that ends `unread`, that every document without a "
+            "`RECORDED` line failed.",
+            step,
+        )
+        self.assertNotIn("parallel", step)
 
     def test_review_prs_runs_unfinalized_over_the_run_list_even_when_nothing_was_prepared(self) -> None:
         # unfinalized once needed a --run, so with no RUN line step 7 named a usage error, which the next sentence
@@ -1393,8 +1558,10 @@ def profile_anchor_problems(text: str, anchors: dict[str, str], unprinted: froze
 
 
 # A fresh interpreter that adds a character to ejryan89-skill-core's double_quotes.QUOTE_BREAKS before it imports the
-# three modules that refuse a value a double-quoted argument cannot keep, then prints whether each refuses one holding
-# it. argv: the skill-core, code-review-core, review-document, and review-insights scripts folders.
+# two modules that build their refusal from it, then prints whether each refuses a value holding it. review-insights
+# screens with skill-core's own UNSAFE_ARGUMENT, which skill-core's suite holds to every quote break, so for it the
+# probe prints whether it takes that one screen rather than a copy. argv: the skill-core, code-review-core,
+# review-document, and review-insights scripts folders.
 QUOTE_BREAK_PROBE = """
 import sys
 from pathlib import Path
@@ -1412,7 +1579,7 @@ try:
     refused["review_document"] = False
 except review_document.DocumentError:
     refused["review_document"] = True
-refused["review_synthesis"] = review_synthesis.UNSAFE_ARGUMENT.search(value) is not None
+refused["review_synthesis"] = review_synthesis.UNSAFE_ARGUMENT is double_quotes.UNSAFE_ARGUMENT
 print(sorted(refused.items()))
 """
 
@@ -1457,7 +1624,8 @@ class CanaryMentionTests(unittest.TestCase):
 class QuoteBreakTests(unittest.TestCase):
     def test_a_character_added_to_the_one_set_of_quote_breaks_reaches_each_module_that_refuses_one(self) -> None:
         # The reviewer guard, review-document, and review-insights each refuse a value a double-quoted argument does not
-        # keep in Bash or PowerShell; they share one set, so a character found later is added once.
+        # keep in Bash or PowerShell; they share one set, so a character found later is added once, and review-insights
+        # takes skill-core's one screen built from it.
         folders = [
             REPOSITORY_ROOT / "skills" / name / "scripts"
             for name in ("ejryan89-skill-core", "ejryan89-code-review-core", "review-document", "review-insights")
@@ -1516,10 +1684,19 @@ class SkillAuditConditionTests(SuiteConditionFixture):
     def test_the_condition_closes_its_route_by_its_stated_line_when_nothing_it_measured_was_added(self) -> None:
         # Core refuses an exit 1 without the line CLOSED <reason> as a failed condition, so a close here is the
         # owner's stated one, and the route costs no reviewer.
+        # A file the skill does not read as text, which no measurement names.
+        clean = b"---\nname: demo\ndescription: Demo. Use it when asked to demo.\n---\nSay hello.\n"
+        kept = {**self.METADATA, **files({"skills/demo/SKILL.md": clean})}
+        ready = self.prepare_skill_change(files({"skills/demo/notes.txt": b"Notes.\n"}), kept=kept)
+        self.assertEqual(["generic-review"], [role["id"] for role in ready["roles"]])
+
+    def test_a_line_added_to_a_skill_s_markdown_alone_starts_the_skill_audit_reviewer(self) -> None:
+        # The reviewer judges added text from the text, so prose no measurement names still opens its route.
         clean = b"---\nname: demo\ndescription: Demo. Use it when asked to demo.\n---\nSay hello.\n"
         kept = {**self.METADATA, **files({"skills/demo/SKILL.md": clean})}
         ready = self.prepare_skill_change(files({"skills/demo/notes.md": b"Notes.\n"}), kept=kept)
-        self.assertEqual(["generic-review"], [role["id"] for role in ready["roles"]])
+        self.assertIn("skill-audit", [role["id"] for role in ready["roles"]])
+        self.assertEqual("SKILL skills/demo changed", self.given(ready)[0])
 
     def test_a_trigger_scenario_the_manifest_does_not_read_is_stated_unaudited_never_missing(self) -> None:
         kept = {**self.METADATA, **files({self.SCENARIO: b'{"mode": "trigger", "requests": ["a"]}\n'})}
@@ -1548,3 +1725,73 @@ class SkillAuditConditionTests(SuiteConditionFixture):
         given = self.given(ready)
         self.assertIn(f"TRIGGER_SCENARIO {self.SCENARIO} 1 0", given)
         self.assertEqual([], [line for line in given if line.startswith("UNAUDITED")])
+
+
+# The bullet of docs/copilot-support.md that lists the project configuration Copilot CLI loads, which the review host
+# keeps out with an empty workspace: the one statement of Copilot's project paths the snapshot's rule and the audit's
+# inventory are each held to.
+COPILOT_SUPPORT = REPOSITORY_ROOT / "docs" / "copilot-support.md"
+COPILOT_PROJECT_SENTENCE = "- makes the isolated workspace a git repository of its own"
+# The project paths the audit counts as Copilot's that the sentence does not name, each with why.
+NOT_IN_THE_SENTENCE = {
+    ".github/copilot-instructions.md": "custom instructions, which the host turns off with an option of its own",
+    ".github/workflows/copilot-setup-steps.yml": "the cloud agent's setup steps, which Copilot CLI never reads",
+}
+# The folders right under .github the snapshot's rule takes for Copilot's that the audit inventories nothing in.
+SNAPSHOT_ONLY = {"prompts": "prompt files, which no Copilot CLI page says it loads from a project"}
+
+
+def copilot_project_paths() -> list[str]:
+    """The paths the sentence names after "among them", as written: a folder ends with a slash."""
+    bullet = next(
+        line
+        for line in COPILOT_SUPPORT.read_text(encoding="utf-8").splitlines()
+        if line.startswith(COPILOT_PROJECT_SENTENCE)
+    )
+    listed = bullet.split("among them", 1)[1].split("With no git root", 1)[0]
+    return re.findall(r"`([^`]+)`", listed)
+
+
+class CopilotProjectPathTests(unittest.TestCase):
+    """Copilot's project paths are typed by hand in the snapshot's rule and the audit's inventory, so each is held to
+    the sentence that states them, with a stated allowance for what one leaves out on purpose."""
+
+    def test_the_sentence_names_paths(self) -> None:
+        paths = copilot_project_paths()
+        self.assertIn(".github/hooks/", paths)
+        self.assertTrue(all(path.startswith(".") for path in paths), paths)
+
+    def test_the_snapshot_leaves_out_and_the_audit_inventories_every_path_the_sentence_names(self) -> None:
+        paths = copilot_project_paths()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for path in paths:
+                if path.endswith("/"):
+                    (root / path / "x").mkdir(parents=True)
+                    (root / path / "x" / "SKILL.md").write_text(
+                        "---\nname: x\ndescription: X.\n---\nX.\n", encoding="utf-8"
+                    )
+                    (root / path / "a.json").write_text("{}\n", encoding="utf-8")
+                else:
+                    (root / path).parent.mkdir(parents=True, exist_ok=True)
+                    (root / path).write_text("{}\n", encoding="utf-8")
+            found = {f.path for f in audit_ai_config.check_inventory(root) if f.severity == "INFO"}
+        for path in paths:
+            with self.subTest(path=path):
+                sample = f"{path}a.json" if path.endswith("/") else path
+                self.assertTrue(agent_configuration.is_agent_instruction_path(sample), sample)
+                self.assertIn(path.rstrip("/"), found)
+
+    def test_every_copilot_path_the_audit_counts_is_in_the_sentence_or_its_allowance(self) -> None:
+        named = {path.rstrip("/") for path in copilot_project_paths()}
+        counted = {*audit_ai_config.COPILOT_FILES, *audit_ai_config.COPILOT_FOLDERS, audit_ai_config.COPILOT_HOOKS}
+        self.assertEqual(set(NOT_IN_THE_SENTENCE), counted - named)
+        self.assertEqual(set(), set(NOT_IN_THE_SENTENCE) & named, "an allowance the sentence now names is stale")
+
+    def test_every_github_folder_of_the_snapshot_s_rule_is_one_the_audit_inventories_or_allowed(self) -> None:
+        counted = {*audit_ai_config.COPILOT_FILES, *audit_ai_config.COPILOT_FOLDERS, audit_ai_config.COPILOT_HOOKS}
+        # The audit inventories path-specific instructions under .github/instructions on their own.
+        under_github = {path.split("/")[1] for path in counted if path.startswith(".github/")} | {"instructions"}
+        snapshot = {*agent_configuration.COPILOT_FOLDERS, *agent_configuration.COPILOT_FILES}
+        snapshot.add(agent_configuration.COPILOT_HOOKS_FOLDER)
+        self.assertEqual(set(SNAPSHOT_ONLY), snapshot - under_github)

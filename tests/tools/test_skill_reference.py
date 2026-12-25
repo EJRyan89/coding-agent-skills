@@ -7,6 +7,7 @@ import errno
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -119,6 +120,26 @@ class SkillReferenceTestCase(unittest.TestCase):
             self.text(),
         )
 
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_write_replaces_a_link_at_the_reference_and_refuses_one_at_its_folder_never_writing_through(
+        self,
+    ) -> None:
+        elsewhere = self.root.parent / "elsewhere"
+        elsewhere.mkdir()
+        outside = elsewhere / "skills.md"
+        outside.write_text(INITIAL_REFERENCE, encoding="utf-8")
+        self.reference.unlink()
+        self.reference.symlink_to(outside)
+        skill_reference.write(self.root)
+        self.assertFalse(self.reference.is_symlink())
+        self.assertIn("## `alpha`", self.text())
+        self.assertEqual(INITIAL_REFERENCE, outside.read_text(encoding="utf-8"))
+        shutil.rmtree(self.root / "docs")
+        (self.root / "docs").symlink_to(elsewhere, target_is_directory=True)
+        with self.assertRaisesRegex(OSError, "docs is a link, which a write of a tracked file never goes through"):
+            skill_reference.write(self.root)
+        self.assertEqual(INITIAL_REFERENCE, outside.read_text(encoding="utf-8"))
+
     def test_write_adds_a_generated_section_for_each_selectable_skill(self) -> None:
         skill_reference.write(self.root)
         text = self.text()
@@ -209,6 +230,32 @@ class SkillReferenceTestCase(unittest.TestCase):
         self.assertEqual([stale], skill_reference.problems(self.root))
         skill_reference.write(self.root)
         self.assertEqual(lone.replace(b"\r", b"\n"), self.reference.read_bytes())
+
+    def test_write_keeps_the_reference_s_dominant_line_ending_on_every_line(self) -> None:
+        # A reference saved with CRLF, as an editor on Windows may, is regenerated with CRLF, its prose included, as a
+        # mixed one is with the ending most of its lines have. Each is written as bytes, so the test is the same on
+        # every platform.
+        self.written_and_explained()
+        text = self.reference.read_bytes().decode("utf-8").replace("\r\n", "\n")
+        skill_md = self.root / "skills" / "alpha" / "SKILL.md"
+        skill_md.write_bytes(skill_md.read_bytes().replace(b"[--flag X]", b"[--other Y]"))
+        self.reference.write_bytes(text.encode("utf-8"))
+        skill_reference.write(self.root)
+        regenerated = self.reference.read_bytes().decode("utf-8")
+        self.assertNotEqual(text, regenerated)
+        self.assertNotIn("\r", regenerated)
+        crlf = text.replace("\n", "\r\n")
+        first = text.index("\n") + 1
+        for name, stored, ending in (
+            ("crlf", crlf, "\r\n"),
+            ("mostly crlf", text[:first] + crlf[first + 1 :], "\r\n"),
+            ("mostly lf", text.replace("\n", "\r\n", 1), "\n"),
+        ):
+            with self.subTest(name):
+                self.reference.write_bytes(stored.encode("utf-8"))
+                skill_reference.write(self.root)
+                written = self.reference.read_bytes().decode("utf-8")
+                self.assertEqual(regenerated.replace("\n", ending), written)
 
     def test_a_frontmatter_change_makes_the_reference_stale_until_written(self) -> None:
         self.written_and_explained()

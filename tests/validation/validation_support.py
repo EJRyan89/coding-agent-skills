@@ -23,7 +23,6 @@ from typing import override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
-import apple_double
 import catalogue_tests
 import file_presence
 import json_reader
@@ -1884,7 +1883,8 @@ def repository_paths(root: Path) -> list[Path]:
     """Every path Git lists, tracked or untracked and not ignored, whatever is there: a file, a symbolic link, one to
     nothing or to a folder included, a submodule's folder, or nothing at all, as for a tracked file missing from the
     working tree; but the untracked AppleDouble sidecars macOS writes beside each file on a FAT, exFAT, or SMB volume,
-    which no ignore rule names, as `_untracked_sidecars` finds them. In Git's order.
+    and the `.DS_Store` Finder writes into each folder it opens, which no ignore rule names, as `_untracked_sidecars`
+    finds them. In Git's order.
 
     Raises ReleaseNotesError naming the command when git cannot run or cannot list them.
     """
@@ -1896,9 +1896,9 @@ def repository_paths(root: Path) -> list[Path]:
 
 def untracked_paths(root: Path) -> list[str]:
     """Each untracked file Git does not ignore, as `ls-files --others` names it, but the untracked AppleDouble sidecars
-    macOS writes beside each file on a FAT, exFAT, or SMB volume, as ejryan89-skill-core's
-    `file_presence.untracked_sidecars` finds them: validation's one reading of a checkout's untracked files. In Git's
-    order.
+    macOS writes beside each file on a FAT, exFAT, or SMB volume, and the `.DS_Store` Finder writes into each folder it
+    opens, as ejryan89-skill-core's `file_presence.untracked_sidecars` finds them: validation's one reading of a
+    checkout's untracked files. In Git's order.
 
     Raises ReleaseNotesError naming the command when git cannot run or cannot list them.
     """
@@ -1909,9 +1909,9 @@ def untracked_paths(root: Path) -> list[str]:
 
 def _untracked_sidecars(root: Path, names: list[str]) -> frozenset[str]:
     """The names among `names`, each a path git lists, that are untracked and that ejryan89-skill-core's
-    `file_presence.untracked_sidecars` takes for AppleDouble sidecars. Git is asked for the untracked names only when a
-    name has the `._` prefix, so a checkout holding none runs no second listing."""
-    candidates = [name for name in names if name.rpartition("/")[2].startswith(apple_double.PREFIX)]
+    `file_presence.untracked_sidecars` takes for the system's files. Git is asked for the untracked names only when a
+    name is one `file_presence.may_be_system_file` takes, so a checkout holding none runs no second listing."""
+    candidates = [name for name in names if file_presence.may_be_system_file(name)]
     if not candidates:
         return frozenset()
     untracked = frozenset(git_output(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0"))

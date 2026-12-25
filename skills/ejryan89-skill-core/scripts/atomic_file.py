@@ -1,10 +1,11 @@
 """The one atomic replace of a file for the skills' scripts.
 
-A script that rewrites a plan, a record, or a state file replaces it here, so every script makes the same promise:
-a reader sees the old file or the new one, never part of either, and a write that fails, whatever ends it, an
-OSError, a KeyboardInterrupt, or a defect, leaves the old file in place and no copy beside it. The deployer does not
-replace through it: its writes are journaled, and every one goes through `deployer/fsops.py`, whose `write_atomic`
-refuses a read-only target with this module's `is_read_only` and `ReadOnlyTargetError`.
+A script that rewrites a plan, a record, or a state file replaces it here, so every script makes the same promise: a
+reader sees the old file or the new one, never part of either, and a write that fails, whatever ends it, an OSError, a
+KeyboardInterrupt, or a defect, leaves the old file in place and no copy beside it, but for one whose removal fails too,
+which `UnfinishedCopyError` reports. The deployer does not replace through it: its writes are journaled, and every one
+goes through `deployer/fsops.py`, whose `write_atomic` refuses a read-only target with this module's `is_read_only` and
+`ReadOnlyTargetError`.
 
 A read-only target is refused before a copy exists, on every platform. Windows refuses to replace a read-only file,
 where Linux replaces it as it would any other, so the one answer both can give is to refuse; a file counts as
@@ -12,15 +13,20 @@ read-only when its owner may not write it, the bit the Windows read-only attribu
 removed because it took a read-only `mode` is made writable first, so a replace refused part way leaves nothing.
 
 `create_bytes` makes a file that must not replace anything, such as a copy a script puts beside a user's files, with the
-same promise: a reader sees no file or the whole of it, and a write that fails leaves no copy beside it and nothing at
-the target, but for the empty reservation below. Its last step links the synced copy at the target, which every platform
-refuses where any entry is already there, where a rename would replace one on Linux and macOS. A file system with no
-hard links, such as FAT or exFAT, has no other step that keeps that promise on every platform: macOS refuses a rename
-that refuses an existing entry there too. So a caller whose readers may see an empty file asks for
-`allow_empty_reservation`, which reserves the target empty with an exclusive create and then replaces the reservation
-with the copy; any other caller gets the link's refusal. That reservation is the one thing a failure may leave at the
-target: an interrupt as it is made, a failed check of it, or a kill before the replace leaves it empty there, as
-`create_bytes` says.
+same promise: a reader sees no file or the whole of it, and a write that fails leaves nothing at the target, but for the
+empty reservation below, and no copy beside it, but for one whose removal fails too, which `UnfinishedCopyError`
+reports. Its last step links the synced copy at the target, which every platform refuses where any entry is already
+there, where a rename would replace one on Linux and macOS. A file system with no hard links, such as FAT or exFAT, has
+no other step that keeps that promise on every platform: macOS refuses a rename that refuses an existing entry there
+too. So a caller whose readers may see an empty file asks for `allow_empty_reservation`, which reserves the target empty
+with an exclusive create and then replaces the reservation with the copy; any other caller gets the link's refusal. That
+reservation is the one thing a failure may leave at the target: an interrupt as it is made, a failed check of it, or a
+kill before the replace leaves it empty there, as `create_bytes` says.
+
+`replace_tracked` is the one write of a file a checkout tracks by the repository's tools and scripts, such as a
+generated reference or a record. A link a branch commits at a folder on the way would put the file wherever it leads,
+so `refuse_linked_folders` refuses one before anything is written, and the replace puts the file in the place of a
+link at its own path rather than writing through it.
 """
 
 from __future__ import annotations
@@ -33,7 +39,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from file_presence import MISSING, NotAFile, is_occupied, is_present, refusal_reason
 from link_probe import is_link_or_junction
@@ -155,6 +161,39 @@ def refuse_uncreatable(path: Path) -> None:
             raise UnfinishedCopyError(target=path, copy=probe, failure=removal, removal=removal) from removal
 
 
+class LinkedFolderError(OSError):
+    """A write of a tracked file refused before anything is written, because a folder on the way to it is a link."""
+
+
+def refuse_linked_folders(root: Path, relative: PurePath) -> None:
+    """Raise LinkedFolderError naming the first folder below `root` on the way to `root / relative` that is a link of
+    any kind, a symbolic link, a junction, or another reparse point, a link to nothing included: a link a branch
+    commits there would put the write wherever it leads. `root` is the caller's choice and is not judged, nor is the
+    last part of `relative`, the file a replace puts in a link's place. A missing folder ends the walk, since none
+    below it exists and the replace makes each one; a folder whose metadata cannot be read raises its OSError. A
+    `relative` that is empty, absolute, or climbs with `..` names no place below `root` and raises ValueError."""
+    if not relative.parts or relative.anchor or ".." in relative.parts:
+        raise ValueError(f"{relative.as_posix()} is no path below the checkout")
+    place = root
+    for part in relative.parts[:-1]:
+        place = place / part
+        try:
+            linked = is_link_or_junction(place)
+        except (FileNotFoundError, NotADirectoryError):
+            return
+        if linked:
+            raise LinkedFolderError(f"{place} is a link, which a write of a tracked file never goes through")
+
+
+def replace_tracked(root: Path, relative: PurePath, content: str | bytes) -> None:
+    """Replace the tracked file `root / relative` with `content`, text encoded as UTF-8, given TRACKED_FILE_MODE, as
+    replace_bytes does, once refuse_linked_folders finds no link at a folder on the way: a link at the file's own
+    path, to a file or to nothing, is replaced and never written through."""
+    refuse_linked_folders(root, relative)
+    data = content.encode("utf-8") if isinstance(content, str) else content
+    replace_bytes(root / relative, data, mode=TRACKED_FILE_MODE)
+
+
 def replace_text(path: Path, content: str, *, mode: int = 0o600) -> None:
     """Replace `path` with `content` encoded as UTF-8, as replace_bytes does. Content that UTF-8 cannot encode raises
     its UnicodeEncodeError before a copy exists, and `path` is untouched."""
@@ -185,13 +224,13 @@ def create_bytes(path: Path, data: bytes, *, mode: int = 0o600, allow_empty_rese
     making its folder first.
 
     A file, a folder, or a link already at `path`, one that leads nowhere included, raises FileExistsError and is left
-    as it was. A failure before the link that puts the copy in place leaves nothing at `path`, removes the copy, and
-    is raised as it was. Once the link is made, `path` holds `data` whatever follows: removing the copy's own name is
-    tried again after each OSError, after each of _remove_copy_name's waits and then once more at once, so a reader
-    or a file system that refuses the removal for a moment keeps no create from finishing, and
-    an OSError a later try overcomes is no failure, so the create returns; an interrupt or a defect there, in a wait
-    included, is raised as it was, the copy removed; and a copy whose name no try can remove raises
-    UnfinishedCopyError with `made` set, whose message says `path` is made and names the copy.
+    as it was. A failure before the link that puts the copy in place leaves nothing at `path`, removes the copy, and is
+    raised as it was, but for a copy whose removal fails too, which raises UnfinishedCopyError. Once the link is made,
+    `path` holds `data` whatever follows: removing the copy's own name is tried again after each OSError, after each of
+    _remove_copy_name's waits and then once more at once, so a reader or a file system that refuses the removal for a
+    moment keeps no create from finishing, and an OSError a later try overcomes is no failure, so the create returns; an
+    interrupt or a defect there, in a wait included, is raised as it was, the copy removed; and a copy whose name no try
+    can remove raises UnfinishedCopyError with `made` set, whose message says `path` is made and names the copy.
 
     The copy is put in place by a hard link, so a folder whose file system has none, such as FAT or exFAT, or a
     network share that refuses them, cannot hold a file this creates unless the caller allows an empty reservation.

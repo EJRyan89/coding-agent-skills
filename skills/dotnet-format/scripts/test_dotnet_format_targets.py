@@ -122,11 +122,12 @@ def recording_reaches(touched: list[tuple[str, bool]]) -> Iterator[None]:
 
 
 def outside_folder(test: unittest.TestCase) -> Path:
-    """A throwaway folder outside the test's repository, holding the SDK-style project E/E.csproj."""
+    """A throwaway folder outside the test's repository, holding the SDK-style project E/E.csproj, one level down in a
+    temporary folder of its own, so it is no entry of any folder the tree reader asks how it compares names."""
     directory = tempfile.TemporaryDirectory()
     test.addCleanup(directory.cleanup)
-    outside = Path(directory.name).resolve()
-    (outside / "E").mkdir()
+    outside = Path(directory.name).resolve() / "outside"
+    (outside / "E").mkdir(parents=True)
     (outside / "E" / "E.csproj").write_text(SDK_PROJECT, encoding="utf-8")
     return outside
 
@@ -182,7 +183,7 @@ class Repository:
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    def git(self, *arguments: str) -> str:
+    def git(self, *arguments: str, input_text: str | None = None) -> str:
         result = subprocess.run(
             [
                 "git",
@@ -197,6 +198,7 @@ class Repository:
                 *arguments,
             ],
             cwd=self.root,
+            input=input_text,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -238,7 +240,7 @@ class Services(targets.Services):
             if command[3] == "fetch":
                 return GitResult(128, "", "")
             result = git_client.subprocess_runner(command, timeout)
-            if command[3] == "ls-files" and "--others" in command:
+            if git_client.subcommand(command[3:]) == "ls-files" and "--others" in command:
                 return GitResult(result.returncode, result.stdout + "".join(f"{name}\0" for name in untracked), "")
             return result
 
@@ -303,6 +305,22 @@ class ResolveTests(unittest.TestCase):
 
     def values(self, lines: list[list[str]], kind: str) -> list[list[str]]:
         return [fields[1:] for fields in lines if fields[0] == kind]
+
+    def test_a_touched_unchanged_file_is_no_change_and_the_listing_leaves_the_index_as_it_was(self) -> None:
+        # changed: the listing ran a working-tree git diff, which refreshes each entry whose stat data moved and
+        # writes the index back under its lock, so a commit made in the checkout during the listing failed on it.
+        repo = self.repository
+        kept = repo.write("App/Kept.cs")
+        repo.commit("kept")
+        repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        moved = kept.stat().st_mtime + 7
+        os.utime(kept, (moved, moved))
+        index = repo.root / ".git" / "index"
+        before = index.read_bytes()
+        printed: list[str] = []
+        self.assertEqual([], targets.changed_files(Services(), repo.root, "origin/main", printed.append))
+        self.assertEqual(before, index.read_bytes(), "the listing wrote the index")
+        self.assertEqual([], printed)
 
     def test_collects_committed_uncommitted_and_untracked_files_and_skips_aspnet_projects(self) -> None:
         repo = self.repository
@@ -397,6 +415,43 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual([["Pages/Index.cs", "Root.csproj"]], self.values(lines, "SKIPPED_ASPNET"))
         self.assertEqual([["Pages/Index.cs"]], self.values(lines, "FILE"))
         self.assertEqual([["Root.sln", "1"]], self.values(lines, "SOLUTION"))
+
+    def base_holding(self, *names: str) -> None:
+        """Commit an SDK project and its solution with `names` beside them, and make that commit origin/main."""
+        repo = self.repository
+        repo.write("App/App.csproj", SDK_PROJECT)
+        repo.write("App.sln", solution("App\\App.csproj"))
+        for name in names:
+            repo.write(name, "".join(f"// line {number}\n" for number in range(40)) + "class C { }\n")
+        repo.commit("app")
+        repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def test_a_file_the_branch_turned_from_a_link_into_a_file_is_changed(self) -> None:
+        repo = self.repository
+        self.base_holding()
+        # The base commits App/Linked.cs as a link, written into the index alone, so no platform need make one.
+        target = repo.git("hash-object", "-w", "--stdin", input_text="Program.cs").strip()
+        repo.git("update-index", "--add", "--cacheinfo", f"120000,{target},App/Linked.cs")
+        repo.git("commit", "--quiet", "--no-verify", "-m", "link")
+        repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        repo.git("rm", "--cached", "--quiet", "App/Linked.cs")
+        repo.write("App/Linked.cs")
+        repo.commit("a file now")
+        self.assertEqual("T\tApp/Linked.cs\n", repo.git("diff", "--name-status", "origin/main...HEAD"))
+        self.assertEqual([["App/Linked.cs"]], self.values(self.resolve(), "FILE"))
+
+    def test_a_file_the_branch_copied_is_changed_when_git_is_set_to_find_copies(self) -> None:
+        repo = self.repository
+        self.base_holding("App/Original.cs")
+        original = (repo.root / "App/Original.cs").read_text(encoding="utf-8")
+        repo.write("App/Original.cs", original + "// changed\n")
+        repo.write("App/Copy.cs", original.replace("class C", "class D"))
+        repo.commit("copy")
+        repo.git("config", "diff.renames", "copies")
+        self.assertRegex(
+            repo.git("diff", "--name-status", "origin/main...HEAD"), r"(?m)^C\d+\tApp/Original\.cs\tApp/Copy\.cs$"
+        )
+        self.assertEqual([["App/Copy.cs"], ["App/Original.cs"]], self.values(self.resolve(), "FILE"))
 
     def test_a_changed_file_project_or_solution_it_cannot_examine_or_list_fails_never_reads_as_none(self) -> None:
         # A changed file it cannot stat would read as deleted, and the run as one with no C# change; a project or
@@ -741,11 +796,13 @@ class ResolveTests(unittest.TestCase):
     def test_a_failed_git_command_fails_with_the_reason_git_gave(self) -> None:
         self.repository.write("Code.cs")
         self.repository.commit("code")
-        command = "git ls-files -z --others --exclude-standard -- *.cs failed"
-        # git's stderr on one line, or the exit code when git printed none: never the command alone.
+        # changed on purpose: the uncommitted and untracked legs are one listing that writes no index, whose failure
+        # names what it was listing, then git's reason, where it named the git command of the leg that failed.
+        command = "listing the C# files changed in the working tree failed"
+        # git's stderr on one line, or the command and its exit code when git printed none: never the command alone.
         for stderr, reason in (
             ("fatal: index file corrupt\nfatal: unable to read\n", "fatal: index file corrupt fatal: unable to read"),
-            ("", "exit code 128"),
+            ("", "git ls-files failed with exit code 128"),
         ):
             with self.subTest(stderr=stderr):
                 services = Services()
@@ -757,7 +814,7 @@ class ResolveTests(unittest.TestCase):
                     real: Callable[[Sequence[str], float], GitResult] = real,
                     stderr: str = stderr,
                 ) -> GitResult:
-                    if arguments[3] == "ls-files":
+                    if git_client.subcommand(arguments[3:]) == "ls-files":
                         return GitResult(128, "", stderr)
                     return real(arguments, timeout)
 
@@ -772,8 +829,8 @@ class ResolveTests(unittest.TestCase):
         stalled = {"fetch"}
 
         def run(command: Sequence[str], timeout: float) -> GitResult:
-            if command[3] in stalled:
-                raise GitError(f"git {command[3]} did not finish within {timeout:g} seconds", kind="timeout")
+            if (name := git_client.subcommand(command[3:])) in stalled:
+                raise GitError(f"git {name} did not finish within {timeout:g} seconds", kind="timeout")
             return real(command, timeout)
 
         services.git = GitClient(run)
@@ -782,7 +839,28 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(["REPO_ROOT", "FETCH_FAILED", "BASE"], [fields[0] for fields in lines[:3]])
         self.assertEqual([["origin/main"]], self.values(lines, "BASE"))
         stalled.add("ls-files")
-        self.assertEqual("git ls-files did not finish within 300 seconds", self.failed(services=services))
+        # changed on purpose: as a failed listing's reason, a stalled one names what it was listing first.
+        self.assertEqual(
+            "listing the C# files changed in the working tree failed: git ls-files did not finish within 300 seconds",
+            self.failed(services=services),
+        )
+
+    def test_a_committed_listing_cut_short_in_its_last_name_fails_rather_than_naming_what_it_was_cut_to(self) -> None:
+        self.repository.write("Code.cs")
+        self.repository.commit("code")
+        services = Services()
+        real = services.git.runner
+
+        def run(command: Sequence[str], timeout: float) -> GitResult:
+            # Only the committed leg, from the merge base, is cut short in its last name.
+            if "--name-only" in command:
+                return GitResult(0, "Code.cs\0Cu", "")
+            return real(command, timeout)
+
+        services.git = GitClient(run)
+        reason = self.failed(services=services)
+        self.assertTrue(reason.startswith("git diff printed a listing this cannot read:"), reason)
+        self.assertIn("Cu", reason)
 
     def test_a_failed_fetch_is_reported_on_one_line_and_the_last_fetched_refs_serve(self) -> None:
         services = Services()
@@ -1200,11 +1278,13 @@ class ResolveTests(unittest.TestCase):
     def test_a_solution_entry_outside_the_repository_is_compared_by_its_text_listing_no_folder_outside(self) -> None:
         # Lib.sln lists Lib\Lib.csproj and a project outside the repository. The choice of the solution compares
         # each entry with the changed file's project; the outside entry is compared by its text, so the case probe of
-        # the path key never lists the outside folder or anything below it.
+        # the path key never lists the outside folder or anything below it. The probe may look up any one entry of a
+        # folder above the repository, so the outside folder is an entry of none.
         repo = self.repository
         repo.write("Lib/Lib.csproj", SDK_PROJECT)
         repo.write("Lib/Code.cs")
         outside = outside_folder(self)
+        self.assertNotIn(outside.parent, repo.root.parents)
         entry = os.path.relpath(outside / "E" / "E.csproj", repo.root).replace("/", "\\")
         repo.write("Lib.sln", solution("Lib\\Lib.csproj", entry))
         repo.commit("code")
@@ -1295,6 +1375,20 @@ class ResolveTests(unittest.TestCase):
             [["no C# file changed vs origin/main is left to format: each is REFUSED by its name or deleted"]],
             self.values(lines, "STOP"),
         )
+
+    @unittest.skipIf(sys.platform == "win32", "Windows creates no file or folder under a name it reserves as a device")
+    def test_a_file_a_commit_on_the_branch_deleted_is_not_listed_so_its_name_is_never_judged(self) -> None:
+        # Holds on Linux and macOS, where Con.cs can be committed. The base holds it and a commit on the branch
+        # deletes it, so the committed listing leaves it out, and nothing is REFUSED: no C# file changed.
+        repo = self.repository
+        repo.write("App/Con.cs")
+        repo.commit("device")
+        repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        repo.git("rm", "--quiet", "App/Con.cs")
+        repo.commit("deleted")
+        lines = self.resolve()
+        self.assertEqual([], self.values(lines, "REFUSED"))
+        self.assertEqual([["no C# files changed vs origin/main"]], self.values(lines, "STOP"))
 
     @unittest.skipIf(sys.platform == "win32", "Windows creates no file or folder under a name it reserves as a device")
     def test_stops_when_every_solution_found_is_refused(self) -> None:

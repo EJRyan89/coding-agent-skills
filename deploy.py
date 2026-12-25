@@ -2,28 +2,23 @@
 
 Exit status:
   0    the command did its job, a dry run and --help included
-  1    a last line FAILED <reason>, an ERROR the deployer printed, or a Python older than the floor below
+  1    a last line FAILED <reason>, an ERROR the deployer printed, or a Python older than the floor, which
+       ejryan89-skill-core's python_floor.py declares
   2    a usage error
   130  cancelled, by Ctrl+C, during a recovery included, or by the end of input at a prompt
 """
 
-# Keep this module importable by a Python 3 older than the floor, so it reaches the version check below: nothing
-# from the deployer package until the check passes. ejryan89-skill-core's console module, imported first for the runner
-# every entry point shares, and the flat_text module it imports need only Python 3.7. The annotations are never
-# evaluated, so no annotation fails on such a Python before the check either.
+# Importing ejryan89-skill-core's console checks the Python floor, which its python_floor module declares, so nothing
+# from the deployer package runs on a Python older than the floor. tests/validation/entry_point_floor.py holds what runs
+# before that import, and this file's grammar, to the oldest Python it refuses. The annotations are never evaluated.
 from __future__ import annotations
 
 import sys
-from collections.abc import Sequence
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from console import run_main
-
-# deployer/tools.py's MINIMUM_PYTHON, with its reason beside it, repeated here because the check below runs before
-# the deployer is importable.
-MINIMUM_PYTHON = (3, 12, 0)
 
 # The returns tests/validation/exit_tables.py cannot follow from main into the deployer, with where their codes come
 # from; the table above names them.
@@ -34,18 +29,7 @@ EXIT_CODES_ALLOWED = {
 }
 
 
-def require_supported_python(version_info: Sequence[int | str] = sys.version_info) -> None:
-    if tuple(version_info[:3]) < MINIMUM_PYTHON:
-        sys.stderr.write(
-            f"\nERROR: Python {'.'.join(map(str, MINIMUM_PYTHON))} or newer "
-            f"is required; this is Python {'.'.join(map(str, version_info[:3]))}.\n"
-            'See "Installing the tools" in docs/installation.md.\n\n'
-        )
-        raise SystemExit(1)
-
-
 def main() -> int:
-    require_supported_python()
     from deployer import cli, platform_support
     from deployer.paths import Paths, copilot_home
 

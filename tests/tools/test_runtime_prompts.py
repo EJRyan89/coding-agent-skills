@@ -206,6 +206,44 @@ class RuntimePromptsTestCase(unittest.TestCase):
                     self.assertFalse(folders[-1].exists(), "the throwaway folder goes even when rendering fails")
         self.assertFalse((self.root / "docs").exists())
 
+    def test_an_audit_repository_script_no_import_spec_loads_fails_naming_the_script_and_the_skill(self) -> None:
+        # importlib gives no spec, or one with no loader, for a file it cannot load as a module, such as one moved.
+        for spec in (None, mock.Mock(loader=None)):
+            with self.subTest(spec=spec), mock.patch("importlib.util.spec_from_file_location", return_value=spec):
+                with self.assertRaises(runtime_prompts.RenderError) as raised:
+                    runtime_prompts.audit_repository(self.root)
+                self.assertEqual(
+                    f"cannot load {runtime_prompts.AUDIT_REPOSITORY_SCRIPT.as_posix()}", str(raised.exception)
+                )
+                code, stdout, stderr = self.run_main({"audit-repository": runtime_prompts.audit_repository})
+                self.assertEqual(
+                    (2, "", f"FAILED cannot load {runtime_prompts.AUDIT_REPOSITORY_SCRIPT.as_posix()}\n"),
+                    (code, stdout, stderr),
+                )
+
+    def test_the_audit_repository_script_is_registered_under_its_own_name_while_it_runs(self) -> None:
+        # Python 3.12's dataclass looks a class's module up in sys.modules when an annotation is a string, so a script
+        # run before it is registered fails at its first such dataclass there; later Pythons do not look. What the
+        # script sees in sys.modules while it runs shows the order on every Python.
+        script = self.root / "audit_repository.py"
+        script.write_text(
+            "from __future__ import annotations\n"
+            "import sys\n"
+            "from dataclasses import dataclass\n"
+            "REGISTERED = sys.modules.get(__name__)\n"
+            "@dataclass(frozen=True)\n"
+            "class Change:\n"
+            "    status: str\n",
+            encoding="utf-8",
+        )
+        name = "_runtime_prompts_audit_repository"
+        self.addCleanup(sys.modules.pop, name, None)
+        with mock.patch.object(runtime_prompts, "AUDIT_REPOSITORY_SCRIPT", script):
+            module = runtime_prompts._audit_repository_module()
+        self.assertEqual(name, module.__name__)
+        self.assertIs(module, module.REGISTERED)
+        self.assertEqual("M", module.Change("M").status)
+
     def test_each_missing_stale_or_extra_sample_prints_a_stale_line_and_exits_1(self) -> None:
         # The bare problem printed alone, where its sibling tools print STALE lines change-skill reads.
         renderers = {"alpha": renderer({"reviewer": "Review it.", "synthesis": "Sum it up."})}
@@ -259,6 +297,52 @@ class RuntimePromptsTestCase(unittest.TestCase):
             self.assertEqual(atomic_file.TRACKED_FILE_MODE, stat.S_IMODE(sample.stat().st_mode))
         self.assertFalse(os.path.lexists(nowhere), "the link to nothing's target is never created")
         self.assertEqual("Kept.\n", kept.read_text(encoding="utf-8"), "the file a link leads to is never changed")
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_link_at_a_folder_on_the_way_to_a_sample_exits_2_and_nothing_is_written_or_removed_through_it(
+        self,
+    ) -> None:
+        renderers = {"alpha": renderer({"reviewer": "Review it."})}
+        elsewhere = self.root.parent / "elsewhere"
+        (elsewhere / "alpha").mkdir(parents=True)
+        (elsewhere / "alpha" / "extra.txt").write_text("Kept.\n", encoding="utf-8")
+        (self.root / "docs").mkdir()
+        for linked in ("docs/runtime-prompts", "docs/runtime-prompts/alpha"):
+            with self.subTest(linked=linked):
+                link = self.root / linked
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(
+                    elsewhere if linked.endswith("prompts") else elsewhere / "alpha", target_is_directory=True
+                )
+                try:
+                    code, stdout, stderr = self.run_main(renderers, "--write")
+                finally:
+                    link.unlink()
+                refusal = f"{link} is a link, which a write of a tracked file never goes through"
+                self.assertEqual(
+                    (2, "", f"FAILED cannot write docs/runtime-prompts/alpha/reviewer.txt: {refusal}\n"),
+                    (code, stdout, stderr),
+                )
+                self.assertEqual(
+                    ["alpha/extra.txt"],
+                    sorted(path.relative_to(elsewhere).as_posix() for path in elsewhere.rglob("*.txt")),
+                )
+
+    def test_a_linked_samples_folder_holding_only_extra_samples_refuses_their_removal_through_it(self) -> None:
+        # No role renders, so nothing is written and the removal, not a write, meets the link. A link to a folder
+        # below the samples folder is not listed at all, so the removal can meet a link only at a folder above it.
+        elsewhere = self.root.parent / "elsewhere"
+        (elsewhere / "alpha").mkdir(parents=True)
+        (elsewhere / "alpha" / "extra.txt").write_text("Kept.\n", encoding="utf-8")
+        link = self.root / "docs" / "runtime-prompts"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(elsewhere, target_is_directory=True)
+        code, stdout, stderr = self.run_main({}, "--write")
+        refusal = f"{link} is a link, which a write of a tracked file never goes through"
+        self.assertEqual(
+            (2, "", f"FAILED cannot remove docs/runtime-prompts/alpha/extra.txt: {refusal}\n"), (code, stdout, stderr)
+        )
+        self.assertTrue((elsewhere / "alpha" / "extra.txt").exists())
 
     def test_a_sample_or_the_samples_folder_misplaced_or_unexamined_exits_2_never_reads_as_missing(self) -> None:
         renderers = {"alpha": renderer({"reviewer": "Review it."})}
@@ -374,6 +458,10 @@ class RuntimePromptsTestCase(unittest.TestCase):
         )
         self.assertEqual(
             [
+                "audit-repository/guidance.txt",
+                "audit-repository/release.txt",
+                "audit-repository/rotation.txt",
+                "audit-repository/twins.txt",
                 "review-document/design-review.txt",
                 "review-insights/synthesis.txt",
                 "review-prs/copilot-entrypoint.txt",
@@ -388,7 +476,13 @@ class RuntimePromptsTestCase(unittest.TestCase):
         )
         for sample in samples:
             text = (self.root / "docs" / "runtime-prompts" / sample).read_text(encoding="utf-8")
-            self.assertRegex(text, r"reply with (?:exactly|only)\W+WROTE <temp>", sample)
+            if sample.startswith("audit-repository/"):
+                # An audit's reader reports its findings to the agent, which files them, so the brief bounds what it
+                # does and the sections it reports rather than a line it replies with.
+                self.assertRegex(text, r"read-only[^:\n]*: do not edit, commit, deploy, or open issues", sample)
+                self.assertIn("\n## Report\n", text, sample)
+            else:
+                self.assertRegex(text, r"reply with (?:exactly|only)\W+WROTE <temp>", sample)
             self.assertNotIn(str(runtime_prompts.REPOSITORY_ROOT), text, sample)
         # The role held to reading each file it reviews is told which, at the path the snapshot holds it.
         reader = (self.root / "docs" / "runtime-prompts" / "review-repository" / "reader-change.txt").read_text(

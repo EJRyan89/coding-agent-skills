@@ -1531,7 +1531,7 @@ class SelfCheckTests(PipelineFixture):
         code, out, _ = self.run_main("validate-result", "--run", str(ready["run"]), "--role", "generic-review")
         self.assertEqual(1, code)
         reason = out.removeprefix("INVALID ").rstrip("\n")
-        self.assertIn("app/service.py", reason)
+        self.assertIn("finding 0 at line 1 of the path it names is not an added line", reason)
         self.assertTrue(Path(role["result_file"]).exists(), "validate-result must not set the result aside")
         self.assertEqual([], list(Path(role["result_file"]).parent.glob("*.rejected-*")))
         self.assertEqual(before, run_file.read_bytes(), "validate-result must not count a retry")
@@ -4015,8 +4015,7 @@ class RepositoryReviewerTests(PipelineFixture):
         claim(ready["roles"][0])
         Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
         reason = (
-            "Finding outside at never/changed.py:999999 is not on a file the pull request changes; "
-            "take the path from a `diff --git` header in DIFF_FILE"
+            "Finding 0 is not on a file the pull request changes; take its path from a `diff --git` header in DIFF_FILE"
         )
         self.assertEqual(reason, review_dispatch.validate_result(Path(ready["run"]), "fixture-review"))
         code, out, err = self.run_main("check", "--run", str(ready["run"]))
@@ -4624,6 +4623,32 @@ class GuardClaimTests(PipelineFixture):
         self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(run)))
         self.assertEqual([], sorted((run / "work").glob("reads-*")), "no guard holds the run, so no log is made")
 
+    def finalized_report(self, ready: Mapping[str, Any], *, claimed: bool) -> tuple[dict[str, Any], str]:
+        """Write every role's result, check and finalize the run, and give the record's review and the report."""
+        for role in ready["roles"]:
+            self.write_role_result(role, claimed=claimed)
+        self.assertEqual((0, f"ALL_VALID {SELECTOR}\n", ""), self.run_main("check", "--run", str(ready["run"])))
+        code, out, err = self.run_main("finalize", "--run", str(ready["run"]))
+        self.assertEqual((0, ""), (code, err), out)
+        report = (pull_directory(self.archive, REPOSITORY, 12) / "review.md").read_text(encoding="utf-8")
+        return dict(archived_record(self.archive, 12)["review"]), report
+
+    def test_a_codex_review_records_its_runtime_and_reports_its_dispatch_not_attested(self) -> None:
+        # No reviewer guard runs on Codex, so the orchestrating session may have written the result it records.
+        self.services.resolve_runtime = lambda configured, host: "codex"
+        review, report = self.finalized_report(self.prepare(), claimed=False)
+        self.assertEqual(("subagents", "codex"), (review["dispatch"], review.get("runtime")))
+        self.assertIn("| **Dispatch** | subagents, not attested |", report)
+        self.assertIn("| **Runtime** | codex |", report)
+        self.assertIn("> **Dispatch not attested:** no reviewer guard ran on codex,", report)
+
+    def test_a_guarded_claude_code_review_records_its_runtime_and_reports_its_dispatch_as_recorded(self) -> None:
+        review, report = self.finalized_report(self.prepare(), claimed=True)
+        self.assertEqual(("subagents", "claude-code"), (review["dispatch"], review.get("runtime")))
+        self.assertIn("| **Dispatch** | subagents |", report)
+        self.assertIn("| **Runtime** | claude-code |", report)
+        self.assertNotIn("not attested", report)
+
     def prepare_claimed_pair(self) -> tuple[Path, dict[str, Any], dict[str, Any]]:
         """A run of two roles the guard claimed, each reading one snapshot file: the first's result passes check, and
         the second's is not JSON, so check sets it aside for a retry."""
@@ -4795,9 +4820,7 @@ class GuardClaimTests(PipelineFixture):
         self.claim_by_guard(retry, "a73176509870d6114")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = review_source.main(
-                ["source-file", "--run", str(run), "--role", role["id"], "--path=review/rules.md"]
-            )
+            code = review_source.main(["source-file", "--run", str(run), "--role", role["id"], "--", "review/rules.md"])
         fetched = run / "source" / "review" / "rules.md"
         self.assertEqual((0, f"SOURCE_FILE {fetched}\n"), (code, out.getvalue()))
         event = {
@@ -5338,10 +5361,11 @@ class CitedPipelineTests(PipelineFixture):
         self.assertTrue(out.rstrip("\n").endswith(" python-review gave no result"), out)
         self.assertFalse(self.archive.exists(), "nothing is recorded")
 
-    # Literal: how a step that could not read a cited file as the snapshot lists it fails, after the step's name.
+    # Literal: how a step that could not read a cited file as the snapshot lists it fails, after the step's name. The
+    # snapshot's own reason names the path a reviewer wrote, so the line names the finding and not that reason.
     UNREADABLE = (
-        " could not read the code a finding cites: python-review: finding 0 cites app/service.py, which could not be "
-        "read from the source snapshot: Source snapshot hash mismatch: app/service.py"
+        " could not read the code a finding cites: python-review: finding 0 cites a path which could not be read from "
+        "the source snapshot: the snapshot refused it"
     )
 
     def test_a_cited_file_the_snapshot_cannot_give_as_it_lists_it_fails_the_step_naming_it(self) -> None:
@@ -5380,6 +5404,95 @@ class CitedPipelineTests(PipelineFixture):
         self.assertTrue(out.rstrip("\n").endswith(f" finalize{self.UNREADABLE}"), out)
         self.assertFalse(self.archive.exists(), "nothing is recorded")
 
+    def analyzed_entrypoint_result(self, ready: dict[str, Any], analyzer: dict[str, str]) -> None:
+        """A complete entrypoint result whose one finding, on a changed line, gives `analyzer`."""
+        self.entrypoint_result(ready, self.head)
+        result = json.loads(Path(ready["result_path"]).read_text(encoding="utf-8"))
+        result["findings"] = [
+            {
+                "candidate_key": "wide",
+                "severity": "SUGGESTION",
+                "category": "Style",
+                "path": "app/service.py",
+                "line": 2,
+                "body": "The line is longer than the repository's limit.",
+                "evidence": "app/service.py:2 adds: if not items:",
+                "source": "fixture-review",
+                "analyzer": analyzer,
+            }
+        ]
+        Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
+
+    def test_an_entrypoint_reviewer_is_given_the_repository_s_analyzers(self) -> None:
+        self.push({"pyproject.toml": "[tool.ruff]\nline-length = 100\n"})
+        self.head = self.github.pulls[12]["head"]["sha"]
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        analyzers = Path(ready["run"]) / "work" / "analyzers.json"
+        prompt = Path(ready["roles"][0]["prompt_file"]).read_text(encoding="utf-8")
+        self.assertIn(f"\nANALYZERS_FILE={analyzers}\n", prompt)
+        self.assertEqual(["ruff"], [entry["tool"] for entry in json.loads(analyzers.read_text("utf-8"))["tools"]])
+
+    def test_an_entrypoint_finding_s_analyzer_coverage_is_held_to_the_repository_s_analyzers(self) -> None:
+        self.push({"pyproject.toml": "[tool.ruff]\nline-length = 100\n"})
+        self.head = self.github.pulls[12]["head"]["sha"]
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        run = Path(ready["run"])
+        refused = {
+            "known": (
+                {"coverage": "known", "tool": "ruff", "rule": "E501"},
+                "Finding 0 analyzer names a tool ANALYZERS_FILE lists; use available",
+            ),
+            "unlisted": (
+                {"coverage": "available", "tool": "pylint", "rule": "C0301"},
+                "Finding 0 analyzer names a tool ANALYZERS_FILE does not list; an available tool is named as it "
+                "lists one, otherwise use known",
+            ),
+        }
+        for name, (analyzer, reason) in refused.items():
+            with self.subTest(name):
+                self.analyzed_entrypoint_result(ready, analyzer)
+                self.assertEqual(reason, review_dispatch.validate_result(run, "fixture-review"))
+        self.analyzed_entrypoint_result(ready, {"coverage": "available", "tool": "ruff", "rule": "E501"})
+        self.assertIsNone(review_dispatch.validate_result(run, "fixture-review"))
+
+    def test_an_entrypoint_finding_on_a_dotnet_file_is_held_to_the_rules_the_settings_configure(self) -> None:
+        self.push(
+            {
+                ".editorconfig": "[*.cs]\ndotnet_diagnostic.SA1600.severity = warning\n",
+                "src/A.cs": "class A {}\n",
+            }
+        )
+        self.head = self.github.pulls[12]["head"]["sha"]
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        listing = json.loads((Path(ready["run"]) / "work" / "analyzer-listing.json").read_text("utf-8"))
+        self.assertEqual({"analyzer_tools": [], "analyzer_rules": ["SA1600"]}, listing)
+        self.analyzed_entrypoint_result(ready, {"coverage": "known", "tool": "StyleCop.Analyzers", "rule": "SA1600"})
+        result = json.loads(Path(ready["result_path"]).read_text(encoding="utf-8"))
+        result["findings"][0].update(path="src/A.cs", line=1, evidence="src/A.cs:1 adds: class A {}")
+        Path(ready["result_path"]).write_text(json.dumps(result), encoding="utf-8")
+        self.assertEqual(
+            "Finding 0 analyzer names a rule the repository's .editorconfig or .globalconfig configures, so the "
+            "repository has its analyzer; use available with the analyzer ANALYZERS_FILE lists that provides it, or "
+            "leave analyzer out if none does",
+            review_dispatch.validate_result(Path(ready["run"]), "fixture-review"),
+        )
+
+    def test_an_entrypoint_run_whose_analyzer_listing_is_gone_fails_the_step_rather_than_skip_the_check(self) -> None:
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        run = Path(ready["run"])
+        (run / "work" / "analyzer-listing.json").unlink()
+        self.analyzed_entrypoint_result(ready, {"coverage": "known", "tool": "ruff", "rule": "E501"})
+        with self.assertRaisesRegex(
+            review_run.PipelineError,
+            r"\Avalidate-result could not read the run's analyzer listing: .*analyzer-listing.*"
+            r"; prepare the review again\Z",
+        ):
+            review_dispatch.validate_result(run, "fixture-review")
+
     def test_an_entrypoint_result_giving_cited_is_refused(self) -> None:
         self.configure(self.repository_reviewer("review/entrypoint.json"))
         ready = self.prepare()
@@ -5402,10 +5515,44 @@ class CitedPipelineTests(PipelineFixture):
         code, out, _ = self.run_main("check", "--run", str(ready["run"]))
         self.assertEqual(1, code, out)
         self.assertIn(
-            "Finding cited gives cited, which the entrypoint protocol does not take; leave cited out and name the site "
+            "Finding 0 gives cited, which the entrypoint protocol does not take; leave cited out and name the site "
             "in the finding's body",
             out,
         )
+
+    def entrypoint_accounts(self, accounts: list[dict[str, Any]]) -> dict[str, Any]:
+        """A prepared entrypoint run whose reviewer wrote a complete result giving `accounts` as ci_dispositions."""
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        self.entrypoint_result(ready, self.head)
+        path = Path(ready["result_path"])
+        result = {**json.loads(path.read_text(encoding="utf-8")), "ci_dispositions": accounts}
+        path.write_text(json.dumps(result), encoding="utf-8")
+        return ready
+
+    def test_an_entrypoint_result_accounting_for_a_check_run_is_its_role_s_retry(self) -> None:
+        # The entrypoint is given no check runs, so a record of its account names no failing run and finalize would
+        # refuse it, once its reviewer has ended and no retry is left to give.
+        ready = self.entrypoint_accounts(
+            [{"check": "K1", "reviewer": "fixture-review", "disposition": "unrelated", "rationale": "Not this change."}]
+        )
+        reason = (
+            "The result gives ci_dispositions, but an entrypoint reviewer is given no check runs to account for; "
+            "leave ci_dispositions out"
+        )
+        self.assertEqual(reason, review_dispatch.validate_result(ready["run"], "fixture-review"))
+        code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual(1, code, out)
+        [line] = [line for line in out.splitlines() if line.startswith("RETRY ")]
+        self.assertTrue(line.endswith(f".prompt.md {reason}"), line)
+
+    def test_an_entrypoint_result_with_an_empty_list_of_check_accounts_is_recorded(self) -> None:
+        ready = self.entrypoint_accounts([])
+        self.assertIsNone(review_dispatch.validate_result(ready["run"], "fixture-review"))
+        code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual(0, code, out)
+        code, out, _ = self.run_main("finalize", "--run", str(ready["run"]))
+        self.assertEqual(0, code, out)
 
 
 class SourceReadHoldTests(PipelineFixture):
@@ -9091,16 +9238,13 @@ class FixtureCanaryTests(PipelineFixture):
         arguments = guard.SOURCE_COMMAND.fullmatch(command)
         if arguments is None:
             raise AssertionError(f"not a source command: {command}")
-        option = arguments.group("option")
-        value = guard.source_value(command, option)
+        value = guard.source_value(command)
         if value is None:
             raise AssertionError(f"not a value the guard reads: {command}")
         run, identity = arguments.group("run"), arguments.group("role")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = review_source.main(
-                [arguments.group("command"), "--run", run, "--role", identity, f"--{option}={value}"]
-            )
+            code = review_source.main([arguments.group("command"), "--run", run, "--role", identity, "--", value])
         return code, out.getvalue().splitlines()
 
     def test_a_fixture_canary_records_its_snapshot_and_reads_and_prints_them_on_stats_lines(self) -> None:

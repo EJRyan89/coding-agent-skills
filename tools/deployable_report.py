@@ -59,19 +59,22 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import os
 import re
 import shutil
-import sys
 import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import atomic_file
 import file_presence
@@ -79,7 +82,6 @@ import json_reader
 import json_writer
 import private_folder
 import whole_number
-from console import run_main
 from markdown_literal import markdown_line
 from text_lines import program_lines
 
@@ -138,6 +140,11 @@ COMMANDS_ALLOWED = {
 }
 
 
+# Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
+# file, with why.
+TRACKED_WRITES_ALLOWED = {
+    "atomic_file.TRACKED_FILE_MODE": "writes the --results file the caller names, which the checkout does not track",
+}
 # The presence reads and removals here that read a path they cannot stat, list, or remove as nothing there,
 # each with why that is the answer it should give.
 PRESENCE_ALLOWED = {

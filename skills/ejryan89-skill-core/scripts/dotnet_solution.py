@@ -55,24 +55,31 @@ class FileRefused(OSError):
         self.error = error
 
 
-def read_bounded(path: Path) -> bytes:
-    """The bytes of the regular file at `path`, or `FileRefused` when it cannot be read, is not a regular file, such
-    as a device, a pipe, or a folder, which this never opens, or holds more than `READ_LIMIT_BYTES`."""
-    too_large = f"the file is larger than the reader's bound of {READ_LIMIT_BYTES} bytes, so it is not read"
+class FileTooLarge(FileRefused):
+    """The `FileRefused` of a file holding more than the bound `read_bounded` was given, so a caller with a bound of
+    its own can give its own answer for that refusal alone."""
+
+
+def read_bounded(path: Path, *, maximum_bytes: int | None = None) -> bytes:
+    """The bytes of the regular file at `path`, or `FileRefused` when it cannot be read or is not a regular file, such
+    as a device, a pipe, or a folder, which this never opens, and `FileTooLarge` when it holds more than
+    `maximum_bytes`, by default `READ_LIMIT_BYTES`, reading at most one byte past it."""
+    bound = READ_LIMIT_BYTES if maximum_bytes is None else maximum_bytes
+    too_large = f"the file is larger than the reader's bound of {bound} bytes, so it is not read"
     try:
         status = path.stat()
         if not stat.S_ISREG(status.st_mode):
             raise FileRefused(path, "not a regular file, so the reader does not open it")
-        if status.st_size > READ_LIMIT_BYTES:
-            raise FileRefused(path, too_large)
+        if status.st_size > bound:
+            raise FileTooLarge(path, too_large)
         with path.open("rb") as stream:
-            data = stream.read(READ_LIMIT_BYTES + 1)
+            data = stream.read(bound + 1)
     except FileRefused:
         raise
     except OSError as error:
         raise FileRefused(path, error.strerror or str(error), error) from None
-    if len(data) > READ_LIMIT_BYTES:
-        raise FileRefused(path, too_large)
+    if len(data) > bound:
+        raise FileTooLarge(path, too_large)
     return data
 
 

@@ -53,7 +53,7 @@ is read through ejryan89-skill-core's tree_reader, a reader bound to that folder
 its links before touching it: a file or folder the folder holds through a link that leads out of it is passed over
 unread, never followed, a script a command runs through one included; a path it refuses otherwise ends the command with
 FAILED <path> cannot be examined: <reason>. A Markdown file it loads that is larger than the reader's bound ends it with
-FAILED cannot read <path>: <reason>, and a helper or data file so large is sized from its status and counts 0. A folder
+FAILED cannot read <path>: <reason>, and a script or data file so large is sized from its status and counts 0. A folder
 or file the user names through a `..` is resolved before a reader is bound to it, and named so. The reads the audit
 makes outside the folder by design are each stated in TREE_READ_ALLOWED with why. A linked path that leads out of the
 folder, through `..` at its start or later or through a link, to a folder or a file, that leads out of it, is an outside
@@ -115,9 +115,13 @@ in the snapshot it refuses, and any other refusal ends the measurement it is par
 only where a path is resolved, so a link a stat or an open follows elsewhere is followed; the snapshot a review writes
 holds none.
 
+Categories: inventory prints FILE main|helper|doc|data <bytes> <tokens> <path> for each file and one TOTAL line per
+category. A script whose name is a regression suite's, by ejryan89-skill-core's suite_names, is a test unless a command
+of the skill's Markdown names it: TOTAL test counts it and no FILE line names it. TOTAL all counts every file.
+
 Token estimate: ceil(prose_chars / 4 + code_chars / 3), in characters of the UTF-8 text. Every
-character of a helper script or data file is code. In Markdown, lines inside fenced code blocks,
-including the fence lines, are code and the rest is prose. A helper script or data file that is not UTF-8 text
+character of a script or data file is code. In Markdown, lines inside fenced code blocks,
+including the fence lines, are code and the rest is prose. A script or data file that is not UTF-8 text
 counts 0, since it is measured rather than loaded. A Markdown file the skill loads, its own or one it reads from
 outside its folder, that is not UTF-8 text, or one outside its folder that cannot be examined or is larger than the
 reader's bound, prints UNREADABLE <path> <reason> instead of a cost, the path relative to the skill folder, and
@@ -170,10 +174,11 @@ naming one of its files, quoted, before any *: no path is normalized, so it matc
 every .. path out of it. OPEN_PATH_ALLOWED <entry> is any other pattern whose first * does not follow a space
 outside quotes, such as scripts/* or tool.py*: the * continues the path before it, so the pattern matches every file
 that path starts and every .. path out of it; a pattern ends a script's path at its closing quote, or at a space
-when unquoted, before any *. NO_SCRIPT_ALLOWED <entry> is any other pattern with a * whose text before it names no
-script: after the program, and capital-letter switches that take no value such as -B, no path ending in a script's
-suffix, nor, for git or gh, a subcommand right after the program; so python *, bash -c *, or git * pre-approves any
-code or subcommand the * supplies. A command is a fence command, each line of a shell or PowerShell fence that is
+when unquoted, before any *. NO_SCRIPT_ALLOWED <entry> is any other pattern with a * whose text before it runs no
+script: no path ending in a script's suffix as the program, or after an interpreter and the options its table reads,
+such as Python's -B, -u, or -X utf8, nor, for git or gh, a subcommand right after the program; so python *,
+bash -c *, or git * pre-approves any code or subcommand the * supplies, and cp before a script's path lets the skill
+overwrite any file with it. A command is a fence command, each line of a shell or PowerShell fence that is
 no comment, a console session's commands alone, as the Bash paragraph below reads them, and in a POSIX shell's, fish's,
 or console fence a line a backslash continues joined with the next, as Bash joins them, on its first line; or a code
 span outside a fence that runs a script: a program and a script's path as that rule reads them.
@@ -183,10 +188,10 @@ ends it after a space also matches the bare command before it. A line that joins
 quotes is judged one command at a time, as Claude Code checks it, and UNGRANTED names the command no pattern matches.
 EXPANDS <line> <command> is a command line that expands a shell variable or command substitution other than
 ${CLAUDE_SKILL_DIR} or $ARGUMENTS, which prompts in both shells whatever is granted, so it is reported whether or not
-the skill has allowed-tools. IDLE_ALLOWED <entry> is a scoped Bash or PowerShell pattern that matches no fence command
-and no code span outside a fence, so it pre-approves a command the skill never asks for. HIDDEN_ALLOWED is a hidden
-skill with any grant: no turn starts it, so its grants approve nothing, and it takes the place of its IDLE_ALLOWED
-lines.
+the skill has allowed-tools. IDLE_ALLOWED <entry> is a scoped Bash or PowerShell pattern that matches no fence command,
+no line of a fence whose label is unknown, and no code span outside a fence, so it pre-approves a command the skill
+never asks for. HIDDEN_ALLOWED is a hidden skill with any grant: no turn starts it, so its grants approve nothing, and
+it takes the place of its IDLE_ALLOWED lines.
 A script that starts code the target repository configures declares a module-level RUNS_REPOSITORY_CODE string
 saying so, and its command must keep prompting. A command that runs one, through ${CLAUDE_SKILL_DIR}, is
 REPOSITORY_CODE <tool> <line> <command> when no grant of that tool covers it, as intended, and
@@ -198,10 +203,11 @@ for a decision of this source. A check is a line the audit judges, CHECK_LINES, 
 NOT_A_CHECK <name>, and the command then exits 1. A provenance file without an entry for every check, or with one for
 no check, is a failure.
 
-Runtime prompts: RUNTIME_PROMPT <file> <line> <writer> is a subagent told to read a prompt file that the named script
-(or unknown) writes at runtime, which the skill's own files never show. A skill source tree keeps a rendered sample of
-each such prompt as docs/runtime-prompts/<skill>/<name>.txt, naming the throwaway folder it was rendered in as <temp>
-and the source tree as <source>. For each sample of the skill, scan prints RUNTIME_PROMPT_SAMPLE <sample> <tokens>,
+Runtime prompts: RUNTIME_PROMPT <file> <line> <writer> is a subagent told to read a prompt file, or to read and follow
+the file any placeholder names, that the named script (or unknown) writes at runtime, which the skill's own files never
+show. A skill source tree keeps a rendered sample of each such prompt, a repository skill's under its .claude/skills
+included, as docs/runtime-prompts/<skill>/<name>.txt, naming the throwaway folder it was rendered in as <temp> and the
+source tree as <source>. For each sample of the skill, scan prints RUNTIME_PROMPT_SAMPLE <sample> <tokens>,
 one RUNTIME_PROMPT_READ <sample> <path> <tokens> per file of the source tree the prompt names other than a script,
 which the subagent reads on every run, and REPLY_BOUNDED <sample> yes|no, whether the prompt bounds the reply, then a
 CUE line for each candidate in the sample's order and wording: after-reply at the first text after a reply line that
@@ -211,22 +217,24 @@ holding an emphatic word in capitals, such as MUST or NOT, but not a status valu
 sample prints RUNTIME_PROMPT_UNSAMPLED <file> <line> <reason> for each runtime prompt instead.
 
 Bash: scan reads a fence BASH_FENCES labels whole through ejryan89-skill-core's Bash grammar, as Bash reads it, each
-line as CommonMark gives it to the fence's content, and places the shell-file-command cue on the line each command
-that runs a file command starts on, so a here-document's body, a comment, and a quoted string run nothing, and a
-command after a continuation is placed on its own line; an untagged fence is read so when the grammar reads it, and
-holds no Bash otherwise. A fence of any other shell, console, fish, cmd, or PowerShell, places the cue on each line
-whose first word, after its prompt, names a file command, in any case in a cmd or PowerShell fence and as written in a
-console or fish fence, as it reads a Bash fence. A console fence that holds a prompt line is a session, which both the
-cue and the grant checks read on its prompted lines and the lines that continue them, after a backslash or with a `> `
-prompt, without the prompt, the rest being output. A prompt takes a form Pygments' console lexer reads, `$`, `%`, or
-U+276F, or one of those or `#` after a user and host, as `user@host:~$`, a bracketed one, as `[root@host dir]#`, or
-`sh-5.2`, any of them after a virtual environment, as `(venv) `, and then a space; a bare `# ` starts a comment, and
-markdown_sections' session_commands names where the two readings differ. A console fence
-with no prompt line is read whole, and another shell's fence on every line, after any `$ ` or `> ` prompt. A fence of
-any other language holds none. A Bash script given to scan is read whole the
-same way. BASH_UNREADABLE <file> <line> <reason> is such a labelled fence, opened at that line, or a script, at its
-first, that the grammar refuses, as Bash would, or a fence a here-document is still open at the end of, none of whose
-commands are read.
+line as CommonMark gives it to the fence's content, and places the shell-file-command cue on the line each command that
+runs a file command starts on, so a here-document's body, a comment, and a quoted string run nothing, and a command
+after a continuation is placed on its own line; a fence with no label, or one the audit does not know, is read so when
+the grammar reads it, and holds no Bash otherwise. Such a fence also gets the cue unknown-fence on its opening line,
+naming its label or `none`. The command checks take a line of such a fence as a command the skill may show: it clears a
+grant it matches of IDLE_ALLOWED and UNUSED_ALLOWED, and draws no line of its own but GRANTED_REPOSITORY_CODE, which
+holds whether or not the line is a command. A fence of any other shell, console, fish, cmd, or PowerShell, places the
+shell-file-command cue on each line whose first word, after its prompt, names a file command, in any case in a cmd or
+PowerShell fence and as written in a console or fish fence, as it reads a Bash fence. A console fence that holds a
+prompt line is a session, which both the cue and the grant checks read on its prompted lines and the lines that continue
+them, after a backslash or with a `> ` prompt, without the prompt, the rest being output. A prompt takes a form
+Pygments' console lexer reads, `$`, `%`, or U+276F, or one of those or `#` after a user and host, as `user@host:~$`, a
+bracketed one, as `[root@host dir]#`, or `sh-5.2`, any of them after a virtual environment, as `(venv) `, and then a
+space; a bare `# ` starts a comment, and markdown_sections' session_commands names where the two readings differ. A
+console fence with no prompt line is read whole, and another shell's fence on every line, after any `$ ` or `> ` prompt.
+A fence of any other language holds none. A Bash script given to scan is read whole the same way. BASH_UNREADABLE <file>
+<line> <reason> is such a labelled fence, opened at that line, or a script, at its first, that the grammar refuses, as
+Bash would, or a fence a here-document is still open at the end of, none of whose commands are read.
 
 Deterministic prose: besides the cost cues, scan names prose a script should replace, each a CUE line:
 assembled-arguments (a flag chosen per printed line or value), parsed-output (output split, grouped, or renamed by a
@@ -293,6 +301,9 @@ sibling skill's script is that skill's to explain. A skill with no script of its
 these. SCRIPT_MISSING <file> <line> <script> is a command that runs, through ${CLAUDE_SKILL_DIR} or from the repository
 root, a script that does not exist, so nothing it would print is compared.
 
+Agents: each value the AGENT, AGENT_HOOK, and PLUGIN_HOOK lines take from an agent definition or a hooks file is
+printed without its whitespace and control characters, so it stays one field of its line.
+
 Runtime needs: in a skill source tree, tools derives what the skill needs through ejryan89-skill-core's
 runtime_support, as repository validation does, and prints RUNTIME_NEEDS <capability> <evidence> for each: grant
 <tool>, user-only, agent <name>, tool <name>, git <subcommand> <script>, or skill <name> for a skill it invokes that
@@ -301,16 +312,20 @@ fails on one the grammar refuses, as on a Python script that does not parse, sin
 would refuse cannot be read.
 
 Report and findings: report makes a folder under the temporary directory, owner only, through ejryan89-skill-core's
-private_folder, and prints REPORT <path>, report.md in it, where the agent writes the rendered report. findings reads
+private_folder, and prints REPORT <path>, report.md in it, where the agent writes the rendered report, or FAILED cannot
+make the report's folder: <reason> when the temporary directory cannot hold one. findings reads
 that report as audit_findings reads one, refusing a report that lies inside a skills directory, and fails naming the
 first line it cannot read as a finding, a bucket section the report lacks or repeats, or a finding whose file is not
 a UTF-8 file of the skill folder or holds fewer lines than its anchor. Then, when the skill folder lies in a git
 checkout, it prints COMMIT <commit>, the checkout's HEAD; when every file of the folder is that commit's, as git status
 says, untracked files included and ignored ones not, and git tracks each file a finding names, it writes
 report.findings.json beside the report, a reviewer result ejryan89-code-review-core's validate_adapter_result accepts,
-and prints FINDINGS <path> <count>. A report with no finding writes a result with none. Otherwise it writes nothing and
+and prints FINDINGS <path> <count>, or FAILED cannot write the findings file: <reason> when the file or its temporary
+copy cannot be written. A report with no finding writes a result with none. Otherwise it writes nothing and
 prints NO_FINDINGS_FILE <reason>, since the lines it measured are no commit's: the folder lies in no checkout, the
-checkout has no commit, a file of the folder differs from the commit, or a finding's file is not in it. Each finding
+checkout has no commit, a file of the folder differs from the commit, or a finding's file is not in it. It removes a
+findings file an earlier run left beside the report before it reads anything, so a run that writes none, or fails,
+leaves none, and fails naming the file when it cannot remove it. Each finding
 carries the path of its file in the repository, its line, its severity, its bucket as its category, a body of its
 description and recommendation, and the line it anchors on as its evidence; audit_findings names the placeholder
 repository and pull request number the result carries.
@@ -318,25 +333,27 @@ repository and pull request number the result carries.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PureWindowsPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import ast
 import errno
 import fnmatch
 import os
 import re
-import sys
 import tempfile
 from collections import Counter, deque
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
-from itertools import dropwhile, pairwise
-from pathlib import Path, PureWindowsPath
+from itertools import dropwhile, pairwise, takewhile
 from types import MappingProxyType
-from typing import Any, NamedTuple, override
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from typing import Any, NamedTuple, TypeVar, override
 
 import audit_findings
 import bash_syntax
@@ -359,23 +376,27 @@ import skill_menu
 import whole_number
 from agent_skills import is_skill_file
 from bash_syntax import BashSyntaxError, Simple
-from console import run_main
 from dotnet_solution import FileRefused, lexical_absolute
 from executable_locator import RelativeEnvironmentPath, absolute_home, program_name
 from file_presence import NotADirectory, NotAFile, is_directory, is_present, is_there, listed
 from flat_text import flat_text, prints_as_is, single_line
 from folder_walk import SKIPPED_FOLDERS, Walk
+from frontmatter import allowed_entries, entry_text
 from git_client import GitClient, GitError
 from link_destinations import link_destinations
 from link_probe import is_link_or_junction
 from markdown_sections import (
     BASH_PROMPT,
+    DATA_FENCES,
     FENCE_LANGUAGES,
     LINE_PROMPT,
     LIST_MARKER,
     POWERSHELL_FENCES,
+    SESSION_PROMPT,
     SHELL_FENCES,
+    TEXT_FENCES,
     Fence,
+    code_block_lines,
     code_spans,
     continues,
     document_headings,
@@ -404,6 +425,10 @@ from suite_names import is_suite_name
 from text_lines import LINE_BREAK, LINE_FEED, line_index, line_starts, text_lines
 from tree_reader import TreeReader, TreeRefused
 
+# Type variables, since an entry point compiles on the oldest grammar it refuses, which has no type parameters.
+K = TypeVar("K")
+T = TypeVar("T")
+
 # Where Claude Code keeps the plugins it installs, under the home: each under its marketplace and version, so a plugin
 # root lies PLUGIN_DEPTH folders down, as deep as locate searches any plugin folder.
 PLUGIN_CACHE = Path(".claude") / "plugins" / "cache"
@@ -411,7 +436,7 @@ PLUGIN_DEPTH = 3
 PLUGIN_SCOPE = "plugin"
 SKILLS_FOLDER = "skills"
 HELPER_SUFFIXES = frozenset({".sh", ".bash", ".ps1", ".py", ".js", ".mjs", ".cjs", ".ts"})
-CATEGORIES = ("main", "helper", "doc", "data")
+CATEGORIES = ("main", "helper", "test", "doc", "data")
 # Structure limits from Anthropic's skill authoring best practices
 # (https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices): "Keep SKILL.md body under
 # 500 lines for optimal performance", and "For reference files longer than 100 lines, include a table of contents".
@@ -505,7 +530,6 @@ INTERNAL_WORDING = re.compile(r"(?i)\binternal\b|not intended for direct invocat
 # capital or the end, so an abbreviation such as "e.g." inside a sentence does not end it.
 SENTENCE_END = re.compile(r"[.!?](?=\s+[A-Z]|\s*$)")
 MCP_TOOL = re.compile(r"\bmcp__[A-Za-z0-9_-]+")
-ALLOWED_NAME = re.compile(r"[A-Za-z_][\w-]*")
 SHELL_TOOLS = ("Bash", "PowerShell")
 # Grant patterns that match every command, so they scope nothing.
 UNSCOPED_PATTERNS = frozenset({"", "*", ":*"})
@@ -527,10 +551,6 @@ COMMAND_WORD = re.compile(r"\"[^\"]*\"?|'[^']*'?|[^\s\"']+")
 SCRIPT_FILE = re.compile(
     rf"[^\s;&|<>()*`]+\.(?:{'|'.join(sorted(suffix[1:] for suffix in HELPER_SUFFIXES))})", re.IGNORECASE
 )
-# The switches an interpreter may take before the script it runs: capital-letter flags that take no value, such as
-# Python's -B and -I. A lowercase switch such as -c, -e, or -m, a word such as -Command, or one that takes a value,
-# such as -X, runs code, a module, or an option's value rather than the script.
-SCRIPT_SWITCH = re.compile(r"-[BEIOPRS]+")
 # The programs a grant may name by a subcommand, which must follow the program directly.
 SUBCOMMAND_PROGRAMS = frozenset({"git", "gh"})
 # The programs that read or list files, which a skill's own tools do instead.
@@ -555,6 +575,8 @@ COMMAND_END = re.compile(r"[>|;&]")
 # The labels of a fence whose shell joins a line a backslash continues to the next: the POSIX shells', console's, and
 # fish's. PowerShell continues a line with a backtick and cmd with a caret, which the grant checks do not join.
 BACKSLASH_FENCES = FENCE_LANGUAGES["shell"] | FENCE_LANGUAGES["fish"]
+# What fence_kind calls a fence no table names, and the cue scan places on its opening line.
+UNKNOWN_FENCE = "unknown"
 # The suffixes of a script read as Bash, which scan reads when it is given one, as the status reader reads one.
 BASH_SUFFIXES = frozenset({".sh", ".bash"})
 SHELL_FILE_COMMAND = rf"(?:{'|'.join(SHELL_FILE_COMMANDS)})"
@@ -576,10 +598,36 @@ INTERPRETER_WORD = re.compile(r"[|;&`)]|\"[^\"]*\"?|'[^']*'?|[^\s\"'|;&`)]+")
 # selectors, such as -3 or -3.11-64, which come before Python's own options.
 PYTHON_VALUE_OPTIONS = frozenset({"X", "W"})
 PYTHON_LONG_VALUE_OPTIONS = frozenset({"--check-hash-based-pycs"})
+# Python's options that take no value and still run the script after them, alone or in a group such as -Bu. -h and
+# -V print and exit, and -c and -m run code or a module, so none of them is here; script_index reads an option outside
+# these tables as running no script.
+PYTHON_FLAG_OPTIONS = frozenset("bBdEiIOPqRsSuvx")
 LAUNCHER_VERSION = re.compile(r"-(?:\d[\w.-]*|V:\S+)")
-# Node's options that run code from the command line, and those that take the next word as a value.
+# Node's options that run code from the command line, and those that take the next word as a value. Node has more of the
+# second kind, and each reader says what it does with one that is not here. An option whose value may be a script file
+# belongs here, since node_inline_code would read that file as the script Node runs.
 NODE_INLINE_OPTIONS = frozenset({"--eval", "--print"})
-NODE_VALUE_OPTIONS = frozenset({"-r", "--require", "--import", "--input-type"})
+NODE_VALUE_OPTIONS = frozenset(
+    {
+        "-C",
+        "-r",
+        "--allow-fs-read",
+        "--allow-fs-write",
+        "--bench-reporter",
+        "--conditions",
+        "--env-file",
+        "--env-file-if-exists",
+        "--experimental-loader",
+        "--import",
+        "--input-type",
+        "--loader",
+        "--require",
+        "--test-coverage-exclude",
+        "--test-coverage-include",
+        "--test-global-setup",
+        "--test-reporter",
+    }
+)
 CUES = (
     ("wide-glob", re.compile(r"\*\*/\*|\*\*[\\/]")),
     (
@@ -596,7 +644,7 @@ CUES = (
     (
         "generated-code",
         re.compile(
-            rf"(?i)<<-?\s*['\"]?[A-Z_]+['\"]?|"
+            rf"(?i)<<-?\s*['\"]?(?a:[A-Z_]+)['\"]?|"
             rf"{WORD_START}(?:write|writes|generate|generates|compose)"
             rf"{WORD_END}.{{0,40}}{WORD_START}(?:script|code|glue|program|one-liner){WORD_END}"
         ),
@@ -629,7 +677,7 @@ CUES = (
 # sentence, or follows "then" or "and". A list item's marker and the space and the tab around it are read as
 # markdown_sections reads them.
 VALUE_SPAN = r"`(?!--)[^`\n]+`"
-STATUS_SPAN = r"`[A-Z][A-Z0-9_]+[^`\n]*`"
+STATUS_SPAN = r"`(?a:[A-Z][A-Z0-9_]+)[^`\n]*`"
 FLAG_SPAN = r"`--[\w-]+[^`\n]*`"
 INSTRUCTION = rf"(?:^[ \t]*(?:{LIST_MARKER})?[ \t]*|[.:;]\s+|,\s+(?=print\b)|\b(?:then|and)\s+)"
 # The cue patterns that find a code span by single backticks, VALUE_SPAN, STATUS_SPAN, and FLAG_SPAN among the cue
@@ -638,41 +686,34 @@ INSTRUCTION = rf"(?:^[ \t]*(?:{LIST_MARKER})?[ \t]*|[.:;]\s+|,\s+(?=print\b)|\b(
 # on, a subagent's prompt, type, or relayed setting, or a stated line, is read by markdown_sections' code_spans; a
 # literal model or effort is read as its word, whether a span quotes it or not.
 LANGUAGE_READER_ALLOWED = {
-    "line_references": (
-        "reads the spans of one line, as commands, a line parse_fences reads outside every fence; a line an "
-        "indented code block holds is read as prose, a stated limit"
-    ),
+    "line_references": "reads the spans of one line, as commands, a line parse_fences reads outside every code block",
     "without_subagent_prompts": (
-        "blanks a subagent's prompt by its span's columns on one line parse_fences reads outside every fence; "
-        "a line an indented code block holds is read as prose, a stated limit"
+        "blanks a subagent's prompt by its span's columns on one line parse_fences reads outside every code block"
     ),
     "negated_ranges": (
-        "masks one line's spans by their columns, so a dot in one ends no clause, on a line parse_fences "
-        "reads outside every fence; a line an indented code block holds is read as prose, a stated limit"
+        "masks one line's spans by their columns, so a dot in one ends no clause, on a line parse_fences reads "
+        "outside every code block"
     ),
-    "generated_code": (
-        "reads each span of one line the scan reads outside every fence as code; a line an indented code "
-        "block holds is read as prose, a stated limit"
-    ),
-    "scan": (
-        "reads a shell command in a span of each line parse_fences reads outside every fence; a line an "
-        "indented code block holds is read as prose, a stated limit"
-    ),
+    "generated_code": "reads each span of one line the scan reads outside every code block as code",
+    "scan": "reads a shell command in a span of each line parse_fences reads outside every code block",
     "stated_lines": (
-        "reads a status word in a span by its column, on each line parse_fences reads outside every fence; a "
-        "line an indented code block holds is read as prose, a stated limit"
+        "reads a status word in a span by its column, on each line parse_fences reads outside every code block"
     ),
-    "line_agents": (
-        "reads the agent names in the spans of one line prose_lines reads outside every fence; a line an "
-        "indented code block holds is read as prose, a stated limit"
-    ),
+    "line_agents": "reads the agent names in the spans of one line prose_lines reads outside every code block",
     "typed_agents": (
-        "reads a span by its column beside a type word, on one line prose_lines reads outside every fence; a "
-        "line an indented code block holds is read as prose, a stated limit"
+        "reads a span by its column beside a type word, on one line prose_lines reads outside every code block"
     ),
     "stated_settings": (
         "pairs each span with the sentence it starts in by its column, on each line prose_lines reads outside "
-        "every fence; a line an indented code block holds is read as prose, a stated limit"
+        "every code block"
+    ),
+    "SUBAGENT_PREDICATE": (
+        'lets a predicate\'s word stand in a code span, as "is the `general-purpose` subagent", on a prose line '
+        "starts_subagent reads outside every code block; it places a mention and reads no span's content"
+    ),
+    "STATUS_DESCRIPTION": (
+        "reads the status line a list item opens with, a span on a prose line starts_subagent reads outside every code "
+        "block, to place a mention; it reads no span's content"
     ),
     "PROSE_CUES": "the hand-drafted cue's candidate, which the agent judges in context, never a code span acted on",
     "DECOMPOSED_VALUE": "a decomposed-value cue's candidate, judged by the agent in context, never a span acted on",
@@ -741,6 +782,7 @@ VALUE_PART = re.compile(r"`([^`\s<-][^`\s]*)`")
 CODE_CUES = frozenset({"wide-glob", "generated-code"})
 # Cues scan names by a test of its own rather than by a pattern of CUES or PROSE_CUES.
 SHELL_FILE_CUE = "shell-file-command"
+UNKNOWN_FENCE_CUE = "unknown-fence"
 AGENT_CUE = "agent"
 SUBAGENT_REPLY_CUE = "subagent-reply"
 # Cues on the shape of a runtime prompt sample rather than on a skill's own lines.
@@ -753,6 +795,7 @@ CUE_NAMES = frozenset(
         *(name for name, _ in CUES),
         *(name for name, _ in PROSE_CUES),
         SHELL_FILE_CUE,
+        UNKNOWN_FENCE_CUE,
         AGENT_CUE,
         SUBAGENT_REPLY_CUE,
         *SAMPLE_CUES,
@@ -871,7 +914,7 @@ POWERSHELL_INVOKED = re.compile(
 # must provide a value expression following the '??' operator"), so the reader reads its text, not the parse failure's
 # exit 1. The form that runs there, `?? $(throw 'x')`, is read through its `$(`.
 POWERSHELL_PREFERENCE = re.compile(r"(?i)\$\{?(?:(?:global|script|local|private):)?erroractionpreference\}?\s*=")
-POWERSHELL_ERROR_ACTION = re.compile(r"(?i)(?<![^\s(])-(?P<name>ea|errora[a-z]*)(?![\w-]):?")
+POWERSHELL_ERROR_ACTION = re.compile(r"(?i)(?<![^\s(])-(?P<name>ea|errora(?a:[a-z]*))(?![\w-]):?")
 POWERSHELL_THROW = re.compile(r"(?i)(?P<lead>^|[;{}=]|[$@]\()\s*throw(?![\w-])(?!\s*=)")
 POWERSHELL_THROW_CALL = re.compile(r"(?i)\.\s*ThrowTerminatingError\s*\(")
 # The ErrorAction values under which an error ends no script, by name and by number, in case-folded text, and the
@@ -941,8 +984,58 @@ DATA_ATTRIBUTES = frozenset({"__name__", "__qualname__", "__module__", "__doc__"
 # Lines that bound what a subagent sends back; without one, every reply lands in the orchestrator's context.
 REPLY_BOUND = re.compile(r"(?i)\breply (?:with|only)\b|\brespond only\b|\breturn only\b|\bfinal (?:message|reply)\b")
 DELEGATION = re.compile(r"(?i)\bsubagents?\b")
-# A subagent told to read a prompt file: the real prompt is written at runtime and the audit cannot see it.
-RUNTIME_PROMPT = re.compile(r"(?i)\bread <[^>]*\bprompt\b[^>]*>")
+# A subagent, or the tool that starts one, is named as the doer of a task wherever a sentence gives it one, whatever
+# verb does: "start a subagent", "Have a subagent review it", "Send each file to a subagent", "A subagent reviews each
+# file", "reviewed by a subagent". It is named as no doer in the positions below, each of which says something about a
+# subagent rather than gives one a task, and under a negation, which NEGATOR reaches.
+# The subagent owns something, modifies a compound noun, or is described by the start event's participle after it:
+# "each subagent's name", "a subagent call", "an `Agent` grant", "every subagent started later".
+SUBAGENT_MODIFIER = re.compile(
+    r"(?i)`?(?:['\u2019]s?(?!\w)|-(?=\w)|\s+(?:types?|calls?|invocations?|definitions?|grants?|started|spawned|launched|dispatched|invoked)\b)"
+)
+# The subject of a relative clause whose preposition is left at its end, "each model a subagent starts on,", which
+# says what the model is.
+SUBAGENT_STRANDED = re.compile(r"(?i)\s+\w+s\s+(?:on|at|with|in|for|from|to|by|under|through)(?=\s*(?:[,.;:)]|\Z))")
+# An item of a list of nouns, "its hooks, subagents, and rules pages", which names what something holds: the mention
+# follows a bare item and its comma, and a comma and a conjunction follow it.
+LISTED_NOUN_BEFORE = re.compile(r"(?i)[\w`]+,\s+\Z")
+LISTED_NOUN_AFTER = re.compile(r"(?i),\s+(?:and|or)\s")
+# The subject of a form of "be", "A subagent on haiku is cheaper", which says what a subagent is: the mention, any one
+# prepositional phrase after it, then the verb.
+SUBAGENT_SUBJECT_OF_BE = re.compile(
+    r"(?i)(?:\s+(?:on|at|with|of|in|for|from)\s+(?:(?:a|an|the)\s+)?[\w`-]+)?\s+(?:is|are|was|were)(?![\w-])"
+)
+# A stretch of a sentence a comma bounds, and one that opens a list item with "or" or "nor", for a negation's reach;
+# "and" opens a new instruction.
+COMMA = re.compile(r",")
+LIST_ITEM_OPENING = re.compile(r"(?i)\s*(?:or|nor)\s")
+# The word quoted as itself, as in prose that names the word "subagent".
+QUOTED_WORD = re.compile(r"[\"'\u201c\u2018]\Z")
+# The predicate of a form of "be": "an agent is a Claude Code subagent" says what something is.
+SUBAGENT_PREDICATE = re.compile(
+    r"(?i)(?<![\w-])(?:is|are|was|were|be|been|being)\s+(?:(?:a|an|the|one|any)\s+)?(?:[\w`./*-]+\s+){0,3}\Z"
+)
+# The agent of a passive, "reviewed by a subagent", is the doer, whatever comes before it.
+SUBAGENT_PASSIVE_AGENT = re.compile(
+    r"(?i)(?<![\w-])by\s+(?:(?:a|an|the|one|each|every|its|their)\s+)?(?:[\w-]+\s+){0,2}\Z"
+)
+# The object of a relative clause's own verb, "work that starts subagents", which says what the work does.
+SUBAGENT_RELATIVE = re.compile(
+    r"(?i)(?<![\w-])(?:that|which|who)\s+(?:(?:later|then|also|only|first|\w+ly)\s+)?\w+(?:s|ed)(?![\w-])"
+)
+# A status line's description, "- `UNGUARDED_SUBAGENT`: the line starts ..." or "- Each `RUNTIME_PROMPT <file>`: ...",
+# a list item that opens with the line it describes, which says what a check reports.
+STATUS_DESCRIPTION = re.compile(rf"\A\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:Each\s+)?`{STATUS_WORD}(?:\s[^`]*)?`[:,]")
+# "at once", an adverb, where "once" opens no subordinate clause.
+AT_ONCE = re.compile(r"(?i)at\s+once\Z")
+# Where a sentence of a prose line starts, as sentences splits one.
+SENTENCE_START = re.compile(r"(?<=[.!?;])\s+(?=[A-Z`*(])")
+# Where a clause starts within a sentence, for a relative clause's reach.
+CLAUSE_START = re.compile(r"[,;:\u2014]")
+# A subagent told to read a prompt file, or to read and follow the file any placeholder names, such as a brief a script
+# prints: the real prompt is written at runtime and the audit cannot see it. A stated limit, since no skill here writes
+# either: a placeholder in backticks, as in read `<brief>`, and "then follow it" for "and follow it" are not matched.
+RUNTIME_PROMPT = re.compile(r"(?i)\bread <[^>]*\bprompt\b[^>]*>|\bread <[^>]+>,?\s+and follow it\b")
 SCRIPT_PATH = re.compile(r"[\w./{}$-]*scripts/[\w.-]+\.(?:py|sh|bash|ps1|js|mjs)")
 # Where a runtime prompt's output contract starts, a block the prompt marks as untrusted data, and an emphatic word
 # in capitals; a word of a status value such as MUST_FIX or NOT_FOUND is not emphasis.
@@ -962,8 +1055,9 @@ SAMPLE_SOURCE_PATH = re.compile(r"<source>[\\/]([^\s\"'`<>]+)")
 # Where agent definitions sit beside a skills folder, and the subagent types a session has without one: the built-in
 # subagents of the sub-agents page (https://code.claude.com/docs/en/sub-agents), Explore, Plan, and the general-purpose
 # agent, which has every tool, and the helper agents its "Other" table lists, claude, statusline-setup,
-# claude-code-guide, and web-fetch. A type a delegation line names: "of type `x`", "`x` type", "`x` subagent", or
-# subagent_type x.
+# claude-code-guide, and web-fetch. A definition of one of those names overrides the built-in type, so a type is
+# built in only where no definition provides it. A type a delegation line names: "of type `x`", "`x` type",
+# "`x` subagent", or subagent_type x.
 AGENTS_FOLDER = "agents"
 BUILTIN_AGENTS = frozenset(
     {"general-purpose", "Explore", "Plan", "claude", "statusline-setup", "claude-code-guide", "web-fetch"}
@@ -980,10 +1074,9 @@ GENERAL_PURPOSE = re.compile(r"(?i)(?<![\w-])general-purpose(?![\w-])")
 # A key of a hooks value's line, after any sequence item's dash, and a block scalar's header.
 HOOK_KEY = re.compile(r"^(-\s+)?([A-Za-z][\w-]*)\s*:(?:\s+(.*))?$")
 BLOCK_SCALAR = re.compile(r"[|>][+-]?")
-# A subagent's model or effort. A sentence that starts a subagent names a literal one as "on haiku" or "at low
-# effort", or relays a printed line's value as a code span whose status word holds MODEL or EFFORT. A data file sets
-# one under a key SETTING_KEYS names, to a model alias or ID or an effort level.
-START_VERB = re.compile(r"(?i)\b(?:start|starts|starting|spawn|spawns|launch|launches|run|runs)\b")
+# A subagent's model or effort. A sentence that gives a subagent a task (starts_subagent) names a literal one as
+# "on haiku" or "at low effort", or relays a printed line's value as a code span whose status word holds MODEL or
+# EFFORT. A data file sets one under a key SETTING_KEYS names, to a model alias or ID or an effort level.
 LITERAL_MODEL = re.compile(r"(?i)\bon\s+(?:the\s+)?`?(haiku|sonnet|opus|fable)`?(?![\w-])")
 LITERAL_EFFORT = re.compile(
     r"(?i)\bat\s+(?:an?\s+)?`?(minimal|low|medium|high|xhigh|max)`?\s+(?:reasoning\s+)?effort\b"
@@ -1111,7 +1204,7 @@ TREE_READ_ALLOWED = {
     "identity": (
         "keys a path as the file system compares it, its links followed: a skill folder or file locate finds, or a "
         "path the skill's Markdown names, compared as opened_path resolves it",
-        ("available_lines", "linked_files", "locate", "outside_lines"),
+        ("available_lines", "commanded_suites", "linked_files", "locate", "outside_lines"),
     ),
     "is_main_name": (
         "asks a folder whether a name it lists is its SKILL.md: agent_skills.is_skill_file reads the folder's own "
@@ -1164,7 +1257,7 @@ TREE_READ_ALLOWED = {
             "dependency_folders",
             "plugin_lines",
             "runtime_lines",
-            "sample_lines",
+            "samples_root",
             "skill_files",
             "trigger_scenario_lines",
         ),
@@ -1186,9 +1279,14 @@ TREE_READ_ALLOWED = {
         ("scenario_and_runtime_lines",),
     ),
     "sample_lines": ("whether the source tree holds a folder of the skill's runtime prompt samples", ("scan",)),
+    "samples_root": (
+        "whether the checkout holding a repository skill under its .claude/skills is a skill source tree, by its "
+        "source file",
+        ("sample_lines",),
+    ),
     "repository_root": (
         "the nearest folder above the skill folder with a .git entry, from which its commands run repository tools",
-        ("status_lines",),
+        ("commanded_suites", "status_lines"),
     ),
     "outside_scripts": (
         "lists the scripts beside one a command runs from the repository root or another skill, or "
@@ -1213,6 +1311,14 @@ TREE_READ_ALLOWED = {
         ("script_git_subcommands",),
     ),
     "provenance": ("audit-skill's own provenance file beside this script, or the one a test names", ("main",)),
+}
+
+
+CONTENT_ERRORS_ALLOWED = {
+    "findings": (
+        "its OSError handler names a write of the findings file that failed on the disk; a refusal of the file's "
+        "content passes to main, which prints it as FAILED cannot write the findings file"
+    ),
 }
 
 
@@ -1454,6 +1560,11 @@ class SnapshotReader(TreeReader):
         return super().is_link(path)
 
     @override
+    def link_text(self, path: Path) -> str:
+        confine(path)
+        return super().link_text(path)
+
+    @override
     def opens_as(self, path: Path, name: str) -> bool:
         confine(path)
         return super().opens_as(path, name)
@@ -1545,8 +1656,9 @@ def file_text(reader: TreeReader, path: Path) -> str | None:
 
 def measured(reader: TreeReader, path: Path, kind: str) -> tuple[int, str | None]:
     """The size and UTF-8 text of a file of the folder `reader` is bound to, of the inventory's category `kind`: a
-    helper or data file larger than the reader's bound is sized from its status, through the reader, and counts as no
-    text, since it is measured rather than loaded; a main or doc file is read whole, within the bound, or not at all."""
+    helper, test, or data file larger than the reader's bound is sized from its status, through the reader, and counts
+    as no text, since it is measured rather than loaded; a main or doc file is read whole, within the bound, or not at
+    all."""
     if kind not in ("main", "doc"):
         size = reader.status(path).st_size
         if size > dotnet_solution.READ_LIMIT_BYTES:
@@ -1602,8 +1714,10 @@ class Block:
 
 
 def parse_fences(lines: list[str]) -> tuple[list[str | None], list[Block]]:
-    """Return each line's fence language (None outside fences) and every fenced block, as ejryan89-skill-core's fence
-    reader finds them, each body line without the blockquote markers that hold it."""
+    """Return each line's code block language (None outside every code block) and every fenced block, as
+    ejryan89-skill-core's fence reader finds them, each body line without the blockquote markers that hold it. A line
+    of an indented code block below the frontmatter, as its code_block_lines reads one, has the empty language of a
+    fence with no info string, since CommonMark reads it as code too; it is no fenced block."""
     languages: list[str | None] = [None] * len(lines)
     blocks: list[Block] = []
     for fence in find_fences(lines):
@@ -1611,13 +1725,19 @@ def parse_fences(lines: list[str]) -> tuple[list[str | None], list[Block]]:
         for index in fence.lines():
             languages[index] = language
         blocks.append(Block(fence.opener + 1, language, [fence.text(lines[index]) for index in fence.body()]))
+    start = body_start(lines)
+    for index in code_block_lines(lines[start:]):
+        if languages[start + index] is None:
+            languages[start + index] = ""
     return languages, blocks
 
 
 def body_start(lines: list[str]) -> int:
     """The index of a Markdown file's first body line: 0 when it has no frontmatter, or one that is not closed."""
     try:
-        found = frontmatter.split(lines)
+        # The lines are split already, so rejoined at LF their frontmatter is where it was found. This only finds where
+        # the body starts: `tools` reads the skill's frontmatter from its text, refusing a line a lone CR ends.
+        found = frontmatter.split(frontmatter.document_lines("\n".join(lines)))
     except frontmatter.FrontmatterError:
         return 0
     return found[1] if found else 0
@@ -1628,47 +1748,6 @@ def parse_allowed_tools(value: str | list[str] | None) -> list[str] | None:
     if value is None:
         return None
     return list(dict.fromkeys(name for name, _ in allowed_entries(value)))
-
-
-def split_entries(text: str) -> list[tuple[str, str | None]]:
-    """The entries of one allowed-tools text: each tool name, and the pattern its parentheses hold.
-
-    A pattern ends at the parenthesis that closes its opening one, so `Bash(a), PowerShell(a)` is two entries and
-    `Bash(echo $(date))` one. Between entries, separators, quotes, and stray text are skipped; a pattern left open
-    runs to the end of the text.
-    """
-    entries: list[tuple[str, str | None]] = []
-    position = 0
-    while (name := ALLOWED_NAME.search(text, position)) is not None:
-        position = name.end()
-        if not text.startswith("(", position):
-            entries.append((name.group(0), None))
-            continue
-        depth = 0
-        for index in range(position, len(text)):
-            depth += {"(": 1, ")": -1}.get(text[index], 0)
-            if depth == 0:
-                entries.append((name.group(0), text[position + 1 : index]))
-                position = index + 1
-                break
-        else:
-            entries.append((name.group(0), text[position + 1 :]))
-            position = len(text)
-    return entries
-
-
-def allowed_entries(value: str | list[str] | None) -> list[tuple[str, str | None]]:
-    """Each allowed-tools entry as its tool name and its pattern, or None for a bare tool name."""
-    if value is None:
-        return []
-    entries: list[tuple[str, str | None]] = []
-    for text in value if isinstance(value, list) else [value]:
-        entries += [entry for entry in split_entries(text) if entry not in entries]
-    return entries
-
-
-def entry_text(name: str, pattern: str | None) -> str:
-    return name if pattern is None else f"{name}({pattern})"
 
 
 def command_parts(command: str) -> list[str]:
@@ -1742,14 +1821,55 @@ def runs_repository_code(script: Path, skill: Path | None = None) -> bool:
 
 
 def repository_code_commands(skill_dir: Path, commands: list[tuple[int, str]]) -> frozenset[str]:
-    """The commands, each part of a joined line on its own, that run a script, through the skill's directory, that
-    declares it starts repository code."""
+    """The commands, each part of a joined line on its own, that name a script, through the skill's directory, that
+    declares it starts repository code. A command is read as running such a script whatever its program, so one that
+    only copies or reads it, as cp does, keeps prompting too: it errs toward prompting, never toward a grant."""
     return frozenset(
         command
         for _, line in commands
         for command in command_parts(line)
         if any(runs_repository_code(skill_dir / script, skill_dir) for script in SKILL_DIR_SCRIPT.findall(command))
     )
+
+
+def fence_kind(fence: Fence) -> str:
+    """What a fence's label says its lines are: `bash` for one read whole through the Bash grammar, `first-word` for
+    another shell's, `program`, `data`, `text`, or UNKNOWN_FENCE for any other label and for none, whose lines may be
+    commands or not. Its twin is `fence_context` in deployer/render.py, by its FENCE_CONTEXT, which names what a token
+    renders as there."""
+    label = fence.language.casefold()
+    if label in BASH_FENCES:
+        return "bash"
+    if label in FIRST_WORD_FENCES:
+        return "first-word"
+    if any(label in labels for labels in FENCE_LANGUAGES.values()):
+        return "program"
+    if label in DATA_FENCES:
+        return "data"
+    return "text" if label in TEXT_FENCES else UNKNOWN_FENCE
+
+
+def unknown_fence_commands(body: list[str], start: int) -> list[tuple[int, str]]:
+    """Each line of the body's unknown fences but a comment, as the command it may be, with its file line number:
+    without its prompt, a session's or LINE_PROMPT's, and joined with the lines a backslash continues it into. It may
+    be output or a template as well, so it clears a finding that the skill shows no such command and draws none of its
+    own, except one about a grant that is true whether or not the line is a command, as granted_repository_code
+    gives."""
+    commands: list[tuple[int, str]] = []
+    for fence in find_fences(body):
+        if fence_kind(fence) != UNKNOWN_FENCE:
+            continue
+        lines = [(index, fence.content(body[index])) for index in fence.body()]
+        bare = [
+            (index, (SESSION_PROMPT if SESSION_PROMPT.match(line) else LINE_PROMPT).sub("", line, count=1))
+            for index, line in lines
+        ]
+        commands += [
+            (start + index + 1, command.strip())
+            for index, command in continued_commands(bare)
+            if command.strip() and not command.lstrip().startswith("#")
+        ]
+    return commands
 
 
 def fence_commands(body: list[str], start: int) -> list[tuple[int, str]]:
@@ -1759,7 +1879,7 @@ def fence_commands(body: list[str], start: int) -> list[tuple[int, str]]:
     commands: list[tuple[int, str]] = []
     for fence in find_fences(body):
         label = fence.language.casefold()
-        if label not in SHELL_FENCES | POWERSHELL_FENCES:
+        if fence_kind(fence) not in ("bash", "first-word"):
             continue
         lines = session_commands(fence, body, bash_syntax.awaits_more)
         if lines is None:
@@ -1794,14 +1914,97 @@ def continued_commands(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
 
 
 def runs_a_script(words: list[str]) -> bool:
-    """Whether a command's words run a script by its path: as the program, or after the program and the switches
-    SCRIPT_SWITCH allows."""
+    """Whether a command's words run a script by its path: as the program, or as the file an interpreter runs, where
+    script_index finds it. Any other program, such as cp or cat, takes the path as a file it reads or writes."""
     if not words:
         return False
     if SCRIPT_FILE.fullmatch(words[0]):
         return True
-    rest = list(dropwhile(SCRIPT_SWITCH.fullmatch, words[1:]))
-    return bool(rest) and SCRIPT_FILE.fullmatch(rest[0]) is not None
+    index = script_index(words[0], words[1:])
+    return index is not None and index < len(words) - 1 and SCRIPT_FILE.fullmatch(words[1 + index]) is not None
+
+
+def script_index(program: str, arguments: list[str]) -> int | None:
+    """Where, among an interpreter's arguments, the file it runs as its script stands, read by its program's options:
+    Python's and the Windows launcher's (python_script_index), Node's (node_script_index), and a POSIX shell's, as
+    command_wrappers' SCRIPT_SHELLS names one, or PowerShell's, each read as running the word right after it. None for
+    a program that is no interpreter, which runs no script it is given. Two stated limits, each reading a grant as
+    running no script, which reports it rather than passing it, and neither a form any skill here writes: a shell's or
+    PowerShell's option before the script, as in `bash -e` or `pwsh -File`, and a runtime outside these, such as Bun
+    or Deno."""
+    if command_wrappers.bash_program(program) in command_wrappers.SCRIPT_SHELLS:
+        return 0
+    interpreter = INTERPRETER.fullmatch(program)
+    if interpreter is None:
+        return None
+    name = interpreter.group(1).casefold()
+    if name in POWERSHELL_PROGRAMS:
+        return 0
+    if name == "node":
+        return node_script_index(arguments)
+    versions = sum(1 for _ in takewhile(LAUNCHER_VERSION.fullmatch, arguments)) if name == "py" else 0
+    index = python_script_index(arguments[versions:])
+    return None if index is None else versions + index
+
+
+def python_script_index(arguments: list[str]) -> int | None:
+    """Where Python's script stands among its arguments: the first word that is no option, or the word after `--`,
+    past each option PYTHON_FLAG_OPTIONS holds, alone or grouped, and the value each of PYTHON_VALUE_OPTIONS and
+    PYTHON_LONG_VALUE_OPTIONS takes, as the rest of its group or as the next word. None when an option runs code, a
+    module, or standard input, or is one these tables do not hold, which reads as running no script."""
+    index = 0
+    while index < len(arguments):
+        word = arguments[index]
+        if word == "--":
+            return index + 1
+        if not word.startswith("-"):
+            return index
+        if word in PYTHON_LONG_VALUE_OPTIONS:
+            index += 2
+            continue
+        if word.startswith("--") or word == "-":
+            return None
+        spanned = python_group_words(word[1:])
+        if spanned is None:
+            return None
+        index += spanned
+    return None
+
+
+def python_group_words(letters: str) -> int | None:
+    """How many words a group of Python's one-letter options spans: one, or two when it ends at an option that takes
+    the next word as its value, as -X does in `-X utf8` and `-uX utf8`; a value written in the group, as -Wignore,
+    ends it. None for a letter neither table holds."""
+    for position, letter in enumerate(letters):
+        if letter in PYTHON_VALUE_OPTIONS:
+            return 2 if position == len(letters) - 1 else 1
+        if letter not in PYTHON_FLAG_OPTIONS:
+            return None
+    return 1
+
+
+def node_option_name(word: str) -> str:
+    """The name of the option `word` is to Node, which reads each underscore of a long option's name as a dash: a long
+    one's without the `=` and value after it, and a short one as it stands."""
+    return word.partition("=")[0].replace("_", "-") if word.startswith("--") else word
+
+
+def node_script_index(arguments: list[str]) -> int | None:
+    """Where Node's script stands among its arguments: the first word that is no option, or the word after `--`, past
+    each option of NODE_VALUE_OPTIONS and its value, as the next word or, for a long option, after `=`. None for any
+    other option, which reads as running no script: Node has more options than a table here holds, and -e and -p run
+    code."""
+    index = 0
+    while index < len(arguments):
+        word = arguments[index]
+        if word == "--":
+            return index + 1
+        if not word.startswith("-"):
+            return index
+        if node_option_name(word) not in NODE_VALUE_OPTIONS:
+            return None
+        index += 1 if "=" in word else 2
+    return None
 
 
 def command_words(text: str) -> list[str]:
@@ -1809,9 +2012,9 @@ def command_words(text: str) -> list[str]:
 
 
 def span_commands(body: list[str], start: int) -> list[tuple[int, str]]:
-    """Each code span outside a fence in which a program runs a script, as a fence command does, with its file line
-    number. A span that starts with the script's path, such as `deploy.py verify`, names the file or one of its
-    commands rather than running it."""
+    """Each code span outside every code block in which a program runs a script, as a fence command does, with its
+    file line number. A span that starts with the script's path, such as `deploy.py verify`, names the file or one of
+    its commands rather than running it."""
     return [
         (start + index + 1, span.strip())
         for index, span in prose_code_spans(body)
@@ -1899,10 +2102,7 @@ def grant_findings(
         for tool in SHELL_TOOLS:
             patterns = [pattern for name, pattern in shell if name == tool]
             for command in command_parts(line):
-                covered = any(
-                    pattern is None or pattern.strip() in UNSCOPED_PATTERNS or grants(pattern, command)
-                    for pattern in patterns
-                )
+                covered = any(covers(pattern, command) for pattern in patterns)
                 if command in repository_code:
                     output.append(
                         f"GRANTED_REPOSITORY_CODE {tool} {number} {command}"
@@ -1913,6 +2113,25 @@ def grant_findings(
                     output.append(f"UNGRANTED {tool} {number} {command}")
     output += [f"EXPANDS {number} {command}" for number, command in commands if SHELL_EXPANSION.search(command)]
     return output
+
+
+def covers(pattern: str | None, command: str) -> bool:
+    """Whether a shell grant pre-approves a command: one that scopes nothing covers every command."""
+    return pattern is None or pattern.strip() in UNSCOPED_PATTERNS or grants(pattern, command)
+
+
+def granted_repository_code(
+    entries: list[tuple[str, str | None]], commands: list[tuple[int, str]], repository_code: frozenset[str]
+) -> list[str]:
+    """A GRANTED_REPOSITORY_CODE line for each command of an unknown fence that runs code from the target repository
+    and that a grant covers: the grant pre-approves that code whether or not the line is a command."""
+    return [
+        f"GRANTED_REPOSITORY_CODE {tool} {number} {command}"
+        for number, line in commands
+        for tool in SHELL_TOOLS
+        for command in command_parts(line)
+        if command in repository_code and any(name == tool and covers(pattern, command) for name, pattern in entries)
+    ]
 
 
 def idle_findings(entries: list[tuple[str, str | None]], commands: list[str]) -> list[str]:
@@ -1930,8 +2149,9 @@ def idle_findings(entries: list[tuple[str, str | None]], commands: list[str]) ->
 
 
 def shown_commands(body: list[str], start: int) -> list[str]:
-    """Every command the body shows: each shell or PowerShell fence command, and each code span outside a fence."""
-    commands = [command for _, command in fence_commands(body, start)]
+    """Every command the body shows or may show: each shell or PowerShell fence command, each line of a fence whose
+    label is unknown, and each code span outside every code block."""
+    commands = [command for _, command in fence_commands(body, start) + unknown_fence_commands(body, start)]
     return commands + [span.strip() for _, span in prose_code_spans(body)]
 
 
@@ -2238,17 +2458,38 @@ def git_toplevel(directory: Path, git: GitClient | None = None) -> Path | None:
 
 
 def category(relative: Path, directory: Path) -> str:
-    """What a file of the skill folder `directory` is, by its path relative to the folder."""
+    """What a file of the skill folder `directory` is, by its path relative to the folder: a script with a suite's name
+    is a test here, and `inventory` counts one that a command names (`commanded_suites`) as a helper."""
     if len(relative.parts) == 1 and is_main_name(directory / relative):
         return "main"
     suffix = relative.suffix.casefold()
     if suffix in HELPER_SUFFIXES:
-        return "helper"
+        return "test" if is_suite_name(relative.name) else "helper"
     return "doc" if suffix == ".md" else "data"
 
 
+def commanded_suites(folder: Path, markdown: list[tuple[Path, list[str]]], suites: list[Path]) -> set[Path]:
+    """The files among `suites`, scripts of the skill folder with a suite's name, that a command of the Markdown names,
+    so that the skill runs them. A name a review's confinement refuses is no file of `suites`."""
+    if not suites:
+        return set()
+    held = {identity(path): path for path in suites}
+    names = {path.name.casefold() for path in suites}
+    found: set[Path] = set()
+    for _, _, _, _, _, script in command_script_names(folder, repository_root(folder), markdown):
+        if script.name.casefold() not in names:
+            continue
+        try:
+            path = held.get(identity(script))
+        except Withheld:
+            continue
+        if path is not None:
+            found.add(path)
+    return found
+
+
 def estimate_tokens(text: str | None, kind: str) -> int:
-    """ceil(prose / 4 + code / 3) in characters, where only Markdown has prose (outside fences)."""
+    """ceil(prose / 4 + code / 3) in characters, where only Markdown has prose (outside every code block)."""
     if text is None:
         return 0
     if kind in ("main", "doc"):
@@ -2363,20 +2604,20 @@ def fence_reads(lines: list[str], start: int) -> dict[int, Counter[str]]:
     every path on it is read."""
     reads: dict[int, Counter[str]] = {}
     for fence in find_fences(lines):
-        label = fence.language.casefold()
-        if fence.opener < start or label not in BASH_FENCES | FIRST_WORD_FENCES:
+        kind = fence_kind(fence)
+        if fence.opener < start or kind not in ("bash", "first-word"):
             continue
         body = list(fence.body())
         reads.update((index, Counter()) for index in body)
         session = None
-        if label in BASH_FENCES:
+        if kind == "bash":
             found = grammar_paths("\n".join(fence.content(lines[index]) for index in body))
             if found is not None:
                 for line, path in found:
                     reads[body[line - 1]][path] += 1
                 continue
             session = prompted_commands(fence, lines, BASH_PROMPT, bash_syntax.awaits_more)
-        any_case = label in ANY_CASE_FENCES
+        any_case = fence.language.casefold() in ANY_CASE_FENCES
         for index, command in first_word_commands(fence, lines) if session is None else session:
             reads[index] = command_line_paths(command, any_case=any_case)
     return reads
@@ -2472,17 +2713,26 @@ def inventory(directory: Path) -> list[str]:
     texts: dict[str, tuple[str, str]] = {}
     unreadable: list[str] = []
     has_main = False
-    for path in files:
+    kinds = {path: category(path.relative_to(directory), directory) for path in files}
+    read = {path: measured(reader, path, kind) for path, kind in kinds.items()}
+    markdown = [
+        (path, text_lines(text))
+        for path, (_, text) in read.items()
+        if text is not None and kinds[path] in ("main", "doc")
+    ]
+    suites = [path for path, kind in kinds.items() if kind == "test"]
+    kinds.update(dict.fromkeys(commanded_suites(directory, markdown, suites), "helper"))
+    for path, (size, text) in read.items():
         relative = path.relative_to(directory)
-        kind = category(relative, directory)
+        kind = kinds[path]
         has_main = has_main or kind == "main"
-        size, text = measured(reader, path, kind)
         if text is None and kind in ("main", "doc"):
             # The runtime still loads it, so it has no measured cost: no FILE line, and nothing in TOTAL.
             unreadable.append(f"UNREADABLE {posix(relative)} {NOT_UTF8}")
             continue
         tokens = estimate_tokens(text, kind)
-        lines.append(f"FILE {kind} {size} {tokens} {posix(relative)}")
+        if kind != "test":
+            lines.append(f"FILE {kind} {size} {tokens} {posix(relative)}")
         for index, value in enumerate((1, size, tokens)):
             totals[kind][index] += value
         if text is not None:
@@ -2882,8 +3132,9 @@ def affirmed(pattern: re.Pattern[str], line: str) -> bool:
 
 def tools(path: Path) -> list[str]:
     require_kind(path, "skill file", str(path), folder=False)
-    lines = text_lines(require_text(path, SnapshotReader(path.parent)))
+    text = require_text(path, SnapshotReader(path.parent))
     try:
+        lines = frontmatter.document_lines(text)
         found = frontmatter.split(lines)
         document = frontmatter.Frontmatter(found[0] if found else [])
         model = document.string("model")
@@ -2917,14 +3168,22 @@ def tools(path: Path) -> list[str]:
     output += [f"ALLOWED {name}" for name in allowed] if allowed is not None else ["NO_ALLOWED_TOOLS"]
     used = sorted(first_use.items(), key=lambda item: (item[1], item[0]))
     output += [f"USED {name} {line}" for name, line in used]
+    unknown = unknown_fence_commands(body, start)
+    may_use = {
+        name
+        for name, pattern in entries
+        if name in SHELL_TOOLS and any(covers(pattern, part) for _, line in unknown for part in command_parts(line))
+    }
     if allowed is not None:
         implied = [name for name in allowed if name in first_implied and name not in first_use]
         output += [f"IMPLIED {name} {first_implied[name]}" for name in implied]
-        output += [f"UNUSED_ALLOWED {name}" for name in allowed if name not in first_use and name not in implied]
+        unused = [name for name in allowed if name not in first_use and name not in implied]
+        output += [f"UNUSED_ALLOWED {name}" for name in unused if name not in may_use]
         output += [f"MISSING_ALLOWED {name} {line}" for name, line in used if name not in allowed]
     # A command prompts or expands whether or not the skill grants anything, so its lines need no allowed-tools.
     commands = sorted(fence_commands(body, start) + span_commands(body, start))
     output += grant_findings(entries, commands, repository_code_commands(path.parent, commands))
+    output += granted_repository_code(entries, unknown, repository_code_commands(path.parent, unknown))
     if allowed is not None:
         if "INVOCATION hidden" in listed:
             output += ["HIDDEN_ALLOWED"] if allowed else []
@@ -3018,17 +3277,28 @@ def python_inline_code(words: list[str]) -> bool:
 
 def node_inline_code(words: list[str]) -> bool:
     """Whether Node's arguments run code they hold, by -e or -p, alone or in a group, or their long forms, or - for
-    the program on standard input, before any script."""
+    the program on standard input, before any script. The word after an option NODE_VALUE_OPTIONS does not hold may be
+    its value or the script, so it is read as the script only when it has a script's suffix. `node --no-warnings serve
+    -p` is so read as running code, a cue too many rather than one missed."""
     rest = iter(words)
+    may_be_value = False
     for word in rest:
-        if word == "-" or word.split("=", 1)[0] in NODE_INLINE_OPTIONS:
+        name = node_option_name(word)
+        if word == "-" or name in NODE_INLINE_OPTIONS:
             return True
-        if not word.startswith("-") or word == "--":
+        if word == "--":
             return False
-        if word in NODE_VALUE_OPTIONS:
+        if not word.startswith("-"):
+            if not may_be_value or SCRIPT_FILE.fullmatch(word):
+                return False
+            may_be_value = False
+        elif name in NODE_VALUE_OPTIONS and "=" not in word:
             next(rest, None)
+            may_be_value = False
         elif not word.startswith("--") and ("e" in word or "p" in word):
             return True
+        else:
+            may_be_value = "=" not in word
     return False
 
 
@@ -3135,11 +3405,14 @@ def scan(given: list[Path], *, compare_status: bool = True) -> list[str]:
             languages, _ = parse_fences(lines)
         else:
             start, languages = 0, [path.suffix.casefold().lstrip(".") or "text"] * len(lines)
+        unknown = unknown_fences(lines) if path.suffix.casefold() == ".md" else {}
         file_commands, unread = shell_file_commands(path, text, lines, start)
         for index in range(start, len(lines)):
             line, language = lines[index], languages[index]
             if index in unread:
                 output.append(f"BASH_UNREADABLE {posix(path)} {index + 1} {unread[index]}")
+            if index in unknown:
+                output.append(f"CUE {posix(path)} {index + 1} {UNKNOWN_FENCE_CUE} {unknown[index]}")
             text = line.strip()
             if not text:
                 continue
@@ -3162,7 +3435,7 @@ def scan(given: list[Path], *, compare_status: bool = True) -> list[str]:
             )
             if shell:
                 cues.append(SHELL_FILE_CUE)
-            if language is None and (DELEGATION.search(line) or line_references(line, None, ["Agent", "Task"], [])):
+            if language is None and starts_subagent(line):
                 cues.append(AGENT_CUE)
             if "wide-glob" in cues and "head_limit" in line:
                 cues.remove("wide-glob")
@@ -3189,15 +3462,22 @@ def compared_status(folder: Path) -> list[str]:
         return [withheld_line("status-lines", refused.stated)]
 
 
+def unknown_fences(lines: list[str]) -> dict[int, str]:
+    """The label as written, or `none`, of each fence whose label is unknown, by the index of its opening line."""
+    return {
+        fence.opener: fence.language or "none" for fence in find_fences(lines) if fence_kind(fence) == UNKNOWN_FENCE
+    }
+
+
 def shell_file_commands(path: Path, text: str, lines: list[str], start: int) -> tuple[set[int], dict[int, str]]:
     """The indices of the lines on which a shell command of the file that runs one of SHELL_FILE_COMMANDS starts, and
     the reason for each Bash fence it cannot read, by the index of the fence's opening line: the grammar refuses it,
     or a here-document in it is still open where the fence ends. A Markdown file's Bash is each fence below its
     frontmatter that BASH_FENCES labels, read whole, as a model running it reads it, each line as CommonMark gives it
-    to the fence's content; an untagged fence is read the same way when it is Bash the grammar reads, and holds no
-    Bash otherwise, as it may hold none. A fence FIRST_WORD_FENCES labels runs the program the first word of each line
-    first_word_file_command_lines reads names. A Bash script is its whole text, on the lines `lines` splits it into.
-    Any other file, and a fence of any other language, holds no shell command."""
+    to the fence's content; a fence whose label is unknown is read the same way when it is Bash the grammar reads, and
+    holds no Bash otherwise, as it may hold none. A fence FIRST_WORD_FENCES labels runs the program the first word of
+    each line first_word_file_command_lines reads names. A Bash script is its whole text, on the lines `lines` splits
+    it into. Any other file, and a fence of any other kind, holds no shell command."""
     if path.suffix.casefold() != ".md":
         if path.suffix.casefold() not in BASH_SUFFIXES:
             return set(), {}
@@ -3212,10 +3492,10 @@ def shell_file_commands(path: Path, text: str, lines: list[str], start: int) -> 
     found: set[int] = set()
     unread: dict[int, str] = {}
     for fence in find_fences(lines):
-        untagged = fence.language == ""
-        if fence.opener >= start and fence.language.casefold() in FIRST_WORD_FENCES:
+        kind = fence_kind(fence)
+        if fence.opener >= start and kind == "first-word":
             found.update(first_word_file_command_lines(fence, lines))
-        if fence.opener < start or not (untagged or fence.language.casefold() in BASH_FENCES):
+        if fence.opener < start or kind not in ("bash", UNKNOWN_FENCE):
             continue
         body = list(fence.body())
         content = "\n".join(fence.content(lines[index]) for index in body)
@@ -3224,7 +3504,7 @@ def shell_file_commands(path: Path, text: str, lines: list[str], start: int) -> 
             if open_here_document(content):
                 raise BashSyntaxError("a here-document is still open where the fence ends")
         except BashSyntaxError as exc:
-            if not untagged:
+            if kind == "bash":
                 unread[fence.opener] = str(exc)
             continue
         found.update(body[number - 1] for number in numbers)
@@ -3338,11 +3618,7 @@ def delegation_lines(
     output: list[str] = []
     prompts: list[int] = []
     prose = [index for index in range(start, len(lines)) if languages[index] is None]
-    delegations = [
-        index
-        for index in prose
-        if DELEGATION.search(lines[index]) or line_references(lines[index], None, ["Agent", "Task"], [])
-    ]
+    delegations = [index for index in prose if starts_subagent(lines[index])]
     if delegations and not any(REPLY_BOUND.search(lines[index]) for index in prose):
         text = lines[delegations[0]].strip()
         excerpt = text if len(text) <= 160 else text[:157] + "..."
@@ -3376,13 +3652,25 @@ def skill_folder(path: Path) -> Path | None:
     return None
 
 
+def samples_root(folder: Path) -> Path | None:
+    """The source tree that keeps a skill's runtime prompt samples, or None: a shipped skill's, which holds its deploy
+    metadata, or, for a repository skill under .claude/skills, the checkout holding it when that is a skill source
+    tree, which holds the source file; under a review's confinement it must lie in the snapshot."""
+    root = source_root(folder)
+    if root is not None or folder.parent.name != "skills" or folder.parent.parent.name != ".claude":
+        return root
+    checkout = folder.parent.parent.parent
+    confine(checkout / skill_menu.SOURCE_FILE)
+    return checkout if is_present(checkout / skill_menu.SOURCE_FILE) else None
+
+
 def sample_lines(runtime_prompts: list[tuple[Path, int]]) -> list[str]:
     """Measure the rendered sample of each runtime prompt once per skill, or say why a prompt has none."""
     output: list[str] = []
     measured: set[Path] = set()
     for path, line in runtime_prompts:
         folder = skill_folder(path)
-        root = None if folder is None else source_root(folder)
+        root = None if folder is None else samples_root(folder)
         if folder is None or root is None:
             output.append(f"RUNTIME_PROMPT_UNSAMPLED {posix(path)} {line} not in a skill source tree")
             continue
@@ -3919,7 +4207,7 @@ class CallTargets:
 
         return self.whole(self.read, id(form), read)
 
-    def whole[T](self, readings: dict[Any, list[T]], key: Hashable, read: Callable[[], list[T]]) -> list[T]:
+    def whole(self, readings: dict[Any, list[T]], key: Hashable, read: Callable[[], list[T]]) -> list[T]:
         """What `read` gives for one name or form, read once and kept in `readings`, with a cycle of them read whole,
         as Tarjan's strongly connected components are found: a chain that leads back to one still being read leads to
         nothing more there, and each reading such a chain began in is kept only once the earliest one the cycle leads
@@ -3962,7 +4250,7 @@ class CallTargets:
         return value
 
     @contextmanager
-    def deeper[K](self, readings: dict[K, Any], key: K) -> Iterator[None]:
+    def deeper(self, readings: dict[K, Any], key: K) -> Iterator[None]:
         """Follow one more link of a chain of bindings, partials, and getattrs, which the syntax tree's depth bound
         does not hold, since each link may be a statement of its own: past nesting_depth's DEPTH_LIMIT links it
         raises FollowedTooDeep, for the caller to read the call as one it cannot follow, and a reading the error
@@ -4080,7 +4368,7 @@ def no_modules(_dotted: str) -> exit_constants.ModuleConstants | None:
 
 # Whether the exit reader reads, or Python ships, the module an import names by its dotted name, so no code it runs
 # hides an exit from the reader.
-type ModuleRead = Callable[[str], bool]
+ModuleRead = Callable[[str], bool]
 
 
 def standard_module(dotted: str) -> bool:
@@ -5206,7 +5494,7 @@ def python_constants(trees: dict[Path, ast.Module]) -> dict[Path, exit_constants
     return {path: exit_constants.read(tree, import_aliases(tree)) for path, tree in trees.items()}
 
 
-def module_path[T](path: Path, folders: list[Path], modules: Mapping[Path, T], dotted: str) -> Path | None:
+def module_path(path: Path, folders: list[Path], modules: Mapping[Path, T], dotted: str) -> Path | None:  # noqa: UP047 - an entry point compiles as the oldest grammar it refuses
     """The path of the module a script at `path` imports by its dotted name, as Python finds it from the script's
     own folder and then from `folders`, among `modules`, or None for one not among them."""
     relative = Path(*dotted.split("."))
@@ -5442,7 +5730,8 @@ def command_script_names(
 ) -> list[tuple[Path, int, str, int, str, Path]]:
     """Each script the Markdown's commands name, through the skill-directory variable or from the repository root, as
     a repository skill runs a tool, by a suffix SCRIPT_FILE knows. Each is given by the Markdown file, its line, the
-    command, where in it the name starts, the name as written, and the script's path, whether a file is there or not."""
+    command, where in it the name starts, the name as written, and the script's path, whether a file is there or not.
+    A script only an unknown fence names is not found."""
     found: list[tuple[Path, int, str, int, str, Path]] = []
     for path, lines in markdown:
         start = body_start(lines)
@@ -5779,8 +6068,13 @@ def read_agent(path: Path, name: str | None = None) -> AgentDefinition | Unreada
     except frontmatter.FrontmatterError as exc:
         settings = (frontmatter_setting(document, key)[1] for key in FRONTMATTER_SETTINGS)
         return UnreadableAgent(path, str(exc), tuple(refusal for refusal in settings if refusal is not None))
-    listed = tools_value if isinstance(tools_value, list) else re.split(r"[,\s]+", tools_value or "")
-    tools = ",".join(name.strip() for name in listed if name.strip()) or "all"
+    try:
+        listed = None if tools_value is None else frontmatter.written_grants(tools_value)
+    except frontmatter.FrontmatterError as exc:
+        return UnreadableAgent(path, f"tools {exc}")
+    # An agent with no tools key inherits every tool; one whose list is empty starts with none, as Claude Code's errors
+    # page says (https://code.claude.com/docs/en/errors, "Agent would be spawned with zero tools").
+    tools = "all" if listed is None else ",".join(listed) or "none"
     model = (model or "none").strip()
     return AgentDefinition(name or path.stem, path, tools, model, effort, omits, agent_hooks(hook_lines))
 
@@ -5788,6 +6082,68 @@ def read_agent(path: Path, name: str | None = None) -> AgentDefinition | Unreada
 def delegates(line: str) -> bool:
     """Whether a prose line names a subagent or the tool that starts one."""
     return bool(DELEGATION.search(line) or line_references(line, None, ["Agent", "Task"], []))
+
+
+def subagent_mentions(text: str) -> list[re.Match[str]]:
+    """Each place the text names a subagent, or the Agent or Task tool where line_references reads the tool named."""
+    found = list(DELEGATION.finditer(text))
+    for name in line_references(text, None, ["Agent", "Task"], []):
+        found += re.finditer(rf"(?<![\w-]){name}(?![\w-])", text)
+    return sorted(found, key=lambda match: match.start())
+
+
+def starts_subagent(text: str) -> bool:
+    """Whether prose names a subagent, or the tool that starts one, as the doer of a task, as the comment above
+    SUBAGENT_MODIFIER reads it: a line that only says what a subagent is, owns, or does elsewhere, such as what an
+    agent definition is or what a check reports for another skill, starts none."""
+    if STATUS_DESCRIPTION.match(text):
+        return False
+    negated = negated_ranges(text)
+    starts = [0, *(match.end() for match in SENTENCE_START.finditer(text))]
+    for mention in subagent_mentions(text):
+        if (
+            SUBAGENT_MODIFIER.match(text, mention.end())
+            or SUBAGENT_STRANDED.match(text, mention.end())
+            or SUBAGENT_SUBJECT_OF_BE.match(text, mention.end())
+            or any(governs(text, start, end, mention.start()) for start, end in negated)
+        ):
+            continue
+        before = text[max(start for start in starts if start <= mention.start()) : mention.start()]
+        if SUBAGENT_PASSIVE_AGENT.search(before):
+            return True
+        clause = CLAUSE_START.split(before)[-1]
+        if (
+            QUOTED_WORD.search(before)
+            or (LISTED_NOUN_BEFORE.search(before) and LISTED_NOUN_AFTER.match(text, mention.end()))
+            or SUBAGENT_PREDICATE.search(before)
+            or SUBAGENT_RELATIVE.search(clause)
+            or in_subordinate_clause(before)
+        ):
+            continue
+        return True
+    return False
+
+
+def governs(text: str, start: int, end: int, at: int) -> bool:
+    """Whether the negation whose reach negated_ranges gives as start to end governs the mention at the column: the
+    mention lies in its reach and in the stretch a comma bounds that holds the negator, as "never start a subagent", or
+    in a list item the negator heads that opens with "or" or "nor", as "do not read it, or start a subagent". "Without
+    it, start a subagent" negates only "it"."""
+    if not start <= at < end:
+        return False
+    commas = [match.end() for match in COMMA.finditer(text, start, at)]
+    return not commas or bool(LIST_ITEM_OPENING.match(text, commas[-1]))
+
+
+def in_subordinate_clause(before: str) -> bool:
+    """Whether the text after a subordinator ("if", "while", "when", ...) in `before` runs on to its end, so that what
+    follows sits in the subordinate clause, which sets a condition or a time rather than gives a task."""
+    for subordinator in SUBORDINATOR.finditer(before):
+        if AT_ONCE.match(before, max(0, subordinator.start() - 3), subordinator.end()):
+            continue
+        if SUBORDINATE_END.search(before, subordinator.end()) is None:
+            return True
+    return False
 
 
 def skill_markdown(folder: Path) -> list[tuple[Path, list[str]]]:
@@ -5798,7 +6154,7 @@ def skill_markdown(folder: Path) -> list[tuple[Path, list[str]]]:
 
 
 def prose_lines(lines: list[str]) -> list[int]:
-    """The indexes of a Markdown file's body lines outside fences."""
+    """The indexes of a Markdown file's body lines outside every code block, fenced or indented."""
     languages, _ = parse_fences(lines)
     return [index for index in range(body_start(lines), len(lines)) if languages[index] is None]
 
@@ -5956,12 +6312,14 @@ def plugin_hooks(folder: Path) -> list[tuple[Hook, str]]:
 
 
 def started_agents(folder: Path, markdown: list[tuple[Path, list[str]]]) -> list[tuple[str, Path, int, object]]:
-    """Each subagent type the skill names other than a built-in one, with where it is first named and its definition:
-    an AgentDefinition, the reason it cannot be read, or None when no definition exists."""
+    """Each subagent type the skill names other than a built-in one it defines no agent of, with where it is first
+    named and its definition: an AgentDefinition, the reason it cannot be read, or None when no definition exists. A
+    definition of a built-in type's name overrides that type, as Claude Code's sub-agents page says, so the skill
+    starts the definition."""
     definitions = defined_agents(folder)
     found: list[tuple[str, Path, int, object]] = []
     for name, (path, line) in named_agents(folder, markdown).items():
-        if name in BUILTIN_AGENTS:
+        if name in BUILTIN_AGENTS and name not in definitions:
             continue
         definition = definitions.get(name)
         found.append((name, path, line, read_agent(definition, name) if definition is not None else None))
@@ -5999,8 +6357,8 @@ def agent_lines(folder: Path) -> list[str]:
     for path, lines in markdown:
         for index in prose_lines(lines):
             text = lines[index]
-            typed = [name for name in line_agents(text, defined) if name not in BUILTIN_AGENTS]
-            if guarded and GENERAL_PURPOSE.search(text) and delegates(text) and not typed:
+            typed = [name for name in line_agents(text, defined) if name not in BUILTIN_AGENTS or name in defined]
+            if guarded and GENERAL_PURPOSE.search(text) and starts_subagent(text) and not typed:
                 output.append(f"UNGUARDED_SUBAGENT {posix(path)} {index + 1} {guarded[0]}")
     return output
 
@@ -6015,7 +6373,8 @@ def sentences(line: str) -> list[str]:
 
 
 def stated_settings(markdown: list[tuple[Path, list[str]]]) -> list[tuple[str, Path, int, str, bool]]:
-    """Each model and effort the skill's Markdown starts a subagent on: the value of a printed line it relays, or a
+    """Each model and effort the skill's Markdown starts a subagent on, in a sentence that gives a subagent a task as
+    starts_subagent reads one: the value of a printed line it relays, or a
     literal it names, as (kind, file, line, value, literal)."""
     found: list[tuple[str, Path, int, str, bool]] = []
     for path, lines in markdown:
@@ -6028,7 +6387,7 @@ def stated_settings(markdown: list[tuple[Path, list[str]]]) -> list[tuple[str, P
             for sentence in sentences(line):
                 start = line.index(sentence, end)
                 end = start + len(sentence)
-                if not DELEGATION.search(sentence):
+                if not starts_subagent(sentence):
                     continue
                 statuses = (SPAN_STATUS.match(span.text) for span in spans if start <= span.start < end)
                 for word in (match.group(1) for match in statuses if match is not None):
@@ -6037,14 +6396,12 @@ def stated_settings(markdown: list[tuple[Path, list[str]]]) -> list[tuple[str, P
                         for kind in SETTING_WORDS
                         if kind.upper() in word
                     ]
-                if START_VERB.search(sentence):
-                    found += [
-                        ("model", path, index + 1, value.casefold(), True) for value in LITERAL_MODEL.findall(sentence)
-                    ]
-                    found += [
-                        ("effort", path, index + 1, value.casefold(), True)
-                        for value in LITERAL_EFFORT.findall(sentence)
-                    ]
+                found += [
+                    ("model", path, index + 1, value.casefold(), True) for value in LITERAL_MODEL.findall(sentence)
+                ]
+                found += [
+                    ("effort", path, index + 1, value.casefold(), True) for value in LITERAL_EFFORT.findall(sentence)
+                ]
     return list(dict.fromkeys(found))
 
 
@@ -6076,7 +6433,8 @@ def json_settings(path: Path, text: str) -> SettingsRead:
         data = json_reader.loads(text)
     except json_reader.JsonRefused as exc:
         return SettingsRead([], [(path, str(exc))] if exc.repeated_key is not None else [])
-    # ValueError covers a decode error, UnicodeError, and every other refusal json_reader makes
+    # ValueError covers a decode error, UnicodeError, and every other refusal json_reader makes. The reader stops at
+    # its first refusal, so a key repeated after one of these is not reported.
     except ValueError:
         return SettingsRead([], [])
     found: list[tuple[str, Path, int, str]] = []
@@ -6112,6 +6470,9 @@ def python_settings(path: Path, text: str) -> SettingsRead:
         tree = python_reader.parse(text)
     except python_reader.CONTENT_ERRORS:
         return SettingsRead([], [])
+    # A stated limit, since no script in this source writes either: an override outside one literal is no repeat, so
+    # {**a, "model": ...}, dict(a, model=...), and a | b leave every literal value a pin, and a value set by
+    # d["model"] = ... or setdefault is not read.
     pairs: list[tuple[str, ast.expr, int]] = []
     repeats: list[tuple[int, str]] = []
     for node in ast.walk(tree):
@@ -6202,10 +6563,11 @@ def markdown_settings(path: Path, text: str) -> SettingsRead:
     reader's refusal, and one whose value the reader refuses otherwise sets nothing, and neither keeps the other key's
     pin from being read; a block the reader refuses whole sets nothing."""
     try:
-        found = frontmatter.split(text_lines(text))
+        found = frontmatter.split(frontmatter.document_lines(text))
         block = found[0] if found else []
         document = frontmatter.Frontmatter(block)
     except frontmatter.FrontmatterError:
+        # A quoted key, "model": opus, or an explicit ? model key lands here too, forms no file in this source writes.
         return SettingsRead([], [])
     # Each key read as a pin is on one line of the block, since a key written twice is a refusal instead; the opening
     # `---` is line 1, before the block. text_lines keeps no line break, so a line is matched as it is.
@@ -6341,7 +6703,7 @@ def own_needs(folder: Path) -> set[str]:
     # Read through the folder's reader, a path it refuses or a file it does not read named as required_text names one.
     text = required_text(path, SnapshotReader(folder).contents)
     try:
-        found = frontmatter.split(text_lines(text))
+        found = frontmatter.split(frontmatter.document_lines(text))
         if found is None:
             raise frontmatter.FrontmatterError("no frontmatter")
         document = frontmatter.Frontmatter(found[0])
@@ -6450,21 +6812,35 @@ FINDINGS_SUFFIX = ".findings.json"
 
 def report() -> list[str]:
     """A new owner-only folder under the temporary directory, as private_folder judges it, and the report's path in
-    it, which the agent writes the rendered report to."""
-    folder = Path(tempfile.mkdtemp(prefix="audit-skill-", dir=private_folder.temporary_directory()))
+    it, which the agent writes the rendered report to. A folder the temporary directory cannot hold, as on a full
+    disk, raises InputError naming that, never a read."""
+    try:
+        folder = Path(tempfile.mkdtemp(prefix="audit-skill-", dir=private_folder.temporary_directory()))
+    except OSError as exc:
+        raise InputError(f"cannot make the report's folder: {exc.strerror or exc}") from exc
     return [f"REPORT {posix(folder / REPORT_NAME)}"]
 
 
 def findings(report_path: Path, directory: Path, git: GitClient | None = None) -> list[str]:
     """Write the findings of the report at `report_path`, an audit of the skill folder `directory`, beside it as a
     reviewer result, and name the commit measured and the file; or name why no file is written, when the folder's
-    files are not those of a commit. Every finding is read and its line found first, whatever the checkout holds."""
+    files are not those of a commit. Every finding is read and its line found first, whatever the checkout holds. A
+    report inside a skills directory is refused before anything is removed, so the findings file an earlier run left
+    beside it stays."""
     holding = skills_directory_holding(report_path)
     if holding is not None:
         raise InputError(
             f"{posix(report_path)} lies inside the skills directory {posix(holding)}; write the report "
             "where REPORT names"
         )
+    target = report_path.with_name(report_path.name.removesuffix(".md") + FINDINGS_SUFFIX)
+    # A findings file an earlier run left holds no finding of this report, so it goes before anything else is read,
+    # and a run that writes none, or fails, leaves none for a later reader to take as this report's.
+    try:
+        target.unlink(missing_ok=True)
+    except OSError as error:
+        reason = error.strerror or error
+        raise InputError(f"cannot remove the earlier findings file {posix(target)}: {reason}") from error
     try:
         found = audit_findings.read_report(require_text(report_path))
     except audit_findings.ReportError as error:
@@ -6495,8 +6871,10 @@ def findings(report_path: Path, directory: Path, git: GitClient | None = None) -
         audit_findings.validate(result, commit)
     except audit_findings.ReportError as error:
         raise InputError(str(error)) from error
-    target = report_path.with_name(report_path.name.removesuffix(".md") + FINDINGS_SUFFIX)
-    json_writer.write(target, result, indent=2)
+    try:
+        json_writer.write(target, result, indent=2)
+    except OSError as exc:  # a write of the file or its temporary copy that failed, as on a full disk
+        raise InputError(f"cannot write the findings file: {exc.strerror or exc}") from exc
     return [*lines, f"FINDINGS {posix(target)} {len(found)}"]
 
 
@@ -6557,7 +6935,7 @@ def main(arguments: list[str] | None = None) -> int:
             output = findings(given_path(args.report), given_path(args.directory))
         else:
             output = scan([given_path(path) for path in args.paths])
-    except InputError as exc:
+    except (InputError, frontmatter.FrontmatterError) as exc:
         print(single_line(f"FAILED {exc}"))
         return 1
     except TreeRefused as exc:

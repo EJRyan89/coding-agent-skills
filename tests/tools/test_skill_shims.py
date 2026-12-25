@@ -116,6 +116,32 @@ class SkillShimsTestCase(unittest.TestCase):
         self.assertEqual(SHIM.encode("utf-8"), (self.root / SHIM_PATH).read_bytes())
         self.assertFalse(target.exists())
 
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
+    def test_a_shim_that_is_a_link_to_a_file_is_written_in_the_links_place_never_through_it(self) -> None:
+        target = self.root.parent / "elsewhere" / "SKILL.md"
+        target.parent.mkdir()
+        target.write_text("outside\n", encoding="utf-8")
+        (self.root / SHIM_PATH).parent.mkdir(parents=True)
+        (self.root / SHIM_PATH).symlink_to(target)
+        self.assertEqual((0, f"WROTE {SHIM_PATH.as_posix()}\n"), self.run_main("--write"))
+        self.assertFalse((self.root / SHIM_PATH).is_symlink())
+        self.assertEqual(SHIM.encode("utf-8"), (self.root / SHIM_PATH).read_bytes())
+        self.assertEqual("outside\n", target.read_text(encoding="utf-8"))
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_link_at_a_folder_on_the_way_to_a_shim_fails_the_run_and_nothing_is_written_through_it(self) -> None:
+        elsewhere = self.root.parent / "elsewhere"
+        elsewhere.mkdir()
+        (self.root / ".agents").symlink_to(elsewhere, target_is_directory=True)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            self.assertEqual((2, ""), self.run_main("--write"))
+        self.assertEqual(
+            f"FAILED {self.root / '.agents'} is a link, which a write of a tracked file never goes through\n",
+            errors.getvalue(),
+        )
+        self.assertEqual([], list(elsewhere.rglob("*")))
+
     def test_a_frontmatter_change_makes_the_shim_stale_until_written_again(self) -> None:
         self.write(SHIM_PATH.as_posix(), SHIM)
         self.write(".claude/skills/widget-check/SKILL.md", SKILL.replace("Use it when asked.", "Use it often."))
@@ -152,6 +178,22 @@ class SkillShimsTestCase(unittest.TestCase):
         self.write(".claude/skills/widget-check/SKILL.md", "---\nname: widget-check\n\n# Never closed\n")
         self.assertEqual(
             (1, "STALE .claude/skills/widget-check/SKILL.md has no closed frontmatter for its shim to carry\n"),
+            self.run_main("--write"),
+        )
+        self.assertFalse((self.root / SHIM_PATH).exists())
+
+    def test_a_skill_whose_frontmatter_line_a_lone_cr_ends_is_named_by_the_refusal_and_gets_no_shim(self) -> None:
+        # Codex reads the shim's frontmatter, which it would find none of, so the refusal names the line, never "no
+        # closed frontmatter".
+        skill = self.root / ".claude/skills/widget-check/SKILL.md"
+        skill.write_bytes(b"---\nname: widget-check\rdescription: Check widgets.\n---\n\nBody.\n")
+        self.assertEqual(
+            (
+                1,
+                "STALE .claude/skills/widget-check/SKILL.md has frontmatter its shim cannot carry: frontmatter line 2 "
+                "ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or "
+                "CRLF\n",
+            ),
             self.run_main("--write"),
         )
         self.assertFalse((self.root / SHIM_PATH).exists())

@@ -96,6 +96,12 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import collections
 import dataclasses
@@ -103,15 +109,12 @@ import errno
 import functools
 import os
 import re
-import sys
 from dataclasses import dataclass
-from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import atomic_file
 import file_presence
-from console import run_main
 from flat_text import flat_text
 from git_client import GitClient, GitError, GitResult, nul_records, output_lines
 from github_client import GitHubClient, GitHubError, subprocess_runner
@@ -133,6 +136,11 @@ from release_tags import is_release_tag, last_release
 from text_lines import LINE_BREAK, lines_and_breaks
 from whole_number import read as read_whole_number
 
+# Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
+# file, with why.
+TRACKED_WRITES_ALLOWED = {
+    "open": "reads an issue's open attribute, its state, which write_nodes takes for the open method passed as a value",
+}
 # Readers of one line's code spans, each on a unit read alone or a line its own walk read as prose, where
 # markdown_sections' prose_code_spans, the one reader of a document's spans, gives no column or masked line.
 LANGUAGE_READER_ALLOWED = {
@@ -948,7 +956,8 @@ def main(argv: list[str] | None = None, root: Path = REPOSITORY_ROOT, client: Gi
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
     try:
-        path.write_text(updated, encoding="utf-8", newline="\n")
+        # In the place of a link at the notes, never through it; a link at a folder on the way raises OSError.
+        atomic_file.replace_tracked(root, Path(UPGRADE_NOTES), updated)
     except OSError as error:
         print(f"ERROR: cannot write {UPGRADE_NOTES}: {error}", file=sys.stderr)
         return 2

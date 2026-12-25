@@ -52,6 +52,14 @@ def test_each_github_com_form_names_its_repository_as_written(url: str, expected
         "https://github.com/owner",
         "github.com/owner/repo",
         "C:/remotes/repo.git",
+        # Hosts of their own, which Unicode case folding reads as github.com: a dotless i and a dotted capital I.
+        "https://g\u0131thub.com/owner/repo",
+        "https://G\u0130THUB.com/owner/repo",
+        "git@g\u0131thub.com:owner/repo.git",
+        "ssh://git@g\u0131thub.com/owner/repo",
+        # Names no GitHub repository has: a Kelvin sign and a long s.
+        "https://github.com/\u212ade/repo",
+        "https://github.com/owner/repo\u017f",
         pytest.param("", id="empty"),
     ],
 )

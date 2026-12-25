@@ -56,6 +56,7 @@ conditions = module_at(REPOSITORY_SKILLS / "review-repository" / "scripts" / "co
 pull_request = module_at(REPOSITORY_SKILLS / "implement-change" / "scripts" / "pull_request.py")
 untested_functions = module_at(REPOSITORY_SKILLS / "review-repository" / "scripts" / "untested_functions.py")
 shepherd = module_at(REPOSITORY_SKILLS / "shepherd-pull-requests" / "scripts" / "shepherd_pull_requests.py")
+pull_request_base = module_at(REPOSITORY / "tests" / "pull_request_base.py")
 
 GUIDANCE_SUBJECTS = [*RUNTIMES, PYTHON_SUBJECT]
 GUIDANCE = (REPOSITORY / GUIDANCE_PATH).read_bytes()
@@ -183,6 +184,14 @@ def _mutation_leg(path: Path) -> object:
     return mutation_gate.read_leg(path, selected, mutation_gate.WINDOWS_LEG)
 
 
+def _base_pull_request(path: Path) -> object:
+    return pull_request_base.pull_request({"GITHUB_EVENT_PATH": str(path)})
+
+
+def _mutation_merge_train(path: Path) -> str:
+    return mutation_gate.merge_train({"GITHUB_EVENT_PATH": str(path)})
+
+
 def _mutation_selection(path: Path) -> None:
     path.with_name(mutation_gate.MUTANTS_FILE).write_text(json.dumps(MUTATION_SELECTION), encoding="utf-8")
 
@@ -290,8 +299,8 @@ SHEPHERD_CHECK_URL = json.loads(SHEPHERD_PULL)["statusCheckRollup"][0]["detailsU
 
 
 SHEPHERD_UNREAD = (
-    "the shepherd reads a file's path, a check's kind, name, workflow, state, start, and run, and whether auto-merge "
-    "is requested, never this field"
+    "the shepherd reads a file's path and kind of change, a check's kind, name, workflow, state, start, and run, and "
+    "whether auto-merge is requested, never this field"
 )
 SHEPHERD_JOB_UNREAD = (
     "the judgment reads a run's head, attempt, conclusion, and jobs, a job's name, conclusion, id, and steps, and a "
@@ -499,10 +508,22 @@ def _github_releases(path: Path) -> object:
     )
 
 
+# A merge train's squash message: its title, then its body, which lists what it landed.
+TRAIN_MESSAGE = (
+    b"chore: merge train 3: land #7 and #8 (#9)\n\nTwo pull requests.\n\n## Changes\n\n"
+    b"- example/project#7 at `0123abcd`:\nfix: read the limit\n- example/project#8 at `4567cdef`: docs: a page\n"
+)
+
+
 def _briefs_marker(path: Path) -> object:
     if not audit_repository.names_directory(path, Path("briefs")):
         raise Refused("the marker does not name the briefs directory")
     return True
+
+
+def _train_members(path: Path) -> object:
+    title, _, body = text_of(path).partition("\n\n")
+    return audit_repository.train_members(title, body)
 
 
 def _frontmatter_value(path: Path) -> object:
@@ -547,6 +568,15 @@ READERS = [
         (audit_repository.AuditError,),
     ),
     Reader(
+        "audit_repository.train_members",
+        "text",
+        TRAIN_MESSAGE,
+        _train_members,
+        (audit_repository.AuditError, NotText),
+        accepts={"nul_bytes": "git refuses a commit message holding a NUL, so none reaches the reader"},
+        number=lambda digits: TRAIN_MESSAGE.replace(b"#7", b"#" + digits),
+    ),
+    Reader(
         "audit_repository.supported_runtimes",
         "text",
         b'RUNTIMES = ("claude-code",)\nRUNTIME_TITLES = {"claude-code": "Claude Code"}\n',
@@ -567,7 +597,8 @@ READERS = [
     Reader(
         "job_selection.job_seconds",
         "json",
-        b'{"runs": [1], "seconds": {"Linux": {"job": 1.5}, "Windows": {"job": 2.5}, "macOS": {"job": 2.0}}}',
+        b'{"runs": [1], "seconds": {"Linux": {"job": 1.5}, "Windows": {"job": 2.5}, "macOS": {"job": 2.0}}, '
+        b'"slowest_shards": {"Linux": {}, "Windows": {"job": 1.5}, "macOS": {}}}',
         job_seconds,
         (ValueError,),
     ),
@@ -665,7 +696,6 @@ READERS = [
             for field in (
                 "files.0.additions",
                 "files.0.deletions",
-                "files.0.changeType",
                 "autoMergeRequest.authorEmail",
                 "autoMergeRequest.commitBody",
                 "autoMergeRequest.commitHeadline",
@@ -743,12 +773,46 @@ READERS = [
         filename=mutation_gate.VERDICT_FILE,
     ),
     Reader(
+        "tests.pull_request_base.pull_request",
+        "json",
+        json.dumps(
+            {
+                "action": "edited",
+                "pull_request": {"number": 7, "head": {"sha": "0123456789abcdef0123456789abcdef01234567"}},
+                "repository": {"full_name": "example/project"},
+            }
+        ).encode(),
+        _base_pull_request,
+        (pull_request_base.CheckError,),
+        filename="event.json",
+    ),
+    Reader(
         "tools.mutation_gate.read_selection",
         "json",
         json.dumps(MUTATION_SELECTION).encode(),
         mutation_gate.read_selection,
         (mutation_gate.RecordError,),
         filename=mutation_gate.MUTANTS_FILE,
+    ),
+    Reader(
+        "tools.mutation_gate.merge_train",
+        "json",
+        json.dumps(
+            {
+                "action": "ready_for_review",
+                "pull_request": {
+                    "head": {"ref": "chore/merge-train-3", "repo": {"full_name": "example/project"}},
+                    "base": {"repo": {"full_name": "example/project"}},
+                },
+            }
+        ).encode(),
+        _mutation_merge_train,
+        (mutation_gate.RecordError,),
+        filename="event.json",
+        accepts={
+            "wrong_type:action": "the select step reads the head branch alone; the workflow's conditions read the "
+            "action, as GitHub names it"
+        },
     ),
     Reader(
         "tools.plugin_build.load_catalogue",

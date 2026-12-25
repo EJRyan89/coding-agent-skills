@@ -51,14 +51,18 @@ a worktree is retired.
 ## Validation
 
 Validation is continuous integration's job: the `Validation` check runs `python -B tests/run_validation.py`, split
-across its Windows legs, its Linux legs, and its macOS legs, in full on every push and on every pull request that is not
-documentation-only. A documentation-only pull request runs the subset the runner selects (the policy checks, the suites
-that name a changed file, and, when a changed file is Markdown, the Markdown fence checks), and a pull request merges
-only when the check passes on every platform. The `Pull request title and body` check, which
+across its Windows legs and its Linux legs, and on a merge train, a push to `main`, the weekly schedule, and a dispatch
+its macOS legs too, in full on every push and on every pull request that is not documentation-only. A
+documentation-only pull request runs the subset the runner selects (the policy checks, the suites that name a changed
+file, and, when a changed file is Markdown, the Markdown fence checks), and a pull request merges only when the check
+passes on each platform its run covers. A pull request's own run skips the macOS legs, so its macOS coverage comes from
+its merge train's run: a break on macOS alone fails the train, and is found by bisecting the train's members, never on
+`main`. The `Pull request title and body` check, which
 `.github/workflows/pull-request-text.yml` runs on each event that changes the title or the body and on each push, is
 required beside it: it runs the checks step 4 below names, on the text its own event carries, and the legs leave
-those checks out with `--no-pr-checks`, so an edit of the text never reruns them. An edit that changes the pull
-request's base fails it until a push, or closing and reopening the pull request, runs both again.
+those checks out with `--no-pr-checks`, so an edit of the text never reruns them. A change of the pull request's base
+fails it, on that edit and on every later run, until a push, or closing and reopening the pull request, runs
+Validation against the new base.
 
 Locally, while the change takes shape, run what it directly touches:
 
@@ -83,9 +87,10 @@ Locally, while the change takes shape, run what it directly touches:
    lists. That covers ejryan89-skill-core's `scripts/` and a `tools/` module whose suite reaches a name the module
    stops exporting. The strict runs are the ones continuous integration fails, so run that line rather than `mypy` on
    a file or the roots together.
-4. Once the title and the body are written, the checks that read them, and only those. Given without `-k`,
-   `--changed`, `--full`, or `--shard`, `--pr-title` and `--pr-body` limit the run to the pull-request checks, the policy classes
-   `PULL_REQUEST_POLICIES` in `tests/run_validation.py` collects, start no suite, and say so:
+4. Once the title and the body are written, the checks that read them, and only those. Given with none of the options
+   that select jobs or a leg, which `pull_request_only` in `tests/run_validation.py` names, `--pr-title` and `--pr-body`
+   limit the run to the pull-request checks, the policy classes `PULL_REQUEST_POLICIES` in `tests/run_validation.py`
+   collects, start no suite, and say so:
 
 ```powershell
 python -B tests/run_validation.py --pr-title '<title file>' --pr-body '<body file>'
@@ -101,8 +106,10 @@ a call of `os.mkfifo`, fails on macOS and Linux too, and prints `READY` only whe
 than `PRE_PUSH_WIDE_SHARE` in `tests/validation/job_selection.py` of the recorded seconds of every job; such a selection
 comes close to a full run, which no session runs locally. For a wide change it runs the policy checks, the static checks
 of each kind of file changed, and the suites that read or run a changed file (a changed suite, one that imports a
-changed module itself or names a changed file, and the suites `CHANGE_REACHES` adds for it, such as the fault corpus
-for a Python file, but for the near-full runs `PRE_PUSH_LEFT_OUT` names, the deployer's suites and every Python suite),
+changed module itself or names a changed file, one in the changed module's own skill `scripts/` that imports it through
+other modules of that folder, and the suites `CHANGE_REACHES` adds for it, such as the fault corpus for a Python file,
+but for the near-full runs `PRE_PUSH_LEFT_OUT` names, the deployer's suites and every Python suite; a suite that reaches
+a changed module only through another skill's modules is left to continuous integration),
 on at most `PRE_PUSH_WORKERS` workers, names each, and leaves the rest to continuous integration. When it cannot tell
 the files changed since the base, it refuses with exit 2 and names the base to fetch, rather than run every suite. The
 mutation gate's reach leaves out the whole-tree suites (`WHOLE_TREE_SUITES` in `tests/validation/job_selection.py`)
@@ -134,7 +141,7 @@ directly or through others, one that names a changed file or such an importer, o
 changed file sits in, and the suites `CHANGE_REACHES` in `tests/validation/job_selection.py` adds, such as the
 deployer's rendering suite for a change under `skills/` and the suites that read the floors for a change to a tool
 floor, and the suites that read the whole tree by a walk or a glob, such as the review routing suite for any change,
-the cross-skill suite for a skill's `SKILL.md`, an agent, a skill's metadata, or a validation policy, audit-skill's
+the cross-skill suite for a skill's `SKILL.md`, an agent, a skill's metadata, or a validation policy or program under `tests/`, audit-skill's
 source-tree suite for any file of a shipped or repository skill, a skill's metadata, an agent, or a runtime prompt
 sample under `docs/runtime-prompts/`, and the
 malformed-input reader and refusal scans for a Python module in a folder they scan, and its change-places scan
@@ -218,11 +225,12 @@ the rules validation enforces.
 
 The `Mutation gate` job of the `Mutation` workflow is not a required check, and it runs once a pull request is ready,
 never on a push to it: when the pull request opens or reopens other than as a draft, and when a draft is marked ready,
-as [Pull requests](#pull-requests) says. A draft's opening starts none of its jobs. To run it again on a later head,
-mark the pull request a draft and ready again; re-running a run's jobs replays its event, and so tests the commit
-that run tested. Its summary ends by naming the pull request's head it tested, merged into the base as the commit
-the run checked out, and GitHub shows the run's checks on that head alone, so after a later push the summary is the
-record of the head it names, not of the new one. It mutates
+as [Pull requests](#pull-requests) says. A draft's opening starts none of its jobs. Closing or merging a pull request
+cancels its run, and a merge train's run makes no mutants, since each of its members had its own gate. To run it
+again on a later head, mark the pull request a draft and ready again; re-running a run's jobs replays its event, and so
+tests the commit that run tested. Its summary ends by naming the pull request's head it tested, merged into the base
+as the commit the run checked out, and GitHub shows the run's checks on that head alone, so after a later push the
+summary is the record of the head it names, not of the new one. It mutates
 the lines the pull request adds or changes in each Python module under `deployer/`, `tools/`, a skill's `scripts/`, or a
 repository skill's `scripts/`, and in each validation policy directly under `tests/validation/`, whose fixture suite
 `tests/validation/test_<module>.py` reaches it, and in each validation program directly under `tests/`, such as
@@ -341,7 +349,7 @@ pull request body (the Versioning section of [releasing.md](releasing.md) holds 
   manifest format;
 - a skill directory name under `skills/`, or a shipped skill's arguments, status lines, or exit codes, named as the
   `Contract:` field in [upgrade-notes.md](upgrade-notes.md) says;
-- a tool floor in `deployer/tools.py`: `MINIMUM_PYTHON`, or a tool's `minimum`.
+- a tool floor in `deployer/tools.py`: `MINIMUM_PYTHON`, which it imports from ejryan89-skill-core's `python_floor.py`, or a tool's `minimum`.
 - a provider-specific PDF tool floor in `skills/ejryan89-skill-core/scripts/pdf_tool.py`, referenced by the catalogue's
   `provider_minimum`, so a change to one changes the pdftotext floor in `deployer/tools.py` too, and the entry names
   both.

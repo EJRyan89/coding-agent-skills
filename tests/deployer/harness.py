@@ -290,6 +290,18 @@ def install_entry(item: str, staged_hash: str, root: str = "") -> dict[str, Any]
     }
 
 
+def delete_entry(item: str, files: dict[str, str], at: str = "", root: str = "") -> dict[str, Any]:
+    """The journal entry a run writes before it renames a copy of item it judged its own to its deletion name `at`,
+    by default .<item>.deploying-del, with each file's hash by its relative path."""
+    return {
+        "op": "delete",
+        **({"root": root} if root else {}),
+        "item": item,
+        "at": at or f".{item}.deploying-del",
+        "files": files,
+    }
+
+
 def probe_returning(alive: bool, start_time: int | None) -> Callable[[int], platform_support.ProcessStatus]:
     """A process probe that reports every lock holder alive or gone, with this start time."""
     return lambda pid: platform_support.ProcessStatus(alive, start_time)

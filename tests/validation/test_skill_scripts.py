@@ -1876,6 +1876,8 @@ class SkillScriptsFixtures(unittest.TestCase):
             "elsewhere.sh": 'echo x > "$HOME/tmp/x"\nmkdir ./tmp "$OUT"/tmp "${A}"/tmp',
             "literal.ps1": "[Environment]::GetEnvironmentVariable('HOME', 'User')\n$env:HOME\nGet-Item Env:PATH",
             "comment.ps1": "Write-Output 'x' # $env:TEMP /tmp",
+            # A name that starts outside ASCII is a literal name too.
+            "named.ps1": "$env:\u00d6DEME\n$env:\u0130PTAL",
             "relative.py": "open('tmp/x', 'w')",
             "environment.py": "import subprocess\nsubprocess.run(['echo'], env={'TMPDIR': '/tmp'})",
             "looped.py": "async def run(loop):\n    await loop.subprocess_exec(object, 'echo', 'hi')",
@@ -2191,7 +2193,11 @@ class SkillScriptsFixtures(unittest.TestCase):
                 'subprocess.check_output("gh")\n'
                 'client.run(["fetch", "--all"])\n'
                 'which("gh")\n'
-                'print(["github", "gitlab"])\n',
+                'print(["github", "gitlab"])\n'
+                'subprocess.run(["git-fetch", "--all"])\n'
+                'subprocess.run("git-status --short", shell=True)\n'
+                'print(["git-", "gitk"])\n'
+                'subprocess.run(["Git", "fetch"])\n',
                 encoding="utf-8",
             )
             (scripts / "nested" / "helper.py").write_text('run(["git", "status"])\n', encoding="utf-8")
@@ -2215,8 +2221,19 @@ class SkillScriptsFixtures(unittest.TestCase):
                     f"skills/alpha/scripts/tool.py:3 runs gh itself; {gh}; see {doc}",
                     f"skills/alpha/scripts/tool.py:4 runs git itself; {git}; see {doc}",
                     f"skills/alpha/scripts/tool.py:5 runs gh itself; {gh}; see {doc}",
+                    # git runs its dashed program, git-<name>, as `git <name>`.
+                    f"skills/alpha/scripts/tool.py:9 runs git itself; {git}; see {doc}",
+                    f"skills/alpha/scripts/tool.py:10 runs git itself; {git}; see {doc}",
                 ],
                 client_command_problems(mark_skills(root)),
+            )
+            # A stated limit: git in another case, as `Git` on line 12, is not read as git here; it is no declared
+            # tool, so the command policy refuses it.
+            (root / "deploy-meta").mkdir()
+            (root / "deploy-meta" / "alpha.json").write_text(json.dumps({"tools": ["git", "gh"]}), encoding="utf-8")
+            self.assertIn(
+                f"skill alpha runs Git, which a standard install lacks; see {COMMANDS_DOC}",
+                skill_command_problems(root, {"git", "gh"}, set()),
             )
 
     def test_client_command_policy_resolves_aliases_imported_runners_and_bound_names(self) -> None:
@@ -3468,6 +3485,13 @@ CHECKER_ROWS: dict[str, tuple[str, str | None]] = {
         "import subprocess\n\ndef run(lint, p):\n    subprocess.run([lint.binary, p])\n",
         UNREAD,
     ),
+    # The known-failure job's program, and any other program directly under tests/, runs in Validation as the runner
+    # does, so a checker it starts, or a program it names in a form the reader cannot read, is refused the same way.
+    "tests/known_failure_issues.py": (
+        "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n",
+        f"starts ruff {STARTS_OUTSIDE}",
+    ),
+    "tests/new_program.py": ("import subprocess\n\ndef run(program):\n    subprocess.run([program])\n", UNREAD),
     "tools/environment_unpassed.py": (
         "from deployer import platform_support, render\n\n"
         "def run(p):\n    environment = render.SHELLCHECK_ENVIRONMENT\n    platform_support.run_tool(['git', p])\n",
@@ -3594,6 +3618,22 @@ CHECKER_ROWS: dict[str, tuple[str, str | None]] = {
     "tests/validation/test_expected.py": (
         "import subprocess\n\ndef test_it():\n    subprocess.run(['shellcheck', 'x.sh'])\n",
         "no Python module was read, so the checker command policy could not judge anything",
+    ),
+    # A suite, a suite's helper below tests/, and a fixture are not programs Validation runs.
+    "tests/test_program.py": (
+        "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n\n"
+        "def run(program):\n    subprocess.run([program])\n",
+        None,
+    ),
+    "tests/support/helper.py": (
+        "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n\n"
+        "def run(program):\n    subprocess.run([program])\n",
+        None,
+    ),
+    "tests/fixtures/sample/program.py": (
+        "import subprocess\n\nsubprocess.run(['ruff', 'check', '.'])\n\n"
+        "def run(program):\n    subprocess.run([program])\n",
+        None,
     ),
 }
 

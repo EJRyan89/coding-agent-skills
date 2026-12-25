@@ -35,20 +35,22 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import hashlib
 import re
-import sys
-from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import atomic_file
 import file_presence
 import json_writer
-from console import run_main
 from flat_text import flat_text
 from path_containment import resolved_path
 from release_tags import is_release_tag
@@ -59,6 +61,12 @@ from tools import plugin_build
 from tools.checkout import ROOT_HELP, checkout_root
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+# Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
+# file, with why.
+TRACKED_WRITES_ALLOWED = {
+    "atomic_file.TRACKED_FILE_MODE": "writes the marketplace through json_writer.write after read_marketplace refuses "
+    "a link at the marketplace or at its folder",
+}
 # A release asset's URL: the repository's, its tag, and the archive's file name.
 ASSET = re.compile(r"^(?P<repository>https://\S+?)/releases/download/(?P<tag>[^/]+)/(?P<file>[^/]+)\.zip$")
 

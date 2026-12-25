@@ -50,19 +50,21 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import failed_kind, run_main
+
 import argparse
 import hashlib
 import re
 import stat
-import sys
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
 from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from skill_roots import sibling_scripts
 
@@ -76,7 +78,6 @@ import folder_walk
 import json_reader
 import json_writer
 from audit_ai_config import CLAUDE_HOOKS
-from console import failed_kind, run_main
 from git_client import GitClient, GitError
 from link_probe import is_link_or_junction
 from markdown_sections import document_headings, find_fences
@@ -242,6 +243,7 @@ RULE_SOURCES = (
     "claude-skills",
     "agents-skills",
     "github-skills",
+    "copilot-skills",
     "claude-settings",
     "mcp",
 )
@@ -379,16 +381,20 @@ WORD_CHARACTER = "[0-9A-Za-z_]"
 
 
 def read_terms(path: Path, unscanned: str) -> list[str]:
-    """The private terms, one a line at LF, CRLF, or CR, each without the whitespace around it, blank lines aside.
-    A list that is missing or unreadable stops the run, and so do a list holding no term, whose scan would check
-    nothing; one that starts with a byte-order mark, which `str.strip` keeps, so the mark would be read as part of the
-    first term, or as a term of its own, and match nothing, as `git grep -f` would read it too; and anything but a
-    regular file at `path`, such as a folder or a FIFO, whose read would block until a writer came, refused by its kind
-    before anything opens it. A missing list's refusal and one with no term's end with `unscanned`, what the caller
-    leaves undone without the scan, such as PROFILE_UNSCANNED. A mark anywhere else, as one a list joined from files
-    that each start with one holds at the start of a later line, is refused too, since it would be read as part of
-    that line's term. tools/private_scan.py reads the list through it too, so the release procedure's scan and the
-    probe read and refuse a list alike."""
+    """The private terms of the list at `path`, as `numbered_terms` reads and refuses it."""
+    return [term for _, term in numbered_terms(path, unscanned)]
+
+
+def numbered_terms(path: Path, unscanned: str) -> list[tuple[int, str]]:
+    """The private terms, one a line at LF, CRLF, or CR, each without the whitespace around it and with its line's
+    number, blank lines aside. A list that is missing or unreadable stops the run, and so do a list holding no term,
+    whose scan would check nothing; one that starts with a byte-order mark, which `str.strip` keeps, so the mark
+    would be read as part of the first term, or as a term of its own, and match nothing, as `git grep -f` would read
+    it too; and anything but a regular file at `path`, such as a folder or a FIFO, whose read would block until a
+    writer came, refused by its kind before anything opens it. A missing list's refusal and one with no term's end
+    with `unscanned`, what the caller leaves undone without the scan, such as PROFILE_UNSCANNED. A mark anywhere
+    else, as one a list joined from files that each start with one holds at the start of a later line, is refused
+    too, since it would be read as part of that line's term."""
     try:
         if not file_presence.is_present(path):
             raise ProbeError(f"no private-term list at {path}; {unscanned}")
@@ -408,7 +414,7 @@ def read_terms(path: Path, unscanned: str) -> list[str]:
             f"the private-term list at {path} holds a byte-order mark on line {marked}, which the scan would read as"
             " part of that line's term; save it without one"
         )
-    terms = [term for term in (line.strip() for line in text_lines(text)) if term]
+    terms = [(number, term) for number, line in enumerate(text_lines(text), 1) if (term := line.strip())]
     if not terms:
         raise ProbeError(f"the private-term list at {path} holds no term; {unscanned}")
     return terms
@@ -491,7 +497,12 @@ RULE_NAMES: dict[str, str] = {
     "AGENTS.override.md": "AGENTS.md",
 }
 # The skills folders, by the folder above `skills`, each holding a skill's SKILL.md one folder down.
-SKILL_FOLDERS: dict[str, str] = {".claude": "claude-skills", ".agents": "agents-skills", ".github": "github-skills"}
+SKILL_FOLDERS: dict[str, str] = {
+    ".claude": "claude-skills",
+    ".agents": "agents-skills",
+    ".github": "github-skills",
+    ".copilot": "copilot-skills",
+}
 
 
 def opened_as(root: Path, parts: Sequence[str], names: Sequence[str]) -> bool:

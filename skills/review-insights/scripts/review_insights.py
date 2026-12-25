@@ -57,20 +57,22 @@ acceptance shows without anyone flagging.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import hashlib
 import os
 import re
-import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
 from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 from skill_roots import sibling_scripts
 
@@ -83,7 +85,6 @@ import review_signals
 import review_synthesis as synthesis_stage
 import whole_number
 from atomic_file import is_read_only, refusal_reason_when_replaced, refuse_uncreatable
-from console import run_main
 from flat_text import flat_text, single_line
 from git_client import GitClient, GitError
 from markdown_literal import markdown_line
@@ -108,6 +109,7 @@ from review_flags import (
     refuse_in_skills_directory,
     refuse_read_only,
     resolve_flag,
+    store_lock,
 )
 from review_io import PersistenceError, ResourceLock, atomic_write_text, read_json
 from review_records import (
@@ -1474,6 +1476,10 @@ def synthesize(
             context = synthesis_stage.load_context(synthesis)
         except PersistenceError as exc:
             raise InsightError(f"Cannot read the synthesis result: {exc}") from exc
+        # The agent read the prompt and input copy in its run, so a result is refused, before any claim is spent, once
+        # either differs from what report staged.
+        if (changed := synthesis_stage.staged_run_changed(synthesis)) is not None:
+            raise InsightError(changed)
         if guarded and not check:
             # The attempt the guard claimed is judged once: spent before the result is read, so a refusal from here on,
             # whatever its cause, leaves a rerun to claim the next attempt as a fresh agent.
@@ -1620,10 +1626,14 @@ def _refuse_store_with_open(flags: list[str], services: Services) -> None:
 
 
 def _refuse_unchangeable_store(services: Services) -> None:
-    """Refuse a flag store inside a skills directory, read-only, or in a folder that takes no new file."""
+    """Refuse a flag store inside a skills directory, read-only, in a folder that takes no new file, or whose lock
+    cannot be taken now: the lock is taken and let go at once, so a lock folder that takes no new file, or a held file
+    that does not open for writing, is refused before the decision is written, not only once its flags are resolved."""
     refuse_in_skills_directory(services.flags_path())
     refuse_read_only(services.flags_path())
     refuse_uncreatable_target(services.flags_path())
+    with store_lock(services.flags_path()):
+        pass
 
 
 def _open_flags(flag_ids: list[str], services: Services) -> tuple[list[str], list[str]]:

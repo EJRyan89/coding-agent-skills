@@ -91,6 +91,20 @@ and actual skill or agent selection remain manual verification items. Copilot co
 review's documented PR-head loading is reported as a trust warning, but the audit
 cannot determine what a particular historical review actually loaded.
 
+What check 14 of `audit-policy.md`, on Copilot CLI's repository hooks, does not judge: whether a
+matcher other than `*` or `**` is a valid regular expression, since the page does not name the
+dialect; whether the cloud agent fires a hook's event, or its firewall allows the host of an
+`http` hook's URL, which an administrator sets; the types of the fields a hook does not need,
+such as `args`, `cwd`, `env`, and `headers`; and the hooks of `.claude/settings.json`, which
+Copilot CLI reads too but which are judged as Claude Code's alone, since the page does not say
+how Copilot CLI reads their matcher groups.
+
+The other settings of `.github/copilot/settings.json`, the personal
+`.github/copilot/settings.local.json`, hooks included, Copilot CLI's language servers in
+`.github/lsp.json`, its extensions in `.github/extensions`, and the MCP servers of a project
+`.copilot` folder are inventoried, but no check reads what they hold: a malformed
+language-server or `.copilot/mcp-config.json` file passes without a finding.
+
 ## Frontmatter is read as simple YAML
 
 Skill and agent frontmatter is read line by line so that each finding names its line. Quoted scalars, lists, block
@@ -98,7 +112,7 @@ scalars, and scalars continued on indented lines are read as YAML reads them, th
 except a block scalar with an explicit indentation indicator or a folded block scalar with more-indented lines, which
 the shared reader refuses and the engine reads itself. A nested mapping such as the Agent Skills specification's
 `metadata` is accepted without checking its entries. Values are text without YAML type resolution, so a quoted
-`"true"` counts as a boolean. A one-line plain value is kept as written, from after the spaces and tabs that follow
+`"true"` counts as a boolean, except an unquoted null, `~` or `null`, which is no value. A one-line plain value is kept as written, from after the spaces and tabs that follow
 its key, without the trailing ` # comment` YAML ends it at, even one YAML would refuse, such as `*bold* text`; a value
 that opens with another blank, such as U+00A0, keeps it and any `#` after it as text, as YAML reads them. A flow list
 the shared reader cannot read, such as `[pr-number] [priority]`, is kept as text. A double-quoted value with an escape JSON lacks, such as `\x41`, is

@@ -221,7 +221,7 @@ class ReaderOutputsTest(unittest.TestCase):
 
     def test_a_record_that_cannot_be_written_fails(self) -> None:
         with (
-            mock.patch.object(atomic_file, "replace_text", side_effect=PermissionError("read-only")),
+            mock.patch.object(atomic_file, "replace_bytes", side_effect=PermissionError("read-only")),
             self.assertRaisesRegex(OutputError, "cannot write tests/fixtures/reader-outputs/alpha.read.txt"),
         ):
             reader_outputs.write(self.root, (entry(),))
@@ -262,6 +262,36 @@ class MainTest(unittest.TestCase):
             self.run_main("--write"),
         )
         self.assertEqual((0, "", ""), self.run_main())
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_link_at_the_records_folder_exits_2_and_nothing_is_written_or_removed_through_it(self) -> None:
+        # The records' folder, moved out of the checkout with the forms it holds, and linked in its place.
+        elsewhere = self.root.parent / f"{self.root.name}-elsewhere"
+        records = self.root / RECORD.parent
+        records.rename(elsewhere)
+        self.addCleanup(shutil.rmtree, elsewhere)
+        (elsewhere / "extra.json").write_text("{}", encoding="utf-8")
+        records.symlink_to(elsewhere, target_is_directory=True)
+        code, out, err = self.run_main("--write")
+        refusal = f"{records} is a link, which a write of a tracked file never goes through"
+        self.assertEqual((2, "", f"FAILED cannot write {RECORD.as_posix()}: {refusal}\n"), (code, out, err))
+        self.assertEqual(["extra.json", "forms"], sorted(path.name for path in elsewhere.iterdir()))
+
+    def test_a_link_at_the_records_folder_refuses_the_removal_of_a_stale_record_through_it(self) -> None:
+        # Every record current, so the write loop writes nothing, and one stale record left to remove: the removal,
+        # not a write, meets the link.
+        self.assertEqual(0, self.run_main("--write")[0])
+        elsewhere = self.root.parent / f"{self.root.name}-elsewhere"
+        records = self.root / RECORD.parent
+        records.rename(elsewhere)
+        self.addCleanup(shutil.rmtree, elsewhere)
+        (elsewhere / "stale.txt").write_text("old\n", encoding="utf-8")
+        records.symlink_to(elsewhere, target_is_directory=True)
+        code, out, err = self.run_main("--write")
+        refusal = f"{records} is a link, which a write of a tracked file never goes through"
+        stale = (RECORD.parent / "stale.txt").as_posix()
+        self.assertEqual((2, "", f"FAILED cannot remove {stale}: {refusal}\n"), (code, out, err))
+        self.assertTrue((elsewhere / "stale.txt").exists())
 
     def test_a_failure_exits_2_on_a_failed_line(self) -> None:
         (self.root / FORMS).write_text("[]", encoding="utf-8")
@@ -361,6 +391,7 @@ SOURCES = {
         "skills/ejryan89-skill-core/scripts/python_reader.py",
         "skills/ejryan89-skill-core/scripts/nesting_depth.py",
     ),
+    "remote_url.redacted": ("skills/ejryan89-skill-core/scripts/remote_url.py",),
 }
 REPOSITORY = Path(__file__).resolve().parents[2]
 REVIEWER_MANIFEST = REPOSITORY / ".claude" / "skills" / "review-repository" / "references" / "specialists.json"

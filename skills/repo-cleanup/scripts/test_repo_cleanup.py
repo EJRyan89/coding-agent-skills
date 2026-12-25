@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -1463,7 +1464,7 @@ class SweepTests(SweepFixture):
             [
                 [
                     f"origin has more than one URL, {REMOTE_URL} and https://github.com/other/repo, so which "
-                    "repository it names cannot be told; keep one with git remote set-url origin <url>"
+                    "repository it names cannot be told; keep one with git config --replace-all remote.origin.url <url>"
                 ]
             ],
             facts(lines, "ERROR"),
@@ -1471,6 +1472,19 @@ class SweepTests(SweepFixture):
         # The sweep's one call before any repository is its check that gh is signed in.
         self.assertEqual([["api", "--hostname", "github.com", "rate_limit"]], self.github.calls)
         self.assertEqual(done, self.tip("done"), "nothing is deleted")
+
+    def test_the_command_a_refused_origin_names_leaves_one_url_and_the_sweep_goes_on(self) -> None:
+        # The command is run as printed, with the URL to keep in place of `<url>`.
+        for second in ("https://github.com/other/repo", REMOTE_URL, f"{REMOTE_URL}-fork"):
+            with self.subTest(second=second):
+                git(self.clone, "config", "--add", "remote.origin.url", second)
+                [[error]] = facts(self.sweep(None, "my repo")[1], "ERROR")
+                program, *arguments = shlex.split(error.partition("; keep one with ")[2])
+                self.assertEqual(("git", "<url>"), (program, arguments.pop()))
+                git(self.clone, *arguments, REMOTE_URL)
+                self.assertEqual(REMOTE_URL, git(self.clone, "config", "--get-all", "remote.origin.url"))
+                code, lines = self.sweep(None, "my repo")
+                self.assertEqual((0, []), (code, facts(lines, "ERROR")), lines)
 
     def test_a_second_origin_url_holding_a_line_break_is_named_flattened_on_the_error_line(self) -> None:
         git(self.clone, "config", "--add", "remote.origin.url", "https://github.com/other/re\npo")
@@ -1481,11 +1495,29 @@ class SweepTests(SweepFixture):
             [
                 [
                     f"origin has more than one URL, {REMOTE_URL} and https://github.com/other/re po, so which "
-                    "repository it names cannot be told; keep one with git remote set-url origin <url>"
+                    "repository it names cannot be told; keep one with git config --replace-all remote.origin.url <url>"
                 ]
             ],
             facts(lines, "ERROR"),
         )
+
+    def test_a_second_origin_url_holding_credentials_is_named_with_them_redacted(self) -> None:
+        # The error line reaches the agent's transcript, so a token in a URL's userinfo is never printed.
+        git(self.clone, "config", "--add", "remote.origin.url", "https://user:SECRETTOK@github.com/other/repo")
+
+        code, lines = self.sweep(None, "my repo")
+        self.assertEqual(1, code, lines)
+        self.assertEqual(
+            [
+                [
+                    f"origin has more than one URL, {REMOTE_URL} and https://<credentials>@github.com/other/repo, so "
+                    "which repository it names cannot be told; "
+                    "keep one with git config --replace-all remote.origin.url <url>"
+                ]
+            ],
+            facts(lines, "ERROR"),
+        )
+        self.assertNotIn("SECRETTOK", "\n".join(lines))
 
     def test_a_dirty_repository_the_user_continues_is_cleaned_in_one_sweep_without_switching(self) -> None:
         # One command instead of sync, plan, and apply: three commands would cost the agent two more calls, and a

@@ -235,6 +235,7 @@ def drivers() -> dict[str, Callable[[Path], object]]:
         "plugin_lines": lambda path: inventory.plugin_lines(path / skill),
         "trigger_scenario_lines": lambda path: inventory.trigger_scenario_lines(path / skill, "model"),
         "sample_lines": lambda path: inventory.sample_lines([(path / skill / "SKILL.md", 1)]),
+        "samples_root": lambda path: inventory.samples_root(path / ".claude" / "skills" / "x"),
         "repository_root": lambda path: inventory.repository_root(path / skill),
         "outside_scripts": inventory.outside_scripts,
         "defined_agents": lambda path: inventory.defined_agents(path / skill),
@@ -463,6 +464,24 @@ class UnreadTests(SnapshotTestCase):
             lines = skill_inventory.inventory(skill.parent)
         self.assertIn("OUTSIDE_MISSING SKILL.md:4 ../../docs/gone.md", lines)
 
+    def test_a_command_naming_a_path_the_snapshot_refuses_makes_no_suite_of_its_name_a_helper(self) -> None:
+        # The command's path is refused before it is resolved, and the inventory goes on; the suite the skill holds
+        # under the same name is another file, so it stays a test.
+        skill = self.skill(
+            "Run `python ${CLAUDE_SKILL_DIR}/../../../../outside/load_test.py` and\n"
+            "`python ${CLAUDE_SKILL_DIR}/scripts/other_test.py`.\n"
+        )
+        write(self.outside / "load_test.py", "x = 1\n")
+        for name in ("load_test.py", "other_test.py"):
+            write(skill.parent / "scripts" / name, "x = 1\n")
+        with confined(self.root, {}), read_spy(self.root) as fired:
+            lines = skill_inventory.inventory(skill.parent)
+        self.assertEqual([], fired)
+        self.assertEqual(
+            ["FILE helper 6 2 scripts/other_test.py"], [line for line in lines if line.startswith("FILE helper")]
+        )
+        self.assertIn("TOTAL test 1 6 2", lines)
+
     def test_a_script_the_snapshot_leaves_unread_is_named_unread_and_the_comparison_is_withheld(self) -> None:
         skill = self.skill(
             "Run `python ${CLAUDE_SKILL_DIR}/scripts/big.py` and read its DONE line.\n"
@@ -627,6 +646,7 @@ class InFolderTests(SnapshotTestCase):
             "leads_out": lambda: reader.leads_out(unread),
             "occupied": lambda: reader.occupied(unread),
             "is_link": lambda: reader.is_link(unread),
+            "link_text": lambda: reader.link_text(unread),
             "opens_as": lambda: reader.opens_as(unread, "BIG.py"),
             "listing": lambda: reader.listing(folder),
             "search": lambda: reader.search(folder, lambda _name: True),
@@ -924,6 +944,10 @@ class ProbeTests(ListingTests):
         alpha = self.root / "skills" / "alpha"
         return {
             "source_root": ("deploy-meta/alpha.json", lambda: inventory.source_root(alpha)),
+            "samples_root": (
+                skill_menu.SOURCE_FILE,
+                lambda: inventory.samples_root(self.root / ".claude" / "skills" / "alpha"),
+            ),
             "read_metadata": ("deploy-meta/alpha.json", lambda: inventory.read_metadata(self.root, "alpha")),
             "plugin_lines marketplace": (skill_menu.PLUGIN_MARKETPLACE, lambda: inventory.plugin_lines(alpha)),
             "plugin_hooks": (
@@ -1169,6 +1193,7 @@ class CommandLineTests(SnapshotTestCase):
                 "FILE main 157 40 SKILL.md\n"
                 "TOTAL main 1 157 40\n"
                 "TOTAL helper 2 38 13\n"
+                "TOTAL test 0 0 0\n"
                 "TOTAL doc 0 0 0\n"
                 "TOTAL data 0 0 0\n"
                 "TOTAL all 3 195 53\n"

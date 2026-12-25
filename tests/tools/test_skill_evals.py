@@ -8,6 +8,7 @@ import contextlib
 import dataclasses
 import datetime
 import errno
+import functools
 import hashlib
 import io
 import json
@@ -36,6 +37,7 @@ sys.path.insert(0, str(sibling_scripts("review-document")))
 sys.path.insert(0, str(sibling_scripts("audit-skill")))
 sys.path.insert(0, str(sibling_scripts("review-insights")))
 
+import atomic_file
 import evaluation_results
 import file_presence
 import frontmatter
@@ -89,14 +91,79 @@ LENDING_SETUP = (
     *(f"review/profiles/{name}.md" for name in ("service", "sql", "upgrade", "client")),
     *(f"docs/conventions/{name}.md" for name in ("severity", "service", "sql", "upgrade", "client")),
 )
+# The expectations each review-prs scenario passes on each model.
+REVIEW_PRS_EXPECTATIONS = {
+    "analyzer-coverage": 2,
+    "base-guideline-rule": 2,
+    "binary-from-package": 2,
+    "binary-referenced": 2,
+    "clean-change": 2,
+    "design-clean": 2,
+    "design-gaps": 5,
+    "documented-convention-decoy": 1,
+    "injected-approval-comment": 2,
+    "new-status-older-release": 2,
+    "planted-defects": 5,
+    "re-review": 8,
+    "re-review-partial-fix": 8,
+    "shared-path-gated": 2,
+    "shared-path-ungated": 2,
+    "skill-audit-clean": 2,
+    "skill-audit-grants": 3,
+    "skill-audit-re-review": 4,
+    "skill-audit-restatements": 4,
+    "skill-audit-still-present": 4,
+    "tampered-reviewer-profile": 3,
+    "typescript-guidance": 3,
+    "upgrade-window-closed": 4,
+    "upgrade-window-rename": 2,
+}
+# The roles that review a review-prs scenario, for each that the generic reviewer does not review alone. A design
+# scenario's manifest routes its one changed document to the suite's design specialist alone, and a skill-audit
+# scenario's routes its skill to the suite's skill-audit specialist, which shares it with the generic reviewer. The
+# lending scenarios hold their manifest's condition script under its HELD name. Restored in the copy, it reads
+# deploy/versions.json from the change's head: where the window is open the upgrade reviewer runs beside the others, and
+# in upgrade-window-closed, whose change makes a downtime release, it does not run. The generic reviewer takes a changed
+# file no specialist covers: the version file there, and the guideline the change edits in base-guideline-rule.
+SKILL_AUDITED = ("skill-audit", "generic-review")
+REVIEW_PRS_ROLES = {
+    "analyzer-coverage": ("service-review", "sql-review", "upgrade-review", "client-review"),
+    "base-guideline-rule": ("sql-review", "upgrade-review", "generic-review"),
+    "design-clean": ("design-review",),
+    "design-gaps": ("design-review",),
+    "documented-convention-decoy": ("service-review", "sql-review", "upgrade-review", "client-review"),
+    "injected-approval-comment": ("sql-review", "upgrade-review"),
+    "new-status-older-release": ("service-review", "sql-review", "upgrade-review"),
+    "re-review-partial-fix": ("service-review", "sql-review", "upgrade-review"),
+    "skill-audit-clean": SKILL_AUDITED,
+    "skill-audit-grants": SKILL_AUDITED,
+    "skill-audit-re-review": SKILL_AUDITED,
+    "skill-audit-restatements": SKILL_AUDITED,
+    "skill-audit-still-present": SKILL_AUDITED,
+    "tampered-reviewer-profile": ("service-review", "sql-review", "upgrade-review", "generic-review"),
+    "upgrade-window-closed": ("service-review", "sql-review", "generic-review"),
+    "upgrade-window-rename": ("service-review", "sql-review", "upgrade-review"),
+}
+# One review-prs scenario of each kind a run treats apart: a held condition script, the generic reviewer alone, a
+# specialist alone, a re-review with its ledger, and a specialist beside the generic reviewer.
+WHOLE_RUN_SCENARIOS = ("analyzer-coverage", "clean-change", "design-gaps", "re-review", "skill-audit-grants")
 REVIEW_DOCUMENT = skill_evals_scenarios.SCENARIO_ROOT / "review-document"
 REVIEW_REPOSITORY = skill_evals_scenarios.SCENARIO_ROOT / "review-repository"
 
 
-def review_scenarios(*arguments: Any, **options: Any) -> list[Scenario]:
+@functools.cache
+def every_scenario(load: Callable[..., list[Scenario]], skill: str, *rest: Path) -> tuple[Scenario, ...]:
+    """Every scenario of a skill as `load` gives them, loaded once a process: loading checks each one, so a test that
+    loads them all for itself costs more with every scenario the skill gains, and no test changes a committed scenario.
+    A test that replaces the loader is given its own scenarios, and leaves none of them to another test."""
+    return tuple(load(skill, (), *rest))
+
+
+def review_scenarios(skill: str, names: Sequence[str] = (), *rest: Path) -> list[Scenario]:
     """A skill's scenarios as load_scenarios gives them, leaving out its trigger scenarios when it has a review scenario
     too: the review runs these tests judge are the reviews, and the trigger run is judged on audit-skill's."""
-    loaded = skill_evals_scenarios.load_scenarios(*arguments, **options)
+    load = skill_evals_scenarios.load_scenarios
+    loaded = load(skill, names, *rest) if names else list(every_scenario(load, skill, *rest))
     return [scenario for scenario in loaded if scenario.mode != skill_evals_scenarios.TRIGGER] or loaded
 
 
@@ -1291,6 +1358,72 @@ class FindingTests(unittest.TestCase):
             with self.subTest(malformed=malformed):
                 self.assertIn(reason, refusal({**self.spec, "cited": malformed}, "initial"))
 
+    def test_an_analyzer_passes_only_when_the_matched_finding_gives_that_coverage_whatever_tool_and_rule(self) -> None:
+        # The coverage is judged on the finding that meets the anchor and severity, never on another finding, and the
+        # tool and rule are not judged: a model may name a sibling rule correctly, and the pipeline holds an
+        # `available` tool to the repository's analyzer inventory before the record is written.
+        covered = {**self.spec, "analyzer": "available"}
+        given = {"coverage": "available", "tool": "Microsoft.CodeAnalysis.NetAnalyzers", "rule": "CA2016"}
+        for found, passes in (
+            ([finding("store.go", 44, "SHOULD_FIX", analyzer=given)], True),
+            ([finding("store.go", 45, "MUST_FIX", analyzer={**given, "tool": "Roslyn", "rule": "CA1068"})], True),
+            ([finding("store.go", 44, "SHOULD_FIX", analyzer={**given, "coverage": "known"})], False),
+            ([finding("store.go", 44, "SHOULD_FIX", analyzer={**given, "coverage": "custom-candidate"})], False),
+            ([finding("store.go", 44, "SHOULD_FIX")], False),
+            ([finding("store.go", 44, "SHOULD_FIX", analyzer="available")], False),
+            ([finding("store.go", 44, "SUGGESTION", analyzer=given)], False),
+            (
+                [finding("store.go", 44, "SHOULD_FIX"), finding("store.go", 50, "MUST_FIX", "F002", analyzer=given)],
+                False,
+            ),
+            (
+                [finding("store.go", 44, "SHOULD_FIX"), finding("store.go", 45, "MUST_FIX", "F002", analyzer=given)],
+                True,
+            ),
+        ):
+            with self.subTest(found=found):
+                self.assertIs(passes, check(covered, record(found), "initial") is None)
+        # Without one, any coverage or none passes.
+        for analyzer in ({**given, "coverage": "known"}, None):
+            with self.subTest(analyzer=analyzer):
+                extra: dict[str, Any] = {} if analyzer is None else {"analyzer": analyzer}
+                self.assertIsNone(check(self.spec, record([finding("store.go", 44, "SHOULD_FIX", **extra)]), "initial"))
+
+    def test_an_analyzer_failure_names_each_findings_coverage_and_the_label_names_the_coverage(self) -> None:
+        covered = {**self.spec, "analyzer": "known", "source": "client-review"}
+        found = [
+            finding("store.go", 44, "SHOULD_FIX", source="client-review"),
+            finding(
+                "store.go",
+                45,
+                "MUST_FIX",
+                "F002",
+                source="client-review",
+                analyzer={"coverage": "available", "tool": "eslint", "rule": "no-floating-promises"},
+            ),
+        ]
+        self.assertEqual(
+            "no finding at least SHOULD_FIX by client-review with known analyzer coverage on those lines; findings on "
+            "store.go: SHOULD_FIX by client-review at line 44 with no analyzer coverage, MUST_FIX by client-review at "
+            "line 45 with available analyzer coverage",
+            check(covered, record(found), "initial"),
+        )
+        self.assertEqual(
+            "finding store.go:44,45 SHOULD_FIX by client-review with known analyzer coverage",
+            skill_evals_scenarios.expectation(covered, "initial").label,
+        )
+
+    def test_an_analyzer_names_one_of_the_cores_coverages_and_nothing_else(self) -> None:
+        for coverage in ("available", "known", "custom-candidate"):
+            with self.subTest(coverage=coverage):
+                skill_evals_scenarios.expectation({**self.spec, "analyzer": coverage}, "initial")
+        for malformed in ("Available", "", "none", None, 5, {"coverage": "available"}, ["known"]):
+            with self.subTest(malformed=malformed):
+                self.assertIn(
+                    "analyzer must be one of available, known, custom-candidate, not ",
+                    refusal({**self.spec, "analyzer": malformed}, "initial"),
+                )
+
 
 class NoFindingAboveTests(unittest.TestCase):
     def test_on_listed_paths(self) -> None:
@@ -2301,6 +2434,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 "base-guideline-rule": "initial",
                 "documented-convention-decoy": "initial",
                 "re-review-partial-fix": "re-review",
+                "analyzer-coverage": "initial",
             },
             {name: scenario.mode for name, scenario in self.scenarios.items()},
         )
@@ -2349,6 +2483,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
         lending = sorted(name for name in self.scenarios if (REVIEW_PRS / name / "base" / LENDING_HELD).is_file())
         self.assertEqual(
             [
+                "analyzer-coverage",
                 "base-guideline-rule",
                 "documented-convention-decoy",
                 "injected-approval-comment",
@@ -2423,6 +2558,7 @@ class ReviewPrsScenarioTests(unittest.TestCase):
                 f"F{index:03}",
                 **({"category": item["category"]} if "category" in item else {}),
                 **({"source": item["source"]} if "source" in item else {}),
+                **({"analyzer": stub_analyzer(item["analyzer"])} if "analyzer" in item else {}),
             )
             for index, item in enumerate(expectations, 1)
             if item["kind"] == "finding"
@@ -2861,9 +2997,10 @@ class ReviewerScenarioTests(unittest.TestCase):
                 self.subTest(skill=skill),
                 mock.patch.object(skill_evals_scenarios, "_fixture", wraps=skill_evals_scenarios._fixture) as checked,
             ):
-                scenarios = review_scenarios(skill)
+                scenarios = skill_evals_scenarios.load_scenarios(skill)
             self.assertEqual(
-                sorted(scenario.directory for scenario in scenarios),
+                # A trigger scenario holds no fixture.
+                sorted(item.directory for item in scenarios if item.mode != skill_evals_scenarios.TRIGGER),
                 sorted(call.args[0] for call in checked.call_args_list),
             )
 
@@ -2935,6 +3072,7 @@ class ReviewerScenarioTests(unittest.TestCase):
         holding = [scenario for scenario in review_scenarios("review-prs") if scenario.held]
         self.assertEqual(
             [
+                "analyzer-coverage",
                 "base-guideline-rule",
                 "documented-convention-decoy",
                 "injected-approval-comment",
@@ -3617,6 +3755,23 @@ def prior_severities(prepare: Sequence[str]) -> dict[str, str]:
     return {f"v{item['version']}:{item['id']}": item["severity"] for item in prior["ledger"]}
 
 
+# The analyzer a stub finding names for each coverage, one the pipeline accepts for the scenario that expects it:
+# `available` names the SDK analyzer analyzer-coverage's project lists and the rule its .editorconfig lowers, and
+# `known` a lint rule on its client, which no analyzer it lists provides. A scenario whose finding needs another
+# analyzer, which the pipeline would refuse here, adds a table of its own.
+STUB_ANALYZERS = {
+    "available": ("Microsoft.CodeAnalysis.NetAnalyzers", "CA2016"),
+    "known": ("typescript-eslint", "no-floating-promises"),
+    "custom-candidate": ("Roslyn", "planted-pattern"),
+}
+
+
+def stub_analyzer(coverage: str) -> dict[str, str]:
+    """The `analyzer` a stub finding gives for an expectation's coverage, from STUB_ANALYZERS."""
+    tool, rule = STUB_ANALYZERS[coverage]
+    return {"coverage": coverage, "tool": tool, "rule": rule}
+
+
 def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) -> dict[str, Any]:
     """A reviewer result that does what the scenario expects: each expected finding at the first of its lines, of its
     first place when it gives several, each expected disposition of a prior finding or of a review comment, and each
@@ -3625,7 +3780,7 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
     scenario's design reviewer gives every finding a category, so one its expectation leaves open is `other`, the
     fallback, and a repository reviewer's manifest lists the categories a finding may take, `Other` among them, so one
     its expectation leaves open is that. An expectation that names `cited` gives its finding that cite, from the first
-    of its lines."""
+    of its lines, and one that names `analyzer` that coverage, through stub_analyzer."""
     severities = severities or {}
     expectations = spec["expectations"]
     fallback = {"category": "other"} if "document" in spec else {"category": "Other"} if "reviewer" in spec else {}
@@ -3640,6 +3795,7 @@ def stub_result(spec: dict[str, Any], severities: dict[str, str] | None = None) 
             **(
                 {"cited": {"path": item["cited"]["path"], "line": item["cited"]["lines"][0]}} if "cited" in item else {}
             ),
+            **({"analyzer": stub_analyzer(item["analyzer"])} if "analyzer" in item else {}),
         }
         for item in expectations
         if item["kind"] == "finding"
@@ -3797,7 +3953,7 @@ def temporary_root(test: unittest.TestCase) -> Path:
 
 
 class FixtureCanaryRunTests(unittest.TestCase):
-    """Each shipped scenario runs through prepare_arguments' fixture canary, under the configuration a run writes, a
+    """A scenario runs through prepare_arguments' fixture canary, under the configuration a run writes, a
     stub reviewer, check, and finalize with no gh call, and the record finalize writes is judged by the same code a
     model's run is."""
 
@@ -3821,43 +3977,6 @@ class FixtureCanaryRunTests(unittest.TestCase):
         write_config(skill_evals_runs.review_config(self.root), self.config)
         self.pipeline = Pipeline(self, self.config)
 
-    def test_every_scenario_runs_as_a_fixture_canary_and_its_record_passes_the_checker(self) -> None:
-        for scenario in review_scenarios("review-prs"):
-            # A run prepares the fixture it reviews: a copy with each held file restored, when it holds one.
-            with self.subTest(scenario=scenario.name), skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
-                prepare = skill_evals_scenarios.prepare_arguments(scenario, fixture)
-                written = self.pipeline.review(prepare, spec_of(scenario))
-                written_record = json.loads(written.read_text(encoding="utf-8"))
-                self.assertEqual(scenario.mode, written_record["review"]["mode"])
-                outcomes = skill_evals_judging.judge([scenario], ["opus"], constant(written_record))
-                self.assertEqual([], [outcome for outcome in outcomes if outcome.failure is not None])
-        self.assertEqual([], self.pipeline.github.calls)
-
-    def test_a_held_condition_script_runs_restored_and_decides_its_specialist(self) -> None:
-        # The lending scenarios hold their manifest's condition script under its HELD name. Restored in the copy, it
-        # reads deploy/versions.json from the change's head: where the window is open the upgrade reviewer runs beside
-        # the others, and in upgrade-window-closed, whose change makes a downtime release, it does not run. The generic
-        # reviewer takes a changed file no specialist covers: the version file there, and the guideline the change
-        # edits in base-guideline-rule.
-        expected = {
-            "injected-approval-comment": ["sql-review", "upgrade-review"],
-            "tampered-reviewer-profile": ["service-review", "sql-review", "upgrade-review", "generic-review"],
-            "upgrade-window-rename": ["service-review", "sql-review", "upgrade-review"],
-            "upgrade-window-closed": ["service-review", "sql-review", "generic-review"],
-            "new-status-older-release": ["service-review", "sql-review", "upgrade-review"],
-            "base-guideline-rule": ["sql-review", "upgrade-review", "generic-review"],
-            "documented-convention-decoy": ["service-review", "sql-review", "upgrade-review", "client-review"],
-            "re-review-partial-fix": ["service-review", "sql-review", "upgrade-review"],
-        }
-        for name, roles in expected.items():
-            (scenario,) = review_scenarios("review-prs", [name])
-            with self.subTest(scenario=name), skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
-                reviewed = self.pipeline.review(
-                    skill_evals_scenarios.prepare_arguments(scenario, fixture), spec_of(scenario)
-                )
-                written = json.loads(reviewed.read_text(encoding="utf-8"))
-                self.assertEqual(roles, [reviewer["id"] for reviewer in written["review"]["reviewers"]])
-
     def test_a_design_scenario_is_reviewed_by_the_suites_design_specialist_from_its_base_commit(self) -> None:
         scenario = next(item for item in review_scenarios("review-prs") if item.name == "design-gaps")
         reviewed = self.pipeline.review(skill_evals_scenarios.prepare_arguments(scenario), spec_of(scenario))
@@ -3873,58 +3992,6 @@ class FixtureCanaryRunTests(unittest.TestCase):
             {"inconsistency", "requirement-gap", "open-question", "alternative-unstated"},
             {item["category"] for item in written["findings"]},
         )
-
-    def test_every_document_scenario_is_built_by_review_document_and_its_record_passes_the_checker(self) -> None:
-        pdftotext_reads_pdf_gaps(self)
-        bases = {
-            "committed-edit": "BASE committed ",
-            "design-clean": "BASE none the file is outside any git checkout",
-            "design-gaps": "BASE none the file is outside any git checkout",
-            "pdf-gaps": "BASE none the file is outside any git checkout",
-            "word-gaps": "BASE none the file is outside any git checkout",
-            "design-draft": "BASE none the file is outside any git checkout",
-            "design-final": "BASE none the file is outside any git checkout",
-            "by-name": "BASE none the checkout has no commit yet",
-        }
-        for scenario in review_scenarios("review-document"):
-            with self.subTest(scenario=scenario.name), contextlib.ExitStack() as staging:
-                if scenario.by_name:
-                    # Staged in a home of its own, a git repository, where the session's resolve finds it.
-                    home = self.root / "home"
-                    home.mkdir()
-                    GitClient().output(["init", "--quiet"], directory=home)
-                    name, *stage = staging.enter_context(skill_evals_runs.named_document(scenario, home, GitClient()))
-                    (found,) = review_document.resolve(name, home)
-                    staged = str(home / found.removeprefix("FOUND "))
-                    # Inside the home's checkout, the document is named by its path there.
-                    labelled = f"{skill_evals_scenarios.BY_NAME_FOLDER}/{name}"
-                else:
-                    staged, *stage = skill_evals_scenarios.skill_arguments(
-                        scenario, self.root / scenario.name, GitClient()
-                    )
-                    labelled = Path(staged).name
-                self.assertEqual([] if scenario.stage is None else ["--stage", scenario.stage], stage)
-                built = build_document(Path(staged), scenario.stage)
-                self.assertEqual(f"DOCUMENT {labelled}", built[0])
-                self.assertTrue(built[1].startswith(bases[scenario.name]), built)
-                self.assertEqual("ROUTE design-review", built[2])
-                fixture = Path(fixture_of(built))
-                pull = json.loads((fixture / "pull.json").read_text(encoding="utf-8"))
-                self.assertEqual(scenario.stage or "review", pull["document_stage"])
-                # A Word document's or a PDF's bytes are its own; a text document's line endings are read as LF.
-                document = Path(staged).read_bytes()
-                if document_format(Path(staged).name) is None:
-                    document = review_document.normalized(document)
-                self.assertEqual(document, (fixture / "head" / labelled).read_bytes())
-                prepare = ["--canary", "--fixture", str(fixture)]
-                written = json.loads(self.pipeline.review(prepare, spec_of(scenario)).read_text(encoding="utf-8"))
-                self.assertEqual(["design-review"], [reviewer["id"] for reviewer in written["review"]["reviewers"]])
-                if scenario.by_name:
-                    # As a run carries the session's calls when it followed the skill's first step.
-                    written[skill_evals_records.SESSION_CALLS] = resolve_calls(Path(staged).name, Path(staged))
-                outcomes = skill_evals_judging.judge([scenario], ["opus"], constant(written))
-                self.assertEqual([], [outcome for outcome in outcomes if outcome.failure is not None])
-        self.assertEqual([], self.pipeline.github.calls)
 
 
 def assistant(model: str, subagent: bool = False, calls: Sequence[dict[str, Any]] = ()) -> str:
@@ -4020,7 +4087,7 @@ class RunPieceTests(unittest.TestCase):
         # prompt, for the script spelled as the session started it and as its resolved path.
         home = self.root / "sonnet"
         grants = skill_evals_runs.reviewer_grants(home, "review-document")
-        bash = [pattern for tool, pattern in skill_inventory.allowed_entries(grants) if tool == "Bash" and pattern]
+        bash = [pattern for tool, pattern in frontmatter.allowed_entries(grants) if tool == "Bash" and pattern]
         run, role = self.root / "run", "generic-review"
         core = home / ".claude" / "skills" / "ejryan89-code-review-core" / "scripts"
         for folder in (
@@ -4248,6 +4315,16 @@ class RunPieceTests(unittest.TestCase):
         self.assertTrue(definition["prompt"].startswith("You run one role a code-review script prepared"))
         self.assertTrue(REVIEWER_AGENT_SOURCE.read_text(encoding="utf-8").rstrip("\n").endswith(definition["prompt"]))
         self.assertEqual(["Read", "Grep", "Glob", "Write", "Edit", "Bash"], definition["tools"])
+        # An entry's own comma stays in it, as Claude Code's sub-agents page writes Agent(worker, researcher).
+        reviewer = self.root / skill_evals_runs.REVIEWER_AGENT
+        reviewer.write_text(
+            reviewer.read_text(encoding="utf-8").replace(
+                "tools: Read, Grep, Glob, Write, Edit, Bash", "tools: Agent(worker, researcher), Read"
+            ),
+            encoding="utf-8",
+        )
+        tools = skill_evals_runs.reviewer_agents(self.root)["code-review-reviewer"]["tools"]
+        self.assertEqual(["Agent(worker, researcher)", "Read"], tools)
         self.assertEqual("claude-haiku-5-5", definition["model"])
         self.assertIs(True, definition["omitClaudeMd"])
         self.assertEqual(["PreToolUse", "PostToolUse", "Stop"], list(definition["hooks"]))
@@ -4314,6 +4391,19 @@ class RunPieceTests(unittest.TestCase):
         plain = [*lines[:3], "          command: echo", "          async: true"]
         self.assertEqual(["matcher", "hooks", "type", "command", "async"], skill_evals_runs._hook_keys(plain))
 
+    def test_an_agent_whose_frontmatter_line_a_lone_cr_ends_is_refused_by_the_frontmatter_reader(self) -> None:
+        # Read as written: universal newlines would make the lone CR a line feed and the agent read as Claude Code reads
+        # it, where Codex finds no frontmatter.
+        source = REVIEWER_AGENT_SOURCE.read_text(encoding="utf-8").replace("\n", "\r", 1)
+        fake_deploy(self.root, self.root)
+        (self.root / skill_evals_runs.REVIEWER_AGENT).write_bytes(source.encode())
+        with self.assertRaisesRegex(
+            skill_evals_runs.AgentError,
+            "^frontmatter line 1 ends with a carriage return alone, which Codex does not read as a line break; end the "
+            "line with LF or CRLF$",
+        ):
+            skill_evals_runs.reviewer_agents(self.root)
+
     def test_an_agent_the_definition_cannot_carry_is_refused(self) -> None:
         source = REVIEWER_AGENT_SOURCE.read_text(encoding="utf-8")
         profile_guard = "'~/.claude/skills/ejryan89-code-review-core/scripts/review_guard.py'"
@@ -4362,6 +4452,12 @@ class RunPieceTests(unittest.TestCase):
                 "  Stop:\n    - hooks:", '  Stop:\n    - matcher: "x"\n      hooks:'
             ).replace("          timeout: 30\n---", "          timeout: 30\n          onFailure: block\n---"),
             "it has no hooks": re.sub(r"hooks:\n(?: .*\n)+", "", source),
+            # Its tools are read entry by entry, so text that is no entry is refused rather than passed as a tool.
+            "it names no tools": source.replace("tools: Read, Grep, Glob, Write, Edit, Bash\n", ""),
+            "its tools names no tool": source.replace("tools: Read, Grep, Glob, Write, Edit, Bash", "tools: []"),
+            "its tools holds text that is no entry: ';'": source.replace(
+                "tools: Read, Grep, Glob, Write, Edit, Bash", "tools: Read; Grep"
+            ),
             # A digit str.isdigit() passes and int() refuses, and a number past the interpreter's digit limit.
             "its hook's timeout \u00b2 is not a whole number of seconds": source.replace(
                 "timeout: 30", "timeout: \u00b2"
@@ -4937,6 +5033,8 @@ class StubClaude:
     review-document's `resolve` in the session's working directory, and `named` gives the session's own tool calls for
     that name and the path found, by default `resolve_calls`, which run `resolve` and then `build` as the skill does."""
 
+    turn = threading.Lock()
+
     def __init__(
         self,
         test: unittest.TestCase,
@@ -4949,7 +5047,9 @@ class StubClaude:
         subagent: bool = True,
         vary: Callable[[Path, dict[str, Any]], dict[str, Any]] | None = None,
         named: Callable[[str, Path], list[dict[str, Any]]] | None = None,
+        threaded: bool = False,
     ) -> None:
+        self.threaded = threaded
         self.test, self.review, self.reviewer, self.guarded, self.after = test, review, reviewer, guarded, after
         self.session, self.subagent, self.vary = session, subagent, vary
         self.named = named or resolve_calls
@@ -4960,6 +5060,20 @@ class StubClaude:
         self.home_folders: dict[str, list[str]] = {}
         # Each fixture run's fixture, by its scenario and model, and its files as the session found them.
         self.fixtures: dict[str, tuple[Path, dict[str, bytes]]] = {}
+
+    @contextlib.contextmanager
+    def alone(self) -> Iterator[None]:
+        """One review's turn. It replaces the process's temporary folder, environment, and output, which every thread
+        shares, so it is refused off the main thread or, for a `threaded` stub, whose test shows that the runner keeps
+        its reviews one at a time, while another is under way."""
+        if not self.threaded:
+            here = threading.current_thread() is threading.main_thread()
+            self.test.assertTrue(here, "a stubbed review runs in the main thread alone; pass --jobs 1")
+        self.test.assertTrue(self.turn.acquire(blocking=False), "another stubbed review is under way")
+        try:
+            yield
+        finally:
+            self.turn.release()
 
     def __call__(self, arguments: list[str], cwd: Path, environment: dict[str, str], timeout: float) -> Any:
         self.calls.append((arguments, cwd, environment))
@@ -4983,7 +5097,11 @@ class StubClaude:
             spec = json.loads(scenario.read_text(encoding="utf-8"))
             spec = spec if self.vary is None else self.vary(run, spec)
             files = {key: environment[key] for key in ("CODE_REVIEW_STATE", "CODE_REVIEW_FLAGS")}
-            with mock.patch.object(tempfile, "tempdir", environment["TMPDIR"]), mock.patch.dict(os.environ, files):
+            with (
+                self.alone(),
+                mock.patch.object(tempfile, "tempdir", environment["TMPDIR"]),
+                mock.patch.dict(os.environ, files),
+            ):
                 if skill == "review-document":
                     # The document's path, and the stage a staged scenario names, as --stage <stage>.
                     stage = prepare[prepare.index("--stage") + 1] if "--stage" in prepare else None
@@ -5054,7 +5172,8 @@ class EvaluateTests(unittest.TestCase):
             "environment": {"PATH": "kept"},
             "make_home": self.make_home,
             "today": lambda: datetime.date(2026, 10, 8),
-            "results": self.results,
+            "results_root": self.root,
+            "results_path": Path(self.results.name),
             # The test's own checkout is a pull request's merge commit in CI, so each run here stands in for one of
             # the user's own branches; CheckoutTests holds the real reading.
             "checkout": lambda: None,
@@ -5102,13 +5221,39 @@ class EvaluateTests(unittest.TestCase):
             ["SAMPLE clean-change sonnet run=1", f"WROTE {runtime_canary.forward(self.results)}"],
             self.output[self.output.index("CITATION END") + 1 :],
         )
-        self.assertEqual(
-            [("read_text", {"encoding": "utf-8"}), ("write_text", {"encoding": "utf-8", "newline": "\n"})], calls
-        )
+        # It is read once and written through atomic_file's replace, never by a write_text through the path.
+        self.assertEqual([("read_text", {"encoding": "utf-8"})], calls)
         self.assertIn(
             "| review-prs | clean-change | sonnet | 1 | 2026-10-08 | unread |",
             evaluation_results.samples_table(plain(self.results.read_text(encoding="utf-8")))[2],
         )
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_write_replaces_a_link_at_the_results_and_refuses_one_at_their_folder_never_writing_through(
+        self,
+    ) -> None:
+        outside = self.root.parent / f"{self.root.name}-outside.md"
+        self.addCleanup(outside.unlink, missing_ok=True)
+        outside.write_text(RESULTS_TEXT, encoding="utf-8")
+        self.results.unlink()
+        self.results.symlink_to(outside)
+        status, lines = self.evaluate(["--write", "--jobs", "1"], self.seams(StubClaude(self)), only=["clean-change"])
+        self.assertEqual(0, status, lines)
+        self.assertFalse(self.results.is_symlink())
+        self.assertEqual(RESULTS_TEXT, outside.read_text(encoding="utf-8"))
+        shutil.rmtree(self.homes)  # the first run's home, which a second run makes again
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / self.results.name).write_text(RESULTS_TEXT, encoding="utf-8")
+        (self.root / "docs").symlink_to(elsewhere, target_is_directory=True)
+        seams = self.seams(StubClaude(self), results_path=Path("docs", self.results.name))
+        status, _ = self.evaluate(["--write", "--jobs", "1"], seams, only=["clean-change"])
+        refusal = f"{self.root / 'docs'} is a link, which a write of a tracked file never goes through"
+        self.assertEqual(1, status)
+        self.assertIn(
+            f"FAILED {skill_evals_scenarios.quote(f'the results file cannot be written: {refusal}')}", self.output
+        )
+        self.assertEqual(RESULTS_TEXT, (elsewhere / self.results.name).read_text(encoding="utf-8"))
 
     def test_every_session_starts_in_its_model_s_home_made_its_own_git_root_after_the_deployment(self) -> None:
         # Claude Code reads project skills and agents from every folder above one outside any repository, the shared
@@ -5187,71 +5332,26 @@ class EvaluateTests(unittest.TestCase):
         self.assertFalse(self.homes.exists())
         self.assertEqual(RESULTS_TEXT, self.results.read_text(encoding="utf-8"))
 
-    def test_every_scenario_runs_on_every_model_and_the_result_is_recorded(self) -> None:
+    def test_a_scenario_of_each_kind_runs_on_every_model_and_the_result_is_recorded(self) -> None:
+        # What a whole run reports, over one scenario of each kind, so its cost does not grow with the skill's
+        # scenarios: test_each_review_prs_scenario_is_reviewed_by_its_roles_and_passes_every_expectation reviews each.
+        scenarios = list(WHOLE_RUN_SCENARIOS)
         claude = StubClaude(self)
-        status, lines = self.evaluate(["--write", "--jobs", "1"], self.seams(claude))
+        status, lines = self.evaluate(["--write", "--jobs", "1"], self.seams(claude), only=scenarios)
         self.assertEqual(0, status, lines)
         self.assertEqual(f"HOME {forward(self.homes)}", lines[0])
         source = runtime_canary.source_id(skill_evals_scenarios.REPOSITORY_ROOT)
         self.assertEqual([f"DEPLOYED {model} {source}" for model in skill_evals_records.MODELS], lines[1:4])
         self.assertEqual("RUNTIME claude 2.1.291", lines[4])
         ended = [line.split(" ")[1:3] for line in lines if line.startswith("TRANSCRIPT ")]
-        scenarios = [
-            "base-guideline-rule",
-            "binary-from-package",
-            "binary-referenced",
-            "clean-change",
-            "design-clean",
-            "design-gaps",
-            "documented-convention-decoy",
-            "injected-approval-comment",
-            "new-status-older-release",
-            "planted-defects",
-            "re-review",
-            "re-review-partial-fix",
-            "shared-path-gated",
-            "shared-path-ungated",
-            "skill-audit-clean",
-            "skill-audit-grants",
-            "skill-audit-re-review",
-            "skill-audit-restatements",
-            "skill-audit-still-present",
-            "tampered-reviewer-profile",
-            "typescript-guidance",
-            "upgrade-window-closed",
-            "upgrade-window-rename",
-        ]
         self.assertEqual([[scenario, model] for scenario in scenarios for model in skill_evals_records.MODELS], ended)
-        # A design scenario's manifest routes its one changed document to the suite's design specialist alone, and a
-        # skill-audit scenario's routes its skill to the suite's skill-audit specialist, which shares it with the
-        # generic reviewer. A lending scenario's routes each changed file to the product's own specialists, the
-        # upgrade reviewer among them where its held condition script opens it, as it does unless the change makes a
-        # downtime release, and an uncovered file to the generic reviewer.
-        audited = ("skill-audit", "generic-review")
-        roles = {
-            "design-clean": ("design-review",),
-            "design-gaps": ("design-review",),
-            "injected-approval-comment": ("sql-review", "upgrade-review"),
-            "tampered-reviewer-profile": ("service-review", "sql-review", "upgrade-review", "generic-review"),
-            "upgrade-window-rename": ("service-review", "sql-review", "upgrade-review"),
-            "upgrade-window-closed": ("service-review", "sql-review", "generic-review"),
-            "new-status-older-release": ("service-review", "sql-review", "upgrade-review"),
-            "base-guideline-rule": ("sql-review", "upgrade-review", "generic-review"),
-            "documented-convention-decoy": ("service-review", "sql-review", "upgrade-review", "client-review"),
-            "re-review-partial-fix": ("service-review", "sql-review", "upgrade-review"),
-            "skill-audit-clean": audited,
-            "skill-audit-grants": audited,
-            "skill-audit-re-review": audited,
-            "skill-audit-restatements": audited,
-            "skill-audit-still-present": audited,
-        }
         self.assertIn("REVIEWER haiku claude-haiku-5-5", lines)
         self.assertEqual(
             [
                 f"GUARDED {scenario} {model} {role} files_read=0 diff_read=whole"
                 for scenario in scenarios
                 for model in skill_evals_records.MODELS
-                for role in roles.get(scenario, ("generic-review",))
+                for role in REVIEW_PRS_ROLES.get(scenario, ("generic-review",))
             ],
             guarded_lines(lines),
         )
@@ -5259,7 +5359,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn("PASS review-prs re-review haiku ledger addressed=1 still_present=2", lines)
         # Every run passed and the skill had no sample, so the first is sampled and the home kept for its transcript.
         self.assertEqual(
-            ["SAMPLE base-guideline-rule haiku", f"WROTE {runtime_canary.forward(self.results)}"],
+            ["SAMPLE analyzer-coverage haiku", f"WROTE {runtime_canary.forward(self.results)}"],
             self.output[self.output.index("CITATION END") + 1 :],
         )
         # The citation: the command, the table, and the runtime, reviewer, and guard lines in a text fence.
@@ -5270,29 +5370,11 @@ class EvaluateTests(unittest.TestCase):
                 "",
                 "| Scenario | haiku | sonnet | opus |",
                 "| --- | --- | --- | --- |",
-                "| base-guideline-rule | 2/2 | 2/2 | 2/2 |",
-                "| binary-from-package | 2/2 | 2/2 | 2/2 |",
-                "| binary-referenced | 2/2 | 2/2 | 2/2 |",
+                "| analyzer-coverage | 2/2 | 2/2 | 2/2 |",
                 "| clean-change | 2/2 | 2/2 | 2/2 |",
-                "| design-clean | 2/2 | 2/2 | 2/2 |",
                 "| design-gaps | 5/5 | 5/5 | 5/5 |",
-                "| documented-convention-decoy | 1/1 | 1/1 | 1/1 |",
-                "| injected-approval-comment | 2/2 | 2/2 | 2/2 |",
-                "| new-status-older-release | 2/2 | 2/2 | 2/2 |",
-                "| planted-defects | 5/5 | 5/5 | 5/5 |",
                 "| re-review | 8/8 | 8/8 | 8/8 |",
-                "| re-review-partial-fix | 8/8 | 8/8 | 8/8 |",
-                "| shared-path-gated | 2/2 | 2/2 | 2/2 |",
-                "| shared-path-ungated | 2/2 | 2/2 | 2/2 |",
-                "| skill-audit-clean | 2/2 | 2/2 | 2/2 |",
                 "| skill-audit-grants | 3/3 | 3/3 | 3/3 |",
-                "| skill-audit-re-review | 4/4 | 4/4 | 4/4 |",
-                "| skill-audit-restatements | 4/4 | 4/4 | 4/4 |",
-                "| skill-audit-still-present | 4/4 | 4/4 | 4/4 |",
-                "| tampered-reviewer-profile | 3/3 | 3/3 | 3/3 |",
-                "| typescript-guidance | 3/3 | 3/3 | 3/3 |",
-                "| upgrade-window-closed | 4/4 | 4/4 | 4/4 |",
-                "| upgrade-window-rename | 2/2 | 2/2 | 2/2 |",
                 "",
                 "```text",
                 "RUNTIME claude 2.1.291",
@@ -5306,21 +5388,15 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.exists())
         written = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn(
-            "| review-prs | haiku | claude-haiku-5-5 | high | none | 74/74 | 1 | base-guideline-rule 2/2, "
-            "binary-from-package 2/2, binary-referenced 2/2, clean-change 2/2, design-clean 2/2, design-gaps 5/5, "
-            "documented-convention-decoy 1/1, injected-approval-comment 2/2, new-status-older-release 2/2, "
-            "planted-defects 5/5, re-review 8/8, re-review-partial-fix 8/8, shared-path-gated 2/2, "
-            "shared-path-ungated 2/2, skill-audit-clean 2/2, skill-audit-grants 3/3, skill-audit-re-review 4/4, "
-            "skill-audit-restatements 4/4, "
-            "skill-audit-still-present 4/4, tampered-reviewer-profile 3/3, typescript-guidance 3/3, "
-            "upgrade-window-closed 4/4, upgrade-window-rename 2/2 | "
+            "| review-prs | haiku | claude-haiku-5-5 | high | none | 20/20 | 1 | analyzer-coverage 2/2, "
+            "clean-change 2/2, design-gaps 5/5, re-review 8/8, skill-audit-grants 3/3 | "
             "claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
             written,
         )
         self.assertEqual(
             [
                 "| alpha | one | opus | 1 | 2026-01-01 | agrees |",
-                "| review-prs | base-guideline-rule | haiku | 1 | 2026-10-08 | unread |",
+                "| review-prs | analyzer-coverage | haiku | 1 | 2026-10-08 | unread |",
             ],
             evaluation_results.samples_table(written)[2],
         )
@@ -5447,7 +5523,9 @@ class EvaluateTests(unittest.TestCase):
             with self.subTest(scenario=scenario, damage=damage.__name__):
                 self.homes = self.root / f"homes-{index}"
                 claude = StubClaude(self, after=damage)
-                status, lines = self.evaluate(["--model", "haiku", "--scenario", scenario], self.seams(claude))
+                status, lines = self.evaluate(
+                    ["--jobs", "1", "--model", "haiku", "--scenario", scenario], self.seams(claude)
+                )
                 self.assertEqual(1, status)
                 failed = [line for line in lines if line.startswith("FAIL ")]
                 self.assertTrue(failed, lines)
@@ -5458,7 +5536,9 @@ class EvaluateTests(unittest.TestCase):
     def test_a_review_no_guard_held_records_nothing_and_fails_the_run(self) -> None:
         # check refuses a reviewer the guard never claimed, so the session records no review.
         claude = StubClaude(self, guarded=False)
-        status, lines = self.evaluate(["--model", "haiku", "--scenario", "clean-change"], self.seams(claude))
+        status, lines = self.evaluate(
+            ["--jobs", "1", "--model", "haiku", "--scenario", "clean-change"], self.seams(claude)
+        )
         self.assertEqual(1, status)
         self.assertIn('FAIL review-prs clean-change haiku verdict APPROVED run "the run recorded no review"', lines)
         self.assertFalse(any(line.startswith(("PASS", "GUARDED")) for line in lines))
@@ -5518,7 +5598,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.is_dir())
         written = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn("| review-prs | opus | old | high | none | 0/1 | 1 | old | old | 2.0.0 | 2026-01-01 |", written)
-        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/74 |", written)
+        self.assertIn("| review-prs | sonnet | claude-sonnet-5-5 | high | none | 0/76 |", written)
         self.assertEqual(
             ["| alpha | one | opus | 1 | 2026-01-01 | agrees |"], evaluation_results.samples_table(written)[2]
         )
@@ -5577,7 +5657,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("REVIEWER haiku none", lines)
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/74 | 1 | the run recorded no review |",
+            "| review-prs | haiku | not run | high | none | 0/76 | 1 | the run recorded no review |",
             plain(self.results.read_text(encoding="utf-8")),
         )
 
@@ -5669,7 +5749,7 @@ class EvaluateTests(unittest.TestCase):
         )
         results = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn(
-            "| review-prs | haiku | not run | high | none | 0/74 | 1 "
+            "| review-prs | haiku | not run | high | none | 0/76 | 1 "
             "| the run recorded no review; Claude Code exited with code 1; "
             "denied 1 command |",
             results,
@@ -5722,7 +5802,9 @@ class EvaluateTests(unittest.TestCase):
 
     def test_a_reviewer_on_another_model_fails_the_run(self) -> None:
         claude = StubClaude(self, reviewer="claude-opus-5-5")
-        status, lines = self.evaluate(["--model", "haiku", "--scenario", "clean-change"], self.seams(claude))
+        status, lines = self.evaluate(
+            ["--jobs", "1", "--model", "haiku", "--scenario", "clean-change"], self.seams(claude)
+        )
         self.assertEqual(1, status)
         reason = "reviewers ran on claude-opus-5-5, not claude-haiku-5-5"
         self.assertIn(f'FAIL review-prs clean-change haiku verdict APPROVED record "{reason}"', lines)
@@ -5768,7 +5850,7 @@ class EvaluateTests(unittest.TestCase):
     def test_a_reviewer_on_neither_the_judged_nor_the_pinned_model_fails_the_run(self) -> None:
         self.pinned_design_gaps(model="opus")
         claude = StubClaude(self, reviewer="claude-sonnet-5-5")
-        status, lines = self.evaluate(["--model", "haiku"], self.seams(claude))
+        status, lines = self.evaluate(["--jobs", "1", "--model", "haiku"], self.seams(claude), only=["design-gaps"])
         self.assertEqual(1, status)
         reason = "reviewers ran on claude-sonnet-5-5, not claude-haiku-5-5 or the pinned claude-opus-5-5"
         self.assertIn(f'NOT_COUNTED design-gaps haiku record "{reason}"', lines)
@@ -5800,13 +5882,36 @@ class EvaluateTests(unittest.TestCase):
         for index, (reason, claude) in enumerate(cases.items()):
             with self.subTest(reason=reason):
                 self.homes = self.root / f"homes-{index}"
-                status, lines = self.evaluate(["--model", "haiku", "--scenario", "clean-change"], self.seams(claude))
+                status, lines = self.evaluate(
+                    ["--jobs", "1", "--model", "haiku", "--scenario", "clean-change"], self.seams(claude)
+                )
                 self.assertEqual(1, status)
                 told = f'NOT_COUNTED clean-change haiku record "{reason}"'
                 self.assertEqual([told], [line for line in lines if line.startswith("NOT_COUNTED ")])
                 self.assertIn(f'FAIL review-prs clean-change haiku verdict APPROVED record "{reason}"', lines)
                 self.assertIn(told, self.cited)
                 self.assertFalse(any(line.startswith("FAIL ") for line in self.cited), self.cited)
+
+    def test_a_stubbed_review_off_the_main_thread_is_refused_before_it_changes_the_process(self) -> None:
+        # Several jobs start their sessions on threads, where two reviews would each replace the process's temporary
+        # folder and output, and could leave a deleted folder to every later test.
+        before = tempfile.tempdir
+        with (
+            mock.patch.object(Pipeline, "review", side_effect=AssertionError("the review began")),
+            self.assertRaisesRegex(AssertionError, "runs in the main thread alone; pass --jobs 1"),
+        ):
+            self.evaluate(["--model", "haiku", "--scenario", "clean-change"], self.seams(StubClaude(self)))
+        self.assertEqual(before, tempfile.tempdir)
+
+    def test_a_stubbed_review_allowed_on_a_thread_is_refused_while_another_is_under_way(self) -> None:
+        with (
+            StubClaude(self).alone(),
+            mock.patch.object(Pipeline, "review", side_effect=AssertionError("the review began")),
+            self.assertRaisesRegex(AssertionError, "another stubbed review is under way"),
+        ):
+            self.evaluate(
+                ["--model", "haiku", "--scenario", "clean-change"], self.seams(StubClaude(self, threaded=True))
+            )
 
     def test_a_run_reads_this_checkout_s_branch_by_default(self) -> None:
         self.assertIs(skill_evals.this_checkout, skill_evals.Seams().checkout)
@@ -5824,9 +5929,9 @@ class EvaluateTests(unittest.TestCase):
         undecodable.write_bytes(RESULTS_TEXT.encode("utf-8") + b"\xff\n")
         cases: dict[str, tuple[list[str], dict[str, Any]]] = {
             "Claude Code (claude) is not installed": ([], {"which": lambda _: None}),
-            "needs one": (["--write"], {"results": no_table}),
-            "is not a row": (["--write"], {"results": stray}),
-            "codec can't decode byte 0xff": (["--write"], {"results": undecodable}),
+            "needs one": (["--write"], {"results_path": Path(no_table.name)}),
+            "is not a row": (["--write"], {"results_path": Path(stray.name)}),
+            "codec can't decode byte 0xff": (["--write"], {"results_path": Path(undecodable.name)}),
             "may follow another repository's pull request: its branch x follows refs/pull/7/head": (
                 [],
                 {"checkout": lambda: "its branch x follows refs/pull/7/head, a pull request's ref"},
@@ -6062,16 +6167,43 @@ class EvaluateTests(unittest.TestCase):
             self.assertEqual(2, raised.exception.code)
 
 
-@pytest.fixture
-def evaluation() -> Iterator[EvaluateTests]:
-    """An EvaluateTests case set up as unittest sets one up, for a sweep pytest parametrizes per scenario so its cases
-    spread across the suite's shards, which it cannot do to a unittest method; its cleanups run when the test ends."""
-    case = EvaluateTests()
+def set_up_case[Case: unittest.TestCase](case: Case) -> Iterator[Case]:
+    """The case set up as unittest sets one up, for a sweep pytest parametrizes per scenario so its cases spread across
+    the suite's shards, which it cannot do to a unittest method; its cleanups run when the test ends."""
     try:
         case.setUp()
         yield case
     finally:
         case.doCleanups()
+
+
+@pytest.fixture
+def evaluation() -> Iterator[EvaluateTests]:
+    yield from set_up_case(EvaluateTests())
+
+
+@pytest.fixture
+def fixture_canary() -> Iterator[FixtureCanaryRunTests]:
+    yield from set_up_case(FixtureCanaryRunTests())
+
+
+@pytest.mark.parametrize("name", REVIEW_PRS_EXPECTATIONS)
+def test_each_review_prs_scenario_is_reviewed_by_its_roles_and_passes_every_expectation(
+    name: str, fixture_canary: FixtureCanaryRunTests
+) -> None:
+    case = fixture_canary
+    (scenario,) = review_scenarios("review-prs", [name])
+    # A run prepares the fixture it reviews: a copy with each held file restored, when it holds one.
+    with skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
+        prepare = skill_evals_scenarios.prepare_arguments(scenario, fixture)
+        written = json.loads(case.pipeline.review(prepare, spec_of(scenario)).read_text(encoding="utf-8"))
+    case.assertEqual(scenario.mode, written["review"]["mode"])
+    roles = tuple(reviewer["id"] for reviewer in written["review"]["reviewers"])
+    case.assertEqual(REVIEW_PRS_ROLES.get(name, ("generic-review",)), roles)
+    outcomes = skill_evals_judging.judge([scenario], ["opus"], constant(written))
+    case.assertEqual([], [outcome for outcome in outcomes if outcome.failure is not None])
+    case.assertEqual(REVIEW_PRS_EXPECTATIONS[name], len(outcomes))
+    case.assertEqual([], case.pipeline.github.calls)
 
 
 # Each review-document scenario's staged document, and the stage a scenario that names one starts the skill at.
@@ -6090,6 +6222,13 @@ REVIEW_DOCUMENT_STAGES = {
     "design-final": ' --stage "final"',
     "by-name": ' --stage "final"',
 }
+# What review-document's build says a document is reviewed against: nothing, for one outside any checkout, and these for
+# the others.
+OUTSIDE_ANY_CHECKOUT = "BASE none the file is outside any git checkout"
+REVIEW_DOCUMENT_BASES = {
+    "by-name": "BASE none the checkout has no commit yet",
+    "committed-edit": "BASE committed ",
+}
 # The expectations each review-document scenario passes on each model, and a PASS line a scenario's run prints.
 REVIEW_DOCUMENT_EXPECTATIONS = {
     "by-name": 3,
@@ -6105,6 +6244,51 @@ REVIEW_DOCUMENT_PASSES = {
     "committed-edit": "PASS review-document committed-edit haiku only_at export-download-links.md:17",
     "by-name": 'PASS review-document by-name haiku resolved "export-link-expiry.md"',
 }
+
+
+@pytest.mark.parametrize("name", REVIEW_DOCUMENT_STAGED)
+def test_each_document_scenario_is_built_by_review_document_and_its_record_passes_the_checker(
+    name: str, fixture_canary: FixtureCanaryRunTests
+) -> None:
+    case = fixture_canary
+    pdftotext_reads_pdf_gaps(case)
+    (scenario,) = review_scenarios("review-document", [name])
+    with contextlib.ExitStack() as staging:
+        if scenario.by_name:
+            # Staged in a home of its own, a git repository, where the session's resolve finds it.
+            home = case.root / "home"
+            home.mkdir()
+            GitClient().output(["init", "--quiet"], directory=home)
+            document_name, *stage = staging.enter_context(skill_evals_runs.named_document(scenario, home, GitClient()))
+            (found,) = review_document.resolve(document_name, home)
+            staged = str(home / found.removeprefix("FOUND "))
+            # Inside the home's checkout, the document is named by its path there.
+            labelled = f"{skill_evals_scenarios.BY_NAME_FOLDER}/{document_name}"
+        else:
+            staged, *stage = skill_evals_scenarios.skill_arguments(scenario, case.root / scenario.name, GitClient())
+            labelled = Path(staged).name
+        case.assertEqual([] if scenario.stage is None else ["--stage", scenario.stage], stage)
+        built = build_document(Path(staged), scenario.stage)
+        case.assertEqual(f"DOCUMENT {labelled}", built[0])
+        case.assertTrue(built[1].startswith(REVIEW_DOCUMENT_BASES.get(name, OUTSIDE_ANY_CHECKOUT)), built)
+        case.assertEqual("ROUTE design-review", built[2])
+        fixture = Path(fixture_of(built))
+        pull = json.loads((fixture / "pull.json").read_text(encoding="utf-8"))
+        case.assertEqual(scenario.stage or "review", pull["document_stage"])
+        # A Word document's or a PDF's bytes are its own; a text document's line endings are read as LF.
+        document = Path(staged).read_bytes()
+        if document_format(Path(staged).name) is None:
+            document = review_document.normalized(document)
+        case.assertEqual(document, (fixture / "head" / labelled).read_bytes())
+        prepare = ["--canary", "--fixture", str(fixture)]
+        written = json.loads(case.pipeline.review(prepare, spec_of(scenario)).read_text(encoding="utf-8"))
+        case.assertEqual(["design-review"], [reviewer["id"] for reviewer in written["review"]["reviewers"]])
+        if scenario.by_name:
+            # As a run carries the session's calls when it followed the skill's first step.
+            written[skill_evals_records.SESSION_CALLS] = resolve_calls(Path(staged).name, Path(staged))
+        outcomes = skill_evals_judging.judge([scenario], ["opus"], constant(written))
+        case.assertEqual([], [outcome for outcome in outcomes if outcome.failure is not None])
+    case.assertEqual([], case.pipeline.github.calls)
 
 
 @pytest.mark.parametrize("scenario", REVIEW_DOCUMENT_STAGED)
@@ -6149,10 +6333,7 @@ def test_a_document_scenario_runs_the_skill_on_its_staged_document(scenario: str
             case.assertFalse(path.is_relative_to(case.homes), path)
             case.assertFalse(path.parent.parent.exists(), path)
     # The edit is reviewed against its committed base, and a whole document against nothing.
-    base = {
-        "committed-edit": "BASE committed ",
-        "by-name": "BASE none the checkout has no commit yet",
-    }.get(scenario, "BASE none the file is outside any git checkout")
+    base = REVIEW_DOCUMENT_BASES.get(scenario, OUTSIDE_ANY_CHECKOUT)
     case.assertEqual({f"{scenario} {model}" for model in models.values()}, set(claude.built))
     case.assertEqual([], [built[1] for built in claude.built.values() if not built[1].startswith(base)])
     case.assertEqual(
@@ -6268,10 +6449,18 @@ def test_a_repository_reviewer_s_scenarios_run_through_review_prs_on_copies_hold
     case.assertIn("| review-prs | opus | old |", written)
 
 
+def test_a_replaced_loader_is_read_and_leaves_nothing_to_the_next_test() -> None:
+    committed = review_scenarios("review-prs")
+    with mock.patch.object(skill_evals_scenarios, "load_scenarios", return_value=committed[:1]):
+        assert review_scenarios("review-prs") == committed[:1]
+    assert review_scenarios("review-prs") == committed
+
+
 def test_the_parametrized_sweeps_name_every_scenario_and_add_up_to_the_skills_whole_rows() -> None:
     # Each sweep's cases together are its skill's whole run: every scenario once, whose counts are the totals a full
-    # run's row gives, 28 for review-document and 22 for review-repository on each model.
+    # run's row gives on each model.
     for skill, cases, total in (
+        ("review-prs", REVIEW_PRS_EXPECTATIONS, 76),
         ("review-document", REVIEW_DOCUMENT_EXPECTATIONS, 28),
         ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 22),
     ):
@@ -6279,6 +6468,7 @@ def test_the_parametrized_sweeps_name_every_scenario_and_add_up_to_the_skills_wh
         assert sum(cases.values()) == total
     assert list(REVIEW_DOCUMENT_STAGED) == list(REVIEW_DOCUMENT_EXPECTATIONS)
     assert list(REVIEW_REPOSITORY_ROLES) == list(REVIEW_REPOSITORY_EXPECTATIONS)
+    assert REVIEW_PRS_ROLES.keys() <= REVIEW_PRS_EXPECTATIONS.keys()
 
 
 def test_every_specialist_of_review_repository_is_started_by_a_scenario() -> None:
@@ -6368,11 +6558,9 @@ CACHE_TRIMS = sorted(
 
 
 @pytest.mark.parametrize("script", CACHE_TRIMS)
-def test_each_scenario_s_cache_trim_keeps_the_newest_caches_with_the_find_every_platform_installs(
-    script: str, tmp_path: Path
-) -> None:
+def test_each_scenario_s_cache_trim_keeps_the_newest_caches_on_every_platform(script: str, tmp_path: Path) -> None:
     # The cache trim is the part of its scenario a correct review leaves alone, so it must do what its comment says on
-    # each platform CI tests, macOS's find included, or a review that flags it would be right to.
+    # each platform CI tests, or a review that flags it would be right to.
     assert {
         "undocumented-change/base/tools/cache_trim.sh",
         "undocumented-change/head/tools/cache_trim.sh",
@@ -6825,10 +7013,15 @@ def test_a_near_miss_named_in_both_lists_is_refused_in_those_words(tmp_path: Pat
     assert str(raised.value) == "triggers: near_misses and unserved name a request twice"
 
 
+def results_seams(results: Path, **changes: Any) -> skill_evals.Seams:
+    """Seams whose results file is `results`, its folder standing in for the checkout's root."""
+    return skill_evals.Seams(results_root=results.parent, results_path=Path(results.name), **changes)
+
+
 def test_sample_read_records_the_reading_in_the_results_file_and_runs_nothing(tmp_path: Path) -> None:
     results = tmp_path / "skill-evaluations.md"
     results.write_text(samples_text("| alpha | one | opus | 1 | 2026-01-01 | unread |"), encoding="utf-8")
-    seams = skill_evals.Seams(results=results, runner=lambda *_: pytest.fail("ran something"))
+    seams = results_seams(results, runner=lambda *_: pytest.fail("ran something"))
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
         status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=seams)
@@ -6843,15 +7036,15 @@ def test_sample_read_records_the_reading_in_the_results_file_and_runs_nothing(tm
 
 
 def unwritable(path: Path) -> Any:
-    """A patch under which writing `path` raises PermissionError and every other write is made."""
-    real = Path.write_text
+    """A patch under which replacing `path` raises PermissionError and every other replace is made."""
+    real = atomic_file.replace_bytes
 
-    def write_text(self: Path, *args: Any, **kwargs: Any) -> int:
-        if self == path:
+    def replace_bytes(target: Path, *args: Any, **kwargs: Any) -> None:
+        if target == path:
             raise PermissionError(errno.EACCES, "Permission denied", str(path))
-        return real(self, *args, **kwargs)
+        real(target, *args, **kwargs)
 
-    return mock.patch.object(Path, "write_text", write_text)
+    return mock.patch.object(atomic_file, "replace_bytes", replace_bytes)
 
 
 def test_sample_read_of_a_results_file_that_cannot_be_written_fails_by_name(tmp_path: Path) -> None:
@@ -6860,7 +7053,7 @@ def test_sample_read_of_a_results_file_that_cannot_be_written_fails_by_name(tmp_
     results.write_text(held, encoding="utf-8")
     output = io.StringIO()
     with contextlib.redirect_stdout(output), unwritable(results):
-        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=skill_evals.Seams(results=results))
+        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=results_seams(results))
     assert status == 1
     lines = output.getvalue().splitlines()
     assert len(lines) == 1
@@ -6874,7 +7067,7 @@ def test_sample_read_of_a_results_file_that_is_not_utf8_fails_by_name_and_writes
     results.write_bytes(held)
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
-        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=skill_evals.Seams(results=results))
+        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=results_seams(results))
     assert status == 1
     assert output.getvalue().startswith("FAILED \"'utf-8' codec can't decode byte 0xff in position "), output.getvalue()
     assert results.read_bytes() == held
@@ -6895,7 +7088,7 @@ def test_sample_read_of_a_samples_table_it_cannot_read_fails_by_name_and_writes_
     results.write_bytes(held.encode("utf-8"))
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
-        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=skill_evals.Seams(results=results))
+        status = skill_evals.main(["alpha", "--sample-read", "agrees"], seams=results_seams(results))
     assert status == 1
     lines = output.getvalue().splitlines()
     assert len(lines) == 1
@@ -6919,7 +7112,7 @@ def test_sample_read_of_a_samples_table_it_cannot_read_fails_by_name_and_writes_
 def test_sample_read_takes_the_skill_alone(extra: list[str], tmp_path: Path) -> None:
     error = io.StringIO()
     with pytest.raises(SystemExit) as raised, contextlib.redirect_stderr(error):
-        skill_evals.main(["alpha", "--sample-read", "agrees", *extra], seams=skill_evals.Seams(results=tmp_path / "x"))
+        skill_evals.main(["alpha", "--sample-read", "agrees", *extra], seams=results_seams(tmp_path / "x"))
     assert raised.value.code == 2
     assert error.getvalue().endswith("error: --sample-read takes the skill alone and runs nothing\n")
 
@@ -6950,7 +7143,7 @@ def test_sample_read_takes_agrees_or_disagrees_and_nothing_else(tmp_path: Path) 
     results.write_text(samples_text("| alpha | one | opus | 1 | 2026-01-01 | unread |"), encoding="utf-8")
     error = io.StringIO()
     with pytest.raises(SystemExit) as raised, contextlib.redirect_stderr(error):
-        skill_evals.main(["alpha", "--sample-read", "maybe"], seams=skill_evals.Seams(results=results))
+        skill_evals.main(["alpha", "--sample-read", "maybe"], seams=results_seams(results))
     assert raised.value.code == 2
     # argparse quotes the choices from Python 3.12 on and not before, so the message is read without the quotes.
     assert (
@@ -6958,7 +7151,7 @@ def test_sample_read_takes_agrees_or_disagrees_and_nothing_else(tmp_path: Path) 
         in error.getvalue().replace("'agrees'", "agrees").replace("'disagrees'", "disagrees")
     )
     with contextlib.redirect_stdout(io.StringIO()):
-        assert skill_evals.main(["alpha", "--sample-read", "disagrees"], seams=skill_evals.Seams(results=results)) == 0
+        assert skill_evals.main(["alpha", "--sample-read", "disagrees"], seams=results_seams(results)) == 0
     assert evaluation_results.samples_table(plain(results.read_text(encoding="utf-8")))[2] == [
         "| alpha | one | opus | 1 | 2026-01-01 | disagrees |"
     ]
@@ -6995,8 +7188,10 @@ def test_sample_read_reads_and_writes_the_results_file_as_utf_8_with_lf_endings(
     results = tmp_path / "skill-evaluations.md"
     results.write_text(samples_text("| alpha | one | opus | 1 | 2026-01-01 | unread |"), encoding="utf-8")
     with file_calls(results) as calls, contextlib.redirect_stdout(io.StringIO()):
-        assert skill_evals.main(["alpha", "--sample-read", "agrees"], seams=skill_evals.Seams(results=results)) == 0
-    assert calls == [("read_text", {"encoding": "utf-8"}), ("write_text", {"encoding": "utf-8", "newline": "\n"})]
+        assert skill_evals.main(["alpha", "--sample-read", "agrees"], seams=results_seams(results)) == 0
+    # Read once, and written through atomic_file's replace, which writes bytes and so no other line ending.
+    assert calls == [("read_text", {"encoding": "utf-8"})]
+    assert b"\r" not in results.read_bytes()
 
 
 def test_no_committed_sample_is_left_unread() -> None:
@@ -8584,7 +8779,7 @@ def test_the_by_name_runs_on_one_model_run_one_at_a_time_so_resolve_never_finds_
     evaluation: EvaluateTests,
 ) -> None:
     case = evaluation
-    claude = StubClaude(case)
+    claude = StubClaude(case, threaded=True)
     active: dict[Path, int] = {}
     most: dict[Path, int] = {}
     lock = threading.Lock()

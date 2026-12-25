@@ -121,6 +121,12 @@ the policy does not see, is stated in the comment above that table.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import INTERRUPTED_EXIT, INTERRUPTED_LINE, failed_line, run_main
+
 import argparse
 import contextlib
 import dataclasses
@@ -130,14 +136,10 @@ import os
 import re
 import shutil
 import stat
-import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
 from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 from skill_roots import sibling_scripts
 
@@ -148,7 +150,7 @@ import json_reader
 import json_writer
 import private_folder
 from atomic_file import TRACKED_FILE_MODE, create_bytes
-from console import INTERRUPTED_EXIT, INTERRUPTED_LINE, failed_line, run_main
+from dotnet_solution import FileTooLarge
 from double_quotes import QUOTE_BREAKS
 from flat_text import flat_text, prints_as_is, single_line
 from folder_walk import BOUNDED, UNEXAMINED, UNLISTABLE, Walk, is_hidden
@@ -184,7 +186,7 @@ from tree_reader import TreeReader, TreeRefused
 DESIGN_SUFFIXES = frozenset({".md", ".markdown", ".txt", ".rst", ".adoc"})
 ROUTED_KINDS = "a Markdown, plain-text, Word, or PDF document"
 # A pull request's URL, as GitHub shows it; anything after its number, such as /files, is refused.
-PULL_URL = re.compile(r"(?i:https://github\.com)/([^/]+/[^/]+)/pull/([0-9]+)/?")
+PULL_URL = re.compile(r"(?ai:https://github\.com)/([^/]+/[^/]+)/pull/([0-9]+)/?")
 PULL_URL_FORM = "https://github.com/<owner>/<repo>/pull/<number>"
 # Where the fixture keeps its specialists manifest, in both trees, so the manifest is never part of the change.
 MANIFEST_PATH = ".review-document/specialists.json"
@@ -334,17 +336,16 @@ def given_path(path: str | Path) -> Path:
 
 def document_bytes(path: Path, form: str | None) -> bytes:
     """The document's bytes at `path`, already resolved, as `checked_content` keeps them, read through a reader bound
-    to the folder holding it. Refused when it is not a file or is over the size a review reads, which its status
-    shows before it is read. A path with nothing at it is refused as missing, something else as not a file, and one a
-    stat cannot examine with the stat's reason."""
+    to the folder holding it. Refused when it is not a file or is over the size a review reads, which the read judges
+    on its status before it opens the file and on the bytes it reads, at most one past that size. A path with nothing
+    at it is refused as missing, something else as not a file, and one a stat cannot examine with the stat's reason."""
     reader = TreeReader(path.parent)
     if reason := reader.missing_reason(path):
         raise DocumentError(f"{path} {reason}")
-    if reader.status(path).st_size > MAX_CHANGED_FILE_BYTES:
-        raise over_limit(str(path))
-    content = reader.contents(path)
-    if len(content) > MAX_CHANGED_FILE_BYTES:
-        raise over_limit(str(path))
+    try:
+        content = reader.contents(path, maximum_bytes=MAX_CHANGED_FILE_BYTES)
+    except FileTooLarge:
+        raise over_limit(str(path)) from None
     return checked_content(str(path), content, form)
 
 

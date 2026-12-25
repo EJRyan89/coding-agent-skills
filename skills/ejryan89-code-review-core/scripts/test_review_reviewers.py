@@ -42,6 +42,9 @@ FILES = {".claude/agents/review.md", ".claude/agents/db-review.md", "docs/rules.
 COMMIT = "a" * 40
 CHECKOUT = Path("C:/fixture/checkout")
 SKILL = ".claude/skills/review/SKILL.md"
+UNCLEAR_END = (
+    "a quoted or escaped parenthesis changes where the pattern of Bash ends; take it, or the quote, out of the pattern"
+)
 
 
 def inspect(text: str, skill: str = ".claude/agents/review.md") -> Inspection:
@@ -94,6 +97,9 @@ class InspectionTests(unittest.TestCase):
             ("tools: Read, Grep, Glob", ["Read", "Grep", "Glob"]),
             ('allowed-tools: ["Bash", "Read"]', ["Bash", "Read"]),
             ("tools:\n  - Read\n  - 'Agent'", ["Read", "Agent"]),
+            # A pattern ends at the parenthesis that closes its own, as audit-skill and validation read a grant.
+            ("allowed-tools: Read, Bash(echo $(date) *)", ["Read", "Bash(echo $(date) *)"]),
+            ("tools: Read, mcp__github__*", ["Read", "mcp__github__*"]),
         ):
             with self.subTest(frontmatter=frontmatter):
                 self.assertEqual(expected, inspect(f"---\nname: x\n{frontmatter}\n---\nReview it.\n").tools)
@@ -108,6 +114,16 @@ class InspectionTests(unittest.TestCase):
         }
         for expected, text in cases.items():
             with self.subTest(expected=expected):
+                self.assertEqual(expected, inspect(text).delegates)
+        # A grant of one MCP server's tools is no grant of every tool, and so none of Agent.
+        for tools, expected in (
+            ("Read, mcp__github__*", "no"),
+            ("['read', 'github/*']", "no"),
+            ("[]", "no"),
+            ('["*"]', "yes"),
+        ):
+            with self.subTest(tools=tools):
+                text = f"---\ntools: {tools}\n---\nSpawn a subagent per area.\n"
                 self.assertEqual(expected, inspect(text).delegates)
         self.assertEqual("no", inspect("---\nname: x\n---\nReview the change carefully.\n").delegates)
         self.assertEqual([], inspect(cases["no"]).evidence, "evidence is moot when the tools forbid delegation")
@@ -260,6 +276,13 @@ class InspectionTests(unittest.TestCase):
             ),
             ("---\ntools: Read\nSpawn reviewers.\n", "frontmatter is not closed"),
             ("---\ntools: *\n---\nReview it.\n", "tools: an alias is not supported"),
+            # The pattern's text would hold the Agent grant written after it.
+            (
+                "---\ntools: Read, Bash(a (b), Agent\n---\nReview it.\n",
+                "leaves the pattern of Bash open; close its parenthesis",
+            ),
+            ('---\ntools: Read, Bash(grep "(" *), Agent\n---\nReview it.\n', UNCLEAR_END),
+            ('---\ntools: Bash(grep "(" *), Agent, Bash(grep ")" *)\n---\nReview it.\n', UNCLEAR_END),
         ):
             with self.subTest(text=text), self.assertRaises(RuntimeContractError) as raised:
                 inspect(text)
@@ -629,6 +652,16 @@ class RepositoryTests(unittest.TestCase):
             COMMIT,
             SKILL,
             FakeGit({SKILL: b"caf\xe9\n"}),
+        )
+        # Read as git printed it, so a frontmatter line a lone CR ends reaches the frontmatter reader, which refuses it.
+        self.raises(
+            f"The review skill {SKILL} has frontmatter that cannot be read: frontmatter line 2 ends with a carriage "
+            "return alone, which Codex does not read as a line break; end the line with LF or CRLF",
+            inspect_configured_skill,
+            CHECKOUT,
+            COMMIT,
+            SKILL,
+            FakeGit({SKILL: "---\ntools: Read\r---\nApply `docs/rules.md`.\n", "docs/rules.md": "Rules\n"}),
         )
         self.raises(
             f"Declared reviewer file is not a regular file: {SKILL}",

@@ -224,12 +224,17 @@ class ImplementingChangesProfileTest(unittest.TestCase):
     def test_each_procedure_that_rules_on_a_surviving_mutant_copies_no_result_into_the_pull_request(self) -> None:
         # The Mutation gate job's step summary is the record for the head it names, as CLAUDE.md says, so no
         # procedure asks for a ruling on a mutant anywhere on GitHub.
-        for path in (".github/pull_request_template.md", ".github/CONTRIBUTING.md", "docs/implementing-changes.md"):
+        for path in (".github/pull_request_template.md", "docs/implementing-changes.md"):
             text = " ".join((REPOSITORY_ROOT / path).read_text(encoding="utf-8").split())
             with self.subTest(path=path):
                 self.assertIn("copy no result into the pull request", text)
                 self.assertNotIn("Mutation survivors", text)
-        for path in ("docs/lessons.md", "CLAUDE.md", ".claude/skills/implement-change/SKILL.md"):
+        for path in (
+            "docs/lessons.md",
+            "CLAUDE.md",
+            ".github/CONTRIBUTING.md",
+            ".claude/skills/implement-change/SKILL.md",
+        ):
             with self.subTest(path=path):
                 self.assertNotIn("Mutation survivors", (REPOSITORY_ROOT / path).read_text(encoding="utf-8"))
 
@@ -245,7 +250,7 @@ class ImplementingChangesProfileTest(unittest.TestCase):
         self.assertNotIn("gh pr create", section)
 
     def test_skill_body_names_no_repository_command(self) -> None:
-        lines = SKILL.read_text(encoding="utf-8").splitlines()
+        lines = frontmatter.document_lines(frontmatter.document_text(SKILL))
         found = frontmatter.split(lines)
         if found is None:
             self.fail("implement-change has no frontmatter")
