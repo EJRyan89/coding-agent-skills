@@ -127,6 +127,7 @@ from review_shared_paths import (
     role_leads,
 )
 from review_vocabularies import SEVERITIES, SEVERITY_RANK, Severity
+from review_words import content_words
 from snapshot_manifest import held_sources
 from typed_fields import FieldError, FieldReader
 
@@ -2663,6 +2664,11 @@ def build_plan(
 
 SAME_ISSUE_JACCARD = 0.5
 SAME_ISSUE_MIN_SHARED = 3
+# Two titles name one issue when they share at least this many content words and this share of the content words
+# either holds: two reviewers' titles for one defect state that defect, while titles for two defects at one line state
+# two, however much code their bodies both name.
+SAME_ISSUE_TITLE_JACCARD = 0.4
+SAME_ISSUE_TITLE_MIN_SHARED = 3
 
 
 def _normalize(body: str) -> str:
@@ -2691,9 +2697,12 @@ def finding_site(finding: Mapping[str, Any]) -> tuple[str, int]:
 def same_issue(first: dict[str, Any], second: dict[str, Any]) -> bool:
     """Two findings at one site (`finding_site`) describe the same issue, wherever each is anchored.
 
-    Either description contains the other, or findings from different specialists name mostly the same
-    code (identifier Jaccard >= SAME_ISSUE_JACCARD with at least SAME_ISSUE_MIN_SHARED in common).
-    Findings from one specialist are only merged by containment: it listed them separately on purpose.
+    Either description contains the other, or findings from different specialists name mostly the same code
+    (identifier Jaccard >= SAME_ISSUE_JACCARD with at least SAME_ISSUE_MIN_SHARED in common), or their titles state
+    the same defect (`content_words` Jaccard >= SAME_ISSUE_TITLE_JACCARD with at least SAME_ISSUE_TITLE_MIN_SHARED in
+    common). Findings from one specialist are only merged by containment: it listed them separately on purpose. Two
+    findings of different specialists that describe one defect in different words stay two: keeping two defects apart
+    matters more than counting one once.
     """
     if finding_site(first) != finding_site(second):
         return False
@@ -2704,7 +2713,13 @@ def same_issue(first: dict[str, Any], second: dict[str, Any]) -> bool:
         return False
     ids_a, ids_b = code_identifiers(first["body"]), code_identifiers(second["body"])
     shared = ids_a & ids_b
-    return len(shared) >= SAME_ISSUE_MIN_SHARED and len(shared) / len(ids_a | ids_b) >= SAME_ISSUE_JACCARD
+    if len(shared) >= SAME_ISSUE_MIN_SHARED and len(shared) / len(ids_a | ids_b) >= SAME_ISSUE_JACCARD:
+        return True
+    words_a, words_b = content_words(first["title"]), content_words(second["title"])
+    common = words_a & words_b
+    return (
+        len(common) >= SAME_ISSUE_TITLE_MIN_SHARED and len(common) / len(words_a | words_b) >= SAME_ISSUE_TITLE_JACCARD
+    )
 
 
 class _Listed(NamedTuple):

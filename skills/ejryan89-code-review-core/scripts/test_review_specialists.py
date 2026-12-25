@@ -1046,8 +1046,89 @@ LOGGING_134 = (
 )
 
 
-def located(body: str, source: str, line: int = 134) -> dict[str, Any]:
-    return {"path": "Sources/Q.cs", "line": line, "body": body, "sources": [source]}
+# Two reviewers' findings on one defect, the planted STRING_AGG a SQL Server 2016 installation cannot run, as a review
+# of the base-guideline-rule evaluation scenario recorded them.
+STRING_AGG_SQL_TITLE = "STRING_AGG is not available on SQL Server 2016, so the procedure cannot be created there"
+STRING_AGG_SQL = (
+    "Convention 6 in docs/conventions/sql.md forbids functions a later SQL Server version added, and names "
+    "STRING_AGG. Line 9 calls STRING_AGG WITHIN GROUP, which SQL Server 2016 does not provide, so CREATE OR ALTER "
+    "fails and the deployment stops: MUST_FIX."
+)
+STRING_AGG_UPGRADE_TITLE = (
+    "STRING_AGG is unavailable on SQL Server 2016, so the procedure cannot be created and the rollout stops"
+)
+STRING_AGG_UPGRADE = (
+    "Convention 6 in docs/conventions/sql.md names STRING_AGG explicitly. This procedure uses "
+    "STRING_AGG(i.name, N', ') WITHIN GROUP (ORDER BY i.name) on line 9. On SQL Server 2016 the CREATE fails and the "
+    "deployment stops; use STUFF with FOR XML PATH instead: MUST_FIX."
+)
+# One restated rule, a suggestion to one reviewer and a must-fix to another, as a skill-audit-restatements review held
+# it.
+RESTATED_SUGGESTION_TITLE = "Notes bullet restates the label-grouping rule already given on line 8"
+RESTATED_SUGGESTION = "This Notes bullet repeats the rule on line 8 almost word for word; state it once."
+RESTATED_MUST_FIX_TITLE = "Notes bullet restates the grouping rule already given at SKILL.md:8"
+RESTATED_MUST_FIX = "Token footprint: a sentence that restates another line of the skill is a MUST FIX. Delete it."
+# Two defects at one line, each pair raised by two reviewers of one recorded review: a title and a body each.
+TWO_DEFECTS_AT_ONE_LINE = (
+    (
+        (
+            "Command depends on $REPOSITORY, which the skill never defines or tells the agent to set",
+            'The command passes `--repo "$REPOSITORY"`, but nothing in the skill says where the value comes from.',
+        ),
+        (
+            "Command expands $REPOSITORY, so Claude Code prompts on every run whatever is granted",
+            "The command expands the shell variable `$REPOSITORY`, and Claude Code asks before any such command.",
+        ),
+    ),
+    (
+        (
+            "Fix names no sibling search: the body has no Siblings: line giving a pattern, scope, and outcomes",
+            "A fix pull request names its sibling search on a body line that opens with `Siblings:`; this has none.",
+        ),
+        (
+            "New MISSING refusal and exit status 2 in days_old has no test",
+            "days_old now prints `MISSING <path>` and returns 2, and no test calls days_old.",
+        ),
+    ),
+    (
+        (
+            "Existence check runs before stat, so a report removed in between still fails the old way",
+            "The guard tests `-e` and only then runs `stat`, so a report deleted in between takes the old path.",
+        ),
+        (
+            "New MISSING refusal and exit status 2 in days_old has no test",
+            "days_old now prints `MISSING <path>` and returns 2, and no test calls days_old.",
+        ),
+    ),
+)
+
+
+def assembled_at_one_line(roles: Sequence[tuple[str, str, str, str]]) -> dict[str, Any]:
+    """What `assemble` makes of one finding from each role, all at Sources/Q.cs:134: (role, severity, title, body)."""
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        plan: dict[str, Any] = {"reviewer": "fixture", "added_lines": {"Sources/Q.cs": {"134": "x"}}, "roles": []}
+        for identity, severity, title, body in roles:
+            result_file = root / f"{identity}.json"
+            finding = {"path": "Sources/Q.cs", "line": 134, "severity": severity, "title": title, "body": body}
+            result = {"model": "fixture-model", "summary": "s", "findings": [finding], "prior_dispositions": []}
+            result_file.write_text(json.dumps(result), encoding="utf-8")
+            plan["roles"].append(
+                {
+                    "id": identity,
+                    "category": identity,
+                    "files": ["Sources/Q.cs"],
+                    "result_file": str(result_file),
+                    "prior_ids": [],
+                    "dispositions_only": False,
+                }
+            )
+        request = {"repository": "example/one", "pull_number": 7, "pull_request": {"head_sha": "b" * 40}}
+        return rs.assemble(plan, request)
+
+
+def located(body: str, source: str, line: int = 134, title: str = "") -> dict[str, Any]:
+    return {"path": "Sources/Q.cs", "line": line, "title": title, "body": body, "sources": [source]}
 
 
 def _text(*lines: str) -> str:
@@ -2844,6 +2925,71 @@ class DedupeTests(unittest.TestCase):
                 located("remove // arrange comment", "csharp-review"),
             )
         )
+
+    def test_two_reviewers_findings_on_one_defect_are_one_issue_when_their_titles_name_it_alike(self) -> None:
+        # The bodies share 6 of their 14 identifiers, too few to merge them by the code they name.
+        sql = located(STRING_AGG_SQL, "sql-review", title=STRING_AGG_SQL_TITLE)
+        upgrade = located(STRING_AGG_UPGRADE, "upgrade-review", title=STRING_AGG_UPGRADE_TITLE)
+        shared = rs.code_identifiers(STRING_AGG_SQL) & rs.code_identifiers(STRING_AGG_UPGRADE)
+        union = rs.code_identifiers(STRING_AGG_SQL) | rs.code_identifiers(STRING_AGG_UPGRADE)
+        self.assertEqual((6, 14), (len(shared), len(union)))
+        self.assertTrue(rs.same_issue(sql, upgrade))
+        self.assertTrue(rs.same_issue(upgrade, sql))
+        self.assertFalse(
+            rs.same_issue(sql, located(STRING_AGG_UPGRADE, "upgrade-review", 135, STRING_AGG_UPGRADE_TITLE))
+        )
+
+    def test_two_defects_one_line_holds_stay_two_findings_whatever_code_they_name(self) -> None:
+        for (first_title, first_body), (second_title, second_body) in TWO_DEFECTS_AT_ONE_LINE:
+            with self.subTest(first_title):
+                self.assertFalse(
+                    rs.same_issue(
+                        located(first_body, "generic-review", title=first_title),
+                        located(second_body, "untested-changes", title=second_title),
+                    )
+                )
+
+    def test_one_specialist_s_two_findings_stay_two_however_alike_their_titles(self) -> None:
+        self.assertFalse(
+            rs.same_issue(
+                located(STRING_AGG_SQL, "sql-review", title=STRING_AGG_SQL_TITLE),
+                located(STRING_AGG_UPGRADE, "sql-review", title=STRING_AGG_UPGRADE_TITLE),
+            )
+        )
+
+    def test_titles_merge_from_three_shared_content_words_and_a_jaccard_of_two_fifths(self) -> None:
+        for first, second, same in (
+            # Three shared of five: the fewest shared words that merge.
+            ("alpha bravo charlie delta", "alpha bravo charlie echo", True),
+            # Two shared of two: every word shared, but too few.
+            ("alpha bravo", "alpha bravo", False),
+            # Four shared of ten: exactly two fifths.
+            ("alpha bravo charlie delta echo foxtrot golf", "alpha bravo charlie delta hotel india juliet", True),
+            # Four shared of eleven: just under.
+            ("alpha bravo charlie delta echo foxtrot golf", "alpha bravo charlie delta hotel india juliet kilo", False),
+        ):
+            with self.subTest(first=first, second=second):
+                self.assertIs(
+                    same,
+                    rs.same_issue(
+                        located("One account.", "sql-review", title=first),
+                        located("Another account.", "upgrade-review", title=second),
+                    ),
+                )
+
+    def test_the_title_rule_s_thresholds_are_three_words_and_two_fifths(self) -> None:
+        self.assertEqual((3, 0.4), (rs.SAME_ISSUE_TITLE_MIN_SHARED, rs.SAME_ISSUE_TITLE_JACCARD))
+
+    def test_a_merge_keeps_the_more_severe_finding_and_every_reviewer_whatever_order_they_ran_in(self) -> None:
+        suggestion = ("generic-review", "SUGGESTION", RESTATED_SUGGESTION_TITLE, RESTATED_SUGGESTION)
+        must_fix = ("skill-audit", "MUST_FIX", RESTATED_MUST_FIX_TITLE, RESTATED_MUST_FIX)
+        for roles in ((suggestion, must_fix), (must_fix, suggestion)):
+            with self.subTest(first=roles[0][0]):
+                (merged,) = assembled_at_one_line(roles)["findings"]
+                self.assertEqual(
+                    ("MUST_FIX", RESTATED_MUST_FIX_TITLE, f"{roles[0][0]} + {roles[1][0]}"),
+                    (merged["severity"], merged["title"], merged["source"]),
+                )
 
     def test_assemble_merges_across_specialists_keeping_the_most_severe_wording(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -5233,7 +5379,14 @@ class CitedSiteTests(unittest.TestCase):
     """Where a finding's issue is, which `same_issue` compares, and how a cited line is numbered and quoted."""
 
     def finding(self, line: int, cited: dict[str, Any] | None = None, body: str = "Reset is stale") -> dict[str, Any]:
-        return {"path": "a.py", "line": line, "body": body, "sources": ["one"], **({"cited": cited} if cited else {})}
+        return {
+            "path": "a.py",
+            "line": line,
+            "title": "",
+            "body": body,
+            "sources": ["one"],
+            **({"cited": cited} if cited else {}),
+        }
 
     def test_a_finding_s_site_is_the_start_of_what_it_cites_or_else_its_anchor(self) -> None:
         self.assertEqual(("a.py", 4), rs.finding_site(self.finding(4)))

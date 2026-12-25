@@ -50,6 +50,7 @@ from path_containment import resolved_path, written_refusal
 from prose_paths import PATH_CHARACTER, PATH_START
 from review_config import safe_repository_path
 from review_records import ReviewRecord, is_suite_profile
+from review_words import STOPWORDS
 from text_lines import text_lines
 from tree_reader import TreeReader
 
@@ -86,13 +87,6 @@ DUPLICATE_SIMILARITY = 0.75
 # a pair is met at most once for each of its first rule's rarest words, so the search meets at most the budget times
 # that many pairs.
 CANDIDATE_BUDGET = 200_000
-STOPWORDS = frozenset(
-    {
-        *("a", "an", "and", "are", "as", "at", "be", "been", "by", "each", "for", "from", "has", "have", "if", "in"),
-        *("into", "is", "it", "its", "of", "on", "or", "so", "than", "that", "the", "their", "them", "then", "there"),
-        *("these", "this", "those", "to", "was", "were", "when", "where", "which", "while", "who", "will", "with"),
-    }
-)
 # The words that set a rule's force or polarity, each with the force it states: two rules that differ only in these
 # disagree about how hard the rule applies.
 FORCE_WORDS = {
