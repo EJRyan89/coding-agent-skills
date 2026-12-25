@@ -193,8 +193,8 @@ REQUIRED_CHECK = "Validation"
 TEXT_CHECK = "Pull request title and body"
 DUPLICATION_ALLOWED = {
     "TEXT_CHECK": (
-        "tools/branch_protection.py requires the same context of branch protection, and this script puts only "
-        "ejryan89-skill-core's scripts on its path, as a repository skill does"
+        "tools/branch_protection.py requires the same context of branch protection, and a repository skill's script "
+        "has no tools/ on its path"
     ),
 }
 RERUNS_PER_HEAD = 1
