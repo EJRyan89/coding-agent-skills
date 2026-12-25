@@ -89,7 +89,9 @@ NOT_CONTENT = {
     ("deployer/source.py", "discover", "DEBUG_HINT"): "a value json_writer would not write, which no source.json holds",
     ("deployer/hashing.py", "_refusal", "step"): "a tree of the home's, read without of_source",
     ("deployer/hashing.py", "_refuse_unlisted", "UNLISTED_REMEDY"): "a folder it cannot list, the machine's fault",
-    ("deployer/hashing.py", "hash_path", "read_tree: path"): "a copy in the home, which recovery and the journal hash",
+    ("deployer/hashing.py", "file_digests", "read_tree: path"): (
+        "a copy in the home, which recovery and the journal hash, through hash_path or file by file"
+    ),
     ("deployer/plan.py", "_tree_diff", "read_tree: destination"): "the home's deployed copy the dry run compares",
     ("deployer/plan.py", "_check_dependency", "first"): "a dependency the home lacks or no source owns",
     ("deployer/plan.py", "_check_dependency", "is_present: first"): "a dependency in the home that is no file",

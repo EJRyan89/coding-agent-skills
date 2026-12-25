@@ -177,13 +177,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan8
 
 import bash_syntax
 import frontmatter
-import git_worktrees
 import json_reader
 import json_writer
 import private_folder
 import runtime_support
 import search_boundary
 import whole_number
+import working_tree_changes
 from bounded_process import run_bounded, without_repository_variables
 from console import run_main
 from file_presence import is_present
@@ -1698,11 +1698,9 @@ def changed_skills(
 def changed_paths(root: Path, ref: str, client: GitClient = GIT) -> tuple[str, list[str]]:
     """The commit `ref` and HEAD share, and every path changed since it: committed, staged, unstaged, or untracked,
     both sides of a rename, but an untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume, or
-    `.DS_Store` Finder writes, as `git_worktrees.untracked_files` reads them."""
+    `.DS_Store` Finder writes, as `working_tree_changes.changed_since` reads them."""
     base = output_line(client.output(["merge-base", ref, "HEAD"], directory=root))
-    tracked = client.output(["diff", "--name-only", "--no-renames", "-z", base, "--"], directory=root)
-    untracked = git_worktrees.untracked_files(client, root)
-    return base, sorted({path for path in tracked.split("\0") if path} | set(untracked))
+    return base, [change.path for change in working_tree_changes.changed_since(client, root, base)]
 
 
 def changed_since(ref: str | None, root: Path = REPOSITORY_ROOT, client: GitClient = GIT) -> int:

@@ -35,7 +35,6 @@ import atomic_file
 from console import run_main
 from file_presence import is_present
 
-from deployer import platform_support
 from tools.checkout import ROOT_HELP, checkout_root
 from tools.stale_lines import report
 
@@ -78,24 +77,15 @@ def problems(root: Path) -> list[str]:
     return found
 
 
-def refuse_linked_folders(root: Path) -> None:
-    """Raise OSError naming a link of any kind, a symbolic link, a junction, or another reparse point, a link to nothing
-    included, at a folder below `root` on the way to a copy: a link a branch commits there would put every copy
-    wherever it leads. A missing folder passes, and one whose metadata cannot be read raises its OSError."""
-    for copy in COPIES.values():
-        place = root
-        for part in PurePosixPath(copy).parent.parts:
-            place = place / part
-            if platform_support.is_link_or_junction(place):
-                raise OSError(f"{place} is a link, which --write never writes through")
-
-
 def write(root: Path) -> list[str]:
     """Copy each source whose copy is missing or stale, byte for byte, and return the copies written. A source
     audit-skill lacks is left for `problems` to report. Each copy replaces what is at its path, so a link there, to a
     file or to nothing, is replaced rather than written through; a link at a folder on the way raises OSError before
     anything is written."""
-    refuse_linked_folders(root)
+    # A copy is written beside the others in its folder, so a link at a folder on the way to any of them is refused
+    # before any is written.
+    for copy in COPIES.values():
+        atomic_file.refuse_linked_folders(root, PurePosixPath(copy))
     written = []
     for source, copy in COPIES.items():
         source_path, copy_path = _at(root, source), _at(root, copy)
@@ -104,7 +94,7 @@ def write(root: Path) -> list[str]:
         data = source_path.read_bytes()
         if is_present(copy_path) and copy_path.read_bytes() == data:
             continue
-        atomic_file.replace_bytes(copy_path, data, mode=atomic_file.TRACKED_FILE_MODE)
+        atomic_file.replace_tracked(root, PurePosixPath(copy), data)
         written.append(copy)
     return written
 

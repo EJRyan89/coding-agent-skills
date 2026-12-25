@@ -492,14 +492,14 @@ class OutsideLinkTests(WalkTestCase):
                 "more than 0 links lie on the way to it, which the reader does not follow",
                 outside_link_refusal(chain, self.root),
             )
-        real_readlink = Path.readlink
+        real_readlink = os.readlink
 
-        def readlink(path: Path) -> Path:
-            if path == chain:
+        def readlink(path: Any, *rest: Any, **options: Any) -> Any:
+            if Path(path) == chain:
                 raise PermissionError(13, "Access is denied")
-            return real_readlink(path)
+            return real_readlink(path, *rest, **options)
 
-        with mock.patch.object(Path, "readlink", readlink):
+        with mock.patch.object(os, "readlink", readlink):
             self.assertEqual(
                 f"{chain.as_posix()} is a link whose target cannot be read: Access is denied",
                 outside_link_refusal(chain, self.root),
@@ -611,14 +611,14 @@ class UnreadableReparsePointTests(WalkTestCase):
     Windows raises, so the case runs on every platform."""
 
     def unreadable(self, link: Path) -> contextlib.AbstractContextManager[Any]:
-        real_readlink = Path.readlink
+        real_readlink = os.readlink
 
-        def readlink(path: Path) -> Path:
-            if path == link:
+        def readlink(path: Any, *rest: Any, **options: Any) -> Any:
+            if Path(path) == link:
                 raise ValueError("not a symbolic link")
-            return real_readlink(path)
+            return real_readlink(path, *rest, **options)
 
-        return mock.patch.object(Path, "readlink", readlink)
+        return mock.patch.object(os, "readlink", readlink)
 
     def test_a_link_whose_text_raises_value_error_is_refused_naming_it_and_the_walk_goes_on(self) -> None:
         self.write("Lib/Lib.csproj", "Kept.csproj")

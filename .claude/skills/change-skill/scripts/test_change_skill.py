@@ -286,6 +286,18 @@ class GateTests(unittest.TestCase):
         (self.root / "skills" / "alpha" / "._alone.md").write_bytes(sidecar)
         self.assertEqual(["GATE audit-skill alpha"], self.gates())
 
+    def test_a_touched_unchanged_file_is_no_change_and_the_listing_leaves_the_index_as_it_was(self) -> None:
+        # changed: the listing ran a working-tree git diff, which refreshes each entry whose stat data moved and
+        # writes the index back under its lock, so a commit made in the checkout during the listing failed on it.
+        skill = self.root / "skills" / "alpha" / "SKILL.md"
+        moved = skill.stat().st_mtime + 7
+        os.utime(skill, (moved, moved))
+        index = self.root / ".git" / "index"
+        before = index.read_bytes()
+        code, lines = run(["gates", "--base", "main"], self.root)
+        self.assertEqual((0, "CHANGED 0"), (code, lines[1]), lines)
+        self.assertEqual(before, index.read_bytes(), "the listing wrote the index")
+
     def test_a_body_change_owes_the_cost_audit_alone(self) -> None:
         body = skill_text("Alpha does a thing. Use it when asked.", body="Run it twice.\n")
         self.assertEqual(["GATE audit-skill alpha"], self.gates(committed={"skills/alpha/SKILL.md": body}))

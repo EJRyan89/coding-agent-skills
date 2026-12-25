@@ -203,16 +203,16 @@ class SettlementTests(DeployerTestCase):
     def faulted(self, row: Row) -> Iterator[list[str]]:
         """The row's fault in place, yielding the warnings settling gives."""
         warnings: list[str] = []
-        real_remove, real_move = fsops.remove, fsops.move
+        real_remove_file, real_move = fsops.remove_file, fsops.move
 
-        def remove(path: Path) -> None:
-            # The copy being deleted, under whichever name the deletion reads it: part of it goes, then the fault.
-            if path in (self.transient, self.deletion):
-                real_remove(path / "SKILL.md")
+        def remove_file(path: Path) -> None:
+            # The copy is deleted file by file at its deletion name, SKILL.md before notes.md: part of it goes, then
+            # the fault.
+            if path == self.deletion / "notes.md":
                 if row.fault == "kill":
                     raise Killed
-                raise PermissionError(errno.EACCES, "Access is denied", str(path / "notes.md"))
-            real_remove(path)
+                raise PermissionError(errno.EACCES, "Access is denied", str(path))
+            real_remove_file(path)
 
         def move(source: Path, destination: Path) -> None:
             if row.fault == "hold" and source == self.transient and destination in (self.checking, self.deletion):
@@ -241,7 +241,7 @@ class SettlementTests(DeployerTestCase):
                 failure = PermissionError(errno.EACCES, "Access is denied")
                 stack.enter_context(mock.patch.object(journal, "backup_unchanged", side_effect=failure))
             if row.fault in ("remove", "kill"):
-                stack.enter_context(mock.patch.object(fsops, "remove", side_effect=remove))
+                stack.enter_context(mock.patch.object(fsops, "remove_file", side_effect=remove_file))
             if row.fault in ("hold", "hold deletion", "kill checking", "kill checking written", "kill keeping"):
                 stack.enter_context(mock.patch.object(fsops, "move", side_effect=move))
             if row.fault in ("written", "written pyc", "kill reserving beside"):
@@ -267,13 +267,21 @@ class SettlementTests(DeployerTestCase):
         stack.enter_context(mock.patch.object(ctypes_bindings, "no_replace_rename", side_effect=unavailable))
         stack.enter_context(mock.patch.object(fsops, "reserve_folder", side_effect=reserve_folder))
 
+    def journal(self) -> Path:
+        """The run's journal, which records each deletion before it, made empty where the row's run has none yet: a
+        later settlement of the same run reads what an earlier one recorded."""
+        path = self.staging_run(RUN) / "journal.jsonl"
+        if not path.exists():
+            path.write_bytes(b"")
+        return path
+
     def finalize(self, entry: dict[str, Any]) -> None:
-        record = journal.Journal(self.staging_run(RUN) / "journal.jsonl", RUN)
-        record.create()
+        record = journal.Journal(self.journal(), RUN)
         record.entries.append(cast(journal.BackupEntry, entry))
         pipeline._finalize(cast(Context, SimpleNamespace(paths=self.paths)), record, RUN)
 
     def recover(self, entry: dict[str, Any]) -> None:
+        self.journal()
         self.assertTrue(journal._finish_backup(DISK, self.paths, RUN, cast(journal.BackupEntry, entry)))
 
     def settled(self, row: Row, settle: Callable[[dict[str, Any]], None]) -> tuple[str, list[str]]:
@@ -527,8 +535,8 @@ class SettlementTests(DeployerTestCase):
                 "DeployError",
                 mock.patch.object(
                     hashing,
-                    "hash_path",
-                    side_effect=self.at_checking(hashing.hash_path, DeployError("ERROR: Cannot hash alpha")),
+                    "file_digests",
+                    side_effect=self.at_checking(hashing.file_digests, DeployError("ERROR: Cannot hash alpha")),
                 ),
             ),
             (
