@@ -43,7 +43,8 @@ class _LongNamespace(Exception):
 
 def declares_long_namespace(document: str | bytes) -> bool:
     """Whether an element of `document` declares a namespace longer than `NAMESPACE_CHARACTERS`; an `ExpatError` when
-    the document is not well-formed before one does. The caller has refused a DOCTYPE and an entity."""
+    the document is not well-formed before one does, and `XmlRefused` when it declares a document type or an entity,
+    which a caller refuses in the text first."""
 
     # A parser that expands names has built every attribute's of the declaring element before any handler of its own can
     # refuse, so the declarations are read first by one that leaves names as written.
@@ -52,7 +53,14 @@ def declares_long_namespace(document: str | bytes) -> bool:
             if len(value) > NAMESPACE_CHARACTERS and (name == "xmlns" or name.startswith("xmlns:")):
                 raise _LongNamespace
 
+    def refuse(*_: object) -> int:
+        raise XmlRefused("the document declares a document type or an entity")
+
     parser = expat.ParserCreate("utf-8")
+    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+    parser.StartDoctypeDeclHandler = refuse
+    parser.EntityDeclHandler = refuse
+    parser.ExternalEntityRefHandler = refuse
     parser.StartElementHandler = start
     try:
         parser.Parse(document, True)

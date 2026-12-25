@@ -612,6 +612,16 @@ class RefusalTests(unittest.TestCase):
         self.assertLess(peak, 20 * len(document), "these names hold the namespace a thousand times")
         self.assertEqual(mock.call("utf-8"), made.call_args)
 
+    def test_a_document_type_that_reaches_the_first_parse_is_refused_in_this_reader_s_words(self) -> None:
+        # _checked refuses one in the text first, so only a direct call shows the parse's own refusal.
+        with (
+            mock.patch.object(expat, "ParserCreate", wraps=expat.ParserCreate) as made,
+            self.assertRaises(ExtractionRefused) as caught,
+        ):
+            documents._parse(b"<!DOCTYPE d><d/>", "word/x.xml", mock.Mock(), mock.Mock(), mock.Mock())
+        self.assertEqual("word/x.xml declares a document type or an entity", str(caught.exception))
+        self.assertEqual([mock.call("utf-8")], made.call_args_list)
+
     def test_a_document_that_only_writes_about_a_long_namespace_is_read(self) -> None:
         written = f'xmlns="{"u" * 201}"'
         self.assertEqual([f"[P1] {written}"], lines(word_document(paragraph(written))))

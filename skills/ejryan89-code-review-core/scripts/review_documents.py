@@ -49,7 +49,7 @@ from executable_locator import find_executables
 from flat_text import flat_text
 from pdf_tool import PdfToolRefused, install_text, probe_pdftotext, select_pdftotext
 from text_lines import text_lines
-from xml_reader import LONG_NAMESPACE, declares_long_namespace
+from xml_reader import LONG_NAMESPACE, XmlRefused, declares_long_namespace
 
 DOCUMENT_FORMATS = {".docx": "docx", ".pdf": "pdf"}
 # A PDF is extracted whether or not the snapshot's NUL test finds it binary: one written without compressed streams
@@ -326,6 +326,8 @@ def _parse(data: bytes, part: str, start: _Start, end: _End, text: _Text) -> Non
 
     try:
         long_namespace = declares_long_namespace(data)
+    except XmlRefused as exc:
+        raise ExtractionRefused(f"{part} declares a document type or an entity") from exc
     except expat.ExpatError as exc:
         raise ExtractionRefused(f"{part} is not well-formed XML") from exc
     if long_namespace:

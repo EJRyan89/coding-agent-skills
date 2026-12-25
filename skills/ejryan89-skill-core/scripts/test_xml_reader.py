@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import nesting_depth
 import xml_reader
-from xml_reader import CONTENT_ERRORS, XmlRefused, read_xml
+from xml_reader import CONTENT_ERRORS, XmlRefused, declares_long_namespace, read_xml
 
 DOCTYPE_REFUSED = "the document declares a DOCTYPE, which could expand entities without bound"
 ENTITY_REFUSED = "the document declares an ENTITY, which could expand without bound"
@@ -153,6 +153,20 @@ class NamespaceTests(ReaderTestCase):
                 finally:
                     tracemalloc.stop()
                 self.assertLess(peak, 20 * len(text), "these names hold the namespace a thousand times")
+
+    def test_the_parse_that_reads_declarations_refuses_a_document_type_and_an_entity_itself(self) -> None:
+        # Each caller refuses these in the text first, so only a direct call shows this parser's own refusal.
+        for declared in (
+            "<!DOCTYPE P>",
+            '<!DOCTYPE P [<!ENTITY a "aaaa">]>',
+            '<!DOCTYPE P [<!ENTITY a SYSTEM "file:///a">]>',
+            '<!DOCTYPE P SYSTEM "https://example.invalid/p.dtd">',
+        ):
+            for document in (f"{declared}<P/>", f"{declared}<P/>".encode()):
+                with self.subTest(declared, kind=type(document).__name__):
+                    with self.assertRaises(XmlRefused) as raised:
+                        declares_long_namespace(document)
+                    self.assertEqual("the document declares a document type or an entity", str(raised.exception))
 
     def test_a_refused_namespace_never_reaches_the_parser_that_expands_names(self) -> None:
         # That parser reads on past a refusal its target raises, and expands each later element's attributes too.
