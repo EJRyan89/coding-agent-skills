@@ -7,6 +7,7 @@ import errno
 import importlib
 import inspect
 import io
+import json
 import os
 import shutil
 import sys
@@ -310,7 +311,9 @@ class PendingRunPreviewTests(RecoveryTestCase):
         self.assertNotIn("Dropped the unterminated last line", result.output)
         self.assertTrue(journal_file.is_file())
 
-    def reads_what_it_changed(self, io: RecoveryIO, paths: object, entry: object, backup_hash: object) -> bool:
+    def reads_what_it_changed(
+        self, io: RecoveryIO, paths: object, run_id: object, entry: object, backup_hash: object
+    ) -> bool:
         """A step in _undo_install's place that reads a folder after making one inside it, which the preview cannot."""
         io.make_directories(self.skills_dir / "made")
         return io.hash_present(self.skills_dir) is not None
@@ -546,6 +549,52 @@ class PreviewIOTests(unittest.TestCase):
             for pattern in ("*/SKILL.md", "**"):
                 with self.subTest(folder=folder.name, pattern=pattern), self.assertRaises(ValueError):
                     self.preview.matching(folder, pattern)
+
+    def test_a_folder_the_preview_made_and_one_absent_are_listed_and_refused_as_the_disk_does(self) -> None:
+        # A deletion finished in a folder the preview made lists what the preview moved into it, and stops where the
+        # same deletion on disk stops, with the same warning; a folder that is not there, or that the preview removed,
+        # is refused as the disk refuses it.
+        deletion = self.root / ".alpha.deploying-del"
+        journal_file = self.root / "journal.jsonl"
+        record = {
+            "op": "delete",
+            "item": "alpha",
+            "at": deletion.name,
+            # SKILL.md's bytes as setUp wrote them, which on Windows end in CRLF.
+            "files": {"SKILL.md": hashing.file_hash((self.alpha / "SKILL.md").read_bytes())},
+        }
+        journal_file.write_text(json.dumps(record) + "\n", encoding="utf-8")
+        (self.root / "late.md").write_text("added late\n", encoding="utf-8")
+        self.laid_out()
+        deleting = journal._Deleting(journal_file, "20260101-000000-made", journal.DEFAULT_ROOT, "alpha", deletion)
+
+        def answers(recovery_io: RecoveryIO, lines: Callable[[], list[str]]) -> tuple[object, ...]:
+            recovery_io.make_directories(deletion)
+            listed_empty = recovery_io.listing(deletion)
+            recovery_io.relocate(self.alpha / "SKILL.md", deletion / "SKILL.md")
+            recovery_io.relocate(self.root / "late.md", deletion / "late.md")
+            # By name, a string, so the order is one platform-wide: a Windows path sorts ignoring case.
+            listed = sorted(recovery_io.listing(deletion), key=lambda path: path.name)
+            journal._finish_deletion(recovery_io, deleting)
+            recovery_io.remove(self.alpha)
+            refused = []
+            for absent in (self.alpha, self.root / "absent"):
+                with self.assertRaises(FileNotFoundError) as raised:
+                    recovery_io.listing(absent)
+                refused.append((raised.exception.errno, raised.exception.filename))
+            return listed_empty, listed, lines(), refused
+
+        previewed = answers(self.preview, lambda: self.preview.lines)
+        self.assertEqual(self.before, tree_state(self.root), "the preview wrote to the disk")
+        warned: list[str] = []
+        with mock.patch.object(DISK, "warn", side_effect=lambda line: warned.append(f"  WARNING: {line}")):
+            on_disk = answers(DISK, lambda: warned)
+        self.laid_out()
+        self.assertEqual(([], [deletion / "SKILL.md", deletion / "late.md"]), on_disk[:2])
+        self.assertEqual(1, len(warned), warned)
+        self.assertIn(f"{platform_support.normalize(deletion / 'late.md')} changed or was added", warned[0])
+        self.assertEqual([(errno.ENOENT, str(self.alpha)), (errno.ENOENT, str(self.root / "absent"))], on_disk[3])
+        self.assertEqual(on_disk, previewed)
 
     def test_a_path_is_keyed_as_its_folder_compares_names(self) -> None:
         self.preview.remove(self.root / "ALPHA")

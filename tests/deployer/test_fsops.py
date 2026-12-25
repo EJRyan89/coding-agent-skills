@@ -820,6 +820,30 @@ class FilesystemOperationTests(unittest.TestCase):
         fsops.remove(tree)
         self.assertFalse(tree.exists())
 
+    def test_remove_file_deletes_a_read_only_file(self) -> None:
+        path = self.read_only(self.root / "held.txt", "read-only\n")
+        fsops.remove_file(path)
+        self.assertFalse(path.exists())
+
+    def test_remove_file_makes_a_read_only_file_whose_unlink_is_refused_writable_and_deletes_it(self) -> None:
+        # Windows refuses to unlink a read-only file; the refusal is injected so every platform reaches the retry.
+        path = self.read_only(self.root / "held.txt", "read-only\n")
+        refused = PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+        with (
+            mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS),
+            mock.patch.object(Path, "unlink", side_effect=refused) as unlink,
+        ):
+            fsops.remove_file(path)
+        self.assertFalse(os.path.lexists(path))
+        unlink.assert_called_once_with()
+
+    def test_remove_file_refuses_a_folder_and_leaves_it_in_place(self) -> None:
+        folder = self.root / "empty"
+        folder.mkdir()
+        with mock.patch.object(atomic_file, "REFUSAL_WAITS", NO_WAITS), self.assertRaises(OSError):
+            fsops.remove_file(folder)
+        self.assertTrue(folder.is_dir())
+
     def test_remove_unlinks_a_link_and_never_follows_it_into_its_target(self) -> None:
         target = self.root / "target"
         (target / "SKILL.md").parent.mkdir(parents=True)

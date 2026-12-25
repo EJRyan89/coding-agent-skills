@@ -26,10 +26,12 @@ never taken for an admitted one.
 
 Asking never leaves the path's own text or reaches past it: a key asks only the directories it reaches from the anchor
 without following a symbolic link or junction, never the path's last name, and nothing under a network or device
-anchor, a path that starts with two separators, so it contacts no host and no link leads it elsewhere. A name below
-the last directory asked takes that directory's answer, as a path that does not exist yet is created there. Where no
-directory answers, as under a network share, a key folds case, the answer that refuses more names as one, while
-`same_parts` compares the names there as written, the answer that admits less, since a share may keep case.
+anchor, a path that starts with two separators, so no link leads it elsewhere and it contacts no host through such an
+anchor. A network share mounted under a directory, as macOS and Linux mount one, is a directory like any other and is
+asked. A name below the last directory asked takes that directory's answer, as a path that does not exist yet is
+created there. Where no directory answers, as under a network anchor, a key folds case, the answer that refuses more
+names as one, while `same_parts` compares the names there as written, the answer that admits less, since a share may
+keep case.
 
 By default the key is lexical: `..` is folded by text and no link in the path is followed, so it decides before
 anything opens the path; with `resolve`, every link is followed first, so a path and a link to it are one. With
