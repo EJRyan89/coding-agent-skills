@@ -286,9 +286,11 @@ def _working_copy(reader: TreeReader, path: str) -> bytes | str | None:
     target = reader.tree.joinpath(*parts)
     if reader.present(target, other_is_absent=True) and reader.status(target).st_size <= READ_BYTES:
         try:
-            return reader.contents(target)
+            content = reader.contents(target)
         except FileRefused as refused_read:
             return f"the entry cannot be read: {refused_read.reason}"
+        if len(content) <= READ_BYTES:  # it may have grown past the bound after the size check
+            return content
     return None
 
 
