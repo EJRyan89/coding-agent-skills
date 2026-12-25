@@ -93,8 +93,8 @@ ADAPTER_PROTOCOL_VERSION = 1
 SUITE_PROFILE_PREFIX = "suite:"
 FINDING_FIELDS = frozenset({"candidate_key", "severity", "category", "path", "line", "body", "evidence", "source"})
 OPTIONAL_FINDING_FIELDS = frozenset({"title", "analyzer", "repeats", "cited", "phase"})
-# The phases of a walk, in the order it works them, one of which each of its findings may name as its `phase`: reading
-# what the change is for, walking its files in dependency order, tracing the paths it changes, and reading its tests.
+# The phases of a walk, in the order `references/walk-reviewer.md` works them; each of its findings may name one as its
+# `phase`.
 FINDING_PHASES = ("spec", "walk", "trace", "tests")
 # A finding's `cited`: the code it is about, by repository path and line, which may lie outside the diff while the
 # finding sits on an added line. The run's `check` holds it to a file the review's snapshot holds; a record outlives its

@@ -2409,11 +2409,9 @@ def _walk_role(
     review_files: set[str] | None,
     design: Sequence[str],
 ) -> dict[str, Any]:
-    """A walk's one role, which reviews every changed file, or on an incremental re-review those it reviews in full,
-    and gives every disposition. Each specialist the change routes is named as a checklist for the files it would
-    have reviewed among those the walk reviews in full, as `_specialist_roles` narrows each route, so a re-review that
-    only gives dispositions names none; its findings report in the manifest's finding categories, or else in those
-    specialists' categories and the generic one, so they are categorized as a split review's are."""
+    """A walk's one role, with a checklist for each specialist that would have reviewed one of the files it reviews in
+    full; without the manifest's own finding categories, its findings report in those specialists' and the generic
+    one."""
     reviewed = _to_review(changed, review_files)
     by_id = {specialist["id"]: specialist for specialist in manifest["specialists"]}
     checklists = [
