@@ -378,6 +378,19 @@ ACCEPTED: list[tuple[str, Callable[[], dict[str, Any]], Mutation]] = [
         )
         for source, limit in (("files-api", "300 files"), ("checkout", "20000 lines"))
     ),
+    (
+        "snapshot measured with the deployed copies, one of them differing",
+        _record,
+        _set(
+            (*REVIEW, "snapshot"),
+            {**SNAPSHOT, "measured_with": {"copy": "deployed", "differs": ["skills/x/scripts/a.py"]}},
+        ),
+    ),
+    (
+        "snapshot measured with deployed copies that match",
+        _record,
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": {"copy": "deployed", "differs": []}}),
+    ),
     ("reads counted", _record, _set((*REVIEW, "reviewers"), [{**REVIEWER, "files_read": 0, "bytes_read": 0}])),
     ("reads unknown", _record, _set((*REVIEW, "reviewers"), [{**REVIEWER, "files_read": None, "bytes_read": None}])),
     *[
@@ -981,6 +994,30 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
         _unknown("record.review.snapshot", "paths"),
     ),
     (
+        "snapshot measured with a copy other than the deployed one",
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": {"copy": "snapshot", "differs": []}}),
+        F,
+        _wrong("record.review.snapshot.measured_with.copy", 'one of "deployed"', "snapshot"),
+    ),
+    (
+        "snapshot measured with, without its differing copies",
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": {"copy": "deployed"}}),
+        F,
+        _missing("record.review.snapshot.measured_with", "differs"),
+    ),
+    (
+        "snapshot measured with, naming a copy twice",
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": {"copy": "deployed", "differs": ["a.py", "a.py"]}}),
+        R,
+        "record.review.snapshot.measured_with.differs must name each path once, in order",
+    ),
+    (
+        "snapshot measured with, naming a differing copy by a number",
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": {"copy": "deployed", "differs": [1]}}),
+        F,
+        _wrong("record.review.snapshot.measured_with.differs[0]", "a non-empty string", 1),
+    ),
+    (
         "snapshot source unknown",
         _set((*REVIEW, "snapshot"), {**SNAPSHOT, "source": "archive"}),
         F,
@@ -1580,6 +1617,30 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         _set((*REVIEW, "snapshot"), {**SNAPSHOT, "diff": {"source": "x", "limit": "300 files"}}),
         F,
         _wrong("record.review.snapshot.diff.source", 'one of "checkout", "files-api"', "x"),
+    ),
+    (
+        "snapshot measured with",
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": []}),
+        F,
+        "record.review.snapshot.measured_with must be an object, found an array",
+    ),
+    (
+        "snapshot measured with copy",
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": {"copy": "x", "differs": []}}),
+        F,
+        _wrong("record.review.snapshot.measured_with.copy", 'one of "deployed"', "x"),
+    ),
+    (
+        "snapshot measured with differs",
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": {"copy": "deployed", "differs": [1]}}),
+        F,
+        _wrong("record.review.snapshot.measured_with.differs[0]", "a non-empty string", 1),
+    ),
+    (
+        "snapshot measured with differs order",
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": {"copy": "deployed", "differs": ["b.py", "a.py"]}}),
+        R,
+        "record.review.snapshot.measured_with.differs must name each path once, in order",
     ),
     (
         "snapshot diff limit",

@@ -892,6 +892,36 @@ class RecordTests(unittest.TestCase):
         within = build_record({**valid_request(), "snapshot": snapshot}, valid_adapter_result(), version=1, policy={})
         self.assertNotIn("**Large change:**", render_markdown(within, record_payload_hash="0" * 64))
 
+    def test_which_copy_measured_a_skill_audit_is_kept_and_shown_and_a_record_without_it_says_nothing(self) -> None:
+        # A reader accepts a record that says which copy measured, so a rollback of the writer keeps reading the
+        # records written since, and one written before the field, or by a rolled-back writer, renders as before.
+        snapshot = {
+            "source": "checkout",
+            "files": 4,
+            "bytes": 90,
+            "seconds": {"fetch": 0, "materialize": 0, "prompts": 0},
+        }
+        rows = {
+            "differs": (
+                {"copy": "deployed", "differs": ["skills/audit-skill/scripts/skill_inventory.py", "skills/x|y.py"]},
+                "| **Skill audit measured with** | the deployed audit-skill and the core modules it imports; the "
+                "snapshot's copies differ: skills/audit-skill/scripts/skill_inventory.py, skills/x\\|y.py |\n",
+            ),
+            "matches": (
+                {"copy": "deployed", "differs": []},
+                "| **Skill audit measured with** | the deployed audit-skill and the core modules it imports, which "
+                "match the snapshot's copies |\n",
+            ),
+        }
+        for case, (measured, row) in rows.items():
+            with self.subTest(case=case):
+                request = {**valid_request(), "snapshot": {**snapshot, "measured_with": measured}}
+                record = build_record(request, valid_adapter_result(), version=1, policy={})
+                self.assertEqual(measured, validate_record(record)["review"]["snapshot"]["measured_with"])
+                self.assertEqual(1, render_markdown(record, record_payload_hash="0" * 64).count(row))
+        before = build_record({**valid_request(), "snapshot": snapshot}, valid_adapter_result(), version=1, policy={})
+        self.assertNotIn("Skill audit measured with", render_markdown(before, record_payload_hash="0" * 64))
+
     def test_specialist_evidence_joins_the_line_and_the_head_branch_is_shown(self) -> None:
         request = {**valid_request(), "head_ref": "feature/zero-total"}
         result = valid_adapter_result()
