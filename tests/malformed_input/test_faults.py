@@ -463,6 +463,16 @@ def test_the_program_a_start_names_is_read_from_each_start_event_s_own_arguments
     assert fault_runner.started_program(event, arguments) == program
 
 
+def test_the_hook_compares_two_spellings_of_a_path_as_one_and_still_follows_its_links(tmp_path: Path) -> None:
+    # The hook may ask no file system: a probe would list a folder and count as the fault being reached.
+    assert fault_runner.key(tmp_path / "Notes.txt") == fault_runner.key(tmp_path / "NOTES.TXT")
+    target = tmp_path / "Real Notes.txt"
+    target.write_text("text\n", encoding="utf-8")
+    link = tmp_path / "Link"
+    corpus.link(target, link)
+    assert fault_runner.forms(link) == [fault_runner.key(link), fault_runner.key(os.path.realpath(link))]
+
+
 def test_the_runner_stops_a_program_started_by_os_spawn_past_any_handler() -> None:
     # Windows raises os.spawn; elsewhere os.spawnv forks, then execs in the child, so the fork is what is stopped.
     body = (

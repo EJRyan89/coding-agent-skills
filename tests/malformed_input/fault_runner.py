@@ -87,14 +87,22 @@ class Stopped(BaseException):
 
 
 def key(path: Any) -> str | None:
-    """A path as the hook compares paths: absolute, its case and separators folded, or None for no path."""
+    """A path as the hook compares paths: absolute, its separators normalized and its case folded on every platform, or
+    None for no path. The file system is not asked whether it folds case, since the question lists a folder, which the
+    hook would take for the run's own read."""
+    text = path_text(path)
+    return None if text is None else text.casefold()
+
+
+def path_text(path: Any) -> str | None:
+    """A path's absolute, normalized text, in its own case, or None for no path."""
     if isinstance(path, int) or path is None:
         return None
     try:
         text = os.fsdecode(os.fspath(path))
     except TypeError:
         return None
-    return os.path.normcase(os.path.normpath(Path(text).absolute()))
+    return os.path.normpath(Path(text).absolute())
 
 
 def program_of(program: Any, command: Any) -> str:
@@ -124,11 +132,11 @@ def started_program(event: str, arguments: tuple[Any, ...]) -> str:
 def forms(path: Any) -> list[str]:
     """A path's keys as the hook compares them: as given, and resolved, since a Windows temporary folder may be named
     by its short name, which a script that resolves a path names by its long one."""
-    given = key(path)
-    if given is None:
+    text = path_text(path)
+    if text is None:
         return []
-    resolved = key(os.path.realpath(given))
-    return [given] if resolved in {None, given} else [given, resolved]
+    # Resolved from the path as spelled: where the file system keeps case, its folded key names nothing.
+    return list(dict.fromkeys([text.casefold(), os.path.realpath(text).casefold()]))
 
 
 def within(path: str, folders: list[str]) -> bool:

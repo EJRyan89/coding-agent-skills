@@ -428,10 +428,12 @@ def same_directory(first: Path, second: Path) -> bool:
     return path_key(first, resolve=True) == path_key(second, resolve=True)
 
 
-# The form in which the file system compares a name in a directory, and whether a directory's file system folds case,
-# which ejryan89-skill-core holds beside path_key, since a skill script and the deployer key names and paths alike: case
-# sensitivity belongs to the file system, not the platform, so each directory is asked (see path_keys).
+# The form in which the file system compares a name in a directory, whether a name matches a pattern as a directory
+# compares names, and whether a directory's file system folds case, which ejryan89-skill-core holds beside path_key,
+# since a skill script and the deployer key names and paths alike: case sensitivity belongs to the file system, not the
+# platform, so each directory is asked (see path_keys).
 name_key = path_keys.name_key
+name_matches = path_keys.name_matches
 folds_case = path_keys.folds_case
 
 

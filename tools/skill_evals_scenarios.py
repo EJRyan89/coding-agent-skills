@@ -4,7 +4,6 @@ expectations each run is judged against."""
 from __future__ import annotations
 
 import contextlib
-import fnmatch
 import os
 import re
 import shutil
@@ -583,8 +582,7 @@ class Step:
 
 def _search_programs() -> frozenset[str]:
     """The programs that list files or search for them or their text, which the `resolved` kind fails before
-    `resolve`: each by its file name as Bash finds it, matched as written, and PowerShell's gci and Get-ChildItem, which
-    the PowerShell reading matches in any case, as PowerShell does."""
+    `resolve`: each by its file name in lowercase, as bash_program names a program."""
     return frozenset(
         {
             "find",
@@ -600,7 +598,7 @@ def _search_programs() -> frozenset[str]:
             "locate",
             "mdfind",
             "gci",
-            "Get-ChildItem",
+            "get-childitem",
         }
     )
 
@@ -1422,7 +1420,7 @@ def held_files(directory: Path) -> list[tuple[str, str]]:
         (tree, path.relative_to(directory / tree).as_posix())
         for tree in ("base", "head")
         for path in _files_below(directory / tree)
-        if fnmatch.fnmatch(path.name, f"*{HELD}")
+        if path.name.endswith(HELD)
     ]
 
 

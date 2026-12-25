@@ -579,6 +579,17 @@ def _folds_path_case(
     )
 
 
+def _matches_by_platform(
+    node: ast.AST, _members: frozenset[str], _imports_owner: bool, _name: str, resolver: CallableResolver
+) -> bool:
+    """A name matched against a glob as the platform compares names: fnmatch.fnmatch or fnmatch.filter, which fold case
+    through os.path.normcase, on Windows alone, called or handed on as a value, under any name the module imports it by.
+    name_matches asks the folder that lists the name, and fnmatch.fnmatchcase matches a name as it is written. Path's
+    glob, rglob, match, and full_match, which fold by the platform too, are not read."""
+    read = isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load)
+    return read and resolver.name(node) in {"fnmatch.fnmatch", "fnmatch.filter"}
+
+
 def _compares_git_name(
     node: ast.AST, _members: frozenset[str], _imports_owner: bool, _name: str, resolver: CallableResolver
 ) -> bool:
@@ -914,6 +925,7 @@ def _shared_facts() -> tuple[SharedFact, ...]:
         SharedFact(f"{SKILL_CORE_SCRIPTS}/versions.py", "SEPARATOR", _reads_version_numbers),
         SharedFact(f"{SKILL_CORE_SCRIPTS}/path_keys.py", "path_key", _folds_path_case),
         SharedFact(f"{SKILL_CORE_SCRIPTS}/path_keys.py", "name_key", _compares_git_name),
+        SharedFact(f"{SKILL_CORE_SCRIPTS}/path_keys.py", "name_matches", _matches_by_platform),
         SharedFact(f"{SKILL_CORE_SCRIPTS}/exit_calls.py", "EXIT_CALLS", _shares_call_names),
         SharedFact(f"{SKILL_CORE_SCRIPTS}/markdown_sections.py", "find_fences", _reads_fence_run),
     )

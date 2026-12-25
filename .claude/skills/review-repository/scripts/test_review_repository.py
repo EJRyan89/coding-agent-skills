@@ -271,8 +271,11 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/working_tree_changes.py",
     f"{SKILL_CORE}/xml_reader.py",
 )
-# A group of alternatives in a route's pattern, which holds no group of its own.
-ALTERNATIVES = re.compile(r"\(\?:([^()]*\|[^()]*)\)")
+# A group of a route's pattern that names one file or folder or another, as `(?:conditions|doc_passages)`. A group after
+# a dot chooses a suffix, as `(?:py|ps1|sh)`, or a runtime's folder, neither of which gains a name with a new module.
+NAMED_CHOICES = re.compile(r"(?<!\\\.)\((?:\?:)?((?:[\w/-]|\\.)+(?:\|(?:[\w/-]|\\.)+)+)\)")
+# The lists of a specialists manifest that name files, whose order no reader uses.
+FILE_LISTS = ("include", "exclude", "resources")
 # The repository modules a trust-boundary module imports that the boundary does not depend on, each with its reason.
 OUTSIDE_THE_BOUNDARY = {
     f"{SKILL_CORE}/release_tags.py": "reads which release tag a commit holds, after the checkout's refusal has passed",
@@ -568,16 +571,24 @@ def staging_modules() -> frozenset[str]:
     return staging
 
 
-def alternatives(pattern: str) -> list[str]:
-    """The patterns a route's pattern is the union of, one for each choice in each group of alternatives."""
-    match = ALTERNATIVES.search(pattern)
-    if match is None:
-        return [pattern]
-    return [
-        expanded
-        for choice in match.group(1).split("|")
-        for expanded in alternatives(pattern[: match.start()] + choice + pattern[match.end() :])
-    ]
+def manifest_form_problems(text: str) -> list[str]:
+    """What keeps two branches that each add a file to a specialists manifest from merging: a list item that shares its
+    line, a list that names files out of order or twice, and a pattern that names several files."""
+    manifest = json.loads(text)
+    problems = []
+    if text != json.dumps(manifest, indent=2, ensure_ascii=False) + "\n":
+        problems.append("the manifest is not laid out as json.dumps(manifest, indent=2, ensure_ascii=False) writes it")
+    for item in [manifest, *manifest["specialists"]]:
+        for name in FILE_LISTS:
+            listed = item.get(name, [])
+            if listed != sorted(set(listed)):
+                problems.append(f"{item['id']}'s {name} is not sorted with each item once")
+            problems.extend(
+                f"{item['id']}'s {name} names several files in one pattern, {choices}; give each its own"
+                for pattern in listed
+                for choices in NAMED_CHOICES.findall(pattern)
+            )
+    return problems
 
 
 def reached(paths: list[str]) -> dict[str, set[str]]:
@@ -706,7 +717,7 @@ class ManifestTests(unittest.TestCase):
                 "id": "skill-audit",
                 "category": "Skill audit",
                 "profile": "suite:skill-audit",
-                "include": ["(?i)(^|/)skills/[^/]+/", "(?i)(^|/)deploy-meta/[^/]+\\.json$"],
+                "include": ["(?i)(^|/)deploy-meta/[^/]+\\.json$", "(?i)(^|/)skills/[^/]+/"],
                 "exclude": ["(?i)(^|/)\\.(claude|agents)/skills/", "(?i)(^|/)tests/fixtures/"],
                 "resources": [],
                 "when": "skill-audit",
@@ -914,9 +925,9 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual({"skill-audit": nested, "workflow-token": nested}, route(MANIFEST, nested, lambda name: True))
         self.assertEqual(nested, uncovered(MANIFEST, nested))
 
-    def test_the_trust_boundary_route_matches_its_scripts_and_each_choice_matches_a_file(self) -> None:
+    def test_the_trust_boundary_route_matches_its_scripts_and_each_pattern_matches_a_file(self) -> None:
         # The brief describes the route's scripts by kind, so the scripts themselves are this list's: a script the
-        # route gains is one the list names, and a rename leaves no choice in the route that no file has.
+        # route gains is one the list names, and a rename leaves no pattern in the route that no file matches.
         files = reviewed_files()
         self.assertIn("skills/review-document/scripts/review_document.py", TRUST_BOUNDARY_SCRIPTS)
         self.assertEqual([], [path for path in TRUST_BOUNDARY_SCRIPTS if path not in files])
@@ -924,9 +935,8 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(sorted(TRUST_BOUNDARY_SCRIPTS), sorted(routed))
         entry = next(item for item in MANIFEST["specialists"] if item["id"] == "trust-boundary")
         for pattern in entry["include"]:
-            for choice in alternatives(pattern):
-                with self.subTest(pattern=choice):
-                    self.assertTrue(any(re.search(choice, path) for path in files))
+            with self.subTest(pattern=pattern):
+                self.assertTrue(any(re.search(pattern, path) for path in files))
 
     def test_every_module_a_trust_boundary_module_imports_is_routed_or_named_outside_the_boundary(self) -> None:
         # A module the boundary's code imports carries the boundary with it, as the decoder of an author's diff
@@ -1659,9 +1669,9 @@ class SiblingSpellingsTests(unittest.TestCase):
         self,
     ) -> None:
         route_entry = specialist("sibling-spellings")
-        # The same files as the two routes it watches, in their order, so a file either gains is watched too.
+        # The same files as the two routes it watches, so a file either gains is watched too.
         self.assertEqual(
-            [*specialist("trust-boundary")["include"], *specialist("validation-policy")["include"]],
+            sorted([*specialist("trust-boundary")["include"], *specialist("validation-policy")["include"]]),
             route_entry["include"],
         )
         self.assertEqual(
@@ -1670,10 +1680,10 @@ class SiblingSpellingsTests(unittest.TestCase):
                 "profile": f"{SKILL}/references/sibling-spellings.md",
                 "exclude": [],
                 "resources": [
-                    "docs/lessons.md",
-                    "docs/code-review-operations-contract.md",
-                    "docs/parallel-sessions.md",
                     "CLAUDE.md",
+                    "docs/code-review-operations-contract.md",
+                    "docs/lessons.md",
+                    "docs/parallel-sessions.md",
                 ],
                 "when": None,
                 "shares_files": True,
@@ -2224,6 +2234,68 @@ def test_a_path_reaches_the_same_reviewers_however_its_folders_are_cased(
 )
 def test_every_pattern_matches_without_regard_to_case(pattern: str) -> None:
     assert pattern.startswith("(?i)")
+
+
+def test_the_manifest_gives_each_file_it_names_a_line_of_its_own_in_order() -> None:
+    assert manifest_form_problems((REPOSITORY / MANIFEST_PATH).read_text(encoding="utf-8")) == []
+
+
+def form_fixture(include: list[str], resources: list[str]) -> dict[str, Any]:
+    entry = {"id": "scripts", "include": include, "exclude": [], "resources": []}
+    return {"id": "fixture", "resources": resources, "specialists": [entry]}
+
+
+@pytest.mark.parametrize(
+    "include",
+    [
+        ["(?i)^tools/first\\.py$", "(?i)^tools/second\\.py$"],
+        ["(?i)^tools/(?:test_)?first\\.py$"],
+        ["(?i)\\.(?:py|ps1|sh)$"],
+        ["(?i)(^|/)\\.(claude|agents)/skills/"],
+        ["(?i)/(?:test_[^/]*|[^/]*_test)$"],
+    ],
+)
+def test_a_manifest_with_one_name_to_a_line_keeps_the_form(include: list[str]) -> None:
+    manifest = form_fixture(include, ["CLAUDE.md", "docs/design.md"])
+    assert manifest_form_problems(json.dumps(manifest, indent=2) + "\n") == []
+
+
+@pytest.mark.parametrize(
+    ("include", "resources", "problem"),
+    [
+        (
+            ["(?i)^tools/(?:first|second)\\.py$"],
+            [],
+            "scripts's include names several files in one pattern, first|second; give each its own",
+        ),
+        (
+            ["(?i)^tools/(?:one|test_(first|second))\\.py$"],
+            [],
+            "scripts's include names several files in one pattern, first|second; give each its own",
+        ),
+        (
+            ["(?i)^(?:tools/a\\.py|deployer/b\\.py)$"],
+            [],
+            "scripts's include names several files in one pattern, tools/a\\.py|deployer/b\\.py; give each its own",
+        ),
+        (["(?i)^b", "(?i)^a"], [], "scripts's include is not sorted with each item once"),
+        (["(?i)^a", "(?i)^a"], [], "scripts's include is not sorted with each item once"),
+        ([], ["docs/design.md", "CLAUDE.md"], "fixture's resources is not sorted with each item once"),
+    ],
+)
+def test_a_manifest_that_names_files_together_or_out_of_order_is_refused(
+    include: list[str], resources: list[str], problem: str
+) -> None:
+    assert manifest_form_problems(json.dumps(form_fixture(include, resources), indent=2) + "\n") == [problem]
+
+
+def test_a_manifest_with_two_list_items_on_one_line_is_refused() -> None:
+    text = json.dumps(form_fixture(["(?i)^a", "(?i)^b"], []), indent=2) + "\n"
+    shared = re.sub(r'",\n +"\(', '", "(', text)
+    assert shared != text
+    assert manifest_form_problems(shared) == [
+        "the manifest is not laid out as json.dumps(manifest, indent=2, ensure_ascii=False) writes it"
+    ]
 
 
 def repository_skills_section() -> str:

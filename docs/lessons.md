@@ -481,7 +481,7 @@ or removed fails validation until its pattern follows it.
   `tests/validation/skill_grants.py::SkillGrantsPolicies::test_skill_markdown_names_every_status_line_its_scripts_print`,
   `tests/validation/workflows.py::WorkflowsPolicies::test_deployable_workflow_answers_every_prompt_configure_declares_in_every_job`,
   `tests/code-review/test_format_contract.py::test_the_threat_model_rows_name_each_file_the_analyzer_inventory_parses`,
-  `.claude/skills/review-repository/scripts/test_review_repository.py::test_the_trust_boundary_route_matches_its_scripts_and_each_choice_matches_a_file`,
+  `.claude/skills/review-repository/scripts/test_review_repository.py::test_the_trust_boundary_route_matches_its_scripts_and_each_pattern_matches_a_file`,
   `tests/validation/test_duplication.py::SharedFactPolicy::test_a_fence_read_by_hand_fails_and_one_read_through_find_fences_passes`,
   which refuses a fence read by hand outside the one fence reader: its run, as a literal or a name bound to one,
   tested at a line's start or end, given to a str method that finds, counts, splits at, or takes it off, as split,
@@ -767,7 +767,9 @@ or removed fails validation until its pattern follows it.
   `skills/ejryan89-skill-core/scripts/test_json_reader.py::RefusalTests::test_nesting_past_the_recursion_limit_is_refused`,
   `tests/validation/python_checks.py::PythonChecksPolicies::test_json_reader_is_the_one_parse_of_json`,
   `tests/malformed_input/test_malformed_input.py::test_each_reader_refuses_or_documents_accepting_each_case`, whose
-  table holds each parser of text by its own grammar's deep nesting
+  table holds each parser of text by its own grammar's deep nesting, and
+  `tests/validation/test_command_reader.py::test_a_run_of_links_of_any_length_names_its_program`, a run of single
+  links three times the recursion limit long read to its program
 - **Search for:** a function that calls itself on a child of its input with no depth parameter and no
   `except RecursionError`; `literal_eval(` or `ast.parse(` outside `python_reader.py`, whose handler would have to
   name `MemoryError` and `RecursionError` beside `SyntaxError`; `json.loads(` outside `json_reader.py`; an
@@ -1210,7 +1212,9 @@ or removed fails validation until its pattern follows it.
 - **Guard:** `tests/validation/duplication.py::DuplicationPolicies::test_repository_copies_only_what_it_sanctions`,
   which fails a version's numbers read by hand outside the version reader, and a path case-folded by hand outside
   the path key, and os.path.normcase of a path or a name anywhere outside the path key's module, and a name compared
-  with the Git directory's name by equality other than through the name key;
+  with the Git directory's name by equality other than through the name key, and fnmatch.fnmatch or fnmatch.filter
+  anywhere;
+  `tests/validation/test_duplication.py::SharedFactPolicy::test_a_name_matched_as_the_platform_compares_names_fails_and_one_its_folder_compares_passes`,
   `tests/validation/test_duplication.py::SharedFactPolicy::test_a_name_compared_with_git_by_hand_fails_and_one_keyed_by_its_folder_passes`,
   `skills/ejryan89-skill-core/scripts/test_versions.py::OrderTests::test_versions_order_by_number_never_as_text`,
   `skills/ejryan89-skill-core/scripts/test_path_keys.py::PathKeyTests::test_two_spellings_of_one_path_have_one_key`,

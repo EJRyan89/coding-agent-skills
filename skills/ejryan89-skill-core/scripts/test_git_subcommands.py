@@ -49,8 +49,8 @@ def listed(scripts: dict[str, list[list[str]]], read: list[str]) -> git_subcomma
         ('echo "run git fetch first"', set()),
         ("  # git pull later", set()),
         ("legit fetch", set()),
-        # Bash finds a program by its name as written, so Git is no git.
-        ("Git push", set()),
+        # A folder that ignores case, as macOS's does, gives Bash git for Git.
+        ("Git push", {"push"}),
         # A wrapper's options are read by its getopt table to the command it runs, and a lookup runs nothing.
         ("nice -n 5 git push", {"push"}),
         ("env -i A=1 timeout --signal TERM 5 git fetch", {"fetch"}),
@@ -423,7 +423,8 @@ def test_a_body_s_substitution_reads_a_powershell_start_up_through_the_caller_s_
 
 
 # Bash runs the program a path names, and Git Bash the one named with .exe, so git named either way is git, as is a
-# shell whose -c script runs it; a name is matched as written, so Git and GIT.exe are no git in Bash.
+# shell whose -c script runs it. A folder that ignores case gives it git for Git too, so a program's name is read in any
+# case, while Bash finds a builtin's, as eval's, only as written.
 @pytest.mark.parametrize(
     ("script", "expected"),
     [
@@ -440,9 +441,15 @@ def test_a_body_s_substitution_reads_a_powershell_start_up_through_the_caller_s_
         ("/usr/bin/env git push", {"push"}),
         ("env /usr/bin/git push", {"push"}),
         ("/usr/bin/find . -exec /usr/bin/git push {} +", {"push"}),
-        ("Git push", set()),
-        ("/usr/bin/Git push", set()),
-        ("GIT.exe push", set()),
+        ("Git push", {"push"}),
+        ("/usr/bin/Git push", {"push"}),
+        ("GIT.exe push", {"push"}),
+        ("Env Git push", {"push"}),
+        ("Bash -c 'Git push'", {"push"}),
+        ("Find . -exec Git push {} +", {"push"}),
+        ("Eval 'git push'", set()),
+        ("Trap 'git push' EXIT", set()),
+        ("Exec git push", set()),
         ("legit.exe push", set()),
         ("/usr/bin/git/ push", set()),
     ],
@@ -620,7 +627,7 @@ def test_a_command_whose_own_program_only_running_names_may_run_any_git_subcomma
 
 # git runs `git-<name>`, the dashed program git installs for each of its commands, as `git <name>`, with none of git's
 # own options, so a dashed program is read as that subcommand: bare, by a path, with .exe, behind a wrapper, in find's
-# action, and in a script eval or a shell's -c runs. Bash matches its name as written, PowerShell in any case.
+# action, and in a script eval or a shell's -c runs. Its name is read in any case.
 @pytest.mark.parametrize(
     ("script", "expected"),
     [
@@ -638,7 +645,7 @@ def test_a_command_whose_own_program_only_running_names_may_run_any_git_subcomma
         # A parameter keeps its text, as the spaced `git "$x"` reads it, which no literal subcommand matches.
         ('git-"$x" origin', {"$x"}),
         ("git-$(date) origin", {UNREAD_WORD}),
-        ("Git-push origin", set()),
+        ("Git-push origin", {"push"}),
         ("legit-push origin", set()),
         ("git- push", set()),
     ],
@@ -793,6 +800,7 @@ def test_a_bash_parameter_outside_a_start_up_s_script_keeps_its_text(line: str, 
         ([["git", UNREAD_WORD]], {UNREAD_WORD}),
         ([["env", "git", "push"]], {"push"}),
         ([["find", ".", "-exec", "git", "push", "{}", "+"]], {"push"}),
+        ([["/usr/bin/Find", ".", "-exec", "Git", "push", "{}", "+"]], {"push"}),
         ([["bash", "-c", "git push"]], {"push"}),
         ([["command", "-v", "git", "push"]], set()),
         ([["time", "-p", "-p", "git", "push"]], {"push"}),
