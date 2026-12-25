@@ -138,9 +138,6 @@ from validation_support import (
 from deployer import platform_support, render
 
 LINE_SPLIT_ALLOWED = {
-    "script_contract_problems": (
-        "reads a Bash script, which Bash ends a line of at LF alone, reading a CR as part of it"
-    ),
     "_one_line_literal": (
         "reads a literal holding any character str.splitlines breaks at as more than one line, which is stricter "
         "than a terminal: such a string may break the line it prints on somewhere"
