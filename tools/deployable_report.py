@@ -138,6 +138,11 @@ COMMANDS_ALLOWED = {
 }
 
 
+# Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
+# file, with why.
+TRACKED_WRITES_ALLOWED = {
+    "atomic_file.TRACKED_FILE_MODE": "writes the --results file the caller names, which the checkout does not track",
+}
 # The presence reads and removals here that read a path they cannot stat, list, or remove as nothing there,
 # each with why that is the answer it should give.
 PRESENCE_ALLOWED = {

@@ -247,6 +247,16 @@ def test_a_path_under_a_file_reports_its_name_alone() -> None:
 
 
 class PrivateReferenceLinkTests(unittest.TestCase):
+    @staticmethod
+    def link_folder(target: Path, link: Path) -> None:
+        """A real link to a folder: a junction on Windows, which needs no privilege, else a symbolic link."""
+        if sys.platform == "win32":
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            link.symlink_to(target, target_is_directory=True)
+
     @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
     def test_a_link_is_reported_by_its_target_and_never_read_through(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -263,6 +273,17 @@ class PrivateReferenceLinkTests(unittest.TestCase):
                 [f"folder-link: link to {private}", f"to-nothing: link to {private}"],
                 private_references(root, links),
             )
+
+    def test_a_link_whose_target_windows_cannot_read_is_named_rather_than_raising(self) -> None:
+        # Windows's os.readlink reads only a symbolic link or a junction and raises ValueError for another reparse
+        # point, such as an app execution alias, so the policy names the path rather than ending in a traceback.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "folder").mkdir()
+            self.link_folder(root / "folder", root / "alias")
+            with mock.patch("os.readlink", side_effect=ValueError("not a symbolic link")):
+                found = private_references(root, [root / "alias"])
+            self.assertEqual(["alias: a link whose target cannot be read: not a symbolic link"], found)
 
 
 def test_a_path_that_cannot_be_examined_fails_the_policy_rather_than_passing() -> None:

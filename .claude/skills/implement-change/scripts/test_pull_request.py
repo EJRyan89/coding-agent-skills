@@ -698,12 +698,33 @@ class TypeChecksCommandTests(Repository):
             self.type_checks(),
         )
 
-    def test_an_untracked_listing_git_cannot_read_is_named_with_the_command_and_git_s_reason(self) -> None:
+    def test_an_untracked_listing_git_cannot_read_is_named_with_what_was_listed_and_git_s_reason(self) -> None:
+        # changed on purpose: the working tree's changes and its untracked files are one listing that writes no index,
+        # whose failure names what it was listing, then git's reason, where it named the git command of the leg.
         broken = self.failing_git(
             "ls-files", "-z", "--others", result=GitResult(128, "", "fatal: index file corrupt\n")
         )
         code, lines = self.run_script("type-checks", "--base", "origin/main", git_client=broken)
-        self.assertEqual((1, "FAILED git ls-files: fatal: index file corrupt"), (code, lines[-1]))
+        self.assertEqual((1, "FAILED listing the working tree's changes: fatal: index file corrupt"), (code, lines[-1]))
+
+    def test_a_committed_listing_cut_short_in_its_last_name_fails_rather_than_naming_what_it_was_cut_to(self) -> None:
+        cut = self.failing_git("diff", "-z", "--name-only", result=GitResult(0, "docs/guide.md\0skills/alp", ""))
+        code, lines = self.run_script("type-checks", "--base", "origin/main", git_client=cut)
+        self.assertEqual(1, code)
+        self.assertTrue(lines[-1].startswith("FAILED git diff: git diff printed a listing this cannot read:"), lines)
+        self.assertIn("skills/alp", lines[-1])
+
+    def test_a_touched_unchanged_file_is_no_change_and_the_listing_leaves_the_index_as_it_was(self) -> None:
+        # changed: the listing ran a working-tree git diff, which refreshes each entry whose stat data moved and
+        # writes the index back under its lock, so a commit made in the checkout during the listing failed on it.
+        unchanged = self.type_checks()
+        module = self.root / "skills" / "alpha" / "scripts" / "run.py"
+        moved = module.stat().st_mtime + 7
+        os.utime(module, (moved, moved))
+        index = self.root / ".git" / "index"
+        before = index.read_bytes()
+        self.assertEqual(unchanged, self.type_checks())
+        self.assertEqual(before, index.read_bytes(), "the listing wrote the index")
 
     def test_an_uncommitted_rename_counts_the_folder_it_leaves(self) -> None:
         # Read as a rename, the move would name only where the module went, which no type check reads.

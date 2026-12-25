@@ -60,8 +60,9 @@ its merge train's run: a break on macOS alone fails the train, and is found by b
 `main`. The `Pull request title and body` check, which
 `.github/workflows/pull-request-text.yml` runs on each event that changes the title or the body and on each push, is
 required beside it: it runs the checks step 4 below names, on the text its own event carries, and the legs leave
-those checks out with `--no-pr-checks`, so an edit of the text never reruns them. An edit that changes the pull
-request's base fails it until a push, or closing and reopening the pull request, runs both again.
+those checks out with `--no-pr-checks`, so an edit of the text never reruns them. A change of the pull request's base
+fails it, on that edit and on every later run, until a push, or closing and reopening the pull request, runs
+Validation against the new base.
 
 Locally, while the change takes shape, run what it directly touches:
 
