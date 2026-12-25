@@ -224,7 +224,7 @@ def own_needs(root: Path, name: str) -> set[str]:
     under them, and one whose deploy-meta declares a network tool, required or optional, or one of whose Bash,
     PowerShell, or Python scripts runs a git subcommand that may reach a remote, needs network access. The scripts are
     listed with `file_presence.listed`, so an AppleDouble sidecar macOS writes beside one on a FAT, exFAT, or SMB volume
-    is never read as a script. Raises FrontmatterError, naming the SKILL.md, for one whose frontmatter or grants cannot
+    is never read as a script. Raises UnreadGrants, naming the SKILL.md, for one whose frontmatter or grants cannot
     be read. Limit: a backticked name of a hooked agent inside a code block is read as naming it.
     """
     import runtime_support
@@ -238,7 +238,7 @@ def own_needs(root: Path, name: str) -> set[str]:
         document = frontmatter.read(skill_md)
         granted = frontmatter.allowed_grants(document.value(frontmatter.ALLOWED_TOOLS_KEY))
     except frontmatter.FrontmatterError as exc:
-        raise frontmatter.FrontmatterError(f"cannot read {skill_md.relative_to(root).as_posix()}: {exc}") from exc
+        raise UnreadGrants(f"cannot read {skill_md.relative_to(root).as_posix()}: {exc}") from exc
     starts_hooked = any(f"`{agent}`" in text for agent in hooked_agents(root))
     metadata = root / "deploy-meta" / f"{name}.json"
     declared = json_reader.loads(metadata.read_text(encoding="utf-8")) if file_presence.is_present(metadata) else {}
@@ -253,6 +253,10 @@ def own_needs(root: Path, name: str) -> set[str]:
         for subcommand in script_git_subcommands(script)
     )
     return runtime_support.frontmatter_needs(granted, user_only(document), starts_hooked, tools, git_subcommands)
+
+
+class UnreadGrants(ValueError):
+    """A skill whose frontmatter, or the grants it lists, cannot be read, so its needs cannot be told."""
 
 
 class UnreadScript(ValueError):
@@ -341,7 +345,7 @@ def runtime_support_problems(root: Path) -> list[str]:
             script = exc.script.relative_to(root).as_posix()
             problems.append(f"{name}: cannot read {script}: {exc.reason}; see {METADATA_DOC}")
             continue
-        except frontmatter.FrontmatterError as exc:
+        except UnreadGrants as exc:
             problems.append(f"{name}: {exc}; see {METADATA_DOC}")
             continue
         for runtime, support in declared.items():
