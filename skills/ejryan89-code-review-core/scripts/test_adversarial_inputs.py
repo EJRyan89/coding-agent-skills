@@ -61,7 +61,7 @@ from github_client import CommandResult, GitHubError, replace_undecodable
 from link_probe import is_link_or_junction
 from path_keys import name_key
 from review_archive import latest_record, list_versions, pull_directory, record_paths
-from review_config import ConfigurationError, write_config
+from review_config import DASHBOARD_END_MARKER, DASHBOARD_START_MARKER, ConfigurationError, write_config
 from review_github import GitHubClient, PullFiles, pending_review_payload
 from review_operation import reviewed_head
 from review_records import Comment, ReviewRecord, payload_hash, render_markdown
@@ -2152,7 +2152,7 @@ class DashboardTextTests(unittest.TestCase):
         sys.path.insert(0, str(sibling_scripts("update-pr-dashboard")))
         import update_pr_dashboard as tracker
 
-        start, end = tracker.DASHBOARD_START_MARKER, tracker.DASHBOARD_END_MARKER
+        start, end = DASHBOARD_START_MARKER, DASHBOARD_END_MARKER
         hostile = (
             "x | y \\| <!-- hidden --> [link](https://e.example) ![image](i.png) `code` *bold* _it_ $m$ <b>tag</b> "
             f"@someone https://e.example\n{end}\r{start}\u2028| cell |\u0085\x1b[31m \u202egnp"
