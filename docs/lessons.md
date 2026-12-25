@@ -711,7 +711,8 @@ or removed fails validation until its pattern follows it.
   `git_output`'s call, or by a word of its name alone, so an exception class or a helper named for git that starts
   none counts as a git call, rather than through `runtime_support.starts_git`; a reader of a Markdown body that runs a `<!--` left unclosed inside a paragraph to the
   end of the body, where GitHub shows it as text, that reads one body's fences or list items with a walk of its own
-  beside the block walker's, or that removes comments with `HTML_COMMENT` without reading which code shows them.
+  beside the block walker's, or that removes comments with a pattern of its own, such as `<!--.*?-->`, rather than through `hidden_comments`,
+  which reads which code shows them.
 - **Examples:** #1412, #1429, #1430, #1592, #1606, #1843, #1851, #1865, #2032, #2088, #2089, #2134, #2135, #2136,
   #2137, #2138, #2139, #2140, #2188, #2225, #2232, #2233, #2234, #2251, #2262, #2274, #2276, #2316, #2411,
   #2418, #2203, #2450, #2476, #2481, #2478, #2555, #2474, #2616, #2776, #2792, #2725, #2753, #2811, #2812, #2820,

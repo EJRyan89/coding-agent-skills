@@ -989,6 +989,36 @@ class PythonChecksFixtures(unittest.TestCase):
                 mypy_path_problems(root, sorted(root.rglob("*"))),
             )
 
+    def test_mypy_path_policy_reads_the_setting_as_the_type_check_runs_do(self) -> None:
+        # The policy reads mypy_path through type_check_roots, so a setting the type-check runs refuse, such as an entry
+        # not starting from the folder holding pyproject.toml, is refused here too rather than compared as written; a
+        # pyproject.toml that sets none names no folder, so each one a module puts on sys.path is missing.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "skills" / "user" / "scripts").mkdir(parents=True)
+            suite = 'sys.path.insert(0, str(ROOT / "skills" / "core" / "scripts"))\n'
+            (root / "skills" / "user" / "scripts" / "user.py").write_text(suite, encoding="utf-8")
+            for setting, expected in (
+                (
+                    'mypy_path = ["skills/core/scripts"]\n',
+                    ["pyproject.toml: [tool.mypy] mypy_path is not a list of paths starting $MYPY_CONFIG_FILE_DIR/"],
+                ),
+                (
+                    'mypy_path = "$MYPY_CONFIG_FILE_DIR/skills/core/scripts"\n',
+                    ["pyproject.toml: [tool.mypy] mypy_path is not a list of paths starting $MYPY_CONFIG_FILE_DIR/"],
+                ),
+                (
+                    "strict = true\n",
+                    [
+                        "pyproject.toml: [tool.mypy] mypy_path lacks $MYPY_CONFIG_FILE_DIR/skills/core/scripts, which "
+                        "skills/user/scripts/user.py puts on sys.path"
+                    ],
+                ),
+            ):
+                with self.subTest(setting=setting):
+                    (root / "pyproject.toml").write_text(f"[tool.mypy]\n{setting}", encoding="utf-8")
+                    self.assertEqual(expected, mypy_path_problems(root, sorted(root.rglob("*"))))
+
 
 def test_the_type_check_refuses_a_misspelled_member_of_each_closed_vocabulary() -> None:
     lines = list(VOCABULARY_IMPORTS)

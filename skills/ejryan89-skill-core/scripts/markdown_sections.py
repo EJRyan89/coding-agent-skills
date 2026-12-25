@@ -58,8 +58,6 @@ ATX_HEADING = re.compile(
 EMPTY_ATX_HEADING = re.compile(r" {0,3}#{1,6}[ \t]*")
 # A run of backticks, which opens or closes an inline code span only whole.
 BACKTICK_RUN = re.compile(r"`+")
-# An HTML comment, which Markdown renders as nothing, across lines.
-HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 # A fence's opening line: the blockquote and list item markers that hold it, any indentation, a run of three or more
 # backticks or tildes, and its info string. Whitespace is read once, after each marker, so no run of it can be split
 # between two markers and the match stays linear.
