@@ -3480,6 +3480,17 @@ class AgentTests(SourceTreeTestCase):
                 else:
                     self.assertIn(f"AGENT_UNREADABLE {definition.as_posix()} tools {line}", lines)
 
+    def test_an_empty_tools_list_grants_no_tool_and_the_rest_of_the_definition_is_reported(self) -> None:
+        # Claude Code's errors page: "If you leave the `tools` list empty ... launches the subagent without tools."
+        skill = self.skill("Start one fresh subagent of type `guarded` for each role.\n", {"agent_deps": ["guarded"]})
+        for written in ("tools: []", 'tools: ""', 'tools: [""]'):
+            with self.subTest(written=written):
+                self.agent("guarded", GUARDED_AGENT.replace("tools: Read, Grep", written))
+                lines = self.lines("scan", skill.parent, ("AGENT",))
+                self.assertIn("AGENT_TOOLS guarded none", lines)
+                self.assertIn("AGENT_MODEL guarded inherit", lines)
+                self.assertTrue(any(line.startswith("AGENT_HOOK guarded PreToolUse") for line in lines), lines)
+
     def test_a_definition_holding_a_control_character_yaml_forbids_is_unreadable_on_one_line(self) -> None:
         # YAML 1.2 allows ESC nowhere in a stream, so the reader refuses the definition rather than read its grants.
         skill = self.skill("Start one fresh subagent of type `guarded` for each role.\n", {"agent_deps": ["guarded"]})

@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 import git_client
 import python_reader
-from frontmatter import allowed_entries
+from frontmatter import allowed_entries, entry_text
 from markdown_sections import prose_code_spans
 from memoized_walk import MemoizedWalk
 from powershell_commands import UNREAD_WORD
@@ -182,8 +182,9 @@ def frontmatter_needs(
     agent whose definition declares hooks, those hooks, and, for a skill that declares a network tool among its
     tools, required or optional, or whose scripts run a git subcommand that may reach a remote, as reaches_remote
     reads it, network access."""
-    needs = {CAPABILITY_GRANTS[name] for name, _ in allowed_entries(allowed_tools) if name in CAPABILITY_GRANTS}
-    if any(BARE_BASH_GRANT.match(grant) for grant in allowed_tools):
+    entries = allowed_entries(allowed_tools)
+    needs = {CAPABILITY_GRANTS[name] for name, _ in entries if name in CAPABILITY_GRANTS}
+    if any(BARE_BASH_GRANT.match(entry_text(name, pattern)) for name, pattern in entries):
         needs.add("git-bash")
     if starts_hooked_agent and "agent-delegation" in needs:
         needs.add("fail-closed-agent-hooks")

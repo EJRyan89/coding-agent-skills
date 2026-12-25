@@ -4477,6 +4477,7 @@ class RunPieceTests(unittest.TestCase):
             "it has no hooks": re.sub(r"hooks:\n(?: .*\n)+", "", source),
             # Its tools are read entry by entry, so text that is no entry is refused rather than passed as a tool.
             "it names no tools": source.replace("tools: Read, Grep, Glob, Write, Edit, Bash\n", ""),
+            "its tools names no tool": source.replace("tools: Read, Grep, Glob, Write, Edit, Bash", "tools: []"),
             "its tools holds text that is no entry: ';'": source.replace(
                 "tools: Read, Grep, Glob, Write, Edit, Bash", "tools: Read; Grep"
             ),

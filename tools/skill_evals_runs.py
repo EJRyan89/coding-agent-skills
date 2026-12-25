@@ -652,9 +652,12 @@ def _agent_tools(value: frontmatter.Value) -> list[str]:
     if value is None:
         raise AgentError("it names no tools")
     try:
-        return frontmatter.written_grants(value)
+        grants = frontmatter.written_grants(value)
     except frontmatter.FrontmatterError as exc:
         raise AgentError(f"its tools {exc}") from exc
+    if not grants:
+        raise AgentError("its tools names no tool")
+    return grants
 
 
 def reviewer_agents(home: Path) -> dict[str, Any]:

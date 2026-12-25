@@ -427,6 +427,8 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     try:
         allowed = None if arguments.allowed_tools is None else frontmatter.written_grants(arguments.allowed_tools)
+        if allowed == []:
+            raise frontmatter.FrontmatterError("names no tool")
     except frontmatter.FrontmatterError as exc:
         print(f"FAILED --allowed-tools {exc}", file=sys.stderr)
         return 2

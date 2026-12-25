@@ -706,6 +706,67 @@ class GrantTests(unittest.TestCase):
                 assert value is not None
                 self.assertEqual(expected, frontmatter.written_grants(value))
 
+    def test_each_form_a_runtime_s_own_page_gives_is_read_as_written(self) -> None:
+        for page, block, expected in (
+            # Claude Code, code.claude.com/docs/en: skills, permissions, and sub-agents.
+            ("skills", "allowed-tools: Read Grep", ["Read", "Grep"]),
+            (
+                "skills",
+                'allowed-tools: Bash("${CLAUDE_SKILL_DIR}/scripts/render.sh" *)',
+                ['Bash("${CLAUDE_SKILL_DIR}/scripts/render.sh" *)'],
+            ),
+            ("permissions", "allowed-tools: mcp__puppeteer", ["mcp__puppeteer"]),
+            ("permissions", "allowed-tools: mcp__github__get_*", ["mcp__github__get_*"]),
+            ("sub-agents", "tools: Read, Grep, Glob, Bash", ["Read", "Grep", "Glob", "Bash"]),
+            ("sub-agents", "tools: Agent(worker, researcher), Read", ["Agent(worker, researcher)", "Read"]),
+            ("sub-agents", "tools: mcp__github__*", ["mcp__github__*"]),
+            # GitHub Copilot, docs.github.com: the custom agents reference, and adding a skill.
+            ("custom agents", 'tools: ["*"]', ["*"]),
+            ("custom agents", 'tools: ["read", "edit", "search"]', ["read", "edit", "search"]),
+            ("custom agents", "tools: some-mcp-server/some-tool", ["some-mcp-server/some-tool"]),
+            ("custom agents", "tools: ['read', 'github/*']", ["read", "github/*"]),
+            ("custom agents", "tools: ['read', 'github/get_issue']", ["read", "github/get_issue"]),
+            (
+                "custom agents",
+                "tools: read, playwright/*, github/get_issue",
+                ["read", "playwright/*", "github/get_issue"],
+            ),
+            ("custom agents", "tools: ['tool-a', 'custom-mcp/tool-1']", ["tool-a", "custom-mcp/tool-1"]),
+            ("skills on GitHub", "allowed-tools: shell", ["shell"]),
+            # The Agent Skills specification, agentskills.io, whose format Codex's skills page follows; Codex's own
+            # pages give neither key.
+            ("specification", "allowed-tools: Bash(git:*) Bash(jq:*) Read", ["Bash(git:*)", "Bash(jq:*)", "Read"]),
+        ):
+            with self.subTest(page=page, block=block):
+                value = parse(block).value(block.partition(":")[0])
+                assert value is not None
+                self.assertEqual(expected, frontmatter.allowed_grants(value))
+                self.assertEqual(expected, frontmatter.written_grants(value))
+
+    def test_a_wildcard_is_every_tool_only_as_a_whole_entry(self) -> None:
+        # Alone between separators or in a list item it is an entry; whatever else it touches, it is never one.
+        for value in ("*", ["*"], "Read, *", "* Read", "Read,*,Grep", '"*"'):
+            with self.subTest(value=value):
+                self.assertIn("*", frontmatter.allowed_grants(value))
+        for text, expected in (
+            ("github/*", ["github/*"]),
+            ("1st-server/*", ["1st-server/*"]),
+            ("io.github.example/server/*", ["io.github.example/server/*"]),
+            ("docs.search:*", ["docs.search:*"]),
+            ("server@*", ["server@*"]),
+            ("server\u2014*", ["server\u2014*"]),
+            ("*/get_issue", ["*/get_issue"]),
+            ("**", ["**"]),
+            ("*(x)", ["*(x)"]),
+            ("Read;*", ["Read;*"]),
+            ("Read ;*", ["Read"]),
+            ("Read *;", ["Read"]),
+            ("Bash(x)*", ["Bash(x)"]),
+            ("(*)", []),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(expected, frontmatter.allowed_grants(text))
+
     def test_a_written_grant_list_splits_where_allowed_tools_does_and_refuses_text_it_would_skip(self) -> None:
         # A pattern's commas stay in it, and commas or spaces separate entries.
         self.assertEqual(
@@ -717,6 +778,10 @@ class GrantTests(unittest.TestCase):
             ["Agent(worker, researcher)", "Read", "Bash"],
             frontmatter.written_grants(["Agent(worker, researcher), Read", "Bash", "Read"]),
         )
+        # A value that names no tool has no grant, which each caller judges.
+        for empty in ("", " , ", [], [""]):
+            with self.subTest(empty=empty):
+                self.assertEqual([], frontmatter.written_grants(empty))
         # What the lenient reader would skip or close is refused, naming what it found.
         for text, reason in (
             ('Read, "Bash(x)"', "holds text that is no entry: '\"'"),
@@ -724,9 +789,10 @@ class GrantTests(unittest.TestCase):
             ("Bash(x)Read", "puts no comma or space between Bash\\(x\\) and Read"),
             ("Read; Grep", "holds text that is no entry: ';'"),
             ("Read, Grep;", "holds text that is no entry: ';'"),
-            (" , ", "names no tool"),
-            ([], "names no tool"),
             ("; ;", "holds text that is no entry: '; ;'"),
+            ("Read ;*", "holds text that is no entry: ';\\*'"),
+            ("Bash(x)*", "holds text that is no entry: '\\*'"),
+            ("Read;Grep", "holds text that is no entry: 'Read;Grep'"),
             (["Read", "Bash(x"], "leaves the pattern of Bash open"),
         ):
             with self.subTest(text=text), self.assertRaisesRegex(FrontmatterError, reason):

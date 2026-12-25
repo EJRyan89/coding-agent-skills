@@ -668,6 +668,11 @@ class NewRepositorySkillTestCase(FixtureRepositoryTestCase):
         self.assertEqual((2, ""), (code, stdout))
         self.assertEqual("FAILED --allowed-tools holds text that is no entry: ';'\n", stderr)
         self.assertEqual(before, self.snapshot())
+        code, stdout, stderr = self.run_main(
+            "fresh", "--description", "Fresh. Use it when testing.", "--allowed-tools", " , "
+        )
+        self.assertEqual((2, "", "FAILED --allowed-tools names no tool\n"), (code, stdout, stderr))
+        self.assertEqual(before, self.snapshot())
 
     def test_the_command_names_each_grant_no_step_uses_yet(self) -> None:
         code, stdout, _ = self.run_main(

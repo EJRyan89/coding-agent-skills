@@ -59,11 +59,15 @@ DocumentLines = NewType("DocumentLines", list[str])
 DELIMITER = "---"
 # The key whose value true, in any case, lets only the user start a skill; user_only is its one reading.
 USER_ONLY_KEY = "disable-model-invocation"
-# The key that names the tools a skill grants, and the name of one of its entries, a tool's or an MCP server's, before
-# the pattern its parentheses may hold. A `*` anywhere in a name is part of it, as in `mcp__github__*`, which names one
-# server's tools; only a `*` alone names every tool.
+# The key that names the tools a skill grants, and the name of one of its entries, before the pattern its parentheses
+# may hold: all the text up to the next separator or parenthesis, whatever it holds, less punctuation at either end. So
+# `mcp__github__*` and GitHub Copilot's `github/*`, one server's tools, are never cut at a character this left out.
 ALLOWED_TOOLS_KEY = "allowed-tools"
-ALLOWED_NAME = re.compile(r"[A-Za-z_*][\w*-]*")
+EVERY_TOOL = "*"
+ENTRY_NAME = re.compile(r"""[\w*](?:[^\s,"'()]*[\w*-])?""")
+ENTRY_SEPARATOR = re.compile(r"""[\s,"']""")
+# The names the strict reader takes: a tool's, an MCP server's, or Copilot's server/tool, with any wildcard.
+WRITTEN_NAME = re.compile(r"[\w*][\w*./-]*")
 KEY = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_.-]*)[ \t]*:(?:[ \t]+(.*?))?[ \t]*$")
 NESTED_KEY = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*[ \t]*:(?:[ \t]|$)")
 BLOCK_HEADER = re.compile(r"^([|>])([+-]?)$")
@@ -323,9 +327,11 @@ def _scanned_entries(text: str) -> list[_ScannedEntry]:
     written_grants share, so the lenient and the strict reader split a text at the same places."""
     entries: list[_ScannedEntry] = []
     position = 0
-    while (name := ALLOWED_NAME.search(text, position)) is not None:
+    while (name := ENTRY_NAME.search(text, position)) is not None:
         position = name.end()
         if not text.startswith("(", position):
+            if name.group(0) == EVERY_TOOL and not _stands_alone(text, name.start(), position):
+                continue
             entries.append(_ScannedEntry(name.group(0), None, name.start(), position, open=False))
             continue
         depth = 0
@@ -341,11 +347,17 @@ def _scanned_entries(text: str) -> list[_ScannedEntry]:
     return entries
 
 
+def _stands_alone(text: str, start: int, end: int) -> bool:
+    """Whether nothing but a separator, or the text's own end, touches either end of a span."""
+    return all(not beside or ENTRY_SEPARATOR.match(beside) for beside in (text[:start][-1:], text[end : end + 1]))
+
+
 def split_entries(text: str) -> list[tuple[str, str | None]]:
     """The entries of one allowed-tools text: each tool name, and the pattern its parentheses hold.
 
     A pattern ends at the parenthesis that closes its opening one, so `Bash(a), PowerShell(a)` is two entries and
-    `Bash(echo $(date))` one, and a `*` outside a pattern is an entry of its own. Between entries, separators,
+    `Bash(echo $(date))` one. A `*` is an entry, which names every tool, only when it is all that stands between two
+    separators; one that touches other text is part of that name, as in `github/*`. Between entries, separators,
     quotes, and stray text are skipped; a pattern left open runs to the end of the text.
     """
     return [(entry.name, entry.pattern) for entry in _scanned_entries(text)]
@@ -357,13 +369,11 @@ def written_grants(value: str | list[str]) -> list[str]:
     Each text, or each item of a list, splits where split_entries splits a skill's allowed-tools, so a comma inside
     a pattern stays in it, as in `Agent(worker, researcher)`. Unlike split_entries, which reads what a runtime reads,
     it raises FrontmatterError, naming what it found, for any text between entries other than commas and whitespace,
-    two entries with no comma or space between them, a pattern left open, and a value that names no tool, so no text
-    it cannot read is skipped or taken for a grant."""
+    two entries with no comma or space between them, and a pattern left open, so no text it cannot read is skipped or
+    taken for a grant. A value that names no tool gives no grant."""
     grants: list[str] = []
     for text in value if isinstance(value, list) else [value]:
         grants += [grant for grant in _strict_grants(text) if grant not in grants]
-    if not grants:
-        raise FrontmatterError("names no tool")
     return grants
 
 
@@ -383,6 +393,8 @@ def _strict_grants(text: str) -> list[str]:
         if previous is not None and not gap:
             first, second = entry_text(previous.name, previous.pattern), entry_text(entry.name, entry.pattern)
             raise FrontmatterError(f"puts no comma or space between {first} and {second}")
+        if not WRITTEN_NAME.fullmatch(entry.name):
+            raise FrontmatterError(f"holds text that is no entry: {entry.name!r}")
         if entry.open:
             raise FrontmatterError(f"leaves the pattern of {entry.name} open")
     stray = text[entries[-1].end :].strip(", \t\n")

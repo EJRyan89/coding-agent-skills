@@ -113,7 +113,15 @@ class InspectionTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertEqual(expected, inspect(text).delegates)
         # A grant of one MCP server's tools is no grant of every tool, and so none of Agent.
-        self.assertEqual("no", inspect("---\ntools: Read, mcp__github__*\n---\nSpawn a subagent per area.\n").delegates)
+        for tools, expected in (
+            ("Read, mcp__github__*", "no"),
+            ("['read', 'github/*']", "no"),
+            ("[]", "no"),
+            ('["*"]', "yes"),
+        ):
+            with self.subTest(tools=tools):
+                text = f"---\ntools: {tools}\n---\nSpawn a subagent per area.\n"
+                self.assertEqual(expected, inspect(text).delegates)
         self.assertEqual("no", inspect("---\nname: x\n---\nReview the change carefully.\n").delegates)
         self.assertEqual([], inspect(cases["no"]).evidence, "evidence is moot when the tools forbid delegation")
 

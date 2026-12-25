@@ -112,6 +112,11 @@ def test_a_grant_that_starts_bash_by_its_bare_name_needs_git_bash(grant: str, ne
     assert runtime_support.frontmatter_needs([grant], False) == needs
 
 
+def test_a_list_item_that_holds_two_grants_shows_the_needs_of_both() -> None:
+    needs = runtime_support.frontmatter_needs(["Read, Bash(bash scripts/x.sh *), Agent"], False)
+    assert needs == {"git-bash", "agent-delegation"}
+
+
 def test_only_claude_code_offers_git_bash_and_the_declaration_follows() -> None:
     assert "git-bash" in runtime_support.CAPABILITIES
     offered = {runtime for runtime, offers in runtime_support.RUNTIME_CAPABILITIES.items() if "git-bash" in offers}

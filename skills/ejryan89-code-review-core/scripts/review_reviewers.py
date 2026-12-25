@@ -189,7 +189,7 @@ def inspect_skill(skill: str, text: str, commit: str, repository_files: set[str]
     """Whether a review skill starts subagents, from its tool list and its text, with the evidence."""
     tools, body_start = _tool_grant(skill, text)
     names = {_tool_name(item) for item in tools} if tools is not None else None
-    can_delegate = names is None or "*" in names or bool(names & DELEGATION_TOOLS)
+    can_delegate = names is None or frontmatter.EVERY_TOOL in (tools or []) or bool(names & DELEGATION_TOOLS)
     own = PurePosixPath(skill)
     # Every file of a name: .claude/agents/ and .github/agents/ may both define it, and the skill needs each.
     agents: dict[str, list[str]] = {}

@@ -5823,10 +5823,12 @@ def read_agent(path: Path, name: str | None = None) -> AgentDefinition | Unreada
         settings = (frontmatter_setting(document, key)[1] for key in FRONTMATTER_SETTINGS)
         return UnreadableAgent(path, str(exc), tuple(refusal for refusal in settings if refusal is not None))
     try:
-        listed = [] if tools_value is None else frontmatter.written_grants(tools_value)
+        listed = None if tools_value is None else frontmatter.written_grants(tools_value)
     except frontmatter.FrontmatterError as exc:
         return UnreadableAgent(path, f"tools {exc}")
-    tools = ",".join(listed) or "all"
+    # An agent with no tools key inherits every tool; one whose list is empty starts with none, as Claude Code's errors
+    # page says (https://code.claude.com/docs/en/errors, "Agent would be spawned with zero tools").
+    tools = "all" if listed is None else ",".join(listed) or "none"
     model = (model or "none").strip()
     return AgentDefinition(name or path.stem, path, tools, model, effort, omits, agent_hooks(hook_lines))
 
