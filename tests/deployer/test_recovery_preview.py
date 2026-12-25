@@ -19,6 +19,7 @@ from typing import NoReturn, override
 from unittest import mock
 
 import file_presence
+import path_keys
 from harness import backup_entry, install_entry, make_directory_link, tree_state
 from test_recovery_migration import RecoveryTestCase
 
@@ -549,6 +550,53 @@ class PreviewIOTests(unittest.TestCase):
             for pattern in ("*/SKILL.md", "**"):
                 with self.subTest(folder=folder.name, pattern=pattern), self.assertRaises(ValueError):
                     self.preview.matching(folder, pattern)
+
+    def test_a_name_the_preview_moved_in_matches_as_the_folder_on_disk_compares_names(self) -> None:
+        # One entry is on disk and one moved in by the preview, so both halves of the listing answer alike.
+        on_disk, moved_in = self.root / "held.OLD", self.root / "moved.OLD"
+        on_disk.mkdir()
+        self.laid_out()
+        self.preview.relocate(self.alpha, moved_in)
+        both = [on_disk, moved_in]
+        self.assertEqual(both if (self.root / "HELD.old").exists() else [], self.preview.matching(self.root, "*.old"))
+        for folds in (True, False):
+            with self.subTest(folds=folds), mock.patch.object(path_keys, "folds_case", return_value=folds):
+                self.assertEqual(both if folds else [], self.preview.matching(self.root, "*.old"))
+
+    def test_a_name_moved_into_a_folder_the_preview_moved_matches_as_that_folder_on_disk_compares_names(self) -> None:
+        # The moved folder is on disk where it stood, so it is asked there, for its own entries and the one moved in.
+        beta = self.root / "beta"
+        beta.mkdir()
+        (self.alpha / "held.OLD").mkdir()
+        self.laid_out()
+        self.preview.relocate(beta, self.alpha / "moved.OLD")
+        moved = self.root / "moved"
+        self.preview.relocate(self.alpha, moved)
+        both = [moved / "held.OLD", moved / "moved.OLD"]
+        for folds in (True, False):
+            with (
+                self.subTest(folds=folds),
+                mock.patch.object(
+                    path_keys, "folds_case", side_effect=lambda folder, folds=folds: folds == (folder == self.alpha)
+                ),
+            ):
+                self.assertEqual(both if folds else [], self.preview.matching(moved, "*.old"))
+
+    def test_a_name_moved_into_a_folder_the_preview_made_matches_as_that_folder_compares_names(self) -> None:
+        # No such folder is on disk to list, so the folder itself is asked, and answers for the one name moved in.
+        made = self.root / "made"
+        moved_in = made / "moved.OLD"
+        self.laid_out()
+        self.preview.make_directories(made)
+        self.preview.relocate(self.alpha, moved_in)
+        for folds in (True, False):
+            with (
+                self.subTest(folds=folds),
+                mock.patch.object(path_keys, "folds_case", return_value=folds),
+                mock.patch.object(platform_support, "name_matches", wraps=path_keys.name_matches) as asked,
+            ):
+                self.assertEqual([moved_in] if folds else [], self.preview.matching(made, "*.old"))
+                self.assertEqual([mock.call("moved.OLD", "*.old", made)], asked.call_args_list)
 
     def test_a_folder_the_preview_made_and_one_absent_are_listed_and_refused_as_the_disk_does(self) -> None:
         # A deletion finished in a folder the preview made lists what the preview moved into it, and stops where the

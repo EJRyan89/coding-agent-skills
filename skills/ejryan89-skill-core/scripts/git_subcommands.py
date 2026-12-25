@@ -139,7 +139,7 @@ def powershell_git_subcommands(commands: Iterable[Sequence[str]], read_powershel
     program is UNREAD_WORD, one only running names, may be git running any subcommand, so it is read as UNREAD_WORD
     too. PowerShell finds
     the program a command names in any case and by a path with either slash, so `Git`, `GIT.EXE`, and
-    `C:/Program Files/Git/cmd/git` run git; a Bash script's program is matched as written."""
+    `C:/Program Files/Git/cmd/git` run git."""
     return {
         subcommand
         for words in commands

@@ -239,8 +239,8 @@ def _wrapped_programs(
     PowerShell start-up runs holds, as shell_commands and powershell_startup_programs read them. `unread`, given, is
     the word the caller wrote for one it cannot read, as powershell_readings writes UNREAD_WORD: in a program's place
     it is UNREAD_PROGRAM, and a start-up or a shell reads it as a word it cannot read. A shell, find, or wrapper is
-    the one `program` reads its first word as naming by its file name: as written in Bash, and in any case in
-    PowerShell, so `/bin/bash -c`, `bash.exe -c`, and `/usr/bin/env` run what their bare names run."""
+    the one `program` reads its first word as naming by its file name, in any case, so `/bin/bash -c`, `bash.exe -c`,
+    and `/usr/bin/env` run what their bare names run."""
     found: set[str] = set()
     while words:
         known = [None if word == unread else word for word in words]
@@ -1876,6 +1876,9 @@ def skill_command_problems(root: Path, known: set[str], standard: set[str]) -> l
     skill declares them too, so a skill that reaches ejryan89-skill-core's GitHub client declares gh. A file holding
     Bash the grammar refuses, a script, a fence, or the script a command it runs hands a shell, is reported by its
     path: Bash runs the lines before a syntax error, so none of the file's programs can be trusted as read.
+
+    A stated limit: a program whose own word spells it in another case than the catalogue, as `Curl`, or a shell a
+    Python list starts, as `Bash`, is refused as one a standard install lacks, never read as the tool it runs.
     """
     skills: list[tuple[str, set[str], list[Path], list[Path]]] = []
     listed: list[str] = []

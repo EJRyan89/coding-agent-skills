@@ -787,21 +787,23 @@ class CheckoutTests(DocumentTestCase):
                 asked = [call.args[0] for call in reader.status.call_args_list]
                 self.assertEqual([entry.parent / "plan.md", entry][: len(statuses)], asked)
 
-    @unittest.skipIf(sys.platform == "linux", "only a folder that folds case finds one file under both spellings")
     def test_a_file_renamed_only_by_case_with_a_second_hard_link_is_reviewed_whole_saying_why(self) -> None:
         # Where the folder folds case, the committed spelling finds this file, but so would a second hard link in a
-        # folder that keeps case, and this file has one elsewhere, so the base says it cannot be told.
+        # folder that keeps case, and this file has one elsewhere, so the base says it cannot be told. Where the folder
+        # keeps case, the committed spelling finds nothing, so this file is new.
         checkout = self.checkout()
         folder = checkout / "docs" / "design"
         (folder / "retention.md").rename(folder / "moving.md")
         (folder / "moving.md").rename(folder / "Retention.md")
         (folder / "Retention.md").write_bytes(EDITED)
         os.link(folder / "Retention.md", checkout / "elsewhere.md")
-        result = self.build(folder / "Retention.md")
         reason = (
             "none git tracks docs/design/retention.md, and this file has a second hard link, so whether that is this "
             "file cannot be told"
+            if (folder / "retention.md").exists()
+            else "none the file is not committed"
         )
+        result = self.build(folder / "Retention.md")
         self.assertEqual(("docs/design/Retention.md", reason), (result["DOCUMENT"], result["BASE"]))
 
     def test_a_committed_file_git_cannot_read_fails_with_gits_reason(self) -> None:
