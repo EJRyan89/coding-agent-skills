@@ -870,6 +870,26 @@ class HubTest(FixtureTestCase):
         )
         self.assertEqual([], gh.calls)
 
+    def test_an_origin_url_holding_credentials_is_named_with_them_redacted(self) -> None:
+        # Each FAILED line reaches the agent's transcript, so a token in a URL's userinfo is never printed.
+        git("config", "--add", "remote.origin.url", "https://user:SECRETTOK@github.com/other/repo", directory=self.hub)
+        status, lines = self.tick(StubGh([pull(12)]))
+        self.assertEqual(1, status)
+        self.assertEqual(
+            [
+                "FAILED origin has more than one URL, https://github.com/owner/repo and "
+                "https://<credentials>@github.com/other/repo, so which repository it names cannot be told; "
+                "keep one with git remote set-url origin <url>"
+            ],
+            lines,
+        )
+
+    def test_an_origin_on_another_host_holding_a_token_is_named_with_it_redacted(self) -> None:
+        git("remote", "set-url", "origin", "https://SECRETTOK@gitlab.example/o/r", directory=self.hub)
+        status, lines = self.tick(StubGh())
+        self.assertEqual(1, status)
+        self.assertEqual(["FAILED origin names no GitHub repository: https://<credentials>@gitlab.example/o/r"], lines)
+
     def test_a_hub_with_no_origin_main_or_on_a_detached_head_is_named(self) -> None:
         git("update-ref", "-d", "refs/remotes/origin/main", directory=self.hub)
         status, lines = self.tick(StubGh(), dry_run=True)
