@@ -1633,18 +1633,20 @@ or removed fails validation until its pattern follows it.
 - **Why:** A deletion a kill or an error stops partway leaves a remainder that matches nothing, which a recovery that
   reads it where the copy stood takes for someone's change and keeps or refuses.
 - **Use:** `deployer.journal:_delete_checked` and `deployer.journal:_delete_backup`, which rename the copy to
-  `deployer.names:checking_name` and judge it again there, `deployer.journal:_delete_judged`, which renames a copy
-  proven the run's to `deployer.names:deletion_name` before deleting it, or to `deployer.names:spare_deletion_name`
-  while a held leftover stays there, and
-  `deployer.journal:_finish_deletion`, which finishes what a stopped deletion left under either name and only names
-  what it cannot delete, so a held leftover fails no later run.
+  `deployer.names:checking_name` and judge it again there, `deployer.journal:_to_deletion_name`, which journals the
+  second look's record of each file and then renames a copy proven the run's to `deployer.names:deletion_name`, or to
+  `deployer.names:spare_deletion_name` while a leftover stays there, `deployer.journal:_delete_recorded`, which deletes
+  it file by file against that record and keeps what changed after the look, and `deployer.journal:_finish_deletion`,
+  which finishes what a stopped deletion left under either name and only names what it cannot delete, so a leftover
+  fails no later run.
 - **Guard:** `tests/deployer/test_backup_settlement.py::SettlementTests::test_finalization_and_recovery_settle_each_backup_alike`,
   whose rows include a deletion killed partway and one failing partway, and
   `tests/deployer/test_recovery_migration.py::RecoveryTests::test_a_rollback_killed_partway_through_deleting_the_installed_copy_is_finished_by_the_next`,
-  and, for a leftover that cannot be deleted, `tests/deployer/test_recovery_migration.py::RecoveryFailureTests::test_a_held_leftover_at_the_deletion_name_fails_no_later_rollback_or_finalization`
+  and, for a leftover that cannot be deleted, `tests/deployer/test_recovery_migration.py::RecoveryFailureTests::test_a_leftover_with_no_record_at_the_deletion_name_fails_no_later_rollback_or_finalization`
   and the tests of a deletion stopped partway beside one, such as
   `tests/deployer/test_recovery_migration.py::RecoveryFailureTests::test_a_rollback_killed_partway_through_its_deletion_beside_a_held_leftover_is_finished_by_the_next`,
-  and, for a copy written into before its rename, `tests/deployer/test_recovery_migration.py::CheckedRemovalTests`
+  and, for a copy written into before its rename, `tests/deployer/test_recovery_migration.py::CheckedRemovalTests`,
+  and, for a file written or added after the second look, `tests/deployer/test_deletion_record.py::DeletionRecordTests`
 - **Search for:** `fsops.remove(` or `shutil.rmtree(` of a path a later step reads with `hash_path(`, `_hash_existing(`,
   or `backup_unchanged(`; a retry that compares a tree it may have been deleting when it stopped; a deletion name
   given a copy before the copy is proven the run's.

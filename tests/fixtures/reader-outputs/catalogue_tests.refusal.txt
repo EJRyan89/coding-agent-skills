@@ -1,7 +1,7 @@
 # What catalogue_tests.refusal returns on each of its forms. Written by python tools/reader_outputs.py --write.
 == a class defined twice
 Twice.test_earlier: "defines no test of that name"
-Twice.test_later: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Twice.test_later: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_missing: "defines no test of that name"
 == TestThing, no base, no __test__, no constructor
 TestThing.test_one: collected
@@ -9,7 +9,7 @@ test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, no base, no __test__, __init__
 TestThing.__init__: "defines no test of that name"
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, no base, __test__ = True, no constructor
@@ -18,16 +18,16 @@ test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, no base, __test__ = True, __init__
 TestThing.__init__: "defines no test of that name"
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, no base, __test__ = False, no constructor
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, no base, __test__ = False, __init__
 TestThing.__init__: "defines no test of that name"
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, no base, __test__: bool = True, no constructor
@@ -36,16 +36,16 @@ test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, no base, __test__: bool = True, __init__
 TestThing.__init__: "defines no test of that name"
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, no base, __test__ = 1, no constructor
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest collects by its name or as a unittest TestCase when its __test__ is true, whose lineage binds __test__ nearest to a value other than the literal True or False, which is refused unjudged"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, no base, __test__ = 1, __init__
 TestThing.__init__: "defines no test of that name"
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, unittest.TestCase, no __test__, no constructor
@@ -67,12 +67,12 @@ TestThing.test_one: collected
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, unittest.TestCase, __test__ = False, no constructor
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, unittest.TestCase, __test__ = False, __init__
 TestThing.__init__: "defines no test of that name"
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, unittest.TestCase, __test__: bool = True, no constructor
@@ -85,12 +85,12 @@ TestThing.test_one: collected
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, unittest.TestCase, __test__ = 1, no constructor
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest collects by its name or as a unittest TestCase when its __test__ is true, whose lineage binds __test__ nearest to a value other than the literal True or False, which is refused unjudged"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, unittest.TestCase, __test__ = 1, __init__
 TestThing.__init__: "defines no test of that name"
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest collects by its name or as a unittest TestCase when its __test__ is true, whose lineage binds __test__ nearest to a value other than the literal True or False, which is refused unjudged"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, a plain base, no __test__, no constructor
@@ -99,7 +99,7 @@ test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, a plain base, no __test__, __init__
 TestThing.__init__: "defines no test of that name"
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, a plain base, __test__ = True, no constructor
@@ -108,16 +108,16 @@ test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, a plain base, __test__ = True, __init__
 TestThing.__init__: "defines no test of that name"
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, a plain base, __test__ = False, no constructor
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, a plain base, __test__ = False, __init__
 TestThing.__init__: "defines no test of that name"
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, a plain base, __test__: bool = True, no constructor
@@ -126,16 +126,16 @@ test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, a plain base, __test__: bool = True, __init__
 TestThing.__init__: "defines no test of that name"
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, a plain base, __test__ = 1, no constructor
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest collects by its name or as a unittest TestCase when its __test__ is true, whose lineage binds __test__ nearest to a value other than the literal True or False, which is refused unjudged"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, a plain base, __test__ = 1, __init__
 TestThing.__init__: "defines no test of that name"
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, a TestCase base, no __test__, no constructor
@@ -157,12 +157,12 @@ TestThing.test_one: collected
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, a TestCase base, __test__ = False, no constructor
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, a TestCase base, __test__ = False, __init__
 TestThing.__init__: "defines no test of that name"
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, a TestCase base, __test__: bool = True, no constructor
@@ -175,21 +175,21 @@ TestThing.test_one: collected
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, a TestCase base, __test__ = 1, no constructor
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest collects by its name or as a unittest TestCase when its __test__ is true, whose lineage binds __test__ nearest to a value other than the literal True or False, which is refused unjudged"
 test_top: collected
 test_missing: "defines no test of that name"
 == TestThing, a TestCase base, __test__ = 1, __init__
 TestThing.__init__: "defines no test of that name"
-TestThing.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+TestThing.test_one: "defines it in a class pytest collects by its name or as a unittest TestCase when its __test__ is true, whose lineage binds __test__ nearest to a value other than the literal True or False, which is refused unjudged"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, no base, no __test__, no constructor
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, no base, no __test__, __init__
 Helper.__init__: "defines no test of that name"
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, no base, __test__ = True, no constructor
@@ -198,16 +198,16 @@ test_top: collected
 test_missing: "defines no test of that name"
 == Helper, no base, __test__ = True, __init__
 Helper.__init__: "defines no test of that name"
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, no base, __test__ = False, no constructor
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, no base, __test__ = False, __init__
 Helper.__init__: "defines no test of that name"
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, no base, __test__: bool = True, no constructor
@@ -216,16 +216,16 @@ test_top: collected
 test_missing: "defines no test of that name"
 == Helper, no base, __test__: bool = True, __init__
 Helper.__init__: "defines no test of that name"
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, no base, __test__ = 1, no constructor
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, no base, __test__ = 1, __init__
 Helper.__init__: "defines no test of that name"
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, unittest.TestCase, no __test__, no constructor
@@ -247,12 +247,12 @@ Helper.test_one: collected
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, unittest.TestCase, __test__ = False, no constructor
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, unittest.TestCase, __test__ = False, __init__
 Helper.__init__: "defines no test of that name"
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, unittest.TestCase, __test__: bool = True, no constructor
@@ -265,21 +265,21 @@ Helper.test_one: collected
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, unittest.TestCase, __test__ = 1, no constructor
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest collects by its name or as a unittest TestCase when its __test__ is true, whose lineage binds __test__ nearest to a value other than the literal True or False, which is refused unjudged"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, unittest.TestCase, __test__ = 1, __init__
 Helper.__init__: "defines no test of that name"
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest collects by its name or as a unittest TestCase when its __test__ is true, whose lineage binds __test__ nearest to a value other than the literal True or False, which is refused unjudged"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, a plain base, no __test__, no constructor
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, a plain base, no __test__, __init__
 Helper.__init__: "defines no test of that name"
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, a plain base, __test__ = True, no constructor
@@ -288,16 +288,16 @@ test_top: collected
 test_missing: "defines no test of that name"
 == Helper, a plain base, __test__ = True, __init__
 Helper.__init__: "defines no test of that name"
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, a plain base, __test__ = False, no constructor
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, a plain base, __test__ = False, __init__
 Helper.__init__: "defines no test of that name"
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, a plain base, __test__: bool = True, no constructor
@@ -306,16 +306,16 @@ test_top: collected
 test_missing: "defines no test of that name"
 == Helper, a plain base, __test__: bool = True, __init__
 Helper.__init__: "defines no test of that name"
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, a plain base, __test__ = 1, no constructor
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, a plain base, __test__ = 1, __init__
 Helper.__init__: "defines no test of that name"
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, a TestCase base, no __test__, no constructor
@@ -337,12 +337,12 @@ Helper.test_one: collected
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, a TestCase base, __test__ = False, no constructor
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, a TestCase base, __test__ = False, __init__
 Helper.__init__: "defines no test of that name"
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, a TestCase base, __test__: bool = True, no constructor
@@ -355,16 +355,16 @@ Helper.test_one: collected
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, a TestCase base, __test__ = 1, no constructor
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest collects by its name or as a unittest TestCase when its __test__ is true, whose lineage binds __test__ nearest to a value other than the literal True or False, which is refused unjudged"
 test_top: collected
 test_missing: "defines no test of that name"
 == Helper, a TestCase base, __test__ = 1, __init__
 Helper.__init__: "defines no test of that name"
-Helper.test_one: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_one: "defines it in a class pytest collects by its name or as a unittest TestCase when its __test__ is true, whose lineage binds __test__ nearest to a value other than the literal True or False, which is refused unjudged"
 test_top: collected
 test_missing: "defines no test of that name"
 == #3546 a test method of a plain class Helper
-Helper.test_guard: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to a value other than True, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
+Helper.test_guard: "defines it in a class pytest does not collect, whose lineage binds __test__ nearest to False, or which is no unittest TestCase and either has a name not starting with `Test` and no __test__ of True or a lineage that defines __init__ or __new__, or whose bases Python can put in no order"
 test_missing: "defines no test of that name"
 == #3611 a class Checks whose __test__ is True
 Checks.test_x: collected
