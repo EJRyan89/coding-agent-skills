@@ -17,6 +17,9 @@ Every command prints one fact per line:
             pull request, labelled as its review report labels it, then COUNT <n>. The headline is the finding's
             title, or its body cut like a flag's; the path is collapsed to one line.
 A value that begins with - follows -- after the options, or is joined to its option, as in --body=-x.
+add, edit, and resolve refuse a category, body, or resolution holding a straight or curly double quote, a backtick, a
+dollar sign, a backslash, or a control character or line separator, which the shell changes inside the double quotes
+SKILL.md passes it in, before anything is read or stored.
 add, edit, and resolve refuse a flag store inside a skills directory, the one these scripts run from or one the
 deployer owns, one that is read-only, or anything but a file, before they change anything, the lock's folder beside the
 store included.
@@ -45,6 +48,7 @@ import file_presence
 import json_writer
 import whole_number
 from console import run_main
+from double_quotes import UNSAFE_ARGUMENT, UNSAFE_TEXT
 from executable_locator import RelativeEnvironmentPath
 from flat_text import flat_text, single_line
 from review_archive import ArchiveError, every_version, pull_directory, pull_records, record_paths
@@ -176,7 +180,24 @@ def finding_lines(config: Path | None, repository: str, pull: int) -> list[str]:
     return [*lines, f"COUNT {len(lines)}"]
 
 
+def refuse_unkept(**values: str | None) -> None:
+    """Refuse, before anything is read or stored, a category, rationale, or resolution holding what a double-quoted
+    argument does not keep: SKILL.md passes each inside double quotes, where the shell expands or ends them at such a
+    character, so what reached the script may not be what the user said. A blank value is left to the store's own
+    refusal, which names what is required."""
+    for what, value in values.items():
+        if value is not None and value.strip() and UNSAFE_ARGUMENT.search(value):
+            raise FlagError(
+                f"A flag {what} must hold no {UNSAFE_TEXT}, which the shell expands or ends its double quotes at or a "
+                "line cannot carry; restate it without them"
+            )
+
+
 def run(args: argparse.Namespace) -> list[str]:
+    if args.command in {"add", "edit"}:
+        refuse_unkept(category=args.category, rationale=args.body)
+    if args.command == "resolve":
+        refuse_unkept(resolution=args.resolution)
     if args.command == "findings":
         return finding_lines(args.config, args.repository, args.pull)
     if args.command == "add":
