@@ -611,7 +611,7 @@ The suite's `skill-audit` specialist audits what a pull request adds to a skill 
 ```json
 "specialists": [{
   "id": "skill-audit", "category": "Skill audit", "profile": "suite:skill-audit",
-  "include": ["(?i)(^|/)skills/[^/]+/", "(?i)(^|/)deploy-meta/[^/]+\\.json$"],
+  "include": ["(?i)(^|/)deploy-meta/[^/]+\\.json$", "(?i)(^|/)skills/[^/]+/"],
   "exclude": ["(?i)(^|/)\\.(claude|agents)/skills/", "(?i)(^|/)tests/fixtures/"],
   "resources": [], "when": "skill-audit", "shares_files": true, "cites": true
 }],
