@@ -935,7 +935,8 @@ class ToolchainPolicies(unittest.TestCase):
             r"(?m)^  - package-ecosystem: pip\n    directory: /requirements\n    schedule:\n      interval: weekly$",
         )
         # The aggregate job keeps the one required status check context of this workflow that branch protection names,
-        # over the Windows legs, the Linux job, the macOS job, and the known-failure issues' job alike.
+        # over the Windows legs, the Linux job, the macOS job, and the known-failure issues' job alike, and the scope
+        # job that says whether the macOS legs run.
         self.assertRegex(
-            workflow, r"(?m)^  validate:\n(?:    .*\n)*?    needs: \[suite, linux, macos, known-failures\]$"
+            workflow, r"(?m)^  validate:\n(?:    .*\n)*?    needs: \[scope, suite, linux, macos, known-failures\]$"
         )
