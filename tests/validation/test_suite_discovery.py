@@ -1962,9 +1962,43 @@ class PytestRootPolicy(unittest.TestCase):
                 root, {"tools/runner.py": runner, "tests/test_a.py": self.HEADER + textwrap.dedent(body)}
             )
             self.assertEqual(
-                ([self.unpinned(body)], ["tests/test_a.py:" + str(self.line(body))]),
+                ([self.unpinned(body)], ["tests/test_a.py::test_runs"]),
                 suite_discovery.pytest_root_reading(root),
             )
+
+    def test_a_start_is_named_by_the_test_that_holds_it_wherever_it_stands(self) -> None:
+        body = """\
+            class RunTests(unittest.TestCase):
+                def test_runs(self) -> None:
+                    with tempfile.TemporaryDirectory() as temporary:
+                        folder = Path(temporary)
+                        (folder / "pytest.ini").write_text("[pytest]", encoding="utf-8")
+                        runner.run_suite(str(folder / "test_x.py"))
+
+
+            with tempfile.TemporaryDirectory() as made:
+                (Path(made) / "pytest.ini").write_text("[pytest]", encoding="utf-8")
+                runner.run_suite(str(Path(made) / "test_x.py"))
+            """
+        source = self.HEADER + textwrap.dedent(body)
+        starts = ["tests/test_a.py::<module>", "tests/test_a.py::RunTests.test_runs"]
+        for name, text in {"as written": source, "below an added import": f"import string\n{source}"}.items():
+            with self.subTest(name):
+                self.assertEqual(([], starts), self.reading({"tests/test_a.py": text}))
+
+    def test_a_pinned_start_the_reader_finds_as_often_passes_and_any_other_count_fails(self) -> None:
+        pinned = ("tests/test_a.py::test_one", "tests/test_a.py::test_two", "tests/test_a.py::test_two")
+        problems = suite_discovery.pinned_start_problems
+        # A start no pin names is one the policy above judges, so it needs no pin of its own.
+        self.assertEqual([], problems(pinned, [*reversed(pinned), "tests/test_b.py::test_new"]))
+        remedy = "name it in PYTEST_STARTS once for each start it holds, or teach the reader the form it is written in"
+        self.assertEqual(
+            [
+                f"tests/test_a.py::test_one: 2 pytest starts read, 1 pinned; {remedy}",
+                f"tests/test_a.py::test_two: 0 pytest starts read, 2 pinned; {remedy}",
+            ],
+            problems(pinned, ["tests/test_a.py::test_one"] * 2),
+        )
 
     def test_each_form_the_repository_pins_a_root_in_passes(self) -> None:
         cases = {
@@ -2375,10 +2409,16 @@ class PytestScriptRootPolicy(unittest.TestCase):
             """
         problems, read = self.reading(body)
         self.assertEqual([], problems)
-        # Each run_tool call is read as a start, and so is the command run_tool itself starts the script with.
-        lines = (self.HEADER + textwrap.dedent(body)).splitlines()
-        marked = [number for number, text in enumerate(lines, 1) if text.endswith("# read") or "*arguments]" in text]
-        self.assertEqual(sorted(f"tests/test_a.py:{number}" for number in marked), sorted(read))
+        # Each run_tool call is read as a start, and so is the command run_tool itself starts the script with. A test
+        # that holds several is named once for each.
+        repeated = "UsageTests.test_a_run_given_no_suite_or_one_in_the_repository"
+        holders = [
+            "CleanRunTests.test_a_run_whose_every_suite_passes_exits_0",
+            "FixtureRunTests.setUpClass",
+            *[repeated] * 3,
+            "run_tool",
+        ]
+        self.assertEqual([f"tests/test_a.py::{holder}" for holder in holders], sorted(read))
 
     def test_a_script_start_this_policy_cannot_read_is_named(self) -> None:
         cases = {
