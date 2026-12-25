@@ -2103,6 +2103,39 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
     "a git listing given -z": _form(
         git_separator_problems, "def f(run):\n    return run(['git', 'ls-files', '-z'])\n", refused=False
     ),
+    # git runs its dashed program, git-<name>, as `git <name>`.
+    "a git listing by its dashed program": _form(
+        git_separator_problems, "def f(run):\n    return run(['git-ls-files'])\n"
+    ),
+    # git reads a dashed word after its name as a command of that name, which no git installs, never as a listing.
+    "a dashed word after git": _form(
+        git_separator_problems, "def f(run):\n    return run(['git', 'git-ls-files'])\n", refused=False
+    ),
+    "a git listing by its dashed program given -z": _form(
+        git_separator_problems, "def f(run):\n    return run(['git-ls-files', '-z'])\n", refused=False
+    ),
+    # "a `log` or `show` given a format where the last of `--no-show-signature` and `--show-signature` the same
+    # reading finds is not the first", the dashed program read as the subcommand git runs it as.
+    "a git log format by its dashed program": _form(
+        git_separator_problems, "def f(run):\n    return run(['git-log', '-z', '--format=%H%x00%s'])\n"
+    ),
+    "a git log format by its dashed program given --no-show-signature": _form(
+        git_separator_problems,
+        "def f(run):\n    return run(['git-log', '-z', '--no-show-signature', '--format=%H%x00%s'])\n",
+        refused=False,
+    ),
+    # "a path to either or a name ending `.exe`, as `/usr/bin/git` or `git-ls-files.exe`, is not read"
+    **{
+        f"a git listing {words}, a stated limit": _form(
+            git_separator_problems, f"def f(run):\n    return run({words})\n", refused=False
+        )
+        for words in (
+            "['/usr/bin/git', 'ls-files']",
+            "['git.exe', 'ls-files']",
+            "['/usr/lib/git-core/git-ls-files']",
+            "['git-ls-files.exe']",
+        )
+    },
     # "`GitClient.names` adds `-z`, and a call of it is not read."
     "a listing through GitClient.names": _form(
         git_separator_problems,
@@ -2180,6 +2213,23 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
     "a trim of a call starting with a literal git": _form(
         git_separator_problems, "def f(run):\n    return run(['git', 'update-ref', 'x']).strip()\n"
     ),
+    "a trim of a call starting with a dashed git program": _form(
+        git_separator_problems, "def f(run):\n    return run(['git-update-ref', 'x']).strip()\n"
+    ),
+    # "a call whose first argument is a path to git or to a dashed program, or `git.exe`, is git's only when its
+    # function's name says git, while one that opens with `git-` names git whatever follows, as `git-update-ref.exe`".
+    **{
+        f"a trim of {call}, {'refused' if refused else 'a stated limit'}": _form(
+            git_separator_problems, f"def f(run, git_run):\n    return {call}.strip()\n", refused=refused
+        )
+        for call, refused in (
+            ("run(['/usr/bin/git', 'update-ref', 'x'])", False),
+            ("run(['git.exe', 'update-ref', 'x'])", False),
+            ("run(['/usr/lib/git-core/git-update-ref', 'x'])", False),
+            ("run(['git-update-ref.exe', 'x'])", True),
+            ("git_run(['/usr/bin/git', 'update-ref', 'x'])", True),
+        )
+    },
     "a trim of a git-named call whose subcommand is a name its caller gives": _form(
         git_separator_problems,
         "def f(git_in, checkout, runner, command):\n    return git_in(checkout, runner, command).stdout.strip()\n",
@@ -6168,6 +6218,9 @@ def test_git_separator_policy_reads_every_name_listing_its_catalogue_names(call:
         pytest.param('client.output(["ls-files", "--others", "--exclude-standard", "-z"])', True, id="--others"),
         pytest.param('client.output(["ls-files", "-z", "--oth"])', True, id="--others abbreviated"),
         pytest.param('subprocess.run(["git", "ls-files", "-oz"])', True, id="-o in a bundle"),
+        pytest.param('subprocess.run(["git-ls-files", "-oz"])', True, id="the dashed program"),
+        pytest.param('subprocess.run(["/usr/lib/git-core/git-ls-files", "-oz"])', False, id="a path, a stated limit"),
+        pytest.param('subprocess.run(["git-ls-files.exe", "-oz"])', False, id="a dashed .exe, a stated limit"),
         pytest.param('git.output(["status", "--porcelain", "-z"])', True, id="status --porcelain"),
         pytest.param('git.output(["status", "--porcelain=v2", "-z"])', True, id="status --porcelain=v2"),
         pytest.param('git.output(["status", "-sz"])', True, id="status -sz"),

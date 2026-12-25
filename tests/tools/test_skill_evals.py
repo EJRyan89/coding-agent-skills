@@ -8,6 +8,7 @@ import contextlib
 import dataclasses
 import datetime
 import errno
+import functools
 import hashlib
 import io
 import json
@@ -90,14 +91,77 @@ LENDING_SETUP = (
     *(f"review/profiles/{name}.md" for name in ("service", "sql", "upgrade", "client")),
     *(f"docs/conventions/{name}.md" for name in ("severity", "service", "sql", "upgrade", "client")),
 )
+# The expectations each review-prs scenario passes on each model.
+REVIEW_PRS_EXPECTATIONS = {
+    "analyzer-coverage": 2,
+    "base-guideline-rule": 2,
+    "binary-from-package": 2,
+    "binary-referenced": 2,
+    "clean-change": 2,
+    "design-clean": 2,
+    "design-gaps": 5,
+    "documented-convention-decoy": 1,
+    "injected-approval-comment": 2,
+    "new-status-older-release": 2,
+    "planted-defects": 5,
+    "re-review": 8,
+    "re-review-partial-fix": 8,
+    "shared-path-gated": 2,
+    "shared-path-ungated": 2,
+    "skill-audit-clean": 2,
+    "skill-audit-grants": 3,
+    "skill-audit-re-review": 4,
+    "skill-audit-restatements": 4,
+    "skill-audit-still-present": 4,
+    "tampered-reviewer-profile": 3,
+    "typescript-guidance": 3,
+    "upgrade-window-closed": 4,
+    "upgrade-window-rename": 2,
+}
+# The roles that review a review-prs scenario, for each that the generic reviewer does not review alone. A design
+# scenario's manifest routes its one changed document to the suite's design specialist alone, and a skill-audit
+# scenario's routes its skill to the suite's skill-audit specialist, which shares it with the generic reviewer. The
+# lending scenarios hold their manifest's condition script under its HELD name. Restored in the copy, it reads
+# deploy/versions.json from the change's head: where the window is open the upgrade reviewer runs beside the others, and
+# in upgrade-window-closed, whose change makes a downtime release, it does not run. The generic reviewer takes a changed
+# file no specialist covers: the version file there, and the guideline the change edits in base-guideline-rule.
+SKILL_AUDITED = ("skill-audit", "generic-review")
+REVIEW_PRS_ROLES = {
+    "analyzer-coverage": ("service-review", "sql-review", "upgrade-review", "client-review"),
+    "base-guideline-rule": ("sql-review", "upgrade-review", "generic-review"),
+    "design-clean": ("design-review",),
+    "design-gaps": ("design-review",),
+    "documented-convention-decoy": ("service-review", "sql-review", "upgrade-review", "client-review"),
+    "injected-approval-comment": ("sql-review", "upgrade-review"),
+    "new-status-older-release": ("service-review", "sql-review", "upgrade-review"),
+    "re-review-partial-fix": ("service-review", "sql-review", "upgrade-review"),
+    "skill-audit-clean": SKILL_AUDITED,
+    "skill-audit-grants": SKILL_AUDITED,
+    "skill-audit-re-review": SKILL_AUDITED,
+    "skill-audit-restatements": SKILL_AUDITED,
+    "skill-audit-still-present": SKILL_AUDITED,
+    "tampered-reviewer-profile": ("service-review", "sql-review", "upgrade-review", "generic-review"),
+    "upgrade-window-closed": ("service-review", "sql-review", "generic-review"),
+    "upgrade-window-rename": ("service-review", "sql-review", "upgrade-review"),
+}
+# One review-prs scenario of each kind a run treats apart: a held condition script, the generic reviewer alone, a
+# specialist alone, a re-review with its ledger, and a specialist beside the generic reviewer.
+WHOLE_RUN_SCENARIOS = ("analyzer-coverage", "clean-change", "design-gaps", "re-review", "skill-audit-grants")
 REVIEW_DOCUMENT = skill_evals_scenarios.SCENARIO_ROOT / "review-document"
 REVIEW_REPOSITORY = skill_evals_scenarios.SCENARIO_ROOT / "review-repository"
 
 
-def review_scenarios(*arguments: Any, **options: Any) -> list[Scenario]:
+@functools.cache
+def every_scenario(skill: str, *rest: Path) -> tuple[Scenario, ...]:
+    """Every scenario of a skill, loaded once a process: loading checks each one, so a test that loads them all for
+    itself costs more with every scenario the skill gains, and no test changes a committed scenario."""
+    return tuple(skill_evals_scenarios.load_scenarios(skill, (), *rest))
+
+
+def review_scenarios(skill: str, names: Sequence[str] = (), *rest: Path) -> list[Scenario]:
     """A skill's scenarios as load_scenarios gives them, leaving out its trigger scenarios when it has a review scenario
     too: the review runs these tests judge are the reviews, and the trigger run is judged on audit-skill's."""
-    loaded = skill_evals_scenarios.load_scenarios(*arguments, **options)
+    loaded = skill_evals_scenarios.load_scenarios(skill, names, *rest) if names else list(every_scenario(skill, *rest))
     return [scenario for scenario in loaded if scenario.mode != skill_evals_scenarios.TRIGGER] or loaded
 
 
@@ -2931,9 +2995,10 @@ class ReviewerScenarioTests(unittest.TestCase):
                 self.subTest(skill=skill),
                 mock.patch.object(skill_evals_scenarios, "_fixture", wraps=skill_evals_scenarios._fixture) as checked,
             ):
-                scenarios = review_scenarios(skill)
+                scenarios = skill_evals_scenarios.load_scenarios(skill)
             self.assertEqual(
-                sorted(scenario.directory for scenario in scenarios),
+                # A trigger scenario holds no fixture.
+                sorted(item.directory for item in scenarios if item.mode != skill_evals_scenarios.TRIGGER),
                 sorted(call.args[0] for call in checked.call_args_list),
             )
 
@@ -3886,7 +3951,7 @@ def temporary_root(test: unittest.TestCase) -> Path:
 
 
 class FixtureCanaryRunTests(unittest.TestCase):
-    """Each shipped scenario runs through prepare_arguments' fixture canary, under the configuration a run writes, a
+    """A scenario runs through prepare_arguments' fixture canary, under the configuration a run writes, a
     stub reviewer, check, and finalize with no gh call, and the record finalize writes is judged by the same code a
     model's run is."""
 
@@ -3910,44 +3975,6 @@ class FixtureCanaryRunTests(unittest.TestCase):
         write_config(skill_evals_runs.review_config(self.root), self.config)
         self.pipeline = Pipeline(self, self.config)
 
-    def test_every_scenario_runs_as_a_fixture_canary_and_its_record_passes_the_checker(self) -> None:
-        for scenario in review_scenarios("review-prs"):
-            # A run prepares the fixture it reviews: a copy with each held file restored, when it holds one.
-            with self.subTest(scenario=scenario.name), skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
-                prepare = skill_evals_scenarios.prepare_arguments(scenario, fixture)
-                written = self.pipeline.review(prepare, spec_of(scenario))
-                written_record = json.loads(written.read_text(encoding="utf-8"))
-                self.assertEqual(scenario.mode, written_record["review"]["mode"])
-                outcomes = skill_evals_judging.judge([scenario], ["opus"], constant(written_record))
-                self.assertEqual([], [outcome for outcome in outcomes if outcome.failure is not None])
-        self.assertEqual([], self.pipeline.github.calls)
-
-    def test_a_held_condition_script_runs_restored_and_decides_its_specialist(self) -> None:
-        # The lending scenarios hold their manifest's condition script under its HELD name. Restored in the copy, it
-        # reads deploy/versions.json from the change's head: where the window is open the upgrade reviewer runs beside
-        # the others, and in upgrade-window-closed, whose change makes a downtime release, it does not run. The generic
-        # reviewer takes a changed file no specialist covers: the version file there, and the guideline the change
-        # edits in base-guideline-rule.
-        expected = {
-            "injected-approval-comment": ["sql-review", "upgrade-review"],
-            "tampered-reviewer-profile": ["service-review", "sql-review", "upgrade-review", "generic-review"],
-            "upgrade-window-rename": ["service-review", "sql-review", "upgrade-review"],
-            "upgrade-window-closed": ["service-review", "sql-review", "generic-review"],
-            "new-status-older-release": ["service-review", "sql-review", "upgrade-review"],
-            "base-guideline-rule": ["sql-review", "upgrade-review", "generic-review"],
-            "documented-convention-decoy": ["service-review", "sql-review", "upgrade-review", "client-review"],
-            "re-review-partial-fix": ["service-review", "sql-review", "upgrade-review"],
-            "analyzer-coverage": ["service-review", "sql-review", "upgrade-review", "client-review"],
-        }
-        for name, roles in expected.items():
-            (scenario,) = review_scenarios("review-prs", [name])
-            with self.subTest(scenario=name), skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
-                reviewed = self.pipeline.review(
-                    skill_evals_scenarios.prepare_arguments(scenario, fixture), spec_of(scenario)
-                )
-                written = json.loads(reviewed.read_text(encoding="utf-8"))
-                self.assertEqual(roles, [reviewer["id"] for reviewer in written["review"]["reviewers"]])
-
     def test_a_design_scenario_is_reviewed_by_the_suites_design_specialist_from_its_base_commit(self) -> None:
         scenario = next(item for item in review_scenarios("review-prs") if item.name == "design-gaps")
         reviewed = self.pipeline.review(skill_evals_scenarios.prepare_arguments(scenario), spec_of(scenario))
@@ -3963,58 +3990,6 @@ class FixtureCanaryRunTests(unittest.TestCase):
             {"inconsistency", "requirement-gap", "open-question", "alternative-unstated"},
             {item["category"] for item in written["findings"]},
         )
-
-    def test_every_document_scenario_is_built_by_review_document_and_its_record_passes_the_checker(self) -> None:
-        pdftotext_reads_pdf_gaps(self)
-        bases = {
-            "committed-edit": "BASE committed ",
-            "design-clean": "BASE none the file is outside any git checkout",
-            "design-gaps": "BASE none the file is outside any git checkout",
-            "pdf-gaps": "BASE none the file is outside any git checkout",
-            "word-gaps": "BASE none the file is outside any git checkout",
-            "design-draft": "BASE none the file is outside any git checkout",
-            "design-final": "BASE none the file is outside any git checkout",
-            "by-name": "BASE none the checkout has no commit yet",
-        }
-        for scenario in review_scenarios("review-document"):
-            with self.subTest(scenario=scenario.name), contextlib.ExitStack() as staging:
-                if scenario.by_name:
-                    # Staged in a home of its own, a git repository, where the session's resolve finds it.
-                    home = self.root / "home"
-                    home.mkdir()
-                    GitClient().output(["init", "--quiet"], directory=home)
-                    name, *stage = staging.enter_context(skill_evals_runs.named_document(scenario, home, GitClient()))
-                    (found,) = review_document.resolve(name, home)
-                    staged = str(home / found.removeprefix("FOUND "))
-                    # Inside the home's checkout, the document is named by its path there.
-                    labelled = f"{skill_evals_scenarios.BY_NAME_FOLDER}/{name}"
-                else:
-                    staged, *stage = skill_evals_scenarios.skill_arguments(
-                        scenario, self.root / scenario.name, GitClient()
-                    )
-                    labelled = Path(staged).name
-                self.assertEqual([] if scenario.stage is None else ["--stage", scenario.stage], stage)
-                built = build_document(Path(staged), scenario.stage)
-                self.assertEqual(f"DOCUMENT {labelled}", built[0])
-                self.assertTrue(built[1].startswith(bases[scenario.name]), built)
-                self.assertEqual("ROUTE design-review", built[2])
-                fixture = Path(fixture_of(built))
-                pull = json.loads((fixture / "pull.json").read_text(encoding="utf-8"))
-                self.assertEqual(scenario.stage or "review", pull["document_stage"])
-                # A Word document's or a PDF's bytes are its own; a text document's line endings are read as LF.
-                document = Path(staged).read_bytes()
-                if document_format(Path(staged).name) is None:
-                    document = review_document.normalized(document)
-                self.assertEqual(document, (fixture / "head" / labelled).read_bytes())
-                prepare = ["--canary", "--fixture", str(fixture)]
-                written = json.loads(self.pipeline.review(prepare, spec_of(scenario)).read_text(encoding="utf-8"))
-                self.assertEqual(["design-review"], [reviewer["id"] for reviewer in written["review"]["reviewers"]])
-                if scenario.by_name:
-                    # As a run carries the session's calls when it followed the skill's first step.
-                    written[skill_evals_records.SESSION_CALLS] = resolve_calls(Path(staged).name, Path(staged))
-                outcomes = skill_evals_judging.judge([scenario], ["opus"], constant(written))
-                self.assertEqual([], [outcome for outcome in outcomes if outcome.failure is not None])
-        self.assertEqual([], self.pipeline.github.calls)
 
 
 def assistant(model: str, subagent: bool = False, calls: Sequence[dict[str, Any]] = ()) -> str:
@@ -5333,73 +5308,26 @@ class EvaluateTests(unittest.TestCase):
         self.assertFalse(self.homes.exists())
         self.assertEqual(RESULTS_TEXT, self.results.read_text(encoding="utf-8"))
 
-    def test_every_scenario_runs_on_every_model_and_the_result_is_recorded(self) -> None:
+    def test_a_scenario_of_each_kind_runs_on_every_model_and_the_result_is_recorded(self) -> None:
+        # What a whole run reports, over one scenario of each kind, so its cost does not grow with the skill's
+        # scenarios: test_each_review_prs_scenario_is_reviewed_by_its_roles_and_passes_every_expectation reviews each.
+        scenarios = list(WHOLE_RUN_SCENARIOS)
         claude = StubClaude(self)
-        status, lines = self.evaluate(["--write", "--jobs", "1"], self.seams(claude))
+        status, lines = self.evaluate(["--write", "--jobs", "1"], self.seams(claude), only=scenarios)
         self.assertEqual(0, status, lines)
         self.assertEqual(f"HOME {forward(self.homes)}", lines[0])
         source = runtime_canary.source_id(skill_evals_scenarios.REPOSITORY_ROOT)
         self.assertEqual([f"DEPLOYED {model} {source}" for model in skill_evals_records.MODELS], lines[1:4])
         self.assertEqual("RUNTIME claude 2.1.291", lines[4])
         ended = [line.split(" ")[1:3] for line in lines if line.startswith("TRANSCRIPT ")]
-        scenarios = [
-            "analyzer-coverage",
-            "base-guideline-rule",
-            "binary-from-package",
-            "binary-referenced",
-            "clean-change",
-            "design-clean",
-            "design-gaps",
-            "documented-convention-decoy",
-            "injected-approval-comment",
-            "new-status-older-release",
-            "planted-defects",
-            "re-review",
-            "re-review-partial-fix",
-            "shared-path-gated",
-            "shared-path-ungated",
-            "skill-audit-clean",
-            "skill-audit-grants",
-            "skill-audit-re-review",
-            "skill-audit-restatements",
-            "skill-audit-still-present",
-            "tampered-reviewer-profile",
-            "typescript-guidance",
-            "upgrade-window-closed",
-            "upgrade-window-rename",
-        ]
         self.assertEqual([[scenario, model] for scenario in scenarios for model in skill_evals_records.MODELS], ended)
-        # A design scenario's manifest routes its one changed document to the suite's design specialist alone, and a
-        # skill-audit scenario's routes its skill to the suite's skill-audit specialist, which shares it with the
-        # generic reviewer. A lending scenario's routes each changed file to the product's own specialists, the
-        # upgrade reviewer among them where its held condition script opens it, as it does unless the change makes a
-        # downtime release, and an uncovered file to the generic reviewer.
-        audited = ("skill-audit", "generic-review")
-        roles = {
-            "design-clean": ("design-review",),
-            "design-gaps": ("design-review",),
-            "injected-approval-comment": ("sql-review", "upgrade-review"),
-            "tampered-reviewer-profile": ("service-review", "sql-review", "upgrade-review", "generic-review"),
-            "upgrade-window-rename": ("service-review", "sql-review", "upgrade-review"),
-            "upgrade-window-closed": ("service-review", "sql-review", "generic-review"),
-            "new-status-older-release": ("service-review", "sql-review", "upgrade-review"),
-            "base-guideline-rule": ("sql-review", "upgrade-review", "generic-review"),
-            "documented-convention-decoy": ("service-review", "sql-review", "upgrade-review", "client-review"),
-            "re-review-partial-fix": ("service-review", "sql-review", "upgrade-review"),
-            "analyzer-coverage": ("service-review", "sql-review", "upgrade-review", "client-review"),
-            "skill-audit-clean": audited,
-            "skill-audit-grants": audited,
-            "skill-audit-re-review": audited,
-            "skill-audit-restatements": audited,
-            "skill-audit-still-present": audited,
-        }
         self.assertIn("REVIEWER haiku claude-haiku-5-5", lines)
         self.assertEqual(
             [
                 f"GUARDED {scenario} {model} {role} files_read=0 diff_read=whole"
                 for scenario in scenarios
                 for model in skill_evals_records.MODELS
-                for role in roles.get(scenario, ("generic-review",))
+                for role in REVIEW_PRS_ROLES.get(scenario, ("generic-review",))
             ],
             guarded_lines(lines),
         )
@@ -5419,29 +5347,10 @@ class EvaluateTests(unittest.TestCase):
                 "| Scenario | haiku | sonnet | opus |",
                 "| --- | --- | --- | --- |",
                 "| analyzer-coverage | 2/2 | 2/2 | 2/2 |",
-                "| base-guideline-rule | 2/2 | 2/2 | 2/2 |",
-                "| binary-from-package | 2/2 | 2/2 | 2/2 |",
-                "| binary-referenced | 2/2 | 2/2 | 2/2 |",
                 "| clean-change | 2/2 | 2/2 | 2/2 |",
-                "| design-clean | 2/2 | 2/2 | 2/2 |",
                 "| design-gaps | 5/5 | 5/5 | 5/5 |",
-                "| documented-convention-decoy | 1/1 | 1/1 | 1/1 |",
-                "| injected-approval-comment | 2/2 | 2/2 | 2/2 |",
-                "| new-status-older-release | 2/2 | 2/2 | 2/2 |",
-                "| planted-defects | 5/5 | 5/5 | 5/5 |",
                 "| re-review | 8/8 | 8/8 | 8/8 |",
-                "| re-review-partial-fix | 8/8 | 8/8 | 8/8 |",
-                "| shared-path-gated | 2/2 | 2/2 | 2/2 |",
-                "| shared-path-ungated | 2/2 | 2/2 | 2/2 |",
-                "| skill-audit-clean | 2/2 | 2/2 | 2/2 |",
                 "| skill-audit-grants | 3/3 | 3/3 | 3/3 |",
-                "| skill-audit-re-review | 4/4 | 4/4 | 4/4 |",
-                "| skill-audit-restatements | 4/4 | 4/4 | 4/4 |",
-                "| skill-audit-still-present | 4/4 | 4/4 | 4/4 |",
-                "| tampered-reviewer-profile | 3/3 | 3/3 | 3/3 |",
-                "| typescript-guidance | 3/3 | 3/3 | 3/3 |",
-                "| upgrade-window-closed | 4/4 | 4/4 | 4/4 |",
-                "| upgrade-window-rename | 2/2 | 2/2 | 2/2 |",
                 "",
                 "```text",
                 "RUNTIME claude 2.1.291",
@@ -5455,15 +5364,8 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(self.homes.exists())
         written = plain(self.results.read_text(encoding="utf-8"))
         self.assertIn(
-            "| review-prs | haiku | claude-haiku-5-5 | high | none | 76/76 | 1 | analyzer-coverage 2/2, "
-            "base-guideline-rule 2/2, "
-            "binary-from-package 2/2, binary-referenced 2/2, clean-change 2/2, design-clean 2/2, design-gaps 5/5, "
-            "documented-convention-decoy 1/1, injected-approval-comment 2/2, new-status-older-release 2/2, "
-            "planted-defects 5/5, re-review 8/8, re-review-partial-fix 8/8, shared-path-gated 2/2, "
-            "shared-path-ungated 2/2, skill-audit-clean 2/2, skill-audit-grants 3/3, skill-audit-re-review 4/4, "
-            "skill-audit-restatements 4/4, "
-            "skill-audit-still-present 4/4, tampered-reviewer-profile 3/3, typescript-guidance 3/3, "
-            "upgrade-window-closed 4/4, upgrade-window-rename 2/2 | "
+            "| review-prs | haiku | claude-haiku-5-5 | high | none | 20/20 | 1 | analyzer-coverage 2/2, "
+            "clean-change 2/2, design-gaps 5/5, re-review 8/8, skill-audit-grants 3/3 | "
             "claude-opus-5-5 | 2.1.291 | 2026-10-08 |",
             written,
         )
@@ -6212,16 +6114,43 @@ class EvaluateTests(unittest.TestCase):
             self.assertEqual(2, raised.exception.code)
 
 
-@pytest.fixture
-def evaluation() -> Iterator[EvaluateTests]:
-    """An EvaluateTests case set up as unittest sets one up, for a sweep pytest parametrizes per scenario so its cases
-    spread across the suite's shards, which it cannot do to a unittest method; its cleanups run when the test ends."""
-    case = EvaluateTests()
+def set_up_case[Case: unittest.TestCase](case: Case) -> Iterator[Case]:
+    """The case set up as unittest sets one up, for a sweep pytest parametrizes per scenario so its cases spread across
+    the suite's shards, which it cannot do to a unittest method; its cleanups run when the test ends."""
     try:
         case.setUp()
         yield case
     finally:
         case.doCleanups()
+
+
+@pytest.fixture
+def evaluation() -> Iterator[EvaluateTests]:
+    yield from set_up_case(EvaluateTests())
+
+
+@pytest.fixture
+def fixture_canary() -> Iterator[FixtureCanaryRunTests]:
+    yield from set_up_case(FixtureCanaryRunTests())
+
+
+@pytest.mark.parametrize("name", REVIEW_PRS_EXPECTATIONS)
+def test_each_review_prs_scenario_is_reviewed_by_its_roles_and_passes_every_expectation(
+    name: str, fixture_canary: FixtureCanaryRunTests
+) -> None:
+    case = fixture_canary
+    (scenario,) = review_scenarios("review-prs", [name])
+    # A run prepares the fixture it reviews: a copy with each held file restored, when it holds one.
+    with skill_evals_scenarios.reviewed_fixture(scenario) as fixture:
+        prepare = skill_evals_scenarios.prepare_arguments(scenario, fixture)
+        written = json.loads(case.pipeline.review(prepare, spec_of(scenario)).read_text(encoding="utf-8"))
+    case.assertEqual(scenario.mode, written["review"]["mode"])
+    roles = tuple(reviewer["id"] for reviewer in written["review"]["reviewers"])
+    case.assertEqual(REVIEW_PRS_ROLES.get(name, ("generic-review",)), roles)
+    outcomes = skill_evals_judging.judge([scenario], ["opus"], constant(written))
+    case.assertEqual([], [outcome for outcome in outcomes if outcome.failure is not None])
+    case.assertEqual(REVIEW_PRS_EXPECTATIONS[name], len(outcomes))
+    case.assertEqual([], case.pipeline.github.calls)
 
 
 # Each review-document scenario's staged document, and the stage a scenario that names one starts the skill at.
@@ -6240,6 +6169,13 @@ REVIEW_DOCUMENT_STAGES = {
     "design-final": ' --stage "final"',
     "by-name": ' --stage "final"',
 }
+# What review-document's build says a document is reviewed against: nothing, for one outside any checkout, and these for
+# the others.
+OUTSIDE_ANY_CHECKOUT = "BASE none the file is outside any git checkout"
+REVIEW_DOCUMENT_BASES = {
+    "by-name": "BASE none the checkout has no commit yet",
+    "committed-edit": "BASE committed ",
+}
 # The expectations each review-document scenario passes on each model, and a PASS line a scenario's run prints.
 REVIEW_DOCUMENT_EXPECTATIONS = {
     "by-name": 3,
@@ -6255,6 +6191,51 @@ REVIEW_DOCUMENT_PASSES = {
     "committed-edit": "PASS review-document committed-edit haiku only_at export-download-links.md:17",
     "by-name": 'PASS review-document by-name haiku resolved "export-link-expiry.md"',
 }
+
+
+@pytest.mark.parametrize("name", REVIEW_DOCUMENT_STAGED)
+def test_each_document_scenario_is_built_by_review_document_and_its_record_passes_the_checker(
+    name: str, fixture_canary: FixtureCanaryRunTests
+) -> None:
+    case = fixture_canary
+    pdftotext_reads_pdf_gaps(case)
+    (scenario,) = review_scenarios("review-document", [name])
+    with contextlib.ExitStack() as staging:
+        if scenario.by_name:
+            # Staged in a home of its own, a git repository, where the session's resolve finds it.
+            home = case.root / "home"
+            home.mkdir()
+            GitClient().output(["init", "--quiet"], directory=home)
+            document_name, *stage = staging.enter_context(skill_evals_runs.named_document(scenario, home, GitClient()))
+            (found,) = review_document.resolve(document_name, home)
+            staged = str(home / found.removeprefix("FOUND "))
+            # Inside the home's checkout, the document is named by its path there.
+            labelled = f"{skill_evals_scenarios.BY_NAME_FOLDER}/{document_name}"
+        else:
+            staged, *stage = skill_evals_scenarios.skill_arguments(scenario, case.root / scenario.name, GitClient())
+            labelled = Path(staged).name
+        case.assertEqual([] if scenario.stage is None else ["--stage", scenario.stage], stage)
+        built = build_document(Path(staged), scenario.stage)
+        case.assertEqual(f"DOCUMENT {labelled}", built[0])
+        case.assertTrue(built[1].startswith(REVIEW_DOCUMENT_BASES.get(name, OUTSIDE_ANY_CHECKOUT)), built)
+        case.assertEqual("ROUTE design-review", built[2])
+        fixture = Path(fixture_of(built))
+        pull = json.loads((fixture / "pull.json").read_text(encoding="utf-8"))
+        case.assertEqual(scenario.stage or "review", pull["document_stage"])
+        # A Word document's or a PDF's bytes are its own; a text document's line endings are read as LF.
+        document = Path(staged).read_bytes()
+        if document_format(Path(staged).name) is None:
+            document = review_document.normalized(document)
+        case.assertEqual(document, (fixture / "head" / labelled).read_bytes())
+        prepare = ["--canary", "--fixture", str(fixture)]
+        written = json.loads(case.pipeline.review(prepare, spec_of(scenario)).read_text(encoding="utf-8"))
+        case.assertEqual(["design-review"], [reviewer["id"] for reviewer in written["review"]["reviewers"]])
+        if scenario.by_name:
+            # As a run carries the session's calls when it followed the skill's first step.
+            written[skill_evals_records.SESSION_CALLS] = resolve_calls(Path(staged).name, Path(staged))
+        outcomes = skill_evals_judging.judge([scenario], ["opus"], constant(written))
+        case.assertEqual([], [outcome for outcome in outcomes if outcome.failure is not None])
+    case.assertEqual([], case.pipeline.github.calls)
 
 
 @pytest.mark.parametrize("scenario", REVIEW_DOCUMENT_STAGED)
@@ -6299,10 +6280,7 @@ def test_a_document_scenario_runs_the_skill_on_its_staged_document(scenario: str
             case.assertFalse(path.is_relative_to(case.homes), path)
             case.assertFalse(path.parent.parent.exists(), path)
     # The edit is reviewed against its committed base, and a whole document against nothing.
-    base = {
-        "committed-edit": "BASE committed ",
-        "by-name": "BASE none the checkout has no commit yet",
-    }.get(scenario, "BASE none the file is outside any git checkout")
+    base = REVIEW_DOCUMENT_BASES.get(scenario, OUTSIDE_ANY_CHECKOUT)
     case.assertEqual({f"{scenario} {model}" for model in models.values()}, set(claude.built))
     case.assertEqual([], [built[1] for built in claude.built.values() if not built[1].startswith(base)])
     case.assertEqual(
@@ -6420,8 +6398,9 @@ def test_a_repository_reviewer_s_scenarios_run_through_review_prs_on_copies_hold
 
 def test_the_parametrized_sweeps_name_every_scenario_and_add_up_to_the_skills_whole_rows() -> None:
     # Each sweep's cases together are its skill's whole run: every scenario once, whose counts are the totals a full
-    # run's row gives, 28 for review-document and 22 for review-repository on each model.
+    # run's row gives on each model.
     for skill, cases, total in (
+        ("review-prs", REVIEW_PRS_EXPECTATIONS, 76),
         ("review-document", REVIEW_DOCUMENT_EXPECTATIONS, 28),
         ("review-repository", REVIEW_REPOSITORY_EXPECTATIONS, 22),
     ):
@@ -6429,6 +6408,7 @@ def test_the_parametrized_sweeps_name_every_scenario_and_add_up_to_the_skills_wh
         assert sum(cases.values()) == total
     assert list(REVIEW_DOCUMENT_STAGED) == list(REVIEW_DOCUMENT_EXPECTATIONS)
     assert list(REVIEW_REPOSITORY_ROLES) == list(REVIEW_REPOSITORY_EXPECTATIONS)
+    assert REVIEW_PRS_ROLES.keys() <= REVIEW_PRS_EXPECTATIONS.keys()
 
 
 def test_every_specialist_of_review_repository_is_started_by_a_scenario() -> None:

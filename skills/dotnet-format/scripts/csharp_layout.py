@@ -1,7 +1,7 @@
 """Region layout checks no Roslyn analyzer offers, and the analyzer configuration for the rest of the C# layout rules.
 
     check  --repo-root R --file-list LIST [--fix]                  check (and fix) #region / #endregion layout
-    config --repo-root R --solution S --file-list LIST [--apply]   report (and add) the layout analyzer configuration
+    config --repo-root R --file-list LIST [--apply]                report (and add) the layout analyzer configuration
 
 `check` enforces the rules that StyleCop, Roslynator, and the IDE rules do not:
 
@@ -18,71 +18,58 @@ line of either command is tab separated, and each value it holds, and a FAILED l
 ejryan89-skill-core's `fact_line` or `flat_text`, so a tab, a control character, or a line break in a file name prints
 as a space and one fact stays one line.
 
-`config` prints `PACKAGE Roslynator.Formatting.Analyzers present|missing`, or `... unknown <reason>`, and one `SETTING
-<key> <wanted> <state>` per analyzer setting (state: present, missing, or other:<value>), judged as the listed files see
-it. The package is present when MSBuild's evaluation of each project of the solution that owns a listed file (`dotnet
-msbuild -getItem`, conditions and imports settled as a build settles them) holds a PackageReference to it, or an
-Analyzer item of its assembly, as a packages.config project does; missing when one project's holds neither; and unknown
-when dotnet is not installed or MSBuild cannot evaluate a project. The evaluation follows the project's imports and may
-resolve its SDK, as `dotnet format` does when it loads the solution, so it runs nothing a `dotnet format` of the same
-solution would not. A setting is read as the compiler reads it: from the
-.editorconfig files above the file, nearest last, up to the repository root or the first whose preamble, the lines
-before its first section, sets `root = true`; and below them from the global analyzer configs, the nearest
-`.globalconfig` at or above the file's project folder within the repository and any .editorconfig whose preamble sets
-`is_global` to any value, each giving its preamble to every file and a section only to the file whose absolute path it
-names, the higher `global_level` winning, read as .NET's int.TryParse reads it, an optional sign and ASCII digits within
-a 32-bit integer (100 for a `.globalconfig` that sets none or another value, 0 for any other file) and a key two files
-at one level both set left unset. Keys, and the values compared, are lowered as the compiler lowers them, one character
-for one, never by Unicode case folding. A global config a project names in `GlobalAnalyzerConfigFiles` is not read. With
---apply it adds only the missing settings, as a `[*.cs]` section placed first in the outermost .editorconfig that
-applies, so every existing section, and every value a global config sets, still holds, and prints `ADDED <.editorconfig>
-<key> <value>`, or `UNREADABLE <.editorconfig> <reason>` for one whose byte order mark names an encoding its bytes are
-not in, to which it adds nothing, so its settings stay missing; it never changes a value the repository already sets and
-never adds a package reference. A setting still missing, because --apply was not given or could not write it, is a
-finding; another value is not, since it is the repository's choice, and neither is the package, which is advice the
-skill cannot act on.
+`config` prints one `SETTING <key> <wanted> <state>` per analyzer setting (state: present, missing, or other:<value>),
+judged as the listed files see it; whether the solution references the package the rules run from is
+msbuild_packages.py's, which starts MSBuild, so neither command here starts a program. A setting is read as the compiler
+reads it: from the .editorconfig files above the file, nearest last, up to the repository root or the first whose
+preamble, the lines before its first section, sets `root = true`; and below them from the global analyzer configs, the
+nearest `.globalconfig` at or above the file's project folder within the repository and any .editorconfig whose preamble
+sets `is_global` to any value, each giving its preamble to every file and a section only to the file whose absolute path
+it names, the higher `global_level` winning, read as .NET's int.TryParse reads it, an optional sign and ASCII digits
+within a 32-bit integer (100 for a `.globalconfig` that sets none or another value, 0 for any other file) and a key two
+files at one level both set left unset. Keys, and the values compared, are lowered as the compiler lowers them, one
+character for one, never by Unicode case folding. A global config a project names in `GlobalAnalyzerConfigFiles` is not
+read. With --apply it adds only the missing settings, as a `[*.cs]` section placed first in the outermost .editorconfig
+that applies, so every existing section, and every value a global config sets, still holds, and prints `ADDED
+<.editorconfig> <key> <value>`, or `UNREADABLE <.editorconfig> <reason>` for one whose byte order mark names an encoding
+its bytes are not in, to which it adds nothing, so its settings stay missing; it never changes a value the repository
+already sets. A setting still missing, because --apply was not given or could not write it, is a finding; another value
+is not, since it is the repository's choice.
 
 Both act only inside the repository. Each reads a FILE_LIST entry only when it lies inside the repository root, judged
 from its text before anything touches it and then by its links: an absolute entry, one whose `..` segments leave the
 root, one written as a network share or a device, one with a segment Windows reserves as a device, such as `Con.cs`, on
 every platform, and one a symbolic link or junction on its way, its own name included, leads out of the root, or whose
 `..` climbs above the root once the links before it are followed, as after a link to the root itself, prints `REFUSED
-<entry> <reason>` and is never read, checked, or fixed, and `config` fails when no entry is left. `config` evaluates a
-project the solution lists only when the entry lies inside the repository root, judged the same way, its `..` segments
-taken by text as MSBuild takes them: an entry outside the root, written as a network share or a device, or that a link
-on its way, its own name included, leads out of the root, prints `REFUSED <entry> <reason>`,
-which is reported and is no finding, and is never stat, read, or evaluated. A project file in the folder of a listed
-file, or the nearest folder above it holding one, that is a link leading out of the root is never stat or read: `config`
-fails naming it, as for a project it cannot examine, and so does an `.editorconfig` or `.globalconfig` it reads for the
-settings that is such a link, though the compiler reads one through the link. A link is judged from each name's own
-metadata and each link's text (ejryan89-skill-core's `folder_walk.followed_inside`), so nothing outside the root is
-touched to decide, and a link whose target stays inside the root is read through. A --solution that is absolute or lies
-outside the root, judged as a FILE_LIST entry is, fails as `FAILED the solution <solution> is refused: <reason>` before
-the solution is read. Limits: a FILE_LIST entry or --solution holding a `..` is judged both by its text, as Windows
-opens it, and as written, taking each `..` after following the link before it, as Linux and macOS open it, on every
-platform, so one that either reading leads out of the root through a link is refused wherever it runs; a link whose
-absolute target names a place inside the root through another spelling of it, such as macOS's /tmp for /private/tmp, is
-refused, though it leads inside; MSBuild's evaluation of a project, like the formatter's own load of the solution, reads
-the imports it names, a Directory.Build.props above the repository included, wherever they lead, which the script does
-not judge; and the look at a path's links and its read are two steps, so a name replaced by a link between them is read
-through, and a hard link, being the file itself, is read as a file of the repository wherever its other names lie.
-Neither writes a file that is read-only, or one that is a symbolic link or a Windows junction or lies below one inside
-the repository, since the write would land wherever the link points. Each judges and reads every file it would write
-before it writes any, so a refusal never stops it part way: `check --fix` prints `REFUSED <file> <reason>` for each file
-with a fix pending that is a link, lies below one, or is read-only, checks it unfixed, and fixes the rest, and `config
---apply` prints `REFUSED <.editorconfig> <reason>`, adds nothing there, and adds the rest, leaving that setting missing.
-Each replaces a file it writes whole, keeping its encoding, byte order mark, and permissions, so a write that fails part
-way leaves the file as it was.
+<entry> <reason>` and is never read, checked, or fixed, and `config` fails when no entry is left. A project file in the
+folder of a listed file, or the nearest folder above it holding one, that is a link leading out of the root is never
+stat or read: `config` fails naming it, as for a project it cannot examine, and so does an `.editorconfig` or
+`.globalconfig` it reads for the settings that is such a link, though the compiler reads one through the link. A link is
+judged from each name's own metadata and each link's text (ejryan89-skill-core's `folder_walk.followed_inside`), so
+nothing outside the root is touched to decide, and a link whose target stays inside the root is read through. Limits: a
+FILE_LIST entry holding a `..` is judged both by its text, as Windows opens it, and as written, taking each `..` after
+following the link before it, as Linux and macOS open it, on every platform, so one that either reading leads out of the
+root through a link is refused wherever it runs; a link whose absolute target names a place inside the root through
+another spelling of it, such as macOS's /tmp for /private/tmp, is refused, though it leads inside; and the look at a
+path's links and its read are two steps, so a name replaced by a link between them is read through, and a hard link,
+being the file itself, is read as a file of the repository wherever its other names lie. Neither writes a file that is
+read-only, or one that is a symbolic link or a Windows junction or lies below one inside the repository, since the write
+would land wherever the link points. Each judges and reads every file it would write before it writes any, so a refusal
+never stops it part way: `check --fix` prints `REFUSED <file> <reason>` for each file with a fix pending that is a link,
+lies below one, or is read-only, checks it unfixed, and fixes the rest, and `config --apply` prints `REFUSED
+<.editorconfig> <reason>`, adds nothing there, and adds the rest, leaving that setting missing. Each replaces a file it
+writes whole, keeping its encoding, byte order mark, and permissions, so a write that fails part way leaves the file as
+it was.
 
-A failure, such as a listed entry that names no regular file, a FILE_LIST, solution, or analyzer configuration it cannot
-read, or a write that fails, prints `FAILED <reason>` as the last line; a listed file it cannot read is
-UNREADABLE instead, and the run goes on. A write that fails after the checks, such as a full disk, a folder the script
-may not create a file in, or a file another process holds or made read-only since, ends the run there: the `FIXED` or
-`ADDED` lines before the `FAILED` line name changes already written, and the files after it are unchanged.
+A failure, such as a listed entry that names no regular file, a FILE_LIST or analyzer configuration it cannot read, or a
+write that fails, prints `FAILED <reason>` as the last line; a listed file it cannot read is UNREADABLE instead, and the
+run goes on. A write that fails after the checks, such as a full disk, a folder the script may not create a file in, or
+a file another process holds or made read-only since, ends the run there: the `FIXED` or `ADDED` lines before the
+`FAILED` line name changes already written, and the files after it are unchanged.
 
 Exit status:
   0  check left no VIOLATION, UNREADABLE, or REFUSED line; config left no setting missing and no FILE_LIST entry or
-     .editorconfig REFUSED, since a REFUSED line for a project the solution lists is reported and is no finding
+     .editorconfig REFUSED
   1  findings: a VIOLATION remains, a file was UNREADABLE, a setting is still missing, or a FILE_LIST entry or an
      .editorconfig was REFUSED; or a last line FAILED <reason>
   2  a usage error
@@ -103,7 +90,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import json_reader
 import nesting_depth
 import whole_number
 from analyzer_config import ANALYZER_CONFIG_BREAKS, analyzer_config_lines, is_section_header, read_line, roslyn_lower
@@ -115,31 +101,16 @@ from dotnet_format_targets import (
 from dotnet_format_targets import (
     given_folder,
     inside_root,
-    linked_out_refusal,
     owning_projects,
     read_file_list,
-    solution_refusal,
     write_refusal,
 )
-from dotnet_solution import FileRefused, listed_projects, project_path, refusal
+from dotnet_solution import FileRefused
 from flat_text import fact_line, flat_text
-from run_dotnet_format import Completed, Services
-from text_lines import program_lines, text_lines
+from text_lines import text_lines
 from tree_reader import TreeReader, TreeRefused
-from xml_reader import XmlRefused
 
 DIRECTIVE = re.compile(r"[ \t]*#[ \t]*([A-Za-z]+)")
-PACKAGE = "Roslynator.Formatting.Analyzers"
-# The items of MSBuild's evaluation that show the package: a PackageReference to it, or an Analyzer item of its
-# assembly, which a packages.config project lists in its own file; each with the metadata naming it.
-PACKAGE_ITEMS = (("PackageReference", "Identity"), ("Analyzer", "Filename"))
-MSBUILD_TIMEOUT_SECONDS = 120
-# An error line MSBuild prints, which it writes to stdout among its other lines: `<file>(<line>,<column>): error
-# MSB4025: <message>`, or `error MSB1009: <message>` for a fault of the command itself.
-MSBUILD_ERROR = re.compile(r"\berror [A-Za-z]+[0-9]+ *:")
-# The most of MSBuild's output a failure's reason carries, so a project that fails at length still gives one line a
-# reader takes in: its first error lines, which name the file and the fault.
-MSBUILD_REASON_CHARACTERS = 500
 GLOBAL_CONFIG = ".globalconfig"
 # The global_level the compiler gives a global analyzer config that sets none: 100 for a file named .globalconfig.
 NAMED_GLOBAL_LEVEL = 100
@@ -949,94 +920,6 @@ class AnalyzerConfigs:
         return chain[-1].path if chain else self.root / ".editorconfig"
 
 
-def listed_projects_inside(root: Path, solution: Path, emit: Callable[[str], None]) -> dict[str, Path]:
-    """The projects a solution lists, by `TreeReader.key`; a solution that cannot be read fails. An entry
-    ejryan89-skill-core's `refusal` refuses, outside `root` or a network-share or device form, or one a link on its
-    way, its own name included, leads outside `root` (`linked_out_refusal`), is reported and never stat, opened, or
-    evaluated."""
-    reader = TreeReader(root)
-    try:
-        listed = listed_projects(reader.text(solution), solution)
-    except XmlRefused as error:
-        raise Failed(f"{solution} cannot be read: {error}") from None
-    projects: dict[str, Path] = {}
-    for entry in listed:
-        project = project_path(solution.parent, entry)
-        refused = refusal(project, root) or linked_out_refusal(root, project)
-        if refused:
-            emit(fact_line("REFUSED", entry, refused))
-        else:
-            projects.setdefault(reader.key(project), project)
-    return projects
-
-
-def msbuild_failure(result: Completed) -> str:
-    """Why an MSBuild run that exited nonzero failed, on one line: its exit code, then the error lines it printed, or
-    all it printed when it printed none, flattened and cut to MSBUILD_REASON_CHARACTERS; the exit code alone when it
-    printed nothing."""
-    text = result.output.decode("utf-8", errors="replace")
-    errors = [line for line in program_lines(text) if MSBUILD_ERROR.search(line)]
-    reason = flat_text("\n".join(errors) or text)
-    stated = f"it exited with code {result.returncode}"
-    if not reason:
-        return stated
-    if len(reason) > MSBUILD_REASON_CHARACTERS:
-        reason = reason[:MSBUILD_REASON_CHARACTERS].rstrip() + "..."
-    return f"{stated}: {reason}"
-
-
-def evaluated_reference(root: Path, project: Path, services: Services) -> bool | str:
-    """Whether MSBuild's evaluation of the project holds the package, or why it could not tell."""
-    name = project.relative_to(root).as_posix()
-    arguments = ["dotnet", "msbuild", f"./{project.name}", "-nologo", "-nodeReuse:false"]
-    arguments += [f"-getItem:{kind}" for kind, _ in PACKAGE_ITEMS]
-    result = services.run(arguments, project.parent, MSBUILD_TIMEOUT_SECONDS)
-    if result.timed_out:
-        return f"MSBuild did not evaluate {name} within {MSBUILD_TIMEOUT_SECONDS} seconds"
-    if result.returncode != 0:
-        return f"MSBuild could not evaluate {name}: {msbuild_failure(result)}"
-    text = result.output.decode("utf-8", errors="replace")
-    unread = f"MSBuild's evaluation of {name} is not the items it was asked for"
-    try:
-        document, _ = json_reader.raw_decode(text, text.index("{"))
-        items = document["Items"]
-        found = [item[metadata] for kind, metadata in PACKAGE_ITEMS for item in items.get(kind, [])]
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return unread
-    # MSBuild gives every item's metadata as text, so a value of another kind is output of a shape this does not read.
-    if not all(isinstance(value, str) for value in found):
-        return unread
-    # NuGet and MSBuild compare a package id or a file name ordinally ignoring case, which only ASCII letters can match
-    # against this ASCII name: Unicode case folding would read a long s or a Kelvin sign as the letter it imitates.
-    return any(isinstance(value, str) and value.isascii() and value.lower() == PACKAGE.lower() for value in found)
-
-
-def package_state(
-    root: Path, solution: Path, files: list[str], services: Services, emit: Callable[[str], None]
-) -> tuple[str, str]:
-    """The package's state for the projects of the solution that own a listed file, and why when it is unknown:
-    missing as soon as one evaluation lacks it, unknown when none lacks it but one could not be evaluated."""
-    listed = listed_projects_inside(root, solution, emit)
-    reader = TreeReader(root)
-    projects: dict[str, Path] = {}
-    for name in files:
-        for project in owning_projects(root, root / name):
-            if reader.key(project) in listed:
-                projects.setdefault(reader.key(project), project)
-    if projects and not services.which("dotnet"):
-        return "unknown", "dotnet is not installed, so MSBuild cannot evaluate the projects"
-    unknown = ""
-    for project in projects.values():
-        state = evaluated_reference(root, project, services)
-        if state is False:
-            return "missing", ""
-        if isinstance(state, str):
-            unknown = unknown or state
-    if unknown:
-        return "unknown", unknown
-    return ("present", "") if projects else ("missing", "")
-
-
 def insert_settings(source: Source, settings: list[tuple[str, str]]) -> str:
     """`source`'s text with a [*.cs] section added as its first section, so every existing section and nearer file
     still wins.
@@ -1060,9 +943,7 @@ def insert_settings(source: Source, settings: list[tuple[str, str]]) -> str:
     return text
 
 
-def configure(
-    root: Path, solution: Path, listed: list[str], apply: bool, services: Services, emit: Callable[[str], None]
-) -> bool:
+def configure(root: Path, listed: list[str], apply: bool, emit: Callable[[str], None]) -> bool:
     """Report each setting as the changed files see it; with apply, fill only the gaps. Return whether a setting
     is still missing, which an .editorconfig `write_refusal` refuses to write, or `read_source` cannot read, leaves
     so, or an entry was refused. An entry `inside_root` refuses is never judged, and a list it refuses whole fails.
@@ -1071,8 +952,6 @@ def configure(
     files = inside_root(root, listed, emit)
     if not files:
         raise Failed("no listed file lies inside the repository root")
-    state, reason = package_state(root, solution, files, services, emit)
-    emit(fact_line("PACKAGE", PACKAGE, state, *([reason] if reason else [])))
     configs = AnalyzerConfigs(root)
     effective = [(configs.apply_target(root / name), configs.settings(root / name)) for name in files]
     gaps: dict[Path, list[tuple[str, str]]] = {}
@@ -1120,7 +999,7 @@ def configure(
 # -------------------------------------------------------------------------------------------------- main
 
 
-def main(argv: Sequence[str] | None = None, services: Services | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     check_parser = commands.add_parser("check", help="check (and fix) #region / #endregion layout")
@@ -1129,7 +1008,6 @@ def main(argv: Sequence[str] | None = None, services: Services | None = None) ->
     check_parser.add_argument("--fix", action="store_true", help="apply the safe fixes")
     config_parser = commands.add_parser("config", help="report (and add) the layout analyzer configuration")
     config_parser.add_argument("--repo-root", required=True, type=Path)
-    config_parser.add_argument("--solution", required=True, help="SOLUTION path, relative to the repository root")
     config_parser.add_argument("--file-list", required=True, type=Path, help="FILE_LIST from dotnet_format_targets.py")
     config_parser.add_argument("--apply", action="store_true", help="add the settings the changed files lack")
     arguments = parser.parse_args(argv)
@@ -1142,10 +1020,7 @@ def main(argv: Sequence[str] | None = None, services: Services | None = None) ->
         if arguments.command == "check":
             findings = check_files(root, names, arguments.fix, print)
         else:
-            refused_solution = solution_refusal(root, arguments.solution)
-            if refused_solution:
-                raise Failed(refused_solution)
-            findings = configure(root, root / arguments.solution, names, arguments.apply, services or Services(), print)
+            findings = configure(root, names, arguments.apply, print)
     except (Failed, TargetsFailed, OSError) as error:
         print(f"FAILED {flat_text(str(error))}")
         return 1

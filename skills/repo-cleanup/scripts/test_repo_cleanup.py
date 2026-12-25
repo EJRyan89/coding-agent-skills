@@ -1487,6 +1487,23 @@ class SweepTests(SweepFixture):
             facts(lines, "ERROR"),
         )
 
+    def test_a_second_origin_url_holding_credentials_is_named_with_them_redacted(self) -> None:
+        # The error line reaches the agent's transcript, so a token in a URL's userinfo is never printed.
+        git(self.clone, "config", "--add", "remote.origin.url", "https://user:SECRETTOK@github.com/other/repo")
+
+        code, lines = self.sweep(None, "my repo")
+        self.assertEqual(1, code, lines)
+        self.assertEqual(
+            [
+                [
+                    f"origin has more than one URL, {REMOTE_URL} and https://<credentials>@github.com/other/repo, so "
+                    "which repository it names cannot be told; keep one with git remote set-url origin <url>"
+                ]
+            ],
+            facts(lines, "ERROR"),
+        )
+        self.assertNotIn("SECRETTOK", "\n".join(lines))
+
     def test_a_dirty_repository_the_user_continues_is_cleaned_in_one_sweep_without_switching(self) -> None:
         # One command instead of sync, plan, and apply: three commands would cost the agent two more calls, and a
         # shell variable naming the script would make Claude Code ask before each.

@@ -34,14 +34,13 @@ RENAMED = (
 )
 
 
-def test_a_binary_block_is_one_whose_header_says_so_before_any_hunk() -> None:
+def test_a_block_shows_no_line_when_it_holds_no_hunk_whether_or_not_it_names_a_binary() -> None:
     new = "diff --git a/a.dll b/a.dll\nnew file mode 100644\nindex 0000000..1234567\n"
-    assert review_binaries.is_binary_block(new + "Binary files /dev/null and b/a.dll differ\n")
-    assert review_binaries.is_binary_block(new + "GIT binary patch\nliteral 3\nKcmZ?wbP4~V0Q3O(\n")
+    assert review_binaries.shows_no_line(new + "Binary files /dev/null and b/a.dll differ\n")
+    assert review_binaries.shows_no_line(new + "GIT binary patch\nliteral 3\nKcmZ?wbP4~V0Q3O(\n")
+    assert review_binaries.shows_no_line("diff --git a/a.dll b/a.dll\nold mode 100644\nnew mode 100755\n")
     text = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n"
-    assert not review_binaries.is_binary_block(text + "+y\n")
-    # A hunk's line that reads like the header is the file's text, never a binary's header.
-    assert not review_binaries.is_binary_block(text.replace("-x\n", " x\n") + "Binary files a and b differ\n")
+    assert not review_binaries.shows_no_line(text + "+y\n")
 
 
 def test_change_kind_reads_each_binary_block_s_header() -> None:

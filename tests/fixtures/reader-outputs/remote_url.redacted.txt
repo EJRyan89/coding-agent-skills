@@ -1,0 +1,1070 @@
+# What remote_url.redacted returns on each of its forms. Written by python tools/reader_outputs.py --write.
+== https:// with no userinfo before host/o/r
+"https://host/o/r"
+== https:// with no userinfo before host:22/o/r.git
+"https://host:22/o/r.git"
+== https:// with no userinfo before host
+"https://host"
+== https:// with no userinfo before host/o/r?t=TOKEN
+"https://host/o/r?<redacted>"
+== https:// with no userinfo before host/o/r#TOKEN
+"https://host/o/r#<redacted>"
+== https:// with no userinfo before host/o/r?a=TOKEN#TOKEN
+"https://host/o/r?<redacted>#<redacted>"
+== https:// with no userinfo before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:// with a user before host/o/r
+"https://<credentials>@host/o/r"
+== https:// with a user before host:22/o/r.git
+"https://<credentials>@host:22/o/r.git"
+== https:// with a user before host
+"https://<credentials>@host"
+== https:// with a user before host/o/r?t=TOKEN
+"https://<credentials>@host/o/r?<redacted>"
+== https:// with a user before host/o/r#TOKEN
+"https://<credentials>@host/o/r#<redacted>"
+== https:// with a user before host/o/r?a=TOKEN#TOKEN
+"https://<credentials>@host/o/r?<redacted>#<redacted>"
+== https:// with a user before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:// with a token alone before host/o/r
+"https://<credentials>@host/o/r"
+== https:// with a token alone before host:22/o/r.git
+"https://<credentials>@host:22/o/r.git"
+== https:// with a token alone before host
+"https://<credentials>@host"
+== https:// with a token alone before host/o/r?t=TOKEN
+"https://<credentials>@host/o/r?<redacted>"
+== https:// with a token alone before host/o/r#TOKEN
+"https://<credentials>@host/o/r#<redacted>"
+== https:// with a token alone before host/o/r?a=TOKEN#TOKEN
+"https://<credentials>@host/o/r?<redacted>#<redacted>"
+== https:// with a token alone before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:// with a user and a token before host/o/r
+"https://<credentials>@host/o/r"
+== https:// with a user and a token before host:22/o/r.git
+"https://<credentials>@host:22/o/r.git"
+== https:// with a user and a token before host
+"https://<credentials>@host"
+== https:// with a user and a token before host/o/r?t=TOKEN
+"https://<credentials>@host/o/r?<redacted>"
+== https:// with a user and a token before host/o/r#TOKEN
+"https://<credentials>@host/o/r#<redacted>"
+== https:// with a user and a token before host/o/r?a=TOKEN#TOKEN
+"https://<credentials>@host/o/r?<redacted>#<redacted>"
+== https:// with a user and a token before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:// with a raw @ in the token before host/o/r
+"https://<credentials>@host/o/r"
+== https:// with a raw @ in the token before host:22/o/r.git
+"https://<credentials>@host:22/o/r.git"
+== https:// with a raw @ in the token before host
+"https://<credentials>@host"
+== https:// with a raw @ in the token before host/o/r?t=TOKEN
+"https://<credentials>@host/o/r?<redacted>"
+== https:// with a raw @ in the token before host/o/r#TOKEN
+"https://<credentials>@host/o/r#<redacted>"
+== https:// with a raw @ in the token before host/o/r?a=TOKEN#TOKEN
+"https://<credentials>@host/o/r?<redacted>#<redacted>"
+== https:// with a raw @ in the token before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:// with a raw / in the token before host/o/r
+"https://<credentials>@host/o/r"
+== https:// with a raw / in the token before host:22/o/r.git
+"https://<credentials>@host:22/o/r.git"
+== https:// with a raw / in the token before host
+"https://<credentials>@host"
+== https:// with a raw / in the token before host/o/r?t=TOKEN
+"https://<credentials>@host/o/r?<redacted>"
+== https:// with a raw / in the token before host/o/r#TOKEN
+"https://<credentials>@host/o/r#<redacted>"
+== https:// with a raw / in the token before host/o/r?a=TOKEN#TOKEN
+"https://<credentials>@host/o/r?<redacted>#<redacted>"
+== https:// with a raw / in the token before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:// with a raw ? in the token before host/o/r
+"https://<redacted>"
+== https:// with a raw ? in the token before host:22/o/r.git
+"https://<redacted>"
+== https:// with a raw ? in the token before host
+"https://<redacted>"
+== https:// with a raw ? in the token before host/o/r?t=TOKEN
+"https://<redacted>"
+== https:// with a raw ? in the token before host/o/r#TOKEN
+"https://<redacted>"
+== https:// with a raw ? in the token before host/o/r?a=TOKEN#TOKEN
+"https://<redacted>"
+== https:// with a raw ? in the token before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:// with a raw # in the token before host/o/r
+"https://<redacted>"
+== https:// with a raw # in the token before host:22/o/r.git
+"https://<redacted>"
+== https:// with a raw # in the token before host
+"https://<redacted>"
+== https:// with a raw # in the token before host/o/r?t=TOKEN
+"https://<redacted>"
+== https:// with a raw # in the token before host/o/r#TOKEN
+"https://<redacted>"
+== https:// with a raw # in the token before host/o/r?a=TOKEN#TOKEN
+"https://<redacted>"
+== https:// with a raw # in the token before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:// with a line break in the token before host/o/r
+"https://<credentials>@host/o/r"
+== https:// with a line break in the token before host:22/o/r.git
+"https://<credentials>@host:22/o/r.git"
+== https:// with a line break in the token before host
+"https://<credentials>@host"
+== https:// with a line break in the token before host/o/r?t=TOKEN
+"https://<credentials>@host/o/r?<redacted>"
+== https:// with a line break in the token before host/o/r#TOKEN
+"https://<credentials>@host/o/r#<redacted>"
+== https:// with a line break in the token before host/o/r?a=TOKEN#TOKEN
+"https://<credentials>@host/o/r?<redacted>#<redacted>"
+== https:// with a line break in the token before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:/// with no userinfo before host/o/r
+"https:///host/o/r"
+== https:/// with no userinfo before host:22/o/r.git
+"https:///host:22/o/r.git"
+== https:/// with no userinfo before host
+"https:///host"
+== https:/// with no userinfo before host/o/r?t=TOKEN
+"https:///host/o/r?<redacted>"
+== https:/// with no userinfo before host/o/r#TOKEN
+"https:///host/o/r#<redacted>"
+== https:/// with no userinfo before host/o/r?a=TOKEN#TOKEN
+"https:///host/o/r?<redacted>#<redacted>"
+== https:/// with no userinfo before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:/// with a user before host/o/r
+"https://<credentials>@host/o/r"
+== https:/// with a user before host:22/o/r.git
+"https://<credentials>@host:22/o/r.git"
+== https:/// with a user before host
+"https://<credentials>@host"
+== https:/// with a user before host/o/r?t=TOKEN
+"https://<credentials>@host/o/r?<redacted>"
+== https:/// with a user before host/o/r#TOKEN
+"https://<credentials>@host/o/r#<redacted>"
+== https:/// with a user before host/o/r?a=TOKEN#TOKEN
+"https://<credentials>@host/o/r?<redacted>#<redacted>"
+== https:/// with a user before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:/// with a token alone before host/o/r
+"https://<credentials>@host/o/r"
+== https:/// with a token alone before host:22/o/r.git
+"https://<credentials>@host:22/o/r.git"
+== https:/// with a token alone before host
+"https://<credentials>@host"
+== https:/// with a token alone before host/o/r?t=TOKEN
+"https://<credentials>@host/o/r?<redacted>"
+== https:/// with a token alone before host/o/r#TOKEN
+"https://<credentials>@host/o/r#<redacted>"
+== https:/// with a token alone before host/o/r?a=TOKEN#TOKEN
+"https://<credentials>@host/o/r?<redacted>#<redacted>"
+== https:/// with a token alone before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:/// with a user and a token before host/o/r
+"https://<credentials>@host/o/r"
+== https:/// with a user and a token before host:22/o/r.git
+"https://<credentials>@host:22/o/r.git"
+== https:/// with a user and a token before host
+"https://<credentials>@host"
+== https:/// with a user and a token before host/o/r?t=TOKEN
+"https://<credentials>@host/o/r?<redacted>"
+== https:/// with a user and a token before host/o/r#TOKEN
+"https://<credentials>@host/o/r#<redacted>"
+== https:/// with a user and a token before host/o/r?a=TOKEN#TOKEN
+"https://<credentials>@host/o/r?<redacted>#<redacted>"
+== https:/// with a user and a token before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:/// with a raw @ in the token before host/o/r
+"https://<credentials>@host/o/r"
+== https:/// with a raw @ in the token before host:22/o/r.git
+"https://<credentials>@host:22/o/r.git"
+== https:/// with a raw @ in the token before host
+"https://<credentials>@host"
+== https:/// with a raw @ in the token before host/o/r?t=TOKEN
+"https://<credentials>@host/o/r?<redacted>"
+== https:/// with a raw @ in the token before host/o/r#TOKEN
+"https://<credentials>@host/o/r#<redacted>"
+== https:/// with a raw @ in the token before host/o/r?a=TOKEN#TOKEN
+"https://<credentials>@host/o/r?<redacted>#<redacted>"
+== https:/// with a raw @ in the token before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:/// with a raw / in the token before host/o/r
+"https://<credentials>@host/o/r"
+== https:/// with a raw / in the token before host:22/o/r.git
+"https://<credentials>@host:22/o/r.git"
+== https:/// with a raw / in the token before host
+"https://<credentials>@host"
+== https:/// with a raw / in the token before host/o/r?t=TOKEN
+"https://<credentials>@host/o/r?<redacted>"
+== https:/// with a raw / in the token before host/o/r#TOKEN
+"https://<credentials>@host/o/r#<redacted>"
+== https:/// with a raw / in the token before host/o/r?a=TOKEN#TOKEN
+"https://<credentials>@host/o/r?<redacted>#<redacted>"
+== https:/// with a raw / in the token before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:/// with a raw ? in the token before host/o/r
+"https://<redacted>"
+== https:/// with a raw ? in the token before host:22/o/r.git
+"https://<redacted>"
+== https:/// with a raw ? in the token before host
+"https://<redacted>"
+== https:/// with a raw ? in the token before host/o/r?t=TOKEN
+"https://<redacted>"
+== https:/// with a raw ? in the token before host/o/r#TOKEN
+"https://<redacted>"
+== https:/// with a raw ? in the token before host/o/r?a=TOKEN#TOKEN
+"https://<redacted>"
+== https:/// with a raw ? in the token before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:/// with a raw # in the token before host/o/r
+"https://<redacted>"
+== https:/// with a raw # in the token before host:22/o/r.git
+"https://<redacted>"
+== https:/// with a raw # in the token before host
+"https://<redacted>"
+== https:/// with a raw # in the token before host/o/r?t=TOKEN
+"https://<redacted>"
+== https:/// with a raw # in the token before host/o/r#TOKEN
+"https://<redacted>"
+== https:/// with a raw # in the token before host/o/r?a=TOKEN#TOKEN
+"https://<redacted>"
+== https:/// with a raw # in the token before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== https:/// with a line break in the token before host/o/r
+"https://<credentials>@host/o/r"
+== https:/// with a line break in the token before host:22/o/r.git
+"https://<credentials>@host:22/o/r.git"
+== https:/// with a line break in the token before host
+"https://<credentials>@host"
+== https:/// with a line break in the token before host/o/r?t=TOKEN
+"https://<credentials>@host/o/r?<redacted>"
+== https:/// with a line break in the token before host/o/r#TOKEN
+"https://<credentials>@host/o/r#<redacted>"
+== https:/// with a line break in the token before host/o/r?a=TOKEN#TOKEN
+"https://<credentials>@host/o/r?<redacted>#<redacted>"
+== https:/// with a line break in the token before host/o/r?a=x@y&t=TOKEN
+"https://<redacted>"
+== http:// with no userinfo before host/o/r
+"http://host/o/r"
+== http:// with no userinfo before host:22/o/r.git
+"http://host:22/o/r.git"
+== http:// with no userinfo before host
+"http://host"
+== http:// with no userinfo before host/o/r?t=TOKEN
+"http://host/o/r?<redacted>"
+== http:// with no userinfo before host/o/r#TOKEN
+"http://host/o/r#<redacted>"
+== http:// with no userinfo before host/o/r?a=TOKEN#TOKEN
+"http://host/o/r?<redacted>#<redacted>"
+== http:// with no userinfo before host/o/r?a=x@y&t=TOKEN
+"http://<redacted>"
+== http:// with a user before host/o/r
+"http://<credentials>@host/o/r"
+== http:// with a user before host:22/o/r.git
+"http://<credentials>@host:22/o/r.git"
+== http:// with a user before host
+"http://<credentials>@host"
+== http:// with a user before host/o/r?t=TOKEN
+"http://<credentials>@host/o/r?<redacted>"
+== http:// with a user before host/o/r#TOKEN
+"http://<credentials>@host/o/r#<redacted>"
+== http:// with a user before host/o/r?a=TOKEN#TOKEN
+"http://<credentials>@host/o/r?<redacted>#<redacted>"
+== http:// with a user before host/o/r?a=x@y&t=TOKEN
+"http://<redacted>"
+== http:// with a token alone before host/o/r
+"http://<credentials>@host/o/r"
+== http:// with a token alone before host:22/o/r.git
+"http://<credentials>@host:22/o/r.git"
+== http:// with a token alone before host
+"http://<credentials>@host"
+== http:// with a token alone before host/o/r?t=TOKEN
+"http://<credentials>@host/o/r?<redacted>"
+== http:// with a token alone before host/o/r#TOKEN
+"http://<credentials>@host/o/r#<redacted>"
+== http:// with a token alone before host/o/r?a=TOKEN#TOKEN
+"http://<credentials>@host/o/r?<redacted>#<redacted>"
+== http:// with a token alone before host/o/r?a=x@y&t=TOKEN
+"http://<redacted>"
+== http:// with a user and a token before host/o/r
+"http://<credentials>@host/o/r"
+== http:// with a user and a token before host:22/o/r.git
+"http://<credentials>@host:22/o/r.git"
+== http:// with a user and a token before host
+"http://<credentials>@host"
+== http:// with a user and a token before host/o/r?t=TOKEN
+"http://<credentials>@host/o/r?<redacted>"
+== http:// with a user and a token before host/o/r#TOKEN
+"http://<credentials>@host/o/r#<redacted>"
+== http:// with a user and a token before host/o/r?a=TOKEN#TOKEN
+"http://<credentials>@host/o/r?<redacted>#<redacted>"
+== http:// with a user and a token before host/o/r?a=x@y&t=TOKEN
+"http://<redacted>"
+== http:// with a raw @ in the token before host/o/r
+"http://<credentials>@host/o/r"
+== http:// with a raw @ in the token before host:22/o/r.git
+"http://<credentials>@host:22/o/r.git"
+== http:// with a raw @ in the token before host
+"http://<credentials>@host"
+== http:// with a raw @ in the token before host/o/r?t=TOKEN
+"http://<credentials>@host/o/r?<redacted>"
+== http:// with a raw @ in the token before host/o/r#TOKEN
+"http://<credentials>@host/o/r#<redacted>"
+== http:// with a raw @ in the token before host/o/r?a=TOKEN#TOKEN
+"http://<credentials>@host/o/r?<redacted>#<redacted>"
+== http:// with a raw @ in the token before host/o/r?a=x@y&t=TOKEN
+"http://<redacted>"
+== http:// with a raw / in the token before host/o/r
+"http://<credentials>@host/o/r"
+== http:// with a raw / in the token before host:22/o/r.git
+"http://<credentials>@host:22/o/r.git"
+== http:// with a raw / in the token before host
+"http://<credentials>@host"
+== http:// with a raw / in the token before host/o/r?t=TOKEN
+"http://<credentials>@host/o/r?<redacted>"
+== http:// with a raw / in the token before host/o/r#TOKEN
+"http://<credentials>@host/o/r#<redacted>"
+== http:// with a raw / in the token before host/o/r?a=TOKEN#TOKEN
+"http://<credentials>@host/o/r?<redacted>#<redacted>"
+== http:// with a raw / in the token before host/o/r?a=x@y&t=TOKEN
+"http://<redacted>"
+== http:// with a raw ? in the token before host/o/r
+"http://<redacted>"
+== http:// with a raw ? in the token before host:22/o/r.git
+"http://<redacted>"
+== http:// with a raw ? in the token before host
+"http://<redacted>"
+== http:// with a raw ? in the token before host/o/r?t=TOKEN
+"http://<redacted>"
+== http:// with a raw ? in the token before host/o/r#TOKEN
+"http://<redacted>"
+== http:// with a raw ? in the token before host/o/r?a=TOKEN#TOKEN
+"http://<redacted>"
+== http:// with a raw ? in the token before host/o/r?a=x@y&t=TOKEN
+"http://<redacted>"
+== http:// with a raw # in the token before host/o/r
+"http://<redacted>"
+== http:// with a raw # in the token before host:22/o/r.git
+"http://<redacted>"
+== http:// with a raw # in the token before host
+"http://<redacted>"
+== http:// with a raw # in the token before host/o/r?t=TOKEN
+"http://<redacted>"
+== http:// with a raw # in the token before host/o/r#TOKEN
+"http://<redacted>"
+== http:// with a raw # in the token before host/o/r?a=TOKEN#TOKEN
+"http://<redacted>"
+== http:// with a raw # in the token before host/o/r?a=x@y&t=TOKEN
+"http://<redacted>"
+== http:// with a line break in the token before host/o/r
+"http://<credentials>@host/o/r"
+== http:// with a line break in the token before host:22/o/r.git
+"http://<credentials>@host:22/o/r.git"
+== http:// with a line break in the token before host
+"http://<credentials>@host"
+== http:// with a line break in the token before host/o/r?t=TOKEN
+"http://<credentials>@host/o/r?<redacted>"
+== http:// with a line break in the token before host/o/r#TOKEN
+"http://<credentials>@host/o/r#<redacted>"
+== http:// with a line break in the token before host/o/r?a=TOKEN#TOKEN
+"http://<credentials>@host/o/r?<redacted>#<redacted>"
+== http:// with a line break in the token before host/o/r?a=x@y&t=TOKEN
+"http://<redacted>"
+== ssh:// with no userinfo before host/o/r
+"ssh://host/o/r"
+== ssh:// with no userinfo before host:22/o/r.git
+"ssh://host:22/o/r.git"
+== ssh:// with no userinfo before host
+"ssh://host"
+== ssh:// with no userinfo before host/o/r?t=TOKEN
+"ssh://host/o/r?<redacted>"
+== ssh:// with no userinfo before host/o/r#TOKEN
+"ssh://host/o/r#<redacted>"
+== ssh:// with no userinfo before host/o/r?a=TOKEN#TOKEN
+"ssh://host/o/r?<redacted>#<redacted>"
+== ssh:// with no userinfo before host/o/r?a=x@y&t=TOKEN
+"ssh://<redacted>"
+== ssh:// with a user before host/o/r
+"ssh://<credentials>@host/o/r"
+== ssh:// with a user before host:22/o/r.git
+"ssh://<credentials>@host:22/o/r.git"
+== ssh:// with a user before host
+"ssh://<credentials>@host"
+== ssh:// with a user before host/o/r?t=TOKEN
+"ssh://<credentials>@host/o/r?<redacted>"
+== ssh:// with a user before host/o/r#TOKEN
+"ssh://<credentials>@host/o/r#<redacted>"
+== ssh:// with a user before host/o/r?a=TOKEN#TOKEN
+"ssh://<credentials>@host/o/r?<redacted>#<redacted>"
+== ssh:// with a user before host/o/r?a=x@y&t=TOKEN
+"ssh://<redacted>"
+== ssh:// with a token alone before host/o/r
+"ssh://<credentials>@host/o/r"
+== ssh:// with a token alone before host:22/o/r.git
+"ssh://<credentials>@host:22/o/r.git"
+== ssh:// with a token alone before host
+"ssh://<credentials>@host"
+== ssh:// with a token alone before host/o/r?t=TOKEN
+"ssh://<credentials>@host/o/r?<redacted>"
+== ssh:// with a token alone before host/o/r#TOKEN
+"ssh://<credentials>@host/o/r#<redacted>"
+== ssh:// with a token alone before host/o/r?a=TOKEN#TOKEN
+"ssh://<credentials>@host/o/r?<redacted>#<redacted>"
+== ssh:// with a token alone before host/o/r?a=x@y&t=TOKEN
+"ssh://<redacted>"
+== ssh:// with a user and a token before host/o/r
+"ssh://<credentials>@host/o/r"
+== ssh:// with a user and a token before host:22/o/r.git
+"ssh://<credentials>@host:22/o/r.git"
+== ssh:// with a user and a token before host
+"ssh://<credentials>@host"
+== ssh:// with a user and a token before host/o/r?t=TOKEN
+"ssh://<credentials>@host/o/r?<redacted>"
+== ssh:// with a user and a token before host/o/r#TOKEN
+"ssh://<credentials>@host/o/r#<redacted>"
+== ssh:// with a user and a token before host/o/r?a=TOKEN#TOKEN
+"ssh://<credentials>@host/o/r?<redacted>#<redacted>"
+== ssh:// with a user and a token before host/o/r?a=x@y&t=TOKEN
+"ssh://<redacted>"
+== ssh:// with a raw @ in the token before host/o/r
+"ssh://<credentials>@host/o/r"
+== ssh:// with a raw @ in the token before host:22/o/r.git
+"ssh://<credentials>@host:22/o/r.git"
+== ssh:// with a raw @ in the token before host
+"ssh://<credentials>@host"
+== ssh:// with a raw @ in the token before host/o/r?t=TOKEN
+"ssh://<credentials>@host/o/r?<redacted>"
+== ssh:// with a raw @ in the token before host/o/r#TOKEN
+"ssh://<credentials>@host/o/r#<redacted>"
+== ssh:// with a raw @ in the token before host/o/r?a=TOKEN#TOKEN
+"ssh://<credentials>@host/o/r?<redacted>#<redacted>"
+== ssh:// with a raw @ in the token before host/o/r?a=x@y&t=TOKEN
+"ssh://<redacted>"
+== ssh:// with a raw / in the token before host/o/r
+"ssh://<credentials>@host/o/r"
+== ssh:// with a raw / in the token before host:22/o/r.git
+"ssh://<credentials>@host:22/o/r.git"
+== ssh:// with a raw / in the token before host
+"ssh://<credentials>@host"
+== ssh:// with a raw / in the token before host/o/r?t=TOKEN
+"ssh://<credentials>@host/o/r?<redacted>"
+== ssh:// with a raw / in the token before host/o/r#TOKEN
+"ssh://<credentials>@host/o/r#<redacted>"
+== ssh:// with a raw / in the token before host/o/r?a=TOKEN#TOKEN
+"ssh://<credentials>@host/o/r?<redacted>#<redacted>"
+== ssh:// with a raw / in the token before host/o/r?a=x@y&t=TOKEN
+"ssh://<redacted>"
+== ssh:// with a raw ? in the token before host/o/r
+"ssh://<redacted>"
+== ssh:// with a raw ? in the token before host:22/o/r.git
+"ssh://<redacted>"
+== ssh:// with a raw ? in the token before host
+"ssh://<redacted>"
+== ssh:// with a raw ? in the token before host/o/r?t=TOKEN
+"ssh://<redacted>"
+== ssh:// with a raw ? in the token before host/o/r#TOKEN
+"ssh://<redacted>"
+== ssh:// with a raw ? in the token before host/o/r?a=TOKEN#TOKEN
+"ssh://<redacted>"
+== ssh:// with a raw ? in the token before host/o/r?a=x@y&t=TOKEN
+"ssh://<redacted>"
+== ssh:// with a raw # in the token before host/o/r
+"ssh://<redacted>"
+== ssh:// with a raw # in the token before host:22/o/r.git
+"ssh://<redacted>"
+== ssh:// with a raw # in the token before host
+"ssh://<redacted>"
+== ssh:// with a raw # in the token before host/o/r?t=TOKEN
+"ssh://<redacted>"
+== ssh:// with a raw # in the token before host/o/r#TOKEN
+"ssh://<redacted>"
+== ssh:// with a raw # in the token before host/o/r?a=TOKEN#TOKEN
+"ssh://<redacted>"
+== ssh:// with a raw # in the token before host/o/r?a=x@y&t=TOKEN
+"ssh://<redacted>"
+== ssh:// with a line break in the token before host/o/r
+"ssh://<credentials>@host/o/r"
+== ssh:// with a line break in the token before host:22/o/r.git
+"ssh://<credentials>@host:22/o/r.git"
+== ssh:// with a line break in the token before host
+"ssh://<credentials>@host"
+== ssh:// with a line break in the token before host/o/r?t=TOKEN
+"ssh://<credentials>@host/o/r?<redacted>"
+== ssh:// with a line break in the token before host/o/r#TOKEN
+"ssh://<credentials>@host/o/r#<redacted>"
+== ssh:// with a line break in the token before host/o/r?a=TOKEN#TOKEN
+"ssh://<credentials>@host/o/r?<redacted>#<redacted>"
+== ssh:// with a line break in the token before host/o/r?a=x@y&t=TOKEN
+"ssh://<redacted>"
+== git+ssh:// with no userinfo before host/o/r
+"git+ssh://host/o/r"
+== git+ssh:// with no userinfo before host:22/o/r.git
+"git+ssh://host:22/o/r.git"
+== git+ssh:// with no userinfo before host
+"git+ssh://host"
+== git+ssh:// with no userinfo before host/o/r?t=TOKEN
+"git+ssh://host/o/r?<redacted>"
+== git+ssh:// with no userinfo before host/o/r#TOKEN
+"git+ssh://host/o/r#<redacted>"
+== git+ssh:// with no userinfo before host/o/r?a=TOKEN#TOKEN
+"git+ssh://host/o/r?<redacted>#<redacted>"
+== git+ssh:// with no userinfo before host/o/r?a=x@y&t=TOKEN
+"git+ssh://<redacted>"
+== git+ssh:// with a user before host/o/r
+"git+ssh://<credentials>@host/o/r"
+== git+ssh:// with a user before host:22/o/r.git
+"git+ssh://<credentials>@host:22/o/r.git"
+== git+ssh:// with a user before host
+"git+ssh://<credentials>@host"
+== git+ssh:// with a user before host/o/r?t=TOKEN
+"git+ssh://<credentials>@host/o/r?<redacted>"
+== git+ssh:// with a user before host/o/r#TOKEN
+"git+ssh://<credentials>@host/o/r#<redacted>"
+== git+ssh:// with a user before host/o/r?a=TOKEN#TOKEN
+"git+ssh://<credentials>@host/o/r?<redacted>#<redacted>"
+== git+ssh:// with a user before host/o/r?a=x@y&t=TOKEN
+"git+ssh://<redacted>"
+== git+ssh:// with a token alone before host/o/r
+"git+ssh://<credentials>@host/o/r"
+== git+ssh:// with a token alone before host:22/o/r.git
+"git+ssh://<credentials>@host:22/o/r.git"
+== git+ssh:// with a token alone before host
+"git+ssh://<credentials>@host"
+== git+ssh:// with a token alone before host/o/r?t=TOKEN
+"git+ssh://<credentials>@host/o/r?<redacted>"
+== git+ssh:// with a token alone before host/o/r#TOKEN
+"git+ssh://<credentials>@host/o/r#<redacted>"
+== git+ssh:// with a token alone before host/o/r?a=TOKEN#TOKEN
+"git+ssh://<credentials>@host/o/r?<redacted>#<redacted>"
+== git+ssh:// with a token alone before host/o/r?a=x@y&t=TOKEN
+"git+ssh://<redacted>"
+== git+ssh:// with a user and a token before host/o/r
+"git+ssh://<credentials>@host/o/r"
+== git+ssh:// with a user and a token before host:22/o/r.git
+"git+ssh://<credentials>@host:22/o/r.git"
+== git+ssh:// with a user and a token before host
+"git+ssh://<credentials>@host"
+== git+ssh:// with a user and a token before host/o/r?t=TOKEN
+"git+ssh://<credentials>@host/o/r?<redacted>"
+== git+ssh:// with a user and a token before host/o/r#TOKEN
+"git+ssh://<credentials>@host/o/r#<redacted>"
+== git+ssh:// with a user and a token before host/o/r?a=TOKEN#TOKEN
+"git+ssh://<credentials>@host/o/r?<redacted>#<redacted>"
+== git+ssh:// with a user and a token before host/o/r?a=x@y&t=TOKEN
+"git+ssh://<redacted>"
+== git+ssh:// with a raw @ in the token before host/o/r
+"git+ssh://<credentials>@host/o/r"
+== git+ssh:// with a raw @ in the token before host:22/o/r.git
+"git+ssh://<credentials>@host:22/o/r.git"
+== git+ssh:// with a raw @ in the token before host
+"git+ssh://<credentials>@host"
+== git+ssh:// with a raw @ in the token before host/o/r?t=TOKEN
+"git+ssh://<credentials>@host/o/r?<redacted>"
+== git+ssh:// with a raw @ in the token before host/o/r#TOKEN
+"git+ssh://<credentials>@host/o/r#<redacted>"
+== git+ssh:// with a raw @ in the token before host/o/r?a=TOKEN#TOKEN
+"git+ssh://<credentials>@host/o/r?<redacted>#<redacted>"
+== git+ssh:// with a raw @ in the token before host/o/r?a=x@y&t=TOKEN
+"git+ssh://<redacted>"
+== git+ssh:// with a raw / in the token before host/o/r
+"git+ssh://<credentials>@host/o/r"
+== git+ssh:// with a raw / in the token before host:22/o/r.git
+"git+ssh://<credentials>@host:22/o/r.git"
+== git+ssh:// with a raw / in the token before host
+"git+ssh://<credentials>@host"
+== git+ssh:// with a raw / in the token before host/o/r?t=TOKEN
+"git+ssh://<credentials>@host/o/r?<redacted>"
+== git+ssh:// with a raw / in the token before host/o/r#TOKEN
+"git+ssh://<credentials>@host/o/r#<redacted>"
+== git+ssh:// with a raw / in the token before host/o/r?a=TOKEN#TOKEN
+"git+ssh://<credentials>@host/o/r?<redacted>#<redacted>"
+== git+ssh:// with a raw / in the token before host/o/r?a=x@y&t=TOKEN
+"git+ssh://<redacted>"
+== git+ssh:// with a raw ? in the token before host/o/r
+"git+ssh://<redacted>"
+== git+ssh:// with a raw ? in the token before host:22/o/r.git
+"git+ssh://<redacted>"
+== git+ssh:// with a raw ? in the token before host
+"git+ssh://<redacted>"
+== git+ssh:// with a raw ? in the token before host/o/r?t=TOKEN
+"git+ssh://<redacted>"
+== git+ssh:// with a raw ? in the token before host/o/r#TOKEN
+"git+ssh://<redacted>"
+== git+ssh:// with a raw ? in the token before host/o/r?a=TOKEN#TOKEN
+"git+ssh://<redacted>"
+== git+ssh:// with a raw ? in the token before host/o/r?a=x@y&t=TOKEN
+"git+ssh://<redacted>"
+== git+ssh:// with a raw # in the token before host/o/r
+"git+ssh://<redacted>"
+== git+ssh:// with a raw # in the token before host:22/o/r.git
+"git+ssh://<redacted>"
+== git+ssh:// with a raw # in the token before host
+"git+ssh://<redacted>"
+== git+ssh:// with a raw # in the token before host/o/r?t=TOKEN
+"git+ssh://<redacted>"
+== git+ssh:// with a raw # in the token before host/o/r#TOKEN
+"git+ssh://<redacted>"
+== git+ssh:// with a raw # in the token before host/o/r?a=TOKEN#TOKEN
+"git+ssh://<redacted>"
+== git+ssh:// with a raw # in the token before host/o/r?a=x@y&t=TOKEN
+"git+ssh://<redacted>"
+== git+ssh:// with a line break in the token before host/o/r
+"git+ssh://<credentials>@host/o/r"
+== git+ssh:// with a line break in the token before host:22/o/r.git
+"git+ssh://<credentials>@host:22/o/r.git"
+== git+ssh:// with a line break in the token before host
+"git+ssh://<credentials>@host"
+== git+ssh:// with a line break in the token before host/o/r?t=TOKEN
+"git+ssh://<credentials>@host/o/r?<redacted>"
+== git+ssh:// with a line break in the token before host/o/r#TOKEN
+"git+ssh://<credentials>@host/o/r#<redacted>"
+== git+ssh:// with a line break in the token before host/o/r?a=TOKEN#TOKEN
+"git+ssh://<credentials>@host/o/r?<redacted>#<redacted>"
+== git+ssh:// with a line break in the token before host/o/r?a=x@y&t=TOKEN
+"git+ssh://<redacted>"
+== ftps:// with no userinfo before host/o/r
+"ftps://host/o/r"
+== ftps:// with no userinfo before host:22/o/r.git
+"ftps://host:22/o/r.git"
+== ftps:// with no userinfo before host
+"ftps://host"
+== ftps:// with no userinfo before host/o/r?t=TOKEN
+"ftps://host/o/r?<redacted>"
+== ftps:// with no userinfo before host/o/r#TOKEN
+"ftps://host/o/r#<redacted>"
+== ftps:// with no userinfo before host/o/r?a=TOKEN#TOKEN
+"ftps://host/o/r?<redacted>#<redacted>"
+== ftps:// with no userinfo before host/o/r?a=x@y&t=TOKEN
+"ftps://<redacted>"
+== ftps:// with a user before host/o/r
+"ftps://<credentials>@host/o/r"
+== ftps:// with a user before host:22/o/r.git
+"ftps://<credentials>@host:22/o/r.git"
+== ftps:// with a user before host
+"ftps://<credentials>@host"
+== ftps:// with a user before host/o/r?t=TOKEN
+"ftps://<credentials>@host/o/r?<redacted>"
+== ftps:// with a user before host/o/r#TOKEN
+"ftps://<credentials>@host/o/r#<redacted>"
+== ftps:// with a user before host/o/r?a=TOKEN#TOKEN
+"ftps://<credentials>@host/o/r?<redacted>#<redacted>"
+== ftps:// with a user before host/o/r?a=x@y&t=TOKEN
+"ftps://<redacted>"
+== ftps:// with a token alone before host/o/r
+"ftps://<credentials>@host/o/r"
+== ftps:// with a token alone before host:22/o/r.git
+"ftps://<credentials>@host:22/o/r.git"
+== ftps:// with a token alone before host
+"ftps://<credentials>@host"
+== ftps:// with a token alone before host/o/r?t=TOKEN
+"ftps://<credentials>@host/o/r?<redacted>"
+== ftps:// with a token alone before host/o/r#TOKEN
+"ftps://<credentials>@host/o/r#<redacted>"
+== ftps:// with a token alone before host/o/r?a=TOKEN#TOKEN
+"ftps://<credentials>@host/o/r?<redacted>#<redacted>"
+== ftps:// with a token alone before host/o/r?a=x@y&t=TOKEN
+"ftps://<redacted>"
+== ftps:// with a user and a token before host/o/r
+"ftps://<credentials>@host/o/r"
+== ftps:// with a user and a token before host:22/o/r.git
+"ftps://<credentials>@host:22/o/r.git"
+== ftps:// with a user and a token before host
+"ftps://<credentials>@host"
+== ftps:// with a user and a token before host/o/r?t=TOKEN
+"ftps://<credentials>@host/o/r?<redacted>"
+== ftps:// with a user and a token before host/o/r#TOKEN
+"ftps://<credentials>@host/o/r#<redacted>"
+== ftps:// with a user and a token before host/o/r?a=TOKEN#TOKEN
+"ftps://<credentials>@host/o/r?<redacted>#<redacted>"
+== ftps:// with a user and a token before host/o/r?a=x@y&t=TOKEN
+"ftps://<redacted>"
+== ftps:// with a raw @ in the token before host/o/r
+"ftps://<credentials>@host/o/r"
+== ftps:// with a raw @ in the token before host:22/o/r.git
+"ftps://<credentials>@host:22/o/r.git"
+== ftps:// with a raw @ in the token before host
+"ftps://<credentials>@host"
+== ftps:// with a raw @ in the token before host/o/r?t=TOKEN
+"ftps://<credentials>@host/o/r?<redacted>"
+== ftps:// with a raw @ in the token before host/o/r#TOKEN
+"ftps://<credentials>@host/o/r#<redacted>"
+== ftps:// with a raw @ in the token before host/o/r?a=TOKEN#TOKEN
+"ftps://<credentials>@host/o/r?<redacted>#<redacted>"
+== ftps:// with a raw @ in the token before host/o/r?a=x@y&t=TOKEN
+"ftps://<redacted>"
+== ftps:// with a raw / in the token before host/o/r
+"ftps://<credentials>@host/o/r"
+== ftps:// with a raw / in the token before host:22/o/r.git
+"ftps://<credentials>@host:22/o/r.git"
+== ftps:// with a raw / in the token before host
+"ftps://<credentials>@host"
+== ftps:// with a raw / in the token before host/o/r?t=TOKEN
+"ftps://<credentials>@host/o/r?<redacted>"
+== ftps:// with a raw / in the token before host/o/r#TOKEN
+"ftps://<credentials>@host/o/r#<redacted>"
+== ftps:// with a raw / in the token before host/o/r?a=TOKEN#TOKEN
+"ftps://<credentials>@host/o/r?<redacted>#<redacted>"
+== ftps:// with a raw / in the token before host/o/r?a=x@y&t=TOKEN
+"ftps://<redacted>"
+== ftps:// with a raw ? in the token before host/o/r
+"ftps://<redacted>"
+== ftps:// with a raw ? in the token before host:22/o/r.git
+"ftps://<redacted>"
+== ftps:// with a raw ? in the token before host
+"ftps://<redacted>"
+== ftps:// with a raw ? in the token before host/o/r?t=TOKEN
+"ftps://<redacted>"
+== ftps:// with a raw ? in the token before host/o/r#TOKEN
+"ftps://<redacted>"
+== ftps:// with a raw ? in the token before host/o/r?a=TOKEN#TOKEN
+"ftps://<redacted>"
+== ftps:// with a raw ? in the token before host/o/r?a=x@y&t=TOKEN
+"ftps://<redacted>"
+== ftps:// with a raw # in the token before host/o/r
+"ftps://<redacted>"
+== ftps:// with a raw # in the token before host:22/o/r.git
+"ftps://<redacted>"
+== ftps:// with a raw # in the token before host
+"ftps://<redacted>"
+== ftps:// with a raw # in the token before host/o/r?t=TOKEN
+"ftps://<redacted>"
+== ftps:// with a raw # in the token before host/o/r#TOKEN
+"ftps://<redacted>"
+== ftps:// with a raw # in the token before host/o/r?a=TOKEN#TOKEN
+"ftps://<redacted>"
+== ftps:// with a raw # in the token before host/o/r?a=x@y&t=TOKEN
+"ftps://<redacted>"
+== ftps:// with a line break in the token before host/o/r
+"ftps://<credentials>@host/o/r"
+== ftps:// with a line break in the token before host:22/o/r.git
+"ftps://<credentials>@host:22/o/r.git"
+== ftps:// with a line break in the token before host
+"ftps://<credentials>@host"
+== ftps:// with a line break in the token before host/o/r?t=TOKEN
+"ftps://<credentials>@host/o/r?<redacted>"
+== ftps:// with a line break in the token before host/o/r#TOKEN
+"ftps://<credentials>@host/o/r#<redacted>"
+== ftps:// with a line break in the token before host/o/r?a=TOKEN#TOKEN
+"ftps://<credentials>@host/o/r?<redacted>#<redacted>"
+== ftps:// with a line break in the token before host/o/r?a=x@y&t=TOKEN
+"ftps://<redacted>"
+== file:// with no userinfo before host/o/r
+"file://host/o/r"
+== file:// with no userinfo before host:22/o/r.git
+"file://host:22/o/r.git"
+== file:// with no userinfo before host
+"file://host"
+== file:// with no userinfo before host/o/r?t=TOKEN
+"file://host/o/r?<redacted>"
+== file:// with no userinfo before host/o/r#TOKEN
+"file://host/o/r#<redacted>"
+== file:// with no userinfo before host/o/r?a=TOKEN#TOKEN
+"file://host/o/r?<redacted>#<redacted>"
+== file:// with no userinfo before host/o/r?a=x@y&t=TOKEN
+"file://<redacted>"
+== file:// with a user before host/o/r
+"file://<credentials>@host/o/r"
+== file:// with a user before host:22/o/r.git
+"file://<credentials>@host:22/o/r.git"
+== file:// with a user before host
+"file://<credentials>@host"
+== file:// with a user before host/o/r?t=TOKEN
+"file://<credentials>@host/o/r?<redacted>"
+== file:// with a user before host/o/r#TOKEN
+"file://<credentials>@host/o/r#<redacted>"
+== file:// with a user before host/o/r?a=TOKEN#TOKEN
+"file://<credentials>@host/o/r?<redacted>#<redacted>"
+== file:// with a user before host/o/r?a=x@y&t=TOKEN
+"file://<redacted>"
+== file:// with a token alone before host/o/r
+"file://<credentials>@host/o/r"
+== file:// with a token alone before host:22/o/r.git
+"file://<credentials>@host:22/o/r.git"
+== file:// with a token alone before host
+"file://<credentials>@host"
+== file:// with a token alone before host/o/r?t=TOKEN
+"file://<credentials>@host/o/r?<redacted>"
+== file:// with a token alone before host/o/r#TOKEN
+"file://<credentials>@host/o/r#<redacted>"
+== file:// with a token alone before host/o/r?a=TOKEN#TOKEN
+"file://<credentials>@host/o/r?<redacted>#<redacted>"
+== file:// with a token alone before host/o/r?a=x@y&t=TOKEN
+"file://<redacted>"
+== file:// with a user and a token before host/o/r
+"file://<credentials>@host/o/r"
+== file:// with a user and a token before host:22/o/r.git
+"file://<credentials>@host:22/o/r.git"
+== file:// with a user and a token before host
+"file://<credentials>@host"
+== file:// with a user and a token before host/o/r?t=TOKEN
+"file://<credentials>@host/o/r?<redacted>"
+== file:// with a user and a token before host/o/r#TOKEN
+"file://<credentials>@host/o/r#<redacted>"
+== file:// with a user and a token before host/o/r?a=TOKEN#TOKEN
+"file://<credentials>@host/o/r?<redacted>#<redacted>"
+== file:// with a user and a token before host/o/r?a=x@y&t=TOKEN
+"file://<redacted>"
+== file:// with a raw @ in the token before host/o/r
+"file://<credentials>@host/o/r"
+== file:// with a raw @ in the token before host:22/o/r.git
+"file://<credentials>@host:22/o/r.git"
+== file:// with a raw @ in the token before host
+"file://<credentials>@host"
+== file:// with a raw @ in the token before host/o/r?t=TOKEN
+"file://<credentials>@host/o/r?<redacted>"
+== file:// with a raw @ in the token before host/o/r#TOKEN
+"file://<credentials>@host/o/r#<redacted>"
+== file:// with a raw @ in the token before host/o/r?a=TOKEN#TOKEN
+"file://<credentials>@host/o/r?<redacted>#<redacted>"
+== file:// with a raw @ in the token before host/o/r?a=x@y&t=TOKEN
+"file://<redacted>"
+== file:// with a raw / in the token before host/o/r
+"file://<credentials>@host/o/r"
+== file:// with a raw / in the token before host:22/o/r.git
+"file://<credentials>@host:22/o/r.git"
+== file:// with a raw / in the token before host
+"file://<credentials>@host"
+== file:// with a raw / in the token before host/o/r?t=TOKEN
+"file://<credentials>@host/o/r?<redacted>"
+== file:// with a raw / in the token before host/o/r#TOKEN
+"file://<credentials>@host/o/r#<redacted>"
+== file:// with a raw / in the token before host/o/r?a=TOKEN#TOKEN
+"file://<credentials>@host/o/r?<redacted>#<redacted>"
+== file:// with a raw / in the token before host/o/r?a=x@y&t=TOKEN
+"file://<redacted>"
+== file:// with a raw ? in the token before host/o/r
+"file://<redacted>"
+== file:// with a raw ? in the token before host:22/o/r.git
+"file://<redacted>"
+== file:// with a raw ? in the token before host
+"file://<redacted>"
+== file:// with a raw ? in the token before host/o/r?t=TOKEN
+"file://<redacted>"
+== file:// with a raw ? in the token before host/o/r#TOKEN
+"file://<redacted>"
+== file:// with a raw ? in the token before host/o/r?a=TOKEN#TOKEN
+"file://<redacted>"
+== file:// with a raw ? in the token before host/o/r?a=x@y&t=TOKEN
+"file://<redacted>"
+== file:// with a raw # in the token before host/o/r
+"file://<redacted>"
+== file:// with a raw # in the token before host:22/o/r.git
+"file://<redacted>"
+== file:// with a raw # in the token before host
+"file://<redacted>"
+== file:// with a raw # in the token before host/o/r?t=TOKEN
+"file://<redacted>"
+== file:// with a raw # in the token before host/o/r#TOKEN
+"file://<redacted>"
+== file:// with a raw # in the token before host/o/r?a=TOKEN#TOKEN
+"file://<redacted>"
+== file:// with a raw # in the token before host/o/r?a=x@y&t=TOKEN
+"file://<redacted>"
+== file:// with a line break in the token before host/o/r
+"file://<credentials>@host/o/r"
+== file:// with a line break in the token before host:22/o/r.git
+"file://<credentials>@host:22/o/r.git"
+== file:// with a line break in the token before host
+"file://<credentials>@host"
+== file:// with a line break in the token before host/o/r?t=TOKEN
+"file://<credentials>@host/o/r?<redacted>"
+== file:// with a line break in the token before host/o/r#TOKEN
+"file://<credentials>@host/o/r#<redacted>"
+== file:// with a line break in the token before host/o/r?a=TOKEN#TOKEN
+"file://<credentials>@host/o/r?<redacted>#<redacted>"
+== file:// with a line break in the token before host/o/r?a=x@y&t=TOKEN
+"file://<redacted>"
+== persistent-https::https:// with no userinfo before host/o/r
+"persistent-https::https://host/o/r"
+== persistent-https::https:// with no userinfo before host:22/o/r.git
+"persistent-https::https://host:22/o/r.git"
+== persistent-https::https:// with no userinfo before host
+"persistent-https::https://host"
+== persistent-https::https:// with no userinfo before host/o/r?t=TOKEN
+"persistent-https::https://host/o/r?<redacted>"
+== persistent-https::https:// with no userinfo before host/o/r#TOKEN
+"persistent-https::https://host/o/r#<redacted>"
+== persistent-https::https:// with no userinfo before host/o/r?a=TOKEN#TOKEN
+"persistent-https::https://host/o/r?<redacted>#<redacted>"
+== persistent-https::https:// with no userinfo before host/o/r?a=x@y&t=TOKEN
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a user before host/o/r
+"persistent-https::https://<credentials>@host/o/r"
+== persistent-https::https:// with a user before host:22/o/r.git
+"persistent-https::https://<credentials>@host:22/o/r.git"
+== persistent-https::https:// with a user before host
+"persistent-https::https://<credentials>@host"
+== persistent-https::https:// with a user before host/o/r?t=TOKEN
+"persistent-https::https://<credentials>@host/o/r?<redacted>"
+== persistent-https::https:// with a user before host/o/r#TOKEN
+"persistent-https::https://<credentials>@host/o/r#<redacted>"
+== persistent-https::https:// with a user before host/o/r?a=TOKEN#TOKEN
+"persistent-https::https://<credentials>@host/o/r?<redacted>#<redacted>"
+== persistent-https::https:// with a user before host/o/r?a=x@y&t=TOKEN
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a token alone before host/o/r
+"persistent-https::https://<credentials>@host/o/r"
+== persistent-https::https:// with a token alone before host:22/o/r.git
+"persistent-https::https://<credentials>@host:22/o/r.git"
+== persistent-https::https:// with a token alone before host
+"persistent-https::https://<credentials>@host"
+== persistent-https::https:// with a token alone before host/o/r?t=TOKEN
+"persistent-https::https://<credentials>@host/o/r?<redacted>"
+== persistent-https::https:// with a token alone before host/o/r#TOKEN
+"persistent-https::https://<credentials>@host/o/r#<redacted>"
+== persistent-https::https:// with a token alone before host/o/r?a=TOKEN#TOKEN
+"persistent-https::https://<credentials>@host/o/r?<redacted>#<redacted>"
+== persistent-https::https:// with a token alone before host/o/r?a=x@y&t=TOKEN
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a user and a token before host/o/r
+"persistent-https::https://<credentials>@host/o/r"
+== persistent-https::https:// with a user and a token before host:22/o/r.git
+"persistent-https::https://<credentials>@host:22/o/r.git"
+== persistent-https::https:// with a user and a token before host
+"persistent-https::https://<credentials>@host"
+== persistent-https::https:// with a user and a token before host/o/r?t=TOKEN
+"persistent-https::https://<credentials>@host/o/r?<redacted>"
+== persistent-https::https:// with a user and a token before host/o/r#TOKEN
+"persistent-https::https://<credentials>@host/o/r#<redacted>"
+== persistent-https::https:// with a user and a token before host/o/r?a=TOKEN#TOKEN
+"persistent-https::https://<credentials>@host/o/r?<redacted>#<redacted>"
+== persistent-https::https:// with a user and a token before host/o/r?a=x@y&t=TOKEN
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a raw @ in the token before host/o/r
+"persistent-https::https://<credentials>@host/o/r"
+== persistent-https::https:// with a raw @ in the token before host:22/o/r.git
+"persistent-https::https://<credentials>@host:22/o/r.git"
+== persistent-https::https:// with a raw @ in the token before host
+"persistent-https::https://<credentials>@host"
+== persistent-https::https:// with a raw @ in the token before host/o/r?t=TOKEN
+"persistent-https::https://<credentials>@host/o/r?<redacted>"
+== persistent-https::https:// with a raw @ in the token before host/o/r#TOKEN
+"persistent-https::https://<credentials>@host/o/r#<redacted>"
+== persistent-https::https:// with a raw @ in the token before host/o/r?a=TOKEN#TOKEN
+"persistent-https::https://<credentials>@host/o/r?<redacted>#<redacted>"
+== persistent-https::https:// with a raw @ in the token before host/o/r?a=x@y&t=TOKEN
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a raw / in the token before host/o/r
+"persistent-https::https://<credentials>@host/o/r"
+== persistent-https::https:// with a raw / in the token before host:22/o/r.git
+"persistent-https::https://<credentials>@host:22/o/r.git"
+== persistent-https::https:// with a raw / in the token before host
+"persistent-https::https://<credentials>@host"
+== persistent-https::https:// with a raw / in the token before host/o/r?t=TOKEN
+"persistent-https::https://<credentials>@host/o/r?<redacted>"
+== persistent-https::https:// with a raw / in the token before host/o/r#TOKEN
+"persistent-https::https://<credentials>@host/o/r#<redacted>"
+== persistent-https::https:// with a raw / in the token before host/o/r?a=TOKEN#TOKEN
+"persistent-https::https://<credentials>@host/o/r?<redacted>#<redacted>"
+== persistent-https::https:// with a raw / in the token before host/o/r?a=x@y&t=TOKEN
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a raw ? in the token before host/o/r
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a raw ? in the token before host:22/o/r.git
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a raw ? in the token before host
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a raw ? in the token before host/o/r?t=TOKEN
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a raw ? in the token before host/o/r#TOKEN
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a raw ? in the token before host/o/r?a=TOKEN#TOKEN
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a raw ? in the token before host/o/r?a=x@y&t=TOKEN
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a raw # in the token before host/o/r
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a raw # in the token before host:22/o/r.git
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a raw # in the token before host
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a raw # in the token before host/o/r?t=TOKEN
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a raw # in the token before host/o/r#TOKEN
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a raw # in the token before host/o/r?a=TOKEN#TOKEN
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a raw # in the token before host/o/r?a=x@y&t=TOKEN
+"persistent-https::https://<redacted>"
+== persistent-https::https:// with a line break in the token before host/o/r
+"persistent-https::https://<credentials>@host/o/r"
+== persistent-https::https:// with a line break in the token before host:22/o/r.git
+"persistent-https::https://<credentials>@host:22/o/r.git"
+== persistent-https::https:// with a line break in the token before host
+"persistent-https::https://<credentials>@host"
+== persistent-https::https:// with a line break in the token before host/o/r?t=TOKEN
+"persistent-https::https://<credentials>@host/o/r?<redacted>"
+== persistent-https::https:// with a line break in the token before host/o/r#TOKEN
+"persistent-https::https://<credentials>@host/o/r#<redacted>"
+== persistent-https::https:// with a line break in the token before host/o/r?a=TOKEN#TOKEN
+"persistent-https::https://<credentials>@host/o/r?<redacted>#<redacted>"
+== persistent-https::https:// with a line break in the token before host/o/r?a=x@y&t=TOKEN
+"persistent-https::https://<redacted>"
+== scp-like with no userinfo before host:o/r.git
+"host:o/r.git"
+== scp-like with no userinfo before host:o/r?TOKEN
+"host:o/r?TOKEN"
+the token stays
+== scp-like with a user before host:o/r.git
+"<credentials>@host:o/r.git"
+== scp-like with a user before host:o/r?TOKEN
+"<credentials>@host:o/r?TOKEN"
+the token stays
+== scp-like with a token alone before host:o/r.git
+"<credentials>@host:o/r.git"
+== scp-like with a token alone before host:o/r?TOKEN
+"<credentials>@host:o/r?TOKEN"
+the token stays
+== scp-like with a user and a token before host:o/r.git
+"<credentials>@host:o/r.git"
+== scp-like with a user and a token before host:o/r?TOKEN
+"<credentials>@host:o/r?TOKEN"
+the token stays
+== scp-like with a raw @ in the token before host:o/r.git
+"<credentials>@host:o/r.git"
+== scp-like with a raw @ in the token before host:o/r?TOKEN
+"<credentials>@host:o/r?TOKEN"
+the token stays
+== scp-like with a raw / in the token before host:o/r.git
+"<credentials>@host:o/r.git"
+== scp-like with a raw / in the token before host:o/r?TOKEN
+"<credentials>@host:o/r?TOKEN"
+the token stays
+== scp-like with a raw ? in the token before host:o/r.git
+"<credentials>@host:o/r.git"
+== scp-like with a raw ? in the token before host:o/r?TOKEN
+"<credentials>@host:o/r?TOKEN"
+the token stays
+== scp-like with a raw # in the token before host:o/r.git
+"<credentials>@host:o/r.git"
+== scp-like with a raw # in the token before host:o/r?TOKEN
+"<credentials>@host:o/r?TOKEN"
+the token stays
+== scp-like with a line break in the token before host:o/r.git
+"<credentials>@host:o/r.git"
+== scp-like with a line break in the token before host:o/r?TOKEN
+"<credentials>@host:o/r?TOKEN"
+the token stays
+== the path "/srv/a@b/repo"
+"/srv/a@b/repo"
+== the path "/srv/repo?x#y"
+"/srv/repo?x#y"
+== the path "file:///srv/repo"
+"file:///srv/repo"
+== the path "file:///srv/a@b/repo"
+"file:///srv/a@b/repo"
+== the path "C:\\a@b\\repo"
+"<credentials>@b\\repo"
+== the path "./a@b/repo"
+"<credentials>@b/repo"
+== the path "../repo"
+"../repo"
+== #4545 a second origin URL holding a user and a token
+"https://<credentials>@github.com/owner/repo"
