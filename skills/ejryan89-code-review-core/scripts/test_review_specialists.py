@@ -4225,7 +4225,7 @@ class DocumentPromptTests(unittest.TestCase):
         )
 
     def test_a_document_s_prompt_leaves_out_what_the_run_does_not_hold_and_what_only_code_needs(self) -> None:
-        for stage in rs.DOCUMENT_STAGES:
+        for stage in review_runtime.DOCUMENT_STAGES:
             for characters in (0, None):
                 with self.subTest(stage=stage, characters=characters):
                     prompt = self.prompt(stage, characters=characters)
