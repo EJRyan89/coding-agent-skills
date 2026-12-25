@@ -1891,7 +1891,8 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
         refused=False,
     ),
     # "a call that drops the paths ... `unified_diff.read_files`, or `review-repository`'s `conditions.read_files` over
-    # it, refused: a bare call, a second name that opens with `_`, or index 0 of the call".
+    # it, refused: a bare call, a tuple of two names whose second opens with `_`, or index 0 of the call. It reads those
+    # spellings alone, so ... passes, a stated limit".
     **{
         f"refused paths {drop} in {module}": _form(
             discarded_result_problems, f"import {module}\n\n\ndef f(text, root):\n    {code}\n", refused=refused
@@ -1904,6 +1905,11 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
             ("dropped by index", f"return {module}.read_files(text, root)[0]", True),
             ("kept by name", f"files, refused = {module}.read_files(text, root)", False),
             ("kept by index", f"return {module}.read_files(text, root)[1]", False),
+            ("in a list target", f"[files, _] = {module}.read_files(text, root)", False),
+            ("in a starred name", f"files, *_ = {module}.read_files(text, root)", False),
+            ("in a chained assignment", f"held = files, _ = {module}.read_files(text, root)", False),
+            ("in a result held whole", f"held = {module}.read_files(text, root)\n    return held[0]", False),
+            ("in a name nothing reads", f"files, refused = {module}.read_files(text, root)\n    return files", False),
         )
     },
     "a second result dropped of another reader": _form(

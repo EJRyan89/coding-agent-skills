@@ -4079,8 +4079,10 @@ def ctypes_declaration_problems(root: Path, files: list[Path]) -> list[str]:
 # deployer's run_tool, validation's program_output, and GitClient.run; GitClient.output and every GitHubClient
 # method raise on a failure, so they are not among them. A diff reader returns the files it read and the paths it
 # refused, which the pull request's author chose, so a caller that drops the second reads a refused change as none. A
-# result deliberately dropped states why in a module-level RESULT_DISCARD_ALLOWED = {scope: reason}. A stated limit: a
-# reader's result held whole under one name, or its refused paths bound to a name nothing reads, is not followed.
+# result deliberately dropped states why in a module-level RESULT_DISCARD_ALLOWED = {scope: reason}. A stated limit: the
+# drops read are a bare call, a tuple of two names whose second opens with `_`, and index 0 of the call. A list target,
+# a starred name, a chained assignment, a result held whole under one name, and refused paths bound to a name nothing
+# reads are not.
 RESULT_RUNNERS = (
     "bounded_process.run_bounded",
     "platform_support.run_tool",
