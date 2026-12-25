@@ -2308,6 +2308,42 @@ class BuiltInAgentCollisionTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
+class FinderStoreTests(unittest.TestCase):
+    """The `.DS_Store` macOS Finder writes into each folder it opens is no agent, skill, or instruction file of the
+    repository's, so an agents folder Finder has opened is audited as if it were not there."""
+
+    # Finder's header, written out rather than taken from ds_store, so the audit is held to the bytes Finder writes.
+    FINDERS = b"\x00\x00\x00\x01Bud1" + b"\x00\x00\x10\x00" + b"\x00" * 16
+    FILES: ClassVar[dict[str, str | bytes]] = {
+        "AGENTS.md": "See CLAUDE.md.\n",
+        "CLAUDE.md": "# Project\n",
+        ".github/agents/reviewer.agent.md": "---\ndescription: Reviews.\n---\nReview.\n",
+        ".claude/agents/helper.md": "---\nname: helper\ndescription: Helps.\n---\nHelp.\n",
+    }
+
+    def test_a_ds_store_finder_wrote_in_an_agents_folder_draws_no_finding(self) -> None:
+        stores = (".github/agents/.DS_Store", ".claude/agents/.DS_Store", ".github/.DS_Store", ".DS_Store")
+        with tempfile.TemporaryDirectory() as clean, tempfile.TemporaryDirectory() as opened:
+            _write_fixture(Path(clean), self.FILES)
+            _write_fixture(Path(opened), {**self.FILES, **dict.fromkeys(stores, self.FINDERS)})
+            (Path(clean) / ".git").mkdir()
+            (Path(opened) / ".git").mkdir()
+            expected = _finding_rows(audit.audit(Path(clean)).findings)
+            self.assertEqual(expected, _finding_rows(audit.audit(Path(opened)).findings))
+
+    def test_any_other_ds_store_in_an_agents_folder_is_still_judged_as_an_agent(self) -> None:
+        self.assertEqual(
+            [("ERROR", "copilot-agent", ".github/agents/.DS_Store")],
+            [
+                row[:3]
+                for row in runtime_rows(
+                    {**self.FILES, ".github/agents/.DS_Store": "my own notes, long enough to hold a header\n"},
+                    ("copilot-agent",),
+                )
+            ],
+        )
+
+
 class CopilotConfigurationTests(unittest.TestCase):
     @override
     def setUp(self) -> None:

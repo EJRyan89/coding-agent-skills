@@ -297,6 +297,25 @@ class CrossSkillContractTests(unittest.TestCase):
         contract = (REPOSITORY_ROOT / "skills/runtime-compatibility.md").read_text(encoding="utf-8-sig")
         self.assertIn("For `Skill`, use native skill invocation.", contract)
 
+    def test_runtime_compatibility_says_what_a_runtime_without_a_capability_does(self) -> None:
+        # Any program that reads the adapters' folder follows this file, one that never asks before a command, has no
+        # subagents, or is none of the runtimes a skill offers included.
+        contract = (REPOSITORY_ROOT / "skills/runtime-compatibility.md").read_text(encoding="utf-8-sig")
+        rules = {
+            "- A skill's `allowed-tools` list": "It may ask nothing, so where a skill leaves a command to the user's "
+            "approval, have their yes in this conversation before you run it.",
+            "- For `Agent`,": "With no subagents, take the path the skill gives for that; if it gives none, say so and "
+            "stop rather than do their work in this session.",
+            "- When a skill asks which runtime this is,": "any GitHub Copilot surface answers `copilot-cli` when that "
+            "is the Copilot choice offered, and a runtime that is not Claude Code, Codex, or Copilot says so and "
+            "stops, never naming another.",
+        }
+        for opening, rule in rules.items():
+            with self.subTest(rule=opening):
+                lines = [line for line in contract.splitlines() if line.startswith(opening)]
+                self.assertEqual(1, len(lines), lines)
+                self.assertTrue(lines[0].endswith(rule), lines[0])
+
     def test_runtime_compatibility_holds_only_rules_a_shipped_skill_uses(self) -> None:
         # Every Codex and Copilot run of any skill reads this file first, so a rule no shipped skill needs is paid for
         # on every run.
@@ -599,11 +618,17 @@ class CrossSkillContractTests(unittest.TestCase):
         self.assertIn('REVIEWER = "code-review-reviewer"', guard.read_text(encoding="utf-8"))
         skill = (REPOSITORY_ROOT / "skills/review-prs/SKILL.md").read_text(encoding="utf-8-sig")
         self.assertIn("start one fresh native subagent of type `code-review-reviewer`", skill)
-        # Claude Code refuses a result no guard held, so the general-purpose fallback is for the other runtimes, and
-        # on Claude Code each skill takes the remedy the refusal names.
+        # Claude Code refuses a result no guard held, so the general-purpose fallback is Codex's, and on Claude Code
+        # each skill takes the remedy the refusal names. Copilot CLI never reaches it: the review core does not
+        # delegate there, so prepare works a suite's roles inline and prints no ROLE line.
+        self.assertNotIn("agent-delegation", review_runtime.RUNTIME_CAPABILITIES["copilot-cli"])
+        for kind in ("generic", "specialists"):
+            with self.subTest(kind=kind):
+                self.assertEqual("inline", review_runtime.choose_dispatch("copilot-cli", kind))
+        self.assertEqual("copilot-host", review_runtime.choose_dispatch("copilot-cli", "entrypoint"))
         fallback = (
-            "on Codex or Copilot CLI, use a general-purpose subagent{} on Claude Code, which refuses a result no "
-            "reviewer guard held, start none"
+            "on Codex, use a general-purpose subagent{} on Claude Code, which refuses a result no reviewer guard "
+            "held, start none"
         )
         self.assertIn("If this session has no `code-review-reviewer` type", skill)
         self.assertIn(fallback.format(" instead;"), skill)
@@ -614,11 +639,38 @@ class CrossSkillContractTests(unittest.TestCase):
         # The review-insights synthesis reads finding and flag text, so it runs as the guarded agent too.
         insights = (REPOSITORY_ROOT / "skills/review-insights/SKILL.md").read_text(encoding="utf-8-sig")
         self.assertIn("Start one fresh subagent of type `code-review-reviewer`", insights)
-        self.assertIn(fallback.format(" instead;"), insights)
+        # A synthesis is no review run: no dispatch keeps it from a subagent on Copilot CLI, so its fallback names both.
+        self.assertIn(
+            "on Codex or Copilot CLI, use a general-purpose subagent instead; on Claude Code, which refuses a result "
+            "no reviewer guard held, start none",
+            insights,
+        )
         self.assertIn(
             "start none, tell the user a new session loads the agent, and follow the prompt yourself", insights
         )
         self.assertNotIn("general-purpose subagent with exactly this prompt", insights)
+        # The skill reference says which roles the session works itself on Copilot CLI, which is the dispatch above, not
+        # that it cannot start a subagent, and claims no runtime does the dashboard alike: Codex's sandbox refuses its
+        # gh calls.
+        reference = (REPOSITORY_ROOT / "docs/skills.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "In Copilot CLI, which can, the review core hands a subagent no role: the session works the generic "
+            "reviewer's and the specialists' roles itself, and a repository entrypoint reviewer runs on the bounded "
+            "Copilot host",
+            reference,
+        )
+        self.assertNotIn("(Copilot CLI, or a review started from inside a subagent)", reference)
+        self.assertNotIn("works the same in every runtime", reference)
+        # The operations documents give the code reviews' fallback to Codex alone too, and the synthesis's to both.
+        operations = (REPOSITORY_ROOT / "docs/code-review-operations.md").read_text(encoding="utf-8")
+        self.assertIn("so on Codex `review-prs` and `review-document` fall back to a general-purpose", operations)
+        self.assertEqual(2, operations.count("the general-purpose subagent `review-prs` falls back to on Codex"))
+        contract = (REPOSITORY_ROOT / "docs/code-review-operations-contract.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "the general-purpose subagent `review-prs` and `review-document` fall back to on Codex, and "
+            "`review-insights` on Codex or Copilot CLI,",
+            contract,
+        )
         # Claude Code loads an agent deployed into a watched folder with no restart; only a session started before
         # ~/.claude/agents existed lacks the type, so no skill says that every earlier session does.
         for text in (skill, document, insights):

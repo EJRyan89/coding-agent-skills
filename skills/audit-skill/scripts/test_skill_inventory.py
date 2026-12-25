@@ -7252,6 +7252,30 @@ def test_the_one_folder_listings_leave_out_a_sidecar_beside_its_file_and_keep_an
     assert [path.name for path in scripts] == ["._check.py", "check.py", "run.py"]
 
 
+def test_the_inventory_leaves_out_a_ds_store_finder_wrote_and_counts_any_other(tmp_path: Path) -> None:
+    # Finder's header, written out rather than taken from ds_store, so the inventory is held to the bytes Finder
+    # writes; it holds on every platform.
+    finders = b"\x00\x00\x00\x01Bud1" + b"\x00" * 4
+    skill = tmp_path / "Skill With Spaces"
+    write(skill / "SKILL.md", "---\nname: demo\ndescription: Demo.\n---\nRun `scripts/run.py`.\n")
+    write(skill / "scripts" / "run.py", "print('x')\n")
+    write(skill / "references" / "notes.md", "Notes.\n")
+    code, before, error = run("inventory", str(skill))
+    assert (code, error) == (0, "")
+    for folder in (skill, skill / "scripts", skill / "references"):
+        write(folder / ".DS_Store", finders)
+    code, after, error = run("inventory", str(skill))
+    assert (code, error) == (0, "")
+    assert after == before
+    # One that does not open with Finder's header is the skill's own file, and is counted.
+    write(skill / "scripts" / ".DS_Store", "my own notes, long enough to hold a header\n")
+    code, kept, error = run("inventory", str(skill))
+    assert (code, error) == (0, "")
+    files = [line.rsplit(" ", 3) for line in kept if line.startswith("FILE ") and line not in before]
+    assert [(kind, size, path) for kind, size, _tokens, path in files] == [("FILE data", "43", "scripts/.DS_Store")]
+    assert next(line for line in kept if line.startswith("TOTAL data ")).startswith("TOTAL data 1 43 ")
+
+
 def test_local_names_are_a_function_s_parameters_and_own_bindings_but_its_declared_and_nested_scopes_names() -> None:
     tree = ast.parse(
         "def outer(a, /, b, *rest, c, **more):\n"

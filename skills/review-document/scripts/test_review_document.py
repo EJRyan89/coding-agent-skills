@@ -1682,6 +1682,55 @@ class PullRequestTests(PipelineTestCase):
         self.assertNotIn("._x.docx", diffs[3], "the `._` document is never in its neighbour's review")
         self.assertIn("Retry forever.", diffs[4], "the Word document behind the header reaches its review")
 
+    def test_no_document_is_left_out_as_the_ds_store_finder_writes(self) -> None:
+        # A fixture walk leaves out a `.DS_Store` that is a regular file and opens with Finder's header. A document
+        # could hide behind that only if review-document wrote such a file into a fixture as one. It never does: a pull
+        # request's documents are kept by their suffix, which `.DS_Store` lacks, so `--document` cannot name one; and a
+        # loose file that opens with the header holds a NUL byte, so it is refused as not text before any fixture is
+        # written, while a `.DS_Store` without the header is text, reviewed in a fixture the walk keeps whole.
+        header = b"\x00\x00\x00\x01Bud1"
+        self.assertTrue(review_runtime.is_binary(header), "Finder's header reads as binary")
+        hidden = header + b"\n# Hidden\n\nRetry forever.\n"
+        files = [
+            changed("docs/doc.md", "added"),
+            changed("docs/.DS_Store", "added"),
+            changed("notes/.DS_Store", "added"),
+        ]
+        heads = {"docs/doc.md": QUEUE_PLAN, "docs/.DS_Store": hidden, "notes/.DS_Store": b"# Notes\n\nRetry forever.\n"}
+        lines = self.build_pull(StubGitHub([files], {MERGE_BASE: {}, HEAD: heads}))
+        added = "none the document is added in the pull request"
+        self.assertEqual(
+            [f"PULL octo-org/widgets#7 base {MERGE_BASE} head {HEAD}", *self.block(1, "docs/doc.md", added)], lines
+        )
+        self.output = self.root / "named"
+        code, lines = run_main(
+            "build",
+            "octo-org/widgets#7",
+            "--document",
+            "docs/.DS_Store",
+            "--output",
+            str(self.output),
+            github=StubGitHub([files], {MERGE_BASE: {}, HEAD: heads}).client(),
+        )
+        refused = "FAILED docs/.DS_Store is not a document octo-org/widgets#7 changes; name one of: docs/doc.md"
+        self.assertEqual((1, [refused]), (code, lines))
+
+        finder = self.root / "finder" / ".DS_Store"
+        finder.parent.mkdir()
+        finder.write_bytes(hidden)
+        code, lines = run_main("build", str(finder), "--output", str(self.root / "loose-finder"))
+        self.assertEqual(1, code)
+        self.assertTrue(lines[0].startswith(f"FAILED {finder} is not a text file, a Word document, or a PDF"), lines)
+        plain = self.root / "plain" / ".DS_Store"
+        plain.parent.mkdir()
+        plain.write_bytes(b"# Notes\n\nRetry forever.\n")
+        self.output = self.root / "loose-plain"
+        code, lines = run_main("build", str(plain), "--output", str(self.output))
+        self.assertEqual(0, code, lines)
+        (run,), _ = self.prepare_runs(self.output / "fixture")
+        diffs = [path.read_text(encoding="utf-8") for path in sorted((run / "work").glob("*.diff"))]
+        self.assertTrue(any(".DS_Store\n" in diff and "Retry forever." in diff for diff in diffs), diffs)
+
     def test_the_last_line_names_every_fixture_in_the_arguments_prepare_takes_as_printed(self) -> None:
         code, lines = run_main("build", "octo-org/widgets#7", "--output", str(self.output), github=self.stub().client())
         self.assertEqual(0, code, lines)

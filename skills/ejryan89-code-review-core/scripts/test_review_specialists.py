@@ -5663,15 +5663,22 @@ class CitedFindingTests(SpecialistFixture, unittest.TestCase):
 
     def test_a_cited_file_the_snapshot_cannot_give_as_it_lists_it_fails_the_check_itself(self) -> None:
         plan = self.written(self.cites({"path": "src/Other.cs", "line": 2}))
-        for failure in (RuntimeContractError("blob missing"), OSError("unreadable")):
+        # Each error's text names the path the reviewer wrote, as an operating system's or git's does; no refusal does.
+        for failure, why in (
+            (RuntimeContractError("no blob of src/Other.cs"), "the snapshot refused it"),
+            (PermissionError(13, "access refused", "src/Other.cs"), "access refused"),
+            (OSError("unreadable: src/Other.cs"), "OSError"),
+        ):
             with (
                 self.subTest(failure=failure),
                 mock.patch.object(rs, "cited_file", side_effect=failure),
-                self.assertRaisesRegex(
-                    rs.CitedFileError, "cites a path which could not be read from the source snapshot: "
-                ),
+                self.assertRaises(rs.CitedFileError) as raised,
             ):
                 rs.check(plan, self.source())
+            self.assertEqual(
+                f"csharp-review: finding 0 cites a path which could not be read from the source snapshot: {why}",
+                str(raised.exception),
+            )
         (self.root / "source" / "src" / "Other.cs").write_bytes(b"class Other {}\n")
         with self.assertRaisesRegex(rs.CitedFileError, "the snapshot refused it$") as raised:
             rs.check(plan, self.source())

@@ -1699,8 +1699,8 @@ def changed_skills(
 
 def changed_paths(root: Path, ref: str, client: GitClient = GIT) -> tuple[str, list[str]]:
     """The commit `ref` and HEAD share, and every path changed since it: committed, staged, unstaged, or untracked,
-    both sides of a rename, but an untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume, as
-    `working_tree_changes.changed_since` reads them."""
+    both sides of a rename, but an untracked AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume, or
+    `.DS_Store` Finder writes, as `working_tree_changes.changed_since` reads them."""
     base = output_line(client.output(["merge-base", ref, "HEAD"], directory=root))
     return base, [change.path for change in working_tree_changes.changed_since(client, root, base)]
 

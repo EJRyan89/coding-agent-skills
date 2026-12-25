@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -1026,11 +1027,26 @@ class CheckCommandTests(Repository):
                     (
                         1,
                         f"FAILED origin has more than one URL, {first} and {shown}, so which repository it names "
-                        "cannot be told; keep one with git remote set-url origin <url>",
+                        "cannot be told; keep one with git config --replace-all remote.origin.url <url>",
                     ),
                     (code, lines[-1]),
                     lines,
                 )
+
+    def test_the_command_a_refused_base_remote_names_leaves_one_url_and_the_check_goes_on(self) -> None:
+        # The command is run as printed, with the URL to keep in place of `<url>`.
+        first = git(self.root, "remote", "get-url", "origin")
+        self.title.write_text("fix: resolves #5\n", encoding="utf-8")
+        for second in ("https://github.com/Owner/Repo", first, f"{first}-fork"):
+            with self.subTest(second=second):
+                git(self.root, "config", "--add", "remote.origin.url", second)
+                failed = self.run_script("check", *self.files_arguments())[1][-1]
+                program, *arguments = shlex.split(failed.partition("; keep one with ")[2])
+                self.assertEqual(("git", "<url>"), (program, arguments.pop()))
+                git(self.root, *arguments, first)
+                self.assertEqual(first, git(self.root, "config", "--get-all", "remote.origin.url"))
+                lines = self.run_script("check", *self.files_arguments())[1]
+                self.assertEqual([], [line for line in lines if line.startswith("FAILED")])
 
     def test_a_base_remote_url_holding_credentials_is_named_with_them_redacted(self) -> None:
         # The FAILED line reaches the agent's transcript, so a token in a URL's userinfo is never printed.
@@ -1042,7 +1058,8 @@ class CheckCommandTests(Repository):
             (
                 1,
                 f"FAILED origin has more than one URL, {first} and https://<credentials>@github.com/Owner/Repo, so "
-                "which repository it names cannot be told; keep one with git remote set-url origin <url>",
+                "which repository it names cannot be told; "
+                "keep one with git config --replace-all remote.origin.url <url>",
             ),
             (code, lines[-1]),
             lines,

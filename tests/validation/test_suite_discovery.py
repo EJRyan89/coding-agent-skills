@@ -29,6 +29,7 @@ import file_presence
 import job_pool
 import suite_discovery
 import validation_support
+from dealing import deal
 from job_selection import name_patterns
 from suite_discovery import (
     MAXIMUM_SHARDS,
@@ -391,25 +392,73 @@ class SuiteDiscoveryFixtures(unittest.TestCase):
             jobs = suite_jobs([suite], {"test_costly.py": recorded}, root=Path(temporary))
             self.assertEqual(3, len(jobs))
 
-    def test_a_recorded_test_shares_a_shard_once_the_suite_outgrows_the_shard_cap(self) -> None:
+    def test_a_recorded_test_that_shares_a_shard_is_reported_with_the_step_that_parts_it(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             # Enough tests that the other shards each carry more than the recorded test's seconds.
             outgrown = 14 * MAXIMUM_SHARDS
-            for name, tests in (("tests/test_fits.py", 17), ("tests/test_outgrown.py", outgrown)):
+            # Twelve tests, one recorded at ten seconds, make two shards, and the other tests outweigh it on theirs.
+            for name, tests in (
+                ("tests/test_fits.py", 17),
+                ("tests/test_outgrown.py", outgrown),
+                ("tests/test_light.py", 12),
+            ):
                 body = "".join(f"    def test_{number}(self): pass\n" for number in range(tests))
                 # A helper is not a test, so it neither adds to the suite's cost nor joins a shard.
                 write_fixture_tree(
                     root, {name: f"import unittest\nclass T(unittest.TestCase):\n{body}    def run_x(self): pass\n"}
                 )
-            recorded = {"tests/test_fits.py": {"T::test_4": 13}, "tests/test_outgrown.py": {"T::test_4": 13}}
+            recorded = {
+                "tests/test_fits.py": {"T::test_4": 13},
+                "tests/test_outgrown.py": {"T::test_4": 13},
+                "tests/test_light.py": {"T::test_4": 10},
+            }
             self.assertEqual(
                 [
-                    "tests/test_outgrown.py deals T::test_4 onto a shard beside other tests, since the suite fills its "
-                    f"{MAXIMUM_SHARDS} shards; raise MAXIMUM_SHARDS or split the suite"
+                    "tests/test_outgrown.py deals T::test_4 onto a shard beside other tests. Split its slowest test, "
+                    "raise MAXIMUM_SHARDS, or move part of it to a suite of its own",
+                    "tests/test_light.py deals T::test_4 onto a shard beside other tests. Remove the test's recorded "
+                    "seconds, which are too few to give it a shard of its own",
                 ],
                 recorded_shard_problems(root, recorded),
             )
+
+    def test_the_advice_for_a_slow_process_is_chosen_by_what_decides_the_suite_s_shards(self) -> None:
+        split = "Split its slowest test"
+        move = "ove part of it to a suite of its own"
+        whole = f"M{move}, since no shard count splits a shell suite or a single test"
+        record = f"{split}, or record its seconds in RECORDED_TEST_SECONDS, which gives it a shard of its own"
+        apart = f"{split}, since each of its tests already runs on a shard of its own"
+        rows: tuple[tuple[str, int, dict[str, float], int, str], ...] = (
+            ("test_shell.sh", 0, {}, 1, whole),
+            ("test_shell.ps1", 0, {}, 1, whole),
+            ("test_single.py", 1, {}, 1, whole),
+            ("test_single.py", 1, {"test_0": 800}, 1, whole),
+            ("test_few.py", 5, {}, 1, record),
+            ("test_some.py", 40, {}, 5, record),
+            ("test_few.py", 5, {"test_0": 800}, 5, apart),
+            # Eighteen tests on eighteen shards: no cap adds one.
+            ("test_even.py", 18, {"test_0": 800}, 18, apart),
+            ("test_many.py", 200, {}, 18, f"{split}, raise MAXIMUM_SHARDS, or m{move}"),
+            # As many shards as tests would be thirty, so eighteen hold more than one test each.
+            ("test_thirty.py", 30, {"test_0": 800}, 18, f"{split}, raise MAXIMUM_SHARDS, or m{move}"),
+            # Its tests call for eighteen shards and no more, so a higher cap adds none.
+            ("test_brink.py", 144, {}, 18, record),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            for name, tests, recorded, shards, expected in rows:
+                with self.subTest(name=name, recorded=recorded):
+                    suite = Path(temporary) / name
+                    suite.write_text(
+                        "".join(f"def test_{number}() -> None: ...\n" for number in range(tests)), encoding="utf-8"
+                    )
+                    self.assertEqual(shards, shard_count(suite, recorded))
+                    self.assertEqual(expected, suite_discovery.shorter_process_advice(suite, recorded))
+                    if expected == record:
+                        # The step the advice names does what it says.
+                        names = [f"test_{number}" for number in range(tests)]
+                        dealt = deal(names, shard_count(suite, {"test_0": 100}), {"test_0": 100})
+                        self.assertEqual(1, list(dealt.values()).count(dealt["test_0"]))
 
     def test_recorded_seconds_must_name_a_suite_and_a_test_it_defines(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
