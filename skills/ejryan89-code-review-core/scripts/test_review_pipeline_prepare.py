@@ -863,8 +863,10 @@ def source_contract(run: str, role: str) -> str:
         "  Grep or Glob over SOURCE_ROOT:\n"
         f'  {PYTHON} -B "{script}" source-search --run "{run}" --role "{role}" -- \'<pattern>\'\n'
         "  Put the path or pattern between the single quotes as it is, on one line. In a pattern, write\n"
-        "  each single quote as . instead. Claude Code asks before running a command in which a $\n"
-        "  stands before a letter, even in single quotes, so write a dollar sign in a pattern as [$].\n"
+        "  . in place of each single quote, or of the whole bracket expression or escape that holds it.\n"
+        "  Claude Code asks before running a command in which a $ stands before a letter, even in\n"
+        "  single quotes, so write a dollar sign in a pattern as [$], with no backslash, or last in a\n"
+        "  longer bracket expression.\n"
     )
 
 
@@ -875,9 +877,11 @@ def search_contract(run: str, role: str) -> str:
         "- To search the code, run this command with an extended regular expression in place of\n"
         "  <pattern>, rather than Grep or Glob over SOURCE_ROOT, which a runtime may not give you:\n"
         f'  {PYTHON} -B "{script}" source-search --run "{run}" --role "{role}" -- \'<pattern>\'\n'
-        "  Put the pattern between the single quotes as it is, on one line, but write each single\n"
-        "  quote in it as . instead. Claude Code asks before running a command in which a $ stands\n"
-        "  before a letter, even in single quotes, so write a dollar sign in a pattern as [$].\n"
+        "  Put the pattern between the single quotes as it is, on one line, but write . in place of\n"
+        "  each single quote, or of the whole bracket expression or escape that holds it. Claude Code\n"
+        "  asks before running a command in which a $ stands before a letter, even in single quotes,\n"
+        "  so write a dollar sign in a pattern as [$], with no backslash, or last in a longer bracket\n"
+        "  expression.\n"
     )
 
 

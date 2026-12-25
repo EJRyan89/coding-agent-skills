@@ -2209,8 +2209,8 @@ class BashTests(GuardFixture):
         fetch, search = source_commands(self.run_directory, "csharp-review")
         remedies = {
             "path": "read it from the snapshot, which holds from the start every file whose path holds one",
-            "pattern": "write . in place of each, since source-search reads an extended regular expression, one line "
-            "at a time",
+            "pattern": "write . in place of each, or of the whole bracket expression or escape that holds it, since "
+            "source-search reads an extended regular expression, one line at a time",
         }
         names = {
             "\r": "a line break",
@@ -2243,8 +2243,11 @@ class BashTests(GuardFixture):
         # shells.
         self.claim()
         fetch, search = source_commands(self.run_directory, "csharp-review")
-        for command, step in ((fetch, "read it from the snapshot"), (search, "write . in place of each")):
-            for value in ("it's", "'", "''", "it'\"'\"'s", "it'\\''s"):
+        for command, step in (
+            (fetch, "read it from the snapshot"),
+            (search, "write . in place of each, or of the whole bracket"),
+        ):
+            for value in ("it's", "'", "''", "it'\"'\"'s", "it'\\''s", "[\"']x", "it\\'s"):
                 written = filled(command, value)
                 with self.subTest(command=written):
                     self.assert_denied(self.decide("Bash", command=written), f"with no single quote in it; {step}")
@@ -2655,6 +2658,28 @@ class BashTests(GuardFixture):
                     )
                     self.assertIsNone(guard.source_value(old))
 
+    def test_an_earlier_command_of_another_script_or_with_the_other_command_s_option_is_denied_as_no_command(
+        self,
+    ) -> None:
+        # Preparing the run again would help neither, so neither is told to.
+        self.claim()
+        fetch, search = (
+            command.rpartition(" -- ")[0] for command in source_commands(self.run_directory, "csharp-review")
+        )
+        other = str(guard.SOURCE_SCRIPT.with_name("review_post.py"))
+        for old in (
+            fetch.replace(str(guard.SOURCE_SCRIPT), other) + " --path='a'",
+            search.replace(str(guard.SOURCE_SCRIPT), other) + " --pattern='a'",
+            f"{fetch} --pattern='a'",
+            f"{search} --path='a'",
+        ):
+            with self.subTest(command=old):
+                self.assertEqual(
+                    "Code-review reviewer boundary: run no command except the self-check and source commands the "
+                    "prompt gives, exactly as written.",
+                    self.decide("Bash", command=old),
+                )
+
     def test_a_word_after_the_value_is_denied_so_argparse_never_reads_another_run_or_role(self) -> None:
         # argparse takes the last --run, --role, and option it reads, and an abbreviation of each, so any word after
         # the value could name another run or role than the one the guard checked.
@@ -2682,10 +2707,14 @@ class BashTests(GuardFixture):
         # [$], and a path, which has no other spelling, is left to that prompt.
         self.claim()
         fetch, search = source_commands(self.run_directory, "csharp-review")
-        for pattern in ("$HOME", "a$b", "print[ ]*$x", "${HOME}$Z"):
+        for pattern in ("$HOME", "a$b", "print[ ]*$x", "${HOME}$Z", "\\$HOME", "[$A-Z]HOME"):
             with self.subTest(pattern=pattern):
-                self.assert_denied(self.decide("Bash", command=filled(search, pattern)), "as [$]")
-        for pattern in ("print[ ]*[$]", "a$", "$(", "${x}", "$1", "[$]HOME"):
+                self.assert_denied(
+                    self.decide("Bash", command=filled(search, pattern)),
+                    "write each dollar sign in the pattern as [$], with no backslash, or last in a longer bracket "
+                    "expression",
+                )
+        for pattern in ("print[ ]*[$]", "a$", "$(", "${x}", "$1", "[$]HOME", "[A-Z$]HOME"):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(self.decide("Bash", command=filled(search, pattern)))
         self.assertIsNone(self.decide("Bash", command=filled(fetch, "app/routes/posts.$slug.tsx")))

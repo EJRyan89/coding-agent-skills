@@ -275,7 +275,8 @@ VALUE_BREAKS = frozenset({"'", *VALUE_BREAK_NAMES})
 # every path holding one, as review_snapshot's UPFRONT_CHARACTERS gives them, and a whole snapshot holds every file.
 VALUE_BREAK_REMEDIES = {
     "path": "read it from the snapshot, which holds from the start every file whose path holds one",
-    "pattern": "write . in place of each, since source-search reads an extended regular expression, one line at a time",
+    "pattern": "write . in place of each, or of the whole bracket expression or escape that holds it, since "
+    "source-search reads an extended regular expression, one line at a time",
 }
 # A dollar sign before a letter, which Claude Code asks about before it runs a granted command even inside single
 # quotes, so a headless review would deny it; a pattern writes a literal dollar sign as [$] instead.
@@ -1308,8 +1309,9 @@ def _check_bash(tool_input: dict[str, Any], cwd: Path, claim: Claim) -> None:
             )
         if name == "pattern" and DOLLAR_BEFORE_LETTER.search(value):
             raise Denied(
-                "write each dollar sign in the pattern as [$]: Claude Code asks before it runs a command in which a $ "
-                "stands before a letter, even in single quotes"
+                "write each dollar sign in the pattern as [$], with no backslash, or last in a longer bracket "
+                "expression: Claude Code asks before it runs a command in which a $ stands before a letter, even in "
+                "single quotes"
             )
         _check_own_run(match, cwd, claim, match.group("command"))
         if match.group("command") == "source-search":

@@ -1886,6 +1886,23 @@ class ShellValueTests(LazySnapshotFixture):
                     result = run_in_shell(shell, filled(search, pattern))
                     self.assertEqual((0, lines), (result.returncode, result.stdout.splitlines()), result.stderr)
 
+    def test_a_quote_or_dollar_sign_written_as_the_prompt_says_finds_the_text_that_holds_it(self) -> None:
+        # Inside a bracket expression or after a backslash, writing . or [$] for the character alone finds nothing.
+        _, search = review_source.source_commands(self.run_directory, "generic-review")
+        for wanted, alone, advised in (
+            ("it[\"']s a", 'it[".]s a', "it.s a"),
+            ("it\\'s a", "it\\.s a", "it.s a"),
+            ("= \\$HOME", "= \\[$]HOME", "= [$]HOME"),
+            ("= [$A-Z]HOME", "= [[$]A-Z]HOME", "= [A-Z$]HOME"),
+        ):
+            with self.subTest(wanted=wanted):
+                self.assertIsNotNone(review_guard.source_value(filled(search, advised)))
+                printed = [
+                    self.main("source-search", "--run", str(self.run_directory), "--role", "generic-review", "--", each)
+                    for each in (alone, advised)
+                ]
+                self.assertEqual([(0, "MATCHES 0"), (0, "MATCHES 1")], [(code, lines[-1]) for code, lines in printed])
+
     def test_each_shell_gives_the_fetch_a_path_holding_a_dollar_sign_as_written(self) -> None:
         fetch, _ = review_source.source_commands(self.run_directory, "generic-review")
         expected = f"SOURCE_FILE {self.source / 'src' / 'a $HOME.txt'}"
