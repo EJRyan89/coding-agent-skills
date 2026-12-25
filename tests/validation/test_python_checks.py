@@ -6283,6 +6283,20 @@ def test_output_split_policy_refuses_a_split_of_any_programs_output_but_at_its_l
         pytest.param('client.output(["grep", "-n", "pattern"])', True, id="grep"),
         pytest.param('client.output(["check-ignore", "--stdin"])', True, id="check-ignore"),
         pytest.param('client.output(["check-attr", "eol", "--", "a"])', True, id="check-attr"),
+        # git reads an abbreviation of a long option, and a short option in a bundle, as the option.
+        pytest.param('client.output(["status", "--porc"])', True, id="status --porc"),
+        pytest.param('client.output(["worktree", "list", "--porc"])', True, id="worktree list --porc"),
+        pytest.param('client.output(["status", "-sb"])', True, id="status -sb"),
+        pytest.param('client.output(["status", "-bs"])', True, id="status -bs"),
+        # git refuses a prefix two options share, as --sh and --sho for --short and --show-stash, which is read as a
+        # listing all the same and refused, which fails closed; --shor is the first prefix git reads as --short.
+        pytest.param('client.output(["status", "--sh"])', True, id="status --sh is ambiguous and refused anyway"),
+        pytest.param('client.output(["status", "--shor"])', True, id="status --shor"),
+        pytest.param('client.output(["diff", "--name-o", "main"])', True, id="diff --name-o"),
+        pytest.param('client.output(["log", "--nu", "main"])', True, id="log --nu"),
+        pytest.param('client.output(["show", "--ra", "HEAD"])', True, id="show --ra"),
+        # Read no further than an abbreviation, a later -z is not read, which fails closed.
+        pytest.param('client.output(["status", "--porc", "-z"])', True, id="status --porc before -z"),
         pytest.param('client.output(["diff-tree", "-z", "-r", "HEAD"])', False, id="diff-tree -z"),
         pytest.param('client.output(["worktree", "list", "--porcelain", "-z"])', False, id="worktree list -z"),
         pytest.param('client.output(["grep", "--null", "-n", "pattern"])', False, id="grep --null"),
@@ -6290,6 +6304,13 @@ def test_output_split_policy_refuses_a_split_of_any_programs_output_but_at_its_l
         pytest.param('client.run(["diff-index", "--quiet", "HEAD"])', False, id="diff-index --quiet is silent"),
         pytest.param('client.output(["worktree", "list"])', False, id="worktree list without --porcelain"),
         pytest.param('client.output(["log", "--stat", "main"])', False, id="log --stat"),
+        pytest.param('client.output(["status", "-b"])', False, id="status -b"),
+        pytest.param('client.output(["log", "-n5", "main"])', False, id="log -n5 holds no listing letter"),
+        pytest.param('client.output(["worktree", "add", "--detach", "x"])', False, id="worktree add --detach"),
+        pytest.param('client.output(["diff", "--no-renames", "main"])', False, id="diff --no-renames"),
+        pytest.param('client.output(["status", "--", "x"])', False, id="status --"),
+        # A stated limit: an option known only at run time is not read as one that lists names.
+        pytest.param('client.output(["status", *failure])', False, id="status given a run-time option"),
         pytest.param('failure(root, "grep", error)', False, id="a label beside an error is no grep"),
     ],
 )

@@ -4790,7 +4790,10 @@ GIT_SEPARATOR_ALLOWANCE = "GIT_SEPARATOR_ALLOWED"
 DIFF_NAME_OPTIONS = frozenset({"--name-only", "--name-status", "--raw", "--numstat"})
 # Each subcommand that lists names, with the options that make it list them; none means it always does, as the
 # plumbing diffs print raw output unless told otherwise, and grep, check-ignore, and check-attr print each path they
-# match. An option counts alone or with a value after =, as --porcelain=v2.
+# match. An option counts alone or with a value after =, as --porcelain=v2, and so does a long option that abbreviates
+# it, as --porc, and a bundle of short options that holds it, as -sb, since git reads each as the option. An option
+# known only at run time, as a starred value, is not read as one that lists names, a stated limit no repository code
+# meets.
 GIT_NAME_LISTINGS: dict[str, frozenset[str]] = {
     "check-attr": frozenset(),
     "check-ignore": frozenset(),
@@ -5117,7 +5120,24 @@ def _lists_names(command: str, options: list[str], silent: bool) -> bool:
     listing = GIT_NAME_LISTINGS.get(command)
     if listing is None or silent or (command in GIT_ARGUMENT_LISTINGS and not options):
         return False
-    return not listing or any(option.split("=", 1)[0] in listing for option in options)
+    return not listing or any(_may_name_listing(option, listing) for option in options)
+
+
+def _may_name_listing(option: str, listing: frozenset[str]) -> bool:
+    """Whether git may read a word as one of a listing's options: the option, alone or with a value after =, a long
+    option that abbreviates one, as `--porc` does `--porcelain`, or a bundle of short options that holds one, as `-sb`
+    holds `-s`. An option known only at run time is not read as one; in a call that lists names, _read_listing stops
+    at it."""
+    name = option.split("=", 1)[0]
+    if name in listing:
+        return True
+    if name.startswith("--"):
+        return len(name) > len("--") and any(known.startswith(name) for known in listing)
+    return (
+        name.startswith("-")
+        and len(name) > len("-s")
+        and any(len(known) == len("-s") and known[1] in name[1:] for known in listing)
+    )
 
 
 def _format_joint(text: str) -> str | None:
