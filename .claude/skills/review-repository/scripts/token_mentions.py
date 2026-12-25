@@ -48,7 +48,7 @@ It reads the diff through ejryan89-skill-core's unified_diff, as conditions.read
 snapshot holds each head at, since it reads no head: a diff with no copy reads nothing of the snapshot. A changed file
 whose path could name a file outside the snapshot, which the author writes, such as one holding `?` or `:`, is left
 out, and gets a `REFUSED <path>: a path that could name a file outside the snapshot, so no line it adds was read;
-judge it from the diff` line, first in the file, at most conditions.UNREAD_BYTES of them with an `OMITTED <n> more
+judge it from the diff` line, first in the file, at most unified_diff.UNREAD_BYTES of them with an `OMITTED <n> more
 files not read` line for the rest, counted toward MAX_FILE_BYTES; it opens the route as a mention does, so no file
 name keeps a line about the token from the reviewer.
 

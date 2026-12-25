@@ -416,6 +416,11 @@
         "passage": "A subagent's final message returns to the main conversation as its result, so its length is context the main conversation keeps."
       }
     ],
+    "unknown-fence": [
+      {
+        "decision": "A fence whose label the audit does not know may hold commands or not, so it is reported and never guessed at: the unknown fence decision in this source's docs/design.md."
+      }
+    ],
     "untrusted-after-contract": [
       {
         "page": "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices",

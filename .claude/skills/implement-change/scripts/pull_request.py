@@ -121,7 +121,7 @@ from remote_url import several_urls
 from text_lines import line_index, line_starts, output_lines, text_lines
 from type_check_roots import (
     JOB_PREFIX,
-    MYPY_PATH_PREFIX,
+    MYPY_PATH_REFUSAL,
     PYPROJECT,
     every_job_reasons,
     file_type_check_jobs,
@@ -477,9 +477,7 @@ def type_checks(git: GitClient, repository: Path, base: Base) -> list[str]:
     commit = fetched_base(git, repository, base)
     changed = changed_files(git, top, commit)
     strict = configured_paths(top, strict_type_check_areas, "[tool.validation] mypy-strict is not a list of paths")
-    imported = configured_paths(
-        top, imported_folders, f"[tool.mypy] mypy_path is not a list of paths starting {MYPY_PATH_PREFIX}"
-    )
+    imported = configured_paths(top, imported_folders, MYPY_PATH_REFUSAL)
     facts = [f"BASE {base} {commit}"]
     reasons = every_job_reasons(changed, imported)
     if reasons:

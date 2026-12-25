@@ -126,17 +126,17 @@ def test_a_run_json_whose_name_is_absent_for_a_moment_loads_after_short_waits(
     state = prepared_state()
     write_run(tmp_path, state)
     run_file = tmp_path / review_run.RUN_FILE
-    real_read_text = Path.read_text
+    real_open = Path.open
     absent: list[Path] = []
     waits: list[float] = []
 
-    def read_text(path: Path, *args: Any, **kwargs: Any) -> str:
+    def open_(path: Path, *args: Any, **kwargs: Any) -> Any:
         if path == run_file and len(absent) < 2:
             absent.append(path)
             raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
-        return real_read_text(path, *args, **kwargs)
+        return real_open(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(Path, "open", open_)
     monkeypatch.setattr(time, "sleep", waits.append)
     assert state == review_run.load_run(tmp_path)
     assert (waits, len(absent)) == ([0.01, 0.02], 2)

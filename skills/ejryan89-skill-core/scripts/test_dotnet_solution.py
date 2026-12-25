@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import override
+from typing import Any, override
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -17,6 +17,7 @@ import dotnet_solution
 from dotnet_solution import (
     SEARCH_SKIPPED_FOLDERS,
     FileRefused,
+    FileTooLarge,
     decode_text,
     entry_key,
     is_solution,
@@ -243,6 +244,62 @@ class BoundedReadTests(unittest.TestCase):
             with mock.patch.object(Path, "stat", return_value=small), self.assertRaises(FileRefused) as refused:
                 read_bounded(path)
             self.assertEqual(too_large, refused.exception.reason)
+
+    def test_a_caller_s_own_bound_is_read_to_one_byte_past_it_and_refused_as_too_large(self) -> None:
+        path = self.root / "Lib.csproj"
+        path.write_bytes(b"x" * 64)
+        too_large = "the file is larger than the reader's bound of 16 bytes, so it is not read"
+        self.assertEqual(b"x" * 64, read_bounded(path))
+        with self.assertRaises(FileTooLarge) as refused:
+            read_bounded(path, maximum_bytes=16)
+        too_large_refusal = refused.exception
+        self.assertEqual(
+            (path, too_large, None), (too_large_refusal.path, too_large_refusal.reason, too_large_refusal.error)
+        )
+        path.write_bytes(b"x" * 16)
+        self.assertEqual(b"x" * 16, read_bounded(path, maximum_bytes=16))
+        # A file whose status understates it, as one that grew after it, is read to one byte past the caller's bound.
+        path.write_bytes(b"x" * 64)
+        small = os.stat_result((stat.S_IFREG | 0o644, 0, 0, 1, 0, 0, 1, 0, 0, 0))
+        real_open = Path.open
+        sizes: list[int] = []
+
+        def opened(self: Path, *arguments: Any, **options: Any) -> Any:
+            stream = real_open(self, *arguments, **options)
+            real_read = stream.read
+
+            def read(size: int = -1) -> bytes:
+                data: bytes = real_read(size)
+                sizes.append(len(data))
+                return data
+
+            stream.read = read
+            return stream
+
+        with (
+            mock.patch.object(Path, "stat", return_value=small),
+            mock.patch.object(Path, "open", opened),
+            self.assertRaises(FileTooLarge),
+        ):
+            read_bounded(path, maximum_bytes=16)
+        self.assertEqual([17], sizes)
+
+    def test_the_size_refusal_is_a_file_refused_every_existing_catch_takes_and_the_others_are_not(self) -> None:
+        path = self.root / "Lib.csproj"
+        path.write_bytes(b"x" * 17)
+        caught: FileRefused | None = None
+        try:
+            read_bounded(path, maximum_bytes=16)
+        except FileRefused as refused:
+            caught = refused
+        assert caught is not None
+        self.assertIsInstance(caught, FileTooLarge)
+        self.assertEqual(f"{path} cannot be read: {caught.reason}", str(caught))
+        # A refusal for any other reason is not one, so a caller that maps the size refusal maps nothing else.
+        for other in (self.root, self.root / "Missing.sln"):
+            with self.subTest(path=other.name), self.assertRaises(FileRefused) as refused_other:
+                read_bounded(other, maximum_bytes=16)
+            self.assertNotIsInstance(refused_other.exception, FileTooLarge)
 
     def test_a_folder_a_missing_file_and_a_device_are_refused_as_an_os_error(self) -> None:
         refusals = [

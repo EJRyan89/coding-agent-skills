@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 import file_presence
 import job_pool
 import suite_discovery
+import type_check_roots
 import validation_support
 from dealing import deal
 from job_selection import name_patterns
@@ -2202,6 +2203,27 @@ class PytestRootPolicy(unittest.TestCase):
             self.assertIn(loaded, modules.imports(suite))
             self.assertNotIn(loaded, modules.imports(suite, by_path=False))
             self.assertEqual(([], []), suite_discovery.pytest_root_reading(root))
+
+    def test_the_mypy_path_folders_are_read_through_type_check_roots(self) -> None:
+        # An entry that does not start from the folder holding pyproject.toml, which the type-check runs refuse, is
+        # refused here too, rather than joined to the root as written; a pyproject.toml that sets no mypy_path, as a
+        # pytest-only one does, names no folder.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for text, expected in (
+                ('[tool.mypy]\nmypy_path = ["$MYPY_CONFIG_FILE_DIR/skills/a/scripts"]\n', [root / "skills/a/scripts"]),
+                ("[tool.ruff]\n", []),
+            ):
+                with self.subTest(text=text):
+                    (root / "pyproject.toml").write_text(text, encoding="utf-8")
+                    self.assertEqual(expected, suite_discovery.RepositoryModules(root).path_directories)
+            (root / "pyproject.toml").write_text(
+                '[tool.mypy]\nmypy_path = ["$MYPY_CONFIG_FILE_DIR/skills/a/scripts", "skills/b/scripts"]\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(type_check_roots.MypyPathRefused) as refused:
+                suite_discovery.RepositoryModules(root)
+            self.assertEqual(type_check_roots.MYPY_PATH_REFUSAL, str(refused.exception))
 
 
 class PytestScriptRootPolicy(unittest.TestCase):
