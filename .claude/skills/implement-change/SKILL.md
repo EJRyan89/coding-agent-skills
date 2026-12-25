@@ -136,5 +136,5 @@ Take these in order:
    python -B .claude/skills/implement-change/scripts/pull_request.py open --title-file "<title file>" --body-file "<body file>" --base "<base>"
    ```
 
-When a continuous integration leg fails, reproduce that leg as *Validation* says, fix it, and push. While the pull request is open, bring it current and handle a rejected push as *Pull requests* says. Do not merge.
+When a continuous integration leg fails, reproduce that leg as *Validation* says, fix it, and push. While the pull request is open, bring it current by merging its base, never by rebasing or force-pushing, and handle a rejected push as *Pull requests* says. Do not merge.
 
