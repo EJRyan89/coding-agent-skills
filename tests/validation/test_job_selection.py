@@ -1033,6 +1033,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "deployer/tools.py",
             "deploy.py",
             "skills/ejryan89-skill-core/scripts/pdf_tool.py",
+            "skills/ejryan89-skill-core/scripts/python_floor.py",
             "tests/validation/toolchain.py",
             "conftest.py",
             "pyproject.toml",
@@ -1061,6 +1062,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/validation/test_toolchain.py",
             "tests/validation/test_upgrade_notes.py",
             "tests/malformed_input/test_faults.py",
+            "tests/validation/test_entry_point_floor.py",
             ".claude/skills/review-repository/scripts/test_review_repository.py",
             "tests/ai-config/test_cross_skill_contracts.py",
             "tests/malformed_input/test_malformed_input.py",
@@ -1154,6 +1156,8 @@ class ChangedSelectionFixtures(unittest.TestCase):
             if fnmatch.fnmatchcase(relative(suite), "tests/malformed_input/test_faults*.py")
         }
         self.assertIn("tests/malformed_input/test_faults_missing.py", faults)
+        # The floor suite starts every entry point as a program too, under an older Python's version.
+        faults.add("tests/validation/test_entry_point_floor.py")
         files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
         suites = regression_suites()
         for paths in (
@@ -1195,6 +1199,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
             (["skills/ejryan89-skill-core/SKILL.md"], {rendering}),
             (["deployer/plan.py", "deploy-meta/dotnet-dependencies.json"], {rendering, bundles}),
             (["skills/ejryan89-skill-core/scripts/pdf_tool.py"], floors),
+            (["skills/ejryan89-skill-core/scripts/python_floor.py"], floors),
             (["tests/validation/toolchain.py"], floors),
             (["requirements/requirements-dev.in"], floors),
         ):

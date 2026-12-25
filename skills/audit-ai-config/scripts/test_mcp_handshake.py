@@ -22,9 +22,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import console
+
 import audit_ai_config
 import bounded_process
-import console
 import json_reader
 import mcp_handshake
 import nesting_depth

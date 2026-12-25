@@ -156,6 +156,12 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import contextlib
 import io
@@ -165,15 +171,12 @@ import re
 import secrets
 import shutil
 import subprocess
-import sys
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import bash_syntax
 import frontmatter
@@ -185,7 +188,6 @@ import search_boundary
 import whole_number
 import working_tree_changes
 from bounded_process import run_bounded, without_repository_variables
-from console import run_main
 from file_presence import is_present
 from flat_text import flat_text, reason_line
 from git_client import GitClient, GitError, output_line
@@ -699,7 +701,7 @@ class Listed:
 
 # What a line of a runtime's checks carries beside it: a RUNTIME line its outcome, a listing's line what the listing
 # showed, and any other line nothing.
-type Carried = Outcome | Listed | None
+Carried = Outcome | Listed | None
 
 
 @dataclass(frozen=True)

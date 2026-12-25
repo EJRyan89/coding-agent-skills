@@ -63,6 +63,8 @@ Exit status:
 
 from __future__ import annotations
 
+from console import run_main
+
 import argparse
 import contextlib
 import os
@@ -71,7 +73,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-from console import run_main
 from executable_locator import environment_path
 from flat_text import flat_text, prints_as_is, single_line
 from link_probe import is_link_or_junction

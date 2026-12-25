@@ -30,8 +30,9 @@ shipped skill's, which would make the cost audit's lookup by name ambiguous.
 
 It writes no scripts: validation requires a regression suite for any script under scripts/, so a stub would be
 a placeholder that lands untested. Given --skill-dep, it records the skill, with ejryan89-skill-core, in skill_deps and
-prints one SCRIPT_HEADER line for each line a script of the skill starts with: the line that puts ejryan89-skill-core on
-sys.path, then a sibling_scripts call for each other dependency.
+prints one SCRIPT_HEADER line for each line a script of the skill starts with, after `import sys` and `from pathlib
+import Path` and before its other imports: the line that puts ejryan89-skill-core on sys.path, the console import that
+checks the Python floor, then a sibling_scripts call for each other dependency.
 
 --root DIR scaffolds into another checkout of this repository, as the regression suite does. It refuses, as a usage
 error, a directory that does not hold source.json and .claude/skills, or that lies in a skills directory.
@@ -44,19 +45,21 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
-import shutil
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import argparse
+import shutil
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import atomic_file
 import file_presence
 import json_writer
 import runtime_support
-from console import run_main
 from skill_roots import SKILL_CORE, sibling_scripts
 
 from deployer import source as deploy_source
@@ -102,6 +105,8 @@ def default_allowed_tools(name: str) -> list[str]:
 # A script finds ejryan89-skill-core by this one fixed line, and every other sibling through ejryan89-skill-core's
 # lookup.
 SKILL_CORE_LINE = f'sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "{SKILL_CORE}" / "scripts"))'
+# The import that checks the Python floor, which a script makes before any other but those the line above needs.
+CONSOLE_LINE = "from console import run_main"
 
 
 class ScaffoldError(Exception):
@@ -168,12 +173,13 @@ def declared_dependencies(skill_deps: list[str]) -> list[str]:
 
 
 def script_header(skill_deps: list[str]) -> list[str]:
-    """The lines a script of a skill with these skill_deps starts with, after its imports; none without any."""
+    """The lines a script of a skill with these skill_deps starts with, after `import sys` and `from pathlib import
+    Path` and before its other imports, since its console import checks the Python floor; none without any."""
     if not skill_deps:
         return []
     siblings = [name for name in skill_deps if name != SKILL_CORE]
     lookups = [f'sys.path.insert(0, str(sibling_scripts("{name}")))' for name in siblings]
-    return [SKILL_CORE_LINE, *(["from skill_roots import sibling_scripts", *lookups] if siblings else [])]
+    return [SKILL_CORE_LINE, CONSOLE_LINE, *(["from skill_roots import sibling_scripts", *lookups] if siblings else [])]
 
 
 def metadata(

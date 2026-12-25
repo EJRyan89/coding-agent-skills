@@ -5,10 +5,15 @@ cannot encode all of it, so printing would raise UnicodeEncodeError. An entry po
 block is one call, `run_main(main)`, which sets UTF-8 output first and turns a failure `main` did not handle into a
 `FAILED` line instead of a traceback. A hook reads its event, which arrives as UTF-8, with `read_utf8_input`.
 
-deploy.py imports this module before its Python version check, so it keeps to a grammar Python 3.7 reads.
+Every entry point imports this module before anything else but the statement that puts ejryan89-skill-core on the
+path, and this module imports python_floor first, which refuses a Python older than the floor when it is imported, so
+an entry point started by an older Python refuses it here before it runs anything that needs a newer one; this module
+therefore keeps to the grammar tests/validation/entry_point_floor.py holds it to.
 """
 
 from __future__ import annotations
+
+import python_floor  # noqa: F401 - imported for its check of the Python floor, which must run before the imports below
 
 import io
 import sys

@@ -101,6 +101,15 @@ select = [
 # starts every suite as `python -B -m pytest`, whose assertion rewriting shows both sides of a failed `assert`. So S101
 # is off for tests/ and each skill's scripts/test_*.py suite, none of which a deployment ships, and stays on for every
 # module a deployment runs; tests/validation/python_checks.py pins these paths and that one rule.
+# The floor section sorts ejryan89-skill-core's console and python_floor above the standard library, since importing
+# either checks the Python floor, which must happen before an import an older Python may lack; see
+# tests/validation/entry_point_floor.py.
+[tool.ruff.lint.isort]
+section-order = ["future", "floor", "standard-library", "third-party", "first-party", "local-folder"]
+
+[tool.ruff.lint.isort.sections]
+floor = ["console", "python_floor"]
+
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["S101"]
 "skills/*/scripts/test_*.py" = ["S101"]

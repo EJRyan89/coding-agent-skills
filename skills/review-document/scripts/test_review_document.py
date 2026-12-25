@@ -37,6 +37,7 @@ from skill_roots import sibling_scripts
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
 import console
+
 import file_presence
 import folder_walk
 import json_reader

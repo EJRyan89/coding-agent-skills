@@ -77,22 +77,26 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import fnmatch
 import io
 import os
-import sys
 import time
 import unittest
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any, NamedTuple, NoReturn, TextIO, cast, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "validation"))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import duplication
+import entry_point_floor
 import exit_tables
 import file_presence
 import folded_ranges
@@ -122,7 +126,6 @@ import tree_readers
 import upgrade_notes
 import workarounds
 import workflows
-from console import run_main
 from dealing import shard_of
 from job_pool import (
     OUTPUT_LOCK,
@@ -164,6 +167,7 @@ INDIRECTION_ALLOWED = {
 # tests run in the pool as the regression suite beside it.
 POLICY_MODULES = (
     duplication,
+    entry_point_floor,
     exit_tables,
     folded_ranges,
     fsops_platform,

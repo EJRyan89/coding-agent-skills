@@ -25,15 +25,17 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
 import sys
 from pathlib import Path, PurePosixPath
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import argparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import atomic_file
-from console import run_main
 from file_presence import is_present
 
 from tools.checkout import ROOT_HELP, checkout_root

@@ -31,17 +31,19 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
-import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import argparse
+import os
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import atomic_file
 import frontmatter
-from console import run_main
 from file_presence import is_directory, is_present, listed
 from type_check_roots import REPOSITORY_SKILLS
 
