@@ -35,13 +35,14 @@ from skill_grants import (
     repository_tool_problems,
     root_option_problems,
     run_with,
+    runtime_wording_problems,
     skill_grant_problems,
     status_line_problems,
     suite_profile_word_problems,
     tool_grant_problems,
 )
 from skill_scripts import RESULTS_DOC, client_command_problems
-from validation_support import UnreadablePython, parse_python, write_fixture_tree
+from validation_support import VALIDATION_DOC, UnreadablePython, nothing_read, parse_python, write_fixture_tree
 
 # The allowance a script that starts the command a repository configures states, since its program is not the
 # script's to name.
@@ -70,8 +71,9 @@ class SkillGrantsFixtures(unittest.TestCase):
                 "authoritative workflow.\n"
                 "Run its commands from the repository root, the folder that holds `.agents` and `.claude`, and "
                 "resolve every relative path it names from there.\n"
-                "A command that writes a shim under `.agents` needs an approval to run outside Codex's sandbox, "
-                "which keeps `.agents` read-only.\n"
+                "On Codex, a command that reaches the network, or writes in `.agents`, in `.git`, or outside the "
+                'checkout and the temporary folder, needs an approval to run outside the sandbox: see "Network access" '
+                'and "Writing outside the workspace" in `docs/codex-support.md`.\n'
             )
             write(".claude/skills/good/SKILL.md", "---\nname: good\ndescription: Good.\n---\n\nBody.\n")
             write(
@@ -111,6 +113,11 @@ class SkillGrantsFixtures(unittest.TestCase):
             "unpaired": (json.dumps([f"Bash({own} *)"]), own),
             # gh acts outside the conversation, so it may keep prompting; tools/b.py is the repository's own.
             "ungranted": (twin, f'{own}\npython -B tools/b.py\ngh pr create --body-file "<file>"'),
+            # A skill's own script, and one a shipped skill holds, are the repository's as a tool is, and a grant that
+            # writes python covers no other spelling of it.
+            "ungranted-own-script": (twin, f"{own}\npython -B .claude/skills/ungranted-own-script/scripts/run.py"),
+            "ungranted-shipped-script": (twin, f"{own}\npython -B skills/core/scripts/run.py"),
+            "another-interpreter": (twin, f"{own}\npython3 -B tools/a.py"),
             "good": (twin, f'{own} "<skill>"'),
         }
         with tempfile.TemporaryDirectory() as temporary:
@@ -126,10 +133,25 @@ class SkillGrantsFixtures(unittest.TestCase):
             )
             self.assertEqual(
                 [
+                    *(
+                        f".claude/skills/another-interpreter/SKILL.md:8 no {shell} grant covers python3 -B tools/a.py; "
+                        f"see {GRANTS_DOC}"
+                        for shell in ("Bash", "PowerShell")
+                    ),
                     f".claude/skills/bare/SKILL.md grants Bash for every command; see {GRANTS_DOC}",
                     f".claude/skills/ungranted/SKILL.md:8 no Bash grant covers python -B tools/b.py; see {GRANTS_DOC}",
                     ".claude/skills/ungranted/SKILL.md:8 no PowerShell grant covers python -B tools/b.py; "
                     f"see {GRANTS_DOC}",
+                    *(
+                        f".claude/skills/ungranted-own-script/SKILL.md:8 no {shell} grant covers python -B "
+                        f".claude/skills/ungranted-own-script/scripts/run.py; see {GRANTS_DOC}"
+                        for shell in ("Bash", "PowerShell")
+                    ),
+                    *(
+                        f".claude/skills/ungranted-shipped-script/SKILL.md:8 no {shell} grant covers python -B "
+                        f"skills/core/scripts/run.py; see {GRANTS_DOC}"
+                        for shell in ("Bash", "PowerShell")
+                    ),
                     f".claude/skills/unpaired/SKILL.md grants Bash({own} *) in one shell only; see {GRANTS_DOC}",
                 ],
                 skill_grant_problems(root, repository_skill_files(root), skill_grants.runs_repository_script),
@@ -408,6 +430,45 @@ class SkillGrantsFixtures(unittest.TestCase):
             ],
             found,
         )
+
+    def test_wording_policy_refuses_a_start_only_some_runtimes_read(self) -> None:
+        start = 'write "start `{0}`", which every runtime can follow'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "skills/review/SKILL.md": "Type `/review` or call the `Skill` tool.\n",
+                    ".claude/skills/local/SKILL.md": (
+                        "---\nname: local\n---\n\nRun `/review --canary <pull>`, then type `/local`.\n"
+                        "Invoke it through the `Skill` tool.\n"
+                        # A runtime's own command, a path, a skill this source does not hold, and a skill's bare name.
+                        "Type `/plan`, read `/review/SKILL.md`, type `/other` or `/reviewer`, then start `review`.\n"
+                        "\n```text\nThe session ran `/review` through the `Skill` tool.\n```\n"
+                    ),
+                    ".claude/skills/local/references/steps.md": "Type `/review`.\n",
+                    "docs/skills.md": "Type `/review`.\n",
+                },
+            )
+            self.assertEqual(
+                [
+                    f".claude/skills/local/SKILL.md:5 starts review as `/review`; {start.format('review')}; "
+                    f"see {VALIDATION_DOC}",
+                    f".claude/skills/local/SKILL.md:5 starts local as `/local`; {start.format('local')}; "
+                    f"see {VALIDATION_DOC}",
+                    f".claude/skills/local/SKILL.md:6 names Claude Code's `Skill` tool; {start.format('<name>')}; "
+                    f"see {VALIDATION_DOC}",
+                    f".claude/skills/local/references/steps.md:1 starts review as `/review`; "
+                    f"{start.format('review')}; see {VALIDATION_DOC}",
+                ],
+                runtime_wording_problems(root),
+            )
+
+    def test_wording_policy_cannot_pass_when_it_reads_no_repository_skill(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(root, {"skills/review/SKILL.md": "Type `/review`.\n"})
+            self.assertEqual([nothing_read("repository skill's Markdown", "code span")], runtime_wording_problems(root))
 
     def test_description_policy_holds_repository_skills(self) -> None:
         descriptions = {
@@ -1803,7 +1864,10 @@ def test_an_unread_grant_naming_a_tool_by_no_plain_path_is_refused(
         pytest.param("python -Q tools/b.py", True, id="an option this cannot read, failing closed"),
         pytest.param("python -c pass", False, id="-c"),
         pytest.param("python -m pytest tests/b.py", False, id="-m starts another module"),
-        pytest.param("python -B scripts/b.py", False, id="a script outside tools and tests"),
+        pytest.param("python -B .claude/skills/a/scripts/b.py", True, id="a repository skill's script"),
+        pytest.param("python3 -B .claude\\skills\\a\\scripts\\b.py", True, id="that script by backslashes"),
+        pytest.param("python -B skills/a/scripts/b.py", True, id="a shipped skill's script"),
+        pytest.param("python -B scripts/b.py", False, id="a script outside the repository's folders of them"),
         pytest.param("gh pr view", False, id="not Python"),
         pytest.param("env python -B tools/b.py", False, id="a wrapper, a stated limit that fails safe"),
         pytest.param("uv run python tools/b.py", False, id="a runner, a stated limit that fails safe"),

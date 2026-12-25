@@ -11,24 +11,23 @@ allowed-tools: ["Bash(python -B .claude/skills/audit-repository/scripts/audit_re
 
 # Audit the repository
 
-Each release is audited before its tag and after it, as "Before tagging" and "After tagging" in `docs/releasing.md` require. `.claude/skills/audit-repository/scripts/audit_repository.py` does every deterministic step and prints one fact per line; its docstring lists every line. Your part is starting the readers, confirming what they report, and filing it once the user agrees.
+Each release is audited before its tag and after it, as "Before tagging" and "After tagging" in `docs/releasing.md` require. `.claude/skills/audit-repository/scripts/audit_repository.py` does every deterministic step and prints one fact per line. Your part is starting the readers, confirming what they report, and filing it once the user agrees.
 
 ## 1. Choose the audit
 
 - **release**, before tagging: every file changed since the last release, the highest `vX.Y.Z` tag `HEAD` holds.
 - **twins**, before tagging: every fix merged since the last release, the ones merge trains landed included. Readers judge which are twins, sites that still do what the fix stopped doing, and group them by pattern.
-- **rotation**, after tagging: the one area the rotation record shows read whole least recently, with the issues the next milestone carries. It holds nothing and feeds the next milestone.
-- **guidance**, after tagging: the published guidance of each runtime the deployer supports, and of Python, page by page as `.claude/skills/audit-repository/references/guidance.json` lists them, against the files that state facts about that runtime, the provenance files of `audit-skill` and `audit-ai-config` among them. It holds nothing and feeds the next milestone.
+- **rotation**, after tagging: the one area the rotation record shows read whole least recently, with the issues the next milestone carries.
+- **guidance**, after tagging: the published guidance of each runtime the deployer supports, and of Python, page by page as `.claude/skills/audit-repository/references/guidance.json` lists them, against the files that state facts about that runtime, the provenance files of `audit-skill` and `audit-ai-config` among them.
+
+The two after tagging hold no release: what they find feeds the next milestone.
 
 ## 2. Run the script
 
 From a worktree on the commit being audited, `origin/main` before a tag, never the hub, since `--record` writes files the hub must keep unchanged, run the mode you chose:
 
 ```bash
-python -B .claude/skills/audit-repository/scripts/audit_repository.py release
-python -B .claude/skills/audit-repository/scripts/audit_repository.py twins
-python -B .claude/skills/audit-repository/scripts/audit_repository.py rotation
-python -B .claude/skills/audit-repository/scripts/audit_repository.py guidance
+python -B .claude/skills/audit-repository/scripts/audit_repository.py '<mode>'
 ```
 
 Add `--since '<ref>'` to `release` or `twins` to start from another base. Keep these lines for the later steps:
@@ -48,7 +47,7 @@ A `FAILED` line is the last line and names its own reason, what stopped the run.
 
 ## 3. Start one reader per brief
 
-Start one read-only reader per `BRIEF` line, all at once: in Claude Code a subagent that cannot edit, such as the `Plan` type, which can also fetch the pages a guidance brief names; elsewhere a separate read-only session. Give each this prompt: `Read <file> and follow it.`
+Start one subagent per `BRIEF` line, all at once, of a type that cannot edit where the runtime has one. A guidance brief's must be able to fetch the pages it names, as Claude Code's `Plan` type can. Give each this prompt: `Read <file> and follow it.`
 
 ## 4. Confirm before filing
 
@@ -81,13 +80,13 @@ python -B .claude/skills/audit-repository/scripts/audit_repository.py rotation -
 
 `RECORDED <tag> <area> <date>` confirms the entry it appended to `.claude/skills/audit-repository/references/rotation.json`. If the write fails, the `FAILED` line says the record is unchanged and names any copy left beside it to delete; fix the cause and run the command again.
 
-After a guidance audit, record the tag the same way, in the same kind of pull request, which also gives each moved page its new address in `.claude/skills/audit-repository/references/guidance.json` and moves each of its changelogs' `read_through` to the latest release whose entries the readers read; `RECORDED_PAGES <tag> <count>` confirms the pages the tag was appended to:
+After a guidance audit, record the tag the same way, in the same kind of pull request, which also gives each moved page its new address in that audit's `guidance.json` and moves each of its changelogs' `read_through` to the latest release whose entries the readers read; `RECORDED_PAGES <tag> <count>` confirms the pages the tag was appended to:
 
 ```bash
 python -B .claude/skills/audit-repository/scripts/audit_repository.py guidance --record '<tag>'
 ```
 
-When each audit's findings are filed, delete its briefs directory, the one its `BRIEFS` line named. `REMOVED "<directory>"` confirms it:
+When each audit's findings are filed, delete the directory its `BRIEFS` line named. `REMOVED "<directory>"` confirms it:
 
 ```bash
 python -B .claude/skills/audit-repository/scripts/audit_repository.py remove-briefs '<directory>'

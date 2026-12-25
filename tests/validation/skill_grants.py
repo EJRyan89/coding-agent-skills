@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath
 import file_presence
 import frontmatter
 from executable_locator import program_name
+from markdown_sections import prose_code_spans
 from module_closure import imported_names
 from python_command_line import (
     INTERPRETER_JOINED_VALUES,
@@ -39,9 +40,11 @@ from skill_scripts import (
     prime,
     shell_program_names,
 )
+from text_lines import text_lines
 from validation_support import (
     REPOSITORY_ROOT,
     REPOSITORY_SKILLS,
+    VALIDATION_DOC,
     UnreadablePython,
     import_aliases,
     nothing_read,
@@ -93,10 +96,11 @@ SUITE_PROFILE_COPIES = "references/suite-profile"
 # A fence command that runs the skill's own scripts, which its grants must cover: a shipped skill names them through
 # its directory, and a repository skill runs the repository's tools and tests from the working tree.
 OWN_SCRIPT_COMMAND = re.compile(r"\$\{CLAUDE_SKILL_DIR\}")
-# The folders whose Python a repository skill runs as the repository's own, by its path or as a module.
 # The folder whose scripts a grant names one by one, each as tools/<name>.py.
 TOOLS_FOLDER = "tools"
-REPOSITORY_SCRIPT_FOLDERS = (TOOLS_FOLDER, "tests")
+# The top folders whose Python a repository skill runs as the repository's own, by its path or as a module: the tools,
+# the tests, the shipped skills' scripts, and, under .claude, the repository skills' own.
+REPOSITORY_SCRIPT_FOLDERS = (TOOLS_FOLDER, "tests", "skills", ".claude")
 # The Windows launcher, which takes a version selector, as -3 or -3.11-64, before Python's own options.
 LAUNCHER = "py"
 # A repository tool a grant runs, and the option that points the tool at another directory than the checkout it runs
@@ -625,8 +629,9 @@ def _in_folders(path: str, folders: Sequence[str]) -> bool:
 
 
 def runs_repository_script(command: str) -> bool:
-    """Whether a repository skill's command runs the repository's own Python, a script or a module below tools/ or
-    tests/, as python_start reads its words, or a path no plain repository path is, which may lead there; one whose
+    """Whether a repository skill's command runs the repository's own Python, a script or a module below a folder
+    REPOSITORY_SCRIPT_FOLDERS names, its own scripts among them, as python_start reads its words, or a path no plain
+    repository path is, which may lead there; one whose
     options python_start stops at runs it when a later word names such a path, which fails closed. A stated limit no
     skill's Markdown writes: a command whose program is not Python, as env python -B tools/x.py or uv run python
     tools/x.py, is not read as running the repository's Python, so it gets no UNGRANTED line; the session then asks
@@ -926,6 +931,41 @@ def description_problems(root: Path, skill_files: list[Path]) -> list[str]:
     return problems
 
 
+# A code span that starts a skill as a user types it in Claude Code and Copilot CLI, and Claude Code's tool for it.
+TYPED_START = re.compile(r"/([\w-]+)(?:\s|$)")
+SKILL_TOOL = "Skill"
+
+
+def runtime_wording_problems(root: Path) -> list[str]:
+    """Report each code span in a repository skill's Markdown that starts a skill this source holds in a form some
+    runtimes do not read: `/<name>`, which Codex does not, and Claude Code's `Skill` tool.
+
+    Limits: a span that describes what a Claude Code session did, rather than telling the agent what to do, is refused
+    too, since the text alone does not say which it is; name the skill without the slash there. A code block, such as
+    a quoted transcript, is not read, nor is text outside a code span. User documentation, which gives each runtime's
+    own form, is not read."""
+    files = file_presence.matching(root / REPOSITORY_SKILLS, "*/**/*.md")
+    if not files:
+        return [nothing_read("repository skill's Markdown", "code span")]
+    held = {*skills_by_name(root), *(path.parent.name for path in repository_skill_files(root))}
+    problems: list[str] = []
+    for path in files:
+        lines = text_lines(path.read_text(encoding="utf-8"))
+        for index, span in prose_code_spans(lines):
+            typed = TYPED_START.match(span)
+            if typed is not None and typed[1] in held:
+                found, name = f"starts {typed[1]} as `/{typed[1]}`", typed[1]
+            elif span == SKILL_TOOL:
+                found, name = f"names Claude Code's `{SKILL_TOOL}` tool", "<name>"
+            else:
+                continue
+            problems.append(
+                f'{path.relative_to(root).as_posix()}:{index + 1} {found}; write "start `{name}`", which every '
+                f"runtime can follow; see {VALIDATION_DOC}"
+            )
+    return problems
+
+
 class SkillGrantsPolicies(unittest.TestCase):
     def test_skill_reference_matches_the_skills(self) -> None:
         # docs/skills.md is generated from each skill's frontmatter and metadata, so a skill change that does not
@@ -959,6 +999,10 @@ class SkillGrantsPolicies(unittest.TestCase):
         self.assertEqual([], output_placeholder_problems(REPOSITORY_ROOT, REPOSITORY_SKILLS))
         self.assertEqual([], skill_grant_problems(REPOSITORY_ROOT, skills, runs_repository_script))
         self.assertEqual([], description_problems(REPOSITORY_ROOT, skills))
+
+    def test_repository_skills_start_a_skill_in_words_every_runtime_can_follow(self) -> None:
+        # Codex and Copilot CLI follow these files through the shims, and neither has Claude Code's Skill tool.
+        self.assertEqual([], runtime_wording_problems(REPOSITORY_ROOT))
 
     def test_repository_tool_grants_cover_no_root_option_outside_a_checkout(self) -> None:
         # A tool's --root redirects every write it makes, so a grant whose * covers it must find the tool refusing a
