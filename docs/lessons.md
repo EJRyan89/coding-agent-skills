@@ -181,7 +181,8 @@ or removed fails validation until its pattern follows it.
 - **Use:** `conditions:snapshot_exclusions`, `conditions:snapshot_held`
 - **Guard:** `.claude/skills/review-repository/scripts/test_review_repository.py::SnapshotTests::test_a_changed_script_the_snapshot_excludes_opens_the_route_with_its_reason_and_the_rest_still_run`,
   `.claude/skills/review-repository/scripts/test_untested_functions.py::ConditionTests::test_a_changed_script_the_snapshot_records_as_excluded_opens_the_route_for_review_from_the_diff`,
-  `.claude/skills/review-repository/scripts/test_review_repository.py::SnapshotTests::test_a_changed_script_and_its_suite_in_an_agent_folder_are_read_where_the_snapshot_holds_them`
+  `.claude/skills/review-repository/scripts/test_review_repository.py::SnapshotTests::test_a_changed_script_and_its_suite_in_an_agent_folder_are_read_where_the_snapshot_holds_them`,
+  `skills/audit-skill/scripts/test_review_input.py::FolderTests::test_a_skill_file_whose_path_the_diff_reader_refuses_opens_the_route_naming_it`
 - **Search for:** `rg -n "\.(is_file|exists)\(\)" .claude/skills/review-repository/scripts`, a condition testing a
   snapshot path without `snapshot_exclusions`; a glob over the snapshot for paths its exclusions always leave out, such
   as an instruction or settings file under `.claude/`; a read of a code file kept in an agent folder, such as a

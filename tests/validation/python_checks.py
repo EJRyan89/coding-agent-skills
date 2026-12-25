@@ -4077,13 +4077,16 @@ def ctypes_declaration_problems(root: Path, files: list[Path]) -> list[str]:
 # A process runner returns a result whose exit status its caller must judge, so a call of one is never a bare
 # expression statement, which would read a failure as success. The runners are ejryan89-skill-core's run_bounded, the
 # deployer's run_tool, validation's program_output, and GitClient.run; GitClient.output and every GitHubClient
-# method raise on a failure, so they are not among them. A call that is deliberately fire-and-forget states why in a
-# module-level RESULT_DISCARD_ALLOWED = {scope: reason}.
+# method raise on a failure, so they are not among them. A diff reader returns the files it read and the paths it
+# refused, which the pull request's author chose, so a caller that drops the second reads a refused change as none. A
+# result deliberately dropped states why in a module-level RESULT_DISCARD_ALLOWED = {scope: reason}. A stated limit: a
+# reader's result held whole under one name, or its refused paths bound to a name nothing reads, is not followed.
 RESULT_RUNNERS = (
     "bounded_process.run_bounded",
     "platform_support.run_tool",
     "job_pool.program_output",
 )
+DIFF_READERS = ("unified_diff.read_files", "conditions.read_files")
 RESULT_CLIENT = "git_client.GitClient"
 RESULT_CLIENT_METHOD = "run"
 RESULT_DISCARD_ALLOWANCE = "RESULT_DISCARD_ALLOWED"
@@ -4224,9 +4227,23 @@ def _discarded_runner(call: ast.Call, resolver: CallableResolver, clients: _GitC
     return None
 
 
+def _dropped_refusals(node: ast.AST, resolver: CallableResolver) -> str | None:
+    """The diff reader whose refused paths `node` drops: called bare, unpacked into a second name that opens with `_`,
+    or read at index 0; None for any other node."""
+    match node:
+        case ast.Assign(targets=[ast.Tuple(elts=[_, ast.Name(id=second)])], value=ast.Call() as call):
+            dropped = second.startswith("_")
+        case ast.Expr(value=ast.Call() as call) | ast.Subscript(value=ast.Call() as call, slice=ast.Constant(value=0)):
+            dropped = True
+        case _:
+            return None
+    called = resolver.name(call.func)
+    return next((reader for reader in DIFF_READERS if dropped and resolves_to(called, reader)), None)
+
+
 def discarded_result_problems(root: Path, files: list[Path]) -> list[str]:
-    """Each expression statement that discards a process runner's result, which no RESULT_DISCARD_ALLOWED entry
-    sanctions."""
+    """Each expression statement that discards a process runner's result, and each drop of a diff reader's refused
+    paths, which no RESULT_DISCARD_ALLOWED entry sanctions."""
     problems: list[str] = []
     trees = [(name, tree) for _, name, tree in python_trees(claim_files(root, files), root, problems)]
     classes = git_client_classes(trees)
@@ -4244,6 +4261,16 @@ def discarded_result_problems(root: Path, files: list[Path]) -> list[str]:
             if isinstance(node, ast.Expr)
             and isinstance(node.value, ast.Call)
             and (runner := _discarded_runner(node.value, resolver, clients))
+        ]
+        found += [
+            (
+                node.lineno,
+                scope,
+                f"drops the paths {reader} refused, which the caller must report; read them, or state why in "
+                f"{RESULT_DISCARD_ALLOWANCE}",
+            )
+            for node, scope in scoped_nodes(tree.body)
+            if isinstance(node, ast.stmt | ast.expr) and (reader := _dropped_refusals(node, resolver))
         ]
         problems += sanctioned_problems(name, tree, RESULT_DISCARD_ALLOWANCE, found)
     return problems
