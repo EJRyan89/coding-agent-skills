@@ -2645,7 +2645,7 @@ class SkillAuditFileTests(SuiteConditionFixture):
 
     def given(self, ready: dict[str, Any]) -> list[str]:
         self.assertIn("skill-audit", [role["id"] for role in ready["roles"]], "the route is open")
-        given = (ready["run"] / "work" / "skill-audit.condition.txt").read_bytes().decode("utf-8")
+        given: str = (ready["run"] / "work" / "skill-audit.condition.txt").read_bytes().decode("utf-8")
         return given.removesuffix("\n").split("\n")
 
     def test_refused_paths_keep_the_skill_audit_route_open_each_one_quoted_line_within_the_bound(self) -> None:
