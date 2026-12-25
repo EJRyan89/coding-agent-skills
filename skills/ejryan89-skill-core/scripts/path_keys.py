@@ -37,7 +37,8 @@ anything opens the path; with `resolve`, every link is followed first, so a path
 the rewriting Windows' own path parsing adds, such as dropping a name's trailing dots and spaces, so a check that must
 judge exactly the path it was given, as the reviewer guard does, compares that.
 
-`name_key` is the form a single name is compared in within a directory, and `same_parts` compares two paths' parts as
+`name_key` is the form a single name is compared in within a directory, `name_matches` matches a name a listing of
+a directory gives against a glob pattern as that directory compares names, and `same_parts` compares two paths' parts as
 written, folded as the directories of the second, trusted path compare them, which `path_containment.within` and the
 reviewer guard's exact-spelling match use so that the path being judged is never itself asked. `same_parts` folds only
 ASCII letters by itself, which the probe in `folds_case` has shown the directory folds; two parts that differ in the
@@ -54,6 +55,7 @@ the Kelvin sign apart from `K`, which a key merges, as APFS, comparing names in 
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import stat
 import string
@@ -135,6 +137,18 @@ def name_key(name: str, directory: str | os.PathLike[str] | None = None) -> str:
     if directory is not None:
         return fold(name, folds_case(directory))
     return unicodedata.normalize("NFC", unicodedata.normalize("NFD", name).casefold())
+
+
+def name_matches(name: str, pattern: str, directory: str | os.PathLike[str]) -> bool:
+    """Whether `name`, an entry a listing of `directory` gives, matches the glob `pattern` of one name, `*`, `?`, and
+    `[...]` as `fnmatch.fnmatchcase` reads them, compared as the directory's file system compares names: both folded
+    one letter to one letter by `fold` where `folds_case` says it folds case, and both as written where it does not,
+    composed to NFC either way. So `*.md` matches `Notes.MD` on NTFS and on macOS's default APFS, and only `Notes.md`
+    on a case-sensitive file system, whatever the platform; `fnmatch.fnmatch`, which folds through
+    `os.path.normcase`, folds on Windows alone. A pattern of names a program of this repository writes itself is
+    matched with `fnmatch.fnmatchcase` instead, which answers the same on every machine."""
+    folds = folds_case(directory)
+    return fnmatch.fnmatchcase(fold(name, folds), fold(pattern, folds))
 
 
 def opens_as(path: Path, name: str) -> bool:

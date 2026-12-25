@@ -524,6 +524,31 @@ class MatchingTests(unittest.TestCase):
         if not path_keys.folds_case(folder):
             self.assertEqual(sorted([kelvin, "K.dll"]), held)
 
+    def test_a_name_in_another_case_matches_where_its_folder_s_file_system_folds_case_whatever_the_platform(
+        self,
+    ) -> None:
+        # Path.glob and fnmatch fold case on Windows alone; a folder's own file system decides instead, so NTFS and
+        # macOS's default APFS match Notes.MD for *.md and a case-sensitive file system does not. Each folder of a
+        # pattern is asked of the names it lists: here only the folder holding the files gives the answer named, and
+        # every other folder the opposite one.
+        folder = self.root / "notes"
+        folder.mkdir()
+        (folder / "Notes.MD").write_text("", encoding="utf-8")
+        (folder / "plain.md").write_text("", encoding="utf-8")
+        for folds, expected in ((True, ["Notes.MD", "plain.md"]), (False, ["plain.md"])):
+            with (
+                self.subTest(folds=folds),
+                mock.patch.dict(path_keys._FOLDS_CASE, clear=True),
+                mock.patch.object(
+                    path_keys,
+                    "_asked_folds_case",
+                    side_effect=lambda directory, folds=folds: folds if Path(directory).name == "notes" else not folds,
+                ),
+            ):
+                self.assertEqual(expected, [path.name for path in matching(folder, "*.md")])
+                self.assertEqual(expected, [path.name for path in matching(self.root, "notes/*.md")])
+                self.assertEqual(expected, [path.name for path in matching(self.root, "**/notes/*.md")])
+
     def test_nothing_at_the_folder_matches_nothing_and_something_else_is_refused(self) -> None:
         self.assertEqual([], matching(self.root / "missing", "*"))
         self.assertEqual([], matching(self.root / "a.py" / "below", "*"))
@@ -878,6 +903,25 @@ class SidecarTests(unittest.TestCase):
         self.plant("own/.DS_Store", b"my own notes, long enough to hold a header\n")
         self.assertEqual(["own/.DS_Store"], self.names(file_presence.listed(self.root / "own")))
         self.assertEqual(["own/.DS_Store"], self.names(matching(self.root, "**/.DS_Store")))
+
+    def test_a_pattern_in_another_case_matches_no_system_file_where_the_folder_folds_case(self) -> None:
+        # `matching` compares a name as its folder's file system does, so where it folds case `.ds_store` and
+        # `._note.MD` match the entries `.DS_Store` and `._NOTE.md`; the system's files are left out before any name is
+        # compared, so a pattern reaches only the store and the `._` entry `listed` gives, whichever way names compare.
+        self.plant("note.md", b"text\n")
+        self.plant("._note.md")
+        self.plant(".DS_Store", b"\x00\x00\x00\x01Bud1" + b"\x00" * 16)
+        self.plant("own/.DS_Store", b"my own notes, long enough to hold a header\n")
+        self.plant("own/._NOTE.md")
+        for folds, store, sidecar in ((True, ["own/.DS_Store"], ["own/._NOTE.md"]), (False, [], [])):
+            with (
+                self.subTest(folds=folds),
+                mock.patch.dict(path_keys._FOLDS_CASE, clear=True),
+                mock.patch.object(path_keys, "_asked_folds_case", return_value=folds),
+            ):
+                self.assertEqual(["note.md", "own"], self.names(file_presence.listed(self.root)))
+                self.assertEqual(store, self.names(matching(self.root, "**/.ds_store")))
+                self.assertEqual(sidecar, self.names(matching(self.root, "**/._note.MD")))
 
     def test_a_ds_store_whose_metadata_cannot_be_read_is_listed_and_matched(self) -> None:
         # Finder's header, written out rather than taken from ds_store, so only the raised metadata read keeps it.

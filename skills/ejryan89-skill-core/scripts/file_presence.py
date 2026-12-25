@@ -44,7 +44,6 @@ and `os.path.lexists` on a `ValueError` too, so none of them is called here. Onl
 from __future__ import annotations
 
 import errno
-import fnmatch
 import os
 import stat
 from collections.abc import Callable, Iterable
@@ -53,6 +52,7 @@ from pathlib import Path, PureWindowsPath
 import apple_double
 import ds_store
 import folder_walk
+import path_keys
 from device_names import is_reserved_device_name
 from path_containment import resolved_path
 
@@ -210,10 +210,12 @@ def _never(path: Path) -> bool:
 
 def matching(folder: Path, pattern: str, *, skip: Callable[[Path], bool] = _never) -> list[Path]:
     """The paths below `folder` a relative glob pattern matches, in path order, as `Path.glob` matches them: `*`, `?`,
-    and `[...]` within one name, in the case the platform reads names in, and a `**` part before another any depth of
-    folders, the folder itself included, without entering a symbolic link to a folder. Nothing when nothing is at
-    `folder`, a link to nothing included, `NotADirectory` when something else is, and the `OSError` of a folder it
-    cannot list, where `Path.glob` matches nothing in it from Python 3.15 on. A pattern not of the one form
+    and `[...]` within one name, and a `**` part before another any depth of folders, the folder itself included,
+    without entering a symbolic link to a folder. A name is compared as the folder that lists it compares names,
+    through path_keys' `name_matches`, so `*.md` matches `Notes.MD` on NTFS and macOS's default APFS and not on a
+    case-sensitive file system, whatever the platform, where `Path.glob` folds case on Windows alone. Nothing when
+    nothing is at `folder`, a link to nothing included, `NotADirectory` when something else is, and the `OSError` of a
+    folder it cannot list, where `Path.glob` matches nothing in it from Python 3.15 on. A pattern not of the one form
     `_pattern_parts` accepts raises ValueError, so a pattern it never looked for is never read as matching
     nothing.
 
@@ -248,7 +250,8 @@ def matching(folder: Path, pattern: str, *, skip: Callable[[Path], bool] = _neve
             Path(entry.path)
             for base in found
             for entry in (_without_system_files(_entries(base)) if last else _entries(base))
-            if fnmatch.fnmatch(entry.name, part) and (last or (entry.is_dir() and not skip(Path(entry.path))))
+            if path_keys.name_matches(entry.name, part, base)
+            and (last or (entry.is_dir() and not skip(Path(entry.path))))
         ]
     return sorted({os.fspath(path): path for path in found}.values())
 
