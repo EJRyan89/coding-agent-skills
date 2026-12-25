@@ -166,6 +166,19 @@ def test_a_function_only_its_own_file_or_the_change_s_new_files_name_is_no_lead(
     assert review_shared_paths.gather(blocks, new_files={"src/New.cs"}, reviewed=None, search=search)["leads"] == []
 
 
+def test_the_change_s_own_files_are_no_callers_where_a_whole_snapshot_holds_an_agent_folder_s_code() -> None:
+    changed, new, other = ".claude/hooks/gate.cs", ".claude/hooks/new.cs", ".claude/hooks/other.cs"
+    held = {path: f"source-snapshot-text/dot-{path[1:]}" for path in (changed, new, other)}
+    blocks = {changed: GATE.replace("src/Orders/OrderGate.cs", changed)}
+    own = [(held[changed], "40", "CanCancel("), (held[new], "2", "CanCancel(")]
+    only_own = review_shared_paths.gather(blocks, new_files={new}, reviewed=None, search=found(*own), held=held)
+    assert only_own["leads"] == []
+    search = found(*own, (held[other], "7", "CanCancel("))
+    [lead] = review_shared_paths.gather(blocks, new_files={new}, reviewed=None, search=search, held=held)["leads"]
+    # The caller is named where the reviewer reads it.
+    assert (lead["callers"], lead["caller_locations"]) == (1, [{"path": held[other], "line": 7}])
+
+
 def test_a_file_the_change_adds_or_an_incremental_review_does_not_cover_gives_no_lead() -> None:
     search = found(("src/Api/OrdersController.cs", "88", "CanCancel("))
     blocks = {"src/Orders/OrderGate.cs": GATE}
