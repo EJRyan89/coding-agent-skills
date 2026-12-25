@@ -8449,13 +8449,14 @@ class RuntimeSkillAndAgentTests(unittest.TestCase):
 
     def test_a_yaml_null_is_no_value_whichever_field_holds_it(self) -> None:
         for key, path, checks in (
+            ("name", ".claude/agents/demo.md", ("claude-agent",)),
             ("model", ".claude/agents/demo.md", ("claude-agent",)),
             ("tools", ".github/agents/demo.agent.md", ("copilot-agent",)),
             ("allowed-tools", ".github/skills/demo/SKILL.md", ("copilot-skill",)),
         ):
+            others = "".join(f"{other}: demo\n" for other in ("name", "description") if other != key)
             blank, *nulls = (
-                runtime_rows({path: f"---\nname: demo\ndescription: Does it.\n{key}:{value}\n---\n"}, checks)
-                for value in ("", " ~", " null")
+                runtime_rows({path: f"---\n{others}{key}:{value}\n---\n"}, checks) for value in ("", " ~", " null")
             )
             with self.subTest(key=key):
                 self.assertTrue(blank)

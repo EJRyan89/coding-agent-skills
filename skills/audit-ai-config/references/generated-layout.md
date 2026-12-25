@@ -71,7 +71,7 @@ Copilot CLI checks repository skills in `.github/skills`, then `.agents/skills`,
 
 ## Files the layout leaves to each runtime
 
-The generator writes none of the runtimes' own project configuration, so the audit reads it as the runtime's pages describe it, whether or not a generator exists: check 1 of `audit-policy.md` inventories each file, check 8 reads the skills and agents, check 12 reads Claude Code's files, and check 13 Codex's.
+The generator writes none of the runtimes' own project configuration, so the audit reads it as the runtime's pages describe it, whether or not a generator exists: check 1 of `audit-policy.md` inventories each file, check 8 reads the skills and agents, check 12 reads Claude Code's files, check 13 Codex's, and check 14 Copilot CLI's hooks.
 
 | Runtime | Files | What the audit reads |
 |---|---|---|
