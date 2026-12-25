@@ -535,11 +535,11 @@ class SelectionOptions(unittest.TestCase):
 
 class PullRequestOnlySelection(unittest.TestCase):
     """--pr-title or --pr-body alone runs the checks that judge the pull request and no suite, as the title-and-body
-    workflow's job does; with -k, --changed, --full, or --shard the run selects as it would without them, and
-    --no-pr-checks, which CI's legs pass on a pull request, leaves those checks out of any selection. Read from the
-    command lines the workflows run, every such check runs in that job, given the body and the title, and none in a
-    leg, so a check added later or a changed command line cannot leave one out of both, or run it in a leg without
-    the body, where it would read the branch's commits in its place."""
+    workflow's job does; with an option that selects jobs or a leg, as pull_request_only reads them, the run selects as
+    it would without them, and --no-pr-checks, which CI's legs pass on a pull request, leaves those checks out of any
+    selection. Read from the command lines the workflows run, every such check runs in that job, given the body and the
+    title, and none in a leg, so a check added later or a changed command line cannot leave one out of both, or run it
+    in a leg without the body, where it would read the branch's commits in its place."""
 
     PULL_REQUEST_CHECKS = frozenset(
         {
