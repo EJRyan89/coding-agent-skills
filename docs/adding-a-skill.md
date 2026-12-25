@@ -232,7 +232,7 @@ or not, runs, and the program a wrapper of `COMMAND_WRAPPERS` in ejryan89-skill-
 such as `xargs`, `env`, `command`, `nohup`, `timeout`, `sudo`, and `setsid`, and `find`'s `-exec`, and every command of the script `eval`, a shell's `-c`, or a `trap`'s action runs, the action read as Bash's `trap [-lpP] [action] condition ...` reads it, with `-c` read as the
 shell reads it, alone or in a bundle such as `-lc`, before or after the shell's other options; `command -v` only looks
 one up. An unquoted first operand of `trap` only running settles that expands to nothing or to an option, as in `trap $none 'git push' EXIT`, moves the action Bash runs to a word read as a condition, so its programs and git subcommands go unread, a stated limit; no script here writes one. A shell, wrapper, or `find` is read by its file name, so `/bin/bash -c`, `bash.exe -c`, and `/usr/bin/env` run
-what their bare names run, matched as written in Bash and in any case in PowerShell. A wrapper under a prefix a package
+what their bare names run, in any case in Bash and in PowerShell. A wrapper under a prefix a package
 manager installs it with, a g or a u, as `gtimeout` or `uenv`, is read as the wrapper it builds; a prefixed `find` or
 shell, as `gfind`, is not, a stated limit, since no script here names one. Only an unquoted operator or keyword is syntax: a quoted or escaped `;`, `&`, `|`, `(`, or `{`, such as the
 `\;` or `';'` that ends a `find -exec` action, is a word of the command it stands in. A wrapper's options are read as getopt reads them, a long one only spelled in full, so a program behind an
@@ -340,7 +340,7 @@ brace word that eval, a shell's `-c`, a trap, or `env -S` runs, whose first alte
 as `eval {'git push',x}` or `env -S {'git push',x}`, reads its script's first program as the literal `{git`; no
 script here writes either. Nesting is bounded by Python's recursion limit, not a stated depth, so where deeply nested text stops
 being read, more than a hundred levels of subshells or substitutions, depends on the caller's stack. Git, a shell, a wrapper, or `find` named by a path or with `.exe` is the program its file name
-names, matched as written in Bash, so `Git` is no git there, and in any case in PowerShell; git's dashed program, `git-<name>`, is read as git runs it, `git <name>` with none of git's own options. One reader does it for validation and for audit-skill's
+names, in any case in Bash and in PowerShell, whichever machine validates it: Bash on macOS and Git Bash find `Git` where a folder ignores case, so a reader that took it for no git would miss a push there. Bash finds a builtin only as written, so `Eval` is no `eval`; git's dashed program, `git-<name>`, is read as git runs it, `git <name>` with none of git's own options. One reader does it for validation and for audit-skill's
 runtime-support derivation, ejryan89-skill-core's `git_subcommands.py`, on the parser script in its
 `powershell_commands.py`, and `tests/audit-skill/test_audit_skill_runtime_needs.py` holds the two derivations equal on
 every wrapper. A subcommand no literal names, such as `git "$sub"` or `git $sub`, may be any, one that reaches a

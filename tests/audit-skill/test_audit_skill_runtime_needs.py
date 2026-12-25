@@ -155,7 +155,7 @@ GIT_SUBCOMMAND_SCRIPTS: tuple[tuple[str, str, set[str]], ...] = (
     ("update.ps1", "& git.exe -C $root fetch\n", {"sandbox-network"}),
     ("update.ps1", "Git push\n", {"sandbox-network"}),
     ("update.ps1", "GIT.EXE fetch\n", {"sandbox-network"}),
-    ("update.sh", "Git push\n", set()),
+    ("update.sh", "Git push\n", {"sandbox-network"}),
     ("update.ps1", "pwsh -NoProfile -Command 'git pull'\n", {"sandbox-network"}),
     ("update.ps1", "bash -c 'git ls-remote origin'\n", {"sandbox-network"}),
     ("update.ps1", "git status\n# git push\n", set()),

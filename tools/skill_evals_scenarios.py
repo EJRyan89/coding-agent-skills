@@ -583,8 +583,7 @@ class Step:
 
 def _search_programs() -> frozenset[str]:
     """The programs that list files or search for them or their text, which the `resolved` kind fails before
-    `resolve`: each by its file name as Bash finds it, matched as written, and PowerShell's gci and Get-ChildItem, which
-    the PowerShell reading matches in any case, as PowerShell does."""
+    `resolve`: each by its file name, in any case."""
     return frozenset(
         {
             "find",

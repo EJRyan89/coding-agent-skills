@@ -239,8 +239,8 @@ def _wrapped_programs(
     PowerShell start-up runs holds, as shell_commands and powershell_startup_programs read them. `unread`, given, is
     the word the caller wrote for one it cannot read, as powershell_readings writes UNREAD_WORD: in a program's place
     it is UNREAD_PROGRAM, and a start-up or a shell reads it as a word it cannot read. A shell, find, or wrapper is
-    the one `program` reads its first word as naming by its file name: as written in Bash, and in any case in
-    PowerShell, so `/bin/bash -c`, `bash.exe -c`, and `/usr/bin/env` run what their bare names run."""
+    the one `program` reads its first word as naming by its file name, in any case, so `/bin/bash -c`, `bash.exe -c`,
+    and `/usr/bin/env` run what their bare names run."""
     found: set[str] = set()
     while words:
         known = [None if word == unread else word for word in words]

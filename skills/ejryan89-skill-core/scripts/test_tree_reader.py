@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atomic_file
 import file_presence
 import folder_walk
+import path_keys
 from dotnet_solution import FileRefused, refusal, same_path
 from folder_walk import LINKED, LINKED_OUT_REASON, LINKED_REASON, LOOP, LOOP_REASON, NotEntered
 from test_atomic_file import BACK_OFF, hidden_for_a_moment, without_waits
@@ -269,10 +270,10 @@ class OpensAsTests(TreeReaderCase):
         self.assertTrue(self.reader.opens_as(project, "Lib.csproj"))
         self.assertFalse(self.reader.opens_as(project, "Other.csproj"))
 
-    @unittest.skipIf(sys.platform == "linux", "Linux's file systems keep case")
-    def test_a_case_folded_name_is_the_entry_where_the_folder_folds_case(self) -> None:
-        # Windows' NTFS and macOS's default APFS fold case, so the folder gives Lib.csproj for LIB.CSPROJ.
-        self.assertTrue(self.reader.opens_as(self.root / "Lib" / "Lib.csproj", "LIB.CSPROJ"))
+    def test_a_name_in_another_case_is_the_entry_where_the_folder_folds_case(self) -> None:
+        # The folder itself is asked: whether it finds Lib.csproj under LIB.CSPROJ is what the reader must answer.
+        project = self.root / "Lib" / "Lib.csproj"
+        self.assertEqual(project.with_name("LIB.CSPROJ").exists(), self.reader.opens_as(project, "LIB.CSPROJ"))
 
     def test_a_folder_a_link_leads_out_of_the_tree_is_refused_with_nothing_outside_reached(self) -> None:
         # A junction on Windows, a symbolic link on Linux and macOS.
@@ -280,6 +281,30 @@ class OpensAsTests(TreeReaderCase):
         touched: list[tuple[str, bool]] = []
         with recording(touched), self.assertRaises(TreeRefused) as caught:
             self.reader.opens_as(out / "Deep.csproj", "Deep.csproj")
+        self.assertEqual(self.outside_reason(out, self.outside / "sub"), caught.exception.reason)
+        self.assertEqual([], reached(touched, [out], self.outside))
+
+
+class MatchesTests(TreeReaderCase):
+    def test_a_name_in_a_folder_inside_the_tree_matches_as_the_folder_compares_names(self) -> None:
+        project = self.root / "Lib" / "Lib.csproj"
+        self.assertTrue(self.reader.matches(project, "*.csproj"))
+        self.assertFalse(self.reader.matches(project, "*.sln"))
+        self.assertEqual(project.with_name("LIB.CSPROJ").exists(), self.reader.matches(project, "*.CSPROJ"))
+
+    def test_the_folder_s_answer_decides_a_name_in_another_case_whatever_the_platform(self) -> None:
+        project = self.root / "Lib" / "Lib.csproj"
+        for folds in (True, False):
+            with self.subTest(folds=folds), mock.patch.object(path_keys, "folds_case", return_value=folds) as asked:
+                self.assertEqual(folds, self.reader.matches(project, "*.CSPROJ"))
+                asked.assert_called_once_with(project.parent)
+
+    def test_a_folder_a_link_leads_out_of_the_tree_is_refused_with_nothing_outside_reached(self) -> None:
+        # A junction on Windows, a symbolic link on Linux and macOS.
+        out = self.link(self.outside / "sub", "Out")
+        touched: list[tuple[str, bool]] = []
+        with recording(touched), self.assertRaises(TreeRefused) as caught:
+            self.reader.matches(out / "Deep.csproj", "*.csproj")
         self.assertEqual(self.outside_reason(out, self.outside / "sub"), caught.exception.reason)
         self.assertEqual([], reached(touched, [out], self.outside))
 

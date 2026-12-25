@@ -3343,7 +3343,7 @@ def entry_points_with_a_main_block() -> list[tuple[Path, int]]:
 
 
 # A shell, wrapper, or find named by a path or with .exe runs what its bare name runs, so the tool behind it is held to
-# the skill's declaration: by its file name as written in Bash, and in any case in PowerShell.
+# the skill's declaration: by its file name, in any case in Bash and in PowerShell.
 @pytest.mark.parametrize(
     ("script", "text"),
     [
@@ -3351,6 +3351,8 @@ def entry_points_with_a_main_block() -> list[tuple[Path, int]]:
         pytest.param("run.sh", "bash.exe -c 'curl x'\n", id="a shell named with .exe"),
         pytest.param("run.sh", "/usr/bin/env curl x\n", id="a wrapper named by a path"),
         pytest.param("run.sh", "/usr/bin/find . -exec curl {} ';'\n", id="find named by a path"),
+        pytest.param("run.sh", "/bin/Bash -c 'curl x'\n", id="a shell named in another case"),
+        pytest.param("run.sh", "/usr/bin/Env curl x\n", id="a wrapper named in another case"),
         pytest.param("run.ps1", "C:/Git/bin/bash.exe -c 'curl x'\n", id="a shell named by a path in PowerShell"),
         pytest.param("run.ps1", "BASH.EXE -c 'curl x'\n", id="a shell named in another case in PowerShell"),
     ],

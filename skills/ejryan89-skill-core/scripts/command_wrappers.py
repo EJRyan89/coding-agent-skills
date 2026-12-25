@@ -157,6 +157,9 @@ UNREAD_PART = "%unread%"
 #   word runs, which no reader judges.
 # The builtins that run a script each reader reads: eval's arguments, and the action a trap sets (trap_action).
 SCRIPT_BUILTINS = frozenset({"eval", "trap"})
+# The builtins a reader follows, refuses, or ends a script at that no platform ships as a program: Bash finds one only
+# as written, so bash_program folds no spelling of one.
+SHELL_ONLY = SCRIPT_BUILTINS | {"builtin", "exec", "exit", "source"}
 # The builtins that run the command their operands name, in the shell itself, only given an option, each with its
 # getopt table, read as a wrapper's is, and that option's letter: jobs -x. Given no such option, one runs nothing.
 OPTION_WRAPPERS = {"jobs": (option_table("lnprsx"), "x")}
@@ -248,10 +251,12 @@ NOT_READ = {
 
 
 def bash_program(word: str) -> str:
-    """The program a Bash command's word names, by its file name, as Bash finds it: `/usr/bin/git` and `git.exe` are
-    git, the .exe Windows lets its caller add dropped in any case, while the name itself is matched as written, so `Git`
-    is no git."""
-    return program_name(word.rpartition("/")[2])
+    """The program a Bash command's word names, by its file name without .exe, in lowercase: `/usr/bin/git`, `git.exe`,
+    and `Git` are git, as Bash finds them in a folder that ignores case, whichever machine reads the command. Another
+    spelling of a SHELL_ONLY builtin, as `Eval`, stays as written, since Bash finds no such command."""
+    name = program_name(word.rpartition("/")[2])
+    folded = name.casefold()
+    return name if folded in SHELL_ONLY else folded
 
 
 def wrapper_name(program: str, wrappers: Mapping[str, OptionTable] = COMMAND_WRAPPERS) -> str:
