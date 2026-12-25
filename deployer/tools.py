@@ -104,6 +104,10 @@ class Tool:
     # What `deploy.py check` adds when the tool is not installed, as each refusal of it does: what to install on this
     # platform, or None.
     install_hint: str | None = None
+    # Why every start of the tool in a repository's folder runs code that repository names, or empty for a tool whose
+    # start does not. A skill's entry point that starts such a tool declares RUNS_REPOSITORY_CODE, so no grant lets it
+    # run unasked; tests/validation/skill_grants.py holds every skill to it.
+    runs_repository_code: str = ""
 
 
 POWERSHELL_VERSION = ("-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()")
@@ -276,11 +280,24 @@ SKILL_TOOLS = {
         COPILOT,
         # The deprecated dotnet-format global tool, which formats only a .sln holding a project older than SDK-style,
         # so a skill that runs it declares it optional.
-        Tool("dotnet-format", "dotnet-format", lambda: platform_support.find_program("dotnet-format")),
+        Tool(
+            "dotnet-format",
+            "dotnet-format",
+            lambda: platform_support.find_program("dotnet-format"),
+            runs_repository_code="it loads the solution through MSBuild, which runs the tasks and imports its project"
+            " files name, and runs the analyzers its packages bring",
+        ),
         # The .NET SDK's `dotnet format` formats a .slnx solution, which the dotnet-format global tool cannot open,
         # and a .sln of SDK-style projects, whose analyzers the global tool cannot load, so a skill that formats
         # declares it required; 9.0.200 is the first SDK that reads .slnx.
-        Tool("dotnet", "dotnet", lambda: platform_support.find_program("dotnet"), minimum=(9, 0, 200)),
+        Tool(
+            "dotnet",
+            "dotnet",
+            lambda: platform_support.find_program("dotnet"),
+            minimum=(9, 0, 200),
+            runs_repository_code="its host starts the SDK the nearest global.json names, which sdk.paths may place in"
+            " the repository, and MSBuild runs the tasks and imports the project files name",
+        ),
         # Shared maintained-release policy; check and each extraction use the same locator and bounded vendor probe.
         Tool(
             "pdftotext",

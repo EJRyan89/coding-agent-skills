@@ -5,30 +5,43 @@
 from __future__ import annotations
 
 import ast
+import functools
 import re
 import shutil
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from collections.abc import Mapping
+from pathlib import Path, PurePosixPath
 
 import file_presence
 import frontmatter
+from module_closure import imported_names
 from skill_layout import embedded_program_problems, output_placeholder_problems
 from skill_roots import sibling_scripts
-from skill_scripts import RESULTS_DOC, command_reader
+from skill_scripts import (
+    RESULTS_DOC,
+    command_reader,
+    import_folders,
+    main_blocks,
+    powershell_program_names,
+    prime,
+    shell_program_names,
+)
 from validation_support import (
     REPOSITORY_ROOT,
     REPOSITORY_SKILLS,
     UnreadablePython,
     import_aliases,
     parse_python,
+    parse_source,
+    python_source,
     python_trees,
     qualified_name,
     skills_by_name,
 )
 
-from deployer import render
+from deployer import render, tools
 
 # The audit-skill inventory owns the grant rules, so the audit and this policy cannot disagree. It stays in that
 # skill rather than ejryan89-skill-core because it is the audit program the deployed skill runs, and the rules are its
@@ -42,6 +55,10 @@ from path_containment import relative_within
 from review_records import SUITE_PROFILE_PREFIX
 
 GRANTS_DOC = '"Granting tools" in docs/adding-a-skill.md'
+# Each tool deployer/tools.py marks as running code the target repository names wherever it starts, with why.
+REPOSITORY_CODE_TOOLS = {
+    name: tool.runs_repository_code for name, tool in tools.SKILL_TOOLS.items() if tool.runs_repository_code
+}
 CORE_REFERENCES = "skills/ejryan89-code-review-core/references"
 # The sanctioned exception to status_line_problems' UNPRINTED check: each file of a suite profile whose suite condition
 # another skill owns, by its path, with that owner and the profile. Such a file names the owner's status words as the
@@ -289,7 +306,7 @@ def pattern_problem(name: str, kind: str, detail: str) -> str | None:
         )
     if kind == "NO_SCRIPT_ALLOWED":
         return (
-            f"{name} grants {detail}, whose text before its * names no script or git or gh subcommand, so it "
+            f"{name} grants {detail}, whose text before its * runs no script and names no git or gh subcommand, so it "
             f"pre-approves any code the * supplies; grant each script by name; see {GRANTS_DOC}"
         )
     return None
@@ -373,6 +390,25 @@ def _joined_grants(argument: ast.expr, functions: dict[str, ast.FunctionDef]) ->
     return [], [ast.unparse(argument)]
 
 
+# The constants a tools/ module names Python by, as its imports resolve them, which run the interpreter every shipped
+# skill's grant names by the {{PYTHON}} token; and a grant whose program an f-string fills in, read as the hole's name.
+PYTHON_CONSTANTS = frozenset({"deployer.platform_support.PYTHON", "executable_locator.PYTHON"})
+PROGRAM_HOLE = re.compile(r"\A(?:Bash|PowerShell)\(\{([A-Za-z_][\w.]*)\}")
+
+
+def _as_skill_grant(grant: str, aliases: dict[str, str]) -> str:
+    """The grant as a skill writes it: a program filled in from one of PYTHON_CONSTANTS, through the module's imports,
+    read as the {{PYTHON}} token, so the grant rules read the script after it as the one Python runs. A program filled
+    in from any other value names no interpreter the rules know, so they read it as running no script."""
+    hole = PROGRAM_HOLE.match(grant)
+    if hole is None:
+        return grant
+    first, dot, rest = hole.group(1).partition(".")
+    if f"{aliases.get(first, first)}{dot}{rest}" not in PYTHON_CONSTANTS:
+        return grant
+    return f"{grant[: hole.start(1) - 1]}{{{{PYTHON}}}}{grant[hole.end(1) + 1 :]}"
+
+
 def tool_grant_problems(root: Path) -> list[str]:
     """Report each grant a tools/ module passes to a Claude Code session with --allowedTools that the skill grant
     rules refuse, each value after the option this policy cannot read as grants, and each of TOOL_OPTIONS given other
@@ -385,7 +421,8 @@ def tool_grant_problems(root: Path) -> list[str]:
     refused. A grant option's value is one whole grant, a string or an f-string, or a call of GRANT_LIST, through the
     module's imports, on a list or a tuple of such strings or on a call of a function the module defines, each string
     of which, but its docstring, is one; a value an f-string fills in is read as its name, so the module fills in no
-    text that holds a *. Not read, a stated limit no module here writes: a command built by appending or extending,
+    text that holds a *, and a program filled in from one of PYTHON_CONSTANTS as the {{PYTHON}} token
+    (_as_skill_grant). Not read, a stated limit no module here writes: a command built by appending or extending,
     as `command.append("--allowedTools")`, since the option and its value are then no list or tuple's items.
     """
     problems: list[str] = []
@@ -444,12 +481,13 @@ def _tool_option_problems(
         f"or an f-string, in a list grant_list joins or returned from a function of the module; see {GRANTS_DOC}"
         for source in unreadable
     ]
-    for line in skill_inventory.grant_findings(skill_inventory.allowed_entries(grants), []):
+    written = {_as_skill_grant(grant, aliases): grant for grant in grants}
+    for line in skill_inventory.grant_findings(skill_inventory.allowed_entries(list(written)), []):
         kind, _, detail = line.partition(" ")
-        problem = pattern_problem(where, kind, detail)
+        problem = pattern_problem(where, kind, written.get(detail, detail))
         if problem is not None:
             problems.append(problem)
-    return problems
+    return problems + prime(lambda: started_tool_problems(where, skill_inventory.allowed_entries(grants)))
 
 
 def root_option_problems(root: Path, skill_files: list[Path]) -> list[str]:
@@ -525,11 +563,135 @@ def repository_code_declaration_problems(root: Path) -> list[str]:
             continue
         if len(assigned) != 1 or assigned[0] not in tree.body or not skill_inventory.runs_repository_code(script):
             problems.append(f"{name}: {declaration} must be one module-level assignment of a non-empty reason")
-        reader = command_reader(script)
-        problems += reader.problems(name)
-        if not reader.starts_process():
+        problems += command_reader(script).problems(name)
+        if not any(may_start_a_process(module) for module in run_with(root, script)):
             problems.append(f"{name}: declares {declaration} but starts no process; remove the declaration")
     return problems
+
+
+@functools.cache
+def _imports(source: str) -> frozenset[str]:
+    """The modules Python source imports, read once for each content in a validation run, or UnreadablePython."""
+    parse_source(source, "<imports>")
+    return frozenset(imported_names(source))
+
+
+def run_with(root: Path, script: Path) -> list[Path]:
+    """The modules a skill's script runs with: itself and each module it imports by its bare name, directly or through
+    another, from the first of the folders `import_folders` gives that holds it, in the order found. A module no
+    policy can read is given with its imports unread; the callers read every skill's scripts, so they report it."""
+    folders = [
+        root / folder for folder in import_folders(root, PurePosixPath(script.parent.relative_to(root).as_posix()))
+    ]
+    found: list[Path] = []
+    pending = [script]
+    while pending:
+        module = pending.pop(0)
+        if module in found:
+            continue
+        found.append(module)
+        try:
+            names = _imports(python_source(module))
+        except UnreadablePython:
+            continue
+        for imported in sorted(names):
+            held = next(
+                (
+                    each / f"{imported}.py"
+                    for each in folders
+                    if file_presence.is_present(each / f"{imported}.py", other_is_absent=True)
+                ),
+                None,
+            )
+            if held is not None:
+                pending.append(held)
+    return found
+
+
+def may_start_a_process(module: Path) -> bool:
+    """Whether a module starts a process, or is one no policy can read, which cannot be shown to start none."""
+    try:
+        return command_reader(module).starts_process()
+    except UnreadablePython:
+        return True
+
+
+def repository_tool_problems(root: Path, marked: Mapping[str, str] = REPOSITORY_CODE_TOOLS) -> list[str]:
+    """Report each skill's entry point, a script with a `__main__` block, that starts a program and runs with a module
+    naming a tool `marked` holds, and does not declare RUNS_REPOSITORY_CODE.
+
+    Such a tool runs code the target repository names wherever it starts, so an entry point that may start it is one
+    no grant may cover, which the declaration lets the grant policy hold. The start and the name are read across the
+    modules the entry point runs with, since a skill builds a command in one module and starts it through another.
+    A program the command reader cannot read is client_command_problems' to refuse, in every skill's scripts.
+
+    A stated limit: what a script under tools/ that a repository skill grants starts is not read, since run_with
+    follows no import from the tools or deployer packages; no module under tools/ names such a tool.
+    """
+    declaration = skill_inventory.REPOSITORY_CODE_DECLARATION
+    problems: list[str] = []
+    scripts = sorted(
+        [
+            *file_presence.matching(root / "skills", "**/*.py"),
+            *file_presence.matching(root / REPOSITORY_SKILLS, "**/*.py"),
+        ]
+    )
+    for script, name, tree in python_trees(scripts, root, problems):
+        if not main_blocks(tree) or skill_inventory.runs_repository_code(script):
+            continue
+        modules = run_with(root, script)
+        if not any(may_start_a_process(module) for module in modules):
+            continue
+        for module in modules:
+            try:
+                named = command_reader(module).named(marked)
+            except UnreadablePython:
+                continue
+            for tool in sorted(named):
+                where = module.relative_to(root).as_posix()
+                problems.append(
+                    f"{name}: starts a program, and {where} names {tool}, whose start runs code the target repository"
+                    f" names ({marked[tool]}); declare {declaration} so no grant covers it"
+                )
+    return problems
+
+
+def started_tool_problems(
+    where: str, entries: list[tuple[str, str | None]], marked: Mapping[str, str] = REPOSITORY_CODE_TOOLS
+) -> list[str]:
+    """Report each shell grant given at `where` whose command starts a tool `marked` holds, by its name or a path."""
+    readers = {"Bash": shell_program_names, "PowerShell": powershell_program_names}
+    grants = [(shell, pattern) for shell, pattern in entries if shell in readers and pattern is not None]
+    return [
+        f"{where} grants {shell}({pattern}), which starts {tool}, whose start runs code the target repository"
+        f" names ({marked[tool]}); leave the command to prompt; see {GRANTS_DOC}"
+        for shell, pattern in grants
+        for tool in sorted(readers[shell](pattern) & set(marked))
+    ]
+
+
+def repository_tool_grant_problems(
+    root: Path, skill_files: list[Path], marked: Mapping[str, str] = REPOSITORY_CODE_TOOLS
+) -> list[str]:
+    """Report each grant of a skill whose command starts a tool `marked` holds.
+
+    A stated limit: a granted `.sh` or `.ps1` script that starts such a tool is not read, since only a Python script
+    can state RUNS_REPOSITORY_CODE; no skill holds a shell script that starts one."""
+    problems: list[str] = []
+    grants: list[tuple[str, list[tuple[str, str | None]]]] = []
+    for skill_md in skill_files:
+        name = skill_md.relative_to(root).as_posix()
+        try:
+            found = frontmatter.split(frontmatter.document_lines(frontmatter.document_text(skill_md)))
+            allowed = frontmatter.Frontmatter(found[0] if found else []).value("allowed-tools")
+        except frontmatter.FrontmatterError as error:
+            problems.append(f"{name}: its frontmatter cannot be read: {error}")
+            continue
+        grants.append((name, skill_inventory.allowed_entries(allowed)))
+    # Every skill's PowerShell grants are read in one pwsh start.
+    return problems + prime(
+        lambda: [problem for name, entries in grants for problem in started_tool_problems(name, entries, marked)]
+    )
 
 
 def repository_skill_problems(root: Path) -> list[str]:
@@ -605,6 +767,11 @@ class SkillGrantsPolicies(unittest.TestCase):
         # directory that is not a checkout of this repository, such as a home whose .agents/skills the deployer owns.
         self.assertEqual([], root_option_problems(REPOSITORY_ROOT, repository_skill_files(REPOSITORY_ROOT)))
 
+    def test_no_skill_grants_a_command_that_starts_a_tool_running_repository_code(self) -> None:
+        # Such a tool runs what the target repository names wherever it starts, so each start waits for the user.
+        skills = [*shipped_skill_files(REPOSITORY_ROOT), *repository_skill_files(REPOSITORY_ROOT)]
+        self.assertEqual([], repository_tool_grant_problems(REPOSITORY_ROOT, skills))
+
     def test_repository_tools_grant_their_sessions_by_the_skill_grant_rules(self) -> None:
         # A tool that starts Claude Code with --allowedTools pre-approves those commands for the whole session, so a
         # * that continues a script's path there matches any file named like it, as it would in a skill's grants.
@@ -626,3 +793,8 @@ class SkillGrantsPolicies(unittest.TestCase):
         # A script that starts code the target repository configures declares it, so the grant policy above can
         # hold its command ungranted; a declaration the inventory cannot read would let a grant cover it unnoticed.
         self.assertEqual([], repository_code_declaration_problems(REPOSITORY_ROOT))
+
+    def test_entry_points_that_may_start_a_tool_running_repository_code_declare_it(self) -> None:
+        # dotnet and dotnet-format run what the repository's global.json, project files, and packages name wherever
+        # they start, so an entry point that may start one must be left ungranted, which its declaration holds.
+        self.assertEqual([], repository_tool_problems(REPOSITORY_ROOT))

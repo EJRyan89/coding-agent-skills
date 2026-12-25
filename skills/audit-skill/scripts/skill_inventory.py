@@ -53,7 +53,7 @@ is read through ejryan89-skill-core's tree_reader, a reader bound to that folder
 its links before touching it: a file or folder the folder holds through a link that leads out of it is passed over
 unread, never followed, a script a command runs through one included; a path it refuses otherwise ends the command with
 FAILED <path> cannot be examined: <reason>. A Markdown file it loads that is larger than the reader's bound ends it with
-FAILED cannot read <path>: <reason>, and a helper or data file so large is sized from its status and counts 0. A folder
+FAILED cannot read <path>: <reason>, and a script or data file so large is sized from its status and counts 0. A folder
 or file the user names through a `..` is resolved before a reader is bound to it, and named so. The reads the audit
 makes outside the folder by design are each stated in TREE_READ_ALLOWED with why. A linked path that leads out of the
 folder, through `..` at its start or later or through a link, to a folder or a file, that leads out of it, is an outside
@@ -115,9 +115,13 @@ in the snapshot it refuses, and any other refusal ends the measurement it is par
 only where a path is resolved, so a link a stat or an open follows elsewhere is followed; the snapshot a review writes
 holds none.
 
+Categories: inventory prints FILE main|helper|doc|data <bytes> <tokens> <path> for each file and one TOTAL line per
+category. A script whose name is a regression suite's, by ejryan89-skill-core's suite_names, is a test unless a command
+of the skill's Markdown names it: TOTAL test counts it and no FILE line names it. TOTAL all counts every file.
+
 Token estimate: ceil(prose_chars / 4 + code_chars / 3), in characters of the UTF-8 text. Every
-character of a helper script or data file is code. In Markdown, lines inside fenced code blocks,
-including the fence lines, are code and the rest is prose. A helper script or data file that is not UTF-8 text
+character of a script or data file is code. In Markdown, lines inside fenced code blocks,
+including the fence lines, are code and the rest is prose. A script or data file that is not UTF-8 text
 counts 0, since it is measured rather than loaded. A Markdown file the skill loads, its own or one it reads from
 outside its folder, that is not UTF-8 text, or one outside its folder that cannot be examined or is larger than the
 reader's bound, prints UNREADABLE <path> <reason> instead of a cost, the path relative to the skill folder, and
@@ -170,10 +174,11 @@ naming one of its files, quoted, before any *: no path is normalized, so it matc
 every .. path out of it. OPEN_PATH_ALLOWED <entry> is any other pattern whose first * does not follow a space
 outside quotes, such as scripts/* or tool.py*: the * continues the path before it, so the pattern matches every file
 that path starts and every .. path out of it; a pattern ends a script's path at its closing quote, or at a space
-when unquoted, before any *. NO_SCRIPT_ALLOWED <entry> is any other pattern with a * whose text before it names no
-script: after the program, and capital-letter switches that take no value such as -B, no path ending in a script's
-suffix, nor, for git or gh, a subcommand right after the program; so python *, bash -c *, or git * pre-approves any
-code or subcommand the * supplies. A command is a fence command, each line of a shell or PowerShell fence that is
+when unquoted, before any *. NO_SCRIPT_ALLOWED <entry> is any other pattern with a * whose text before it runs no
+script: no path ending in a script's suffix as the program, or after an interpreter and the options its table reads,
+such as Python's -B, -u, or -X utf8, nor, for git or gh, a subcommand right after the program; so python *,
+bash -c *, or git * pre-approves any code or subcommand the * supplies, and cp before a script's path lets the skill
+overwrite any file with it. A command is a fence command, each line of a shell or PowerShell fence that is
 no comment, a console session's commands alone, as the Bash paragraph below reads them, and in a POSIX shell's, fish's,
 or console fence a line a backslash continues joined with the next, as Bash joins them, on its first line; or a code
 span outside a fence that runs a script: a program and a script's path as that rule reads them.
@@ -294,6 +299,9 @@ sibling skill's script is that skill's to explain. A skill with no script of its
 these. SCRIPT_MISSING <file> <line> <script> is a command that runs, through ${CLAUDE_SKILL_DIR} or from the repository
 root, a script that does not exist, so nothing it would print is compared.
 
+Agents: each value the AGENT, AGENT_HOOK, and PLUGIN_HOOK lines take from an agent definition or a hooks file is
+printed without its whitespace and control characters, so it stays one field of its line.
+
 Runtime needs: in a skill source tree, tools derives what the skill needs through ejryan89-skill-core's
 runtime_support, as repository validation does, and prints RUNTIME_NEEDS <capability> <evidence> for each: grant
 <tool>, user-only, agent <name>, tool <name>, git <subcommand> <script>, or skill <name> for a skill it invokes that
@@ -336,7 +344,7 @@ from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
-from itertools import dropwhile, pairwise
+from itertools import dropwhile, pairwise, takewhile
 from pathlib import Path, PureWindowsPath
 from types import MappingProxyType
 from typing import Any, NamedTuple, override
@@ -417,7 +425,7 @@ PLUGIN_DEPTH = 3
 PLUGIN_SCOPE = "plugin"
 SKILLS_FOLDER = "skills"
 HELPER_SUFFIXES = frozenset({".sh", ".bash", ".ps1", ".py", ".js", ".mjs", ".cjs", ".ts"})
-CATEGORIES = ("main", "helper", "doc", "data")
+CATEGORIES = ("main", "helper", "test", "doc", "data")
 # Structure limits from Anthropic's skill authoring best practices
 # (https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices): "Keep SKILL.md body under
 # 500 lines for optimal performance", and "For reference files longer than 100 lines, include a table of contents".
@@ -533,10 +541,6 @@ COMMAND_WORD = re.compile(r"\"[^\"]*\"?|'[^']*'?|[^\s\"']+")
 SCRIPT_FILE = re.compile(
     rf"[^\s;&|<>()*`]+\.(?:{'|'.join(sorted(suffix[1:] for suffix in HELPER_SUFFIXES))})", re.IGNORECASE
 )
-# The switches an interpreter may take before the script it runs: capital-letter flags that take no value, such as
-# Python's -B and -I. A lowercase switch such as -c, -e, or -m, a word such as -Command, or one that takes a value,
-# such as -X, runs code, a module, or an option's value rather than the script.
-SCRIPT_SWITCH = re.compile(r"-[BEIOPRS]+")
 # The programs a grant may name by a subcommand, which must follow the program directly.
 SUBCOMMAND_PROGRAMS = frozenset({"git", "gh"})
 # The programs that read or list files, which a skill's own tools do instead.
@@ -582,6 +586,10 @@ INTERPRETER_WORD = re.compile(r"[|;&`)]|\"[^\"]*\"?|'[^']*'?|[^\s\"'|;&`)]+")
 # selectors, such as -3 or -3.11-64, which come before Python's own options.
 PYTHON_VALUE_OPTIONS = frozenset({"X", "W"})
 PYTHON_LONG_VALUE_OPTIONS = frozenset({"--check-hash-based-pycs"})
+# Python's options that take no value and still run the script after them, alone or in a group such as -Bu. -h and
+# -V print and exit, and -c and -m run code or a module, so none of them is here; script_index reads an option outside
+# these tables as running no script.
+PYTHON_FLAG_OPTIONS = frozenset("bBdEiIOPqRsSuvx")
 LAUNCHER_VERSION = re.compile(r"-(?:\d[\w.-]*|V:\S+)")
 # Node's options that run code from the command line, and those that take the next word as a value.
 NODE_INLINE_OPTIONS = frozenset({"--eval", "--print"})
@@ -989,7 +997,8 @@ SENTENCE_START = re.compile(r"(?<=[.!?;])\s+(?=[A-Z`*(])")
 # Where a clause starts within a sentence, for a relative clause's reach.
 CLAUSE_START = re.compile(r"[,;:\u2014]")
 # A subagent told to read a prompt file, or to read and follow the file any placeholder names, such as a brief a script
-# prints: the real prompt is written at runtime and the audit cannot see it.
+# prints: the real prompt is written at runtime and the audit cannot see it. A stated limit, since no skill here writes
+# either: a placeholder in backticks, as in read `<brief>`, and "then follow it" for "and follow it" are not matched.
 RUNTIME_PROMPT = re.compile(r"(?i)\bread <[^>]*\bprompt\b[^>]*>|\bread <[^>]+>,?\s+and follow it\b")
 SCRIPT_PATH = re.compile(r"[\w./{}$-]*scripts/[\w.-]+\.(?:py|sh|bash|ps1|js|mjs)")
 # Where a runtime prompt's output contract starts, a block the prompt marks as untrusted data, and an emphatic word
@@ -1159,7 +1168,7 @@ TREE_READ_ALLOWED = {
     "identity": (
         "keys a path as the file system compares it, its links followed: a skill folder or file locate finds, or a "
         "path the skill's Markdown names, compared as opened_path resolves it",
-        ("available_lines", "linked_files", "locate", "outside_lines"),
+        ("available_lines", "commanded_suites", "linked_files", "locate", "outside_lines"),
     ),
     "is_main_name": (
         "asks a folder whether a name it lists is its SKILL.md: agent_skills.is_skill_file reads the folder's own "
@@ -1241,7 +1250,7 @@ TREE_READ_ALLOWED = {
     ),
     "repository_root": (
         "the nearest folder above the skill folder with a .git entry, from which its commands run repository tools",
-        ("status_lines",),
+        ("commanded_suites", "status_lines"),
     ),
     "outside_scripts": (
         "lists the scripts beside one a command runs from the repository root or another skill, or "
@@ -1611,8 +1620,9 @@ def file_text(reader: TreeReader, path: Path) -> str | None:
 
 def measured(reader: TreeReader, path: Path, kind: str) -> tuple[int, str | None]:
     """The size and UTF-8 text of a file of the folder `reader` is bound to, of the inventory's category `kind`: a
-    helper or data file larger than the reader's bound is sized from its status, through the reader, and counts as no
-    text, since it is measured rather than loaded; a main or doc file is read whole, within the bound, or not at all."""
+    helper, test, or data file larger than the reader's bound is sized from its status, through the reader, and counts
+    as no text, since it is measured rather than loaded; a main or doc file is read whole, within the bound, or not at
+    all."""
     if kind not in ("main", "doc"):
         size = reader.status(path).st_size
         if size > dotnet_solution.READ_LIMIT_BYTES:
@@ -1816,8 +1826,9 @@ def runs_repository_code(script: Path, skill: Path | None = None) -> bool:
 
 
 def repository_code_commands(skill_dir: Path, commands: list[tuple[int, str]]) -> frozenset[str]:
-    """The commands, each part of a joined line on its own, that run a script, through the skill's directory, that
-    declares it starts repository code."""
+    """The commands, each part of a joined line on its own, that name a script, through the skill's directory, that
+    declares it starts repository code. A command is read as running such a script whatever its program, so one that
+    only copies or reads it, as cp does, keeps prompting too: it errs toward prompting, never toward a grant."""
     return frozenset(
         command
         for _, line in commands
@@ -1868,14 +1879,94 @@ def continued_commands(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
 
 
 def runs_a_script(words: list[str]) -> bool:
-    """Whether a command's words run a script by its path: as the program, or after the program and the switches
-    SCRIPT_SWITCH allows."""
+    """Whether a command's words run a script by its path: as the program, or as the file an interpreter runs, where
+    script_index finds it. Any other program, such as cp or cat, takes the path as a file it reads or writes."""
     if not words:
         return False
     if SCRIPT_FILE.fullmatch(words[0]):
         return True
-    rest = list(dropwhile(SCRIPT_SWITCH.fullmatch, words[1:]))
-    return bool(rest) and SCRIPT_FILE.fullmatch(rest[0]) is not None
+    index = script_index(words[0], words[1:])
+    return index is not None and index < len(words) - 1 and SCRIPT_FILE.fullmatch(words[1 + index]) is not None
+
+
+def script_index(program: str, arguments: list[str]) -> int | None:
+    """Where, among an interpreter's arguments, the file it runs as its script stands, read by its program's options:
+    Python's and the Windows launcher's (python_script_index), Node's (node_script_index), and a POSIX shell's, as
+    command_wrappers' SCRIPT_SHELLS names one, or PowerShell's, each read as running the word right after it. None for
+    a program that is no interpreter, which runs no script it is given. Two stated limits, each reading a grant as
+    running no script, which reports it rather than passing it, and neither a form any skill here writes: a shell's or
+    PowerShell's option before the script, as in `bash -e` or `pwsh -File`, and a runtime outside these, such as Bun
+    or Deno."""
+    if command_wrappers.bash_program(program) in command_wrappers.SCRIPT_SHELLS:
+        return 0
+    interpreter = INTERPRETER.fullmatch(program)
+    if interpreter is None:
+        return None
+    name = interpreter.group(1).casefold()
+    if name in POWERSHELL_PROGRAMS:
+        return 0
+    if name == "node":
+        return node_script_index(arguments)
+    versions = sum(1 for _ in takewhile(LAUNCHER_VERSION.fullmatch, arguments)) if name == "py" else 0
+    index = python_script_index(arguments[versions:])
+    return None if index is None else versions + index
+
+
+def python_script_index(arguments: list[str]) -> int | None:
+    """Where Python's script stands among its arguments: the first word that is no option, or the word after `--`,
+    past each option PYTHON_FLAG_OPTIONS holds, alone or grouped, and the value each of PYTHON_VALUE_OPTIONS and
+    PYTHON_LONG_VALUE_OPTIONS takes, as the rest of its group or as the next word. None when an option runs code, a
+    module, or standard input, or is one these tables do not hold, which reads as running no script."""
+    index = 0
+    while index < len(arguments):
+        word = arguments[index]
+        if word == "--":
+            return index + 1
+        if not word.startswith("-"):
+            return index
+        if word in PYTHON_LONG_VALUE_OPTIONS:
+            index += 2
+            continue
+        if word.startswith("--") or word == "-":
+            return None
+        spanned = python_group_words(word[1:])
+        if spanned is None:
+            return None
+        index += spanned
+    return None
+
+
+def python_group_words(letters: str) -> int | None:
+    """How many words a group of Python's one-letter options spans: one, or two when it ends at an option that takes
+    the next word as its value, as -X does in `-X utf8` and `-uX utf8`; a value written in the group, as -Wignore,
+    ends it. None for a letter neither table holds."""
+    for position, letter in enumerate(letters):
+        if letter in PYTHON_VALUE_OPTIONS:
+            return 2 if position == len(letters) - 1 else 1
+        if letter not in PYTHON_FLAG_OPTIONS:
+            return None
+    return 1
+
+
+def node_script_index(arguments: list[str]) -> int | None:
+    """Where Node's script stands among its arguments: the first word that is no option, or the word after `--`, past
+    each option of NODE_VALUE_OPTIONS and its value, as the next word or, for a long option, after `=`. None for any
+    other option, which reads as running no script: Node has more options than a table here holds, and -e and -p run
+    code."""
+    index = 0
+    while index < len(arguments):
+        word = arguments[index]
+        if word == "--":
+            return index + 1
+        if not word.startswith("-"):
+            return index
+        if word in NODE_VALUE_OPTIONS:
+            index += 2
+        elif word.startswith("--") and word.partition("=")[0] in NODE_VALUE_OPTIONS and "=" in word:
+            index += 1
+        else:
+            return None
+    return None
 
 
 def command_words(text: str) -> list[str]:
@@ -2313,13 +2404,34 @@ def git_toplevel(directory: Path, git: GitClient | None = None) -> Path | None:
 
 
 def category(relative: Path, directory: Path) -> str:
-    """What a file of the skill folder `directory` is, by its path relative to the folder."""
+    """What a file of the skill folder `directory` is, by its path relative to the folder: a script with a suite's name
+    is a test here, and `inventory` counts one that a command names (`commanded_suites`) as a helper."""
     if len(relative.parts) == 1 and is_main_name(directory / relative):
         return "main"
     suffix = relative.suffix.casefold()
     if suffix in HELPER_SUFFIXES:
-        return "helper"
+        return "test" if is_suite_name(relative.name) else "helper"
     return "doc" if suffix == ".md" else "data"
+
+
+def commanded_suites(folder: Path, markdown: list[tuple[Path, list[str]]], suites: list[Path]) -> set[Path]:
+    """The files among `suites`, scripts of the skill folder with a suite's name, that a command of the Markdown names,
+    so that the skill runs them. A name a review's confinement refuses is no file of `suites`."""
+    if not suites:
+        return set()
+    held = {identity(path): path for path in suites}
+    names = {path.name.casefold() for path in suites}
+    found: set[Path] = set()
+    for _, _, _, _, _, script in command_script_names(folder, repository_root(folder), markdown):
+        if script.name.casefold() not in names:
+            continue
+        try:
+            path = held.get(identity(script))
+        except Withheld:
+            continue
+        if path is not None:
+            found.add(path)
+    return found
 
 
 def estimate_tokens(text: str | None, kind: str) -> int:
@@ -2547,17 +2659,26 @@ def inventory(directory: Path) -> list[str]:
     texts: dict[str, tuple[str, str]] = {}
     unreadable: list[str] = []
     has_main = False
-    for path in files:
+    kinds = {path: category(path.relative_to(directory), directory) for path in files}
+    read = {path: measured(reader, path, kind) for path, kind in kinds.items()}
+    markdown = [
+        (path, text_lines(text))
+        for path, (_, text) in read.items()
+        if text is not None and kinds[path] in ("main", "doc")
+    ]
+    suites = [path for path, kind in kinds.items() if kind == "test"]
+    kinds.update(dict.fromkeys(commanded_suites(directory, markdown, suites), "helper"))
+    for path, (size, text) in read.items():
         relative = path.relative_to(directory)
-        kind = category(relative, directory)
+        kind = kinds[path]
         has_main = has_main or kind == "main"
-        size, text = measured(reader, path, kind)
         if text is None and kind in ("main", "doc"):
             # The runtime still loads it, so it has no measured cost: no FILE line, and nothing in TOTAL.
             unreadable.append(f"UNREADABLE {posix(relative)} {NOT_UTF8}")
             continue
         tokens = estimate_tokens(text, kind)
-        lines.append(f"FILE {kind} {size} {tokens} {posix(relative)}")
+        if kind != "test":
+            lines.append(f"FILE {kind} {size} {tokens} {posix(relative)}")
         for index, value in enumerate((1, size, tokens)):
             totals[kind][index] += value
         if text is not None:
@@ -6223,7 +6344,8 @@ def json_settings(path: Path, text: str) -> SettingsRead:
         data = json_reader.loads(text)
     except json_reader.JsonRefused as exc:
         return SettingsRead([], [(path, str(exc))] if exc.repeated_key is not None else [])
-    # ValueError covers a decode error, UnicodeError, and every other refusal json_reader makes
+    # ValueError covers a decode error, UnicodeError, and every other refusal json_reader makes. The reader stops at
+    # its first refusal, so a key repeated after one of these is not reported.
     except ValueError:
         return SettingsRead([], [])
     found: list[tuple[str, Path, int, str]] = []
@@ -6259,6 +6381,9 @@ def python_settings(path: Path, text: str) -> SettingsRead:
         tree = python_reader.parse(text)
     except python_reader.CONTENT_ERRORS:
         return SettingsRead([], [])
+    # A stated limit, since no script in this source writes either: an override outside one literal is no repeat, so
+    # {**a, "model": ...}, dict(a, model=...), and a | b leave every literal value a pin, and a value set by
+    # d["model"] = ... or setdefault is not read.
     pairs: list[tuple[str, ast.expr, int]] = []
     repeats: list[tuple[int, str]] = []
     for node in ast.walk(tree):
@@ -6353,6 +6478,7 @@ def markdown_settings(path: Path, text: str) -> SettingsRead:
         block = found[0] if found else []
         document = frontmatter.Frontmatter(block)
     except frontmatter.FrontmatterError:
+        # A quoted key, "model": opus, or an explicit ? model key lands here too, forms no file in this source writes.
         return SettingsRead([], [])
     # Each key read as a pin is on one line of the block, since a key written twice is a refusal instead; the opening
     # `---` is line 1, before the block. text_lines keeps no line break, so a line is matched as it is.
@@ -6609,7 +6735,9 @@ def report() -> list[str]:
 def findings(report_path: Path, directory: Path, git: GitClient | None = None) -> list[str]:
     """Write the findings of the report at `report_path`, an audit of the skill folder `directory`, beside it as a
     reviewer result, and name the commit measured and the file; or name why no file is written, when the folder's
-    files are not those of a commit. Every finding is read and its line found first, whatever the checkout holds."""
+    files are not those of a commit. Every finding is read and its line found first, whatever the checkout holds. A
+    report inside a skills directory is refused before anything is removed, so the findings file an earlier run left
+    beside it stays."""
     holding = skills_directory_holding(report_path)
     if holding is not None:
         raise InputError(

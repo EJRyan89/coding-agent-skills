@@ -1,5 +1,6 @@
 """The skill-audit route's condition: measure each skill folder a pull request changes, held to the review's source
-snapshot, and write the measurements that lie on a line the change adds, for the skill-audit reviewer to judge.
+snapshot, and write the measurements that lie on a line the change adds, with their context, and a skill's context
+alone when the change adds a line to its Markdown, for the skill-audit reviewer to judge.
 
     python -B review_input.py --source-root <snapshot>
 
@@ -25,8 +26,10 @@ Each measurement line is kept by its word's anchor form in ANCHORS: a line namin
 the change adds that line, under any of the changed paths the line may open with; one about the frontmatter when the
 change adds a line of it, and a runtime overclaim also when it adds a line of the skill's metadata; one about a whole
 file when the change adds any line of it. A file the change copies or renames counts as added whole. A context line,
-such as ALLOWED or TOTAL, is kept only beside a kept line of the same skill, and FILE never. A word ANCHORS does not
-name ends that skill's measurement as unaudited, so a new word is never kept or dropped unread.
+such as ALLOWED or TOTAL, is kept beside a kept line of the same skill, and also when the change adds a line to a file
+skill_inventory's FILE line names as the skill's `main` or a `doc`, its Markdown, whose text the reviewer judges from
+the text though no measurement names it; FILE itself is never kept. A word ANCHORS does not name ends that skill's
+measurement as unaudited, so a new word is never kept or dropped unread.
 
 It writes, for each skill with a kept or an unaudited line, `SKILL <folder> added|changed`, `added` when the change
 adds, copies, or renames its SKILL.md, then its kept lines as skill_inventory prints them, each path the repository's,
@@ -57,10 +60,11 @@ other exception is a defect, which ends the run with its FAILED line at exit 1 a
 the review refuses, so it fails.
 
 Exit status:
-  0  it wrote at least one kept measurement line or UNAUDITED line, which opens the route
+  0  it wrote at least one kept measurement or context line or UNAUDITED line, which opens the route
   1  it wrote one line `CLOSED <reason>`: no skill folder changed, every skill it reaches lies in an agent folder, or no
-     measured line lies on an added line of a changed skill and none of it is unaudited, which closes the route; or a
-     last line FAILED <reason> for a defect, with no CLOSED line written, which fails the review
+     changed skill has a measured line on an added line or an added line of its Markdown, and none of it is
+     unaudited, which closes the route; or a last line FAILED <reason> for a defect, with no CLOSED line written, which
+     fails the review
   2  a usage error or a last line FAILED <reason> for a diff, output, snapshot, or manifest it cannot read or write,
      which fails the review
 """
@@ -167,7 +171,7 @@ FRONTMATTER = "frontmatter"  # the skill's frontmatter
 FRONTMATTER_OR_METADATA = "frontmatter-or-metadata"  # the frontmatter, or deploy-meta/<name>.json
 SKILL_FILE = "skill-file"  # the skill's SKILL.md, whole
 DOCUMENT = "document"  # WORD <count> <path below the skill>, that file whole
-CONTEXT = "context"  # kept beside a kept line of the same skill
+CONTEXT = "context"  # kept beside a kept line of the same skill, or when the change adds a line to its main or a doc
 DROPPED = "dropped"  # never kept
 WITHHELD = "withheld"  # WITHHELD <bucket> <path> <reason>: lines the confinement withheld, reported unaudited
 UNMEASURED = "unmeasured"  # a line saying a file or the skill could not be measured, reported unaudited
@@ -318,7 +322,10 @@ CLOSED_LINE_BYTES = 4 * 1024
 AGENT_FOLDER = "agent-configuration: a review does not audit a skill in an agent folder, which its snapshot leaves out"
 OUT_OF_TIME = f"time budget: the input measured for {TIME_BUDGET_SECONDS} seconds before it reached this skill"
 NO_SKILL = "no skill folder changed"
-NOTHING_ADDED = "no measured line lies on an added line of a changed skill"
+NOTHING_ADDED = "no measured line lies on an added line of a changed skill, and none adds a line to its Markdown"
+# The kinds of file, as skill_inventory's FILE line names them, whose text the reviewer judges from the text: a line the
+# change adds to one keeps the skill's context lines though no measured line lies on it.
+TEXT_KINDS = frozenset({"main", "doc"})
 # The bucket skill_inventory withholds whole when the confinement refuses the read of the skill's trigger scenario,
 # whatever refused it. Its words anchor on the frontmatter, so it is unaudited only when the change adds a frontmatter
 # line.
@@ -427,11 +434,21 @@ def _on_added_line(change: Change, form: str, rest: str) -> bool:
     return len(fields) > 1 and change.has(f"{change.folder}/{rest.partition(' ')[2]}")
 
 
+def _adds_text(change: Change, rest: str) -> bool:
+    """Whether the change adds a line to the file a FILE line names, `<kind> <size> <tokens> <path below the skill>`,
+    when its kind is one of TEXT_KINDS."""
+    kind, _, rest = rest.partition(" ")
+    fields = rest.split(" ", 2)
+    return kind in TEXT_KINDS and len(fields) == 3 and change.has(f"{change.folder}/{fields[2]}")
+
+
 def kept(change: Change, lines: Iterable[str]) -> list[str]:
-    """The lines on a line the change adds, in order, then the context lines when any is; ValueError for a word ANCHORS
-    does not name, so no line is kept or dropped by a form it was never given."""
+    """The lines on a line the change adds, in order, then the context lines when any is or when the change adds a
+    line to the skill's Markdown; ValueError for a word ANCHORS does not name, so no line is kept or dropped by a form
+    it was never given."""
     anchored: list[str] = []
     context: list[str] = []
+    text = False
     for line in lines:
         word, _, rest = line.partition(" ")
         form = ANCHORS.get(word)
@@ -441,7 +458,9 @@ def kept(change: Change, lines: Iterable[str]) -> list[str]:
             anchored.append(line)
         elif form == CONTEXT:
             context.append(line)
-    return [*anchored, *context] if anchored else []
+        elif word == "FILE":
+            text = text or _adds_text(change, rest)
+    return [*anchored, *context] if anchored or text else []
 
 
 def _whole(file: FileDiff) -> bool:

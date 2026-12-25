@@ -391,6 +391,7 @@ SOURCES = {
         "skills/ejryan89-skill-core/scripts/python_reader.py",
         "skills/ejryan89-skill-core/scripts/nesting_depth.py",
     ),
+    "remote_url.redacted": ("skills/ejryan89-skill-core/scripts/remote_url.py",),
 }
 REPOSITORY = Path(__file__).resolve().parents[2]
 REVIEWER_MANIFEST = REPOSITORY / ".claude" / "skills" / "review-repository" / "references" / "specialists.json"

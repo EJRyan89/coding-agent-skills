@@ -76,7 +76,7 @@ from flat_text import flat_text, single_line
 from git_client import GitError
 from github_client import GitHubError, Runner, subprocess_runner
 from review_archive import ArchiveError, every_version, pull_directory, record_paths
-from review_binaries import is_binary_block
+from review_binaries import shows_no_line
 from review_config import (
     SKILL_AUDIT_PULL_NUMBER,
     SKILL_AUDIT_REPOSITORY,
@@ -306,10 +306,10 @@ def open_head(client: GitHubClient, repository: str, pull: int) -> str:
 
 
 class DiffLines(NamedTuple):
-    """The lines a pull request adds or changes at its head, by path, and the paths whose diff block is a binary's."""
+    """The lines a pull request adds or changes at its head, by path, and the paths whose diff shows no line."""
 
     added: dict[str, set[int]]
-    binaries: set[str]
+    unshown: set[str]
 
 
 def added_lines(
@@ -328,24 +328,22 @@ def added_lines(
     parsed = parse_unified_diff(diff)
     return DiffLines(
         {path: set(entry["added"]) for path, entry in parsed.items()},
-        {path for path, entry in parsed.items() if is_binary_block(entry["block"])},
+        {path for path, entry in parsed.items() if shows_no_line(entry["block"])},
     )
 
 
 def check_lines(chosen: list[Chosen], lines: DiffLines, repository: str, pull: int, head: str) -> None:
-    """Refuse every finding no review comment can be placed on, naming each: one on a binary file, which the review
-    names at its line 1 though the diff shows it no line, with the remedy of commenting on the file by hand, and any
-    other on a line the pull request does not add or change."""
-    binary = [item for item in chosen if item.path in lines.binaries]
+    """Refuse every finding no review comment can be placed on, naming each: one on a file whose diff shows no
+    line, such as a binary, with the remedy of commenting on the file by hand, and any other on a line the pull request
+    does not add or change."""
+    unshown = [item for item in chosen if item.path in lines.unshown]
     off = [
-        item
-        for item in chosen
-        if item.path not in lines.binaries and item.line not in lines.added.get(item.path, set())
+        item for item in chosen if item.path not in lines.unshown and item.line not in lines.added.get(item.path, set())
     ]
     reasons = [
-        f"{flat_text(item.name)} is on {flat_text(item.path)}:{item.line}, a binary file, which a review comment "
-        "cannot be placed on: post it by hand as a comment on the file"
-        for item in binary
+        f"{flat_text(item.name)} is on {flat_text(item.path)}:{item.line}, a file whose diff shows no line, such "
+        "as a binary, which a review comment cannot be placed on: post it by hand as a comment on the file"
+        for item in unshown
     ]
     if off:
         places = "; ".join(f"{flat_text(item.name)} is on {flat_text(item.path)}:{item.line}" for item in off)

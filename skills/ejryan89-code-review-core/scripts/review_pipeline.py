@@ -142,6 +142,7 @@ from review_records import (
     CiResults,
     ClosingIssues,
     Comment,
+    MeasuredWith,
     ReviewRecord,
     Scope,
     carried_findings,
@@ -194,6 +195,7 @@ from review_runtime import (
     PULL_REQUEST_BODY_FILE,
     RUNTIME_CAPABILITIES,
     SNAPSHOT_FETCHABLE,
+    SNAPSHOT_HELD,
     PrepareGitRunner,
     RuntimeContractError,
     build_adapter_request,
@@ -456,6 +458,7 @@ def _shared_path_leads(
     reviewed: set[str] | None,
     gaps: Collection[str],
     source: Path,
+    held: Mapping[str, str],
     checkout: Path | None,
     repository: str,
     head: str,
@@ -472,7 +475,7 @@ def _shared_path_leads(
 
     blocks = {path: entry["block"] for path, entry in parsed.items() if path not in gaps}
     added = {path for path, block in blocks.items() if adds_file(block)}
-    return gather_shared_paths(blocks, new_files=added, reviewed=reviewed, search=search)
+    return gather_shared_paths(blocks, new_files=added, reviewed=reviewed, search=search, held=held)
 
 
 def _binary_facts(
@@ -630,7 +633,7 @@ def _write_roles(
     hosting: Hosting,
     defaults: ReviewerDefaults,
     closing_issues: Callable[[], None] | None = None,
-) -> tuple[list[RunRole], list[str], dict[str, list[str]], dict[str, dict[str, str]]]:
+) -> tuple[list[RunRole], list[str], dict[str, list[str]], dict[str, dict[str, str]], MeasuredWith | None]:
     """Each reviewer role with its prompt written: an entrypoint's one, or the specialists plan's. Returns the roles,
     the changed files the plan leaves unreviewed, and the run's restricted paths, each with the roles that may read it.
     Where its `hosting` gives commands, every prompt names its self-check and the `source-search` command, and a `lazy`
@@ -645,7 +648,8 @@ def _write_roles(
     languages of `defaults` whose patterns match its files, of those its scope applies, and the language guidance the
     prompts embed is returned last, by reference, with each file's path and hash; an entrypoint reviewer is given
     none. Each retry `check` may hand a role out for gets a prompt of its own, naming a result file of its own, which
-    `check` makes the role's own when a subagent reviews it."""
+    `check` makes the role's own when a subagent reviews it. Last is which copy the plan's suite condition measured
+    with and which of the snapshot's copies differ, or None when the plan says nothing of it."""
     retries = MAX_RETRIES
     script = command_script("review_source.py")
     if kind == "entrypoint":
@@ -683,7 +687,7 @@ def _write_roles(
             ]
         entrypoint_roles: list[RunRole] = [entrypoint_role]
         apply_default_model(entrypoint_roles, defaults.model)
-        return entrypoint_roles, [], {}, {}
+        return entrypoint_roles, [], {}, {}, None
     plan = build_plan(
         request_path,
         reviewer_root,
@@ -738,7 +742,7 @@ def _write_roles(
         )
     notes.extend(plan["notes"])
     apply_default_model(roles, defaults.model)
-    return roles, plan["uncovered_files"], restricted, plan.get("language_guidance", {})
+    return roles, plan["uncovered_files"], restricted, plan.get("language_guidance", {}), plan.get("measured_with")
 
 
 def _read_ci(github: GitHubClient, repository: str, head: str) -> dict[str, Any]:
@@ -1133,6 +1137,7 @@ def _prepare_run(
                 reviewed=review_files,
                 gaps=gaps,
                 source=source,
+                held=manifest.get(SNAPSHOT_HELD, {}),
                 checkout=repository_path if lazy else None,
                 repository=repository,
                 head=head,
@@ -1152,7 +1157,7 @@ def _prepare_run(
         write_request()
         fixture = _run_fixture(review, run)
         result_path = run / "result.json"
-        roles, uncovered_files, restricted, guidance = _write_roles(
+        roles, uncovered_files, restricted, guidance, measured = _write_roles(
             kind,
             run,
             request_path,
@@ -1184,7 +1189,11 @@ def _prepare_run(
                 else None
             ),
         )
-        snapshot["seconds"] = snapshot_seconds({**snapshot["seconds"], "prompts": services.timer() - writing})
+        snapshot.update(
+            seconds=snapshot_seconds({**snapshot["seconds"], "prompts": services.timer() - writing}),
+            # Only a snapshot a suite condition measured against the suite's own copies says which copy measured.
+            **({} if measured is None else {"measured_with": measured}),
+        )
         adapter = _with_suite_hashes(adapter, roles, guidance)
         prepared_at = time.time()
         state: RunState = {

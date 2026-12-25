@@ -3,8 +3,7 @@
 runtime_support.py's RUNTIMES is the catalogue of runtimes. A table keyed by runtime marks itself by annotating its
 module-level assignment with runtime_support's RuntimeTable, and this policy holds each marked table to the catalogue,
 so a runtime added there fails every table that has no entry for it. An absence that must stay is stated beside the
-code, as a module-level RUNTIME_ALLOWED = {"<table> <runtime>": reason}. A table no one marks is not read here; the
-literal policy reads where a runtime is spelled outside a marked table.
+code, as a module-level RUNTIME_ALLOWED = {"<table> <runtime>": reason}. A table no one marks is not read here.
 """
 
 from __future__ import annotations

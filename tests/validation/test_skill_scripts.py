@@ -2191,7 +2191,11 @@ class SkillScriptsFixtures(unittest.TestCase):
                 'subprocess.check_output("gh")\n'
                 'client.run(["fetch", "--all"])\n'
                 'which("gh")\n'
-                'print(["github", "gitlab"])\n',
+                'print(["github", "gitlab"])\n'
+                'subprocess.run(["git-fetch", "--all"])\n'
+                'subprocess.run("git-status --short", shell=True)\n'
+                'print(["git-", "gitk"])\n'
+                'subprocess.run(["Git", "fetch"])\n',
                 encoding="utf-8",
             )
             (scripts / "nested" / "helper.py").write_text('run(["git", "status"])\n', encoding="utf-8")
@@ -2215,8 +2219,19 @@ class SkillScriptsFixtures(unittest.TestCase):
                     f"skills/alpha/scripts/tool.py:3 runs gh itself; {gh}; see {doc}",
                     f"skills/alpha/scripts/tool.py:4 runs git itself; {git}; see {doc}",
                     f"skills/alpha/scripts/tool.py:5 runs gh itself; {gh}; see {doc}",
+                    # git runs its dashed program, git-<name>, as `git <name>`.
+                    f"skills/alpha/scripts/tool.py:9 runs git itself; {git}; see {doc}",
+                    f"skills/alpha/scripts/tool.py:10 runs git itself; {git}; see {doc}",
                 ],
                 client_command_problems(mark_skills(root)),
+            )
+            # A stated limit: git in another case, as `Git` on line 12, is not read as git here; it is no declared
+            # tool, so the command policy refuses it.
+            (root / "deploy-meta").mkdir()
+            (root / "deploy-meta" / "alpha.json").write_text(json.dumps({"tools": ["git", "gh"]}), encoding="utf-8")
+            self.assertIn(
+                f"skill alpha runs Git, which a standard install lacks; see {COMMANDS_DOC}",
+                skill_command_problems(root, {"git", "gh"}, set()),
             )
 
     def test_client_command_policy_resolves_aliases_imported_runners_and_bound_names(self) -> None:

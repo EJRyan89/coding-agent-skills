@@ -119,6 +119,8 @@ NO_REPOSITORY = f"--git-dir={os.devnull}"
 # The subcommands that, given `--no-index`, read the files they are pointed at rather than a repository, which only an
 # isolated client runs. `check-ignore --no-index` still reads its repository's ignore rules, so it is not one.
 ISOLATED_SUBCOMMANDS = frozenset({"grep", "diff", "difftool"})
+# The prefix of the dashed program git installs for each of its commands, as git-fetch, which it runs as `git fetch`.
+DASHED_PROGRAM = "git-"
 # git's option that runs its `git-<name>` programs from another folder, given as `--exec-path=<folder>`; alone, it
 # prints the folder and runs nothing.
 EXEC_PATH_OPTION = "--exec-path="
@@ -705,6 +707,15 @@ def subcommand(arguments: Sequence[str]) -> str | None:
     """The git subcommand `arguments` run, after any of git's own options, or None when they name none."""
     index = subcommand_index(arguments)
     return None if index is None else arguments[index]
+
+
+def dashed_subcommand(program: str) -> str | None:
+    """The subcommand git's dashed program runs, by the program's name, as `fetch` for git-fetch: git installs
+    `git-<name>` for each of its commands and runs it as `git <name>`, with none of git's own options before the name.
+    None for any other name, git's own included; the caller reads the name as it reads `git`'s, by its file name or as
+    written."""
+    name = program.removeprefix(DASHED_PROGRAM)
+    return name if program.startswith(DASHED_PROGRAM) and name else None
 
 
 def output_line(output: str) -> str:

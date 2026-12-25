@@ -327,7 +327,7 @@
         "passage": "Codex reads MCP servers from mcp_servers tables in config.toml: a stdio server by its command, args, and env, and a streamable HTTP server by its url."
       },
       {
-        "decision": "The file shapes, the transport each target supports, and the precedence between .mcp.json and .github/mcp.json are this skill's record in check 6 of references/audit-policy.md."
+        "decision": "The file shapes and the precedence between .mcp.json and .github/mcp.json are this skill's record in check 6 of references/audit-policy.md, and the transport each target supports in references/generated-layout.md."
       }
     ],
     "orphan": [

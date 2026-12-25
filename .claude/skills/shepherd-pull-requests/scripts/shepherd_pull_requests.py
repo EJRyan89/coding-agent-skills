@@ -17,12 +17,13 @@ Run it from the hub on main. One tick:
   removed; the tick then replaces the record, and a first tick, with none, names none of them, as the first after a
   record of an earlier version does;
 - lists the open pull requests that are not drafts, with their merge state, auto-merge, head, and the state of each
-  required check on that head, Validation and Pull request title and body, and the files each admitted one changes:
-  when gh's listing, which holds a pull request's first 100 files, holds fewer than the pull request changes, it
-  reads every page of GitHub's files endpoint and then the pull request's head, and a count that still disagrees or a
-  head that moved since the listing ends the tick, so a HOLD is never judged on part of a pull request or on another
-  head's files; a pull request it does not admit is judged on nothing it changes, so its files are never read past
-  the listing;
+  required check on that head, Validation and Pull request title and body, and the files each admitted one changes,
+  a renamed file's earlier path among them: when gh's listing, which holds a pull request's first 100 files and
+  names a renamed one by its new path alone, holds fewer than the pull request changes, or holds a renamed one, it
+  reads every page of GitHub's files endpoint, which names a renamed file's earlier path too, and then the pull
+  request's head, and a count that still disagrees, a renamed file without its earlier path, or a head that moved
+  since the listing ends the tick, so a HOLD is never judged on part of a pull request or on another head's files; a
+  pull request it does not admit is judged on nothing it changes, so its files are never read past the listing;
 - holds each admitted pull request whose body has a line `Shepherd-hold: <reason>`: it neither arms it nor lets it
   merge, turning off an auto-merge already armed, and names it with the reason, while it still names, judges, and
   reruns for it as for any other; deleting the line releases it;
@@ -165,6 +166,10 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+from skill_roots import sibling_scripts
+
+sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
+
 import git_worktrees
 import whole_number
 from console import run_main
@@ -177,6 +182,8 @@ from hub_state import Difference, changes, differences
 from path_keys import path_key
 from premerge_review import Head, Reader, ReviewUnread, archive_reader, review_lines, unprintable_branch
 from pull_carried import carried
+from remote_url import redacted
+from review_github import FILE_STATUSES
 from text_lines import program_lines, text_lines
 
 REMOTE = "origin"
@@ -187,8 +194,8 @@ REQUIRED_CHECK = "Validation"
 TEXT_CHECK = "Pull request title and body"
 DUPLICATION_ALLOWED = {
     "TEXT_CHECK": (
-        "tools/branch_protection.py requires the same context of branch protection, and this script puts only "
-        "ejryan89-skill-core's scripts on its path, as a repository skill does"
+        "tools/branch_protection.py requires the same context of branch protection, and a repository skill's script "
+        "has no tools/ on its path"
     ),
 }
 RERUNS_PER_HEAD = 1
@@ -208,6 +215,13 @@ VALIDATION_STEPS = frozenset(
 OPEN_LISTED = 100
 # The files one page of GitHub's pull request files endpoint lists, its maximum.
 FILES_PAGE = 100
+# The kinds of change gh's listing reports for a file, GitHub's PatchStatus. The listing names each file by the path
+# its change leaves alone, which for every kind but RENAMED is the one path it changes, as a copy leaves its source as
+# it was; a RENAMED file's earlier path is read from GitHub's files endpoint, which names it too.
+CHANGE_TYPES = frozenset({"ADDED", "CHANGED", "COPIED", "DELETED", "MODIFIED", "RENAMED"})
+RENAMED_CHANGE = "RENAMED"
+# The status GitHub's files endpoint gives a renamed file, whose earlier path, its previous_filename, it changes too.
+RENAMED_STATUS = "renamed"
 MERGED_LISTED = 100
 PULL_FIELDS = (
     "number,headRefName,headRefOid,isCrossRepository,isDraft,mergeStateStatus,autoMergeRequest,files,changedFiles,"
@@ -313,6 +327,13 @@ class Pull:
     base: str  # the branch it would merge into
     changed_files: int  # how many files GitHub counts the pull request changing, which `files` may fall short of
     text: Check = Check("MISSING", None)  # TEXT_CHECK's state on the head
+    renames: bool = False  # whether gh's listing holds a renamed file, whose earlier path it does not name
+    previous: tuple[str, ...] = ()  # each renamed file's earlier path, from GitHub's files endpoint
+
+    @property
+    def changed_paths(self) -> tuple[str, ...]:
+        """Every path the pull request changes: each file's path and each renamed file's earlier path."""
+        return (*self.files, *self.previous)
 
 
 @dataclass
@@ -374,14 +395,15 @@ def locate(git: GitClient, directory: Path) -> Place:
     if len(urls) > 1:
         # git fetches from the first URL, an empty one resetting the list, while `config --get` answers the last; two
         # naming different repositories would have the tick arm one's pull requests and fast-forward from the other.
+        named = " and ".join(flat_text(redacted(url)) for url in urls)
         raise ShepherdError(
-            f"{REMOTE} has more than one URL, {' and '.join(flat_text(url) for url in urls)}, so which repository it "
+            f"{REMOTE} has more than one URL, {named}, so which repository it "
             f"names cannot be told; keep one with git remote set-url {REMOTE} <url>"
         )
     url = urls[0]
     repository = github_repository(url)
     if repository is None:
-        raise ShepherdError(f"{REMOTE} names no GitHub repository: {flat_text(url)}")
+        raise ShepherdError(f"{REMOTE} names no GitHub repository: {flat_text(redacted(url))}")
     return Place(top, Path(worktrees[0].path), worktrees, repository)
 
 
@@ -603,10 +625,17 @@ def pull_of(item: Any) -> Pull:
     # An empty branch or head would match no branch on origin, so out_of_step would read the pull request as in step.
     if number is None or not branch or not head:
         raise malformed("a pull request without its number, branch, or head")
-    listed_paths = [entry.get("path") for entry in objects(item.get("files"), "a pull request's files")]
+    listed = objects(item.get("files"), "a pull request's files")
+    listed_paths = [entry.get("path") for entry in listed]
     paths = tuple(path for path in listed_paths if isinstance(path, str) and path)
     if len(paths) != len(listed_paths):
         raise malformed("a pull request file without its path")
+    # The kind of change decides whether the listing names every path a HOLD is judged on, so it is read only as gh
+    # reported it, and a kind GitHub does not name is refused rather than read as one that keeps its path.
+    kinds = [reported(entry, "changeType", str, "a pull request file") for entry in listed]
+    if not set(kinds) <= CHANGE_TYPES:
+        raise malformed("a pull request file whose changeType GitHub does not name")
+    renames = RENAMED_CHANGE in kinds
     what = "a pull request"
     # Admission, arming, holding, and the CONFLICT flag read only what GitHub reported, never a default an absent or
     # null member falls back to: a body, a merge state, and the admission members are refused absent or null, and the
@@ -634,6 +663,7 @@ def pull_of(item: Any) -> Pull:
         base,
         reported(item, "changedFiles", int, what),
         required_check(item["statusCheckRollup"], TEXT_CHECK),
+        renames=renames,
     )
 
 
@@ -657,13 +687,14 @@ def read_pulls(client: GitHubClient, repository: str) -> list[Pull]:
 
 
 def every_file(client: GitHubClient, repository: str, pull: Pull) -> Pull:
-    """`pull` with every file it changes: gh's listing holds a pull request's first 100, so when it holds fewer than
-    the pull request changes, every page of GitHub's files endpoint, then the pull request's head. A count that still
-    disagrees, or a head that is no longer the one the listing recorded, as when a push landed between the reads,
-    raises an `incomplete` GitHubError, since a HOLD judged on part of a pull request's files, or on another head's,
-    could miss the one path that holds. The arm and merge calls do not bind to the listed head, so the files are
-    pinned to it here."""
-    if len(pull.files) == pull.changed_files:
+    """`pull` with every path it changes: gh's listing holds a pull request's first 100 files and names a renamed
+    one by its new path alone, so when it holds fewer than the pull request changes, or a renamed one, every page of
+    GitHub's files endpoint, which names a renamed file's earlier path too, then the pull request's head. A count that
+    still disagrees, or a head that is no longer the one the listing recorded, as when a push landed between the
+    reads, raises an `incomplete` GitHubError, since a HOLD judged on part of a pull request's files, or on another
+    head's, could miss the one path that holds. The arm and merge calls do not bind to the listed head, so the files
+    are pinned to it here."""
+    if len(pull.files) == pull.changed_files and not pull.renames:
         return pull
     endpoint = f"repos/{repository}/pulls/{pull.number}/files?per_page={FILES_PAGE}"
     pages = client.json(["api", "--paginate", "--slurp", endpoint])
@@ -675,6 +706,14 @@ def every_file(client: GitHubClient, repository: str, pull: Pull) -> Pull:
     files = tuple(path for path in listed if isinstance(path, str) and path)
     if len(files) != len(listed):
         raise malformed("a pull request file without its filename")
+    statuses = [reported(entry, "status", str, "a pull request file") for entry in entries]
+    if not set(statuses) <= set(FILE_STATUSES):
+        raise malformed("a pull request file whose status GitHub does not name")
+    pairs = zip(entries, statuses, strict=True)
+    renamed = [entry.get("previous_filename") for entry, status in pairs if status == RENAMED_STATUS]
+    previous = tuple(path for path in renamed if isinstance(path, str) and path)
+    if len(previous) != len(renamed):
+        raise malformed("a renamed pull request file without its previous_filename")
     if len(files) != pull.changed_files:
         raise GitHubError(
             f"pull request #{pull.number} lists {len(files)} of the {pull.changed_files} files it changes",
@@ -690,7 +729,7 @@ def every_file(client: GitHubClient, repository: str, pull: Pull) -> Pull:
             f"pull request #{pull.number} moved from {pull.head[:7]} to {flat_text(sha)[:7]} while its files were read",
             kind="incomplete",
         )
-    return replace(pull, files=files)
+    return replace(pull, files=files, previous=previous)
 
 
 def branch_heads(git: GitClient, top: Path) -> dict[str, str]:
@@ -1269,7 +1308,7 @@ def shepherd_pulls(
     """Arm, hold, name, judge, and update the open pull requests that are not drafts, print their lines through
     `emit`, and return whether any line is for the shepherd's judgment."""
     acted_on = [pull for pull in pulls if admitted(pull)]
-    holds = {pull.number: path for pull in acted_on if (path := holding_path(pull.files)) is not None}
+    holds = {pull.number: path for pull in acted_on if (path := holding_path(pull.changed_paths)) is not None}
     for number, path in holds.items():
         emit(single_line(f"HOLD #{number} changes {flat_text(path)}"))
     outcomes = {pull.number: Outcome() for pull in pulls}

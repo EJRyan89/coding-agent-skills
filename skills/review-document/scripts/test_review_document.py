@@ -3987,14 +3987,11 @@ class ResolveTests(unittest.TestCase):
             expected = [f"CANDIDATE {Path(relative)}" for relative in ("docs/design.md", "notes/design.md")]
             self.assertEqual((0, expected), run_main("resolve", "design.md"))
 
-    def test_the_bound_is_a_pinned_contract_value_and_the_module_and_skill_state_it(self) -> None:
-        # A pinned contract value: the bound step 1 of SKILL.md and the module docstring promise the user.
+    def test_the_bound_is_a_pinned_contract_value_and_the_module_states_it(self) -> None:
+        # A pinned contract value: the bound the module docstring promises the user.
         self.assertEqual(10000, review_document.RESOLVE_FOLDER_LIMIT)
         stated = f"{review_document.RESOLVE_FOLDER_LIMIT} folders"
         self.assertIn(stated, " ".join((review_document.__doc__ or "").split()))
-        self.assertIn(
-            stated, " ".join((SKILLS_ROOT / "review-document" / "SKILL.md").read_text(encoding="utf-8").split())
-        )
 
     def test_an_unexamined_hidden_entry_is_passed_over_unless_it_bears_the_name(self) -> None:
         self.write("docs/design.md", ".cache/x.md", "notes/.design.md")

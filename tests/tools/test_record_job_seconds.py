@@ -91,6 +91,13 @@ MACOS_SECONDS = {
     "static type check (mypy skills/ejryan89-skill-core/scripts)": 4.0,
     "skills/update-coding-agent-skills/scripts/test_update.sh": 6.0,
 }
+SLOWEST_SHARDS = {
+    "Linux": {"tests/deployer/test_render.py": 2.0},
+    "Windows": {"tests/deployer/test_render.py": 12.0},
+    "macOS": {"tests/deployer/test_render.py": 3.0},
+}
+# The table's slowest shards when no suite of a run was sharded.
+NO_SHARDS: dict[str, dict[str, float]] = {"Linux": {}, "Windows": {}, "macOS": {}}
 # The legs as the workflow named them before the Linux job joined the required check.
 OLD_LEGS = tuple(
     f"Shard {index}/4 on Python 3.11\tRun repository validation\t2026-10-09T06:17:0{index}.0000000Z "
@@ -222,15 +229,39 @@ class ParseTests(unittest.TestCase):
                     record_job_seconds.job_seconds_from_log(log),
                 )
 
+    def test_a_sharded_suite_s_slowest_shard_is_read_on_each_platform_and_no_other_job_s(self) -> None:
+        self.assertEqual(SLOWEST_SHARDS, record_job_seconds.slowest_shards_from_log(LOG))
+        # A platform whose suites all ran whole has no shard to name, and one the log lacks is left out.
+        self.assertEqual({"Linux": {}}, record_job_seconds.slowest_shards_from_log(f"{LINUX_1}ok 5.0s tests/a.py"))
+
+    def test_a_shard_reported_twice_counts_at_its_mean_among_its_suite_s_shards(self) -> None:
+        # As in the seconds: a weekly run's second interpreter reports a shard again, and one of the two may be retried.
+        log = "\n".join(
+            [
+                f"{LEG_1}ok    4.0s tests/b.py [shard 1/3]",
+                f"{LATEST}ok    8.0s tests/b.py [shard 1/3] (retried after status 0x80000004)",
+                f"{LEG_2}ok    7.0s tests/b.py [shard 2/3]",
+                f"{LEG_3}ok    0.0s tests/b.py [shard 3/3]",
+            ]
+        )
+        self.assertEqual({"Windows": {"tests/b.py": 7.0}}, record_job_seconds.slowest_shards_from_log(log))
+
     def test_the_table_is_written_in_name_order_whatever_the_order_found(self) -> None:
         text = record_job_seconds.render_table(
             [9, 7],
-            {"Windows": {"tests/b.py": 2.0, "static lint check": 1.5, "tests/a.py": 3.0}, "Linux": {"tests/a.py": 0.5}},
+            record_job_seconds.Recorded(
+                {
+                    "Windows": {"tests/b.py": 2.0, "static lint check": 1.5, "tests/a.py": 3.0},
+                    "Linux": {"tests/a.py": 0.5},
+                },
+                {"Windows": {"tests/b.py": 1.2, "tests/a.py": 1.6}, "Linux": {}},
+            ),
         )
         self.assertEqual(
             '{\n  "runs": [\n    7,\n    9\n  ],\n  "seconds": {\n    "Linux": {\n      "tests/a.py": 0.5\n    },\n'
             '    "Windows": {\n      "static lint check": 1.5,\n      "tests/a.py": 3.0,\n      "tests/b.py": 2.0\n'
-            "    }\n  }\n}\n",
+            '    }\n  },\n  "slowest_shards": {\n    "Linux": {},\n    "Windows": {\n      "tests/a.py": 1.6,\n'
+            '      "tests/b.py": 1.2\n    }\n  }\n}\n',
             text,
         )
 
@@ -240,7 +271,9 @@ class ParseTests(unittest.TestCase):
                 self.subTest(seconds=seconds),
                 self.assertRaisesRegex(JsonWriteRefused, "^the value holds NaN or an infinity"),
             ):
-                record_job_seconds.render_table([7], {"Linux": {"tests/a.py": seconds}})
+                record_job_seconds.render_table(
+                    [7], record_job_seconds.Recorded({"Linux": {"tests/a.py": seconds}}, {})
+                )
 
     def test_only_a_leg_s_three_field_ok_line_counts(self) -> None:
         # A line with the leg and the text but no step, and a line with a step but no leg, are no leg's result.
@@ -433,7 +466,11 @@ class MainTests(unittest.TestCase):
         # The run's state is asked for by the three fields it is judged by, as gh names them.
         self.assertIn(["gh", "run", "view", "38", "--json", "workflowName,status,conclusion"], stub.commands)
         self.assertEqual(
-            {"runs": [38], "seconds": {"Linux": LINUX_SECONDS, "Windows": WINDOWS_SECONDS, "macOS": MACOS_SECONDS}},
+            {
+                "runs": [38],
+                "seconds": {"Linux": LINUX_SECONDS, "Windows": WINDOWS_SECONDS, "macOS": MACOS_SECONDS},
+                "slowest_shards": SLOWEST_SHARDS,
+            },
             json.loads(table.read_text(encoding="utf-8")),
         )
         self.assertIn(
@@ -484,7 +521,11 @@ class MainTests(unittest.TestCase):
         code, output, _, table = self.run_main(["30", "20", "10", "20"], stub)
         self.assertEqual(0, code)
         self.assertEqual(
-            {"runs": [10, 20, 30], "seconds": both({"tests/a.py": 14.0, "tests/b.py": 5.0})},
+            {
+                "runs": [10, 20, 30],
+                "seconds": both({"tests/a.py": 14.0, "tests/b.py": 5.0}),
+                "slowest_shards": NO_SHARDS,
+            },
             json.loads(table.read_text(encoding="utf-8")),
         )
         self.assertIn(
@@ -493,6 +534,20 @@ class MainTests(unittest.TestCase):
             output,
         )
         self.assertFalse(any(command[:3] == ["gh", "run", "list"] for command in stub.commands))
+
+    def test_the_slowest_shard_recorded_is_the_median_of_each_run_s_slowest_whatever_the_shard_count(self) -> None:
+        # The slowest shard is another shard from run to run, and the newest run deals the suite in more of them.
+        shards = {
+            1: {"tests/a.py [shard 1/2]": 50.0, "tests/a.py [shard 2/2]": 90.0},
+            2: {"tests/a.py [shard 1/2]": 70.0, "tests/a.py [shard 2/2]": 40.0},
+            3: {"tests/a.py [shard 1/3]": 30.0, "tests/a.py [shard 2/3]": 60.0, "tests/a.py [shard 3/3]": 20.0},
+        }
+        stub = runs_stub({run: log_of(seconds) for run, seconds in shards.items()})
+        code, _, _, table = self.run_main(["1", "2", "3"], stub)
+        self.assertEqual(0, code)
+        recorded = json.loads(table.read_text(encoding="utf-8"))
+        self.assertEqual(both({"tests/a.py": 70.0}), recorded["slowest_shards"])
+        self.assertEqual(both({"tests/a.py": 110.0}), recorded["seconds"])
 
     def test_a_job_some_runs_lack_takes_the_median_of_the_runs_that_have_it(self) -> None:
         stub = runs_stub(
@@ -520,7 +575,11 @@ class MainTests(unittest.TestCase):
         code, output, errors, table = self.run_main(["1", "2", "3", "4", "5"], stub)
         self.assertEqual((0, ""), (code, errors))
         self.assertEqual(
-            {"runs": [1, 2, 3, 4, 5], "seconds": both({"tests/a.py": 30.0, "tests/b.py": 5.0})},
+            {
+                "runs": [1, 2, 3, 4, 5],
+                "seconds": both({"tests/a.py": 30.0, "tests/b.py": 5.0}),
+                "slowest_shards": NO_SHARDS,
+            },
             json.loads(table.read_text(encoding="utf-8")),
         )
         self.assertIn("as the median of 5 runs (1, 2, 3, 4, 5)", output)

@@ -299,8 +299,8 @@ SHEPHERD_CHECK_URL = json.loads(SHEPHERD_PULL)["statusCheckRollup"][0]["detailsU
 
 
 SHEPHERD_UNREAD = (
-    "the shepherd reads a file's path, a check's kind, name, workflow, state, start, and run, and whether auto-merge "
-    "is requested, never this field"
+    "the shepherd reads a file's path and kind of change, a check's kind, name, workflow, state, start, and run, and "
+    "whether auto-merge is requested, never this field"
 )
 SHEPHERD_JOB_UNREAD = (
     "the judgment reads a run's head, attempt, conclusion, and jobs, a job's name, conclusion, id, and steps, and a "
@@ -576,7 +576,8 @@ READERS = [
     Reader(
         "job_selection.job_seconds",
         "json",
-        b'{"runs": [1], "seconds": {"Linux": {"job": 1.5}, "Windows": {"job": 2.5}, "macOS": {"job": 2.0}}}',
+        b'{"runs": [1], "seconds": {"Linux": {"job": 1.5}, "Windows": {"job": 2.5}, "macOS": {"job": 2.0}}, '
+        b'"slowest_shards": {"Linux": {}, "Windows": {"job": 1.5}, "macOS": {}}}',
         job_seconds,
         (ValueError,),
     ),
@@ -674,7 +675,6 @@ READERS = [
             for field in (
                 "files.0.additions",
                 "files.0.deletions",
-                "files.0.changeType",
                 "autoMergeRequest.authorEmail",
                 "autoMergeRequest.commitBody",
                 "autoMergeRequest.commitHeadline",

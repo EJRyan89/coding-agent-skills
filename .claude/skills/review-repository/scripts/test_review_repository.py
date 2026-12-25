@@ -80,9 +80,12 @@ EXAMINING_SCRIPTS = (
     "skills/dotnet-dependencies/scripts/test_sdk_why.py",
     "skills/dotnet-format/scripts/csharp_layout.py",
     "skills/dotnet-format/scripts/dotnet_format_targets.py",
+    "skills/dotnet-format/scripts/dotnet_process.py",
+    "skills/dotnet-format/scripts/msbuild_packages.py",
     "skills/dotnet-format/scripts/run_dotnet_format.py",
     "skills/dotnet-format/scripts/test_csharp_layout.py",
     "skills/dotnet-format/scripts/test_dotnet_format_targets.py",
+    "skills/dotnet-format/scripts/test_msbuild_packages.py",
     "skills/dotnet-format/scripts/test_run_dotnet_format.py",
 )
 # The scripts the trust-boundary route holds, written out here rather than read from the manifest or the brief,
@@ -233,6 +236,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/link_probe.py",
     f"{SKILL_CORE}/markdown_literal.py",
     f"{SKILL_CORE}/module_assignments.py",
+    f"{SKILL_CORE}/module_closure.py",
     f"{SKILL_CORE}/msbuild_xml.py",
     f"{SKILL_CORE}/name_lists.py",
     f"{SKILL_CORE}/nesting_depth.py",
@@ -248,6 +252,7 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/process_identity.py",
     f"{SKILL_CORE}/python_reader.py",
     f"{SKILL_CORE}/refusing_rename.py",
+    f"{SKILL_CORE}/remote_url.py",
     f"{SKILL_CORE}/search_boundary.py",
     f"{SKILL_CORE}/test_search_boundary.py",
     f"{SKILL_CORE}/skill_menu.py",
@@ -417,6 +422,7 @@ READER_SOURCES = (
     "skills/ejryan89-skill-core/scripts/nesting_depth.py",
     "skills/ejryan89-skill-core/scripts/python_names.py",
     "skills/ejryan89-skill-core/scripts/python_reader.py",
+    "skills/ejryan89-skill-core/scripts/remote_url.py",
     "skills/ejryan89-skill-core/scripts/text_lines.py",
 )
 # The scripts the threat model names that another route holds, each with its reason.

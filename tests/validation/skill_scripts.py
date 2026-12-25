@@ -11,7 +11,7 @@ import itertools
 import re
 import unittest
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
@@ -63,6 +63,7 @@ from duplication import SKILL_CORE_SCRIPTS
 from exit_calls import EXIT_CALLS, call_code, exit_argument, exit_name
 from fsops_platform import CHECKED_TEMPORARY_DIRECTORY, TEMPORARY_DIRECTORY_CALL, write_destinations, write_nodes
 from gh_shorthands import GH_VALUE_SHORTHANDS, shorthands
+from git_client import dashed_subcommand
 from git_subcommands import UNREAD_PART, powershell_program
 from kinds_table import LOOKUP_METHODS
 from markdown_sections import SHELL_FENCES
@@ -393,6 +394,31 @@ def shell_commands(script: str, commands: list[list[str]] | None = None) -> set[
     return found - functions
 
 
+def _program_names(commands: Iterable[Sequence[str]]) -> set[str]:
+    """The program of each command, by its name in lower case: a path's base name, without .exe."""
+    return {platform_support.program_name(PureWindowsPath(words[0]).name).casefold() for words in commands if words}
+
+
+def shell_program_names(script: str) -> set[str]:
+    """The program of each command a Bash script starts, as _program_names names it."""
+    commands: list[list[str]] = []
+    shell_commands(script, commands)
+    return _program_names(commands)
+
+
+def powershell_program_names(script: str) -> set[str]:
+    """The program of each command a PowerShell script starts, as _program_names names it."""
+    return _program_names(_powershell_script_reading(script).commands)
+
+
+def _command_program_names(words: list[str]) -> set[str]:
+    """The program a command's words start, and each one a wrapper, a shell's -c, or a PowerShell start-up among them
+    runs, as _program_names names it. UNREAD_WORD stands for a word that is no literal."""
+    commands = [words]
+    _wrapped_programs(words, commands, UNREAD_WORD)
+    return _program_names(commands)
+
+
 def _shell_programs(
     read: list[Command],
     functions: set[str],
@@ -677,6 +703,7 @@ LOOKUP_NAMES = frozenset(
     {"which", "path_programs", "find_executable", "find_executables", "find_program", "find_only_program"}
 )
 LOOKUP_KEYWORDS = frozenset({"cmd", "name"})
+COMMAND_SPLIT = "shlex.split"
 # Calls whose result names the program their first argument does: a path or text conversion, a copy into a list or a
 # tuple, a split or a join of a command, ejryan89-skill-core's located_command, which names a command's program by the
 # path the locator finds for it, and path_containment's resolutions of a path; and the path methods that do the same for
@@ -696,7 +723,7 @@ PROGRAM_CONVERSIONS = frozenset(
         "pathlib.Path",
         "pathlib.PurePath",
         "shlex.join",
-        "shlex.split",
+        COMMAND_SPLIT,
     }
 )
 PATH_METHODS = frozenset({"absolute", "resolve"})
@@ -1030,6 +1057,7 @@ class CommandReader:
         self.clients = self._client_classes()
         self._texts: dict[int, ast.Constant] = {}
         self._commands: dict[frozenset[str], set[str]] = {}
+        self._named_programs: set[str] | None = None
         self._problems: dict[str, list[str]] = {}
         self._unreadable: list[Unreadable] | None = None
 
@@ -1506,6 +1534,57 @@ class CommandReader:
                     found |= {name for _, name in self.started(node)}
             self._commands[key] = found
         return self._commands[key]
+
+    def named(self, tools: Collection[str]) -> set[str]:
+        """Which of `tools` the module names as a command's program, wherever the command is started: what a runner
+        here starts, what each list and tuple begins with or runs through a wrapper or a shell, what each shlex.split
+        begins with, and what each lookup finds.
+
+        A lookup whose result is only tested asks whether the tool is installed and names no command; one kept in a
+        name counts, though the module may only test the name later. A program the reader cannot read is not named
+        here: `problems` reports it where it is started, unless COMMANDS_ALLOWED says why. A stated limit: a command
+        handed to another module's runner as one plain string, or with a program the reader cannot read, is not named;
+        that runner's module states under COMMANDS_ALLOWED where its programs are read."""
+        if self._named_programs is None:
+            self._named_programs = self._read_named_programs()
+        return self._named_programs & set(tools)
+
+    def _read_named_programs(self) -> set[str]:
+        tested = _only_tested(self.tree)
+        found: set[str] = set()
+        for call in self.calls:
+            found |= {name for _, name in self.started(call)}
+            # started names no program a shell's string gives by its path.
+            for argument in self._command_arguments(call) if self._runs_a_shell(call) else []:
+                sources = [] if isinstance(argument, Unreadable) else self.program_literals(argument)
+                for source in sources:
+                    if isinstance(source, ast.Constant):
+                        found |= shell_program_names(str(source.value))
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.List | ast.Tuple) and node.elts:
+                texts = [_text_constant(item).value if isinstance(item, ast.Constant) else None for item in node.elts]
+                found |= _command_program_names([text if isinstance(text, str) else UNREAD_WORD for text in texts])
+            elif not isinstance(node, ast.Call) or not (
+                self.resolver.name(node.func) == COMMAND_SPLIT
+                or (id(node) not in tested and _is_lookup(node, self.resolver.aliases(node.func)))
+            ):
+                continue
+            found |= {name for _, name in self._named(_read_literals(self.program_literals(node)))}
+        return _program_names([name] for name in found)
+
+
+def _only_tested(tree: ast.Module) -> set[int]:
+    """The expressions a module only tests: an if statement's condition, what `not` negates, and what is compared with
+    None. A lookup tested in another form counts as naming its program, which errs towards refusing."""
+    found: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If):
+            found.add(id(node.test))
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            found.add(id(node.operand))
+        elif isinstance(node, ast.Compare) and ast.unparse(node.comparators[0]) == "None":
+            found.add(id(node.left))
+    return found
 
 
 def _client_command(clients: Mapping[str, str], name: str) -> str | None:
@@ -2795,7 +2874,7 @@ def _catches_interrupt(handler: ast.ExceptHandler, resolver: CallableResolver) -
 
 class _ConstantsFinder:
     """Finds the constants of a module a skill's script imports by its dotted name, as Python's import finds it from
-    _import_folders, each module read once a run; None for one it does not find or cannot parse, whose names are
+    import_folders, each module read once a run; None for one it does not find or cannot parse, whose names are
     unread."""
 
     def __init__(self, root: Path) -> None:
@@ -2814,7 +2893,7 @@ class _ConstantsFinder:
 
     def locator(self, folder: PurePosixPath) -> exit_constants.Locate:
         """The locator for a script in `folder`, relative to the root."""
-        folders = _import_folders(self.root, folder)
+        folders = import_folders(self.root, folder)
 
         def locate(dotted: str) -> exit_constants.ModuleConstants | None:
             relative = PurePosixPath(*dotted.split("."))
@@ -3083,7 +3162,7 @@ class _PassedPrints:
         return passed
 
 
-def _import_folders(root: Path, folder: PurePosixPath) -> list[PurePosixPath]:
+def import_folders(root: Path, folder: PurePosixPath) -> list[PurePosixPath]:
     """The folders a skill's script imports a module from by its bare name, in the order Python finds it: the script's
     own folder, ejryan89-skill-core's scripts, which every dependent puts on its path, and the scripts of each skill
     its skill_deps reach."""
@@ -3096,13 +3175,13 @@ def _import_folders(root: Path, folder: PurePosixPath) -> list[PurePosixPath]:
 def _passed_prints(root: Path, modules: Sequence[tuple[str, ast.Module, CallableResolver]]) -> dict[str, _PassedPrints]:
     """Each module's passed prints by its name, each parameter a call in another module passes print seeded, read
     again until no module seeds a parameter of another's it had not. A module another names by its stem is the one
-    the first of _import_folders holding that stem holds, or, where none does, each module of that stem."""
+    the first of import_folders holding that stem holds, or, where none does, each module of that stem."""
     readers = {name: _PassedPrints(tree, resolver, name) for name, tree, resolver in modules}
     placed = {(reader.folder, reader.stem): reader for reader in readers.values()}
     by_stem: dict[str, list[_PassedPrints]] = defaultdict(list)
     for reader in readers.values():
         by_stem[reader.stem].append(reader)
-    folders = {folder: _import_folders(root, folder) for folder in {reader.folder for reader in readers.values()}}
+    folders = {folder: import_folders(root, folder) for folder in {reader.folder for reader in readers.values()}}
 
     def importer(reader: _PassedPrints) -> Callable[[str], Sequence[_PassedPrints]]:
         def imported(stem: str) -> Sequence[_PassedPrints]:
@@ -4048,15 +4127,18 @@ def script_contract_problems(root: Path) -> list[str]:
     return problems
 
 
-# The command each shared client runs, and the client a skill script runs it through.
+# The command each shared client runs, and the client a skill script runs it through. A program is read as one of them
+# by its name as written, after its path and .exe, so git in another case, as `Git`, is not read as git, a stated
+# limit no repository code writes: it is no declared tool, which skill_command_problems refuses.
 CLIENT_COMMANDS = {"git": "git_client.py's GitClient", "gh": "github_client.py's GitHubClient"}
 CLIENTS_DOC = '"Script results" in docs/adding-a-skill.md'
 
 
 def _client_commands(node: ast.AST, reader: CommandReader) -> list[tuple[int, str]]:
     """The line and the git or gh command a node starts: a list or tuple that begins with it, or a call that runs a
-    command given it, such as `subprocess.run("git fetch", shell=True)`, directly or through a name bound to it; and
-    UNREAD_BASH for Bash such a call hands a shell that the grammar refuses, which may run either."""
+    command given it, such as `subprocess.run("git fetch", shell=True)`, directly or through a name bound to it, git's
+    dashed program, as git-fetch, read as git; and UNREAD_BASH for Bash such a call hands a shell that the grammar
+    refuses, which may run either."""
     found: list[tuple[int, str]] = []
     if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
         first = node.elts[0]
@@ -4064,6 +4146,8 @@ def _client_commands(node: ast.AST, reader: CommandReader) -> list[tuple[int, st
             found = [(first.lineno, str(_text_constant(first).value).split(" ", 1)[0])]
     elif isinstance(node, ast.Call):
         found = reader.started(node)
+    # git runs its dashed program, git-<name>, as `git <name>`.
+    found = [(line, "git" if dashed_subcommand(command) else command) for line, command in found]
     return [(line, command) for line, command in found if command in CLIENT_COMMANDS or command.startswith(UNREAD_BASH)]
 
 

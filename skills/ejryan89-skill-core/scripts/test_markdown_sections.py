@@ -1537,6 +1537,55 @@ def test_session_commands_read_a_command_bash_has_not_finished_on_through_the_li
     assert session_commands(find_fences(lines)[0], lines, awaits_more) == commands
 
 
+# Each shape's lines after the command never finish it, or finish it only for the next `> ` line to open it again.
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(["$ if then", *["output"] * 3000], id="text Bash refuses"),
+        pytest.param(["$ cat <<EOF", *["output"] * 3000], id="an open here-document"),
+        pytest.param(["$ echo 'a", *["output"] * 3000], id="an open quote"),
+        pytest.param(["$ if true; then", *["  echo output"] * 3000], id="an open compound command"),
+        pytest.param(["$ echo", *["> echo 'a", "b'"] * 1500], id="lines that finish it and reopen it"),
+    ],
+)
+def test_a_command_s_checks_do_not_grow_with_the_lines_after_it(body: list[str]) -> None:
+    lines = ["```console", *body, "$ echo next", "```"]
+    checks = 0
+
+    def counted(text: str) -> bool:
+        nonlocal checks
+        checks += 1
+        # Fails here, not at the end, so a reader that checks every line fails at once.
+        assert checks <= 200, "one check before each of the 100 held lines, and one with it"
+        return awaits_more(text)
+
+    commands = session_commands(find_fences(lines)[0], lines, counted)
+    assert commands is not None
+    assert commands[-1] == (len(body) + 1, "echo next")
+
+
+def test_a_command_is_read_through_the_hundredth_line_that_may_finish_it_and_no_further() -> None:
+    whole = ["$ cat <<EOF", *["text"] * 99, "EOF"]
+    past = ["$ cat <<EOF", *["text"] * 100, "EOF", "> more", "output"]
+    lines = ["```console", *whole, *past, *whole, "```"]
+    joined = "\n".join(["cat <<EOF", *["text"] * 99, "EOF"])
+    # Past the bound the command is as written and each line up to the next prompt is output, a `> ` line included;
+    # each prompt's command has the bound to itself.
+    assert session_commands(find_fences(lines)[0], lines, awaits_more) == [
+        (1, joined),
+        (len(whole) + 1, "cat <<EOF"),
+        (len(whole) + len(past) + 1, joined),
+    ]
+
+
+def test_the_bound_counts_every_line_held_for_a_command_and_not_only_those_held_together() -> None:
+    lines = ["```console", "$ echo", *["> echo 'a", "b'"] * 102, "$ echo next", "```"]
+    commands = session_commands(find_fences(lines)[0], lines, awaits_more)
+    # The line after the last joined one is typed at a prompt, so it is a command; what follows it is output.
+    joined = [(2 + 2 * index, "echo 'a\nb'") for index in range(100)]
+    assert commands == [(1, "echo"), *joined, (202, "echo 'a"), (206, "echo next")]
+
+
 # Bash's blanks are a space and a tab, so a line whose `#` follows a vertical tab, a form feed, or a separator
 # str.lstrip skips runs a command, as `$'\v#a'`, which the backslash continues into the next line.
 @pytest.mark.parametrize(

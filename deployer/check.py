@@ -23,7 +23,7 @@ NEEDED_TO_DEPLOY = "needed to deploy"
 CODEX_SANDBOX_SECTION = '"Windows sandbox mode" in docs/codex-support.md'
 PYTHON_ALIAS_SECTION = '"Python app execution aliases" in docs/codex-support.md'
 POWERSHELL_ALIAS_SECTION = '"PowerShell app execution alias" in docs/codex-support.md'
-# What check asks for when a tool needed to deploy is missing, outdated, or could not be located (unusable), keyed by
+# What check asks for when a tool needed to deploy is missing, outdated, or unusable, keyed by
 # (missing, outdated, unusable): every kind of problem the deploy tools have is named, none in place of another.
 BLOCKED_LEADS = {
     (True, False, False): "Install the missing tools",
