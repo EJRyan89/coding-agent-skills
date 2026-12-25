@@ -187,8 +187,12 @@ class AcceptedTests(RuntimeCommandLinesTestCase):
         stub = StubRuntimes()
         self.check(stub, ("codex", "copilot"))
         stdins = {tuple(arguments): stdin for arguments, stdin in stub.started}
-        review = next(arguments for arguments in stdins if "--disallow-temp-dir" in arguments)
-        copilot_outside = next(arguments for arguments in stdins if "--allow-tool=shell(rg:*)" in arguments)
+        review = next(
+            arguments for arguments in stdins if any(word.startswith("--allow-tool=write(") for word in arguments)
+        )
+        copilot_outside = next(
+            arguments for arguments in stdins if {"--deny-tool=shell", "--deny-tool=write"} <= set(arguments)
+        )
         codex_outside = next(arguments for arguments in stdins if "read-only" in arguments)
         prompted = {review, copilot_outside, codex_outside}
         self.assertEqual(3, len(prompted))

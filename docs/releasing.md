@@ -59,10 +59,10 @@ A Codex implementation pilot takes one documentation batch: a Codex session does
    codex exec --ignore-user-config --ignore-rules --ephemeral --sandbox read-only -c approval_policy=never -c model_reasoning_effort=high -C '<clone>' -o '<report>' - < '<prompt>'
    ```
 
-   On Windows, add `-c windows.sandbox=elevated`, which its read-only sandbox needs there. Run Copilot CLI with its write tool, fetches, and memory denied and only `git`, `python` (also as `python3`, the only name macOS has), and `rg` allowed. Allowing `python` lets it run any Python, which can write, so the throwaway clone, not the allowed tools, is what keeps the run from changing anything that matters:
+   On Windows, add `-c windows.sandbox=elevated`, which its read-only sandbox needs there. Copilot CLI has no read-only sandbox, and any shell grant reaches past the clone with the user's own files and network: Python runs anything, git can commit with hooks or push, and `rg` runs a `--pre` program. So its model sees only the built-in tools that read, `view`, `grep`, and `glob`, the shell, writes, fetches, and memory are denied, nothing is approved ahead of time, and the temporary directory beside the clone is out of reach, so it reads only inside its clone. It cannot run git, so before its run write what it should read from git, such as a round's diff, into a file in its clone, and name that file in the prompt:
 
    ```bash
-   copilot -C '<clone>' --no-ask-user --sync-session=off --disable-builtin-mcps --disable-mcp-server=computer-use --stream=off '--allow-tool=shell(git:*)' '--allow-tool=shell(python:*)' '--allow-tool=shell(python3:*)' '--allow-tool=shell(rg:*)' --deny-tool=write --deny-tool=url --deny-tool=memory < '<prompt>' > '<report>'
+   copilot -C '<clone>' --no-ask-user --sync-session=off --disable-builtin-mcps --disable-mcp-server=computer-use --disallow-temp-dir --stream=off --available-tools view grep glob --deny-tool=shell --deny-tool=write --deny-tool=url --deny-tool=memory < '<prompt>' > '<report>'
    ```
 
    On a Copilot CLI that does not yet know `--sync-session`, pass `--no-remote --no-remote-export` in place of `--sync-session=off`, as the review host does there.

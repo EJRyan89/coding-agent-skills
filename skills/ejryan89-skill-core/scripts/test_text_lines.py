@@ -106,7 +106,7 @@ class OutputLinesTests(unittest.TestCase):
         self.assertEqual([], output_lines(""))
         self.assertEqual([""], output_lines("\n"))
 
-    def test_program_lines_is_output_lines_without_the_cr_before_each_lf(self) -> None:
+    def test_program_lines_is_output_lines_without_a_cr_ending_any_line(self) -> None:
         for output in ("", "\n", "a\r\n", "a\r\r\nb", "a\rb\r\n\r\n", "a\u2028b\r\nc\r"):
             with self.subTest(output=output):
                 self.assertEqual([line.removesuffix("\r") for line in output_lines(output)], program_lines(output))

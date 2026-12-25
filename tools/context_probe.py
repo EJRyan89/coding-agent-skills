@@ -242,6 +242,7 @@ RULE_SOURCES = (
     "claude-skills",
     "agents-skills",
     "github-skills",
+    "copilot-skills",
     "claude-settings",
     "mcp",
 )
@@ -491,7 +492,12 @@ RULE_NAMES: dict[str, str] = {
     "AGENTS.override.md": "AGENTS.md",
 }
 # The skills folders, by the folder above `skills`, each holding a skill's SKILL.md one folder down.
-SKILL_FOLDERS: dict[str, str] = {".claude": "claude-skills", ".agents": "agents-skills", ".github": "github-skills"}
+SKILL_FOLDERS: dict[str, str] = {
+    ".claude": "claude-skills",
+    ".agents": "agents-skills",
+    ".github": "github-skills",
+    ".copilot": "copilot-skills",
+}
 
 
 def opened_as(root: Path, parts: Sequence[str], names: Sequence[str]) -> bool:

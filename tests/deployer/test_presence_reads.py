@@ -382,7 +382,7 @@ class RecoveryPresenceTests(DeployerTestCase):
 
         def undo_install(item: str, entry: dict[str, Any]) -> bool:
             installed = install_entry(item, "0" * 64)
-            return journal._undo_install(DISK, self.paths, cast(Any, installed), entry["backup_hash"])
+            return journal._undo_install(DISK, self.paths, self.RUN, cast(Any, installed), entry["backup_hash"])
 
         for item, step in (("alpha", restore), ("beta", undo_install)):
             transient, entry = self.moved_aside(item)
@@ -891,11 +891,11 @@ class RecoveryEdgeTests(DeployerTestCase):
         installed = cast(Any, install_entry("alpha", "0" * 64))
         with contextlib.redirect_stderr(io.StringIO()):
             # The target holds neither the staged copy nor the replaced one, and no backup is beside it.
-            self.assertFalse(journal._undo_install(DISK, self.paths, installed, "1" * 64))
-            self.assertTrue(journal._undo_install(DISK, self.paths, installed, restored))
+            self.assertFalse(journal._undo_install(DISK, self.paths, "20260101-000000-edge", installed, "1" * 64))
+            self.assertTrue(journal._undo_install(DISK, self.paths, "20260101-000000-edge", installed, restored))
             # The replaced copy is back, but its backup is still beside it: not a finished restore.
             (self.skills_dir / f"alpha{BACKUP_SUFFIX}").mkdir()
-            self.assertFalse(journal._undo_install(DISK, self.paths, installed, restored))
+            self.assertFalse(journal._undo_install(DISK, self.paths, "20260101-000000-edge", installed, restored))
 
     def test_undoing_a_preserve_with_no_kept_copy_moves_nothing(self) -> None:
         self.skills_dir.mkdir(parents=True)

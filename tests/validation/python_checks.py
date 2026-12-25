@@ -498,7 +498,8 @@ def strict_area_problems(root: Path, pinned: tuple[str, ...] = STRICT_TYPE_CHECK
 
 
 # The Python whose universal claims the policies below hold: every non-test module under these folders and these files,
-# the policies and their runner among them. claim_omissions states why the rest of the formatted Python is left out.
+# the policies among them, and each validation program directly under VALIDATION_PROGRAMS, such as the runner, which
+# claim_roots adds. claim_omissions states why the rest of the formatted Python is left out.
 CLAIM_ROOTS = (
     "skills",
     "deployer",
@@ -506,17 +507,33 @@ CLAIM_ROOTS = (
     "tools",
     ".claude/skills",
     "tests/validation",
-    "tests/run_validation.py",
     "conftest.py",
 )
+# The folder whose own modules, not those below it, are the programs Validation runs, tests/run_validation.py and the
+# known-failure job's among them.
+VALIDATION_PROGRAMS = "tests"
+
+
+def is_validation_program(name: str) -> bool:
+    """Whether the repository path `name` is a program Validation runs: a non-test Python module directly under
+    VALIDATION_PROGRAMS."""
+    path = PurePosixPath(name)
+    return path.suffix == ".py" and path.parent.as_posix() == VALIDATION_PROGRAMS and not is_test_script(path)
+
+
+def claim_roots(root: Path, files: list[Path]) -> tuple[str, ...]:
+    """CLAIM_ROOTS and each validation program among files."""
+    names = [path.relative_to(root).as_posix() for path in files]
+    return (*CLAIM_ROOTS, *sorted(name for name in names if is_validation_program(name)))
 
 
 def claim_files(root: Path, files: list[Path]) -> list[Path]:
-    """The non-test Python modules under CLAIM_ROOTS among files, in path order."""
+    """The non-test Python modules claim_roots names among files, in path order."""
+    roots = claim_roots(root, files)
     found = [
         path
         for path in files
-        if path.suffix == ".py" and not is_test_script(path) and under(path.relative_to(root).as_posix(), CLAIM_ROOTS)
+        if path.suffix == ".py" and not is_test_script(path) and under(path.relative_to(root).as_posix(), roots)
     ]
     return sorted(found, key=lambda path: path_order(path.relative_to(root)))
 
@@ -5483,6 +5500,78 @@ def line_split_problems(root: Path, files: list[Path]) -> list[str]:
     return problems
 
 
+# A Markdown file's frontmatter is read from its text as written. frontmatter.document_lines refuses a frontmatter line
+# a lone CR ends, which Codex reads as no frontmatter, and frontmatter.parse reads through it, so text read with
+# universal newlines, which turn that CR into a line feed first, would pass a file Codex cannot load. So no module
+# hands either a read_text() given no newline or newline=None, or a name the same scope binds to one, through any
+# line-keeping method; it reads the file with frontmatter.document_text, which frontmatter.read reads it through. The
+# reader is resolved through the module's imports and aliases, as frontmatter or under another name. Text a
+# parameter, an attribute, or any other call gives is not traced to a file, as the line-split policy does not trace
+# it, nor is a name bound from a traced name through a further assignment, nor a helper of the module's own that reads
+# a file with universal newlines or normalizes its line ends, such as audit-ai-config's read_text: the forms the
+# repository wrote where it reads a frontmatter file's text, each moved onto document_text, are a read_text() handed
+# straight over, one bound to a name first, a helper of a module's own, and a parameter its caller read so. Nor are a
+# file's read_text lines that reach a delimiter walk of the module's own, which calls no reader for the policy to key
+# on, as audit-ai-config's expected shim walked text_lines(read_text(...)); their text_lines cannot reach split, which
+# takes only the DocumentLines document_lines returns, so mypy refuses that form, and text_lines of read_text is
+# otherwise a body's or a document's read, which a lone CR and a line feed break alike.
+FRONTMATTER_TEXT_READERS = frozenset({"frontmatter.document_lines", "frontmatter.parse"})
+
+
+def _universal_text(node: ast.expr) -> bool:
+    """Whether an expression is a read_text() that reads with universal newlines, given no newline or newline=None,
+    through any line-keeping method."""
+    while (
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in LINE_KEEPING_METHODS
+    ):
+        node = node.func.value
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "read_text"):
+        return False
+    newline = next((item.value for item in node.keywords if item.arg == "newline"), None)
+    return newline is None or (isinstance(newline, ast.Constant) and newline.value is None)
+
+
+def _universal_names(tree: ast.Module) -> dict[str, frozenset[str]]:
+    """Each scope's names that an assignment, an annotated assignment, or an assignment expression in it binds to a
+    read_text() that reads with universal newlines."""
+    found: dict[str, set[str]] = {}
+    for node, scope in scoped_nodes(tree.body):
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign | ast.NamedExpr) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        if _universal_text(value):
+            found.setdefault(scope, set()).update(target.id for target in targets if isinstance(target, ast.Name))
+    return {scope: frozenset(names) for scope, names in found.items()}
+
+
+def frontmatter_text_problems(root: Path, files: list[Path]) -> list[str]:
+    """Each call of frontmatter.document_lines or frontmatter.parse given text read with universal newlines: a
+    read_text() given no newline or newline=None, or a name the same scope binds to one."""
+    problems: list[str] = []
+    for _, name, tree in python_trees(claim_files(root, files), root, problems):
+        resolver = CallableResolver(tree)
+        universal = _universal_names(tree)
+        for node, scope in scoped_nodes(tree.body):
+            if not isinstance(node, ast.Call):
+                continue
+            for read in resolved_calls(node, resolver):
+                if read.name not in FRONTMATTER_TEXT_READERS or not read.args:
+                    continue
+                given = read.args[0]
+                bound = universal.get(scope, frozenset())
+                if _universal_text(given) or (isinstance(given, ast.Name) and given.id in bound):
+                    problems.append(
+                        f"{name}:{node.lineno} hands {read.name} text read_text() read with universal newlines, which "
+                        "turn a lone CR into a line feed before the reader can refuse it; read the file with "
+                        "frontmatter.document_text"
+                    )
+                    break
+    return problems
+
+
 # A program's output is split into lines where that program ends one, as text_lines.program_lines and
 # git_client.output_lines split it, at a line feed and nowhere else: every other character, U+0085, U+2028, U+2029, a
 # vertical tab, a form feed, a lone CR, and the file, group, and record separators among them, is part of a line, since
@@ -8716,7 +8805,8 @@ class PythonChecksPolicies(unittest.TestCase):
 
     def test_claim_policies_read_every_module_their_rules_speak_of(self) -> None:
         modules = formatted_modules(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT))
-        self.assertEqual([], scope_problems("the claim policies", modules, CLAIM_ROOTS, claim_omissions()))
+        roots = claim_roots(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT))
+        self.assertEqual([], scope_problems("the claim policies", modules, roots, claim_omissions()))
 
     def test_json_reader_is_the_one_parse_of_json(self) -> None:
         self.assertEqual([], json_parse_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
@@ -8753,6 +8843,9 @@ class PythonChecksPolicies(unittest.TestCase):
 
     def test_text_is_split_into_lines_where_its_program_ends_one(self) -> None:
         self.assertEqual([], line_split_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
+
+    def test_frontmatter_is_read_from_text_as_written(self) -> None:
+        self.assertEqual([], frontmatter_text_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
 
     def test_every_program_output_is_split_at_its_line_feeds_alone(self) -> None:
         self.assertEqual([], output_split_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))

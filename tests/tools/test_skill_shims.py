@@ -156,6 +156,22 @@ class SkillShimsTestCase(unittest.TestCase):
         )
         self.assertFalse((self.root / SHIM_PATH).exists())
 
+    def test_a_skill_whose_frontmatter_line_a_lone_cr_ends_is_named_by_the_refusal_and_gets_no_shim(self) -> None:
+        # Codex reads the shim's frontmatter, which it would find none of, so the refusal names the line, never "no
+        # closed frontmatter".
+        skill = self.root / ".claude/skills/widget-check/SKILL.md"
+        skill.write_bytes(b"---\nname: widget-check\rdescription: Check widgets.\n---\n\nBody.\n")
+        self.assertEqual(
+            (
+                1,
+                "STALE .claude/skills/widget-check/SKILL.md has frontmatter its shim cannot carry: frontmatter line 2 "
+                "ends with a carriage return alone, which Codex does not read as a line break; end the line with LF or "
+                "CRLF\n",
+            ),
+            self.run_main("--write"),
+        )
+        self.assertFalse((self.root / SHIM_PATH).exists())
+
     def test_a_name_or_description_the_shared_reader_refuses_gets_no_shim(self) -> None:
         nested = "name:\n" + "".join(" " * depth + "a:\n" for depth in range(1, 50))
         for key, frontmatter_lines in (

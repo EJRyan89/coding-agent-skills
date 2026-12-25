@@ -37,6 +37,7 @@ from review_vocabularies import (
     LEDGER_STATE_NAMES,
     LEDGER_STATES,
     OPEN_DISPOSITIONS,
+    RUNTIMES,
     SET_ASIDE_CATEGORIES,
     SEVERITIES,
     SEVERITY_RANK,
@@ -45,8 +46,10 @@ from review_vocabularies import (
     DispatchMode,
     Disposition,
     LedgerState,
+    Runtime,
     Severity,
     Verdict,
+    guard_runs,
 )
 from text_lines import text_lines
 from typed_fields import FieldError, FieldReader, describe
@@ -469,6 +472,9 @@ class Review(TypedDict):
     patches: NotRequired[dict[str, Patch]]
     scope: NotRequired[Scope]
     dispatch: NotRequired[DispatchMode]
+    # The runtime that started the reviewers, from which the report tells whether a reviewer guard attested the
+    # dispatch; absent from records written before it was recorded.
+    runtime: NotRequired[Runtime]
     snapshot: NotRequired[Snapshot]
     # The open or unverified ledger entries the verdict set aside, by ledger ID, each with the IDs of the flags that set
     # it aside, as `set_aside_entries` gives them; absent when it set none aside, and from records written before flags
@@ -571,7 +577,7 @@ class RecordFieldError(FieldError, RecordError):
 READ = FieldReader(RecordFieldError)
 # A reviewer's result: the reviewer chooses its keys, steered by the pull request under review, so a refusal of a field
 # it adds counts the fields and quotes none.
-RESULT = FieldReader(RecordFieldError, name_unknown=False)
+RESULT = FieldReader(RecordFieldError, name_unknown=False, quote_strings=False)
 
 
 ANALYZER_NAME_KIND = (
@@ -604,7 +610,9 @@ def read_cited(reader: FieldReader, value: object, path: str) -> Cited:
     cited = reader.json_object(value, path, required=CITED_FIELDS, optional=OPTIONAL_CITED_FIELDS)
     relative = reader.repository_path(cited["path"], f"{path}.path")
     if reviewable_path(relative) is None:
-        raise reader.fail(f"{path}.path", "a path a diff header may name", json_writer.dumps(relative))
+        # The path whole, as a record names it, or by its length alone for a reader that quotes no string.
+        found = json_writer.dumps(relative) if reader.quote_strings else reader.describe(relative)
+        raise reader.fail(f"{path}.path", "a path a diff header may name", found)
     line = reader.integer(cited["line"], f"{path}.line", minimum=1)
     read: Cited = {"path": relative, "line": line}
     if "end_line" in cited:
@@ -636,12 +644,12 @@ def read_analyzer(reader: FieldReader, value: object, path: str) -> Analyzer:
     for field in ("tool", "rule"):
         name = reader.string(analyzer[field], f"{path}.{field}")
         if not ANALYZER_NAME.fullmatch(name):
-            raise reader.fail(f"{path}.{field}", ANALYZER_NAME_KIND, describe(name))
+            raise reader.fail(f"{path}.{field}", ANALYZER_NAME_KIND, reader.describe(name))
     rule = analyzer["rule"]
     if coverage == "custom-candidate" and not (
         len(rule) <= CUSTOM_RULE_MAXIMUM_LENGTH and CUSTOM_RULE.fullmatch(rule) is not None
     ):
-        raise reader.fail(f"{path}.rule", CUSTOM_RULE_KIND, describe(rule))
+        raise reader.fail(f"{path}.rule", CUSTOM_RULE_KIND, reader.describe(rule))
     return cast(Analyzer, analyzer)
 
 
@@ -681,7 +689,8 @@ def validate_dispositions(
     reader: FieldReader = READ,
 ) -> None:
     """Exactly one well-formed disposition for each expected ID (a prior finding or a review comment). `reader` reads
-    them as the format that holds them, at `path`."""
+    them as the format that holds them, at `path`. A mismatch names the expected IDs left out and counts the unknown
+    ones, which the writer of the dispositions chose, so none of its text reaches the refusal."""
     actual: set[str] = set()
     for index, disposition in enumerate(reader.array(dispositions, path)):
         item = f"{path}[{index}]"
@@ -695,7 +704,7 @@ def validate_dispositions(
     if actual != expected:
         missing = sorted(expected - actual)
         unknown_ids = sorted(actual - expected)
-        raise RecordError(f"{label} dispositions mismatch; missing={missing}, unknown={unknown_ids}")
+        raise RecordError(f"{label} dispositions mismatch; missing={missing}, unknown={len(unknown_ids)}")
 
 
 ADAPTER_RESULT_FIELDS = frozenset(
@@ -863,25 +872,28 @@ def validate_repeat(
     """One reviewer finding's `repeats` link, once its reference is resolved: `linked` is the finding of the same
     result it names, or None for a prior finding ID. A finding of the result must be another one and not itself a
     repeat; a prior finding must have been judged still present, at least in part, and have a known severity; either
-    must be at least as severe. `label` names the finding in the message."""
+    must be at least as severe. `label` names the finding in the message, and the target is named only by its position
+    in the result: a prior finding's ID is the writer's text, so none is quoted."""
     target = finding["repeats"]
     if linked is not None:
         if linked is finding:
             raise RecordError(f"Finding {label} cannot repeat itself")
         if "repeats" in linked:
-            raise RecordError(f"Finding {label} repeats a repeat: link it to what {target} repeats instead")
+            what = f"finding {target}" if type(target) is int else "that finding"
+            raise RecordError(f"Finding {label} repeats a repeat: link it to what {what} repeats instead")
         severity = linked["severity"]
     else:
         if judged.get(target) not in OPEN_DISPOSITIONS:
             raise RecordError(
-                f"Finding {label} repeats prior finding {target}, so that finding's disposition must "
-                "be still_present or partially_addressed"
+                f"Finding {label} repeats a prior finding whose disposition must be still_present or "
+                "partially_addressed"
             )
         severity = prior_severities.get(target)
         if severity not in SEVERITY_RANK:
-            raise RecordError(f"Finding {label} repeats prior finding {target}, whose severity is unknown")
+            raise RecordError(f"Finding {label} repeats a prior finding whose severity is unknown")
     if SEVERITY_RANK[severity] < SEVERITY_RANK[finding["severity"]]:
-        raise RecordError(f"Finding {label} repeats a less severe finding: {target}")
+        named = f"finding: {target}" if type(target) is int else "finding" if linked is not None else "prior finding"
+        raise RecordError(f"Finding {label} repeats a less severe {named}")
 
 
 def assign_finding_ids(findings: Iterable[AdapterFinding]) -> list[tuple[str, AdapterFinding]]:
@@ -1377,6 +1389,8 @@ def _add_review_fields(review: Review, request: dict[str, Any], set_aside: dict[
         review["scope"] = copy.deepcopy(request["scope"])
     if request.get("dispatch"):
         review["dispatch"] = request["dispatch"]
+    if request.get("runtime"):
+        review["runtime"] = request["runtime"]
     if request.get("snapshot"):
         review["snapshot"] = copy.deepcopy(request["snapshot"])
     if set_aside:
@@ -1487,6 +1501,26 @@ def _unread_source(review: Review, threshold: int | None) -> list[str]:
     return [
         f"> **No source read:** {'reviewer' if len(unread) == 1 else 'reviewers'} {', '.join(unread)} read no file of "
         f"the source beyond the diff of {change}.",
+        "",
+    ]
+
+
+def _unattested(review: Review) -> bool:
+    """Whether nothing in the run attests the record's dispatch: its reviewers were dispatched, not worked inline, on a
+    runtime where no reviewer guard held them, so nothing shows that a reviewer, rather than the orchestrating session,
+    wrote each result. A record written before its runtime was recorded claims neither."""
+    if "runtime" not in review or review.get("dispatch", "inline") == "inline":
+        return False
+    return not guard_runs(review["runtime"], review["dispatch"])
+
+
+def _dispatch_notes(review: Review) -> list[str]:
+    """The note saying the record's dispatch is not attested, when `_unattested` says so."""
+    if not _unattested(review):
+        return []
+    return [
+        f"> **Dispatch not attested:** no reviewer guard ran on {review['runtime']}, so nothing in the run shows "
+        "that a reviewer, rather than the orchestrating session, wrote each result.",
         "",
     ]
 
@@ -2211,20 +2245,23 @@ def _validate_unreviewed(value: object, unavailable: set[str]) -> None:
 def _validate_review(review: dict[str, Any], version: int) -> None:
     """The review's own metadata, up to its adapter."""
     review_fields = {"version", "mode", "reviewed_at", "summary", "verdict", "counts", "adapter"}
-    # Records written before patches, scopes, dispatch modes, or snapshots were recorded omit them, and only a version
-    # 3 record may name the findings flags set aside.
+    # Records written before patches, scopes, dispatch modes, runtimes, or snapshots were recorded omit them, and only a
+    # version 3 record may name the findings flags set aside.
     optional = {
         "coverage",
         "reviewers",
         "patches",
         "scope",
         "dispatch",
+        "runtime",
         "snapshot",
         *(["flagged"] if version >= 3 else []),
     }
     READ.json_object(review, "record.review", required=review_fields, optional=optional)
     if "dispatch" in review:
         READ.one_of(review["dispatch"], "record.review.dispatch", DISPATCH_MODES)
+    if "runtime" in review:
+        READ.one_of(review["runtime"], "record.review.runtime", RUNTIMES)
     if "snapshot" in review:
         _validate_snapshot(review["snapshot"])
     if "reviewers" in review:
@@ -2860,6 +2897,7 @@ def render_markdown(
                 "",
             ]
         )
+    lines.extend(_dispatch_notes(review))
     lines.extend(_diff_notes(review))
     lines.extend(_unread_source(review, unread_source_lines))
     lines.extend(["---", "", "## Summary", "", _summary(review), "", "## Findings", ""])
@@ -2904,7 +2942,12 @@ def render_markdown(
             "| | |",
             "|---|---|",
             f"| **Mode** | {review['mode']} v{review['version']} |",
-            *([f"| **Dispatch** | {review['dispatch']} |"] if "dispatch" in review else []),
+            *(
+                [f"| **Dispatch** | {review['dispatch']}{', not attested' * _unattested(review)} |"]
+                if "dispatch" in review
+                else []
+            ),
+            *([f"| **Runtime** | {review['runtime']} |"] if "runtime" in review else []),
             *([f"| **Snapshot** | {describe_snapshot(review['snapshot'])} |"] if "snapshot" in review else []),
             f"| **Adapter** | {_code_cell(adapter['name'])} ({adapter['scope']}) |",
             *([f"| **Reviewer source** | {_cell(describe_reviewer_source(adapter))} |"] if "source" in adapter else []),

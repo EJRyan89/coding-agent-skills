@@ -180,6 +180,16 @@ def _codex_catalog(path: Path) -> object:
     return discovery.parse_codex_catalog(_app_server_lines(path))
 
 
+def _body_start(path: Path) -> object:
+    """Where the body of a skill's Markdown template starts, as the deployer finds it before substituting, whose bytes
+    the case is; a template that is not UTF-8 text is copied as it is, so it is no case here."""
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise NotText(f"{type(error).__name__}: {error}") from error
+    return render._body_start(text, "example/SKILL.md")
+
+
 def _adapter_frontmatter(path: Path) -> object:
     """The adapter's fields as the deployer reads them from a skill's rendered SKILL.md, whose bytes the case is."""
     try:
@@ -355,6 +365,25 @@ READERS = [
         (DeployError,),
         accepts={
             f"wrong_type:sources.{SOURCE_ID}.deployed_at": "kept as written: the deployer never reads deployed_at",
+        },
+    ),
+    Reader(
+        "deployer.render._body_start",
+        "frontmatter",
+        b"---\nname: example\ndescription: An example.\n---\n\nBody.\n",
+        _body_start,
+        (DeployError,),
+        # It finds only where the body starts, to quote each frontmatter line as YAML; it reads no value, and the
+        # source's discovery reads each SKILL.md's frontmatter through frontmatter.read, which refuses a malformed one.
+        accepts={
+            "empty": "a template with no lines has no frontmatter, so its body starts at the first line",
+            "bom": "decoded without dropping the mark, the opening line is no delimiter, so it renders as Markdown",
+            "nul_bytes": "the body after the frontmatter's closing line is never read",
+            "truncated": "an opening rule never closed renders as Markdown, as CommonMark reads it",
+            "no_frontmatter": "a template with no frontmatter is Markdown from its first line",
+            "top_level_list": "no value is read: each frontmatter line is quoted as YAML wherever it stands",
+            "deep_nesting": "no value is read: each frontmatter line is quoted as YAML wherever it stands",
+            "duplicate_keys": "no value is read: each frontmatter line is quoted as YAML wherever it stands",
         },
     ),
     Reader(

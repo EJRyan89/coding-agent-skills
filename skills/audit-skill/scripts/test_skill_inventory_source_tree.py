@@ -15,6 +15,7 @@ from __future__ import annotations
 import ast
 import io
 import json
+import re
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -25,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import skill_inventory
+from markdown_sections import code_spans
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 # Every skill this source ships or keeps, by the folders skills sit in.
@@ -193,3 +195,31 @@ def test_review_document_states_each_runtimes_level_needs_and_reason() -> None:
     assert [line for line in runtime if line.startswith("RUNTIME_OVERCLAIMED")] == []
     declared = lines("inventory", skill, ("DECLARED optional-tool",))
     assert declared == [f"DECLARED optional-tool {tool}" for tool in metadata["optional_tools"]]
+
+
+# A prompt a skill quotes for a subagent that reads a file a placeholder names, as `Read <prompt file> and follow it.`
+QUOTED_FILE_PROMPT = re.compile(r"Read <[^>]+>")
+
+
+@pytest.mark.parametrize("folder", SKILL_FOLDERS, ids=lambda folder: folder.name)
+def test_every_quoted_prompt_that_hands_a_subagent_a_file_is_a_runtime_prompt(folder: Path) -> None:
+    # The file a subagent is told to read is written at runtime, so the audit sees its prompt only through a sample,
+    # whatever the placeholder calls it.
+    main = folder / "SKILL.md"
+    text = main.read_text(encoding="utf-8").splitlines()
+    handed = [
+        index + 1
+        for index in skill_inventory.prose_lines(text)
+        if skill_inventory.DELEGATION.search(text[index])
+        and any(QUOTED_FILE_PROMPT.match(span.text) for span in code_spans(text[index]))
+    ]
+    printed = lines("scan", main, ("RUNTIME_PROMPT ",))
+    found = {int(line.split()[2]) for line in printed if line.split()[1] == main.as_posix()}
+    assert [line for line in handed if line not in found] == []
+
+
+@pytest.mark.parametrize("folder", SKILL_FOLDERS, ids=lambda folder: folder.name)
+def test_every_runtime_prompt_a_skill_this_source_ships_or_keeps_hands_a_subagent_has_a_sample(folder: Path) -> None:
+    # tools/runtime_prompts.py keeps a sample for each skill whose subagent reads a prompt a script writes, so the audit
+    # measures what the subagent reads, a repository skill's included.
+    assert lines("scan", folder / "SKILL.md", ("RUNTIME_PROMPT_UNSAMPLED",)) == []

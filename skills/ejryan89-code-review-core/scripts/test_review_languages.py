@@ -16,6 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
 import review_languages as rl
 from review_records import SUITE_PROFILE_PREFIX
 
@@ -72,7 +73,7 @@ def test_the_suite_ships_typescript_python_and_csharp_guidance_by_file_type() ->
 
 def test_the_shipped_folder_holds_only_the_map_and_the_files_it_names() -> None:
     named = {language.path.name for language in rl.available_languages(None)}
-    assert {rl.LANGUAGE_MAP, *named} == {path.name for path in SHIPPED.iterdir()}
+    assert {rl.LANGUAGE_MAP, *named} == {path.name for path in file_presence.listed(SHIPPED)}
 
 
 def test_the_public_guidance_names_no_organization_address_or_private_path() -> None:

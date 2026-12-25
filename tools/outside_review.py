@@ -28,11 +28,13 @@ from tools import runtime_canary
 
 # The reasoning effort of the Codex pass, set on the command line since the user's configuration is ignored.
 EFFORT = "high"
-# The tools the Copilot CLI pass may use, as --allow-tool takes them: the shell for git, Python under both of its
-# names, since macOS has only python3, and rg.
-COPILOT_ALLOWED_TOOLS = ("shell(git:*)", "shell(python:*)", "shell(python3:*)", "shell(rg:*)")
-# What it may never use: its write tool, fetches, and memory.
-COPILOT_DENIED_TOOLS = ("write", "url", "memory")
+# The only tools the Copilot CLI pass's model sees, as --available-tools takes them: the built-in tools that read.
+# No shell: any shell grant reaches past the clone, since Python runs anything, git can commit with hooks, push, or
+# write a log with --output, and rg runs a --pre program, each with the user's own files and network.
+COPILOT_AVAILABLE_TOOLS = ("view", "grep", "glob")
+# What it may never use, denied as well in case a tool outside COPILOT_AVAILABLE_TOOLS reaches it: the shell, its
+# write tool, fetches, and memory.
+COPILOT_DENIED_TOOLS = ("shell", "write", "url", "memory")
 
 
 def codex_command(executable: str, clone: Path, report: Path) -> list[str]:
@@ -70,8 +72,9 @@ def codex_command(executable: str, clone: Path, report: Path) -> list[str]:
 def copilot_command(executable: str, clone: Path, version: tuple[int, ...]) -> list[str]:
     """The Copilot CLI pass over `clone` on the Copilot CLI `version` names: asking nothing, kept local as the review
     host keeps its session on that version, with its built-in MCP servers and the bundled computer-use server off, as
-    the review host turns them off, its write tool, fetches, and memory denied, and only COPILOT_ALLOWED_TOOLS allowed.
-    The prompt is read from stdin and the report is its stdout."""
+    the review host turns them off, the temporary directory beside the clone out of reach, only COPILOT_AVAILABLE_TOOLS
+    given to the model, COPILOT_DENIED_TOOLS denied, and nothing approved ahead of time, so it reads only inside
+    `clone` and runs, writes, and fetches nothing. The prompt is read from stdin and the report is its stdout."""
     return [
         executable,
         "-C",
@@ -80,7 +83,9 @@ def copilot_command(executable: str, clone: Path, version: tuple[int, ...]) -> l
         *copilot_local_session(version),
         "--disable-builtin-mcps",
         "--disable-mcp-server=computer-use",
+        "--disallow-temp-dir",
         "--stream=off",
-        *(f"--allow-tool={tool}" for tool in COPILOT_ALLOWED_TOOLS),
+        "--available-tools",
+        *COPILOT_AVAILABLE_TOOLS,
         *(f"--deny-tool={tool}" for tool in COPILOT_DENIED_TOOLS),
     ]
