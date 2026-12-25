@@ -234,7 +234,7 @@ def own_needs(root: Path, name: str) -> set[str]:
     skill_md = skills[name] / "SKILL.md"
     text = skill_md.read_text(encoding="utf-8-sig")
     document = frontmatter.read(skill_md)
-    granted = document.value("allowed-tools") or []
+    granted = frontmatter.allowed_grants(document.value(frontmatter.ALLOWED_TOOLS_KEY))
     starts_hooked = any(f"`{agent}`" in text for agent in hooked_agents(root))
     metadata = root / "deploy-meta" / f"{name}.json"
     declared = json_reader.loads(metadata.read_text(encoding="utf-8")) if file_presence.is_present(metadata) else {}
@@ -248,9 +248,7 @@ def own_needs(root: Path, name: str) -> set[str]:
         if not is_test_script(script)
         for subcommand in script_git_subcommands(script)
     )
-    return runtime_support.frontmatter_needs(
-        granted if isinstance(granted, list) else [granted], user_only(document), starts_hooked, tools, git_subcommands
-    )
+    return runtime_support.frontmatter_needs(granted, user_only(document), starts_hooked, tools, git_subcommands)
 
 
 class UnreadScript(ValueError):

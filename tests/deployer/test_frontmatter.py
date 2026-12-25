@@ -665,6 +665,32 @@ class DocumentTests(unittest.TestCase):
             self.assertEqual(f"{path} cannot be read: Permission denied", str(raised.exception))
 
 
+class GrantTests(unittest.TestCase):
+    def test_allowed_tools_gives_the_same_grants_in_every_form_claude_code_reads(self) -> None:
+        # A list, a scalar whose entries commas, spaces, or a block scalar's lines separate, and a list item that
+        # holds two entries each give one grant per entry, its pattern whole up to the parenthesis that closes it.
+        expected = ["Read", 'Bash(bash "x.sh" *)', "Bash(echo $(date) *)", "Agent"]
+        for block in (
+            'allowed-tools: ["Read", "Bash(bash \\"x.sh\\" *)", "Bash(echo $(date) *)", "Agent"]',
+            'allowed-tools: Read, Bash(bash "x.sh" *), Bash(echo $(date) *), Agent',
+            'allowed-tools: Read Bash(bash "x.sh" *) Bash(echo $(date) *) Agent',
+            'allowed-tools: |\n  Read\n  Bash(bash "x.sh" *)\n  Bash(echo $(date) *)\n  Agent',
+            'allowed-tools:\n  - Read, Bash(bash "x.sh" *)\n  - Bash(echo $(date) *)\n  - Agent\n  - Read',
+        ):
+            with self.subTest(block=block):
+                value = parse(block).value(frontmatter.ALLOWED_TOOLS_KEY)
+                self.assertEqual(expected, frontmatter.allowed_grants(value))
+
+    def test_an_entry_s_name_pattern_and_wildcard_are_read_as_written(self) -> None:
+        self.assertEqual([], frontmatter.allowed_grants(None))
+        self.assertEqual(
+            [("Bash", "git log:*"), ("mcp__docs__search", None)],
+            frontmatter.allowed_entries("Bash(git log:*), mcp__docs__search"),
+        )
+        # A `*` outside a pattern names every tool; a pattern left open runs to the end of the text, written closed.
+        self.assertEqual(["*", "Bash(a, b)"], frontmatter.allowed_grants('"*", Bash(a, b'))
+
+
 class ContentErrorsTests(unittest.TestCase):
     def test_the_family_is_the_frontmatter_error(self) -> None:
         self.assertEqual((FrontmatterError,), frontmatter.CONTENT_ERRORS)

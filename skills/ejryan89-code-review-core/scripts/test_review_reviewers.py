@@ -94,6 +94,8 @@ class InspectionTests(unittest.TestCase):
             ("tools: Read, Grep, Glob", ["Read", "Grep", "Glob"]),
             ('allowed-tools: ["Bash", "Read"]', ["Bash", "Read"]),
             ("tools:\n  - Read\n  - 'Agent'", ["Read", "Agent"]),
+            # A pattern ends at the parenthesis that closes its own, as audit-skill and validation read a grant.
+            ("allowed-tools: Read, Bash(echo $(date) *)", ["Read", "Bash(echo $(date) *)"]),
         ):
             with self.subTest(frontmatter=frontmatter):
                 self.assertEqual(expected, inspect(f"---\nname: x\n{frontmatter}\n---\nReview it.\n").tools)

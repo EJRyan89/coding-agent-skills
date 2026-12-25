@@ -4109,7 +4109,7 @@ class RunPieceTests(unittest.TestCase):
         # prompt, for the script spelled as the session started it and as its resolved path.
         home = self.root / "sonnet"
         grants = skill_evals_runs.reviewer_grants(home, "review-document")
-        bash = [pattern for tool, pattern in skill_inventory.allowed_entries(grants) if tool == "Bash" and pattern]
+        bash = [pattern for tool, pattern in frontmatter.allowed_entries(grants) if tool == "Bash" and pattern]
         run, role = self.root / "run", "generic-review"
         core = home / ".claude" / "skills" / "ejryan89-code-review-core" / "scripts"
         for folder in (

@@ -36,7 +36,9 @@ but spaces and tabs, as YAML reads a document marker, and one holding a characte
 found.
 
 This is the one reader. ejryan89-skill-core is the home of the repository's shared modules, so skill scripts, the
-deployer, the repository tools, and the tests all import it from here as `frontmatter`.
+deployer, the repository tools, and the tests all import it from here as `frontmatter`. It is also the one reader of
+the grants an allowed-tools value, or an agent's tools, lists (allowed_entries and allowed_grants), in every form
+Claude Code reads one: a list, or a scalar whose entries commas, spaces, or lines separate.
 """
 
 from __future__ import annotations
@@ -56,6 +58,10 @@ DocumentLines = NewType("DocumentLines", list[str])
 DELIMITER = "---"
 # The key whose value true, in any case, lets only the user start a skill; user_only is its one reading.
 USER_ONLY_KEY = "disable-model-invocation"
+# The key that names the tools a skill grants, and the name of one of its entries, a tool's or an MCP server's, before
+# the pattern its parentheses may hold, or `*`, which names every tool, as an agent's tools may.
+ALLOWED_TOOLS_KEY = "allowed-tools"
+ALLOWED_NAME = re.compile(r"\*|[A-Za-z_][\w-]*")
 KEY = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_.-]*)[ \t]*:(?:[ \t]+(.*?))?[ \t]*$")
 NESTED_KEY = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*[ \t]*:(?:[ \t]|$)")
 BLOCK_HEADER = re.compile(r"^([|>])([+-]?)$")
@@ -297,6 +303,56 @@ def read(path: Path) -> Frontmatter:
     if found is None:
         raise FrontmatterError("no frontmatter")
     return Frontmatter(found[0])
+
+
+def split_entries(text: str) -> list[tuple[str, str | None]]:
+    """The entries of one allowed-tools text: each tool name, and the pattern its parentheses hold.
+
+    A pattern ends at the parenthesis that closes its opening one, so `Bash(a), PowerShell(a)` is two entries and
+    `Bash(echo $(date))` one, and a `*` outside a pattern is an entry of its own. Between entries, separators,
+    quotes, and stray text are skipped; a pattern left open runs to the end of the text.
+    """
+    entries: list[tuple[str, str | None]] = []
+    position = 0
+    while (name := ALLOWED_NAME.search(text, position)) is not None:
+        position = name.end()
+        if not text.startswith("(", position):
+            entries.append((name.group(0), None))
+            continue
+        depth = 0
+        for index in range(position, len(text)):
+            depth += {"(": 1, ")": -1}.get(text[index], 0)
+            if depth == 0:
+                entries.append((name.group(0), text[position + 1 : index]))
+                position = index + 1
+                break
+        else:
+            entries.append((name.group(0), text[position + 1 :]))
+            position = len(text)
+    return entries
+
+
+def allowed_entries(value: Value) -> list[tuple[str, str | None]]:
+    """Each entry of an allowed-tools value, as its tool name and its pattern, or None for a bare tool name, once
+    each, in the order written: each item of a list, and each entry of a scalar, whether commas, spaces, or the lines
+    of a block scalar separate them, since Claude Code reads each of those forms as the same grants. This is the one
+    reader of a grant list, so no reader splits a scalar its own way or takes it for one grant."""
+    if value is None:
+        return []
+    entries: list[tuple[str, str | None]] = []
+    for text in value if isinstance(value, list) else [value]:
+        entries += [entry for entry in split_entries(text) if entry not in entries]
+    return entries
+
+
+def entry_text(name: str, pattern: str | None) -> str:
+    """An entry as allowed-tools writes it: the tool name, and its pattern in parentheses."""
+    return name if pattern is None else f"{name}({pattern})"
+
+
+def allowed_grants(value: Value) -> list[str]:
+    """Each entry of an allowed-tools value as allowed-tools writes it, read by allowed_entries."""
+    return [entry_text(name, pattern) for name, pattern in allowed_entries(value)]
 
 
 def _indent(line: str) -> int:

@@ -367,6 +367,29 @@ class ShellTargetsFixtures(unittest.TestCase):
                 interpreter_problems(root),
             )
 
+    def test_a_grant_naming_python_by_hand_is_reported_whichever_form_allowed_tools_is_written_in(self) -> None:
+        # Claude Code reads a comma-separated allowed-tools as the same grants as a list, so both are read alike.
+        doc = '"Template values" in docs/adding-a-skill.md'
+        for allowed in (
+            '["Read", "Bash(python3 -B \\"${CLAUDE_SKILL_DIR}/scripts/a.py\\")"]',
+            'Read, Bash(python3 -B "${CLAUDE_SKILL_DIR}/scripts/a.py")',
+            "|\n  Read\n  Bash(python3 -B scripts/a.py)",
+        ):
+            with self.subTest(allowed=allowed), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                write_fixture_tree(
+                    root, {"skills/alpha/SKILL.md": f"---\nname: alpha\nallowed-tools: {allowed}\n---\n"}
+                )
+                self.assertEqual(
+                    ["skills/alpha/SKILL.md grants Bash(python3 -B "],
+                    [problem.split('"')[0].split("scripts/a.py")[0] for problem in interpreter_problems(root)],
+                )
+                self.assertTrue(
+                    interpreter_problems(root)[0].endswith(
+                        f"which names Python by hand; write {{{{PYTHON}}}}; see {doc}"
+                    )
+                )
+
     def test_shell_token_policy_detects_unquoted_and_unexecuted_tokens(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

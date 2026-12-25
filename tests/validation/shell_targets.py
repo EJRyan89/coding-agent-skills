@@ -486,7 +486,9 @@ def interpreter_problems(root: Path) -> list[str]:
         if path.name != "SKILL.md":
             continue
         try:
-            grants = frontmatter.parse(frontmatter.document_text(path)).value("allowed-tools")
+            grants = frontmatter.allowed_grants(
+                frontmatter.parse(frontmatter.document_text(path)).value(frontmatter.ALLOWED_TOOLS_KEY)
+            )
         except frontmatter.LoneCarriageReturnError as error:
             # Refused for Codex, so its grants are read by no reader here: named, never passed unchecked.
             problems.append(f"{name}: its allowed-tools cannot be checked for Python named by hand: {error}")
@@ -495,7 +497,7 @@ def interpreter_problems(root: Path) -> list[str]:
             continue  # skill_layout names a frontmatter the reader refuses otherwise
         problems += [
             f"{name} grants {grant}, which names Python by hand; write {{{{PYTHON}}}}; see {INTERPRETER_DOC}"
-            for grant in (grants if isinstance(grants, list) else [])
+            for grant in grants
             if grant.startswith(("Bash(", "PowerShell(")) and HAND_WRITTEN_INTERPRETER.search(grant)
         ]
     return problems

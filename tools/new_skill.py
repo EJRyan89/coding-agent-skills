@@ -53,6 +53,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
+import frontmatter
 import json_writer
 import runtime_support
 from console import run_main
@@ -123,7 +124,7 @@ def shell_grant_problems(allowed_tools: list[str]) -> list[str]:
     """Why each Bash or PowerShell entry grants every command, leaves one shell prompting, leaves a path open before
     its *, or names no script before it; empty when none."""
     found = []
-    for line in skill_inventory.grant_findings(skill_inventory.allowed_entries(allowed_tools), []):
+    for line in skill_inventory.grant_findings(frontmatter.allowed_entries(allowed_tools), []):
         kind, entry = line.split(" ", 1)
         if kind == "UNSCOPED_ALLOWED":
             found.append(

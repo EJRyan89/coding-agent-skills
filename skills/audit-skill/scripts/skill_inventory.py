@@ -370,6 +370,7 @@ from executable_locator import RelativeEnvironmentPath, absolute_home, program_n
 from file_presence import NotADirectory, NotAFile, is_directory, is_present, is_there, listed
 from flat_text import flat_text, prints_as_is, single_line
 from folder_walk import SKIPPED_FOLDERS, Walk
+from frontmatter import allowed_entries, entry_text
 from git_client import GitClient, GitError
 from link_destinations import link_destinations
 from link_probe import is_link_or_junction
@@ -511,7 +512,6 @@ INTERNAL_WORDING = re.compile(r"(?i)\binternal\b|not intended for direct invocat
 # capital or the end, so an abbreviation such as "e.g." inside a sentence does not end it.
 SENTENCE_END = re.compile(r"[.!?](?=\s+[A-Z]|\s*$)")
 MCP_TOOL = re.compile(r"\bmcp__[A-Za-z0-9_-]+")
-ALLOWED_NAME = re.compile(r"[A-Za-z_][\w-]*")
 SHELL_TOOLS = ("Bash", "PowerShell")
 # Grant patterns that match every command, so they scope nothing.
 UNSCOPED_PATTERNS = frozenset({"", "*", ":*"})
@@ -1697,47 +1697,6 @@ def parse_allowed_tools(value: str | list[str] | None) -> list[str] | None:
     if value is None:
         return None
     return list(dict.fromkeys(name for name, _ in allowed_entries(value)))
-
-
-def split_entries(text: str) -> list[tuple[str, str | None]]:
-    """The entries of one allowed-tools text: each tool name, and the pattern its parentheses hold.
-
-    A pattern ends at the parenthesis that closes its opening one, so `Bash(a), PowerShell(a)` is two entries and
-    `Bash(echo $(date))` one. Between entries, separators, quotes, and stray text are skipped; a pattern left open
-    runs to the end of the text.
-    """
-    entries: list[tuple[str, str | None]] = []
-    position = 0
-    while (name := ALLOWED_NAME.search(text, position)) is not None:
-        position = name.end()
-        if not text.startswith("(", position):
-            entries.append((name.group(0), None))
-            continue
-        depth = 0
-        for index in range(position, len(text)):
-            depth += {"(": 1, ")": -1}.get(text[index], 0)
-            if depth == 0:
-                entries.append((name.group(0), text[position + 1 : index]))
-                position = index + 1
-                break
-        else:
-            entries.append((name.group(0), text[position + 1 :]))
-            position = len(text)
-    return entries
-
-
-def allowed_entries(value: str | list[str] | None) -> list[tuple[str, str | None]]:
-    """Each allowed-tools entry as its tool name and its pattern, or None for a bare tool name."""
-    if value is None:
-        return []
-    entries: list[tuple[str, str | None]] = []
-    for text in value if isinstance(value, list) else [value]:
-        entries += [entry for entry in split_entries(text) if entry not in entries]
-    return entries
-
-
-def entry_text(name: str, pattern: str | None) -> str:
-    return name if pattern is None else f"{name}({pattern})"
 
 
 def command_parts(command: str) -> list[str]:

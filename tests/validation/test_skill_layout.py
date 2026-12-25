@@ -1913,6 +1913,33 @@ def test_own_needs_reads_no_sidecar_macos_writes_beside_a_script_as_a_script(tmp
     assert own_needs(tmp_path, "alpha") == set()
 
 
+@pytest.mark.parametrize(
+    "allowed",
+    [
+        pytest.param(
+            '["Read", "Bash(bash \\"${CLAUDE_SKILL_DIR}/scripts/update.sh\\" *)", "Agent", "Workflow"]', id="a list"
+        ),
+        pytest.param('Read, Bash(bash "${CLAUDE_SKILL_DIR}/scripts/update.sh" *), Agent, Workflow', id="a scalar"),
+        pytest.param("Read Agent Workflow Bash(bash scripts/update.sh *)", id="a scalar split by spaces"),
+    ],
+)
+def test_own_needs_reads_each_grant_of_allowed_tools_in_every_form_claude_code_reads(
+    tmp_path: Path, allowed: str
+) -> None:
+    # update-coding-agent-skills' grants: a shell grant that starts bash by its bare name, beside Agent and Workflow.
+    write_fixture_tree(
+        tmp_path,
+        {
+            "deploy-meta/alpha.json": json.dumps({"tools": []}),
+            "skills/alpha/SKILL.md": (
+                f"---\nname: alpha\ndescription: Alpha.\nallowed-tools: {allowed}\n---\n\n# alpha\n"
+            ),
+        },
+    )
+    (tmp_path / "agents").mkdir()
+    assert own_needs(tmp_path, "alpha") == {"git-bash", "agent-delegation", "workflow"}
+
+
 def test_own_needs_reads_a_null_tools_list_as_none_and_leaves_one_of_another_kind_to_the_command_policy(
     tmp_path: Path,
 ) -> None:
