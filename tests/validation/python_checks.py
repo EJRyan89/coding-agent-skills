@@ -7884,8 +7884,9 @@ WINTYPES_LAYOUTS = frozenset(
 )
 # Each name the private _ctypes module holds, each referred to as _ctypes.<name>, judged once: owner-only, a name that
 # loads or frees a library, calls or makes a foreign function or its type, lays out memory, or reads a call's error;
-# or inert, one that measures, addresses, or converts a value. Every name a supported Python's _ctypes holds is one or
-# the other, so a name a release adds fails the fixture that reads dir(_ctypes) until it is judged here.
+# or inert, one that measures, addresses, or converts a value, or, as dllist does, names the libraries already loaded
+# and loads none. Every name a supported Python's _ctypes holds is one or the other, so a name a release adds fails the
+# fixture that reads dir(_ctypes) until it is judged here.
 CTYPES_PRIVATE_OWNER_ONLY = frozenset(
     {
         "Structure",
@@ -7939,6 +7940,7 @@ CTYPES_PRIVATE_INERT = frozenset(
         "Py_DECREF",
         "_unpickle",
         "_dyld_shared_cache_contains_path",
+        "dllist",
         "_cast_addr",
         "_memmove_addr",
         "_memset_addr",
