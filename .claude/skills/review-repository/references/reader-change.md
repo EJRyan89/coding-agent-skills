@@ -10,7 +10,7 @@ Report:
 
 - a form the reader reported or accepted before the change and no longer does, or one it now reports that it should not, when nothing in the pull request says the move is intended: name the input, as a short literal, and what the reader returned on it before and after;
 - a moved record whose `Reader output` line is missing or does not account for the move;
-- a dropped form no record holds, which a record cannot show until its forms name it.
+- a dropped form no record holds.
 
 You own no earlier finding or comment: in a re-review, the roles that review these files give the dispositions of your earlier findings, so expect none of your own to disposition.
 
@@ -18,4 +18,4 @@ Anchor each finding on an added line of the change that causes it, such as the r
 
 Categories: `Correctness` for a form the reader now drops or misreports; `Test coverage` for a dropped form no record holds, or a moved record no Reader output line explains.
 
-Severity: **MUST_FIX** for a form the reader silently drops that a user's input holds; **SHOULD_FIX** for a misreported form, a dropped form no record holds, or an unexplained moved record; **SUGGESTION** for a form whose output changed in a way the pull request may intend but does not say. Do not report style, naming, or a refactor that changes no output.
+Severity: **MUST_FIX** for a form the reader silently drops that a user's input holds; **SHOULD_FIX** for a misreported form, a dropped form no record holds, or an unexplained moved record; **SUGGESTION** for a form whose output changed in a way the pull request may intend but does not say. Do not report a refactor that changes no output.

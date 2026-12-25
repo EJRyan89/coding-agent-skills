@@ -383,7 +383,7 @@ PROFILE_SECTIONS = {
         ],
     },
     "documentation": {"docs/design.md": [], "docs/implementing-changes.md": ["## Documentation"]},
-    "documentation-drift": {"docs/design.md": [], "docs/implementing-changes.md": ["## Documentation"]},
+    "documentation-drift": {},
     "skill-contract": {
         "docs/adding-a-skill.md": [
             "Granting tools",
@@ -408,11 +408,8 @@ PROFILE_SECTIONS = {
         "docs/lessons.md": ["## Patterns"],
         "docs/parallel-sessions.md": ["The hub-state check"],
     },
-    "untested-changes": {
-        "docs/design.md": ["Tested scripts over prose"],
-        "docs/implementing-changes.md": ["Shared code"],
-    },
-    "upgrade-notes": {"docs/design.md": ["The structured record is the contract"], "docs/releasing.md": ["Versioning"]},
+    "untested-changes": {"docs/implementing-changes.md": ["Shared code"]},
+    "upgrade-notes": {"docs/releasing.md": ["Versioning"]},
     "validation-policy": {
         "CLAUDE.md": ["Required validation", "Architecture"],
         "docs/adding-a-skill.md": ["Validation"],

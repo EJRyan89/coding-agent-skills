@@ -11,7 +11,7 @@ allowed-tools: ["Bash(python -B skills/ejryan89-code-review-core/scripts/review_
 
 # This repository's reviewer
 
-`review-prs` reviews a pull request of this repository with the specialists manifest `.claude/skills/review-repository/references/specialists.json`, read at the pull request's base as every repository reviewer is. This skill does not review: it sets the reviewer up, checks it, and tunes it. "Specialist reviewers" in `docs/code-review-operations.md` describes the mechanism. Each route's profile, under `references/`, names the invariant or decision in `docs/design.md` it holds and the drift an audit found there; "The repository skills" in `.github/CONTRIBUTING.md` lists each route, the files it reads, and what it holds.
+`review-prs` reviews a pull request of this repository with the specialists manifest `.claude/skills/review-repository/references/specialists.json`, read at the pull request's base as every repository reviewer is. This skill does not review: it sets the reviewer up, checks it, and tunes it. "Specialist reviewers" in `docs/code-review-operations.md` describes the mechanism. "The repository skills" in `.github/CONTRIBUTING.md` lists each route, the files it reads, and what it holds.
 
 ## 1. Configure
 
