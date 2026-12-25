@@ -77,6 +77,23 @@ def test_the_needs_follow_from_grants_start_hooks_tools_and_git() -> None:
 @pytest.mark.parametrize(
     ("grant", "needs"),
     [
+        ("Agent(Explore)", {"agent-delegation", "fail-closed-agent-hooks"}),
+        ("Agent(worker, researcher)", {"agent-delegation", "fail-closed-agent-hooks"}),
+        # Claude Code's sub-agents page: "Existing `Task(...)` references ... still work as aliases" of Agent.
+        ("Task", {"agent-delegation", "fail-closed-agent-hooks"}),
+        ("Task(Explore)", {"agent-delegation", "fail-closed-agent-hooks"}),
+        ("Workflow(release)", {"workflow"}),
+        ("TaskCreate", set()),
+        ("Bash(Agent)", set()),
+    ],
+)
+def test_a_grant_shows_its_need_by_its_tool_s_name_whatever_its_pattern(grant: str, needs: set[str]) -> None:
+    assert runtime_support.frontmatter_needs([grant], False, starts_hooked_agent=True) == needs
+
+
+@pytest.mark.parametrize(
+    ("grant", "needs"),
+    [
         ('Bash(bash "${CLAUDE_SKILL_DIR}/scripts/update.sh" *)', {"git-bash"}),
         ('PowerShell(bash "${CLAUDE_SKILL_DIR}/scripts/update.sh" *)', {"git-bash"}),
         ("Bash(bash:*)", {"git-bash"}),

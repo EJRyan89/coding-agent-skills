@@ -96,6 +96,7 @@ class InspectionTests(unittest.TestCase):
             ("tools:\n  - Read\n  - 'Agent'", ["Read", "Agent"]),
             # A pattern ends at the parenthesis that closes its own, as audit-skill and validation read a grant.
             ("allowed-tools: Read, Bash(echo $(date) *)", ["Read", "Bash(echo $(date) *)"]),
+            ("tools: Read, mcp__github__*", ["Read", "mcp__github__*"]),
         ):
             with self.subTest(frontmatter=frontmatter):
                 self.assertEqual(expected, inspect(f"---\nname: x\n{frontmatter}\n---\nReview it.\n").tools)
@@ -111,6 +112,8 @@ class InspectionTests(unittest.TestCase):
         for expected, text in cases.items():
             with self.subTest(expected=expected):
                 self.assertEqual(expected, inspect(text).delegates)
+        # A grant of one MCP server's tools is no grant of every tool, and so none of Agent.
+        self.assertEqual("no", inspect("---\ntools: Read, mcp__github__*\n---\nSpawn a subagent per area.\n").delegates)
         self.assertEqual("no", inspect("---\nname: x\n---\nReview the change carefully.\n").delegates)
         self.assertEqual([], inspect(cases["no"]).evidence, "evidence is moot when the tools forbid delegation")
 

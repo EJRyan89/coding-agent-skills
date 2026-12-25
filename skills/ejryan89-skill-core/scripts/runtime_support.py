@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 
 import git_client
 import python_reader
+from frontmatter import allowed_entries
 from markdown_sections import prose_code_spans
 from memoized_walk import MemoizedWalk
 from powershell_commands import UNREAD_WORD
@@ -49,9 +50,11 @@ CAPABILITIES = {
         "does, where PowerShell may find WSL's bash or none"
     ),
 }
-# The allowed-tools grant that shows a skill needs a capability; user-only-start follows from disable-model-invocation,
-# and fail-closed-agent-hooks from an Agent grant in a skill that starts an agent whose definition declares hooks.
-CAPABILITY_GRANTS = {"Agent": "agent-delegation", "Workflow": "workflow"}
+# The tool whose allowed-tools grant, with or without a pattern, shows a skill needs a capability; user-only-start
+# follows from disable-model-invocation, and fail-closed-agent-hooks from an Agent grant in a skill that starts an agent
+# whose definition declares hooks. Task is Agent's older name, which Claude Code still reads as an alias of it
+# (https://code.claude.com/docs/en/sub-agents, "Restrict which subagents can be spawned").
+CAPABILITY_GRANTS = {"Agent": "agent-delegation", "Task": "agent-delegation", "Workflow": "workflow"}
 # A shell grant whose command starts bash by its bare name, which needs git-bash: Bash(bash ...) or
 # PowerShell(bash ...), bash.exe and any case included, since Windows finds a program by its name in any case
 # and with .exe added.
@@ -179,7 +182,7 @@ def frontmatter_needs(
     agent whose definition declares hooks, those hooks, and, for a skill that declares a network tool among its
     tools, required or optional, or whose scripts run a git subcommand that may reach a remote, as reaches_remote
     reads it, network access."""
-    needs = {CAPABILITY_GRANTS[grant] for grant in allowed_tools if grant in CAPABILITY_GRANTS}
+    needs = {CAPABILITY_GRANTS[name] for name, _ in allowed_entries(allowed_tools) if name in CAPABILITY_GRANTS}
     if any(BARE_BASH_GRANT.match(grant) for grant in allowed_tools):
         needs.add("git-bash")
     if starts_hooked_agent and "agent-delegation" in needs:

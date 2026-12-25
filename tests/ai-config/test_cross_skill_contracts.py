@@ -281,10 +281,7 @@ class CrossSkillContractTests(unittest.TestCase):
         ]:
             document = skill_frontmatter.read(path)
             for key in ("allowed-tools", "tools"):
-                if key in document:
-                    value = document.value(key)
-                    entries = value if isinstance(value, list) else str(value).split(",")
-                    granted |= {entry.strip().split("(", 1)[0] for entry in entries if entry.strip()}
+                granted |= {name for name, _ in skill_frontmatter.allowed_entries(document.value(key))}
         self.assertTrue(mapped, "the tool-mapping line was not found")
         self.assertEqual(set(), mapped - granted, "runtime-compatibility.md maps a tool nothing shipped grants")
         for unused in ("EnterWorktree", "CLAUDE_SESSION_ID", "model:", "MCP", "<usage>", "gh pr review", "KEY=value"):

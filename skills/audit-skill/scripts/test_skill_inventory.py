@@ -4124,6 +4124,17 @@ class RuntimeSupportTests(SourceTreeTestCase):
     def full(self, **extra: object) -> dict[str, object]:
         return {"runtime_support": {"claude-code": "full", "codex": "full", "copilot-cli": "full"}, **extra}
 
+    def test_a_scoped_grant_s_need_is_shown_by_the_grant_as_written(self) -> None:
+        skill = self.skill(
+            "Start a subagent of type `guarded`.\n",
+            self.full(agent_deps=["guarded"]),
+            frontmatter="allowed-tools: Agent(guarded, Explore)\n",
+        )
+        self.agent("guarded")
+        lines = self.runtime(skill)
+        self.assertIn("RUNTIME_NEEDS agent-delegation grant Agent(guarded, Explore)", lines)
+        self.assertIn("RUNTIME_NEEDS fail-closed-agent-hooks agent guarded", lines)
+
     def test_full_on_a_runtime_that_lacks_the_guard_an_agent_needs_is_overclaimed(self) -> None:
         skill = self.skill(
             "Start a subagent of type `guarded`.\n", self.full(agent_deps=["guarded"]), frontmatter=self.GRANTS

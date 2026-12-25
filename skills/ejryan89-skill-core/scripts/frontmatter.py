@@ -60,9 +60,10 @@ DELIMITER = "---"
 # The key whose value true, in any case, lets only the user start a skill; user_only is its one reading.
 USER_ONLY_KEY = "disable-model-invocation"
 # The key that names the tools a skill grants, and the name of one of its entries, a tool's or an MCP server's, before
-# the pattern its parentheses may hold, or `*`, which names every tool, as an agent's tools may.
+# the pattern its parentheses may hold. A `*` anywhere in a name is part of it, as in `mcp__github__*`, which names one
+# server's tools; only a `*` alone names every tool.
 ALLOWED_TOOLS_KEY = "allowed-tools"
-ALLOWED_NAME = re.compile(r"\*|[A-Za-z_][\w-]*")
+ALLOWED_NAME = re.compile(r"[A-Za-z_*][\w*-]*")
 KEY = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_.-]*)[ \t]*:(?:[ \t]+(.*?))?[ \t]*$")
 NESTED_KEY = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*[ \t]*:(?:[ \t]|$)")
 BLOCK_HEADER = re.compile(r"^([|>])([+-]?)$")

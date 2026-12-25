@@ -1921,6 +1921,9 @@ def test_own_needs_reads_no_sidecar_macos_writes_beside_a_script_as_a_script(tmp
         ),
         pytest.param('Read, Bash(bash "${CLAUDE_SKILL_DIR}/scripts/update.sh" *), Agent, Workflow', id="a scalar"),
         pytest.param("Read Agent Workflow Bash(bash scripts/update.sh *)", id="a scalar split by spaces"),
+        pytest.param(
+            "Bash(bash scripts/update.sh *), Agent(worker, researcher), Workflow(release)", id="each with a pattern"
+        ),
     ],
 )
 def test_own_needs_reads_each_grant_of_allowed_tools_in_every_form_claude_code_reads(

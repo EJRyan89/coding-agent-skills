@@ -690,6 +690,22 @@ class GrantTests(unittest.TestCase):
         # A `*` outside a pattern names every tool; a pattern left open runs to the end of the text, written closed.
         self.assertEqual(["*", "Bash(a, b)"], frontmatter.allowed_grants('"*", Bash(a, b'))
 
+    def test_a_name_keeps_its_wildcard_in_every_form(self) -> None:
+        # Claude Code's sub-agents page grants every tool of one MCP server as `mcp__github__*`; cut at its `*`, the
+        # grant would read as one of every tool. A `*` elsewhere in a name is that name's too, and a bare one is not.
+        expected = ["Read", "mcp__github__*", "mcp__docs__get_*", "mcp__*__find", "*"]
+        for block in (
+            'allowed-tools: ["Read", "mcp__github__*", "mcp__docs__get_*", "mcp__*__find", "*"]',
+            "allowed-tools: Read, mcp__github__*, mcp__docs__get_*, mcp__*__find, *",
+            "allowed-tools: Read mcp__github__* mcp__docs__get_* mcp__*__find *",
+            "allowed-tools: |\n  Read\n  mcp__github__*\n  mcp__docs__get_*\n  mcp__*__find\n  *",
+        ):
+            with self.subTest(block=block):
+                value = parse(block).value(frontmatter.ALLOWED_TOOLS_KEY)
+                self.assertEqual(expected, frontmatter.allowed_grants(value))
+                assert value is not None
+                self.assertEqual(expected, frontmatter.written_grants(value))
+
     def test_a_written_grant_list_splits_where_allowed_tools_does_and_refuses_text_it_would_skip(self) -> None:
         # A pattern's commas stay in it, and commas or spaces separate entries.
         self.assertEqual(
