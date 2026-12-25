@@ -67,17 +67,19 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import contextlib
 import json
 import os
 import shutil
 import subprocess
-import sys
-from pathlib import Path
 from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import json_reader
 import json_writer
@@ -92,7 +94,6 @@ from audit_ai_config import (
     read_mcp_json,
 )
 from bounded_process import Streaming, streaming
-from console import run_main
 from dotnet_solution import lexical_absolute
 from executable_locator import find_executable
 from flat_text import flat_text, single_line

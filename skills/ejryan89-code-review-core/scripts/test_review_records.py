@@ -73,6 +73,16 @@ def field_pattern(path: str, expected: str, found: str) -> str:
     return f"^{re.escape(field_message(path, expected, found))}$"
 
 
+def written_by_a_reviewer(found: str) -> str:
+    """What a refusal of a reviewer's result says it found where a record's says `found`: a string the reviewer wrote,
+    which a record quotes, by its length alone, so none of the reviewer's text reaches the line the refusal is on."""
+    quoted = re.fullmatch(r'(?:string )?(".*")', found)
+    if quoted is None:
+        return found
+    length = len(json.loads(quoted.group(1)))
+    return "a string of 1 character" if length == 1 else f"a string of {length} characters"
+
+
 def valid_request(repository: str = "example/one", number: int = 12) -> dict[str, Any]:
     return {
         "repository": repository,
@@ -285,7 +295,8 @@ class RecordTests(unittest.TestCase):
             result = valid_adapter_result()
             result["findings"][0]["analyzer"] = bad
             with self.assertRaisesRegex(
-                RecordFieldError, field_pattern(f"adapter-result.findings[0].analyzer{field}", expected, found)
+                RecordFieldError,
+                field_pattern(f"adapter-result.findings[0].analyzer{field}", expected, written_by_a_reviewer(found)),
             ):
                 validate(result)
             tampered = json.loads(json.dumps(record))
@@ -368,8 +379,9 @@ class RecordTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 result = valid_adapter_result()
                 result["findings"][0]["cited"] = bad
-                # A reviewer's result counts the fields it adds; a record, which the pipeline writes, names them.
-                counted = "an unknown field" if found.startswith("unknown field") else found
+                # A reviewer's result counts the fields it adds and names a string it wrote by its length; a record,
+                # which the pipeline writes, names them.
+                counted = "an unknown field" if found.startswith("unknown field") else written_by_a_reviewer(found)
                 with self.assertRaisesRegex(
                     RecordFieldError, field_pattern(f"adapter-result.findings[0].cited{field}", expected, counted)
                 ):
@@ -880,6 +892,36 @@ class RecordTests(unittest.TestCase):
         within = build_record({**valid_request(), "snapshot": snapshot}, valid_adapter_result(), version=1, policy={})
         self.assertNotIn("**Large change:**", render_markdown(within, record_payload_hash="0" * 64))
 
+    def test_which_copy_measured_a_skill_audit_is_kept_and_shown_and_a_record_without_it_says_nothing(self) -> None:
+        # A reader accepts a record that says which copy measured, so a rollback of the writer keeps reading the
+        # records written since, and one written before the field, or by a rolled-back writer, renders as before.
+        snapshot = {
+            "source": "checkout",
+            "files": 4,
+            "bytes": 90,
+            "seconds": {"fetch": 0, "materialize": 0, "prompts": 0},
+        }
+        rows = {
+            "differs": (
+                {"copy": "deployed", "differs": ["skills/audit-skill/scripts/skill_inventory.py", "skills/x|y.py"]},
+                "| **Skill audit measured with** | the deployed audit-skill and the core modules it imports; the "
+                "snapshot's copies differ: skills/audit-skill/scripts/skill_inventory.py, skills/x\\|y.py |\n",
+            ),
+            "matches": (
+                {"copy": "deployed", "differs": []},
+                "| **Skill audit measured with** | the deployed audit-skill and the core modules it imports, which "
+                "match the snapshot's copies |\n",
+            ),
+        }
+        for case, (measured, row) in rows.items():
+            with self.subTest(case=case):
+                request = {**valid_request(), "snapshot": {**snapshot, "measured_with": measured}}
+                record = build_record(request, valid_adapter_result(), version=1, policy={})
+                self.assertEqual(measured, validate_record(record)["review"]["snapshot"]["measured_with"])
+                self.assertEqual(1, render_markdown(record, record_payload_hash="0" * 64).count(row))
+        before = build_record({**valid_request(), "snapshot": snapshot}, valid_adapter_result(), version=1, policy={})
+        self.assertNotIn("Skill audit measured with", render_markdown(before, record_payload_hash="0" * 64))
+
     def test_specialist_evidence_joins_the_line_and_the_head_branch_is_shown(self) -> None:
         request = {**valid_request(), "head_ref": "feature/zero-total"}
         result = valid_adapter_result()
@@ -1131,3 +1173,75 @@ class UnreadLinesTests(unittest.TestCase):
             ],
             review_records._diff_notes(cast("review_records.Review", review)),
         )
+
+
+class DispatchAttestationTests(unittest.TestCase):
+    """What a record and its report say of who wrote each reviewer's result: the runtime that started the reviewers,
+    and, where no reviewer guard ran, that nothing in the run shows a reviewer rather than the orchestrating session
+    wrote it."""
+
+    @staticmethod
+    def record(**review: str) -> Any:
+        # A record to change by hand: the fields set here are read back through validate_record.
+        record: Any = build_record(
+            valid_request(),
+            validate_adapter_result(
+                valid_adapter_result(),
+                expected_repository="example/one",
+                expected_number=12,
+                expected_head_sha="b" * 40,
+            ),
+            version=1,
+            policy={},
+        )
+        record["review"].update(review)
+        return validate_record(record)
+
+    @staticmethod
+    def details(record: Any) -> list[str]:
+        """The report's Dispatch and Runtime rows, and its note on the dispatch, in their order."""
+        markdown = render_markdown(record, record_payload_hash="0" * 64)
+        return [
+            line
+            for line in markdown.splitlines()
+            if line.startswith(("| **Dispatch** |", "| **Runtime** |", "> **Dispatch not attested:**"))
+        ]
+
+    def test_the_record_copies_the_runtime_that_started_its_reviewers(self) -> None:
+        request = {**valid_request(), "dispatch": "subagents", "runtime": "codex"}
+        result = validate_adapter_result(
+            valid_adapter_result(), expected_repository="example/one", expected_number=12, expected_head_sha="b" * 40
+        )
+        review = validate_record(build_record(request, result, version=1, policy={}))["review"]
+        self.assertEqual(("subagents", "codex"), (review["dispatch"], review.get("runtime")))
+
+    def test_a_dispatch_no_reviewer_guard_ran_on_is_reported_not_attested(self) -> None:
+        # Read from a record that holds the field, apart from the writer, so a revert of the writer leaves it passing.
+        # The note stands with the report's other notes, above the Review Details that hold the two rows.
+        for runtime, dispatch in (
+            ("codex", "subagents"),
+            ("copilot-cli", "copilot-host"),
+            ("copilot-cli", "subagents"),
+        ):
+            with self.subTest(runtime=runtime, dispatch=dispatch):
+                self.assertEqual(
+                    [
+                        f"> **Dispatch not attested:** no reviewer guard ran on {runtime}, so nothing in the run shows "
+                        "that a reviewer, rather than the orchestrating session, wrote each result.",
+                        f"| **Dispatch** | {dispatch}, not attested |",
+                        f"| **Runtime** | {runtime} |",
+                    ],
+                    self.details(self.record(dispatch=dispatch, runtime=runtime)),
+                )
+
+    def test_a_guarded_or_inline_dispatch_is_reported_as_recorded(self) -> None:
+        # A guard held each Claude Code subagent, and an inline record says the orchestrating session wrote each result.
+        for runtime, dispatch in (("claude-code", "subagents"), ("claude-code", "inline"), ("codex", "inline")):
+            with self.subTest(runtime=runtime, dispatch=dispatch):
+                self.assertEqual(
+                    [f"| **Dispatch** | {dispatch} |", f"| **Runtime** | {runtime} |"],
+                    self.details(self.record(dispatch=dispatch, runtime=runtime)),
+                )
+
+    def test_a_record_written_before_its_runtime_was_recorded_claims_nothing_of_its_dispatch(self) -> None:
+        self.assertEqual(["| **Dispatch** | subagents |"], self.details(self.record(dispatch="subagents")))

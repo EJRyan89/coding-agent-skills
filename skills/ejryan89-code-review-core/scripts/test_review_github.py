@@ -972,7 +972,12 @@ class GitHubTests(unittest.TestCase):
                 self.assertEqual("diff_limit", context.exception.kind)
                 self.assertEqual(f"GitHub's diff endpoint refuses a diff over {limit}", str(context.exception))
                 self.assertEqual(1, len(calls), "a refusal is GitHub's answer, never retried")
-        for stderr in ("gh: Not Acceptable (HTTP 406)", files.replace("(HTTP 406)", "(HTTP 422)")):
+        for stderr in (
+            "gh: Not Acceptable (HTTP 406)",
+            files.replace("(HTTP 406)", "(HTTP 422)"),
+            # A long s, which a record's limit does not hold.
+            files.replace("files (300)", "file\u017f (300)"),
+        ):
             with self.subTest(stderr=stderr), self.assertRaises(GitHubError) as other:
                 GitHubClient(answering(CommandResult(1, "", stderr))).get_pull_diff("example/one", 7)
             self.assertNotIsInstance(other.exception, review_github.DiffOverLimit)

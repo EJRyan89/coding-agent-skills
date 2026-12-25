@@ -240,12 +240,14 @@ SECRET_REFERENCE = re.compile(r"\bsecrets\b", re.IGNORECASE)
 # event_name and workflow are fixed by the event and the workflow file, and ref, for the triggers the workflows take,
 # is refs/heads/main, refs/pull/<number>/merge, or the branch a writer dispatched on. The rest of the context carries
 # the token and the event payload, which an expression would paste into the step, so a step reads the payload from the
-# file GITHUB_EVENT_PATH names instead.
+# file GITHUB_EVENT_PATH names instead, as mutation.yml's select step reads a pull request's head branch.
 GITHUB_FIELDS = frozenset({"event_name", "ref", "workflow"})
 # The paths below the event payload an expression may read, each whole, with nothing below it. A pull request's `draft`
 # is a boolean, so it carries no text into a step: its author can set it, and mutation.yml reads it only to skip a
-# draft's opening.
-GITHUB_EVENT_PATHS = frozenset({("event", "pull_request", "draft")})
+# draft's opening. An event's `action` is the activity GitHub names, such as `opened` or `closed`, from a set GitHub
+# fixes, so it holds no text a pull request's author writes, and mutation.yml reads it to keep a close's run to its
+# one job.
+GITHUB_EVENT_PATHS = frozenset({("event", "pull_request", "draft"), ("event", "action")})
 # One token of an expression: a string literal, a name, a number, or an operator. Anything else is unreadable.
 EXPRESSION_TOKEN = re.compile(
     r"\s*(?:'(?:[^']|'')*'|(?P<name>[A-Za-z_][A-Za-z0-9_-]*)|\d+(?:\.\d+)?|==|!=|<=|>=|&&|\|\||[.()\[\],!<>*])\s*"
@@ -533,8 +535,9 @@ TEXT_WORKFLOW = "pull-request-text.yml"
 # runtime-changelogs.yml Thursday's, the day after that, and python-diagnostics.yml Friday's, the day after that.
 # mutation.yml runs on pull requests only, also without pull_request_target, and its job is not the required check;
 # mutation_job_problems holds it to running once a pull request is ready, never on a push to one. TEXT_WORKFLOW runs
-# on pull requests only, also without pull_request_target, TOKEN_STEPS names none of its steps, and its one job, which
-# text_workflow_problems holds, is the second required check.
+# on pull requests only, also without pull_request_target; TOKEN_STEPS names its base job's one step, and its
+# title-and-body job, which needs that job and which text_workflow_problems holds with it, is the second required
+# check.
 WORKFLOW_GUARDS: dict[str, tuple[list[str], set[str], tuple[str, ...]]] = {
     "deployable.yml": (
         ["workflow_dispatch", "schedule"],
@@ -583,9 +586,11 @@ CHANGELOG_WATCH = 'python3 tools/runtime_changelogs.py --summary "$GITHUB_STEP_S
 
 # Each step, by its job and its name, that is given the token, with the one command it runs: validate.yml's open-issue
 # query, which asks GitHub whether each issue a malformed-input known failure names is open, from a program that
-# imports none of the policy checks and starts no suite; and runtime-changelogs.yml's watch, which sends it to
+# imports none of the policy checks and starts no suite; runtime-changelogs.yml's watch, which sends it to
 # api.github.com alone, so the releases API answers under the token's limit rather than a hosted runner address's
-# shared one. No other step of any workflow is given it, and no other step of its job runs a command.
+# shared one; and TEXT_WORKFLOW's base check, which asks GitHub whether the pull request's base changed after its newest
+# Validation run started, from a program that imports ejryan89-skill-core alone. No other step of any workflow is given
+# it, and no other step of its job runs a command.
 TOKEN_STEPS: dict[str, dict[tuple[str, str], str]] = {
     "validate.yml": {
         ("known-failures", "Ask whether each known failure's issue is open"): "python -B tests/known_failure_issues.py",
@@ -593,10 +598,17 @@ TOKEN_STEPS: dict[str, dict[tuple[str, str], str]] = {
     "runtime-changelogs.yml": {
         ("changelogs", "Watch the changelogs and the guidance pages"): CHANGELOG_WATCH,
     },
+    TEXT_WORKFLOW: {
+        ("base", "Ask whether the base changed since Validation started"): "python -B tests/pull_request_base.py",
+    },
 }
 # A token step's job permissions where they are not TOKEN_JOB_PERMISSIONS: the watch reads the checkout and GitHub's
-# public releases, and no issue, so its job reads `contents` alone.
-TOKEN_STEP_PERMISSIONS: dict[str, dict[str, str]] = {"runtime-changelogs.yml": {"contents": "read"}}
+# public releases, and no issue, so its job reads `contents` alone; the base check reads the pull request's timeline,
+# which `issues` grants, and validate.yml's runs on its head, which `actions` grants.
+TOKEN_STEP_PERMISSIONS: dict[str, dict[str, str]] = {
+    "runtime-changelogs.yml": {"contents": "read"},
+    TEXT_WORKFLOW: {"contents": "read", "issues": "read", "actions": "read"},
+}
 
 
 # What a token step's job runs when the workflow runs on a pull request and the job's checkout takes no input but
@@ -972,16 +984,109 @@ def leg_problems(workflow: str, legs: int) -> list[str]:
     return problems
 
 
-def required_check_problems(workflow: str, jobs: tuple[str, ...]) -> list[str]:
+# validate.yml's job that says which legs a run is to have, and on which every leg it may skip waits: one script that
+# reads the event payload from the file GITHUB_EVENT_PATH names, never through an expression, since a pull request's
+# head branch is text its author writes; it only compares that branch, and its one output is `macos`, true or false.
+# The macOS legs are not to run, `macos=false`, only on a pull request's own run: a pull_request event whose head branch
+# is named and does not begin `chore/merge-train-`. A pull request's macOS coverage is its merge train's run, and a push
+# to main, the weekly schedule, and a dispatch keep it. Any other payload, one jq cannot read or whose head branch is
+# missing, empty, or not text, leaves `macos=true`, so a run the script cannot tell apart runs macOS; a branch of any
+# repository named as a train's only gains coverage, so the name is not checked further.
+SCOPE_JOB = "scope"
+SCOPE_SCRIPT = [
+    "macos=true",
+    'if [ "$GITHUB_EVENT_NAME" = pull_request ] && jq -e \'.pull_request.head.ref | type == "string" and . != "" '
+    'and (startswith("chore/merge-train-") | not)\' "$GITHUB_EVENT_PATH" > /dev/null; then',
+    "macos=false",
+    "fi",
+    'echo "macos=$macos" >> "$GITHUB_OUTPUT"',
+]
+# The scope job as `_mutation_job_shape` reads it: on Linux, with no checkout, no Python, and no env, and one step,
+# SCOPE_SCRIPT, whose id names its output; its token holds no permission, as `scope_job_problems` holds.
+SCOPE_JOB_SHAPE: dict[str, object] = {
+    "name": "Legs to run",
+    "needs": None,
+    "if": None,
+    "strategy": None,
+    "runs-on": "ubuntu-latest",
+    "timeout-minutes": "5",
+    "checkout": [],
+    "python": [],
+    "scripts": [SCOPE_SCRIPT],
+    "shells": [None],
+    "envs": [None],
+    "ids": [SCOPE_JOB],
+    "order": ["run"],
+    "artifacts": [],
+    "caches": [],
+}
+SCOPE_OUTPUTS = {"macos": f"${{{{ steps.{SCOPE_JOB}.outputs.macos }}}}"}
+# The jobs the required check lets skip, each by the job whose output of the skipping job's name says whether it is to
+# run: the job waits on it and runs unless the output reads false, so a scope job that failed, was cancelled, or wrote
+# anything else runs it, and the check lets its result be skipped only where the scope job succeeded and wrote false.
+REQUIRED_SKIPS = {"macos": SCOPE_JOB}
+
+
+def skip_condition(job: str, scope: str) -> str:
+    """The condition `job` runs under: unless the scope job's output of its name reads false, even when the scope job
+    failed, since a status function in a job's `if` runs it whatever its needs did."""
+    return f"${{{{ !cancelled() && needs.{scope}.outputs.{job} != 'false' }}}}"
+
+
+def skip_line(job: str, scope: str, runs: str, result: str) -> str:
+    """The line of the required check's script that lets `job` skip where the env `scope`, the scope job's result, is
+    success and the env `runs`, its output, reads false, and otherwise requires the env `result`, the job's result, to
+    be success: a scope job that did not succeed, or any other reading of its output, an empty one included, requires
+    success."""
+    return (
+        f'if [ "${scope}" = success ] && [ "${runs}" = false ] && [ "${result}" = skipped ]; then echo "The {job} '
+        f'legs skipped, as a pull request\'s own run skips them"; else test "${result}" = success; fi'
+    )
+
+
+def scope_job_problems(workflow: str) -> list[str]:
+    """Report how validate.yml's scope job departs from SCOPE_JOB_SHAPE and SCOPE_OUTPUTS: it holds no checkout, its
+    token holds no permission, since naming `contents: none` sets every scope it does not name to none, it gives no
+    step the token or any env, and it never skips a step or goes on after an error."""
+    jobs = _mapping(read_workflow(workflow), "jobs")
+    if SCOPE_JOB not in jobs:
+        return [f"validate.yml has no {SCOPE_JOB} job, which says whether the macOS legs run"]
+    job = _mapping(jobs, SCOPE_JOB)
+    found = _mutation_job_shape(job)
+    problems = [
+        f"the {SCOPE_JOB} job's {key} is {found[key]!r}, not {value!r}"
+        for key, value in SCOPE_JOB_SHAPE.items()
+        if found[key] != value
+    ]
+    if job.get("permissions") != {"contents": "none"}:
+        problems.append(f"the {SCOPE_JOB} job's permissions are {job.get('permissions')}, not exactly `contents: none`")
+    if job.get("outputs") != SCOPE_OUTPUTS:
+        problems.append(f"the {SCOPE_JOB} job's outputs are {job.get('outputs')}, not {SCOPE_OUTPUTS}")
+    if (
+        "env" in job
+        or "continue-on-error" in job
+        or any("continue-on-error" in step or "if" in step for step in _steps(job))
+    ):
+        problems.append(f"the {SCOPE_JOB} job sets an env, skips a step, or goes on after an error")
+    return problems
+
+
+def required_check_problems(workflow: str, jobs: tuple[str, ...], skips: Mapping[str, str] | None = None) -> list[str]:
     """Report how validate.yml's `validate` job departs from the required check over `jobs`: named `Validation`,
     as branch protection requires it, needing each of them, running when one fails, since a skipped required check
     counts as passing, and failing unless each one's result is success. None of them, nor the validate job, goes on
     after an error, at the job or at any step, since a job that does keeps the run's conclusion when one of its legs
     fails, and a step that does, such as the one that runs the validation, ends its job in success whatever it
-    found."""
+    found.
+
+    A job of `skips` waits on its scope job and runs under `skip_condition`, and the check needs the scope job too,
+    reads its result and that output in a step's env, and lets the job's result be skipped only by `skip_line`; every
+    other job of `jobs` runs with no condition, so nothing else can skip and pass."""
+    skips = {} if skips is None else skips
     tree = read_workflow(workflow)
     validate = _mapping(tree, "jobs", "validate")
     problems: list[str] = []
+    problems += _skip_problems(tree, jobs, skips)
     if validate.get("name") != "Validation":
         problems.append(f"the validate job is named {validate.get('name')!r}, not the required check 'Validation'")
     if validate.get("if") != "${{ !cancelled() }}":
@@ -1006,6 +1111,67 @@ def required_check_problems(workflow: str, jobs: tuple[str, ...]) -> list[str]:
             for index, step in enumerate(_steps(settings), start=1)
             if "continue-on-error" in step
         ]
+    return problems
+
+
+def _skip_problems(tree: Node, jobs: tuple[str, ...], skips: Mapping[str, str]) -> list[str]:
+    """How the jobs of `jobs` and the validate job depart from `skips`, as `required_check_problems` says."""
+    problems: list[str] = []
+    validate = _mapping(tree, "jobs", "validate")
+    steps = _steps(validate)
+    needs = validate.get("needs")
+    needed = [needs] if isinstance(needs, str) else needs if isinstance(needs, list) else []
+    workflow_jobs = _mapping(tree, "jobs")
+    for job, scope in skips.items():
+        if job not in jobs:
+            problems.append(f"a skip is named for the {job} job, which is not one of the jobs the check needs")
+        elif job not in workflow_jobs:
+            problems.append(f"the workflow has no {job} job, so a skip is named for nothing")
+        if scope not in workflow_jobs:
+            problems.append(f"the workflow has no {scope} job, which says whether the {job} legs run")
+    for job in jobs:
+        settings = _mapping(tree, "jobs", job)
+        found = settings.get("if")
+        if job not in skips:
+            if found is not None:
+                problems.append(f"the {job} job runs only if {found}, so it could skip and pass the check")
+            continue
+        scope = skips[job]
+        if settings.get("needs") not in (scope, [scope]):
+            problems.append(f"the {job} job needs {settings.get('needs')}, not the {scope} job alone")
+        if scope not in needed:
+            problems.append(f"the validate job does not need the {scope} job, so it cannot tell where {job} may skip")
+        condition = skip_condition(job, scope)
+        if found != condition:
+            runs = "with no condition" if found is None else f"if {found}"
+            problems.append(
+                f"the {job} job runs {runs}, not if {condition}, so it could skip where it is to run, or run where "
+                "it is not"
+            )
+        wanted = {
+            "scope": f"${{{{ needs.{scope}.result }}}}",
+            "runs": f"${{{{ needs.{scope}.outputs.{job} }}}}",
+            "result": f"${{{{ needs.{job}.result }}}}",
+        }
+        lines = []
+        for step in steps:
+            env = _mapping(step, "env")
+            names = {role: [name for name, value in env.items() if value == read] for role, read in wanted.items()}
+            lines += [
+                (step, skip_line(job, scope_name, runs, result))
+                for scope_name in names["scope"]
+                for runs in names["runs"]
+                for result in names["result"]
+            ]
+        if not lines:
+            problems.append(
+                f"no step of the validate job reads the {job} job's result with the {scope} job's result and output"
+            )
+        elif not any(line in _script_lines(step) for step, line in lines):
+            problems.append(
+                f"no step of the validate job lets the {job} job skip only where the {scope} job succeeded and wrote "
+                "false, and requires its success elsewhere"
+            )
     return problems
 
 
@@ -1104,12 +1270,29 @@ def _values(node: Node, key: str) -> list[str]:
 # run, whose text it replaces.
 TEXT_TRIGGERS = ["opened", "synchronize", "reopened", "edited"]
 TEXT_CONCURRENCY = {"group": "${{ github.workflow }}-${{ github.ref }}", "cancel-in-progress": "true"}
-# The one step's script but its comments: a base change, which does not rerun Validation, fails the check until a
-# push or a reopening runs both again; then the title and the body go from the payload to files, never through an
-# expression, and the runner runs the checks that judge them alone.
+# The title-and-body job's first step's script: it fails unless the base job succeeded. The job runs whatever the base
+# job did, since a required check skipped with it would count as passing.
+TEXT_BASE_GATE = [
+    'if [ "$BASE" != success ]; then',
+    'echo "::error::The base check did not pass: $BASE."',
+    # The runner's rule and FAILED line, from which the shepherd names a failing check, so its DEFECT line names this.
+    'echo "======================================================================"',
+    'echo "FAILED Pull request base"',
+    "exit 1",
+    "fi",
+]
+# The base job's one command, which TOKEN_STEPS gives the token: tests/pull_request_base.py fails while the newest
+# Validation run on the head started before the pull request's newest base change.
+TEXT_BASE_CHECK = "python -B tests/pull_request_base.py"
+# The title-and-body job's checking step's script but its comments: a base change, which does not rerun Validation,
+# fails the check at once on the event that made it; then the title and the body go from the payload to files, never
+# through an expression, and the runner runs the checks that judge them alone.
 TEXT_SCRIPT = [
     'if jq -e \'.action == "edited" and .changes.base != null\' "$GITHUB_EVENT_PATH" > /dev/null; then',
     'echo "::error::The base changed, which reruns no Validation: push, or close and reopen the pull request."',
+    # The runner's rule and FAILED line, as TEXT_BASE_GATE prints them, so the shepherd's DEFECT line names the check.
+    'echo "======================================================================"',
+    'echo "FAILED Pull request base"',
     "exit 1",
     "fi",
     'jq -j \'.pull_request.title // ""\' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pull-request-title.txt"',
@@ -1118,30 +1301,54 @@ TEXT_SCRIPT = [
     '"$RUNNER_TEMP/pull-request-body.md"',
 ]
 TEXT_JOBS: dict[str, dict[str, object]] = {
-    "title-and-body": {
-        "name": TEXT_CHECK,
+    "base": {
+        "name": "Pull request base",
         "needs": None,
         "if": None,
+        "runs-on": "ubuntu-latest",
+        "strategy": None,
+        "timeout-minutes": "5",
+        "checkout": dict(NO_STORED_CREDENTIAL),
+        "python": {"python-version": "3.12"},
+        "scripts": [[TEXT_BASE_CHECK]],
+        "shells": [None],
+        "envs": [{"GH_TOKEN": "${{ github.token }}"}],
+        "ids": [],
+        "order": ["checkout", "setup-python", "run"],
+        "artifacts": [],
+        "caches": [],
+    },
+    "title-and-body": {
+        "name": TEXT_CHECK,
+        "needs": "base",
+        "if": "${{ !cancelled() }}",
         "runs-on": "ubuntu-latest",
         "strategy": None,
         "timeout-minutes": "10",
         "checkout": {"fetch-depth": "0", **NO_STORED_CREDENTIAL},
         "python": {"python-version": "3.12"},
-        "scripts": [TEXT_SCRIPT],
-        "shells": [None],
-        "envs": [None],
+        "scripts": [TEXT_BASE_GATE, TEXT_SCRIPT],
+        "shells": [None, None],
+        "envs": [{"BASE": "${{ needs.base.result }}"}, None],
         "ids": [],
-        "order": ["checkout", "setup-python", "run"],
+        "order": ["run", "checkout", "setup-python", "run"],
         "artifacts": [],
         "caches": [],
-    }
+    },
+}
+# Each job's permissions: the base job's are its token step's, and the title-and-body job reads `contents` alone.
+TEXT_PERMISSIONS: dict[str, dict[str, str]] = {
+    "base": {"contents": "read", "issues": "read", "actions": "read"},
+    "title-and-body": {"contents": "read"},
 }
 
 
 def text_workflow_problems(workflow: str) -> list[str]:
-    """Report how TEXT_WORKFLOW departs from judging each event's title and body: named TEXT_CHECK, on TEXT_TRIGGERS,
-    one run per pull request at a time as TEXT_CONCURRENCY says, and the one job TEXT_JOBS gives, reading `contents`
-    alone, never told to go on after an error."""
+    """Report how TEXT_WORKFLOW departs from judging each event's title and body and the pull request's base: named
+    TEXT_CHECK, on TEXT_TRIGGERS, one run per pull request at a time as TEXT_CONCURRENCY says, and the jobs TEXT_JOBS
+    gives, the base job asking whether the base changed after the newest Validation run started and the title-and-body
+    job, the required check, needing it and failing unless it succeeded, each with the permissions TEXT_PERMISSIONS
+    gives it, never told to go on after an error."""
     tree = read_workflow(workflow)
     problems: list[str] = []
     if not isinstance(tree, dict) or tree.get("name") != TEXT_CHECK:
@@ -1162,8 +1369,8 @@ def text_workflow_problems(workflow: str) -> list[str]:
             for key, value in expected.items()
             if found[key] != value
         ]
-        if job.get("permissions") != {"contents": "read"}:
-            problems.append(f"the {name} job's permissions are {job.get('permissions')}, not exactly `contents: read`")
+        if job.get("permissions") != TEXT_PERMISSIONS[name]:
+            problems.append(f"the {name} job's permissions are {job.get('permissions')}, not {TEXT_PERMISSIONS[name]}")
         if "continue-on-error" in job or any("continue-on-error" in step or "if" in step for step in _steps(job)):
             problems.append(f"the {name} job skips a step or goes on after an error")
     return problems
@@ -2404,7 +2611,10 @@ MUTATION_MUTANTS = {"name": "mutation-mutants", "path": "mutation"}
 MUTATION_DEAL = {"name": "mutation-deal", "path": "mutation"}
 # The select job names each leg's reach shards, and the deal job each leg's shards of mutants.
 MUTATION_OUTPUTS = {
-    "select": {f"{leg}_reach": f"${{{{ steps.select.outputs.{leg}_reach }}}}" for leg in ("linux", "windows")},
+    "select": {
+        **{f"{leg}_reach": f"${{{{ steps.select.outputs.{leg}_reach }}}}" for leg in ("linux", "windows")},
+        "merge_train": "${{ steps.select.outputs.merge_train }}",
+    },
     "deal": {leg: f"${{{{ steps.deal.outputs.{leg} }}}}" for leg in ("linux", "windows")},
 }
 
@@ -2412,9 +2622,17 @@ MUTATION_OUTPUTS = {
 MUTATION_SHARD = "${{ matrix.shard }}"
 # The gate runs once a pull request is ready: when it opens or reopens ready, or a draft is marked ready, and never on
 # a push to it, which Validation alone runs on. A draft opens and reopens without it, so the select job skips one, and
-# the legs, which need that job, skip with it.
-MUTATION_TRIGGERS = ["opened", "reopened", "ready_for_review"]
-MUTATION_NOT_DRAFT = "${{ !github.event.pull_request.draft }}"
+# the legs, which need that job, skip with it. Closing or merging a pull request starts a run too, whose concurrency
+# group, the pull request's, cancels the earlier run, which nobody reads once the pull request is closed: the select
+# job and the join skip a close, and its one job, the closed job, does nothing and is not named as the gate, so it
+# reports no verdict. A merge train's select job selects nothing, since its members each had their own gate and it
+# adds no lines of its own, and names it in its merge_train output, on which the deal and the join skip; it reads the
+# train's branch, and the repository the branch is in, from the event payload, never through an expression, as
+# GITHUB_FIELDS says, and counts only a branch of this repository as a train's.
+MUTATION_TRIGGERS = ["opened", "reopened", "ready_for_review", "closed"]
+MUTATION_SELECT_IF = "${{ !github.event.pull_request.draft && github.event.action != 'closed' }}"
+MUTATION_NOT_TRAIN = "needs.select.outputs.merge_train != 'true'"
+MUTATION_CONCURRENCY = {"group": "${{ github.workflow }}-${{ github.ref }}", "cancel-in-progress": "true"}
 MUTATION_VERDICT_PATH = "mutation/verdict"
 # The order of a job's steps that runs suites, before its own downloads: each action by its name after actions/, and
 # each script as `run`.
@@ -2514,7 +2732,7 @@ MUTATION_JOBS: dict[str, dict[str, object]] = {
     "select": {
         "name": "Mutation gate mutants",
         "needs": None,
-        "if": MUTATION_NOT_DRAFT,
+        "if": MUTATION_SELECT_IF,
         "runs-on": "ubuntu-latest",
         "strategy": None,
         "timeout-minutes": "15",
@@ -2552,9 +2770,9 @@ MUTATION_JOBS: dict[str, dict[str, object]] = {
     "deal": {
         "name": "Mutation gate deal",
         "needs": ["select", "reach-linux", "reach-windows"],
-        # It runs whatever the reach shards did, but only once the select job made a selection, which a draft's did
-        # not.
-        "if": "${{ !cancelled() && needs.select.result == 'success' }}",
+        # It runs whatever the reach shards did, but only once the select job made a selection, which a draft's and a
+        # close's did not, and never for a merge train, whose selection is empty.
+        "if": f"${{{{ !cancelled() && needs.select.result == 'success' && {MUTATION_NOT_TRAIN} }}}}",
         "strategy": None,
         "runs-on": "ubuntu-latest",
         "timeout-minutes": "15",
@@ -2583,8 +2801,12 @@ MUTATION_JOBS: dict[str, dict[str, object]] = {
     "mutation": {
         "name": "Mutation gate",
         "needs": ["select", "deal", "linux", "windows"],
-        # It runs whatever the legs did, but never for a draft, whose select job and legs skipped.
-        "if": "${{ !cancelled() && !github.event.pull_request.draft }}",
+        # It runs whatever the legs did, but never for a draft or a close, whose select job and legs skipped, nor for a
+        # merge train, which has nothing to judge.
+        "if": (
+            "${{ !cancelled() && !github.event.pull_request.draft && github.event.action != 'closed' "
+            f"&& {MUTATION_NOT_TRAIN} }}}}"
+        ),
         "strategy": None,
         "runs-on": "ubuntu-latest",
         "timeout-minutes": "15",
@@ -2606,6 +2828,23 @@ MUTATION_JOBS: dict[str, dict[str, object]] = {
                 "steps.join.outputs.verdict != ''",
             ]
         ],
+    },
+    "closed": {
+        "name": "Mutation run closed",
+        "needs": None,
+        "if": "${{ github.event.action == 'closed' }}",
+        "strategy": None,
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": "5",
+        "checkout": [],
+        "python": [],
+        "scripts": [["echo \"This run's group cancels the pull request's earlier run.\""]],
+        "shells": [None],
+        "envs": [None],
+        "ids": [],
+        "order": ["run"],
+        "artifacts": [],
+        "caches": [],
     },
 }
 
@@ -2652,7 +2891,8 @@ def _mutation_job_shape(job: dict[str, Node]) -> dict[str, object]:
 
 def mutation_job_problems(workflow: str) -> list[str]:
     """Report how mutation.yml departs from the mutation gate: run once a pull request is ready, on its opening or
-    reopening when it is not a draft and when a draft is marked ready, but not on a push or an edit of its text, as the
+    reopening when it is not a draft and when a draft is marked ready, but not on a push or an edit of its text, and on
+    its close in the pull request's concurrency group, MUTATION_CONCURRENCY, which cancels the earlier run, as the
     jobs MUTATION_JOBS gives, in its order, each with its name, none the required check's, its dependencies and
     condition, matrix, runner, time limit, checkout, Python, scripts, step ids, the order of its steps, its artifact and
     cache steps, and each script's own `env`, and the select job's and the deal job's outputs listing each leg's reach
@@ -2665,6 +2905,9 @@ def mutation_job_problems(workflow: str) -> list[str]:
     types = _mapping(tree, "on", "pull_request").get("types")
     if types != MUTATION_TRIGGERS:
         problems.append(f"the gate runs on pull request events {types}, not {', '.join(MUTATION_TRIGGERS)}")
+    concurrency = _mapping(tree, "concurrency")
+    if concurrency != MUTATION_CONCURRENCY:
+        problems.append(f"the workflow's concurrency is {concurrency}, not {MUTATION_CONCURRENCY}")
     jobs = _mapping(tree, "jobs")
     if list(jobs) != list(MUTATION_JOBS):
         return [*problems, f"the workflow's jobs are {list(jobs)}, not {list(MUTATION_JOBS)}"]
@@ -2921,7 +3164,12 @@ class WorkflowsPolicies(unittest.TestCase):
         # The image ships the pinned analyzer, so the cache and the install run only on an image that lacks it.
         self.assertEqual([], image_module_problems(workflow, "linux"))
         # Every supported platform gates a merge through the one check branch protection requires.
-        self.assertEqual([], required_check_problems(workflow, ("suite", "linux", "macos", "known-failures")))
+        self.assertEqual(
+            [], required_check_problems(workflow, ("suite", "linux", "macos", "known-failures"), REQUIRED_SKIPS)
+        )
+        # Only the scope job says the macOS legs may skip, from the payload, with no checkout, a token that holds no
+        # permission, and no token in its command's environment.
+        self.assertEqual([], scope_job_problems(workflow))
 
     def test_validate_workflow_runs_the_whole_run_on_macos(self) -> None:
         workflow = (REPOSITORY_ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")

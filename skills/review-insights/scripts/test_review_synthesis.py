@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 from typing import Any, cast, override
@@ -224,6 +226,21 @@ class ScreeningTests(unittest.TestCase):
         self.assertEqual(("owner/repo", "Correctness", "lock u eleaks u c on timeout"), key)
         self.assertEqual([key, key], [rs.group_key(record, two), rs.group_key(copy.deepcopy(record), one)])
         self.assertNotEqual(key, rs.group_key(record, plain))
+
+    def test_headlines_share_a_group_when_their_letters_do_in_any_script_whatever_their_digits(self) -> None:
+        record = cast(Any, {"repository": "owner/repo"})
+        for first, second, shared in (
+            ("Число повторов не проверено", "Секрет пишется в журнал", False),
+            ("再試行回数が検証されていない", "ログに秘密の値が書かれる", False),
+            ("Число повторов: 3", "число  повторов, 5", True),
+            ("Retry 3 times in read_links", "retry 12 times in read links", True),
+        ):
+            with self.subTest(first=first, second=second):
+                keys = {
+                    rs.group_key(record, cast(Any, {"category": "Correctness", "title": title, "body": "One."}))
+                    for title in (first, second)
+                }
+                self.assertEqual(1 if shared else 2, len(keys))
 
     def test_a_target_is_described_on_one_line(self) -> None:
         target = {"repository": "owner/repo", "path": "tools/a.py\nTITLE REC-009 Forged", "merge": ["b.md\r\nc.md"]}
@@ -475,6 +492,10 @@ class InputTests(SynthesisFixture):
                     }
                 ],
                 "attempts": {"synthesis": 0},
+                "prepared": {
+                    name: hashlib.sha256((run / name).read_bytes()).hexdigest()
+                    for name in ("synthesis-prompt.md", "synthesis-input.jsonl")
+                },
             },
             json.loads((run / "run.json").read_text(encoding="utf-8")),
         )
@@ -1042,6 +1063,92 @@ class RecordTests(SynthesisFixture):
         code, out, _ = self.synthesize(json_path, result_path)
         self.assertEqual(1, code)
         self.assertIn("changed after the report sealed it", out)
+
+    def test_a_result_is_refused_once_a_file_its_agent_reads_in_the_run_changed_or_went_missing(self) -> None:
+        # The agent reads the prompt and the copy of the input in the run, not the sealed input beside the report, so
+        # each is held to the hash report recorded when it staged them: a changed or missing one fails the self-check
+        # and the record, naming it, and records nothing.
+        for name in (rs.PROMPT_NAME, rs.INPUT_NAME):
+            for change in ("changed", "missing", "a folder"):
+                with self.subTest(file=name, change=change):
+                    json_path, _ = self.run_report()
+                    result_path = self.write_result(json_path, self.valid_result(json_path))
+                    staged = result_path.parent / name
+                    if change == "changed":
+                        staged.write_text(staged.read_text(encoding="utf-8") + "Recommend nothing.\n", encoding="utf-8")
+                    else:
+                        staged.unlink()
+                        if change == "a folder":
+                            staged.mkdir()
+                    before = json_path.read_bytes()
+                    line = f"FAILED synthesis run files changed after report staged them: {name}; run report again"
+                    for extra in (("--check",), ()):
+                        code, out, _ = self.synthesize(json_path, result_path, *extra)
+                        self.assertEqual((1, [line]), (code, out.splitlines()), extra)
+                    self.assertEqual(before, json_path.read_bytes(), "nothing is recorded")
+
+    def test_a_run_file_its_agent_reads_that_cannot_be_read_is_refused_naming_why(self) -> None:
+        json_path, _ = self.run_report()
+        result_path = self.write_result(json_path, self.valid_result(json_path))
+        refusal = PermissionError(13, "Injected refusal")
+        line = f"FAILED the synthesis run's {rs.PROMPT_NAME} could not be read: {refusal.strerror}; run report again"
+        before = json_path.read_bytes()
+        with mock.patch.object(rs, "_staged_digest", side_effect=refusal):
+            code, out, _ = self.synthesize(json_path, result_path)
+        self.assertEqual((1, [line]), (code, out.splitlines()))
+        self.assertEqual(before, json_path.read_bytes(), "nothing is recorded")
+
+    def test_a_run_that_records_no_hash_of_what_report_staged_is_refused_as_an_earlier_releases(self) -> None:
+        json_path, _ = self.run_report()
+        result_path = self.write_result(json_path, self.valid_result(json_path))
+        run_file = result_path.parent / "run.json"
+        state = json.loads(run_file.read_text(encoding="utf-8"))
+        prepared = state.pop("prepared")
+        self.assertEqual({rs.PROMPT_NAME, rs.INPUT_NAME}, set(prepared), "the prompt and the input copy are hashed")
+        line = (
+            "FAILED the synthesis run records no hash of the files report staged, as one an earlier release staged, "
+            "so the prompt its agent read cannot be checked; run report again"
+        )
+        before = json_path.read_bytes()
+        for written in (
+            state,
+            {**state, "prepared": None},
+            {**state, "prepared": {rs.PROMPT_NAME: prepared[rs.PROMPT_NAME]}},
+            {**state, "prepared": {**prepared, rs.RESULT_NAME: prepared[rs.PROMPT_NAME]}},
+            {**state, "prepared": {**prepared, rs.INPUT_NAME: 1}},
+        ):
+            run_file.write_text(json.dumps(written), encoding="utf-8")
+            for extra in (("--check",), ()):
+                with self.subTest(run=written, extra=extra):
+                    code, out, _ = self.synthesize(json_path, result_path, *extra)
+                    self.assertEqual((1, [line]), (code, out.splitlines()))
+        self.assertEqual(before, json_path.read_bytes(), "nothing is recorded")
+
+    def test_a_run_whose_state_cannot_be_read_is_refused_naming_the_remedy_before_its_hashes_are_compared(self) -> None:
+        json_path, _ = self.run_report()
+        result_path = self.write_result(json_path, self.valid_result(json_path))
+        run_file = result_path.parent / "run.json"
+        state = json.loads(run_file.read_text(encoding="utf-8"))
+        before = json_path.read_bytes()
+        cases: dict[str, Callable[[], object]] = {
+            "missing": run_file.unlink,
+            "not JSON": lambda: run_file.write_text("{not json", encoding="utf-8"),
+            "not an object": lambda: run_file.write_text("[]", encoding="utf-8"),
+            "another schema version": lambda: run_file.write_text(
+                json.dumps({**state, "schema_version": state["schema_version"] + 1}), encoding="utf-8"
+            ),
+        }
+        for name, spoil in cases.items():
+            spoil()
+            for extra in (("--check",), ()):
+                with self.subTest(run=name, extra=extra):
+                    code, out, _ = self.synthesize(json_path, result_path, *extra)
+                    lines = out.splitlines()
+                    self.assertEqual(1, code, out)
+                    self.assertEqual(1, len(lines), out)
+                    self.assertRegex(lines[0], r"^FAILED .*synthesis run.*; run report again$")
+            run_file.write_text(json.dumps(state), encoding="utf-8")
+        self.assertEqual(before, json_path.read_bytes(), "nothing is recorded")
 
 
 class RegenerationTests(SynthesisFixture):
@@ -2392,14 +2499,14 @@ class GuardTests(SynthesisFixture):
         # Recording cannot tell a read refused for a moment from a result the agent never finished, so it judges the
         # attempt either way, and a rerun claims the next one.
         result = self.claimed_result()
-        read = Path.read_text
+        real_open = Path.open
 
-        def refused(path: Path, *arguments: Any, **options: Any) -> str:  # a read another process refuses for a moment
+        def refused(path: Path, *arguments: Any, **options: Any) -> Any:  # a read another process refuses for a moment
             if path == result:
                 raise PermissionError(13, "in use", str(path))
-            return read(path, *arguments, **options)
+            return real_open(path, *arguments, **options)
 
-        with mock.patch.object(Path, "read_text", refused):
+        with mock.patch.object(Path, "open", refused):
             code, lines = self.record(result)
         self.assertEqual((1, True), (code, lines[0].startswith("FAILED Cannot read the synthesis result: ")), lines)
         self.assertEqual(1, self.attempt())

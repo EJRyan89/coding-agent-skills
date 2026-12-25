@@ -69,6 +69,11 @@ READ = FieldReader(FlagFieldError)
 FLAGS_LOCK_PLACE = "the flag store"
 
 
+def store_lock(path: Path) -> ResourceLock:
+    """The lock every change to the flag store at `path` is made under, in the `.locks` folder beside it."""
+    return ResourceLock(path.parent / ".locks" / "flags.lock", place=FLAGS_LOCK_PLACE)
+
+
 def default_flags_path() -> Path:
     """CODE_REVIEW_FLAGS, else the standard flag store beside the code-review configuration."""
     override = os.environ.get("CODE_REVIEW_FLAGS")
@@ -286,8 +291,7 @@ def add_flag(
     refuse_in_skills_directory(path)
     load_store(path)
     refuse_read_only(path)
-    lock = path.parent / ".locks" / "flags.lock"
-    with ResourceLock(lock, place=FLAGS_LOCK_PLACE):
+    with store_lock(path):
         store = load_store(path)
         numeric = store["next_id"]
         now = datetime.now(UTC).isoformat()
@@ -345,8 +349,7 @@ def edit_flag(path: Path, flag_id: str, *, category: str | None = None, body: st
     if not changes:
         raise FlagError("Name a new category, a new body, or both")
     _refuse_without_store(path, flag_id)
-    lock = path.parent / ".locks" / "flags.lock"
-    with ResourceLock(lock, place=FLAGS_LOCK_PLACE):
+    with store_lock(path):
         store = load_store(path)
         flag = _stored_flag(store, flag_id)
         if flag["status"] != "open":
@@ -361,8 +364,7 @@ def resolve_flag(path: Path, flag_id: str, resolution: str) -> dict[str, Any]:
     if not resolution.strip():
         raise FlagError("Resolution is required")
     _refuse_without_store(path, flag_id)
-    lock = path.parent / ".locks" / "flags.lock"
-    with ResourceLock(lock, place=FLAGS_LOCK_PLACE):
+    with store_lock(path):
         store = load_store(path)
         flag = _stored_flag(store, flag_id)
         if flag["status"] != "open":

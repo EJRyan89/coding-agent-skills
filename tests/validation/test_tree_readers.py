@@ -279,6 +279,14 @@ class TreeReaderFixtures(TreeReaderCase):
                 "\n"  # 21
                 "def committed(client, checkout):\n"  # 22
                 "    return client.file_at('HEAD', 'README.md', directory=checkout)\n"  # 23
+                "\n"  # 24
+                "\n"  # 25
+                "def dashed(commit):\n"  # 26
+                "    return run_module.run(['git-cat-file', 'blob', commit])\n"  # 27: git runs it as git cat-file
+                "\n"  # 28
+                "\n"  # 29
+                "def dashed_by_path(commit):\n"  # 30
+                "    return run_module.run(['C:/Program Files/Git/libexec/git-core/git-ls-tree.exe', commit])\n"  # 31
             ),
             "scripts/export.sh": '#!/usr/bin/env bash\ngit -C "$1" archive HEAD\n',
         }
@@ -291,6 +299,8 @@ class TreeReaderFixtures(TreeReaderCase):
                 ("spellings.py:15 through_a_shell", "git archive"),
                 ("spellings.py:19 system", "git ls-tree"),
                 ("spellings.py:23 committed", "git cat-file"),
+                ("spellings.py:27 dashed", "git cat-file"),
+                ("spellings.py:31 dashed_by_path", "git ls-tree"),
             ],
             [(problem.split(" reads ")[0], problem.split(" with ")[1].split(",")[0]) for problem in problems],
         )
@@ -646,6 +656,13 @@ class TreeReaderFixtures(TreeReaderCase):
             "a list that opens with git's path": ("py", "subprocess.run(['/usr/bin/git', 'blame', commit])", CHECKOUT),
             "a list that opens with git.exe": ("py", "subprocess.run(['git.exe', 'blame', commit])", CHECKOUT),
             "a list that opens with Git": ("py", "subprocess.run(['Git', 'blame', commit])", CHECKOUT),
+            # git runs its dashed program, git-<name>, as `git <name>`.
+            "a list that opens with git's dashed program": ("py", "subprocess.run(['git-blame', commit])", CHECKOUT),
+            "a list that opens with git's dashed program, given to no call": (
+                "py",
+                "words = ('git-range-diff', commit)",
+                CHECKOUT,
+            ),
             "a runner's arguments that open with git": ("py", "runner('git', 'blame', commit)", None),
             "a subscript that opens with git": ("py", "kind = Literal['git', 'blame']", None),
             "a program's name before its command": ("py", "programs = [('Git', 'git'), ('GitHub CLI', 'gh')]", None),

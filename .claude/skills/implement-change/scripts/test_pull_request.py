@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -698,12 +699,33 @@ class TypeChecksCommandTests(Repository):
             self.type_checks(),
         )
 
-    def test_an_untracked_listing_git_cannot_read_is_named_with_the_command_and_git_s_reason(self) -> None:
+    def test_an_untracked_listing_git_cannot_read_is_named_with_what_was_listed_and_git_s_reason(self) -> None:
+        # changed on purpose: the working tree's changes and its untracked files are one listing that writes no index,
+        # whose failure names what it was listing, then git's reason, where it named the git command of the leg.
         broken = self.failing_git(
             "ls-files", "-z", "--others", result=GitResult(128, "", "fatal: index file corrupt\n")
         )
         code, lines = self.run_script("type-checks", "--base", "origin/main", git_client=broken)
-        self.assertEqual((1, "FAILED git ls-files: fatal: index file corrupt"), (code, lines[-1]))
+        self.assertEqual((1, "FAILED listing the working tree's changes: fatal: index file corrupt"), (code, lines[-1]))
+
+    def test_a_committed_listing_cut_short_in_its_last_name_fails_rather_than_naming_what_it_was_cut_to(self) -> None:
+        cut = self.failing_git("diff", "-z", "--name-only", result=GitResult(0, "docs/guide.md\0skills/alp", ""))
+        code, lines = self.run_script("type-checks", "--base", "origin/main", git_client=cut)
+        self.assertEqual(1, code)
+        self.assertTrue(lines[-1].startswith("FAILED git diff: git diff printed a listing this cannot read:"), lines)
+        self.assertIn("skills/alp", lines[-1])
+
+    def test_a_touched_unchanged_file_is_no_change_and_the_listing_leaves_the_index_as_it_was(self) -> None:
+        # changed: the listing ran a working-tree git diff, which refreshes each entry whose stat data moved and
+        # writes the index back under its lock, so a commit made in the checkout during the listing failed on it.
+        unchanged = self.type_checks()
+        module = self.root / "skills" / "alpha" / "scripts" / "run.py"
+        moved = module.stat().st_mtime + 7
+        os.utime(module, (moved, moved))
+        index = self.root / ".git" / "index"
+        before = index.read_bytes()
+        self.assertEqual(unchanged, self.type_checks())
+        self.assertEqual(before, index.read_bytes(), "the listing wrote the index")
 
     def test_an_uncommitted_rename_counts_the_folder_it_leaves(self) -> None:
         # Read as a rename, the move would name only where the module went, which no type check reads.
@@ -1005,11 +1027,44 @@ class CheckCommandTests(Repository):
                     (
                         1,
                         f"FAILED origin has more than one URL, {first} and {shown}, so which repository it names "
-                        "cannot be told; keep one with git remote set-url origin <url>",
+                        "cannot be told; keep one with git config --replace-all remote.origin.url <url>",
                     ),
                     (code, lines[-1]),
                     lines,
                 )
+
+    def test_the_command_a_refused_base_remote_names_leaves_one_url_and_the_check_goes_on(self) -> None:
+        # The command is run as printed, with the URL to keep in place of `<url>`.
+        first = git(self.root, "remote", "get-url", "origin")
+        self.title.write_text("fix: resolves #5\n", encoding="utf-8")
+        for second in ("https://github.com/Owner/Repo", first, f"{first}-fork"):
+            with self.subTest(second=second):
+                git(self.root, "config", "--add", "remote.origin.url", second)
+                failed = self.run_script("check", *self.files_arguments())[1][-1]
+                program, *arguments = shlex.split(failed.partition("; keep one with ")[2])
+                self.assertEqual(("git", "<url>"), (program, arguments.pop()))
+                git(self.root, *arguments, first)
+                self.assertEqual(first, git(self.root, "config", "--get-all", "remote.origin.url"))
+                lines = self.run_script("check", *self.files_arguments())[1]
+                self.assertEqual([], [line for line in lines if line.startswith("FAILED")])
+
+    def test_a_base_remote_url_holding_credentials_is_named_with_them_redacted(self) -> None:
+        # The FAILED line reaches the agent's transcript, so a token in a URL's userinfo is never printed.
+        first = git(self.root, "remote", "get-url", "origin")
+        git(self.root, "config", "--add", "remote.origin.url", "https://user:SECRETTOK@github.com/Owner/Repo")
+        self.title.write_text("fix: resolves #5\n", encoding="utf-8")
+        code, lines = self.run_script("check", *self.files_arguments())
+        self.assertEqual(
+            (
+                1,
+                f"FAILED origin has more than one URL, {first} and https://<credentials>@github.com/Owner/Repo, so "
+                "which repository it names cannot be told; "
+                "keep one with git config --replace-all remote.origin.url <url>",
+            ),
+            (code, lines[-1]),
+            lines,
+        )
+        self.assertNotIn("SECRETTOK", "\n".join(lines))
 
     def test_a_base_whose_remote_names_no_github_repository_names_only_references_that_name_none(self) -> None:
         self.assertEqual(["CLOSES 5", "CLOSES 7"], self.closes_lines())

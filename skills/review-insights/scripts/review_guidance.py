@@ -40,7 +40,7 @@ from itertools import islice
 from pathlib import Path, PurePath, PurePosixPath
 from typing import TypedDict
 
-from dotnet_solution import FileRefused
+from dotnet_solution import FileRefused, FileTooLarge
 from flat_text import flat_text
 from git_client import GitClient, GitError
 from link_destinations import Destination, link_destinations
@@ -50,6 +50,7 @@ from path_containment import resolved_path, written_refusal
 from prose_paths import PATH_CHARACTER, PATH_START
 from review_config import safe_repository_path
 from review_records import ReviewRecord, is_suite_profile
+from review_words import STOPWORDS
 from text_lines import text_lines
 from tree_reader import TreeReader
 
@@ -86,13 +87,6 @@ DUPLICATE_SIMILARITY = 0.75
 # a pair is met at most once for each of its first rule's rarest words, so the search meets at most the budget times
 # that many pairs.
 CANDIDATE_BUDGET = 200_000
-STOPWORDS = frozenset(
-    {
-        *("a", "an", "and", "are", "as", "at", "be", "been", "by", "each", "for", "from", "has", "have", "if", "in"),
-        *("into", "is", "it", "its", "of", "on", "or", "so", "than", "that", "the", "their", "them", "then", "there"),
-        *("these", "this", "those", "to", "was", "were", "when", "where", "which", "while", "who", "will", "with"),
-    }
-)
 # The words that set a rule's force or polarity, each with the force it states: two rules that differ only in these
 # disagree about how hard the rule applies.
 FORCE_WORDS = {
@@ -273,7 +267,7 @@ def _working_copy(reader: TreeReader, path: str) -> bytes | str | None:
     lies on its path, wherever it leads, such as a `CLAUDE.md` that links to `AGENTS.md`, since the checkout's links
     are never followed, not even to learn where they lead, or the reader cannot read it; or None when it is no file
     there or is too large to read. Each name on the way is judged from its own metadata through the reader, and the
-    file is read through it, within its bound, from a regular file only."""
+    file is read through it, to at most READ_BYTES and one byte more, from a regular file only."""
     written = written_refusal(path)
     if written is not None:
         return written
@@ -290,12 +284,14 @@ def _working_copy(reader: TreeReader, path: str) -> bytes | str | None:
         if linked:
             return LINK_ON_PATH
     target = reader.tree.joinpath(*parts)
-    if reader.present(target, other_is_absent=True) and reader.status(target).st_size <= READ_BYTES:
-        try:
-            return reader.contents(target)
-        except FileRefused as refused_read:
-            return f"the entry cannot be read: {refused_read.reason}"
-    return None
+    if not reader.present(target, other_is_absent=True):
+        return None
+    try:
+        return reader.contents(target, maximum_bytes=READ_BYTES)
+    except FileTooLarge:
+        return None
+    except FileRefused as refused_read:
+        return f"the entry cannot be read: {refused_read.reason}"
 
 
 def read_working_copy(checkout: Path, path: str) -> WorkingCopy:

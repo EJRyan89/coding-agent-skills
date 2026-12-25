@@ -314,6 +314,7 @@ DRIVERS: list[Driver] = [
         from_checkout=True,
         outputs=("{checkout}/tests/validation/job_seconds.json",),
     ),
+    Driver("tools/record_job_seconds.py", "", ("--legs",), gh=True, from_checkout=True),
     Driver(
         "tools/release_notes.py",
         "",

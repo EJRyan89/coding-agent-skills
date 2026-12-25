@@ -1129,14 +1129,14 @@ class MemoryAuditTests(unittest.TestCase):
         # point, such as an app execution alias or a WSL link: where it leads cannot be told, so the path is not
         # looked up, and the audit goes on.
         directory_link(self.root / "alias", self.root)
-        real_readlink = Path.readlink
+        real_readlink = os.readlink
 
-        def readlink(path: Path) -> Path:
-            if path == self.root / "alias":
+        def readlink(path: Any, *rest: Any, **options: Any) -> Any:
+            if Path(path) == self.root / "alias":
                 raise ValueError("not a symbolic link")
-            return real_readlink(path)
+            return real_readlink(path, *rest, **options)
 
-        with mock.patch.object(Path, "readlink", autospec=True, side_effect=readlink):
+        with mock.patch.object(os, "readlink", side_effect=readlink):
             [entry] = self.cited_entries([f"{self.root.as_posix()}/alias/x.md"]).values()
         self.assertIsNone(entry["exists"])
         self.assertIn(memory_audit.UNPLACED, entry["unreadable"])
@@ -1155,15 +1155,15 @@ class MemoryAuditTests(unittest.TestCase):
         directory_link(self.root / "above", self.root)
         (self.root / "dim").mkdir()
         cited = [f"{self.root.as_posix()}/above/repo/x.md", f"{self.root.as_posix()}/dim/x.md"]
-        real_readlink = Path.readlink
+        real_readlink = os.readlink
 
-        def readlink(path: Path) -> Path:
-            if path == self.root / "above":
+        def readlink(path: Any, *rest: Any, **options: Any) -> Any:
+            if Path(path) == self.root / "above":
                 raise PermissionError(errno.EACCES, "Permission denied", str(path))
-            return real_readlink(path)
+            return real_readlink(path, *rest, **options)
 
         with (
-            mock.patch.object(Path, "readlink", autospec=True, side_effect=readlink),
+            mock.patch.object(os, "readlink", side_effect=readlink),
             stat_failing_at(self.root / "dim"),
         ):
             entries = self.cited_entries(cited)
@@ -3534,6 +3534,27 @@ class ResolveTests(unittest.TestCase):
         with self.registry(hklm={"permissions": {"blockReadsOutsideWorkingDirectories": True}}):
             self.assertEqual(self.blocked_note("managed", "project", project), self.resolve()["notes"][-1])
 
+    def test_merged_managed_sources_block_where_one_blocks_whatever_another_s_permissions_hold(self) -> None:
+        # Claude Code honors a true block from any source, so a merged source whose `permissions` is no object leaves
+        # the repository's choice unresolved only where no source blocks, and never the user's choice.
+        (self.home / "chosen").mkdir(parents=True)
+        project = self.repo / ".claude" / "settings.json"
+        hklm = {"managedSourcesBehavior": "merge", "permissions": "text"}
+        origin = "HKLM\\SOFTWARE\\Policies\\ClaudeCode Settings"
+        write(project, json.dumps({"autoMemoryDirectory": "~/chosen"}))
+        self.block_reads(self.managed)
+        with self.registry(hklm=hklm):
+            self.assertEqual(self.blocked_note("managed", "project", project), self.resolve()["notes"][-1])
+        write(self.managed, json.dumps({"model": "x"}))
+        with self.registry(hklm=hklm):
+            result = self.resolve()
+        self.assertIsNone(result["memory_dir"])
+        self.assertEqual(f"Cannot read {origin}: its permissions is not an object", result["notes"][-1])
+        project.unlink()
+        write(self.home / ".claude" / "settings.json", json.dumps({"autoMemoryDirectory": "~/chosen"}))
+        with self.registry(hklm=hklm):
+            self.assertEqual(str(self.home / "chosen"), self.resolve()["memory_dir"])
+
     def test_a_registry_policy_that_is_no_json_object_leaves_the_directory_unresolved(self) -> None:
         for value, why in (
             ("{", "Cannot read HKLM\\SOFTWARE\\Policies\\ClaudeCode Settings: "),
@@ -3954,6 +3975,33 @@ class ResolveTests(unittest.TestCase):
                 result = self.resolve()
                 self.assertIsNone(result["memory_dir"])
                 self.assertEqual(f"Cannot read {user}: its permissions is not an object", result["notes"][-1])
+
+    def test_managed_permissions_of_another_kind_leave_unresolved_only_a_repository_s_choice(self) -> None:
+        # The skill reference: a `permissions` that is not an object leaves unresolved "a directory a repository's
+        # settings choose", whose use the block on outside reads decides. The managed sources are read before any
+        # choice, so their `permissions` must not decide the folders no block applies to.
+        (self.home / "chosen").mkdir(parents=True)
+        project = self.repo / ".claude" / "settings.json"
+        user = self.home / ".claude" / "settings.json"
+        for permissions in ("text", ["blockReadsOutsideWorkingDirectories"]):
+            with self.subTest(permissions=permissions):
+                write(self.managed, json.dumps({"model": "x", "permissions": permissions}))
+                # Nothing chooses a folder, so Claude Code derives one.
+                self.assertEqual(str(self.derived()), self.resolve()["memory_dir"])
+                # The user's settings choose one.
+                write(user, json.dumps({"autoMemoryDirectory": "~/chosen"}))
+                self.assertEqual(str(self.home / "chosen"), self.resolve()["memory_dir"])
+                user.unlink()
+                # The managed settings choose one themselves.
+                write(self.managed, json.dumps({"autoMemoryDirectory": "~/chosen", "permissions": permissions}))
+                self.assertEqual(str(self.home / "chosen"), self.resolve()["memory_dir"])
+                # A repository's settings choose one, which the block decides.
+                write(self.managed, json.dumps({"model": "x", "permissions": permissions}))
+                write(project, json.dumps({"autoMemoryDirectory": "~/chosen"}))
+                result = self.resolve()
+                self.assertIsNone(result["memory_dir"])
+                self.assertEqual(f"Cannot read {self.managed}: its permissions is not an object", result["notes"][-1])
+                project.unlink()
 
     def test_an_untracked_local_choice_is_the_user_own_and_used(self) -> None:
         (self.home / "chosen").mkdir(parents=True)

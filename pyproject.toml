@@ -7,8 +7,9 @@
 # unittest; and strict mode turns on every strictness option pytest has, `strict_config`, `strict_markers`,
 # `strict_parametrization_ids`, and `strict_xfail`, so a misspelled marker or option, a duplicate parametrization id,
 # and an expected failure that passes are errors, and it turns on each option a later pytest adds. Nothing here
-# selects, deselects, or skips a test, which tests/validation/suite_discovery.py holds by pinning this table.
-[tool.pytest.ini_options]
+# selects, deselects, or skips a test, which tests/validation/suite_discovery.py holds by pinning this table. It is
+# pytest's native table, whose values are TOML's own types, never the INI-style [tool.pytest.ini_options].
+[tool.pytest]
 addopts = ["-p", "no:cacheprovider", "--capture=no"]
 strict = true
 
@@ -101,6 +102,15 @@ select = [
 # starts every suite as `python -B -m pytest`, whose assertion rewriting shows both sides of a failed `assert`. So S101
 # is off for tests/ and each skill's scripts/test_*.py suite, none of which a deployment ships, and stays on for every
 # module a deployment runs; tests/validation/python_checks.py pins these paths and that one rule.
+# The floor section sorts ejryan89-skill-core's console and python_floor above the standard library, since importing
+# either checks the Python floor, which must happen before an import an older Python may lack; see
+# tests/validation/entry_point_floor.py.
+[tool.ruff.lint.isort]
+section-order = ["future", "floor", "standard-library", "third-party", "first-party", "local-folder"]
+
+[tool.ruff.lint.isort.sections]
+floor = ["console", "python_floor"]
+
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["S101"]
 "skills/*/scripts/test_*.py" = ["S101"]

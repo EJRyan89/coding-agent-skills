@@ -23,20 +23,23 @@ sys.path.insert(0, str(sibling_scripts("audit-skill")))
 
 import skill_grants
 import skill_inventory
-from frontmatter import FrontmatterError
 from skill_grants import (
     GRANTS_DOC,
+    REPOSITORY_CODE_TOOLS,
     description_problems,
     repository_code_declaration_problems,
     repository_skill_files,
     repository_skill_problems,
+    repository_tool_grant_problems,
+    repository_tool_problems,
     root_option_problems,
+    run_with,
     skill_grant_problems,
     status_line_problems,
     suite_profile_word_problems,
     tool_grant_problems,
 )
-from skill_scripts import RESULTS_DOC
+from skill_scripts import RESULTS_DOC, client_command_problems
 from validation_support import UnreadablePython, parse_python, write_fixture_tree
 
 # The allowance a script that starts the command a repository configures states, since its program is not the
@@ -171,6 +174,32 @@ class SkillGrantsFixtures(unittest.TestCase):
             found,
         )
 
+    def test_root_option_policy_names_a_skill_whose_frontmatter_line_a_lone_cr_ends(self) -> None:
+        # Read as written, so the lone CR universal newlines would make a line feed reaches the frontmatter reader,
+        # which refuses it; the policy names that refusal rather than ending in a traceback or reading the grant.
+        grants = json.dumps(["Bash(python tools/path.py *)", "PowerShell(python tools/path.py *)"])
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "tools/path.py": (
+                        'import argparse\nparser = argparse.ArgumentParser()\nparser.add_argument("--root")\n'
+                    )
+                },
+            )
+            skill = root / ".claude" / "skills" / "lone" / "SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.write_bytes(f"---\nname: lone\rallowed-tools: {grants}\n---\n".encode())
+            found = root_option_problems(root, repository_skill_files(root))
+        self.assertEqual(
+            [
+                ".claude/skills/lone/SKILL.md: its frontmatter cannot be read: frontmatter line 2 ends with a carriage "
+                "return alone, which Codex does not read as a line break; end the line with LF or CRLF"
+            ],
+            found,
+        )
+
     def test_tool_grant_policy_holds_a_sessions_grants_to_the_skill_grant_rules(self) -> None:
         # A grant a tool passes with --allowedTools pre-approves its commands for the whole session, so a * that
         # continues a script's path matches any file named like it there too; a quoted path ends before the *. The
@@ -187,12 +216,39 @@ class SkillGrantsFixtures(unittest.TestCase):
             ),
             "exact": (
                 "from tools import claude_grants\n"
+                "from deployer.platform_support import PYTHON\n"
                 "def grants(folder):\n"
                 '    """The grants, each script by its quoted path."""\n'
                 f"    return [f'Bash({exact})', f'PowerShell({exact})']\n"
                 f"{start}    claude_grants.grant_list(grants('C:/home/')),\n]\n"
             ),
-            "one_shell": f"PYTHON = 'python'\n{start}    f'Bash({exact})',\n]\n",
+            # The interpreter's constant is read through the module's imports: from ejryan89-skill-core's locator,
+            # under another name, or as an attribute of the module imported under another name.
+            **{
+                name: (
+                    f"from tools import claude_grants\n{source}\n"
+                    "def grants(folder):\n"
+                    '    """The grants, each script by its quoted path."""\n'
+                    f"    return [f'Bash({program}{exact[8:]})', f'PowerShell({program}{exact[8:]})']\n"
+                    f"{start}    claude_grants.grant_list(grants('C:/home/')),\n]\n"
+                )
+                for name, source, program in (
+                    ("locator", "from executable_locator import PYTHON", "{PYTHON}"),
+                    ("renamed", "from deployer.platform_support import PYTHON as interpreter", "{interpreter}"),
+                    ("attribute", "from deployer import platform_support as support", "{support.PYTHON}"),
+                )
+            },
+            "one_shell": f"from deployer.platform_support import PYTHON\n{start}    f'Bash({exact})',\n]\n",
+            # A program filled in from a name of the module's own, not the interpreter every skill grant names as
+            # {{PYTHON}}, names no program the rules read a script after.
+            "filled": (
+                "from tools import claude_grants\n"
+                "PYTHON = 'python3'\n"
+                "def grants(folder):\n"
+                '    """A program filled in from a name of its own."""\n'
+                f"    return [f'Bash({exact})', f'PowerShell({exact})']\n"
+                f"{start}    claude_grants.grant_list(grants('C:/home/')),\n]\n"
+            ),
             "built": (
                 f"{imported}COMMANDS = ('{wildcard}',)\nSHELLS = ('Bash', 'PowerShell')\n"
                 f"{start}    grant_list(f'{{tool}}({{command}})' for command in COMMANDS for tool in SHELLS),\n]\n"
@@ -235,6 +291,12 @@ class SkillGrantsFixtures(unittest.TestCase):
         self.assertEqual(
             [
                 unreadable("built", 6, "(f'{tool}({command})' for command in COMMANDS for tool in SHELLS)"),
+                *(
+                    f"tools/filled.py:8 grants {shell}({exact}), whose text before its * runs no script and names no "
+                    f"git or gh subcommand, so it pre-approves any code the * supplies; grant each script by name; "
+                    f"see {GRANTS_DOC}"
+                    for shell in ("Bash", "PowerShell")
+                ),
                 unreadable("helper", 7, "grants()"),
                 unreadable("keyword", 4, "grant_list(['Read'], extra=1)"),
                 f"tools/last.py:3 passes no value to --allowedTools; give it the grants as one value with "
@@ -779,9 +841,14 @@ class SkillGrantsFixtures(unittest.TestCase):
             "inline": ("bash -c *", "bash -c x"),
             "command": ("pwsh -Command *", "pwsh -Command x"),
             "git": ("git *", "git x"),
+            "copy": ('cp "${CLAUDE_SKILL_DIR}/scripts/x.py" *', 'cp "${CLAUDE_SKILL_DIR}/scripts/x.py" out'),
         }
         passing = {
             "script": (f'{own}x.py" *', f'{own}x.py" run'),
+            "unbuffered": (
+                'python -u "${CLAUDE_SKILL_DIR}/scripts/x.py" *',
+                'python -u "${CLAUDE_SKILL_DIR}/scripts/x.py" run',
+            ),
             "subcommand": ("gh pr create *", "gh pr create --fill"),
             "exact": ("git rev-parse --show-toplevel", "git rev-parse --show-toplevel"),
         }
@@ -797,9 +864,9 @@ class SkillGrantsFixtures(unittest.TestCase):
             write_fixture_tree(root, files)
             self.assertEqual(
                 [
-                    f"skills/{skill}/SKILL.md grants {tool}({pattern}), whose text before its * names no script or "
-                    f"git or gh subcommand, so it pre-approves any code the * supplies; grant each script by name; "
-                    f"see {GRANTS_DOC}"
+                    f"skills/{skill}/SKILL.md grants {tool}({pattern}), whose text before its * runs no script and "
+                    f"names no git or gh subcommand, so it pre-approves any code the * supplies; grant each script by "
+                    f"name; see {GRANTS_DOC}"
                     for skill, (pattern, _) in sorted(failing.items())
                     for tool in ("Bash", "PowerShell")
                 ],
@@ -1103,10 +1170,371 @@ def test_repository_code_declarations_refuse_imports_lookups_and_shadowed_calls_
     ] == repository_code_declaration_problems(tmp_path)
 
 
+# An entry point's opening and closing, as every entry point of a skill holds them.
+ENTRY_HEAD = "from console import run_main\n\n\ndef main() -> int:\n    return 0\n\n\n"
+ENTRY_TAIL = 'if __name__ == "__main__":\n    run_main(main)\n'
+STARTER = "import subprocess\n\n\ndef run(command: list[str]) -> None:\n    subprocess.run(command)\n"
+MARKED = {"dotnet": "its host runs the SDK the repository picks"}
+DECLARED = 'RUNS_REPOSITORY_CODE = "starts dotnet"\n'
+
+
+def test_the_tools_marked_as_running_repository_code_are_the_dotnet_programs() -> None:
+    # Pinned against literals: a mark dropped from deployer/tools.py would let an entry point that starts the tool be
+    # granted, and a tool marked anew holds every entry point that names it to the declaration.
+    assert set(REPOSITORY_CODE_TOOLS) == {"dotnet", "dotnet-format"}
+    assert all(REPOSITORY_CODE_TOOLS.values())
+
+
+def tool_problems(tmp_path: Path, files: dict[str, str]) -> list[str]:
+    write_fixture_tree(tmp_path, files)
+    return repository_tool_problems(tmp_path, MARKED)
+
+
+def test_an_entry_point_that_names_a_marked_tool_and_starts_a_program_through_another_module_must_declare(
+    tmp_path: Path,
+) -> None:
+    # The command is built in one module and started in another, as dotnet-format's scripts build theirs; the entry
+    # point runs with both, so it may start the tool, whose start runs the repository's code.
+    builder = 'COMMAND = ["dotnet", "msbuild"]\n'
+    files = {
+        "skills/a/scripts/check.py": f"import build\nimport runner\n{ENTRY_HEAD}{ENTRY_TAIL}",
+        "skills/a/scripts/build.py": builder,
+        "skills/a/scripts/runner.py": STARTER,
+    }
+    assert tool_problems(tmp_path, files) == [
+        "skills/a/scripts/check.py: starts a program, and skills/a/scripts/build.py names dotnet, whose start runs"
+        f" code the target repository names ({MARKED['dotnet']}); declare RUNS_REPOSITORY_CODE so no grant covers it"
+    ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param('COMMAND = ("dotnet", "msbuild")\n', id="tuple"),
+        pytest.param('DOTNET = "dotnet"\nCOMMAND = [DOTNET, "msbuild"]\n', id="constant"),
+        pytest.param('import shutil\nCOMMAND = [shutil.which("dotnet"), "msbuild"]\n', id="lookup in the command"),
+        pytest.param('import shutil\nDOTNET = shutil.which("dotnet")\n', id="lookup kept in a name"),
+        pytest.param('import shlex\nCOMMAND = shlex.split("dotnet msbuild")\n', id="split"),
+        pytest.param('COMMAND = ["dotnet.exe", "msbuild"]\n', id="exe"),
+        pytest.param('COMMAND = ["/usr/share/dotnet/dotnet", "msbuild"]\n', id="path"),
+        pytest.param('COMMAND = ["DotNet.exe", "msbuild"]\n', id="mixed case"),
+        pytest.param('COMMAND = ["env", "CI=1", "dotnet", "msbuild"]\n', id="wrapper"),
+        pytest.param('COMMAND = ["bash", "-c", "/usr/share/dotnet/dotnet msbuild"]\n', id="path in a shell's script"),
+        pytest.param('import subprocess\nsubprocess.run("dotnet msbuild", shell=True)\n', id="shell"),
+        pytest.param(
+            'import subprocess\nsubprocess.run("cd src && /usr/share/dotnet/dotnet msbuild", shell=True)\n',
+            id="path in a shell string",
+        ),
+        pytest.param('import os\nos.system("/usr/share/dotnet/dotnet msbuild")\n', id="path os.system starts"),
+        pytest.param('import shutil\nwhile shutil.which("dotnet"):\n    break\n', id="lookup a while tests"),
+        pytest.param('import shutil\nFOUND = 1 if shutil.which("dotnet") else 0\n', id="lookup a ternary tests"),
+        pytest.param(
+            'import shutil\nready = False\nif ready or shutil.which("dotnet"):\n    print("ready")\n',
+            id="lookup tested beside another condition",
+        ),
+    ],
+)
+@pytest.mark.parametrize("folder", ["skills/a/scripts", ".claude/skills/a/scripts"])
+def test_each_form_that_names_a_marked_tool_as_a_program_holds_the_entry_point_to_the_declaration(
+    tmp_path: Path, folder: str, source: str
+) -> None:
+    files = {
+        f"{folder}/check.py": f"import build\nimport runner\n{ENTRY_HEAD}{ENTRY_TAIL}",
+        f"{folder}/build.py": source,
+        f"{folder}/runner.py": STARTER,
+    }
+    assert tool_problems(tmp_path, files) == [
+        f"{folder}/check.py: starts a program, and {folder}/build.py names dotnet, whose start runs"
+        f" code the target repository names ({MARKED['dotnet']}); declare RUNS_REPOSITORY_CODE so no grant covers it"
+    ]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "dotnet build",
+        "dotnet.exe build",
+        "DotNet build",
+        "/usr/share/dotnet/dotnet build",
+        "env CI=1 dotnet build",
+    ],
+)
+def test_a_grant_whose_command_starts_a_marked_tool_is_refused_wherever_it_is_given(
+    tmp_path: Path, command: str
+) -> None:
+    grants = [f"Bash({command})", f"PowerShell({command})"]
+    skill = f"---\nname: a\nallowed-tools: {json.dumps(grants)}\n---\n\n```bash\n{command}\n```\n"
+    session = (
+        "from tools.claude_grants import grant_list\n"
+        f'command = [\n    "claude",\n    "--allowedTools",\n    grant_list({grants!r}),\n]\n'
+    )
+    write_fixture_tree(tmp_path, {"skills/a/SKILL.md": skill, "tools/start.py": session})
+    skill_md = tmp_path / "skills/a/SKILL.md"
+    assert skill_grant_problems(tmp_path, [skill_md]) == [], "no other rule refuses it"
+
+    def refused(where: str, reason: str) -> list[str]:
+        return [
+            f"{where} grants {grant}, which starts dotnet, whose start runs code the target repository names"
+            f" ({reason}); leave the command to prompt; see {GRANTS_DOC}"
+            for grant in grants
+        ]
+
+    assert repository_tool_grant_problems(tmp_path, [skill_md], MARKED) == refused(
+        "skills/a/SKILL.md", MARKED["dotnet"]
+    )
+    assert tool_grant_problems(tmp_path) == refused("tools/start.py:4", REPOSITORY_CODE_TOOLS["dotnet"])
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "Start-Process dotnet build",
+        r"C:\dotnet\dotnet.exe build",
+        r"& 'C:\Program Files\dotnet\DotNet.exe' build",
+        "bash -c '/usr/share/dotnet/dotnet build'",
+    ],
+)
+def test_a_powershell_grant_is_read_as_powershell_reads_its_command(tmp_path: Path, command: str) -> None:
+    grant = f"PowerShell({command})"
+    skill = f"---\nname: a\nallowed-tools: {json.dumps([grant])}\n---\n\nText.\n"
+    write_fixture_tree(tmp_path, {"skills/a/SKILL.md": skill})
+    assert repository_tool_grant_problems(tmp_path, [tmp_path / "skills/a/SKILL.md"], MARKED) == [
+        f"skills/a/SKILL.md grants {grant}, which starts dotnet, whose start runs code the target repository names"
+        f" ({MARKED['dotnet']}); leave the command to prompt; see {GRANTS_DOC}"
+    ]
+
+
+@pytest.mark.parametrize(
+    "skill",
+    [
+        pytest.param("Text.\n", id="no frontmatter"),
+        pytest.param(
+            '---\nname: a\nallowed-tools: ["Bash", "PowerShell"]\n---\n\nText.\n',
+            id="a bare shell grant, which skill_grant_problems refuses as unscoped",
+        ),
+    ],
+)
+def test_a_skill_that_names_no_command_adds_no_problem_to_the_rest(tmp_path: Path, skill: str) -> None:
+    granted = '---\nname: b\nallowed-tools: ["Bash(dotnet build)"]\n---\n\nText.\n'
+    write_fixture_tree(tmp_path, {"skills/a/SKILL.md": skill, "skills/b/SKILL.md": granted})
+    skills = [tmp_path / "skills/a/SKILL.md", tmp_path / "skills/b/SKILL.md"]
+    (problem,) = repository_tool_grant_problems(tmp_path, skills, MARKED)
+    assert problem.startswith("skills/b/SKILL.md grants Bash(dotnet build), which starts dotnet, "), problem
+
+
+@pytest.mark.parametrize(
+    ("frontmatter", "reason"),
+    [
+        pytest.param("name: a\x0b", "its frontmatter cannot be read: ", id="frontmatter"),
+        pytest.param(
+            "name: a\nallowed-tools: Bash(a (b), Bash(dotnet build)",
+            "its allowed-tools cannot be read: leaves the pattern of Bash open; close its parenthesis",
+            id="a grant whose pattern is left open, which holds the grant after it",
+        ),
+    ],
+)
+def test_a_skill_whose_grants_cannot_be_read_is_reported_with_the_grants_of_the_rest(
+    tmp_path: Path, frontmatter: str, reason: str
+) -> None:
+    write_fixture_tree(
+        tmp_path,
+        {
+            "skills/a/SKILL.md": f"---\n{frontmatter}\n---\n\nText.\n",
+            "skills/b/SKILL.md": '---\nname: b\nallowed-tools: ["Bash(dotnet build)"]\n---\n\nText.\n',
+        },
+    )
+    unread, started = repository_tool_grant_problems(
+        tmp_path, [tmp_path / "skills/a/SKILL.md", tmp_path / "skills/b/SKILL.md"], MARKED
+    )
+    assert unread.startswith(f"skills/a/SKILL.md: {reason}"), unread
+    assert started.startswith("skills/b/SKILL.md grants Bash(dotnet build), which starts dotnet, "), started
+
+
+def test_a_grant_that_starts_no_marked_tool_passes(tmp_path: Path) -> None:
+    script = 'python -B "${CLAUDE_SKILL_DIR}/scripts/dotnet.py" *'
+    grants = [
+        f"{shell}({command})" for command in (script, "git diff *", "echo dotnet") for shell in ("Bash", "PowerShell")
+    ]
+    skill = f"---\nname: a\nallowed-tools: {json.dumps([*grants, 'Read', 'Read(dotnet/**)'])}\n---\n\nText.\n"
+    write_fixture_tree(tmp_path, {"skills/a/SKILL.md": skill})
+    assert repository_tool_grant_problems(tmp_path, [tmp_path / "skills/a/SKILL.md"], MARKED) == []
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(
+            {
+                "skills/a/scripts/check.py": f"import build\nimport runner\n{DECLARED}{ENTRY_HEAD}{ENTRY_TAIL}",
+                "skills/a/scripts/build.py": 'COMMAND = ("dotnet", "msbuild")\n',
+                "skills/a/scripts/runner.py": STARTER,
+            },
+            id="declared",
+        ),
+        pytest.param(
+            {
+                "skills/a/scripts/graph.py": f"import why\n{ENTRY_HEAD}{ENTRY_TAIL}",
+                "skills/a/scripts/why.py": 'COMMAND = ["dotnet", "nuget", "why"]\n',
+            },
+            id="names the tool but nothing it runs with starts a program",
+        ),
+        pytest.param(
+            {"skills/a/scripts/check.py": f'import runner\n{ENTRY_HEAD}runner.run(["git", "status"])\n{ENTRY_TAIL}'}
+            | {"skills/a/scripts/runner.py": STARTER},
+            id="starts a program that is not marked",
+        ),
+        pytest.param(
+            {"skills/a/scripts/runner.py": STARTER + 'run(["dotnet", "build"])\n'},
+            id="a module that is no entry point",
+        ),
+    ],
+)
+def test_an_entry_point_that_cannot_start_a_marked_tool_or_declares_it_passes(
+    tmp_path: Path, files: dict[str, str]
+) -> None:
+    assert tool_problems(tmp_path, files) == []
+
+
+@pytest.mark.parametrize(
+    "tested",
+    [
+        'if shutil.which("dotnet"):\n    print("dotnet")\n',
+        'missing = not shutil.which("dotnet")\n',
+        'found = shutil.which("dotnet") is not None\n',
+    ],
+    ids=["a condition", "not", "a comparison with None"],
+)
+def test_a_lookup_that_is_only_tested_names_no_command(tmp_path: Path, tested: str) -> None:
+    files = {
+        "skills/a/scripts/check.py": f"import runner\nimport shutil\n{tested}{ENTRY_HEAD}{ENTRY_TAIL}",
+        "skills/a/scripts/runner.py": STARTER,
+    }
+    assert tool_problems(tmp_path, files) == []
+
+
+def test_the_modules_an_entry_point_runs_with_include_skill_core_and_its_skill_dependencies(tmp_path: Path) -> None:
+    files = {
+        "skills/a/scripts/check.py": f"import build\nimport core_runner\n{ENTRY_HEAD}{ENTRY_TAIL}",
+        "skills/b/scripts/build.py": 'COMMAND = ["dotnet", "build"]\n',
+        "skills/ejryan89-skill-core/scripts/core_runner.py": STARTER,
+        "deploy-meta/a.json": json.dumps({"skill_deps": ["ejryan89-skill-core", "b"]}),
+        "deploy-meta/b.json": json.dumps({"skill_deps": ["ejryan89-skill-core"]}),
+    }
+    assert tool_problems(tmp_path, files) == [
+        "skills/a/scripts/check.py: starts a program, and skills/b/scripts/build.py names dotnet, whose start runs"
+        f" code the target repository names ({MARKED['dotnet']}); declare RUNS_REPOSITORY_CODE so no grant covers it"
+    ]
+    # Without the dependency the module is not one the entry point runs with.
+    (tmp_path / "deploy-meta" / "a.json").write_text(
+        json.dumps({"skill_deps": ["ejryan89-skill-core"]}), encoding="utf-8"
+    )
+    assert repository_tool_problems(tmp_path, MARKED) == []
+
+
+def test_an_entry_point_is_any_script_with_a_main_block(tmp_path: Path) -> None:
+    source = f'{STARTER}\n\nif __name__ == "__main__":\n    run(["dotnet", "build"])\n'
+    (problem,) = tool_problems(tmp_path, {"skills/a/scripts/check.py": source})
+    assert problem.startswith("skills/a/scripts/check.py: starts a program, and skills/a/scripts/check.py names dotnet")
+
+
+def test_the_modules_a_script_runs_with_are_followed_through_imports_folders_and_cycles(tmp_path: Path) -> None:
+    core = "skills/ejryan89-skill-core/scripts"
+    files = {
+        "skills/a/scripts/check.py": "import middle\n",
+        # Reached only through middle, which it imports back.
+        "skills/a/scripts/middle.py": "import last\nimport shared\n",
+        "skills/a/scripts/last.py": "import middle\n",
+        # The script's own folder comes before ejryan89-skill-core's.
+        "skills/a/scripts/shared.py": "",
+        f"{core}/shared.py": "import never\n",
+        f"{core}/never.py": "",
+    }
+    write_fixture_tree(tmp_path, files)
+    found = [
+        path.relative_to(tmp_path).as_posix() for path in run_with(tmp_path, tmp_path / "skills/a/scripts/check.py")
+    ]
+    assert found == [f"skills/a/scripts/{name}.py" for name in ("check", "middle", "last", "shared")]
+
+
+@pytest.mark.parametrize("declared", ["", DECLARED], ids=["undeclared", "declared"])
+def test_a_module_an_entry_point_runs_with_that_cannot_be_read_is_reported_never_passed_over(
+    tmp_path: Path, declared: str
+) -> None:
+    # The module that starts the program does not parse, so neither check can tell what it starts: each names it.
+    write_fixture_tree(
+        tmp_path,
+        {
+            "skills/a/scripts/check.py": f'import runner\n{declared}COMMAND = ["dotnet", "build"]\n'
+            f"{ENTRY_HEAD}{ENTRY_TAIL}",
+            "skills/a/scripts/runner.py": "def run(:\n",
+        },
+    )
+    for problems in (repository_tool_problems(tmp_path, MARKED), repository_code_declaration_problems(tmp_path)):
+        assert "skills/a/scripts/runner.py does not parse: invalid syntax at line 1" in problems
+        assert not any("starts no process" in problem for problem in problems), "what it starts could not be read"
+
+
+@pytest.mark.parametrize("folder", ["skills/a/scripts", ".claude/skills/a/scripts"])
+def test_a_program_no_reader_can_read_is_refused_where_it_is_started_until_the_module_says_why(
+    tmp_path: Path, folder: str
+) -> None:
+    # The tool policy names no tool here, so the policy that reads every skill's commands is what holds the script.
+    source = (
+        "import os\nimport subprocess\n{0}\n\ndef start() -> None:\n    subprocess.run([os.environ['TOOL'], 'build'])\n"
+    )
+    files = {f"{Path(folder).parent.as_posix()}/SKILL.md": "Text.\n"}
+    files[f"{folder}/check.py"] = source.format("") + f"\n\n{ENTRY_HEAD}{ENTRY_TAIL}"
+    assert tool_problems(tmp_path, files) == []
+    (problem,) = client_command_problems(tmp_path)
+    assert problem.startswith(f"{folder}/check.py:6 cannot read the program in `os.environ['TOOL']`"), problem
+    allowed = 'COMMANDS_ALLOWED = {"start": "runs the tool the user names"}\n'
+    write_fixture_tree(tmp_path, {f"{folder}/check.py": source.format(allowed) + f"\n\n{ENTRY_HEAD}{ENTRY_TAIL}"})
+    assert client_command_problems(tmp_path) == []
+
+
+def test_a_declaration_is_current_when_a_module_the_script_runs_with_starts_the_process(tmp_path: Path) -> None:
+    # msbuild_packages.py declares and starts dotnet through dotnet_process.py, a module it imports. An import the
+    # script never uses keeps a declaration current too: a stale one only withholds a grant.
+    write_fixture_tree(
+        tmp_path,
+        {
+            "skills/a/scripts/package.py": f'import runner\n\n{DECLARED}runner.run(["dotnet", "msbuild"])\n',
+            "skills/a/scripts/runner.py": STARTER,
+            "skills/a/scripts/unused.py": f"import runner\n\n{DECLARED}",
+            "skills/a/scripts/stale.py": f"import json\n\n{DECLARED}",
+        },
+    )
+    assert repository_code_declaration_problems(tmp_path) == [
+        "skills/a/scripts/stale.py: declares RUNS_REPOSITORY_CODE but starts no process; remove the declaration"
+    ]
+
+
 # The characters str.splitlines breaks a line at and text_lines, as YAML 1.2 and CommonMark, does not.
 TEXT_SEPARATORS = ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029")
 # The characters of them YAML forbids in a stream, which the frontmatter reader refuses.
 YAML_FORBIDDEN = ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e")
+
+
+def test_a_grant_whose_pattern_is_left_open_is_named_by_the_policies_that_read_grants(tmp_path: Path) -> None:
+    # The open pattern's text holds the grant after it, whose * would reach the tool's --root.
+    write_fixture_tree(
+        tmp_path,
+        {
+            "tools/open.py": 'import argparse\nparser = argparse.ArgumentParser()\nparser.add_argument("--root")\n',
+            ".claude/skills/star/SKILL.md": (
+                "---\nname: star\nallowed-tools: Bash(a (b), Bash(python tools/open.py *)\n---\n"
+            ),
+            "tools/start.py": "COMMAND = ['claude', '--allowedTools', 'Bash(a (b)']\n",
+        },
+    )
+    assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == [
+        ".claude/skills/star/SKILL.md: its allowed-tools cannot be read: leaves the pattern of Bash open; "
+        "close its parenthesis"
+    ]
+    assert tool_grant_problems(tmp_path) == [
+        "tools/start.py:1 passes --allowedTools grants that cannot be read: leaves the pattern of Bash open; close its "
+        f"parenthesis; see {GRANTS_DOC}"
+    ]
 
 
 @pytest.mark.parametrize("separator", TEXT_SEPARATORS)
@@ -1120,11 +1548,15 @@ def test_a_grant_is_read_from_the_frontmatter_lines_yaml_reads(separator: str, t
             ".claude/skills/star/SKILL.md": f"---\nname: star{separator}allowed-tools: {grant}\n---\n",
         },
     )
-    if separator in YAML_FORBIDDEN:
-        with pytest.raises(FrontmatterError, match=f"line 1 holds U\\+{ord(separator):04X}"):
-            root_option_problems(tmp_path, repository_skill_files(tmp_path))
-    else:
-        assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == []
+    unread = (
+        [
+            ".claude/skills/star/SKILL.md: its frontmatter cannot be read: frontmatter line 1 holds "
+            f"U+{ord(separator):04X}, which YAML forbids"
+        ]
+        if separator in YAML_FORBIDDEN
+        else []
+    )
+    assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == unread
 
 
 # A grant runs a repository tool by Python under any name it answers to, after any of its options, with the script's

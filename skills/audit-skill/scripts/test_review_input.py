@@ -28,12 +28,14 @@ from skill_roots import sibling_scripts
 
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
+from console import run_main
+
 import frontmatter
 import review_input
 import review_specialists
 import skill_inventory
 import snapshot_manifest
-from console import run_main
+import unified_diff
 from markdown_sections import markdown_section
 from test_review_confinement import process_spy, read_spy
 
@@ -50,7 +52,11 @@ RUNTIMES = ("claude-code", "codex", "copilot-cli")
 # control character below U+0020 in one.
 SEPARATORS = ("\u2028", "\u2029", "\x85")
 # The first word of every line the input writes.
-WRITTEN_WORDS = frozenset({*review_input.ANCHORS, "SKILL", "UNAUDITED", "OMITTED"})
+WRITTEN_WORDS = frozenset({*review_input.ANCHORS, "SKILL", "UNAUDITED", "OMITTED", "REFUSED"})
+# The close on a change whose skills write nothing, as an independent literal rather than the constant under test.
+NOTHING_ADDED_LINE = (
+    "CLOSED no measured line lies on an added line of a changed skill, and none adds a line to its Markdown\n"
+)
 DEMO = """---
 name: demo
 description: Demonstrate a skill. Use it when asked for a demo.
@@ -328,21 +334,22 @@ class FolderTests(SnapshotCase):
         self.skill("demo", CLEAN)
         write(self.root / "plugins" / "p" / "skills" / "n" / "SKILL.md", CLEAN)
         write(self.root / "skills" / "demo" / "scripts" / "run.py", "print('x')\n")
+        write(self.root / "plugins" / "p" / "skills" / "n" / "notes.txt", "x\n")
         diff = (
             changed_file("skills/demo/scripts/run.py", "print('x')\n", {1})
-            + changed_file("plugins/p/skills/n/SKILL.md", CLEAN, {7})
+            + changed_file("plugins/p/skills/n/notes.txt", "x\n", {1})
             + changed_file("docs/readme.md", "x\n", {1})
             + changed_file("skills/gone/scripts/x.py", "x\n", {1})
         )
         code, written, _ = self.run_input(diff)
         self.assertEqual(1, code)
-        self.assertEqual("CLOSED no measured line lies on an added line of a changed skill\n", written)
+        self.assertEqual(NOTHING_ADDED_LINE, written)
         self.assertEqual([("skills/demo", "changed", ""), ("plugins/p/skills/n", "changed", "")], self.targets(diff))
 
     def targets(self, diff: str) -> list[tuple[str, str, str]]:
         """Each skill folder the diff reaches, as a review's confinement holds the snapshot."""
         with skill_inventory.confined(self.root, snapshot_manifest.unread_paths(self.root)):
-            found = review_input.changed_folders(review_input.read_diff(diff, self.root), self.root)
+            found = review_input.changed_folders(unified_diff.read_files(diff, self.root)[0], self.root)
         return [(target.folder, target.state, target.unaudited) for target in found]
 
     def test_a_skill_inside_another_is_the_deeper_one(self) -> None:
@@ -437,12 +444,30 @@ class FolderTests(SnapshotCase):
                 with mock.patch.object(skill_inventory, "tools", side_effect=skill_inventory.InputError("boom")):
                     code, written, _ = self.run_input(added_file(path, DEMO))
                 self.assertEqual(0, code)
-                self.assertIn("UNAUDITED skills/x ", written)
+                self.assertIn('UNAUDITED "skills/x', written)
                 self.assert_one_word_a_line(written)
+
+    def test_a_folder_name_holding_a_blank_is_named_in_quotes_so_it_reads_as_one_field(self) -> None:
+        # Bare, `skills/x 0 lines` would read as the folder skills/x and a count of none on an OMITTED line.
+        name = "x 0 lines"
+        path = self.skill(name, DEMO)
+        quoted = '"skills/x 0 lines"'
+        code, written, out = self.run_input(added_file(path, DEMO))
+        self.assertEqual(0, code, (written, out))
+        self.assertEqual(f"SKILL {quoted} added", written.splitlines()[0])
+        with mock.patch.object(skill_inventory, "tools", side_effect=skill_inventory.InputError("boom")):
+            code, written, _ = self.run_input(added_file(path, DEMO))
+        self.assertIn(f"UNAUDITED {quoted} tools: InputError: boom", written.splitlines())
+        folder = f"skills/{name}"
+        entries = [review_input.Entry(folder, "SKILL", f"SKILL {quoted} changed")]
+        entries += [review_input.Entry(folder, "CUE", "CUE " + "x" * 400)] * 20
+        self.assertIn(f"OMITTED {quoted} 16 lines: CUE=16", review_input.render(entries, 2048).splitlines())
+        # A folder of one plain field is named as it is.
+        self.assertEqual("skills/demo", review_input.folder_field("skills/demo"))
 
     def test_a_skill_whose_main_file_the_change_adds_is_added(self) -> None:
         self.skill("demo", DEMO)
-        files = review_input.read_diff(added_file("skills/demo/SKILL.md", DEMO), self.root)
+        files, _ = unified_diff.read_files(added_file("skills/demo/SKILL.md", DEMO), self.root)
         targets = review_input.changed_folders(files, self.root)
         self.assertEqual([("skills/demo", "added")], [(target.folder, target.state) for target in targets])
 
@@ -508,7 +533,8 @@ class FolderTests(SnapshotCase):
         self.assertEqual(0, code)
         self.assertNotIn(".claude", written)
         self.assertEqual("SKILLS 2 kept=1 unaudited=0\n", stdout)
-        diff = added_file(".claude/skills/x/SKILL.md", DEMO) + changed_file(path, DEMO, {7})
+        write(self.root / "skills" / "demo" / "notes.txt", "x\n")
+        diff = added_file(".claude/skills/x/SKILL.md", DEMO) + changed_file("skills/demo/notes.txt", "x\n", {1})
         self.assertEqual((1, f"CLOSED {review_input.NOTHING_ADDED}\n"), self.run_input(diff)[:2])
 
     def test_an_agent_folder_close_names_its_folder_on_one_line_within_core_s_bound(self) -> None:
@@ -542,6 +568,54 @@ class FolderTests(SnapshotCase):
             (0, "SKILL skills/demo added\nUNAUDITED skills/demo skills/demo/SKILL.md file-size-limit\n"),
             (code, written),
         )
+
+    def refused(self, quoted: str) -> str:
+        """The line naming a path the diff reader refused, by its JSON form."""
+        return (
+            f"REFUSED {quoted}: a path that could name a file outside the snapshot, so no skill it belongs to was "
+            "measured; judge it from the diff\n"
+        )
+
+    def test_a_skill_file_whose_path_the_diff_reader_refuses_opens_the_route_naming_it(self) -> None:
+        # The author chooses the path, so one the reader refuses must not close the route as if no skill had changed.
+        self.skill("demo", DEMO)
+        for path in ("skills/demo/references/a?b.md", "skills/demo:x/SKILL.md", "skills/demo/../../outside.md"):
+            with self.subTest(path=path):
+                code, written, _ = self.run_input(added_file(path, "x\n"))
+                self.assertEqual((0, self.refused(f'"{path}"')), (code, written))
+                self.assert_one_word_a_line(written)
+
+    def test_a_rename_into_a_skill_from_a_refused_path_opens_the_route(self) -> None:
+        # The reader names only the path it refused, here one in no skill folder, so any refusal opens the route.
+        path = self.skill("demo", DEMO)
+        diff = f"diff --git a/old:name b/{path}\nsimilarity index 100%\nrename from old:name\nrename to {path}\n"
+        code, written, _ = self.run_input(diff)
+        self.assertEqual((0, self.refused('"old:name"')), (code, written))
+
+    def test_a_refused_path_is_named_before_the_skills_measured_and_before_an_agent_folder_close(self) -> None:
+        path = self.skill("demo", DEMO)
+        refused = added_file("skills/a?b/SKILL.md", CLEAN)
+        measured = self.run_input(added_file(path, DEMO))
+        code, written, stdout = self.run_input(added_file(path, DEMO) + refused)
+        self.assertEqual((0, self.refused('"skills/a?b/SKILL.md"') + measured[1]), (code, written))
+        self.assertEqual(measured[2], stdout)
+        code, written, _ = self.run_input(changed_file(".claude/skills/own/SKILL.md", CLEAN, {7}) + refused)
+        self.assertEqual((0, self.refused('"skills/a?b/SKILL.md"')), (code, written))
+
+    def test_no_number_of_refused_paths_pushes_the_file_past_core_s_bound_or_a_skill_s_lines_out(self) -> None:
+        path = self.skill("demo", DEMO)
+        many = "".join(added_file(f"skills/a?{number}/SKILL.md", CLEAN) for number in range(500))
+        measured = self.run_input(added_file(path, DEMO))[1]
+        code, written, _ = self.run_input(many + added_file(path, DEMO))
+        self.assertEqual(0, code)
+        self.assertTrue(written.endswith(" more files not read\n" + measured), written[-2000:])
+        # Skills whose lines alone overflow the smaller bound share what the refusals leave of it.
+        skills = "".join(added_file(self.skill(f"demo-{number}", DEMO), DEMO) for number in range(8))
+        with mock.patch.object(review_input, "OUTPUT_BYTES", 6 * 1024):
+            code, written, _ = self.run_input(many + skills)
+        self.assertEqual(0, code)
+        self.assertIn("\nOMITTED skills/demo-7 ", written)
+        self.assertLessEqual(len(written.encode("utf-8")), 6 * 1024)
 
     def test_a_file_named_skills_is_no_skill_folder(self) -> None:
         # A folder holding a SKILL.md beside a file named skills is no `.../skills/<name>` folder.
@@ -581,9 +655,11 @@ class MeasureTests(SnapshotCase):
         self.assertIn(f"CUE {path} 10 generated-code", written)
 
     def test_a_skill_with_nothing_on_its_added_lines_closes_the_route(self) -> None:
-        path = self.skill("demo", DEMO)
-        code, written, _ = self.run_input(changed_file(path, DEMO, {7}))
-        self.assertEqual((1, "CLOSED no measured line lies on an added line of a changed skill\n"), (code, written))
+        # A line of a file the skill does not read as text, which no measurement names.
+        self.skill("demo", DEMO)
+        write(self.root / "skills" / "demo" / "notes.txt", "x\n")
+        code, written, _ = self.run_input(changed_file("skills/demo/notes.txt", "x\n", {1}))
+        self.assertEqual((1, NOTHING_ADDED_LINE), (code, written))
 
     def test_a_copied_main_file_is_added_and_every_line_of_it_counts(self) -> None:
         self.skill("demo", DEMO)
@@ -733,12 +809,17 @@ class MeasureTests(SnapshotCase):
 
     def test_a_skill_with_nothing_to_write_leaves_the_next_measured_and_each_entry_is_its_skill_s(self) -> None:
         quiet_text = DEMO.replace("name: demo", "name: quiet")
-        quiet = self.skill("quiet", quiet_text)
+        self.skill("quiet", quiet_text)
         demo = self.skill("demo", DEMO)
         broken_text = "---\nname: broken\n"
         broken = self.skill("broken", broken_text)
-        diff = changed_file(quiet, quiet_text, {7}) + added_file(demo, DEMO) + added_file(broken, broken_text)
-        targets, entries = review_input.gather(self.root, diff, lambda: 0.0)
+        write(self.root / "skills" / "quiet" / "notes.txt", "x\n")
+        diff = (
+            changed_file("skills/quiet/notes.txt", "x\n", {1})
+            + added_file(demo, DEMO)
+            + added_file(broken, broken_text)
+        )
+        targets, entries, _ = review_input.gather(self.root, diff, lambda: 0.0)
         self.assertEqual(["skills/quiet", "skills/demo", "skills/broken"], [target.folder for target in targets])
         lines = [entry.line for entry in entries]
         self.assertEqual("SKILL skills/demo added", lines[0])
@@ -780,6 +861,11 @@ class MeasureTests(SnapshotCase):
         self.assertEqual(range(1, 6), review_input.frontmatter_lines(self.root, "skills/demo"))
         self.skill("clean", CLEAN)
         self.assertEqual(range(1, 5), review_input.frontmatter_lines(self.root, "skills/clean"))
+        # Read as written, so a frontmatter line a lone CR ends is refused, naming the line, never measured as closed.
+        self.skill("lone", "---\nname: lone\r---\nBody.\n")
+        with self.assertRaises(frontmatter.LoneCarriageReturnError) as raised:
+            review_input.frontmatter_lines(self.root, "skills/lone")
+        self.assertEqual(2, raised.exception.line)
 
     def test_a_skill_reached_as_the_budget_ends_is_unaudited(self) -> None:
         path = self.skill("demo", DEMO)
@@ -807,9 +893,40 @@ class MeasureTests(SnapshotCase):
         )
 
 
+class AddedTextTests(SnapshotCase):
+    """A line the change adds to the Markdown a skill loads, its SKILL.md or a doc file, opens the route with the
+    skill's context lines though no measured line lies on it, since the reviewer judges added text from the text."""
+
+    def assert_opened_with_context_alone(self, diff: str) -> None:
+        code, written, stdout = self.run_input(diff)
+        self.assertEqual(0, code, written)
+        lines = written.splitlines()
+        self.assertEqual("SKILL skills/clean changed", lines[0])
+        self.assertTrue(lines[1:])
+        self.assertEqual({review_input.CONTEXT}, {review_input.ANCHORS[line.partition(" ")[0]] for line in lines[1:]})
+        self.assertEqual("SKILLS 1 kept=1 unaudited=0\n", stdout)
+
+    def test_a_prose_line_added_to_the_body_alone_opens_the_route(self) -> None:
+        path = self.skill("clean", CLEAN)
+        self.assert_opened_with_context_alone(changed_file(path, CLEAN, {8}))
+
+    def test_a_prose_line_added_to_a_doc_file_alone_opens_the_route(self) -> None:
+        self.skill("clean", CLEAN)
+        guide = "# Guide\n\nRead the folder first.\n"
+        write(self.root / "skills" / "clean" / "references" / "guide.md", guide)
+        self.assert_opened_with_context_alone(changed_file("skills/clean/references/guide.md", guide, {3}))
+
+    def test_a_line_added_only_to_a_file_the_skill_does_not_read_as_text_closes_the_route(self) -> None:
+        self.skill("clean", CLEAN)
+        notes = "one\ntwo\n"
+        write(self.root / "skills" / "clean" / "notes.txt", notes)
+        code, written, _ = self.run_input(changed_file("skills/clean/notes.txt", notes, {2}))
+        self.assertEqual((1, f"CLOSED {review_input.NOTHING_ADDED}\n"), (code, written))
+
+
 class WithheldListingTests(SnapshotCase):
     """A trigger scenario the snapshot leaves out withholds the skill's listing, whose words anchor on its frontmatter,
-    so it opens the route only when the change adds a line of the skill's frontmatter."""
+    so it is unaudited only when the change adds a line of the skill's frontmatter."""
 
     # CLEAN's trigger scenario, which a repository's snapshot_exclude leaves out of the snapshot.
     SCENARIO = (skill_inventory.TRIGGER_SCENARIOS / "clean" / "description" / "scenario.json").as_posix()
@@ -822,8 +939,16 @@ class WithheldListingTests(SnapshotCase):
         self.manifest(excluded={self.SCENARIO: "configured"})
         self.path = self.skill("clean", CLEAN)
 
-    def test_a_change_to_the_body_alone_closes_the_route(self) -> None:
-        self.assertEqual(self.CLOSE, self.run_input(changed_file(self.path, CLEAN, {8}))[:2])
+    def test_a_change_to_the_body_alone_opens_the_route_with_the_listing_audited(self) -> None:
+        # The body's added text opens it, and the listing, anchored on the frontmatter it does not add to, stays out.
+        code, written, _ = self.run_input(changed_file(self.path, CLEAN, {8}))
+        self.assertEqual(0, code)
+        self.assertEqual("SKILL skills/clean changed", written.splitlines()[0])
+        self.assertNotIn(self.LISTING, written.splitlines())
+
+    def test_a_change_that_adds_no_line_of_the_skill_s_markdown_closes_the_route(self) -> None:
+        write(self.root / "skills" / "clean" / "notes.txt", "x\n")
+        self.assertEqual(self.CLOSE, self.run_input(changed_file("skills/clean/notes.txt", "x\n", {1}))[:2])
 
     def test_a_change_that_only_removes_a_frontmatter_line_closes_the_route(self) -> None:
         # As every word anchored on the frontmatter: a removal adds no line there, so no listing line could be kept.
@@ -851,9 +976,10 @@ class WithheldListingTests(SnapshotCase):
                 self.assertEqual(0, code)
                 self.assertIn(self.LISTING, written.splitlines())
 
-    def test_another_unaudited_part_still_opens_the_route_on_a_change_to_the_body_alone(self) -> None:
+    def test_another_unaudited_part_still_opens_the_route_on_a_change_that_adds_no_line_of_its_markdown(self) -> None:
         write(self.root / "skills" / "clean" / "scripts" / "run.ps1", "git push\n")
-        code, written, _ = self.run_input(changed_file(self.path, CLEAN, {8}))
+        write(self.root / "skills" / "clean" / "notes.txt", "x\n")
+        code, written, _ = self.run_input(changed_file("skills/clean/notes.txt", "x\n", {1}))
         self.assertEqual(0, code)
         self.assertEqual(
             [
@@ -992,7 +1118,7 @@ class BoundTests(unittest.TestCase):
             )
         ]
         written = review_input.render(entries, 4096)
-        self.assertIn("OMITTED skills/x ", written)
+        self.assertIn('OMITTED "skills/x', written)
         for line in written.splitlines():
             self.assertIn(line.partition(" ")[0], ("SKILL", "CUE", "OMITTED"), repr(line))
 
@@ -1174,16 +1300,16 @@ class JudgmentTests(unittest.TestCase):
     hold nothing that names audit-skill's own folder or runs anything."""
 
     REFERENCES = Path(__file__).resolve().parents[1] / "references"
-    BANNER = (
-        "<!-- Copied byte for byte to ejryan89-code-review-core/references/skill-audit/ by tools/audit_rules.py"
-        " --write; edit it here. -->"
-    )
+    COPIES = Path(__file__).resolve().parents[2] / "ejryan89-code-review-core" / "references" / "skill-audit"
 
-    def test_each_copied_file_opens_with_its_banner(self) -> None:
-        for name in ("judgment.md", "delegation-and-model.md"):
-            with self.subTest(name=name):
-                text = (self.REFERENCES / name).read_text(encoding="utf-8")
-                self.assertEqual(self.BANNER, text.splitlines()[0])
+    def test_no_rules_file_or_its_copy_opens_with_a_note_to_its_maintainer(self) -> None:
+        # Each audit or skill-audit reviewer that reads one of these files would read the note too, so a note about
+        # the copy belongs in what checks it, tools/audit_rules.py, never in the copied bytes.
+        for folder in (self.REFERENCES, self.COPIES):
+            for name in ("judgment.md", "delegation-and-model.md"):
+                with self.subTest(folder=folder.name, name=name):
+                    text = (folder / name).read_text(encoding="utf-8")
+                    self.assertNotIn("<!--", text)
 
     def test_the_rules_hold_no_command_and_no_skill_variable(self) -> None:
         for name in ("judgment.md", "delegation-and-model.md"):

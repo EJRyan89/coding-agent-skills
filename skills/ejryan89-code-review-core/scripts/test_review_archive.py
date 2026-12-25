@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import ntpath
 import os
 import re
 import sys
@@ -310,6 +311,19 @@ class ArchiveTests(unittest.TestCase):
                 record_files(root, "EXAMPLE/one"),
             )
             self.assertEqual([1, 2], list_versions(pulls / "7"), "the chain leaves the imported pair out")
+
+    def test_a_record_name_matches_as_the_pipeline_writes_it_on_every_platform(self) -> None:
+        # The pipeline writes review*.json itself, so a name in another case is no record on any platform. Windows'
+        # path case is os.path.normcase there, which a name match must not follow; ntpath's stands for it here.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            folder = pull_directory(root, "example/one", 7)
+            folder.mkdir(parents=True)
+            for name in ("review.json", "Review-Imported.JSON"):
+                (folder / name).write_text("{}", encoding="utf-8")
+            for normcase in (os.path.normcase, ntpath.normcase):
+                with self.subTest(normcase=normcase.__module__), mock.patch.object(os.path, "normcase", normcase):
+                    self.assertEqual([folder / "review.json"], record_files(root, "example/one"))
 
     def test_a_stray_file_in_the_pulls_folder_is_passed_over_not_refused(self) -> None:
         # Only a pull request's folder holds records, so a file beside them is not one and not a reason to fail.

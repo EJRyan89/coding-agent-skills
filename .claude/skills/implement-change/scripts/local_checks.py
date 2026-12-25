@@ -71,21 +71,22 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import ast
 import importlib.util
 import shlex
 import subprocess
-import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import IO
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
-
 from bounded_process import non_interactive_environment, run_bounded
-from console import run_main
 from flat_text import flat_text, prints_as_is, single_line
 from git_client import GitClient, GitError
 from job_tree import process_tree
@@ -105,7 +106,7 @@ from removed_statements import Statement, added_lines, search_terms, stated_at, 
 from suite_names import is_suite_name
 from type_check_roots import (
     JOB_PREFIX,
-    MYPY_PATH_PREFIX,
+    MYPY_PATH_REFUSAL,
     PLATFORM_VARIABLE,
     every_job_reasons,
     file_type_check_jobs,
@@ -113,6 +114,7 @@ from type_check_roots import (
     strict_type_check_areas,
 )
 from unified_diff import FileDiff, read_files
+from working_tree_changes import NO_REFRESH
 
 # The messages that name a command's exit status without its output, with the reason.
 REASON_ALLOWED = {
@@ -193,9 +195,7 @@ def pre_push_check(title_file: Path | None, body_file: Path | None) -> Check:
 def windows_check(top: Path, changed: Sequence[str]) -> Check | None:
     """The type-check jobs the changed files reach, as `pull_request.py type-checks` names them, run as on Windows, or
     None when no changed file is one a type check reads."""
-    imported = configured_paths(
-        top, imported_folders, f"[tool.mypy] mypy_path is not a list of paths starting {MYPY_PATH_PREFIX}"
-    )
+    imported = configured_paths(top, imported_folders, MYPY_PATH_REFUSAL)
     if every_job_reasons(changed, imported):
         jobs = [JOB_PREFIX]
     else:
@@ -310,6 +310,7 @@ def change_diff(git: GitClient, top: Path, commit: str) -> str:
     """The change since the merge base with `commit`, committed and uncommitted, but the fixtures, as a unified diff
     with renames found and git's own `a/` and `b/` prefixes whatever the configuration sets."""
     arguments = [
+        *NO_REFRESH,
         "diff",
         "--no-color",
         "--no-ext-diff",

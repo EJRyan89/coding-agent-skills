@@ -31,7 +31,7 @@ from git_client import NO_HOOKS, GitClient, GitError
 from review_archive import ArchiveError, latest_record, list_versions
 from review_io import PersistenceError
 from search_boundary import CLAUDE_INSTRUCTIONS_AND_MEMORY_OFF_VARIABLES
-from text_lines import LINE_BREAK, text_lines
+from text_lines import LINE_BREAK
 
 from deployer import fsops, tools
 from deployer.platform_support import PYTHON
@@ -351,7 +351,7 @@ def reviewer_grants(home: Path, skill: str) -> list[str]:
     """The commands a reviewer runs besides its file tools, granted in both shells at each spelling of the home's
     scripts: its self-check, which review_pipeline.py writes as python -B "<script>" validate-result --run "<run>"
     --role "<role>", and a lazy snapshot's two source commands, which review_source.py writes as python -B "<script>"
-    source-file --run "<run>" --role "<role>" --path='<path>', and the same with source-search and --pattern. Each
+    source-file --run "<run>" --role "<role>" -- '<path>', and the same with source-search and '<pattern>'. Each
     names its script by its quoted path, so no other file matches; validation holds them to the skill grant rules.
     review-insights' synthesis runs only its self-check, granted at the deployed script's resolved path."""
     grants: list[str] = []
@@ -646,12 +646,26 @@ def _stop_hook(lines: Sequence[str], home: Path) -> dict[str, Any]:
     return {"hooks": [{"type": "command", "command": _hook_command(lines, home), "timeout": _timeout(lines)}]}
 
 
+def _agent_tools(value: frontmatter.Value) -> list[str]:
+    """The tools an agent definition grants, entry by entry as frontmatter.written_grants reads them, so an entry's
+    own comma stays in it; raise AgentError for a definition that names none or holds text that is no entry."""
+    if value is None:
+        raise AgentError("it names no tools")
+    try:
+        grants = frontmatter.written_grants(value)
+    except frontmatter.FrontmatterError as exc:
+        raise AgentError(f"its tools {exc}") from exc
+    if not grants:
+        raise AgentError("its tools names no tool")
+    return grants
+
+
 def reviewer_agents(home: Path) -> dict[str, Any]:
     """The --agents definition of the home's reviewer agent: its frontmatter and body, its hook running the home's
     guard. Raise AgentError when the agent has anything the definition would drop or cannot carry."""
     path = home / REVIEWER_AGENT
     try:
-        lines = text_lines(path.read_text(encoding="utf-8"))
+        lines = frontmatter.document_lines(frontmatter.document_text(path))
         found = frontmatter.split(lines)
         if found is None:
             raise AgentError("it has no frontmatter")
@@ -671,7 +685,7 @@ def reviewer_agents(home: Path) -> dict[str, Any]:
         definition: dict[str, Any] = {
             "description": values.string("description"),
             "prompt": "\n".join(lines[body:]).strip("\n"),
-            "tools": [tool.strip() for tool in (values.string("tools") or "").split(",")],
+            "tools": _agent_tools(values.value("tools")),
             "model": values.string("model"),
             "hooks": {
                 "PreToolUse": [_guard_hook(blocks["PreToolUse"], home)],

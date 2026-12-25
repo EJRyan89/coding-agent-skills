@@ -61,7 +61,7 @@ Keep `SKILL.md` to orchestration: the commands to run, what their output means, 
 
 ## 4. Document in the same change
 
-Once the change is in place, name what it owes. This reads the files changed since `origin/main`, committed, uncommitted, or untracked but the `._` sidecars macOS writes, and prints `BASE <base> <commit>` and `CHANGED <count>`, the merge base it compared with and the files it read, then a `REGENERATE` or `GATE` line for each regeneration and manual gate they owe, then `OWED` and their count, or a last line `FAILED <reason>` to report; run it again whenever the change grows:
+Once the change is in place, name what it owes. This reads the files changed since `origin/main`, committed, uncommitted, or untracked but the `._` sidecars macOS writes and the `.DS_Store` Finder writes, and prints `BASE <base> <commit>` and `CHANGED <count>`, the merge base it compared with and the files it read, then a `REGENERATE` or `GATE` line for each regeneration and manual gate they owe, then `OWED` and their count, or a last line `FAILED <reason>` to report; run it again whenever the change grows:
 
 ```bash
 python -B .claude/skills/change-skill/scripts/change_skill.py gates

@@ -137,17 +137,20 @@ Each expectation is a statement over the record, checked here by script and neve
 rank SUGGESTION < SHOULD_FIX < MUST_FIX; `lines` lists the head lines a finding may be anchored at, any of them:
 
   {"kind": "finding", "path": P, "lines": [N, ...], "severity": S, "category": C, "source": R,
-   "cited": {"path": Q, "lines": [M, ...]}}
+   "cited": {"path": Q, "lines": [M, ...]}, "analyzer": A}
       a finding at P on one of the lines, at least as severe as S, and of category C, matched ignoring case, when
       `category` is given; a scenario whose manifest declares finding_categories names one of them; and raised by the
       reviewer R, one of those its `source` names, when `source` is given, so another reviewer's catch alone does not
       pass. A finding several reviewers raised keeps its most severe wording, so `source` shows R raised the finding,
       not that R alone rated it S. With `cited`, that same finding's `cited` names Q from one of the lines M, the code
-      a reviewer whose manifest sets cites says the finding is about, which may lie outside the diff
+      a reviewer whose manifest sets cites says the finding is about, which may lie outside the diff. With `analyzer`,
+      that same finding's analyzer coverage is A, one of the core's coverages; its tool and rule are not judged, since
+      a model may name a sibling rule correctly and the pipeline holds an available tool to the repository's
+      analyzer inventory
   {"kind": "finding", "at": [{"path": P, "lines": [N, ...]}, ...], "severity": S, ...}
       `at` in place of `path` and `lines`: a finding at any one of two places or more, on distinct paths, meets it,
-      held to the same severity, `category`, `source`, and `cited`, for a defect a reviewer may fairly anchor at any
-      file it passes through; each place is held on its own to the load's checks below
+      held to the same severity, `category`, `source`, `cited`, and `analyzer`, for a defect a reviewer may fairly
+      anchor at any file it passes through; each place is held on its own to the load's checks below
   {"kind": "no_finding_above", "severity": S, "paths": [P, ...], "lines": [N, ...], "source": R}
       no finding more severe than S on the paths, or on any path when `paths` is left out; with `lines`, which takes
       exactly one path, only on those lines of it, so a document may hold a more severe finding elsewhere; S is
@@ -447,25 +450,28 @@ validation. See .claude/skills/evaluate-skill/SKILL.md for the workflow.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import datetime
 import os
 import re
-import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import atomic_file
 import json_writer
 import private_folder
 import whole_number
 from agent_skills import NAME_PATTERN
 from bounded_process import without_repository_variables
-from console import run_main
 from evaluation_results import TableError, results_table, samples_table
 from git_client import GitClient
 from path_containment import resolved_path
@@ -508,7 +514,13 @@ from tools.skill_evals_scenarios import (
     quote,
 )
 
-RESULTS = REPOSITORY_ROOT / "docs" / "skill-evaluations.md"
+# Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
+# file, with why.
+TRACKED_WRITES_ALLOWED = {
+    "tempfile.mkdtemp": "makes the throwaway homes the scenarios run in, under the temporary directory",
+}
+RESULTS_PATH = Path("docs/skill-evaluations.md")
+RESULTS = REPOSITORY_ROOT / RESULTS_PATH
 DEFAULT_TIMEOUT = 1800
 DEFAULT_JOBS = 3
 
@@ -608,9 +620,15 @@ class Seams:
     environment: Mapping[str, str] | None = None
     make_home: Callable[[], Path] = new_home
     today: Callable[[], datetime.date] = datetime.date.today
-    results: Path = RESULTS
+    results_root: Path = REPOSITORY_ROOT
+    results_path: Path = RESULTS_PATH
     git: GitClient = field(default_factory=GitClient)
     checkout: Callable[[], str | None] = this_checkout
+
+    @property
+    def results(self) -> Path:
+        """The results file, from the checkout's root."""
+        return self.results_root / self.results_path
 
 
 def preflight(write: bool, seams: Seams) -> tuple[str, str | None]:
@@ -688,7 +706,7 @@ def evaluate(skill: str, scenarios: Sequence[Scenario], options: Options, seams:
         else:
             written = replace_sample(written, skill, sample, seams.today())
             print(f"SAMPLE {sample[0]} {sample[1]}{run_token(sample[2])}")
-        if not write_results(seams.results, written):
+        if not write_results(seams, written):
             return 1
         print(f"WROTE {runtime_canary.forward(seams.results)}")
     if not failed and sample is None:
@@ -752,8 +770,9 @@ def gives_another_option(argv: Sequence[str]) -> bool:
     return any(value is not None for value in others)
 
 
-def record_reading(skill: str, reading: str, results: Path) -> int:
+def record_reading(skill: str, reading: str, seams: Seams) -> int:
     """Mark the skill's sampled transcript in the results file with the reader's reading."""
+    results = seams.results
     try:
         text = read_sample(results.read_text(encoding="utf-8"), skill, reading)
     except (
@@ -765,16 +784,17 @@ def record_reading(skill: str, reading: str, results: Path) -> int:
     ) as exc:  # a results file missing, not UTF-8, or not as read
         print(f"FAILED {quote(str(exc))}")
         return 1
-    if not write_results(results, text):
+    if not write_results(seams, text):
         return 1
     print(f"WROTE {runtime_canary.forward(results)}")
     return 0
 
 
-def write_results(results: Path, text: str) -> bool:
-    """Write the results file, or print FAILED naming why it cannot be written and return False."""
+def write_results(seams: Seams, text: str) -> bool:
+    """Write the results file, or print FAILED naming why it cannot be written and return False. It is written in the
+    place of a link at its path, never through it, and a link at a folder on the way refuses the write."""
     try:
-        results.write_text(text, encoding="utf-8", newline="\n")
+        atomic_file.replace_tracked(seams.results_root, seams.results_path, text)
     except OSError as exc:
         print(f"FAILED {quote(f'the results file cannot be written: {exc}')}")
         return False
@@ -788,7 +808,7 @@ def main(argv: Sequence[str], root: Path = SCENARIO_ROOT, seams: Seams | None = 
     if namespace.sample_read is not None:
         if gives_another_option(argv):
             command.error("--sample-read takes the skill alone and runs nothing")
-        return record_reading(options.skill, namespace.sample_read, (seams or Seams()).results)
+        return record_reading(options.skill, namespace.sample_read, seams or Seams())
     if options.write and (options.records or options.scenarios or options.models):
         command.error("--write records a full run: every scenario on every model, with no --records")
     try:

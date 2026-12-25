@@ -4,7 +4,8 @@
            place of the template's bare one, to a new folder, and name the file the title goes in
     check  check the title file, the body file, and the branch against --base, a remote's branch such as
            origin/main, which it fetches first
-    open   check as `check` does, check that the branch's upstream holds HEAD, then open the pull request as a draft
+    open   check as `check` does, check that a remote's branch holds HEAD, its upstream or one of its name on any
+           remote, as `gh` finds the branch to open from, then open the pull request as a draft
            with the title read from its file, so no title is ever pasted into a shell command; the profile's *Pull
            requests* says when it is marked ready, which a check that waits for a ready pull request waits for
     type-checks
@@ -61,8 +62,9 @@ Every line is one fact:
     BEHIND <base> <sha>            the branch does not hold the base's tip: bring it up to date
     NO_COMMITS <base>              the branch has no commit the base does not hold
     UNCOMMITTED <count>            changed or untracked files the pull request would leave out
-    UNPUSHED no upstream           open: the branch has no upstream: push it
-    UNPUSHED <upstream>            open: the upstream does not hold HEAD: push it
+    UNPUSHED no upstream           open: no remote holds the branch, or HEAD is detached: push it
+    UNPUSHED <remote branch>       open: the upstream, or else the first remote's branch of its name, does not
+                                   hold HEAD: push it
     READY                          check: nothing to fix
     PULL_REQUEST <url>             open: the pull request opened, as a draft
     BASE <remote>/<branch> <sha>   type-checks: the base's tip after the fetch, which the changed files are read from
@@ -79,17 +81,19 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import re
-import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
-from pathlib import Path
 from typing import override
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import git_worktrees
 import private_folder
@@ -105,19 +109,19 @@ from closing_references import (
     template_comment_spans,
     title_holds_closing_reference,
 )
-from console import run_main
 from file_presence import NotADirectory, is_directory, is_present
 from flat_text import flat_text, prints_as_is, single_line
 from forms_considered import forms_fault, forms_section, is_fix_title
-from git_client import GitClient, GitError, command_name, output_line
+from git_client import GitClient, GitError, command_name, nul_fields, output_line
 from github_client import GitHubClient, GitHubError, subprocess_runner
 from github_remote import github_repository
 from hidden_comments import hidden_spans
 from markdown_sections import LINE_END, LIST_MARKER, MARKDOWN_SPACE, code_block_lines, document_headings
+from remote_url import several_urls
 from text_lines import line_index, line_starts, output_lines, text_lines
 from type_check_roots import (
     JOB_PREFIX,
-    MYPY_PATH_PREFIX,
+    MYPY_PATH_REFUSAL,
     PYPROJECT,
     every_job_reasons,
     file_type_check_jobs,
@@ -125,6 +129,7 @@ from type_check_roots import (
     strict_type_check_areas,
 )
 from typed_text import read_typed
+from working_tree_changes import changed_since
 
 TEMPLATE_NAME = "pull_request_template.md"
 # The folders GitHub reads a pull request template from, relative to the top of the repository.
@@ -372,10 +377,7 @@ def base_repository(git: GitClient, repository: Path, base: Base) -> str | None:
     values = quiet_output(git, repository, ["config", "-z", "--get-all", f"remote.{base.remote}.url"])
     urls = [] if values is None else values.removesuffix("\0").split("\0")
     if len(urls) > 1:
-        raise PullRequestError(
-            f"{base.remote} has more than one URL, {' and '.join(flat_text(url) for url in urls)}, so which repository "
-            f"it names cannot be told; keep one with git remote set-url {base.remote} <url>"
-        )
+        raise PullRequestError(several_urls(base.remote, urls))
     fetched = github_repository(git_output(git, repository, ["remote", "get-url", base.remote]))
     if fetched is not None:
         return fetched
@@ -422,18 +424,18 @@ def changed_files(git: GitClient, top: Path, commit: str) -> list[str]:
     """Each file changed since the merge base with `commit`, committed, uncommitted, or untracked, as a path from `top`
     with `/` between its parts, read NUL-separated so a name git would quote is read as itself. A rename counts as
     the deletion and the addition, so a module moved out of a root still reaches that root's jobs. An untracked
-    AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `git_worktrees.untracked_files`
-    reads them."""
-    names: set[str] = set()
-    for arguments in (
-        ["diff", "-z", "--name-only", "--no-renames", f"{commit}...HEAD"],
-        ["diff", "-z", "--name-only", "--no-renames", "HEAD"],
-    ):
-        names.update(name for name in git_output(git, top, arguments).split("\0") if name)
+    AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume, or `.DS_Store` Finder writes, is no change, as
+    `changed_since` reads them. A PullRequestError when a listing is cut short, its last name with no NUL after
+    it."""
+    committed = git_output(git, top, ["diff", "-z", "--name-only", "--no-renames", f"{commit}...HEAD"])
     try:
-        names.update(git_worktrees.untracked_files(git, top))
+        names = {name for name in nul_fields(committed, "git diff") if name}
     except GitError as exc:
-        raise PullRequestError(f"{command_name(git_worktrees.UNTRACKED_ARGUMENTS)}: {flat_text(str(exc))}") from exc
+        raise PullRequestError(f"git diff: {flat_text(str(exc))}") from exc
+    try:
+        names.update(change.path for change in changed_since(git, top, "HEAD"))
+    except GitError as exc:
+        raise PullRequestError(f"listing the working tree's changes: {flat_text(str(exc))}") from exc
     return sorted(names)
 
 
@@ -475,9 +477,7 @@ def type_checks(git: GitClient, repository: Path, base: Base) -> list[str]:
     commit = fetched_base(git, repository, base)
     changed = changed_files(git, top, commit)
     strict = configured_paths(top, strict_type_check_areas, "[tool.validation] mypy-strict is not a list of paths")
-    imported = configured_paths(
-        top, imported_folders, f"[tool.mypy] mypy_path is not a list of paths starting {MYPY_PATH_PREFIX}"
-    )
+    imported = configured_paths(top, imported_folders, MYPY_PATH_REFUSAL)
     facts = [f"BASE {base} {commit}"]
     reasons = every_job_reasons(changed, imported)
     if reasons:

@@ -40,26 +40,27 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import INTERRUPTED_EXIT, INTERRUPTED_LINE, failed_line, run_main
+
 import argparse
 import contextlib
 import functools
 import os
 import shutil
-import sys
 import tempfile
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
-from pathlib import Path
 from typing import Any, NamedTuple
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
 import json_writer
 import private_folder
 import whole_number
-from console import INTERRUPTED_EXIT, INTERRUPTED_LINE, failed_line, run_main
 from flat_text import single_line
 from github_client import GitHubError
 from path_containment import overlaps, resolved_path
@@ -101,7 +102,6 @@ from review_dispatch import (
     diff_reads,
     dispatch_copilot,
     guard_errors,
-    guard_runs,
     next_role,
     read_plan,
     reviewer_seconds,
@@ -143,6 +143,7 @@ from review_records import (
     CiResults,
     ClosingIssues,
     Comment,
+    MeasuredWith,
     ReviewRecord,
     Scope,
     carried_findings,
@@ -195,6 +196,7 @@ from review_runtime import (
     PULL_REQUEST_BODY_FILE,
     RUNTIME_CAPABILITIES,
     SNAPSHOT_FETCHABLE,
+    SNAPSHOT_HELD,
     PrepareGitRunner,
     RuntimeContractError,
     build_adapter_request,
@@ -238,7 +240,9 @@ from review_specialists import (
     reviewer_models,
     role_diff_file,
     role_summaries,
+    write_entrypoint_analyzers,
 )
+from review_vocabularies import guard_runs
 
 PRINT_ALLOWED = {
     "_print_workflow_script": "prints the Workflow script, many lines by design, between the markers the "
@@ -456,6 +460,7 @@ def _shared_path_leads(
     reviewed: set[str] | None,
     gaps: Collection[str],
     source: Path,
+    held: Mapping[str, str],
     checkout: Path | None,
     repository: str,
     head: str,
@@ -472,7 +477,7 @@ def _shared_path_leads(
 
     blocks = {path: entry["block"] for path, entry in parsed.items() if path not in gaps}
     added = {path for path, block in blocks.items() if adds_file(block)}
-    return gather_shared_paths(blocks, new_files=added, reviewed=reviewed, search=search)
+    return gather_shared_paths(blocks, new_files=added, reviewed=reviewed, search=search, held=held)
 
 
 def _binary_facts(
@@ -630,7 +635,7 @@ def _write_roles(
     hosting: Hosting,
     defaults: ReviewerDefaults,
     closing_issues: Callable[[], None] | None = None,
-) -> tuple[list[RunRole], list[str], dict[str, list[str]], dict[str, dict[str, str]]]:
+) -> tuple[list[RunRole], list[str], dict[str, list[str]], dict[str, dict[str, str]], MeasuredWith | None]:
     """Each reviewer role with its prompt written: an entrypoint's one, or the specialists plan's. Returns the roles,
     the changed files the plan leaves unreviewed, and the run's restricted paths, each with the roles that may read it.
     Where its `hosting` gives commands, every prompt names its self-check and the `source-search` command, and a `lazy`
@@ -645,7 +650,8 @@ def _write_roles(
     languages of `defaults` whose patterns match its files, of those its scope applies, and the language guidance the
     prompts embed is returned last, by reference, with each file's path and hash; an entrypoint reviewer is given
     none. Each retry `check` may hand a role out for gets a prompt of its own, naming a result file of its own, which
-    `check` makes the role's own when a subagent reviews it."""
+    `check` makes the role's own when a subagent reviews it. Last is which copy the plan's suite condition measured
+    with and which of the snapshot's copies differ, or None when the plan says nothing of it."""
     retries = MAX_RETRIES
     script = command_script("review_source.py")
     if kind == "entrypoint":
@@ -654,6 +660,7 @@ def _write_roles(
         prompt_path = run / "reviewer.prompt.md"
         attempts = [retry_files(run, "reviewer", attempt) for attempt in range(1, retries + 1)]
         request = read_json(request_path, reviewer_written=True)
+        analyzers = write_entrypoint_analyzers(run, Path(request["source_snapshot"]["root"]), manifest)
         files = [(prompt_path, result_path), *((Path(a["prompt_file"]), Path(a["result_file"])) for a in attempts)]
         for attempt, (prompt, result) in enumerate(files):
             atomic_write_text(
@@ -665,6 +672,7 @@ def _write_roles(
                     reviewer_root=reviewer_root,
                     entrypoint=entrypoint,
                     result_file=result,
+                    analyzers=analyzers,
                     self_check=self_check_command(run, adapter["name"], attempt) if hosting.commands else "",
                     links=links,
                     local_checkout=checkout,
@@ -683,7 +691,7 @@ def _write_roles(
             ]
         entrypoint_roles: list[RunRole] = [entrypoint_role]
         apply_default_model(entrypoint_roles, defaults.model)
-        return entrypoint_roles, [], {}, {}
+        return entrypoint_roles, [], {}, {}, None
     plan = build_plan(
         request_path,
         reviewer_root,
@@ -738,7 +746,7 @@ def _write_roles(
         )
     notes.extend(plan["notes"])
     apply_default_model(roles, defaults.model)
-    return roles, plan["uncovered_files"], restricted, plan.get("language_guidance", {})
+    return roles, plan["uncovered_files"], restricted, plan.get("language_guidance", {}), plan.get("measured_with")
 
 
 def _read_ci(github: GitHubClient, repository: str, head: str) -> dict[str, Any]:
@@ -1133,6 +1141,7 @@ def _prepare_run(
                 reviewed=review_files,
                 gaps=gaps,
                 source=source,
+                held=manifest.get(SNAPSHOT_HELD, {}),
                 checkout=repository_path if lazy else None,
                 repository=repository,
                 head=head,
@@ -1152,7 +1161,7 @@ def _prepare_run(
         write_request()
         fixture = _run_fixture(review, run)
         result_path = run / "result.json"
-        roles, uncovered_files, restricted, guidance = _write_roles(
+        roles, uncovered_files, restricted, guidance, measured = _write_roles(
             kind,
             run,
             request_path,
@@ -1184,7 +1193,11 @@ def _prepare_run(
                 else None
             ),
         )
-        snapshot["seconds"] = snapshot_seconds({**snapshot["seconds"], "prompts": services.timer() - writing})
+        snapshot.update(
+            seconds=snapshot_seconds({**snapshot["seconds"], "prompts": services.timer() - writing}),
+            # Only a snapshot a suite condition measured against the suite's own copies says which copy measured.
+            **({} if measured is None else {"measured_with": measured}),
+        )
         adapter = _with_suite_hashes(adapter, roles, guidance)
         prepared_at = time.time()
         state: RunState = {
@@ -1374,6 +1387,7 @@ def finalize(run: Path, services: Services | None = None) -> dict[str, Any]:
             unread_source_lines=config["unread_source_lines"],
         ),
         dispatch=run_dispatch(state),
+        runtime=state["runtime"],  # the runtime prepare resolved, which started the reviewers
         snapshot=state.get("snapshot"),  # absent from runs prepared before snapshots were measured
         documents=state.get("documents"),  # absent from runs prepared before documents were extracted
     )

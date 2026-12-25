@@ -47,6 +47,7 @@ DISPOSITION_KIND = 'one of "addressed", "partially_addressed", "still_present", 
 STATUS_KIND = 'one of "complete", "partial", "failed"'
 VERDICT_KIND = 'one of "APPROVED", "APPROVED_WITH_FLAGGED", "CHANGES_REQUESTED", "INCOMPLETE"'
 DISPATCH_KIND = 'one of "subagents", "copilot-host", "inline"'
+RUNTIME_KIND = 'one of "claude-code", "codex", "copilot-cli"'
 SNAPSHOT_SOURCE_KIND = 'one of "checkout", "checkout-lazy", "tarball"'
 ADAPTER_SOURCE_KIND = 'one of "generic", "trusted-ref", "reviewer-root", "base", "default-branch", "generic-fallback"'
 # A reviewer read from another checkout, as a record names it: its source, the checkout, and the commit.
@@ -185,6 +186,7 @@ def _full_record() -> Any:
                 "lines_total": 10,
             },
             "dispatch": "inline",
+            "runtime": "codex",
             "snapshot": SNAPSHOT,
         }
     )
@@ -340,6 +342,18 @@ ACCEPTED: list[tuple[str, Callable[[], dict[str, Any]], Mutation]] = [
     ("dispatched as subagents", _record, _set((*REVIEW, "dispatch"), "subagents")),
     ("dispatched to the Copilot CLI host", _record, _set((*REVIEW, "dispatch"), "copilot-host")),
     ("worked inline", _record, _set((*REVIEW, "dispatch"), "inline")),
+    # The runtime that started the reviewers; literal values, since a record keeps them.
+    ("started on Claude Code", _record, _set((*REVIEW, "runtime"), "claude-code")),
+    (
+        "started on Codex",
+        _record,
+        _chain(_set((*REVIEW, "dispatch"), "subagents"), _set((*REVIEW, "runtime"), "codex")),
+    ),
+    (
+        "started on Copilot CLI",
+        _record,
+        _chain(_set((*REVIEW, "dispatch"), "copilot-host"), _set((*REVIEW, "runtime"), "copilot-cli")),
+    ),
     # The snapshot and the reads a guard counted; literal values, since a record keeps them.
     ("snapshot from a checkout", _record, _set((*REVIEW, "snapshot"), SNAPSHOT)),
     (
@@ -363,6 +377,19 @@ ACCEPTED: list[tuple[str, Callable[[], dict[str, Any]], Mutation]] = [
             _set((*REVIEW, "snapshot"), {**SNAPSHOT, "diff": {"source": source, "limit": limit}}),
         )
         for source, limit in (("files-api", "300 files"), ("checkout", "20000 lines"))
+    ),
+    (
+        "snapshot measured with the deployed copies, one of them differing",
+        _record,
+        _set(
+            (*REVIEW, "snapshot"),
+            {**SNAPSHOT, "measured_with": {"copy": "deployed", "differs": ["skills/x/scripts/a.py"]}},
+        ),
+    ),
+    (
+        "snapshot measured with deployed copies that match",
+        _record,
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": {"copy": "deployed", "differs": []}}),
     ),
     ("reads counted", _record, _set((*REVIEW, "reviewers"), [{**REVIEWER, "files_read": 0, "bytes_read": 0}])),
     ("reads unknown", _record, _set((*REVIEW, "reviewers"), [{**REVIEWER, "files_read": None, "bytes_read": None}])),
@@ -516,6 +543,19 @@ def _wrong(path: str, expected: str, value: Any) -> str:
     return f"{path} must be {expected}, found {_found(value, text='string' in expected)}"
 
 
+def _withheld(value: Any) -> str:
+    """What the reader of a reviewer's result names as found: a string by its length alone, never its text, and any
+    other value as `_found` names it."""
+    if isinstance(value, str):
+        return f"a string of {len(value)} character{'' if len(value) == 1 else 's'}"
+    return _found(value)
+
+
+def _wrong_withheld(path: str, expected: str, value: Any) -> str:
+    """`_wrong` for a field of a reviewer's result, whose reader names a string by its length."""
+    return f"{path} must be {expected}, found {_withheld(value)}"
+
+
 def _missing(path: str, field: str) -> str:
     return f"{path} must be an object with field {field}, found an object without it"
 
@@ -646,19 +686,19 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
         "ci disposition reporting an unknown finding",
         _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [{**CI_REPORTED, "finding": "F009"}])),
         R,
-        "Review record.ci_dispositions[0] reports K1 as a finding it does not name",
+        "Review record.ci_dispositions[0] reports its check as a finding it does not name",
     ),
     (
         "ci disposition reporting with a rationale",
         _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [{**CI_REPORTED, "rationale": "x"}])),
         R,
-        "Review record.ci_dispositions[0] reports K1 as a finding it does not name",
+        "Review record.ci_dispositions[0] reports its check as a finding it does not name",
     ),
     (
         "ci disposition unrelated naming a finding",
         _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [{**CI_UNRELATED, "finding": "F001"}])),
         R,
-        "Review record.ci_dispositions[0] calls K2 unrelated, so it names no finding",
+        "Review record.ci_dispositions[0] calls its check unrelated, so it names no finding",
     ),
     (
         "ci disposition unrelated without a rationale",
@@ -670,7 +710,7 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
         "ci disposition twice",
         _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [CI_REPORTED, CI_REPORTED])),
         R,
-        "Review record.ci_dispositions[1] accounts for K1 by generic-review twice",
+        "Review record.ci_dispositions[1] accounts for a check its reviewer already accounted for",
     ),
     *(
         (
@@ -923,6 +963,17 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
         # An unknown mode, a known one in another case, a list, and null.
         for value in ("workflow", "Inline", ["inline"], None)
     ),
+    *(
+        (
+            f"runtime {value!r}",
+            _set((*REVIEW, "runtime"), value),
+            F,
+            _wrong("record.review.runtime", RUNTIME_KIND, value),
+        )
+        # The configuration's `auto`, which a run resolves before it records, a known one in another case, a list,
+        # and null.
+        for value in ("auto", "Codex", ["codex"], None)
+    ),
     ("snapshot null", _set((*REVIEW, "snapshot"), None), F, "record.review.snapshot must be an object, found null"),
     (
         "snapshot seconds null",
@@ -941,6 +992,30 @@ REJECTED: list[tuple[str, Mutation, type[Exception], str]] = [
         _set((*REVIEW, "snapshot"), {**SNAPSHOT, "paths": []}),
         F,
         _unknown("record.review.snapshot", "paths"),
+    ),
+    (
+        "snapshot measured with a copy other than the deployed one",
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": {"copy": "snapshot", "differs": []}}),
+        F,
+        _wrong("record.review.snapshot.measured_with.copy", 'one of "deployed"', "snapshot"),
+    ),
+    (
+        "snapshot measured with, without its differing copies",
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": {"copy": "deployed"}}),
+        F,
+        _missing("record.review.snapshot.measured_with", "differs"),
+    ),
+    (
+        "snapshot measured with, naming a copy twice",
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": {"copy": "deployed", "differs": ["a.py", "a.py"]}}),
+        R,
+        "record.review.snapshot.measured_with.differs must name each path once, in order",
+    ),
+    (
+        "snapshot measured with, naming a differing copy by a number",
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": {"copy": "deployed", "differs": [1]}}),
+        F,
+        _wrong("record.review.snapshot.measured_with.differs[0]", "a non-empty string", 1),
     ),
     (
         "snapshot source unknown",
@@ -1494,6 +1569,12 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         F,
         _wrong("record.review.dispatch", DISPATCH_KIND, "workflow"),
     ),
+    (
+        "runtime",
+        _set((*REVIEW, "runtime"), "auto"),
+        F,
+        _wrong("record.review.runtime", RUNTIME_KIND, "auto"),
+    ),
     ("snapshot fields", _set((*REVIEW, "snapshot"), []), F, "record.review.snapshot must be an object, found an array"),
     (
         "snapshot excluded",
@@ -1536,6 +1617,30 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         _set((*REVIEW, "snapshot"), {**SNAPSHOT, "diff": {"source": "x", "limit": "300 files"}}),
         F,
         _wrong("record.review.snapshot.diff.source", 'one of "checkout", "files-api"', "x"),
+    ),
+    (
+        "snapshot measured with",
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": []}),
+        F,
+        "record.review.snapshot.measured_with must be an object, found an array",
+    ),
+    (
+        "snapshot measured with copy",
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": {"copy": "x", "differs": []}}),
+        F,
+        _wrong("record.review.snapshot.measured_with.copy", 'one of "deployed"', "x"),
+    ),
+    (
+        "snapshot measured with differs",
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": {"copy": "deployed", "differs": [1]}}),
+        F,
+        _wrong("record.review.snapshot.measured_with.differs[0]", "a non-empty string", 1),
+    ),
+    (
+        "snapshot measured with differs order",
+        _set((*REVIEW, "snapshot"), {**SNAPSHOT, "measured_with": {"copy": "deployed", "differs": ["b.py", "a.py"]}}),
+        R,
+        "record.review.snapshot.measured_with.differs must name each path once, in order",
     ),
     (
         "snapshot diff limit",
@@ -1813,19 +1918,19 @@ STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "ci disposition twice",
         _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [CI_REPORTED, CI_REPORTED])),
         R,
-        "Review record.ci_dispositions[1] accounts for K1 by generic-review twice",
+        "Review record.ci_dispositions[1] accounts for a check its reviewer already accounted for",
     ),
     (
         "ci disposition finding",
         _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [{**CI_REPORTED, "finding": "F009"}])),
         R,
-        "Review record.ci_dispositions[0] reports K1 as a finding it does not name",
+        "Review record.ci_dispositions[0] reports its check as a finding it does not name",
     ),
     (
         "ci disposition unrelated finding",
         _chain(_set(CI, CI_FAILING), _set(ACCOUNTS, [{**CI_UNRELATED, "finding": "F001"}])),
         R,
-        "Review record.ci_dispositions[0] calls K2 unrelated, so it names no finding",
+        "Review record.ci_dispositions[0] calls its check unrelated, so it names no finding",
     ),
     (
         "ci disposition rationale",
@@ -2345,7 +2450,7 @@ def _disposition_faults(label: str, key: str, item: dict[str, Any], identifier: 
             f"{label} disposition not an object",
             given([identifier]),
             F,
-            f"{path}[0] must be an object, found string {json.dumps(identifier)}",
+            f"{path}[0] must be an object, found {_withheld(identifier)}",
             {},
         ),
         (
@@ -2363,7 +2468,7 @@ def _disposition_faults(label: str, key: str, item: dict[str, Any], identifier: 
                 f"{label} disposition {name}",
                 given([{**item, "disposition": value}]),
                 F,
-                _wrong(f"{path}[0].disposition", DISPOSITION_KIND, value),
+                _wrong_withheld(f"{path}[0].disposition", DISPOSITION_KIND, value),
                 listed,
             )
             for name, value in (("unknown", "fixed"), ("unhashable", []))
@@ -2382,21 +2487,21 @@ def _disposition_faults(label: str, key: str, item: dict[str, Any], identifier: 
             f"{label} disposition missing",
             given([]),
             R,
-            f"{label} dispositions mismatch; missing=['{identifier}'], unknown=[]",
+            f"{label} dispositions mismatch; missing=['{identifier}'], unknown=0",
             listed,
         ),
         (
             f"{label} disposition for an unlisted ID",
             given([item]),
             R,
-            f"{label} dispositions mismatch; missing=[], unknown=['{identifier}']",
+            f"{label} dispositions mismatch; missing=[], unknown=1",
             {},
         ),
         (
             f"{label} dispositions missing and unknown, sorted",
             given([{**item, key: "Z9"}, {**item, key: "A1"}]),
             R,
-            f"{label} dispositions mismatch; missing=['{identifier}', 'x2'], unknown=['A1', 'Z9']",
+            f"{label} dispositions mismatch; missing=['{identifier}', 'x2'], unknown=2",
             {ids: ["x2", identifier]},
         ),
     ]
@@ -2408,8 +2513,8 @@ def _repeat(target: Any) -> Mutation:
 
 
 KEYS = "Adapter candidate keys must be unique non-empty strings"
-UNSAFE_PATH = "Finding key-a.path must be a safe repository-relative path"
-OPEN_RULE = "so that finding's disposition must be still_present or partially_addressed"
+UNSAFE_PATH = "adapter-result.findings[0].path must be a safe repository-relative path"
+OPEN_RULE = "disposition must be still_present or partially_addressed"
 RESULT_SHA = "adapter-result.head_sha"
 
 # Results validate_adapter_result refuses, from the minimal result: the exception class, the message, and the extra
@@ -2420,7 +2525,7 @@ REJECTED_RESULTS: list[ResultCase] = [
             f"protocol_version {value!r}",
             _set(("protocol_version",), value),
             F,
-            _wrong("adapter-result.protocol_version", "an integer", value),
+            _wrong_withheld("adapter-result.protocol_version", "an integer", value),
             {},
         )
         for value in (True, 1.0)
@@ -2430,7 +2535,7 @@ REJECTED_RESULTS: list[ResultCase] = [
             f"drive-letter finding path {path}",
             _set((*RESULT_FINDING, "path"), path),
             R,
-            "Finding key-a.path must be a safe repository-relative path",
+            "adapter-result.findings[0].path must be a safe repository-relative path",
             {},
         )
         for path in ("C:/x.py", "c:/x.py", "C:x.py", "C:\\x.py")
@@ -2445,17 +2550,23 @@ REJECTED_RESULTS: list[ResultCase] = [
         "protocol_version string",
         _set(("protocol_version",), "1"),
         F,
-        _wrong("adapter-result.protocol_version", "an integer", "1"),
+        _wrong_withheld("adapter-result.protocol_version", "an integer", "1"),
         {},
     ),
     (
         "protocol_version missing",
         _delete(("protocol_version",)),
         F,
-        _wrong("adapter-result.protocol_version", "an integer", None),
+        _wrong_withheld("adapter-result.protocol_version", "an integer", None),
         {},
     ),
-    ("repository malformed", _set(("repository",), "bad"), C, "Invalid repository identity: 'bad'", {}),
+    (
+        "repository malformed",
+        _set(("repository",), "bad"),
+        R,
+        "Adapter result repository is not an owner/name identity",
+        {},
+    ),
     ("repository missing", _delete(("repository",)), F, _wrong("adapter-result.repository", TEXT, None), {}),
     (
         "repository other",
@@ -2470,7 +2581,7 @@ REJECTED_RESULTS: list[ResultCase] = [
             f"pull_number {value!r}",
             _set(("pull_number",), value),
             F,
-            _wrong("adapter-result.pull_number", "an integer of at least 1", value),
+            _wrong_withheld("adapter-result.pull_number", "an integer of at least 1", value),
             {},
         )
         # A string, the right number as a float, and zero: a pull number is a positive integer.
@@ -2480,7 +2591,7 @@ REJECTED_RESULTS: list[ResultCase] = [
         "pull_number missing",
         _delete(("pull_number",)),
         F,
-        _wrong("adapter-result.pull_number", "an integer of at least 1", None),
+        _wrong_withheld("adapter-result.pull_number", "an integer of at least 1", None),
         {},
     ),
     ("head_sha other", _set(("head_sha",), BASE_SHA), R, "Adapter result head SHA does not match request", {}),
@@ -2499,7 +2610,7 @@ REJECTED_RESULTS: list[ResultCase] = [
             f"status {name}",
             mutation,
             F,
-            _wrong("adapter-result.status", STATUS_KIND, value),
+            _wrong_withheld("adapter-result.status", STATUS_KIND, value),
             {},
         )
         for name, mutation, value in (
@@ -2520,7 +2631,7 @@ REJECTED_RESULTS: list[ResultCase] = [
         "finding not an object",
         _set(("findings",), ["key-a"]),
         F,
-        'adapter-result.findings[0] must be an object, found string "key-a"',
+        "adapter-result.findings[0] must be an object, found a string of 5 characters",
         {},
     ),
     (
@@ -2574,7 +2685,7 @@ REJECTED_RESULTS: list[ResultCase] = [
             f"severity {name}",
             _set((*RESULT_FINDING, "severity"), value),
             F,
-            _wrong("adapter-result.findings[0].severity", SEVERITY_KIND, value),
+            _wrong_withheld("adapter-result.findings[0].severity", SEVERITY_KIND, value),
             {},
         )
         for name, value in (("unknown", "LOW"), ("unhashable", []))
@@ -2604,7 +2715,7 @@ REJECTED_RESULTS: list[ResultCase] = [
             f"line {name}",
             _set((*RESULT_FINDING, "line"), value),
             F,
-            _wrong("adapter-result.findings[0].line", POSITIVE, value),
+            _wrong_withheld("adapter-result.findings[0].line", POSITIVE, value),
             {},
         )
         for name, value in (("true", True), ("zero", 0), ("string", "3"), ("float", 1.0))
@@ -2622,21 +2733,21 @@ REJECTED_RESULTS: list[ResultCase] = [
         "comment dispositions required",
         _chain(),
         R,
-        "Comment dispositions mismatch; missing=['C1'], unknown=[]",
+        "Comment dispositions mismatch; missing=['C1'], unknown=0",
         {"comment_ids": ["C1"]},
     ),
     (
         "partial comment dispositions from an older repository reviewer",
         _set(("comment_dispositions",), [RESULT_COMMENT]),
         R,
-        "Comment dispositions mismatch; missing=['C2'], unknown=[]",
+        "Comment dispositions mismatch; missing=['C2'], unknown=0",
         {"comment_ids": ["C1", "C2"], "require_comment_dispositions": False},
     ),
     (
         "prior dispositions before comment dispositions",
         _set(("comment_dispositions",), {}),
         R,
-        f"Prior dispositions mismatch; missing=['{PRIOR_ID}'], unknown=[]",
+        f"Prior dispositions mismatch; missing=['{PRIOR_ID}'], unknown=0",
         {"prior_ids": [PRIOR_ID]},
     ),
     *(
@@ -2649,7 +2760,7 @@ REJECTED_RESULTS: list[ResultCase] = [
         )
         for name, value in (("empty", ""), ("not a string", 1))
     ),
-    ("repeats itself", _repeat("key-b"), R, "Finding key-b cannot repeat itself", {}),
+    ("repeats itself", _repeat("key-b"), R, "Finding 1 cannot repeat itself", {}),
     (
         "repeats an ambiguous target",
         _chain(
@@ -2658,7 +2769,7 @@ REJECTED_RESULTS: list[ResultCase] = [
             _set(("prior_dispositions",), [RESULT_PRIOR]),
         ),
         R,
-        f"Finding key-b.repeats is ambiguous: {PRIOR_ID} is a candidate key and a prior finding ID",
+        "Finding 1.repeats is ambiguous: it names both a candidate key and a prior finding ID",
         PRIOR_REPEAT,
     ),
     (
@@ -2669,50 +2780,50 @@ REJECTED_RESULTS: list[ResultCase] = [
             _set((*THIRD_FINDING, "repeats"), "key-b"),
         ),
         R,
-        "Finding key-c repeats a repeat: link it to what key-b repeats instead",
+        "Finding 2 repeats a repeat: link it to what that finding repeats instead",
         {},
     ),
     (
         "repeats a prior finding judged addressed",
         _chain(_repeat(PRIOR_ID), _set(("prior_dispositions",), [{**RESULT_PRIOR, "disposition": "addressed"}])),
         R,
-        f"Finding key-b repeats prior finding {PRIOR_ID}, {OPEN_RULE}",
+        f"Finding 1 repeats a prior finding whose {OPEN_RULE}",
         PRIOR_REPEAT,
     ),
     (
         "repeats a prior finding of unknown severity",
         _chain(_repeat(PRIOR_ID), _set(("prior_dispositions",), [RESULT_PRIOR])),
         R,
-        f"Finding key-b repeats prior finding {PRIOR_ID}, whose severity is unknown",
+        "Finding 1 repeats a prior finding whose severity is unknown",
         {"prior_ids": [PRIOR_ID]},
     ),
     (
         "repeats a prior finding of invalid severity",
         _chain(_repeat(PRIOR_ID), _set(("prior_dispositions",), [RESULT_PRIOR])),
         R,
-        f"Finding key-b repeats prior finding {PRIOR_ID}, whose severity is unknown",
+        "Finding 1 repeats a prior finding whose severity is unknown",
         {"prior_ids": [PRIOR_ID], "prior_severities": {PRIOR_ID: "LOW"}},
     ),
-    ("repeats an unknown finding", _repeat("key-z"), R, "Finding key-b repeats an unknown finding: key-z", {}),
+    ("repeats an unknown finding", _repeat("key-z"), R, "Finding 1 repeats an unknown finding", {}),
     (
         "repeats a prior severity with no prior ID",
         _repeat(PRIOR_ID),
         R,
-        f"Finding key-b repeats an unknown finding: {PRIOR_ID}",
+        "Finding 1 repeats an unknown finding",
         {"prior_severities": {PRIOR_ID: "MUST_FIX"}},
     ),
     (
         "repeats a less severe finding",
         _chain(_repeat("key-a"), _set((*RESULT_FINDING, "severity"), "SUGGESTION")),
         R,
-        "Finding key-b repeats a less severe finding: key-a",
+        "Finding 1 repeats a less severe finding",
         {},
     ),
     (
         "repeats a less severe prior finding",
         _chain(_repeat(PRIOR_ID), _set(("prior_dispositions",), [RESULT_PRIOR])),
         R,
-        f"Finding key-b repeats a less severe finding: {PRIOR_ID}",
+        "Finding 1 repeats a less severe prior finding",
         {"prior_ids": [PRIOR_ID], "prior_severities": {PRIOR_ID: "SUGGESTION"}},
     ),
     ("usage a list", _set(("usage",), []), F, "adapter-result.usage must be an object or null, found an array", {}),
@@ -2720,7 +2831,7 @@ REJECTED_RESULTS: list[ResultCase] = [
         "usage a string",
         _set(("usage",), "1"),
         F,
-        'adapter-result.usage must be an object or null, found string "1"',
+        "adapter-result.usage must be an object or null, found a string of 1 character",
         {},
     ),
 ]
@@ -2734,30 +2845,30 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "protocol kind",
         _set(("protocol_version",), "1"),
         F,
-        _wrong("adapter-result.protocol_version", "an integer", "1"),
+        _wrong_withheld("adapter-result.protocol_version", "an integer", "1"),
     ),
     ("protocol", _set(("protocol_version",), 2), R, "Unsupported adapter protocol version"),
     ("repository kind", _set(("repository",), None), F, _wrong("adapter-result.repository", TEXT, None)),
-    ("repository identity", _set(("repository",), "bad"), C, "Invalid repository identity: 'bad'"),
+    ("repository identity", _set(("repository",), "bad"), R, "Adapter result repository is not an owner/name identity"),
     ("repository", _set(("repository",), "owner/other"), R, "Adapter result repository does not match request"),
     (
         "pull number kind",
         _set(("pull_number",), "7"),
         F,
-        _wrong("adapter-result.pull_number", "an integer of at least 1", "7"),
+        _wrong_withheld("adapter-result.pull_number", "an integer of at least 1", "7"),
     ),
     ("pull number", _set(("pull_number",), 8), R, "Adapter result pull number does not match request"),
     ("head SHA kind", _set(("head_sha",), "2" * 39 + "A"), F, f"{RESULT_SHA} must be {SHA_KIND}, found {NOT_HEX}"),
     ("head SHA", _set(("head_sha",), BASE_SHA), R, "Adapter result head SHA does not match request"),
     ("summary", _set(("summary",), ""), F, _wrong("adapter-result.summary", TEXT, "")),
     ("reviewer", _set(("reviewer",), ""), F, _wrong("adapter-result.reviewer", TEXT, "")),
-    ("status", _set(("status",), "done"), F, _wrong("adapter-result.status", STATUS_KIND, "done")),
+    ("status", _set(("status",), "done"), F, _wrong_withheld("adapter-result.status", STATUS_KIND, "done")),
     ("findings", _set(("findings",), {}), F, "adapter-result.findings must be an array, found an object"),
     (
         "finding object",
         _set(RESULT_FINDING, "key-a"),
         F,
-        'adapter-result.findings[0] must be an object, found string "key-a"',
+        "adapter-result.findings[0] must be an object, found a string of 5 characters",
     ),
     ("finding fields", _set((*RESULT_FINDING, "extra"), 1), F, _counted("adapter-result.findings[0]")),
     (
@@ -2784,7 +2895,7 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "severity",
         _set((*RESULT_FINDING, "severity"), "LOW"),
         F,
-        _wrong("adapter-result.findings[0].severity", SEVERITY_KIND, "LOW"),
+        _wrong_withheld("adapter-result.findings[0].severity", SEVERITY_KIND, "LOW"),
     ),
     *[
         (
@@ -2796,7 +2907,12 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         for field in ("category", "path", "body", "evidence", "source")
     ],
     ("finding path unsafe", _set((*RESULT_FINDING, "path"), "/a.py"), R, UNSAFE_PATH),
-    ("finding line", _set((*RESULT_FINDING, "line"), 0), F, _wrong("adapter-result.findings[0].line", POSITIVE, 0)),
+    (
+        "finding line",
+        _set((*RESULT_FINDING, "line"), 0),
+        F,
+        _wrong_withheld("adapter-result.findings[0].line", POSITIVE, 0),
+    ),
     (
         "prior dispositions",
         _set(("prior_dispositions",), {}),
@@ -2825,7 +2941,7 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "prior disposition",
         _set(("prior_dispositions",), [{**RESULT_PRIOR, "disposition": "fixed"}]),
         F,
-        _wrong("adapter-result.prior_dispositions[0].disposition", DISPOSITION_KIND, "fixed"),
+        _wrong_withheld("adapter-result.prior_dispositions[0].disposition", DISPOSITION_KIND, "fixed"),
     ),
     (
         "prior rationale",
@@ -2837,7 +2953,7 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "prior mismatch",
         _set(("prior_dispositions",), [RESULT_PRIOR]),
         R,
-        f"Prior dispositions mismatch; missing=[], unknown=['{PRIOR_ID}']",
+        "Prior dispositions mismatch; missing=[], unknown=1",
     ),
     (
         "comment dispositions",
@@ -2867,7 +2983,7 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "comment disposition",
         _set(("comment_dispositions",), [{**RESULT_COMMENT, "disposition": "fixed"}]),
         F,
-        _wrong("adapter-result.comment_dispositions[0].disposition", DISPOSITION_KIND, "fixed"),
+        _wrong_withheld("adapter-result.comment_dispositions[0].disposition", DISPOSITION_KIND, "fixed"),
     ),
     (
         "comment rationale",
@@ -2879,10 +2995,10 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "comment mismatch",
         _set(("comment_dispositions",), [RESULT_COMMENT]),
         R,
-        "Comment dispositions mismatch; missing=[], unknown=['C1']",
+        "Comment dispositions mismatch; missing=[], unknown=1",
     ),
     ("repeats kind", _set((*RESULT_FINDING, "repeats"), 1), F, _wrong("adapter-result.findings[0].repeats", TEXT, 1)),
-    ("repeats", _set((*RESULT_FINDING, "repeats"), "key-z"), R, "Finding key-a repeats an unknown finding: key-z"),
+    ("repeats", _set((*RESULT_FINDING, "repeats"), "key-z"), R, "Finding 0 repeats an unknown finding"),
     (
         "ci dispositions kind",
         _set(("ci_dispositions",), {}),
@@ -2893,7 +3009,7 @@ RESULT_STAGES: list[tuple[str, Mutation, type[Exception], str]] = [
         "ci disposition finding",
         _set(("ci_dispositions",), [{"check": "K1", "reviewer": "a", "disposition": "reported", "finding": "key-z"}]),
         R,
-        "Review adapter-result.ci_dispositions[0] reports K1 as a finding it does not name",
+        "Review adapter-result.ci_dispositions[0] reports its check as a finding it does not name",
     ),
     (
         "ci disposition field unknown, counted",
@@ -2921,7 +3037,7 @@ WRONG_RESULT_KINDS: list[tuple[str, Mutation, str]] = [
         "adapter-result.pull_number must be an integer of at least 1, found number 7.0",
     ),
     ("object", _set(RESULT_FINDING, None), "adapter-result.findings[0] must be an object, found null"),
-    ("array", _set(("findings",), "key-a"), 'adapter-result.findings must be an array, found string "key-a"'),
+    ("array", _set(("findings",), "key-a"), "adapter-result.findings must be an array, found a string of 5 characters"),
     (
         "enumerated value",
         _set(("status",), 1),
@@ -2997,7 +3113,7 @@ class AdapterResultValidationTests(unittest.TestCase):
         own_errors = {
             (error, _check(error, message))
             for _name, _mutation, error, message, arguments in REJECTED_RESULTS
-            if not arguments and not message.startswith(("Finding key-b", "Finding key-c"))
+            if not arguments and not message.startswith(("Finding 1", "Finding 2"))
         }
         self.assertEqual(set(), own_errors - stage_errors - RESULT_VARIANTS)
 

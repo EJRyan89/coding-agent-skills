@@ -36,6 +36,7 @@ import markdown_literal
 import one_helper
 from one_helper import (
     CATCHING,
+    DIFF_HELPER,
     HELPER,
     KIND_ATTRIBUTES,
     MARKDOWN_ESCAPE_HELPER,
@@ -49,6 +50,7 @@ from one_helper import (
     SNAPSHOT_HELPER,
     STATUS_HELPER,
     closing_reference_problems,
+    diff_problems,
     error_attributes,
     markdown_escape_problems,
     module_closing_problems,
@@ -512,6 +514,8 @@ REFUSED_CLOSING: dict[str, tuple[str, str]] = {
         OWN_PATTERN,
     ),
     "a pattern re.escape reads": ('import re\nP = re.escape("Closes #")\n', OWN_PATTERN),
+    # A Kelvin sign folds to an ASCII letter when case is ignored, and is no part of the keyword all the same.
+    "a keyword beside a Kelvin sign": ('import re\nP = re.compile(r"closes\u212a? #(\\d+)")\n', OWN_PATTERN),
     "a str method": ('def f(line):\n    return line.startswith("Closes #")\n', COMPARED),
     "an in comparison": ('def f(text):\n    return "fixes #" in text.lower()\n', COMPARED),
     "an equality": ('def f(text):\n    return text == "Resolves #1"\n', COMPARED),
@@ -723,6 +727,150 @@ PASSED_STATUS = {
 }
 SANCTIONED_READER = 'STATUS_READ_ALLOWED = {"f": "a reason"}\n\n\ndef f(git):\n    return git.output(["status"])\n'
 
+# Each form of a working-tree diff the rule's paragraph names, which it refuses.
+REFUSED_DIFF = {
+    "against HEAD": 'def f(git, d):\n    return git.output(["diff", "--name-only", "HEAD"], directory=d)\n',
+    "against a commit, paths after --": (
+        'def f(git, d, c):\n    return git.names(["diff", "--name-only", c, "--", "x"])\n'
+    ),
+    "against the index": 'def f(git):\n    return git.output(["diff", "--name-only"])\n',
+    "against a merge base": 'def f(git, c):\n    return git.output(["diff", "--merge-base", c, "--", ":(top)"])\n',
+    "after git's own options": (
+        'def f(git, d):\n    return git.output(["-C", d, "--no-optional-locks", "diff", "HEAD"])\n'
+    ),
+    "another config pair": 'def f(git):\n    return git.output(["-c", "color.ui=false", "diff", "HEAD"])\n',
+    "a name bound to the subcommand": 'D = "diff"\n\n\ndef f(git):\n    return git.output([D, "-z", "HEAD"])\n',
+    "a tuple to a wrapper": "def f(git, d):\n    return run(git, d, ('diff', '-z', 'HEAD'))\n",
+    "one at a time to a wrapper": 'def f(s, root):\n    return git(s, root, "diff", "-z", "HEAD", "--", "*.cs")\n',
+    "one at a time with a value": 'def f(s, root, base):\n    return git(s, root, "diff", "-z", base)\n',
+    "a formatted string with no range": 'def f(git, c):\n    return git.output(["diff", "-z", f"{c}^"])\n',
+    "bound to a name first": 'def f(git):\n    arguments = ["diff", "-z", "HEAD"]\n    return git.output(arguments)\n',
+    "looped over": (
+        'def f(git):\n    for arguments in (["log"], ["diff", "-z", "HEAD"]):\n        git.output(arguments)\n'
+    ),
+    "at module level": 'LISTED = git.output(["diff", "--name-only", "HEAD"])\n',
+}
+# Diffs that compare no working tree, that turn the refresh off, or that are no diff, which the rule passes.
+PASSED_DIFF = {
+    "through the helper": (
+        "import working_tree_changes\n\n\n"
+        "def f(git, d):\n    return working_tree_changes.changed_since(git, d, 'HEAD')\n"
+    ),
+    "a range in a formatted string": 'def f(git, b):\n    return git.output(["diff", "--name-only", f"{b}...HEAD"])\n',
+    "two commits": 'def f(git, a, b):\n    return git.output(["diff", "--name-only", a, b, "--", "x"])\n',
+    "two commits one at a time": 'def f(root, a, b):\n    return _git(root, "diff", "-z", "--raw", a, b)\n',
+    "the index alone": 'def f(git):\n    return git.output(["diff", "--cached", "--name-only", "HEAD"])\n',
+    "staged": 'def f(git):\n    return git.output(["diff", "--staged"])\n',
+    "two files outside a repository": 'def f(git, a, b):\n    return git.output(["diff", "--no-index", a, b])\n',
+    "the refresh off, spelled out": (
+        'def f(git):\n    return git.output(["-c", "diff.autoRefreshIndex=false", "diff", "HEAD"])\n'
+    ),
+    "the refresh off, as NO_REFRESH": (
+        "from working_tree_changes import NO_REFRESH\n\n\n"
+        'def f(git, c):\n    return git.output([*NO_REFRESH, "diff", "--merge-base", c])\n'
+    ),
+    "the refresh off, one at a time": (
+        "from working_tree_changes import NO_REFRESH\n\n\n"
+        'def f(s, r):\n    return git(s, r, *NO_REFRESH, "diff", "HEAD")\n'
+    ),
+    "the refresh off, bound first": (
+        "from working_tree_changes import NO_REFRESH\n\n\n"
+        'def f(git):\n    arguments = [*NO_REFRESH, "diff", "-z", "HEAD"]\n    return git.output(arguments)\n'
+    ),
+    "another subcommand": 'def f(git):\n    return git.output(["diff-index", "--name-only", "HEAD"])\n',
+    "diff as an option's value": 'def f(git):\n    return git.output(["-c", "diff", "log"])\n',
+    "diff after the subcommand": 'def f(git):\n    return git.output(["difftool", "diff", "HEAD"])\n',
+    "a field read by its name": 'def f(entry):\n    return entry.get("diff")\n',
+    "a configuration key's parts": 'KEYS = (("diff", "command"), ("diff", "textconv"))\n',
+    "an options-only prefix": (
+        'PREFIX = ("diff", "-U0", "--no-color")\n\n\ndef f(git, c):\n    return git.output([*PREFIX, f"{c}^", c])\n'
+    ),
+}
+SANCTIONED_DIFF = (
+    'WORKING_TREE_DIFF_ALLOWED = {"f": "a reason"}\n\n\ndef f(git):\n    return git.output(["diff", "-z", "HEAD"])\n'
+)
+
+
+class WorkingTreeDiffTests(unittest.TestCase):
+    def problems(self, files: Mapping[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_fixture_tree(root, dict(files))
+            return diff_problems(root, [root / name for name in files])
+
+    def test_each_refused_form_fails(self) -> None:
+        for name, text in REFUSED_DIFF.items():
+            with self.subTest(name):
+                problems = self.problems({"tools/reader.py": text})
+                self.assertEqual(1, len(problems), problems)
+                self.assertIn(
+                    f"runs a working-tree git diff itself; list a checkout's changes through {DIFF_HELPER}", problems[0]
+                )
+
+    def test_each_passed_form_passes(self) -> None:
+        for name, text in PASSED_DIFF.items():
+            with self.subTest(name):
+                self.assertEqual([], self.problems({"tools/reader.py": text}))
+
+    def test_a_refusal_names_the_module_line_and_scope(self) -> None:
+        text = 'class Gates:\n    def changed(self, git, base):\n        return git.names(["diff", "-z", base])\n'
+        problems = self.problems({".claude/skills/x/scripts/gates.py": text})
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(
+            problems[0].startswith(".claude/skills/x/scripts/gates.py:3 Gates.changed runs a working-tree git diff"),
+            problems,
+        )
+
+    def test_the_helper_suites_and_scripts_are_not_read(self) -> None:
+        reader = 'def f(git):\n    return git.output(["diff", "-z", "HEAD"])\n'
+        files = {
+            DIFF_HELPER: reader,
+            "skills/x/scripts/test_reader.py": reader,
+            "skills/x/scripts/reader.sh": "git diff --name-only HEAD\n",
+            "docs/reader.md": f"```python\n{reader}```\n",
+            "skills/x/scripts/reader.py": reader,
+        }
+        problems = self.problems(files)
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(problems[0].startswith("skills/x/scripts/reader.py:2 f runs a working-tree git diff"), problems)
+
+    def test_an_allowance_beside_the_code_sanctions_its_scope_and_one_that_holds_nothing_or_no_reason_fails(
+        self,
+    ) -> None:
+        self.assertEqual([], self.problems({"tools/reader.py": SANCTIONED_DIFF}))
+        stale = SANCTIONED_DIFF.replace('{"f": "a reason"}', '{"f": "a reason", "g": "a reason"}')
+        empty = SANCTIONED_DIFF.replace('"a reason"', '" "')
+        self.assertEqual(
+            [
+                "tools/stale.py: WORKING_TREE_DIFF_ALLOWED allows g, which holds nothing it sanctions; "
+                "remove the entry",
+                "tools/empty.py: WORKING_TREE_DIFF_ALLOWED must map each function, class, or assignment to its reason",
+            ],
+            [*self.problems({"tools/stale.py": stale}), *self.problems({"tools/empty.py": empty})[:1]],
+        )
+
+    def test_each_stated_limit_reads_as_its_docstring_says(self) -> None:
+        passed = {
+            # Arguments joined with +, given by keyword, or holding a starred element other than a leading
+            # *NO_REFRESH: not read.
+            "joined with +": 'def f(git):\n    return git.output(["diff"] + ["HEAD"])\n',
+            "given by keyword": 'def f(git):\n    return git.output(arguments=["diff", "HEAD"])\n',
+            "a starred element after diff": 'def f(git, o):\n    return git.output(["diff", *o, "HEAD"])\n',
+            "led by another starred element": 'def f(git, o):\n    return git.output([*o, "diff", "HEAD"])\n',
+            # A run with no option after diff is not read.
+            "diff given alone one at a time": 'def f(fixture):\n    return fixture.git("diff", "HEAD")\n',
+            # An options-only prefix completed later with no revision is not read either.
+            "a prefix completed with no revision": (
+                'PREFIX = ("diff", "--name-only")\n\n\ndef f(git):\n    return git.output([*PREFIX])\n'
+            ),
+        }
+        for name, text in passed.items():
+            with self.subTest(name):
+                self.assertEqual([], self.problems({"tools/reader.py": text}))
+        # A value naming two revisions without `..` in its literal text counts as one, so it is refused.
+        bound = 'RANGE = "a...b"\n\n\ndef f(git):\n    return git.output(["diff", "-z", RANGE])\n'
+        self.assertEqual(1, len(self.problems({"tools/reader.py": bound})))
+
 
 class StatusTests(unittest.TestCase):
     def problems(self, files: Mapping[str, str]) -> list[str]:
@@ -790,6 +938,8 @@ class StatusTests(unittest.TestCase):
             "alone after git's options": 'def f(fixture):\n    return fixture.git("--no-pager", "status")\n',
             # An argument list that names the program first reads it as its subcommand.
             "the program named first": 'def f(run):\n    return run(["git", "status"])\n',
+            # One that names git's dashed program reads that program as its subcommand.
+            "the dashed program": 'def f(run):\n    return run(["git-status", "--porcelain"])\n',
         }
         for name, text in limits.items():
             with self.subTest(name):

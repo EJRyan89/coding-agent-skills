@@ -6,10 +6,9 @@ the readers, confirms what they find, and files it.
                    and write the briefs for each area that changed, for the release audit before tagging
     rotation       name the area the rotation record shows read whole least recently and write its whole-area briefs,
                    naming in each the open issues the next milestone carries, for the rotation audit after tagging;
-                   with --record TAG, append that area to the record for TAG instead, which is the only write to the
-                   repository and is refused in the main checkout, so it lands through a worktree's pull request: it
-                   writes a copy beside the record and replaces the record with it, so a write that fails leaves the
-                   record as it was
+                   with --record TAG, append that area to the record for TAG instead, which is refused in the main
+                   checkout, so it lands through a worktree's pull request: it writes a copy beside the record and
+                   replaces the record with it, so a write that fails leaves the record as it was
     guidance       write one brief per runtime the deployer supports and for Python, naming the pages of its published
                    guidance the guidance record lists, the files of this repository that state facts about it, and
                    the questions a reader answers for each page, and for a runtime the changelog the
@@ -19,10 +18,12 @@ the readers, confirms what they find, and files it.
                    append TAG to every page's reads instead, from a worktree as rotation --record does, keeping the
                    record's changelogs, whose read_through the maintainer moves forward by hand in the same pull request
     twins          list each fix merged since the last release HEAD holds (or --since REF): each commit of HEAD's
-                   first-parent history whose title is typed fix, with the lines it removed from files that are not
-                   regression suites, which name the construct it corrected, and the lines HEAD still holds that
-                   contain one of them, then write the briefs a reader judges twins and their patterns from, for the
-                   twin sweep before tagging; a release with no fix prints FIXES 0 and writes no brief
+                   first-parent history whose title is typed fix, and each pull request typed fix a merge train there
+                   landed, read from the train's message and at its reviewed head, which is fetched when the checkout
+                   lacks it, with the lines it removed from files that are not regression suites, which name the
+                   construct it corrected, and the lines HEAD still holds that contain one of them, then write the
+                   briefs a reader judges twins and their patterns from, for the twin sweep before tagging; a release
+                   with no fix prints FIXES 0 and writes no brief, and a train this cannot read ends the run
     duplicates     search the open issues for each QUERY, so a finding already filed is not filed twice
     remove-briefs  delete a briefs directory a release, rotation, guidance, or twins run printed as BRIEFS, and nothing
                    else:
@@ -74,7 +75,8 @@ Every line is one fact:
                                        area, <area>-<part> for one part of it, <subject> for a guidance brief,
                                        twins or twins-<part> for the twin sweep
     FIXES <count>                      twins: the fixes merged since the base
-    FIX <commit> <pull> "<title>"      twins: one fix, oldest first, with its pull request's number, or none
+    FIX <commit> <pull> "<title>"      twins: one fix, oldest first, with its pull request's number, or none; a merge
+                                       train's is its pull request's reviewed head
     CONSTRUCT <commit> <count>         twins: the removed lines of the fix searched for
     CONSTRUCT_CUT <commit> <limit>     twins: the brief lists only the first <limit> of them
     HITS <commit> <count>              twins: the lines HEAD holds that contain one, up to MAX_HITS
@@ -98,21 +100,24 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import ast
 import contextlib
 import re
-import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from functools import partial
-from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
-
+import atomic_file
 import calendar_date
 import file_presence
 import guidance_record
@@ -123,17 +128,29 @@ import python_reader
 import versions
 import whole_number
 from atomic_file import UnfinishedCopyError
-from console import run_main
 from flat_text import flat_text, reason_line, single_line
-from git_client import OBJECT_NAME, GitClient, GitError, command_name, output_lines
+from forms_considered import title_fault
+from git_client import OBJECT_NAME, GitClient, GitError, command_name, output_line, output_lines
 from github_client import GitHubClient, GitHubError, Listing, subprocess_runner
+from github_remote import OWNER_AND_NAME, github_repository
 from guidance_record import GUIDANCE_PATH, PYTHON_SUBJECT, Changelog, GuidanceRecord, GuidanceRecordError, Page
 from link_probe import is_plain_directory, is_plain_file
+from markdown_sections import markdown_section
 from module_assignments import sole_assignment
 from path_containment import resolved_path
 from path_keys import path_key
 from release_tags import is_release_tag, last_release, release_order
 from suite_names import is_suite_name
+
+# Each write the tracked-write policy of tests/validation/fsops_platform.py finds here that is no write of a tracked
+# file, with why.
+TRACKED_WRITES_ALLOWED = {
+    "tempfile.mkdtemp": "makes the briefs directory under the temporary directory",
+    "json_writer.write": "writes the briefs marker in the briefs directory tempfile.mkdtemp made",
+    "write_text": "writes a brief in the briefs directory tempfile.mkdtemp made",
+    "unlink": "remove-briefs deletes a brief and the marker from a briefs directory holding the marker a run wrote",
+    "rmdir": "remove-briefs deletes a briefs directory once it holds nothing a run did not write",
+}
 
 # The rotation record, relative to the top of the repository it describes.
 RECORD_PATH = ".claude/skills/audit-repository/references/rotation.json"
@@ -316,6 +333,35 @@ CHANGE_STATUSES = frozenset({"A", "D", "M", "T"})
 # request number GitHub appends to it.
 FIX_TITLE = re.compile(r"fix(\([^()]*\))?: ")
 PULL_NUMBER = re.compile(r"\(#(\d+)\)$")
+# A merge train's squash commit, which lands several pull requests at once: its title, how that title starts, and its
+# body's list of what it landed, one entry per pull request with its reviewed head and its title. GitHub wraps the body,
+# so an entry's title may start on the line after its opening, and any line of it may start with `- `.
+TRAIN_OPENING = "chore: merge train "
+TRAIN_TITLE = re.compile(
+    re.escape(TRAIN_OPENING) + r"[0-9]+: land (?P<landed>#[0-9]+(?:, #[0-9]+)*(?: and #[0-9]+)?) \(#[0-9]+\)"
+)
+TRAIN_LIST = "## Changes"
+TRAIN_ENTRY_OPENING = re.compile(rf"- {OWNER_AND_NAME}#[0-9]+ at `")
+TRAIN_ENTRY = re.compile(
+    rf"- (?P<repository>{OWNER_AND_NAME})#(?P<pull>[0-9]+) at `(?P<head>[0-9a-f]{{7,64}})`: (?P<title>\S.*)"
+)
+# Readers of one form this repository writes, not of Markdown, where markdown_sections owns reading a document's spans.
+LANGUAGE_READER_ALLOWED = {
+    "TRAIN_ENTRY": "reads the head in the one place a train's entry writes it, and refuses an entry of any other form",
+}
+# The fetch member_commit makes, which adds objects to the checkout's store and writes nothing else, whatever the
+# configuration sets: no FETCH_HEAD, no tag, no ref by the remote's own refspec, no commit graph, no submodule's fetch,
+# and no maintenance.
+OBJECTS_FETCH = (
+    "fetch",
+    "--quiet",
+    "--no-write-fetch-head",
+    "--no-tags",
+    "--refmap=",
+    "--no-write-commit-graph",
+    "--no-recurse-submodules",
+    "--no-auto-maintenance",
+)
 # A hunk header of `git diff -U0`: the old side's count, then the new side's, each 1 when omitted.
 HUNK_HEADER = re.compile(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 # A removed line shorter than this, once stripped, is too common to search for, such as `return None` or `)`.
@@ -434,7 +480,7 @@ RUNTIME_FACTS = {
 PYTHON_FACTS = (
     ("pyproject.toml", "the Python version and the ruff, mypy, and pytest settings"),
     ("requirements/requirements-dev.txt", "the development dependencies and how they are pinned"),
-    ("deployer/tools.py", "the Python floor and its reason"),
+    ("skills/ejryan89-skill-core/scripts/python_floor.py", "the Python floor, `MINIMUM_PYTHON`, and its reason"),
     (".github/CONTRIBUTING.md", "Python checks"),
     ("docs/dependency-updates.md", "how the pins are kept current"),
     ("conftest.py", "how the suites isolate git and their homes"),
@@ -537,11 +583,11 @@ def checkout_top(git: GitClient, repository: Path) -> tuple[Path, bool]:
     return top, path_key(common, resolve=True) == path_key(top / ".git", resolve=True)
 
 
-def nul_fields(listing: str, command: str) -> list[str]:
+def nul_fields(listing: str, command: str, width: int = 2) -> list[str]:
     """The fields of a git listing whose every field ends with NUL, or an AuditError naming the listing when its last
-    field has no NUL after it or it holds an odd number of fields, since git prints each entry as a pair."""
+    field has no NUL after it or its fields make no whole number of entries of `width` fields each."""
     fields = listing.split("\0")
-    if fields.pop() or len(fields) % 2:
+    if fields.pop() or len(fields) % width:
         raise AuditError(f"{command} printed a listing this cannot read: {reason_line(listing)}")
     return fields
 
@@ -712,17 +758,23 @@ def next_area(entries: list[Entry]) -> Area:
     )
 
 
-def write_record(path: Path, entries: list[Entry]) -> None:
-    """Replace the record with `entries` through a copy written beside it, so a write that fails leaves the record as
-    it was and removes the copy. Raises OSError, naming the copy too when it cannot be removed."""
-    write_json(path, {"audits": [{"date": entry.date, "tag": entry.tag, "area": entry.area} for entry in entries]})
+def write_record(top: Path, entries: list[Entry]) -> None:
+    """Replace the rotation record under the checkout's top folder with `entries` through a copy written beside it, so
+    a write that fails leaves the record as it was and removes the copy. Raises OSError, naming the copy too when it
+    cannot be removed."""
+    document = {"audits": [{"date": entry.date, "tag": entry.tag, "area": entry.area} for entry in entries]}
+    write_json(top, RECORD_PATH, document)
 
 
-def write_json(path: Path, document: object) -> None:
-    """Replace a record with `document` through a copy written beside it, as write_record describes. A document the
-    JSON writer refuses is an OSError too, raised before a copy exists, so its caller says the record is unchanged."""
+def write_json(top: Path, relative: str, document: object) -> None:
+    """Replace the record at `relative` under the checkout's top folder with `document` through a copy written beside
+    it, as write_record describes, with atomic_file.replace_tracked: in the place of a link at the record, and never
+    through a link at a folder on the way, which raises OSError before anything is written. A document the JSON
+    writer refuses is an OSError too, raised before a copy exists, so its caller says the record is unchanged."""
     try:
-        json_writer.write(path, document, indent=2, ensure_ascii=False)
+        atomic_file.replace_tracked(
+            top, Path(relative), json_writer.dumps(document, indent=2, ensure_ascii=False) + "\n"
+        )
     except json_writer.JsonWriteRefused as exc:
         raise OSError(str(exc)) from exc
     except UnfinishedCopyError as exc:
@@ -868,8 +920,8 @@ def read_guidance(path: Path, subjects: Sequence[str]) -> list[Page]:
     return read_guidance_record(path, subjects).pages
 
 
-def write_guidance(path: Path, record: GuidanceRecord) -> None:
-    write_json(path, guidance_record.document(record))
+def write_guidance(top: Path, record: GuidanceRecord) -> None:
+    write_json(top, GUIDANCE_PATH, guidance_record.document(record))
 
 
 def unread_runtimes(pages: Sequence[Page], runtimes: Sequence[str]) -> list[str]:
@@ -1185,21 +1237,157 @@ class Fix:
     hits_cut: bool
     # Whether it removed any line outside its regression suites, which tells why an empty construct is empty.
     removed: bool
+    # For a fix a merge train landed, the commit its diff starts from.
+    base: str | None = None
 
 
-def merged_fixes(git: GitClient, repository: Path, base: str, head: str) -> list[tuple[str, str]]:
-    """Each commit `main`'s first-parent history merged after base whose title names a fix, oldest first, with its
-    title."""
+@dataclass(frozen=True)
+class Member:
+    """One pull request a merge train landed, as the train's body lists it: `head` is an abbreviated commit."""
+
+    repository: str
+    pull: int
+    head: str
+    title: str
+
+
+@dataclass(frozen=True)
+class Merged:
+    """One fix main holds: its commit and title, and, for one a merge train landed, whose commit is its pull request's
+    reviewed head, the commit its diff starts from."""
+
+    commit: str
+    title: str
+    base: str | None
+
+
+def train_members(title: str, body: str) -> list[Member]:
+    """The pull requests a merge train's message says it landed, in its list's order, or an AuditError saying what of
+    the message this cannot read or where its title and its list disagree."""
+    named = TRAIN_TITLE.fullmatch(title)
+    if named is None:
+        form = f"{TRAIN_OPENING}<n>: land #<a>, #<b> and #<c> (#<m>)"
+        raise AuditError(f"its title is not {form}: {reason_line(title)}")
+    section = markdown_section(body, TRAIN_LIST)
+    if section is None:
+        raise AuditError(f"its body has no {TRAIN_LIST} section")
+    entries: list[str] = []
+    wrapping = False
+    for line in section.split("\n"):
+        text = line.strip()
+        if TRAIN_ENTRY_OPENING.match(line):
+            entries.append(text)
+            wrapping = True
+        elif not text:
+            wrapping = False
+        elif wrapping:
+            entries[-1] = f"{entries[-1]} {text}"
+        else:
+            raise AuditError(f"its {TRAIN_LIST} hold a line of no entry: {reason_line(text)}")
+    members = [train_member(entry) for entry in entries]
+    refused = AuditError(f"its title names a pull request number this cannot read: {reason_line(title)}")
+    landed = [whole_number.read(number, refused) for number in re.findall(r"#([0-9]+)", named["landed"])]
+    listed = [member.pull for member in members]
+    if sorted(landed) != sorted(listed):
+        raise AuditError(f"its title lands {pull_list(landed)}, and its {TRAIN_LIST} list {pull_list(listed)}")
+    return members
+
+
+def train_member(entry: str) -> Member:
+    """The pull request one entry of a train's list names, its lines joined."""
+    unreadable = AuditError(f"its {TRAIN_LIST} hold an entry this cannot read: {reason_line(entry)}")
+    found = TRAIN_ENTRY.fullmatch(entry)
+    if found is None:
+        raise unreadable
+    pull = whole_number.read(found["pull"], unreadable)
+    if title_fault(found["title"]) is not None:
+        raise AuditError(
+            f"#{pull}'s title is not a type, an optional scope, a colon, and a space, with no !: "
+            f"{reason_line(found['title'])}"
+        )
+    return Member(found["repository"], pull, found["head"], found["title"])
+
+
+def pull_list(numbers: Sequence[int]) -> str:
+    return ", ".join(f"#{number}" for number in numbers) or "none"
+
+
+def remote_naming(git: GitClient, repository: Path, member: Member) -> str:
+    """The checkout's remote whose URL names the member's GitHub repository."""
+    for remote in output_lines(git_output(git, repository, ["remote"])):
+        named = github_repository(git_output(git, repository, ["remote", "get-url", remote]))
+        if named is not None and named.casefold() == member.repository.casefold():
+            return remote
+    raise AuditError(f"no remote here names {member.repository}, which its #{member.pull} is from")
+
+
+def member_commit(git: GitClient, repository: Path, remote: str, member: Member) -> str:
+    """The commit a train's member names by its abbreviated head. Where the checkout holds no commit or several by that
+    name, it is the one in the history of the pull request's head, which is fetched from `remote`; the fetch adds
+    objects and writes nothing else."""
+    named = output_lines(git_output(git, repository, ["rev-parse", f"--disambiguate={member.head}"]))
+    commits = [name for name in named if output_line(git_output(git, repository, ["cat-file", "-t", name])) == "commit"]
+    if len(commits) == 1:
+        return commits[0]
+    who, ref = f"#{member.pull}'s head {member.head}", f"refs/pull/{member.pull}/head"
+    listed = output_lines(git_output(git, repository, ["ls-remote", remote, ref]))
+    tips = [commit for commit, _, name in (line.partition("\t") for line in listed) if name == ref]
+    if not tips:
+        raise AuditError(f"{who} names {len(commits)} commits here, and {remote} holds no {ref}")
+    git_output(git, repository, [*OBJECTS_FETCH, remote, ref])
+    history = output_lines(git_output(git, repository, ["rev-list", "--end-of-options", tips[0]]))
+    commits = [commit for commit in history if commit.startswith(member.head)]
+    if len(commits) != 1:
+        raise AuditError(f"{who} names {len(commits)} commits in the history of {ref}")
+    return commits[0]
+
+
+def train_fixes(git: GitClient, repository: Path, train: str, title: str, body: str) -> list[Merged]:
+    """Each fix a merge train landed, in its list's order, from the last commit of main its pull request held to its
+    reviewed head."""
+    members = train_members(title, body)
+    remotes = {member.repository: remote_naming(git, repository, member) for member in members}
+    fixes = []
+    for member in members:
+        if not FIX_TITLE.match(member.title):
+            continue
+        commit = member_commit(git, repository, remotes[member.repository], member)
+        arguments = ["merge-base", commit, f"{train}^1"]
+        try:
+            base = git.quiet_output(arguments, directory=repository)
+        except GitError as exc:
+            raise git_failure(repository, "git merge-base", exc) from exc
+        if base is None:
+            raise AuditError(f"#{member.pull}'s head {member.head} shares no commit with main")
+        fixes.append(Merged(commit, f"{member.title} (#{member.pull})", output_line(base)))
+    return fixes
+
+
+def merged_fixes(git: GitClient, repository: Path, base: str, head: str) -> list[Merged]:
+    """Each fix `main`'s first-parent history merged after base, oldest first: each commit whose title names one, and
+    each a merge train landed, at the train's place."""
     log = git_output(
         git,
         repository,
         # log.showSignature would add a signature check's lines to each commit.
-        ["log", "--first-parent", "--reverse", "-z", "--no-show-signature", "--format=%H%x00%s", f"{base}..{head}"],
+        [
+            *("log", "--first-parent", "--reverse", "-z", "--no-show-signature"),
+            *("--format=%H%x00%s%x00%b", f"{base}..{head}"),
+        ],
     )
-    fields = nul_fields(log, "git log")
-    if not all(OBJECT_NAME.fullmatch(commit) for commit in fields[::2]):
+    fields = nul_fields(log, "git log", 3)
+    if not all(OBJECT_NAME.fullmatch(commit) for commit in fields[::3]):
         raise AuditError(f"git log printed a listing this cannot read: {reason_line(log)}")
-    return [(commit, title) for commit, title in zip(fields[::2], fields[1::2], strict=True) if FIX_TITLE.match(title)]
+    fixes: list[Merged] = []
+    for commit, title, body in zip(fields[::3], fields[1::3], fields[2::3], strict=True):
+        if title.startswith(TRAIN_OPENING):
+            try:
+                fixes += train_fixes(git, repository, commit, title, body)
+            except AuditError as exc:
+                raise AuditError(f"merge train {short(commit)}: {exc}") from exc
+        elif FIX_TITLE.match(title):
+            fixes.append(Merged(commit, title, None))
+    return fixes
 
 
 # The diff construct_of reads a fix's removed lines from, whatever the configuration sets: hunks with no context, which
@@ -1272,22 +1460,20 @@ def searchable(line: str) -> bool:
     return len(line) >= MIN_CONSTRUCT_CHARS and any(char.isalnum() for char in line)
 
 
-def construct_of(git: GitClient, repository: Path, commit: str) -> tuple[list[str], bool]:
+def construct_of(git: GitClient, repository: Path, base: str, commit: str) -> tuple[list[str], bool]:
     """The lines a fix removed from files that are not regression suites, long enough to search for and not added back
     anywhere in it, a file it added included, in the order its diff gives them, and whether it removed any line from
     those files at all. The pathspecs go to git in batches, so a fix that touched many files stays inside the command
     line's limit."""
     paths = [
         change.path
-        for change in changes(git, repository, f"{commit}^", commit)
+        for change in changes(git, repository, base, commit)
         if not is_suite_name(change.path.rpartition("/")[2])
     ]
     removed: list[str] = []
     added: set[str] = set()
     for batch in pathspec_batches(paths):
-        diff = git_output(
-            git, repository, [*REMOVED_LINES_DIFF, "--end-of-options", f"{commit}^", commit, "--", *batch]
-        )
+        diff = git_output(git, repository, [*REMOVED_LINES_DIFF, "--end-of-options", base, commit, "--", *batch])
         batch_removed, batch_added = removed_lines(diff)
         removed += batch_removed
         added |= batch_added
@@ -1367,18 +1553,20 @@ def search_construct(git: GitClient, repository: Path, head: str, construct: Seq
     return hits[:MAX_HITS], len(hits) > MAX_HITS
 
 
-def sweep_fix(git: GitClient, repository: Path, head: str, commit: str, title: str) -> Fix:
-    construct, removed = construct_of(git, repository, commit)
+def sweep_fix(git: GitClient, repository: Path, head: str, merged: Merged) -> Fix:
+    commit, title = merged.commit, merged.title
+    construct, removed = construct_of(git, repository, merged.base or f"{commit}^", commit)
     hits, hits_cut = search_construct(git, repository, head, construct)
     number = PULL_NUMBER.search(title)
     pull = whole_number.parse(number.group(1)) if number else None
-    return Fix(commit, title, pull, tuple(construct), tuple(hits), hits_cut, removed)
+    return Fix(commit, title, pull, tuple(construct), tuple(hits), hits_cut, removed, merged.base)
 
 
 def fix_section(fix: Fix) -> list[str]:
     pull = f"#{fix.pull}" if fix.pull is not None else "no pull request"
     lines = ["", f"### {short(fix.commit)} ({pull})", "", f"Title: {code_literal(fix.title)}", ""]
-    lines.append(f"Read it whole with `git show {fix.commit}`.")
+    whole = f"git show {fix.commit}" if fix.base is None else f"git diff {fix.base} {fix.commit}"
+    lines.append(f"Read it whole with `{whole}`.")
     if not fix.construct:
         why = (
             "Every line it removed outside its regression suites was too short to search for, punctuation, a Python "
@@ -1406,6 +1594,17 @@ def twin_part_note(part: int, parts: int) -> list[str]:
     return ["", f"This brief is part {part} of {parts} of the sweep: other readers read the other fixes."]
 
 
+def train_note(fixes: Sequence[Fix]) -> list[str]:
+    """What a reader is told of the fixes merge trains landed; nothing where none did."""
+    if all(fix.base is None for fix in fixes):
+        return []
+    return [
+        "",
+        "A fix read with `git diff` landed in a merge train: its commit is its pull request's reviewed head, which is "
+        "no commit of main's, and the train's own commit holds the other pull requests it landed too.",
+    ]
+
+
 def twin_brief(fixes: Sequence[Fix], base: str, base_commit: str, head: str, part: int, parts: int) -> str:
     lines = [
         "# Twin sweep",
@@ -1418,6 +1617,7 @@ def twin_brief(fixes: Sequence[Fix], base: str, base_commit: str, head: str, par
         "the other callers of the same reader or writer, the same call with other names, and its twin in the other "
         "shell or runtime, as the Search for of its pattern in `docs/lessons.md` says.",
         *twin_part_note(part, parts),
+        *train_note(fixes),
         "",
         "A twin is a site that does what the fix stopped doing. A site is not a twin when a `*_ALLOWED` table "
         "sanctions it beside the code, when a validation policy under `tests/validation/` already holds it, when a "
@@ -1514,7 +1714,7 @@ def rotation(
                 f"{top.as_posix()} is the main checkout; record the rotation area from a worktree, such as one "
                 "`python tools/worktrees.py new chore <name>` creates, and merge it through a pull request"
             )
-        return [*lines, append_entry(git, repository, path, entries, Entry(today().isoformat(), record, area.name))]
+        return [*lines, append_entry(git, repository, top, entries, Entry(today().isoformat(), record, area.name))]
     files = [file for file in tracked_files(git, repository, head) if area_of(file) is area]
     if not files:
         raise AuditError(f"HEAD tracks no file of the {area.name} area, so its reader would read nothing")
@@ -1571,7 +1771,7 @@ def guidance(
                 f"{top.as_posix()} is the main checkout; record the guidance audit from a worktree, such as one "
                 "`python tools/worktrees.py new chore <name>` creates, and merge it through a pull request"
             )
-        return [*lines, record_reads(git, repository, path, record_read, record)]
+        return [*lines, record_reads(git, repository, top, record_read, record)]
     released = released_tag(git, repository, head)
     milestones = open_milestones_after(github, released)
     following = milestones[0] if milestones else None
@@ -1596,10 +1796,7 @@ def twins(
 ) -> list[str]:
     head = commit_of(git, repository, "HEAD")
     released, base, base_commit = release_base(git, repository, head, since)
-    fixes = [
-        sweep_fix(git, repository, head, commit, title)
-        for commit, title in merged_fixes(git, repository, base_commit, head)
-    ]
+    fixes = [sweep_fix(git, repository, head, merged) for merged in merged_fixes(git, repository, base_commit, head)]
     lines = [f"BASE {base} {base_commit}", f"HEAD {head}", f"FIXES {len(fixes)}"]
     for fix in fixes:
         lines += [
@@ -1633,7 +1830,7 @@ def twins(
     return lines + write_briefs(briefs)
 
 
-def record_reads(git: GitClient, repository: Path, path: Path, record: GuidanceRecord, tag: str) -> str:
+def record_reads(git: GitClient, repository: Path, top: Path, record: GuidanceRecord, tag: str) -> str:
     """Append `tag` to every page's reads, refusing a tag a page already holds or that names no tag, and keep the
     record's changelogs as they are."""
     pages = record.pages
@@ -1644,22 +1841,22 @@ def record_reads(git: GitClient, repository: Path, path: Path, record: GuidanceR
     commit_of(git, repository, f"refs/tags/{tag}")
     try:
         read = [Page(page.url, page.subject, page.governs, (*page.read, tag)) for page in pages]
-        write_guidance(path, GuidanceRecord(read, record.changelogs))
+        write_guidance(top, GuidanceRecord(read, record.changelogs))
     except OSError as exc:
-        raise AuditError(f"cannot write the guidance record {path.as_posix()}, which is unchanged: {exc}") from exc
+        raise AuditError(f"cannot write the guidance record {GUIDANCE_PATH}, which is unchanged: {exc}") from exc
     return f"RECORDED_PAGES {tag} {len(pages)}"
 
 
-def append_entry(git: GitClient, repository: Path, path: Path, entries: list[Entry], entry: Entry) -> str:
+def append_entry(git: GitClient, repository: Path, top: Path, entries: list[Entry], entry: Entry) -> str:
     if not is_release_tag(entry.tag):
         raise AuditError(f"{entry.tag} is not a release tag vX.Y.Z")
     if any(existing.tag == entry.tag for existing in entries):
         raise AuditError(f"{entry.tag} is already in the rotation record")
     commit_of(git, repository, f"refs/tags/{entry.tag}")
     try:
-        write_record(path, [*entries, entry])
+        write_record(top, [*entries, entry])
     except OSError as exc:
-        raise AuditError(f"cannot write the rotation record {path.as_posix()}, which is unchanged: {exc}") from exc
+        raise AuditError(f"cannot write the rotation record {RECORD_PATH}, which is unchanged: {exc}") from exc
     return f"RECORDED {entry.tag} {entry.area} {entry.date}"
 
 

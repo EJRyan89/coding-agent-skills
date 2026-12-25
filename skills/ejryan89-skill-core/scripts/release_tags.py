@@ -42,6 +42,8 @@ Exit status:
 
 from __future__ import annotations
 
+from console import run_main
+
 import argparse
 import contextlib
 import sys
@@ -49,7 +51,6 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import versions
-from console import run_main
 from flat_text import flat_text, single_line
 from git_client import GitClient, GitError, GitErrorKind, output_lines
 

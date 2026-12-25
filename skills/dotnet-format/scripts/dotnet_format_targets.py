@@ -68,25 +68,25 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import errno
 import fnmatch
 import os
 import re
-import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
-
-import file_presence
 import json_reader
 import msbuild_xml
 import private_folder
-from console import run_main
 from dotnet_solution import (
     SEARCH_SKIPPED_FOLDERS,
     is_solution,
@@ -100,13 +100,14 @@ from executable_locator import find_program
 from file_presence import ABSENT, NotAFile, is_present
 from flat_text import fact_line, flat_text, prints_as_is
 from folder_walk import LINKED, LOOP, NESTED_CHECKOUT, followed_inside
-from git_client import GitClient, GitError, GitResult, output_line
+from git_client import GitClient, GitError, GitResult, nul_fields, output_line
 from github_client import GitHubClient, GitHubError, subprocess_runner
 from github_client import Runner as GhRunner
 from name_lists import listed_names
 from ordinal_case import has_suffix, ordinal_fold
 from path_containment import resolved_path, within
 from tree_reader import TreeReader
+from working_tree_changes import changed_since
 from xml_reader import XmlRefused, read_xml
 
 # An ASP.NET project, whose files the dotnet-format global tool is not run on. The skill has skipped them since its
@@ -134,12 +135,21 @@ TREE_READ_ALLOWED = {
     "read_file_list": (
         "the FILE_LIST is the skill's own file, which resolve wrote under the private temporary directory and the "
         "caller names; it is no file of the repository",
-        ("csharp_layout:main", "run_dotnet_format:run"),
+        ("csharp_layout:main", "msbuild_packages:main", "run_dotnet_format:run"),
     ),
     "given_folder": (
         "a folder the user names, the repository's top git gives, the folder the skill was invoked from, or a "
         "--repo-root, is resolved before any tree is bound, since it chooses the tree",
-        ("csharp_layout:main", "repository_root", "resolve", "run_dotnet_format:display_path"),
+        ("csharp_layout:main", "msbuild_packages:main", "repository_root", "resolve", "run_dotnet_format:display_path"),
+    ),
+}
+
+
+# The reads here whose failure reads as no answer, each with why that is the answer.
+PRESENCE_ALLOWED = {
+    "is_sdk_style": (
+        "False only chooses the formatter: a solution with a project file it cannot read gets the dotnet-format "
+        "global tool, which opens that file itself, so a read that fails is never passed by"
     ),
 }
 
@@ -351,7 +361,10 @@ def git_paths(services: Services, root: Path, *arguments: str) -> list[str]:
     if result.returncode != 0:
         reason = flat_text(result.stderr) or f"exit code {result.returncode}"
         raise Failed(f"git {' '.join(arguments)} failed: {reason}")
-    return [name for name in result.stdout.split("\0") if name]
+    try:
+        return [name for name in nul_fields(result.stdout, f"git {arguments[0]}") if name]
+    except GitError as exc:
+        raise Failed(flat_text(str(exc))) from exc
 
 
 def repository_root(services: Services, cwd: Path) -> Path:
@@ -465,13 +478,14 @@ def changed_files(services: Services, root: Path, base: str, emit: Callable[[str
     opened; its name is judged before anything looks for it, so a deleted file so named is refused too, and a STOP ends
     the run when every changed file is so named or deleted. Raises Failed for one it cannot examine, a link leading
     outside the repository included, or that is something other than a file, which it cannot tell from a deleted one."""
-    names = set(
-        git_paths(services, root, "diff", "-z", "--name-only", "--diff-filter=AMR", f"{base}...HEAD", "--", "*.cs")
-    )
-    names |= set(git_paths(services, root, "diff", "-z", "--name-only", "HEAD", "--", "*.cs"))
-    untracked = git_paths(services, root, "ls-files", "-z", "--others", "--exclude-standard", "--", "*.cs")
-    # An untracked AppleDouble sidecar macOS writes beside a file on a FAT, exFAT, or SMB volume is no changed file.
-    names |= set(untracked) - file_presence.untracked_sidecars(root, untracked)
+    # Every status but a deletion counts: a type change, a copy, and a letter git adds later included. A renamed or
+    # copied file is named by its new path.
+    committed = ("diff", "-z", "--name-only", "--diff-filter=d", f"{base}...HEAD", "--", "*.cs")
+    names = set(git_paths(services, root, *committed))
+    try:
+        names |= {change.path for change in changed_since(services.git, root, "HEAD", "*.cs")}
+    except GitError as exc:
+        raise Failed(f"listing the C# files changed in the working tree failed: {flat_text(str(exc))}") from exc
     kept: list[str] = []
     refused_any = False
     for name in sorted(names):

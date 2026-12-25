@@ -71,6 +71,7 @@ FILES: dict[str, str] = {
     ".claude/agents/qzvagent.md": "---\nname: qzvagent\n---\nqzvagenttext\n",
     ".claude/skills/qzvskill/SKILL.md": "---\nname: qzvskill\ndescription: qzvskilltext\n---\n# qzvskillheading\n",
     ".agents/skills/qzvshim/SKILL.md": "---\nname: qzvshim\n---\n",
+    ".copilot/skills/qzvcopilotskill/SKILL.md": "---\nname: qzvcopilotskill\n---\n",
     ".mcp.json": json.dumps({"mcpServers": {"qzvserver": {"command": "qzvservercommand"}}}),
     ".claude/settings.json": json.dumps(
         {
@@ -293,6 +294,7 @@ def test_no_planted_marker_reaches_the_preview_and_every_field_was_read(planted:
     assert set(profile["rule_sources"]) == set(context_probe.RULE_SOURCES)
     assert profile["rule_sources"]["CLAUDE.md"]["files"] == 2
     assert profile["rule_sources"]["claude-rules"]["unread"] == 1
+    assert profile["rule_sources"]["copilot-skills"]["files"] == 1
     assert profile["hooks"]["hook_events"] == {"PreToolUse": 1, "other": 1}
     assert profile["languages"]["other"] >= 1
     assert profile["build_systems"] == {"*.csproj": 1, "github-workflows": 1, "package.json": 1}
@@ -462,6 +464,16 @@ def test_a_term_list_holding_a_byte_order_mark_after_its_start_stops_the_run(
         " part of that line's term; save it without one\n"
     )
     assert (code, stdout, stderr) == (1, expected, "")
+
+
+def test_a_term_outside_ascii_is_read_since_the_probe_matches_its_other_case_itself(tmp_path: Path) -> None:
+    listed = tmp_path / "terms.txt"
+    listed.write_bytes(b"\ncaf\xc3\xa9\n")
+
+    terms = context_probe.read_terms(listed, context_probe.PROFILE_UNSCANNED)
+
+    assert terms == ["caf\u00e9"]
+    assert context_probe.term_pattern(terms).search("CAF\u00c9")
 
 
 # A list holding no term is a scan that checks nothing, so it stops the run as a missing list does, and the profile is
@@ -1188,6 +1200,7 @@ def folds_case(folder: Path) -> bool:
         (".Claude/Skills/qzvskill/SKILL.md", "claude-skills"),
         (".agents/skills/qzvshim/Skill.md", "agents-skills"),
         (".GitHub/skills/qzvgithubskill/SKILL.md", "github-skills"),
+        (".Copilot/Skills/qzvcopilotskill/skill.md", "copilot-skills"),
         (".CLAUDE/Settings.json", "claude-settings"),
         (".MCP.json", "mcp"),
         (".github/Copilot-Instructions.md", "copilot-instructions"),

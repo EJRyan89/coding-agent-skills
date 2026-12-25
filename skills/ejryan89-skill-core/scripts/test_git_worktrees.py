@@ -195,6 +195,28 @@ class ChangeTests(RepositoryTestCase):
         # Read from a folder below the top, whose paths git still gives from the top.
         self.assertEqual(expected, untracked_files(GitClient(), self.repository / "docs"))
 
+    def test_an_untracked_ds_store_finder_wrote_is_no_change_to_either_listing_and_any_other_is(self) -> None:
+        # Finder's header, written out rather than taken from ds_store, as Finder writes one into each folder it opens.
+        finders = b"\x00\x00\x00\x01Bud1" + b"\x00" * 16
+        (self.repository / ".DS_Store").write_bytes(finders)
+        (self.repository / "own").mkdir()
+        (self.repository / "own" / ".DS_Store").write_bytes(b"my own notes, long enough to hold a header\n")
+        (self.repository / "plain.md").write_text("plain\n", encoding="utf-8")
+        self.assertEqual([Change("??", "own/"), Change("??", "plain.md")], changes(GitClient(), self.repository))
+        self.assertEqual(["own/.DS_Store", "plain.md"], untracked_files(GitClient(), self.repository))
+        # Read from a folder below the top, whose paths git still gives from the top.
+        self.assertEqual(["own/.DS_Store", "plain.md"], untracked_files(GitClient(), self.repository / "own"))
+
+    def test_untracked_files_lists_what_each_pathspec_matches_read_from_the_top_but_the_sidecars(self) -> None:
+        (self.repository / "src" / "deep").mkdir(parents=True)
+        for name in ("App.cs", "src/Lib.cs", "src/deep/Inner.cs", "src/notes.txt", "src/._Lib.cs"):
+            (self.repository / name).write_bytes(SIDECAR_BYTES if "._" in name else b"class A {}\n")
+        expected = ["App.cs", "src/Lib.cs", "src/deep/Inner.cs"]
+        self.assertEqual(expected, untracked_files(GitClient(), self.repository, "*.cs"))
+        # Read from a folder below the top, the pathspec still matches from the top.
+        self.assertEqual(expected, untracked_files(GitClient(), self.repository / "src", "*.cs"))
+        self.assertEqual([*expected, "src/notes.txt"], untracked_files(GitClient(), self.repository, "*.cs", "*.txt"))
+
     def test_an_untracked_folder_holding_only_sidecars_is_a_change_to_status_and_none_to_the_file_listing(self) -> None:
         # The sidecar's file is ignored, so the folder holds no untracked file but the sidecar. Status names the
         # folder, never the sidecar, so `changes` keeps it, failing closed; `untracked_files` names the sidecar itself

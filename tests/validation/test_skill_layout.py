@@ -938,6 +938,31 @@ class SkillLayoutFixtures(unittest.TestCase):
                 problem = f"cannot read skills/broken/scripts/{script}: {reason}; see {METADATA_DOC}"
                 self.assertEqual([f"deploy-meta/broken.json: {problem}"], runtime_support_problems(root))
 
+    def test_runtime_support_policy_names_a_skill_whose_grants_or_frontmatter_it_cannot_read(self) -> None:
+        full = {"claude-code": "full", "codex": "full", "copilot-cli": "full"}
+        for skill, reason in (
+            # The open pattern's text holds the Agent grant, so the need it shows would go unread.
+            (
+                "---\nname: broken\ndescription: d\nallowed-tools: Read, Bash(a (b), Agent\n---\n",
+                "leaves the pattern of Bash open; close its parenthesis",
+            ),
+            ("---\nname: broken\ndescription: d\nallowed-tools: Agent\n", "frontmatter is not closed"),
+            ("# broken\n", "no frontmatter"),
+        ):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                write_fixture_tree(
+                    root,
+                    {
+                        "deploy-meta/broken.json": json.dumps({"runtime_support": full}),
+                        "skills/broken/SKILL.md": skill,
+                    },
+                )
+                problem = f"cannot read skills/broken/SKILL.md: {reason}"
+                self.assertEqual(
+                    [f"deploy-meta/broken.json: {problem}; see {METADATA_DOC}"], runtime_support_problems(root)
+                )
+
     def test_runtime_page_policy_holds_each_support_statement_to_the_metadata(self) -> None:
         partial = {"level": "partial", "needs": ["fail-closed-agent-hooks"], "reason": "No guard."}
         support = {"claude-code": "full", "codex": partial, "copilot-cli": partial}
@@ -1911,6 +1936,38 @@ def test_own_needs_reads_no_sidecar_macos_writes_beside_a_script_as_a_script(tmp
     # The header, then the binary entries a real sidecar holds, which are not UTF-8.
     (tmp_path / "skills" / "alpha" / "scripts" / "._run.py").write_bytes(SIDECAR_BYTES + b"\x00\x00\xb0\xff\xfe")
     assert own_needs(tmp_path, "alpha") == set()
+
+
+@pytest.mark.parametrize(
+    "allowed",
+    [
+        pytest.param(
+            '["Read", "Bash(bash \\"${CLAUDE_SKILL_DIR}/scripts/update.sh\\" *)", "Agent", "Workflow"]', id="a list"
+        ),
+        pytest.param('Read, Bash(bash "${CLAUDE_SKILL_DIR}/scripts/update.sh" *), Agent, Workflow', id="a scalar"),
+        pytest.param("Read Agent Workflow Bash(bash scripts/update.sh *)", id="a scalar split by spaces"),
+        pytest.param(
+            "Bash(bash scripts/update.sh *), Agent(worker, researcher), Workflow(release)", id="each with a pattern"
+        ),
+        pytest.param("Bash(bash scripts/update.sh *), Task, Workflow", id="Agent's older name"),
+        pytest.param("Bash(bash scripts/update.sh *), Task(Explore), Workflow", id="Agent's older name with a pattern"),
+    ],
+)
+def test_own_needs_reads_each_grant_of_allowed_tools_in_every_form_claude_code_reads(
+    tmp_path: Path, allowed: str
+) -> None:
+    # update-coding-agent-skills' grants: a shell grant that starts bash by its bare name, beside Agent and Workflow.
+    write_fixture_tree(
+        tmp_path,
+        {
+            "deploy-meta/alpha.json": json.dumps({"tools": []}),
+            "skills/alpha/SKILL.md": (
+                f"---\nname: alpha\ndescription: Alpha.\nallowed-tools: {allowed}\n---\n\n# alpha\n"
+            ),
+        },
+    )
+    (tmp_path / "agents").mkdir()
+    assert own_needs(tmp_path, "alpha") == {"git-bash", "agent-delegation", "workflow"}
 
 
 def test_own_needs_reads_a_null_tools_list_as_none_and_leaves_one_of_another_kind_to_the_command_policy(

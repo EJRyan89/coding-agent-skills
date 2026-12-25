@@ -278,7 +278,7 @@ class NewSkillTestCase(FixtureRepositoryTestCase):
             (
                 "fresh",
                 {"allowed_tools": ["Bash(python -B *)", "PowerShell(python -B *)"]},
-                r"Bash\(python -B \*\) names no script or git or gh subcommand before its \*",
+                r"Bash\(python -B \*\) runs no script and names no git or gh subcommand before its \*",
             ),
         )
         for name, arguments, message in cases:
@@ -299,6 +299,23 @@ class NewSkillTestCase(FixtureRepositoryTestCase):
         with self.assertRaisesRegex(new_skill.ScaffoldError, "^docs/skills.md is not a file$"):
             new_skill.scaffold(self.root, "fresh", "Fresh. Use it when testing.")
         self.assertFalse((self.root / "skills" / "fresh").exists())
+
+    def test_a_scaffold_keeps_a_crlf_reference_crlf(self) -> None:
+        # A reference saved with CRLF gains the new skill's section with CRLF, and its untouched lines keep theirs: the
+        # same scaffold of an LF reference gives the same text with LF.
+        reference = self.root / "docs" / "skills.md"
+        text = reference.read_bytes().decode("utf-8").replace("\r\n", "\n")
+        reference.write_bytes(text.encode("utf-8"))
+        new_skill.scaffold(self.root, "fresh", "Fresh. Use it when testing.")
+        scaffolded = reference.read_bytes().decode("utf-8")
+        self.assertNotIn("\r", scaffolded)
+        self.assertIn("## `fresh`", scaffolded)
+        for path in (self.root / "skills" / "fresh" / "SKILL.md", self.root / "deploy-meta" / "fresh.json"):
+            path.unlink()
+        (self.root / "skills" / "fresh").rmdir()
+        reference.write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+        new_skill.scaffold(self.root, "fresh", "Fresh. Use it when testing.")
+        self.assertEqual(scaffolded.replace("\n", "\r\n").encode("utf-8"), reference.read_bytes())
 
     def test_a_reference_without_a_generated_block_is_refused_before_anything_is_written(self) -> None:
         reference = self.root / "docs" / "skills.md"
@@ -327,6 +344,25 @@ class NewSkillTestCase(FixtureRepositoryTestCase):
             new_skill.scaffold(self.root, "fresh", "Fresh. Use it when testing.")
         self.assertEqual(before, self.snapshot())
         self.assertFalse((self.root / "skills" / "fresh").exists())
+
+    def test_a_failure_after_the_reference_was_regenerated_puts_the_reference_back(self) -> None:
+        # The reference holds the new skill's section once write has run, so the undo restores it as it was. The
+        # first check, before anything is written, reads the fixture as it is; the second, after the write, fails. The
+        # reference is put back byte for byte, its line endings included: one saved with CRLF stays CRLF, though
+        # every read of it folds them, and setUp's text-mode writes give CRLF on Windows alone.
+        reference = self.root / "docs" / "skills.md"
+        text = reference.read_bytes().decode("utf-8").replace("\r\n", "\n")
+        for ending in ("\n", "\r\n"):
+            with self.subTest(ending=ending):
+                reference.write_bytes(text.replace("\n", ending).encode("utf-8"))
+                before = self.snapshot()
+                checks = [skill_reference.problems(self.root), OSError("disk full")]
+                with (
+                    mock.patch.object(skill_reference, "problems", side_effect=checks),
+                    self.assertRaisesRegex(OSError, "disk full"),
+                ):
+                    new_skill.scaffold(self.root, "fresh", "Fresh. Use it when testing.")
+                self.assertEqual(before, self.snapshot())
 
     def test_the_description_limit_and_repository_skill_names_are_refused(self) -> None:
         (self.root / ".claude" / "skills" / "implement-change").mkdir()
@@ -413,6 +449,25 @@ class NewSkillTestCase(FixtureRepositoryTestCase):
                 self.assertEqual(before, self.snapshot())
 
 
+class LinkedFolderTestCase(FixtureRepositoryTestCase):
+    """A folder a scaffold writes into, committed as a link, would put the new files wherever it leads, so the
+    scaffold is refused and nothing is written through it. A link under skills/ or deploy-meta/ is refused before
+    that by the source's loader, which refuses a link in a deployable tree."""
+
+    def linked(self, relative: str) -> Path:
+        folder, moved = self.root / relative, self.root.parent / "elsewhere"
+        folder.rename(moved)
+        folder.symlink_to(moved, target_is_directory=True)
+        return moved
+
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_link_at_the_repository_skills_folder_refuses_the_scaffold_and_writes_nothing_through_it(self) -> None:
+        moved = self.linked(".claude/skills")
+        with self.assertRaisesRegex(OSError, "skills is a link, which a write of a tracked file never goes through"):
+            new_skill.scaffold_repository(self.root, "widget-check", DESCRIPTION)
+        self.assertEqual([], list(moved.iterdir()))
+
+
 class SkillDependencyTestCase(FixtureRepositoryTestCase):
     @override
     def setUp(self) -> None:
@@ -420,6 +475,7 @@ class SkillDependencyTestCase(FixtureRepositoryTestCase):
         # ejryan89-skill-core, holding the real lookup, and a sibling with a module a dependent script imports.
         (self.root / "skills" / "alpha" / "scripts").mkdir(parents=True)
         copy_with_imports(self.root / "skills" / "ejryan89-skill-core" / "scripts", "skill_roots")
+        copy_with_imports(self.root / "skills" / "ejryan89-skill-core" / "scripts", "console")
         (self.root / "skills" / "alpha" / "scripts" / "alpha_values.py").write_text(
             'VALUE = "alpha found"\n', encoding="utf-8"
         )
@@ -445,6 +501,7 @@ class SkillDependencyTestCase(FixtureRepositoryTestCase):
         self.assertEqual(
             [
                 'sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))',
+                "from console import run_main",
                 "from skill_roots import sibling_scripts",
                 'sys.path.insert(0, str(sibling_scripts("alpha")))',
             ],
@@ -465,13 +522,14 @@ class SkillDependencyTestCase(FixtureRepositoryTestCase):
         self.assertEqual([], sibling_path_problems(self.root))
         self.assertEqual([], script_dependency_problems(self.root))
 
-    def test_skill_core_alone_starts_a_script_with_its_line_only(self) -> None:
+    def test_skill_core_alone_starts_a_script_with_its_line_and_the_console_import(self) -> None:
         code, lines = self.run_main("widget-report", "--description", DESCRIPTION, "--skill-dep", "ejryan89-skill-core")
         self.assertEqual(0, code)
         self.assertEqual(
             [
                 'SCRIPT_HEADER sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / '
-                '"scripts"))'
+                '"scripts"))',
+                "SCRIPT_HEADER from console import run_main",
             ],
             [line for line in lines if line.startswith("SCRIPT_HEADER ")],
         )
@@ -597,6 +655,27 @@ class NewRepositorySkillTestCase(FixtureRepositoryTestCase):
             (0, "CREATED .claude/skills/widget-check/SKILL.md\nCREATED .agents/skills/widget-check/SKILL.md\n", ""),
             self.run_main("widget-check", "--description", DESCRIPTION),
         )
+
+    def test_the_command_keeps_a_comma_inside_a_grant_s_pattern_and_refuses_text_that_is_no_grant(self) -> None:
+        grant = "git log --format=%h,%s *"
+        code, _, stderr = self.run_main(
+            "widget-check", "--description", DESCRIPTION, "--allowed-tools", f"Bash({grant}),PowerShell({grant})"
+        )
+        self.assertEqual((0, ""), (code, stderr))
+        skill_md = self.root / ".claude" / "skills" / "widget-check" / "SKILL.md"
+        self.assertEqual([f"Bash({grant})", f"PowerShell({grant})"], fm.read(skill_md).value("allowed-tools"))
+        before = self.snapshot()
+        code, stdout, stderr = self.run_main(
+            "fresh", "--description", "Fresh. Use it when testing.", "--allowed-tools", "Read; Grep"
+        )
+        self.assertEqual((2, ""), (code, stdout))
+        self.assertEqual("FAILED --allowed-tools holds text that is no entry: ';'\n", stderr)
+        self.assertEqual(before, self.snapshot())
+        code, stdout, stderr = self.run_main(
+            "fresh", "--description", "Fresh. Use it when testing.", "--allowed-tools", " , "
+        )
+        self.assertEqual((2, "", "FAILED --allowed-tools names no tool\n"), (code, stdout, stderr))
+        self.assertEqual(before, self.snapshot())
 
     def test_the_command_names_each_grant_no_step_uses_yet(self) -> None:
         code, stdout, _ = self.run_main(

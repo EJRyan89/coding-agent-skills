@@ -19,13 +19,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import pull_request_body
-from forms_considered import FILLERS, forms_section, placeholder_forms
-from markdown_sections import HTML_COMMENT, markdown_section
+from forms_considered import FILLERS, TITLE_TYPES, forms_section, placeholder_forms
+from hidden_comments import hidden_spans
+from markdown_sections import markdown_section
 from pull_request_body import closing_line_problems, forms_problems, is_fix
 from validation_support import REPOSITORY_ROOT, PullRequest
 
 from tools.release_notes import ReleaseNotesError
-from tools.worktrees import TITLE_TYPES
 
 TEMPLATE = (REPOSITORY_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
 FILLED = (
@@ -242,7 +242,9 @@ def test_the_templates_section_left_as_it_was_fails_as_the_placeholder() -> None
 
 
 def test_the_templates_guidance_with_its_comment_markers_dropped_fails_as_the_placeholder() -> None:
-    (comment,) = HTML_COMMENT.findall(template_section())
+    section = template_section()
+    ((start, end),) = hidden_spans(section)
+    comment = section[start:end]
     guidance = comment[len("<!--") : -len("-->")]
     for section in (guidance, f"{guidance}\n\nNone", "\n".join(f"> {line}" for line in guidance.splitlines())):
         problems = forms_problems(body(section), True, TEMPLATE)

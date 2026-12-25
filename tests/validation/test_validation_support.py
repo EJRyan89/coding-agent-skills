@@ -1000,6 +1000,20 @@ class RepositoryFilesFixtures(unittest.TestCase):
                 sorted(repository_files(checkout)),
             )
 
+    def test_an_untracked_ds_store_finder_wrote_is_no_repository_path_and_any_other_is(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            checkout = Path(temporary)
+            self.repository(checkout, {"tool.py": "VALUE = 1\n", "tools/inner.py": "VALUE = 2\n"})
+            # Untracked, and named by no ignore rule, as Finder writes one into each folder it opens; Finder's header
+            # is written out rather than taken from ds_store.
+            finders = b"\x00\x00\x00\x01Bud1" + b"\x00" * 16
+            (checkout / ".DS_Store").write_bytes(finders)
+            (checkout / "tools" / ".DS_Store").write_bytes(finders)
+            write_fixture_tree(checkout, {"own/.DS_Store": "my own notes\n"})
+            listed = sorted(path.relative_to(checkout).as_posix() for path in repository_paths(checkout))
+            self.assertEqual(["own/.DS_Store", "tool.py", "tools/inner.py"], listed)
+            self.assertEqual(["own/.DS_Store"], untracked_paths(checkout))
+
     def test_a_tracked_sidecar_is_listed_so_every_policy_reads_what_the_commit_holds(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             checkout = Path(temporary)

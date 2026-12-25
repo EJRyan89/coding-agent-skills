@@ -15,19 +15,22 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
-import re
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import argparse
+import re
+from dataclasses import dataclass
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import file_presence
 import git_worktrees
-from console import run_main
 from flat_text import flat_text, reason_line
+from forms_considered import TITLE_TYPES
 from git_client import GitClient, GitError, GitResult, failure_message, output_line, output_lines
 
 from deployer import platform_support
@@ -36,10 +39,8 @@ MAIN = "main"
 # Where Claude Code's EnterWorktree and the desktop app create session worktrees; ignored by the hub's .gitignore.
 WORKTREES = Path(".claude") / "worktrees"
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-# The pull request title types. A branch whose kind is one of them holds its pull request's title to that type, which
-# validation's title check reads from here.
-TITLE_TYPES = ("feat", "fix", "docs", "test", "refactor", "chore", "ci", "build")
-# The kinds new accepts: a title type, or an investigation's, which may produce no commits and so no pull request.
+# The kinds new accepts: a pull request title type, to which validation's title check holds the pull request of a branch
+# whose kind is one, or an investigation's, which may produce no commits and so no pull request.
 INVESTIGATION = "inv"
 KINDS = (*TITLE_TYPES, INVESTIGATION)
 # What list shows for an ahead or behind count git could not take.

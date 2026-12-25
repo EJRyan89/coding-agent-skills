@@ -722,6 +722,23 @@ class FixtureChangeTests(unittest.TestCase):
         self.assertNotIn("._doc.md", diff)
         self.assertNotIn("._docs", diff)
 
+    def test_a_ds_store_finder_wrote_is_left_out_of_a_tree_and_any_other_kept(self) -> None:
+        # Finder's header, written out rather than taken from ds_store, as Finder writes one into each folder it opens.
+        finders = b"\x00\x00\x00\x01Bud1" + b"\x00" * 16
+        tree = self.root / "tree"
+        write_tree(
+            tree,
+            {
+                "doc.md": b"new\n",
+                ".DS_Store": finders,
+                "docs/guide.md": b"guide\n",
+                "docs/.DS_Store": finders,
+                "notes/.DS_Store": b"my own notes, long enough to hold a header\n",
+            },
+        )
+        files = review_canary._tree_files(tree)
+        self.assertEqual(["doc.md", "docs/guide.md", "notes/.DS_Store"], [relative for relative, _ in files])
+
     def test_a_dot_underscore_file_whose_header_cannot_be_read_stays_and_its_read_refuses_the_fixture(self) -> None:
         tree = self.root / "tree"
         write_tree(tree, {"doc.md": b"new\n", "._doc.md": APPLE_DOUBLE, "._alone.md": APPLE_DOUBLE})

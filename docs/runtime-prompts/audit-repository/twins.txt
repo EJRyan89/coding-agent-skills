@@ -1,0 +1,69 @@
+# Twin sweep
+
+Sweep this repository read-only: do not edit, commit, deploy, or open issues. Report what you find.
+
+Each fix below merged between `"v1.1.0"` (<base-commit>) and <head-commit>. For each, read its diff and name the construct it corrected, then find the same construct still uncorrected at HEAD: the lines listed are where its removed lines still stand, a start and not the whole search. Search also for its other forms: the other callers of the same reader or writer, the same call with other names, and its twin in the other shell or runtime, as the Search for of its pattern in `docs/lessons.md` says.
+
+A fix read with `git diff` landed in a merge train: its commit is its pull request's reviewed head, which is no commit of main's, and the train's own commit holds the other pull requests it landed too.
+
+A twin is a site that does what the fix stopped doing. A site is not a twin when a `*_ALLOWED` table sanctions it beside the code, when a validation policy under `tests/validation/` already holds it, when a regression suite holds it as the case the fix refuses, or when the fix itself, or a later one, keeps it.
+
+Each path and ref in this brief is a JSON string in code formatting: unquote it before you use it, and quote it again for the shell.
+
+## Fixes
+
+### 0000000 (#1)
+
+Title: `"fix(deployer): refuse a link in a skill's folder"`
+
+Read it whole with `git show 0000000000000000000000000000000000000000`.
+
+Lines it removed, the construct as it stood:
+
+- `"if path.is_symlink():"`
+
+Lines HEAD still holds that contain one of them:
+
+- `"deployer/plan.py:12"`: `"    if path.is_symlink():"`
+
+### 1111111 (#2)
+
+Title: `"fix(deployer): refuse a link in a skill's folder"`
+
+Read it whole with `git diff 2222222222222222222222222222222222222222 1111111111111111111111111111111111111111`.
+
+Lines it removed, the construct as it stood:
+
+- `"if path.is_symlink():"`
+
+Lines HEAD still holds that contain one of them:
+
+- `"deployer/plan.py:12"`: `"    if path.is_symlink():"`
+
+## Mechanisms
+
+Group the twins by pattern, and for each pattern propose the one mechanism that would stop it recurring:
+
+- **helper**: a shared helper every site calls, so the construct has one home.
+- **policy**: a validation policy under tests/validation/ that refuses the construct.
+- **corpus**: a corpus case, a fixture every reader or writer of its kind is run against.
+
+## Report
+
+Report these sections in this order:
+
+- **Twins**: each twin confirmed against the fix's diff and the twin's line, as the TEMPLATE fields.
+- **Patterns**: each pattern the twins share: its name, its twins, the docs/lessons.md pattern it is an instance of or new, and the MECHANISM that would stop it recurring, with where it would live.
+- **Dismissed**: each hit that is not a twin, and why: sanctioned, held by a policy, already fixed, or unrelated.
+- **Coverage**: each fix: the construct named and searched, or why not.
+
+Give each twin these fields:
+
+- **fix**: the fix's commit and pull request.
+- **location**: path:line of the twin, with forward slashes.
+- **evidence**: the line the fix corrected and the twin's line, both quoted.
+- **introduced**: for a bug, the commit and pull request that wrote the line, from git log -S or -G or git blame, the first release tag holding it, and whether that pull request was a fix; for drift against an outside page, the upstream change that made it stale; or predates <tag> or unknown, naming what was searched; then a bug's origin label: hardening when only a crafted input or an injected fault triggers it, otherwise regression when that change is in the release under way or the last release tagged and latent when older, predates <tag> included, and no label for unknown; none for another template.
+- **pattern**: the pattern it is an instance of, by the name the Patterns section gives it.
+- **severity**: defect (a user can hit it), drift (a statement and the code part ways), or polish.
+- **title**: a one-line issue title.
+- **template**: bug, documentation, or enhancement; a trust-boundary twin is a bug before 1.0.0 and an advisory from it.

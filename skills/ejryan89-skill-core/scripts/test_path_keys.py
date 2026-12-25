@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import ntpath
 import os
 import stat
 import subprocess
@@ -18,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import path_keys
 from path_containment import within
-from path_keys import folds_case, name_key, path_key, same_parts
+from path_keys import folds_case, name_key, name_matches, path_key, same_parts
 
 
 def link_folder(target: Path, link: Path) -> None:
@@ -452,6 +453,49 @@ class SamePartsTests(KeyedTestCase):
         dotted = PurePath(self.root / "a" / ".." / "b").parts
         self.assertFalse(same_parts(dotted, PurePath(self.root / "b").parts))
         self.assertFalse(same_parts(PurePath(self.root).parts, PurePath(self.root / "b").parts))
+
+
+class NameMatchesTests(KeyedTestCase):
+    def test_a_folding_directory_matches_a_pattern_in_any_case_whatever_the_platform(self) -> None:
+        with self.answers({self.root: True}):
+            self.assertTrue(name_matches("Notes.MD", "*.md", self.root))
+            self.assertTrue(name_matches("Tool.csproj", "*.CSPROJ", self.root))
+            self.assertTrue(name_matches("Guide.md", "[a-z]uide.md", self.root))
+            self.assertTrue(name_matches("guide.md", "[A-Z]uide.md", self.root))
+            self.assertFalse(name_matches("Notes.md", "*.txt", self.root))
+
+    def test_a_case_sensitive_directory_matches_a_pattern_as_written_whatever_the_platform(self) -> None:
+        # Windows' path case is os.path.normcase there, which folds every name; ntpath's stands for it, so a match
+        # that followed the platform's case rule fails here on any platform.
+        for normcase in (os.path.normcase, ntpath.normcase):
+            with (
+                self.subTest(normcase=normcase.__module__),
+                mock.patch.object(os.path, "normcase", normcase),
+                self.answers({self.root: False}),
+            ):
+                self.assertFalse(name_matches("Notes.MD", "*.md", self.root))
+                self.assertFalse(name_matches("Guide.md", "[a-z]uide.md", self.root))
+                self.assertTrue(name_matches("Notes.md", "*.md", self.root))
+                self.assertTrue(name_matches("Guide.md", "[A-Z]uide.md", self.root))
+
+    def test_a_folding_directory_folds_one_letter_to_one_as_its_names_compare(self) -> None:
+        # NTFS keeps Stra\u00dfe and Strasse apart, and the theta symbol apart from theta, so a match does too.
+        with self.answers({self.root: True}):
+            self.assertFalse(name_matches("Stra\u00dfe.md", "strasse.*", self.root))
+            self.assertTrue(name_matches("STRA\u00dfE.md", "stra\u00dfe.*", self.root))
+            self.assertFalse(name_matches("\u03f4.md", "\u03b8.*", self.root))
+
+    def test_two_normalization_forms_of_a_name_match_on_every_file_system(self) -> None:
+        for folds in (True, False):
+            with self.subTest(folds=folds), self.answers({self.root: folds}):
+                self.assertTrue(name_matches("cafe\u0301.md", "caf\u00e9.*", self.root))
+                self.assertTrue(name_matches("caf\u00e9.md", "cafe\u0301.*", self.root))
+
+    def test_the_directory_s_own_file_system_answers(self) -> None:
+        # The temporary directory is on NTFS on Windows, which folds, on a case-sensitive file system on Linux, and on
+        # APFS on macOS, which folds by default but may be formatted case-sensitive: the match follows the file system.
+        folds = measured_folds(self.root)
+        self.assertEqual(folds, name_matches("Notes.MD", "*.md", self.root))
 
 
 class FoldsCaseTests(KeyedTestCase):

@@ -52,6 +52,7 @@ from git_client import (
     GLOBAL_VALUE_OPTIONS,
     GREP_VALUED_LONG,
     GREP_VALUED_SHORT,
+    dashed_subcommand,
 )
 from github_client import LIMIT_OPTIONS
 from job_pool import UNSPLIT_SUITE_WEIGHT, Job
@@ -62,9 +63,12 @@ from runtime_support import names_git
 from text_lines import text_lines
 from toolchain import find_mypy, find_ruff, mypy_job, ruff_job
 from type_check_roots import (
+    MYPY_PATH_PREFIX,
     PLATFORM_VARIABLE,
     PYPROJECT,
     TYPE_CHECK_ROOTS,
+    MypyPathRefused,
+    mypy_path_folders,
     shared_job_name,
     skill_job_name,
     strict_job_name,
@@ -147,7 +151,7 @@ FORMAT_ROOTS = ("deployer", "tools", "tests", "skills", ".claude/skills", "deplo
 NOQA = re.compile(r"#\s*noqa\b", re.IGNORECASE)
 NOQA_WITH_REASON = re.compile(r"#\s*noqa:\s*[A-Z]+[0-9]+(?:\s*,\s*[A-Z]+[0-9]+)*\s+-\s+\S")
 # The codes a noqa comment names, separated by commas or spaces as ruff reads them.
-NOQA_CODES = re.compile(r"#\s*noqa:\s*((?:[A-Z]+[0-9]+[\s,]*)+)", re.IGNORECASE)
+NOQA_CODES = re.compile(r"#\s*noqa:\s*((?:(?a:[A-Z]+)[0-9]+[\s,]*)+)", re.IGNORECASE)
 # Function complexity and length take no noqa: a function over either ceiling is split instead.
 CEILING_CODES = frozenset({"C901", "PLR0915"})
 # The areas mypy checks in strict mode, which pyproject.toml's [tool.validation] mypy-strict lists. Every type-check
@@ -435,10 +439,11 @@ def mypy_path_problems(root: Path, files: list[Path]) -> list[str]:
     scripts/ whose modules import a module beside them by its bare name, as the deployer suites import harness. A
     skill's scripts/ is checked from inside it, where such imports already resolve.
     """
-    configuration = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    configured = configuration.get("tool", {}).get("mypy", {}).get("mypy_path", [])
-    if not isinstance(configured, list):
-        return ["pyproject.toml: [tool.mypy] mypy_path must be a list"]
+    try:
+        folders = mypy_path_folders(root / PYPROJECT)
+    except MypyPathRefused as refused:
+        return [f"{PYPROJECT}: {refused}"]
+    configured = [f"{MYPY_PATH_PREFIX}{folder}" for folder in folders or []]
     expected: dict[str, str] = {}
     unreadable: list[str] = []
     skill_scripts = set(skill_script_directories(root))
@@ -498,7 +503,8 @@ def strict_area_problems(root: Path, pinned: tuple[str, ...] = STRICT_TYPE_CHECK
 
 
 # The Python whose universal claims the policies below hold: every non-test module under these folders and these files,
-# the policies and their runner among them. claim_omissions states why the rest of the formatted Python is left out.
+# the policies among them, and each validation program directly under VALIDATION_PROGRAMS, such as the runner, which
+# claim_roots adds. claim_omissions states why the rest of the formatted Python is left out.
 CLAIM_ROOTS = (
     "skills",
     "deployer",
@@ -506,17 +512,33 @@ CLAIM_ROOTS = (
     "tools",
     ".claude/skills",
     "tests/validation",
-    "tests/run_validation.py",
     "conftest.py",
 )
+# The folder whose own modules, not those below it, are the programs Validation runs, tests/run_validation.py and the
+# known-failure job's among them.
+VALIDATION_PROGRAMS = "tests"
+
+
+def is_validation_program(name: str) -> bool:
+    """Whether the repository path `name` is a program Validation runs: a non-test Python module directly under
+    VALIDATION_PROGRAMS."""
+    path = PurePosixPath(name)
+    return path.suffix == ".py" and path.parent.as_posix() == VALIDATION_PROGRAMS and not is_test_script(path)
+
+
+def claim_roots(root: Path, files: list[Path]) -> tuple[str, ...]:
+    """CLAIM_ROOTS and each validation program among files."""
+    names = [path.relative_to(root).as_posix() for path in files]
+    return (*CLAIM_ROOTS, *sorted(name for name in names if is_validation_program(name)))
 
 
 def claim_files(root: Path, files: list[Path]) -> list[Path]:
-    """The non-test Python modules under CLAIM_ROOTS among files, in path order."""
+    """The non-test Python modules claim_roots names among files, in path order."""
+    roots = claim_roots(root, files)
     found = [
         path
         for path in files
-        if path.suffix == ".py" and not is_test_script(path) and under(path.relative_to(root).as_posix(), CLAIM_ROOTS)
+        if path.suffix == ".py" and not is_test_script(path) and under(path.relative_to(root).as_posix(), roots)
     ]
     return sorted(found, key=lambda path: path_order(path.relative_to(root)))
 
@@ -979,6 +1001,10 @@ def resolve_problems(root: Path, files: list[Path]) -> list[str]:
 # predicate is a method of that name on any receiver, or a path module's function or os.access through the module's
 # imports.
 #
+# tree_reader.TreeReader's present, folder, there, and occupied, on any receiver, and atomic_file's
+# present_when_replaced, through the module's imports, are read as the file_presence tests they wrap, is_present,
+# is_directory, is_there, is_occupied, and is_present, in each rule below.
+#
 # file_presence's is_present and is_directory given other_is_absent=True, or given it through a `**` that may hold it,
 # read something of another kind as nothing there, which a reader that passes over other kinds asks for, and a refusal
 # on their False names that kind as missing, where file_presence.refusal_reason and require name each cause. So the
@@ -1069,6 +1095,20 @@ OTHER_IS_ABSENT_TESTS = frozenset({"file_presence.is_present", "file_presence.is
 # The file_presence tests that find something at a path when true, so a refusal that also needs one to be true
 # reaches no path with nothing there.
 THERE_TESTS = frozenset({"file_presence.is_occupied", "file_presence.is_there"})
+# tree_reader.TreeReader's presence tests, each read as the file_presence test it wraps on a judged path, on any
+# receiver: a reader is handed from module to module, so neither the receiver's name nor the module's imports say what
+# it is, and another object's method of one of these names is read as a presence test, which fails closed.
+# missing_reason and require name each cause, as file_presence.refusal_reason and require do, so neither is one.
+READER_PRESENCE_TESTS = {
+    "present": "file_presence.is_present",
+    "folder": "file_presence.is_directory",
+    "there": "file_presence.is_there",
+    "occupied": "file_presence.is_occupied",
+}
+# atomic_file's present_when_replaced is file_presence.is_present, other_is_absent included, of a path another process
+# replaces, which waits out only a name the replace hides for a moment and raises as is_present raises, so it is read as
+# that test in each rule below.
+WRAPPED_PRESENCE_TESTS = {"atomic_file.present_when_replaced": "file_presence.is_present"}
 PRESENCE_HOMES = frozenset({"skills/ejryan89-skill-core/scripts/file_presence.py", LINK_PROBE})
 PRESENCE_ALLOWANCE = "PRESENCE_ALLOWED"
 # The listings that match nothing in a folder they cannot list: a path's glob and rglob, and the glob module's.
@@ -1104,6 +1144,16 @@ COMPREHENSIONS = (ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp)
 Comprehension = ast.GeneratorExp | ast.ListComp | ast.SetComp | ast.DictComp
 # The nodes whose bodies are a scope of their own, where a branch's guards stop.
 SCOPE_NODES = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+
+
+def presence_test_name(function: ast.expr, aliases: dict[str, str]) -> str:
+    """The name the presence policy reads a called function by: a TreeReader presence test's method, on any receiver,
+    and a function of WRAPPED_PRESENCE_TESTS through the module's imports, as the file_presence test it wraps, and any
+    other function by its qualified name."""
+    if isinstance(function, ast.Attribute) and function.attr in READER_PRESENCE_TESTS:
+        return READER_PRESENCE_TESTS[function.attr]
+    named = qualified_name(function, aliases)
+    return WRAPPED_PRESENCE_TESTS.get(named, named)
 
 
 def _presence_predicate(node: ast.expr, aliases: dict[str, str]) -> str | None:
@@ -1274,7 +1324,7 @@ class _PresenceReader:
         """The file_presence test a call is when it is given other_is_absent as anything but False, or None."""
         if not isinstance(node, ast.Call):
             return None
-        named = qualified_name(node.func, self.aliases)
+        named = presence_test_name(node.func, self.aliases)
         if named in OTHER_IS_ABSENT_TESTS and _flag_given(call_argument(node, None, "other_is_absent")):
             return f"{named}(other_is_absent=True)"
         return None
@@ -1416,7 +1466,7 @@ class _PresenceReader:
         if (
             truth
             and isinstance(test, ast.Call)
-            and qualified_name(test.func, self.aliases) in THERE_TESTS
+            and presence_test_name(test.func, self.aliases) in THERE_TESTS
             and (path := call_argument(test, 0, "path")) is not None
         ):
             return {ast.dump(path)}
@@ -2052,9 +2102,13 @@ def _raising_ifs(tree: ast.Module, parents: dict[int, ast.AST]) -> frozenset[int
 
 
 # The calls that stat, list, or read a path, whose OSError a handler may read as nothing there: a path's stat, lstat,
-# listings, and reads, os's, call_tables' plain file openers, and file_presence's own readers, besides the presence
+# listings, and reads, os's, call_tables' plain file openers, file_presence's own readers, and tree_reader.TreeReader's
+# reads and the methods that judge a path, which raise TreeRefused, an OSError, for one it refuses, on any receiver as
+# its presence tests are, and its search on a receiver the module binds to a TreeReader, besides the presence
 # predicates. A read fails for a path it cannot stat as a stat does, so a handler that answers its failure with nothing
-# reads that path as empty.
+# reads that path as empty. A stated limit: a call is read only where the try or the suppress makes it, so a method
+# handed on uncalled, as `map(reader.text, ps)`, or looked up by name, as `getattr(reader, "text")(p)`, is not read; no
+# repository code writes either around a handler.
 STATTING_METHODS = frozenset(
     {"stat", "lstat", "iterdir", "scandir", "listdir", "glob", "rglob", "read_text", "read_bytes", "open"}
 )
@@ -2074,7 +2128,14 @@ STATTING_FUNCTIONS = frozenset(
     }
     | PLAIN_FILE_OPENERS
 )
-FILE_PRESENCE_READERS = frozenset({"is_present", "is_directory", "is_there", "is_occupied", "matching"})
+FILE_PRESENCE_READERS = frozenset({"is_present", "is_directory", "is_there", "is_occupied", "matching", "listed"})
+READER_READS = frozenset(
+    {"status", "read_only", "contents", "text", "listing", "is_link", "opens_as", "judged", "climb"}
+)
+# TreeReader's search, which raises TreeRefused, an OSError, for a top it refuses, is read only on a receiver the module
+# binds to a TreeReader, as `_TreeReaders` reads one, since a compiled pattern's search shares its name.
+READER_SEARCH = "search"
+TREE_READER_CLASS = "tree_reader.TreeReader"
 # The exceptions whose handler takes a failed stat or listing, beyond "not found": OSError, its aliases and the
 # subclass a denied stat raises, and the classes above it.
 SWALLOWING_ERRORS = frozenset(
@@ -2082,7 +2143,75 @@ SWALLOWING_ERRORS = frozenset(
 )
 
 
-def _stats_or_lists(body: Sequence[ast.AST], aliases: dict[str, str]) -> str | None:
+@dataclass(frozen=True)
+class _TreeReaders:
+    """What a module binds to a tree_reader.TreeReader, through its imports: each name assigned a call of one, annotated
+    as one, or a parameter annotated as one, and each attribute name an instance is assigned one or a class annotates
+    as one. A stated limit: a receiver bound otherwise, as a function's result or an element of a container, is not
+    read, so a search on it is passed by; no repository code calls search on one."""
+
+    aliases: dict[str, str] = field(default_factory=dict)
+    names: frozenset[str] = frozenset()
+    attributes: frozenset[str] = frozenset()
+
+    @classmethod
+    def of(cls, tree: ast.Module, aliases: dict[str, str]) -> _TreeReaders:
+        made = cls(aliases)
+        names: set[str] = set()
+        attributes: set[str] = set()
+        for node in ast.walk(tree):
+            targets: list[ast.expr] = []
+            if isinstance(node, ast.Assign) and made.constructed(node.value):
+                targets = node.targets
+            elif isinstance(node, ast.AnnAssign) and (made.annotated(node.annotation) or made.constructed(node.value)):
+                targets = [node.target]
+            elif isinstance(node, ast.arg) and node.annotation is not None and made.annotated(node.annotation):
+                names.add(node.arg)
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    names.add(target.id)
+                elif isinstance(target, ast.Attribute):
+                    attributes.add(target.attr)
+        # A name a class body annotates or assigns so, such as a dataclass field, is an attribute of its instances.
+        attributes |= {
+            statement.target.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ClassDef)
+            for statement in node.body
+            if isinstance(statement, ast.AnnAssign)
+            and isinstance(statement.target, ast.Name)
+            and (made.annotated(statement.annotation) or made.constructed(statement.value))
+        }
+        return cls(aliases, frozenset(names), frozenset(attributes))
+
+    def constructed(self, node: ast.expr | None) -> bool:
+        """Whether an expression is a call of TreeReader."""
+        return isinstance(node, ast.Call) and qualified_name(node.func, self.aliases) == TREE_READER_CLASS
+
+    def annotated(self, annotation: ast.expr) -> bool:
+        """Whether an annotation names TreeReader, alone, in a union, or in a subscript, by name or in quotes."""
+        for part in ast.walk(annotation):
+            if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                try:
+                    quoted = python_reader.parse_expression(part.value.strip()).body
+                except python_reader.CONTENT_ERRORS:
+                    continue
+                if self.annotated(quoted):
+                    return True
+            elif isinstance(part, ast.Name | ast.Attribute) and qualified_name(part, self.aliases) == TREE_READER_CLASS:
+                return True
+        return False
+
+    def holds(self, node: ast.expr) -> bool:
+        """Whether a receiver is a TreeReader: one made in place, or a name or an attribute bound to one."""
+        if isinstance(node, ast.Name):
+            return node.id in self.names
+        if isinstance(node, ast.Attribute):
+            return node.attr in self.attributes
+        return self.constructed(node)
+
+
+def _stats_or_lists(body: Sequence[ast.AST], aliases: dict[str, str], readers: _TreeReaders) -> str | None:
     """The first call in a block, or in the expressions given, outside a function it defines, that stats, lists, or
     reads a path, by its name, or None."""
     pending: list[ast.AST] = list(body)
@@ -2091,9 +2220,11 @@ def _stats_or_lists(body: Sequence[ast.AST], aliases: dict[str, str]) -> str | N
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
             continue
         if isinstance(node, ast.Call):
-            named = qualified_name(node.func, aliases)
+            named = presence_test_name(node.func, aliases)
             method = node.func.attr if isinstance(node.func, ast.Attribute) else ""
-            if method in STATTING_METHODS | PRESENCE_PREDICATES:
+            if method in STATTING_METHODS | PRESENCE_PREDICATES | READER_READS:
+                return method
+            if isinstance(node.func, ast.Attribute) and method == READER_SEARCH and readers.holds(node.func.value):
                 return method
             if named in STATTING_FUNCTIONS | PRESENCE_FUNCTIONS:
                 return named
@@ -2177,7 +2308,8 @@ def _returned_names(tree: ast.Module) -> dict[int, frozenset[str]]:
 class _Handlers:
     """What a module's handlers are read with: its imports, the global names it declares, the module's names bound
     only to a tuple, the tries whose handler that only logs answers nothing, the names each function returns, the
-    names each try's function reads, each node's parent, and the module's top-level bindings of each name."""
+    names each try's function reads, each node's parent, the module's top-level bindings of each name, and what it binds
+    to a TreeReader."""
 
     aliases: dict[str, str]
     declared: frozenset[str]
@@ -2187,6 +2319,7 @@ class _Handlers:
     read: Mapping[int, frozenset[str]]
     parents: Mapping[int, ast.AST] = field(default_factory=dict)
     module_values: Mapping[str, list[ast.expr | None]] = field(default_factory=dict)
+    readers: _TreeReaders = field(default_factory=_TreeReaders)
 
     def suppress(
         self,
@@ -2251,7 +2384,7 @@ def _handled_answer(
     passes or logs where the try goes on to an empty return or its function's end, one that binds an empty value to a
     name its function returns, or a contextlib.suppress of it."""
     aliases = handlers.aliases
-    if isinstance(node, (ast.Try, ast.TryStar)) and (call := _stats_or_lists(node.body, aliases)):
+    if isinstance(node, (ast.Try, ast.TryStar)) and (call := _stats_or_lists(node.body, aliases, handlers.readers)):
         empty_names = _empty_before(node, bindings)
         for handler in node.handlers:
             if not _swallows(handler.type, aliases, handlers.tuples):
@@ -2273,7 +2406,7 @@ def _handled_answer(
             # does, as well as its body's.
             later = [later.context_expr for later in node.items[index + 1 :]]
             if handlers.suppress(item.context_expr, [bindings, *enclosing]) and (
-                call := _stats_or_lists([*later, *node.body], aliases)
+                call := _stats_or_lists([*later, *node.body], aliases, handlers.readers)
             ):
                 return (
                     f"suppresses {call}'s OSError, which reads a path it cannot stat, list, or read as nothing there; "
@@ -2285,7 +2418,7 @@ def _handled_answer(
         (entered := _stack_entry(node, aliases)) is not None
         and handlers.suppress(entered[1], [bindings, *enclosing])
         and (rest := _rest_of_holding_with(node, _stack_spellings(entered[0], bindings), handlers.parents)) is not None
-        and (call := _stats_or_lists(rest, aliases))
+        and (call := _stats_or_lists(rest, aliases, handlers.readers))
     ):
         return (
             f"suppresses {call}'s OSError through an ExitStack, which reads a path it cannot stat, list, or read as "
@@ -2486,6 +2619,7 @@ def _presence_answers(tree: ast.Module, aliases: dict[str, str]) -> Iterator[tup
         _read_names(tree),
         parents,
         _presence_module_values(tree, parents, bindings),
+        _TreeReaders.of(tree, aliases),
     )
     readers: dict[str, _PresenceReader] = {}
     classes = {scope for node, scope in scoped_nodes(tree.body) if isinstance(node, ast.ClassDef)}
@@ -4059,13 +4193,18 @@ def ctypes_declaration_problems(root: Path, files: list[Path]) -> list[str]:
 # A process runner returns a result whose exit status its caller must judge, so a call of one is never a bare
 # expression statement, which would read a failure as success. The runners are ejryan89-skill-core's run_bounded, the
 # deployer's run_tool, validation's program_output, and GitClient.run; GitClient.output and every GitHubClient
-# method raise on a failure, so they are not among them. A call that is deliberately fire-and-forget states why in a
-# module-level RESULT_DISCARD_ALLOWED = {scope: reason}.
+# method raise on a failure, so they are not among them. A diff reader returns the files it read and the paths it
+# refused, which the pull request's author chose, so a caller that drops the second reads a refused change as none. A
+# result deliberately dropped states why in a module-level RESULT_DISCARD_ALLOWED = {scope: reason}. A stated limit: the
+# drops read are a bare call, a tuple of two names whose second opens with `_`, and index 0 of the call. A list target,
+# a starred name, a chained assignment, a result held whole under one name, and refused paths bound to a name nothing
+# reads are not.
 RESULT_RUNNERS = (
     "bounded_process.run_bounded",
     "platform_support.run_tool",
     "job_pool.program_output",
 )
+DIFF_READERS = ("unified_diff.read_files", "conditions.read_files")
 RESULT_CLIENT = "git_client.GitClient"
 RESULT_CLIENT_METHOD = "run"
 RESULT_DISCARD_ALLOWANCE = "RESULT_DISCARD_ALLOWED"
@@ -4206,9 +4345,23 @@ def _discarded_runner(call: ast.Call, resolver: CallableResolver, clients: _GitC
     return None
 
 
+def _dropped_refusals(node: ast.AST, resolver: CallableResolver) -> str | None:
+    """The diff reader whose refused paths `node` drops: called bare, unpacked into a second name that opens with `_`,
+    or read at index 0; None for any other node."""
+    match node:
+        case ast.Assign(targets=[ast.Tuple(elts=[_, ast.Name(id=second)])], value=ast.Call() as call):
+            dropped = second.startswith("_")
+        case ast.Expr(value=ast.Call() as call) | ast.Subscript(value=ast.Call() as call, slice=ast.Constant(value=0)):
+            dropped = True
+        case _:
+            return None
+    called = resolver.name(call.func)
+    return next((reader for reader in DIFF_READERS if dropped and resolves_to(called, reader)), None)
+
+
 def discarded_result_problems(root: Path, files: list[Path]) -> list[str]:
-    """Each expression statement that discards a process runner's result, which no RESULT_DISCARD_ALLOWED entry
-    sanctions."""
+    """Each expression statement that discards a process runner's result, and each drop of a diff reader's refused
+    paths, which no RESULT_DISCARD_ALLOWED entry sanctions."""
     problems: list[str] = []
     trees = [(name, tree) for _, name, tree in python_trees(claim_files(root, files), root, problems)]
     classes = git_client_classes(trees)
@@ -4226,6 +4379,16 @@ def discarded_result_problems(root: Path, files: list[Path]) -> list[str]:
             if isinstance(node, ast.Expr)
             and isinstance(node.value, ast.Call)
             and (runner := _discarded_runner(node.value, resolver, clients))
+        ]
+        found += [
+            (
+                node.lineno,
+                scope,
+                f"drops the paths {reader} refused, which the caller must report; read them, or state why in "
+                f"{RESULT_DISCARD_ALLOWANCE}",
+            )
+            for node, scope in scoped_nodes(tree.body)
+            if isinstance(node, ast.stmt | ast.expr) and (reader := _dropped_refusals(node, resolver))
         ]
         problems += sanctioned_problems(name, tree, RESULT_DISCARD_ALLOWANCE, found)
     return problems
@@ -4627,7 +4790,10 @@ GIT_SEPARATOR_ALLOWANCE = "GIT_SEPARATOR_ALLOWED"
 DIFF_NAME_OPTIONS = frozenset({"--name-only", "--name-status", "--raw", "--numstat"})
 # Each subcommand that lists names, with the options that make it list them; none means it always does, as the
 # plumbing diffs print raw output unless told otherwise, and grep, check-ignore, and check-attr print each path they
-# match. An option counts alone or with a value after =, as --porcelain=v2.
+# match. An option counts alone or with a value after =, as --porcelain=v2, and so does a long option that abbreviates
+# it, as --porc, and a bundle of short options that holds it, as -sb, since git reads each as the option. An option
+# known only at run time, as a starred value, is not read as one that lists names, a stated limit no repository code
+# meets.
 GIT_NAME_LISTINGS: dict[str, frozenset[str]] = {
     "check-attr": frozenset(),
     "check-ignore": frozenset(),
@@ -4797,8 +4963,12 @@ def _literal(node: ast.expr) -> object:
 def _git_words(elements: Sequence[ast.expr]) -> tuple[str, list[str | None]] | None:
     """The git subcommand a sequence of arguments starts, and every word after it, None for one known only at run
     time, or None when it starts none: the first string that is not git itself, an option of git's own, or that
-    option's value."""
+    option's value; or, for a first string that names git's dashed program, as git-ls-files, the subcommand git runs
+    it as, with none of git's own options before it. Both are read only as written, a stated limit no repository
+    code meets: a path to either or a name ending .exe, as /usr/bin/git or git-ls-files.exe, is taken for the
+    subcommand, a dashed one as its name with .exe, so it names no listing."""
     strings = [(element.value if isinstance(element, ast.Constant) else None) for element in elements]
+    first = next((place for place, value in enumerate(strings) if isinstance(value, str)), None)
     index = 0
     while index < len(strings):
         value = strings[index]
@@ -4806,7 +4976,8 @@ def _git_words(elements: Sequence[ast.expr]) -> tuple[str, list[str | None]] | N
             index += 2
             continue
         if isinstance(value, str) and value != "git" and not value.startswith("-"):
-            return value, [later if isinstance(later, str) else None for later in strings[index + 1 :]]
+            dashed = dashed_subcommand(value) if index == first else None
+            return dashed or value, [later if isinstance(later, str) else None for later in strings[index + 1 :]]
         index += 1
     return None
 
@@ -4949,7 +5120,24 @@ def _lists_names(command: str, options: list[str], silent: bool) -> bool:
     listing = GIT_NAME_LISTINGS.get(command)
     if listing is None or silent or (command in GIT_ARGUMENT_LISTINGS and not options):
         return False
-    return not listing or any(option.split("=", 1)[0] in listing for option in options)
+    return not listing or any(_may_name_listing(option, listing) for option in options)
+
+
+def _may_name_listing(option: str, listing: frozenset[str]) -> bool:
+    """Whether git may read a word as one of a listing's options: the option, alone or with a value after =, a long
+    option that abbreviates one, as `--porc` does `--porcelain`, or a bundle of short options that holds one, as `-sb`
+    holds `-s`. An option known only at run time is not read as one; in a call that lists names, _read_listing stops
+    at it."""
+    name = option.split("=", 1)[0]
+    if name in listing:
+        return True
+    if name.startswith("--"):
+        return len(name) > len("--") and any(known.startswith(name) for known in listing)
+    return (
+        name.startswith("-")
+        and len(name) > len("-s")
+        and any(len(known) == len("-s") and known[1] in name[1:] for known in listing)
+    )
 
 
 def _format_joint(text: str) -> str | None:
@@ -5135,12 +5323,20 @@ class _GitOutputs:
             else:
                 elements.append(argument)
         started = _git_words(elements)
-        # A call names git by its function, or by its first argument: the literal "git", or a name or attribute that
-        # says git, such as `run_tool([git, "--exec-path"])` given the path the locator found.
+        # A call names git by its function, or by its first argument: the literal "git", only as written, or a string
+        # that opens with git's dashed prefix, as "git-ls-files", whatever follows it, as "git-update-ref.exe", or a
+        # name or attribute that says git, such as `run_tool([git, "--exec-path"])` given the path the locator found. A
+        # path to git or to a dashed program, or "git.exe", is a stated limit no repository code meets: it names git
+        # only through the call's function.
         first = elements[0] if elements else None
+        literal = _literal(first) if first is not None else None
         named = names_git(node.func) or (
             first is not None
-            and (_literal(first) == "git" or (isinstance(first, ast.Name | ast.Attribute) and names_git(first)))
+            and (
+                literal == "git"
+                or (isinstance(literal, str) and dashed_subcommand(literal) is not None)
+                or (isinstance(first, ast.Name | ast.Attribute) and names_git(first))
+            )
         )
         if started is None:
             # A git call whose subcommand its arguments name only at run time, whatever their shape, as
@@ -5214,9 +5410,10 @@ def git_separator_problems(root: Path, files: list[Path]) -> list[str]:
 
 # A checkout's untracked files are read through git_worktrees' changes or untracked_files, or validation_support's
 # untracked_paths in validation, each of which leaves out the AppleDouble sidecars macOS writes beside each file on a
-# FAT, exFAT, or SMB volume, which no ignore rule names, as ejryan89-skill-core's file_presence.untracked_sidecars finds
-# them. So no other module runs an `ls-files` holding --others or -o, alone or in a bundle of short flags, or a
-# `status` that lists names (--porcelain, --porcelain=<version>, --short, or -s, alone or in a bundle such as -sz)
+# FAT, exFAT, or SMB volume, and the .DS_Store Finder writes into each folder it opens, which no ignore rule names, as
+# ejryan89-skill-core's file_presence.untracked_sidecars finds them. So no other module runs an `ls-files` holding
+# --others or -o, alone or in a bundle of short flags, or a `status` that lists names (--porcelain,
+# --porcelain=<version>, --short, or -s, alone or in a bundle such as -sz)
 # with untracked files shown: the last of -u<mode>, --untracked-files=<mode>, and a bundle ending -u<mode> leaves them
 # shown unless its mode is no. A call is read as the separator policy reads one, its sequence of literal words from
 # the git subcommand on. A function that itself calls file_presence.untracked_sidecars, as a reader that runs git
@@ -5460,6 +5657,78 @@ def line_split_problems(root: Path, files: list[Path]) -> list[str]:
             and (refusal := _line_split(node, authored.get(scope, frozenset()))) is not None
         ]
         problems += sanctioned_problems(name, tree, LINE_SPLIT_ALLOWANCE, found)
+    return problems
+
+
+# A Markdown file's frontmatter is read from its text as written. frontmatter.document_lines refuses a frontmatter line
+# a lone CR ends, which Codex reads as no frontmatter, and frontmatter.parse reads through it, so text read with
+# universal newlines, which turn that CR into a line feed first, would pass a file Codex cannot load. So no module
+# hands either a read_text() given no newline or newline=None, or a name the same scope binds to one, through any
+# line-keeping method; it reads the file with frontmatter.document_text, which frontmatter.read reads it through. The
+# reader is resolved through the module's imports and aliases, as frontmatter or under another name. Text a
+# parameter, an attribute, or any other call gives is not traced to a file, as the line-split policy does not trace
+# it, nor is a name bound from a traced name through a further assignment, nor a helper of the module's own that reads
+# a file with universal newlines or normalizes its line ends, such as audit-ai-config's read_text: the forms the
+# repository wrote where it reads a frontmatter file's text, each moved onto document_text, are a read_text() handed
+# straight over, one bound to a name first, a helper of a module's own, and a parameter its caller read so. Nor are a
+# file's read_text lines that reach a delimiter walk of the module's own, which calls no reader for the policy to key
+# on, as audit-ai-config's expected shim walked text_lines(read_text(...)); their text_lines cannot reach split, which
+# takes only the DocumentLines document_lines returns, so mypy refuses that form, and text_lines of read_text is
+# otherwise a body's or a document's read, which a lone CR and a line feed break alike.
+FRONTMATTER_TEXT_READERS = frozenset({"frontmatter.document_lines", "frontmatter.parse"})
+
+
+def _universal_text(node: ast.expr) -> bool:
+    """Whether an expression is a read_text() that reads with universal newlines, given no newline or newline=None,
+    through any line-keeping method."""
+    while (
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in LINE_KEEPING_METHODS
+    ):
+        node = node.func.value
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "read_text"):
+        return False
+    newline = next((item.value for item in node.keywords if item.arg == "newline"), None)
+    return newline is None or (isinstance(newline, ast.Constant) and newline.value is None)
+
+
+def _universal_names(tree: ast.Module) -> dict[str, frozenset[str]]:
+    """Each scope's names that an assignment, an annotated assignment, or an assignment expression in it binds to a
+    read_text() that reads with universal newlines."""
+    found: dict[str, set[str]] = {}
+    for node, scope in scoped_nodes(tree.body):
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign | ast.NamedExpr) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        if _universal_text(value):
+            found.setdefault(scope, set()).update(target.id for target in targets if isinstance(target, ast.Name))
+    return {scope: frozenset(names) for scope, names in found.items()}
+
+
+def frontmatter_text_problems(root: Path, files: list[Path]) -> list[str]:
+    """Each call of frontmatter.document_lines or frontmatter.parse given text read with universal newlines: a
+    read_text() given no newline or newline=None, or a name the same scope binds to one."""
+    problems: list[str] = []
+    for _, name, tree in python_trees(claim_files(root, files), root, problems):
+        resolver = CallableResolver(tree)
+        universal = _universal_names(tree)
+        for node, scope in scoped_nodes(tree.body):
+            if not isinstance(node, ast.Call):
+                continue
+            for read in resolved_calls(node, resolver):
+                if read.name not in FRONTMATTER_TEXT_READERS or not read.args:
+                    continue
+                given = read.args[0]
+                bound = universal.get(scope, frozenset())
+                if _universal_text(given) or (isinstance(given, ast.Name) and given.id in bound):
+                    problems.append(
+                        f"{name}:{node.lineno} hands {read.name} text read_text() read with universal newlines, which "
+                        "turn a lone CR into a line feed before the reader can refuse it; read the file with "
+                        "frontmatter.document_text"
+                    )
+                    break
     return problems
 
 
@@ -8590,7 +8859,17 @@ class PythonChecksPolicies(unittest.TestCase):
             self.assertTrue(any(selected.startswith(prefix) for prefix in lint["select"]), selected)
         # A finding is fixed, or suppressed on its line with the reason beside it; no rule or file is exempt but S101
         # in the regression suites, which pytest runs and never under -O, and which no deployment ships.
-        self.assertEqual(["mccabe", "per-file-ignores", "pylint", "select"], sorted(lint))
+        self.assertEqual(["isort", "mccabe", "per-file-ignores", "pylint", "select"], sorted(lint))
+        # The one isort setting: a section above the standard library for ejryan89-skill-core's console and
+        # python_floor, so an entry point imports console, which checks the Python floor, before anything else;
+        # tests/validation/entry_point_floor.py holds the order.
+        self.assertEqual(
+            {
+                "section-order": ["future", "floor", "standard-library", "third-party", "first-party", "local-folder"],
+                "sections": {"floor": ["console", "python_floor"]},
+            },
+            lint["isort"],
+        )
         self.assertEqual(
             {
                 "tests/**/*.py": ["S101"],
@@ -8696,7 +8975,8 @@ class PythonChecksPolicies(unittest.TestCase):
 
     def test_claim_policies_read_every_module_their_rules_speak_of(self) -> None:
         modules = formatted_modules(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT))
-        self.assertEqual([], scope_problems("the claim policies", modules, CLAIM_ROOTS, claim_omissions()))
+        roots = claim_roots(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT))
+        self.assertEqual([], scope_problems("the claim policies", modules, roots, claim_omissions()))
 
     def test_json_reader_is_the_one_parse_of_json(self) -> None:
         self.assertEqual([], json_parse_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
@@ -8733,6 +9013,9 @@ class PythonChecksPolicies(unittest.TestCase):
 
     def test_text_is_split_into_lines_where_its_program_ends_one(self) -> None:
         self.assertEqual([], line_split_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
+
+    def test_frontmatter_is_read_from_text_as_written(self) -> None:
+        self.assertEqual([], frontmatter_text_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))
 
     def test_every_program_output_is_split_at_its_line_feeds_alone(self) -> None:
         self.assertEqual([], output_split_problems(REPOSITORY_ROOT, repository_files(REPOSITORY_ROOT)))

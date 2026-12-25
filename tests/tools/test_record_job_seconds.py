@@ -91,6 +91,13 @@ MACOS_SECONDS = {
     "static type check (mypy skills/ejryan89-skill-core/scripts)": 4.0,
     "skills/update-coding-agent-skills/scripts/test_update.sh": 6.0,
 }
+SLOWEST_SHARDS = {
+    "Linux": {"tests/deployer/test_render.py": 2.0},
+    "Windows": {"tests/deployer/test_render.py": 12.0},
+    "macOS": {"tests/deployer/test_render.py": 3.0},
+}
+# The table's slowest shards when no suite of a run was sharded.
+NO_SHARDS: dict[str, dict[str, float]] = {"Linux": {}, "Windows": {}, "macOS": {}}
 # The legs as the workflow named them before the Linux job joined the required check.
 OLD_LEGS = tuple(
     f"Shard {index}/4 on Python 3.11\tRun repository validation\t2026-10-09T06:17:0{index}.0000000Z "
@@ -155,12 +162,12 @@ SUCCESS = json.dumps({"workflowName": "Validation", "status": "completed", "conc
 
 
 def run_record(arguments: list[str], stub: Stub, directory: Path) -> tuple[int, str, str, Path]:
-    """Run the command with its table in directory, returning its exit code, its output, its errors, and the table."""
-    table = directory / "job_seconds.json"
+    """Run the command with directory as its checkout, returning its exit code, its output, its errors, and the
+    table."""
     output, errors = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-        code = record_job_seconds.main(arguments, client=GitHubClient(runner=stub), table=table)
-    return code, output.getvalue(), errors.getvalue(), table
+        code = record_job_seconds.main(arguments, client=GitHubClient(runner=stub), root=directory)
+    return code, output.getvalue(), errors.getvalue(), directory / record_job_seconds.TABLE_PATH
 
 
 def runs_stub(logs: dict[int, str]) -> Stub:
@@ -222,15 +229,39 @@ class ParseTests(unittest.TestCase):
                     record_job_seconds.job_seconds_from_log(log),
                 )
 
+    def test_a_sharded_suite_s_slowest_shard_is_read_on_each_platform_and_no_other_job_s(self) -> None:
+        self.assertEqual(SLOWEST_SHARDS, record_job_seconds.slowest_shards_from_log(LOG))
+        # A platform whose suites all ran whole has no shard to name, and one the log lacks is left out.
+        self.assertEqual({"Linux": {}}, record_job_seconds.slowest_shards_from_log(f"{LINUX_1}ok 5.0s tests/a.py"))
+
+    def test_a_shard_reported_twice_counts_at_its_mean_among_its_suite_s_shards(self) -> None:
+        # As in the seconds: a weekly run's second interpreter reports a shard again, and one of the two may be retried.
+        log = "\n".join(
+            [
+                f"{LEG_1}ok    4.0s tests/b.py [shard 1/3]",
+                f"{LATEST}ok    8.0s tests/b.py [shard 1/3] (retried after status 0x80000004)",
+                f"{LEG_2}ok    7.0s tests/b.py [shard 2/3]",
+                f"{LEG_3}ok    0.0s tests/b.py [shard 3/3]",
+            ]
+        )
+        self.assertEqual({"Windows": {"tests/b.py": 7.0}}, record_job_seconds.slowest_shards_from_log(log))
+
     def test_the_table_is_written_in_name_order_whatever_the_order_found(self) -> None:
         text = record_job_seconds.render_table(
             [9, 7],
-            {"Windows": {"tests/b.py": 2.0, "static lint check": 1.5, "tests/a.py": 3.0}, "Linux": {"tests/a.py": 0.5}},
+            record_job_seconds.Recorded(
+                {
+                    "Windows": {"tests/b.py": 2.0, "static lint check": 1.5, "tests/a.py": 3.0},
+                    "Linux": {"tests/a.py": 0.5},
+                },
+                {"Windows": {"tests/b.py": 1.2, "tests/a.py": 1.6}, "Linux": {}},
+            ),
         )
         self.assertEqual(
             '{\n  "runs": [\n    7,\n    9\n  ],\n  "seconds": {\n    "Linux": {\n      "tests/a.py": 0.5\n    },\n'
             '    "Windows": {\n      "static lint check": 1.5,\n      "tests/a.py": 3.0,\n      "tests/b.py": 2.0\n'
-            "    }\n  }\n}\n",
+            '    }\n  },\n  "slowest_shards": {\n    "Linux": {},\n    "Windows": {\n      "tests/a.py": 1.6,\n'
+            '      "tests/b.py": 1.2\n    }\n  }\n}\n',
             text,
         )
 
@@ -240,7 +271,9 @@ class ParseTests(unittest.TestCase):
                 self.subTest(seconds=seconds),
                 self.assertRaisesRegex(JsonWriteRefused, "^the value holds NaN or an infinity"),
             ):
-                record_job_seconds.render_table([7], {"Linux": {"tests/a.py": seconds}})
+                record_job_seconds.render_table(
+                    [7], record_job_seconds.Recorded({"Linux": {"tests/a.py": seconds}}, {})
+                )
 
     def test_only_a_leg_s_three_field_ok_line_counts(self) -> None:
         # A line with the leg and the text but no step, and a line with a step but no leg, are no leg's result.
@@ -433,7 +466,11 @@ class MainTests(unittest.TestCase):
         # The run's state is asked for by the three fields it is judged by, as gh names them.
         self.assertIn(["gh", "run", "view", "38", "--json", "workflowName,status,conclusion"], stub.commands)
         self.assertEqual(
-            {"runs": [38], "seconds": {"Linux": LINUX_SECONDS, "Windows": WINDOWS_SECONDS, "macOS": MACOS_SECONDS}},
+            {
+                "runs": [38],
+                "seconds": {"Linux": LINUX_SECONDS, "Windows": WINDOWS_SECONDS, "macOS": MACOS_SECONDS},
+                "slowest_shards": SLOWEST_SHARDS,
+            },
             json.loads(table.read_text(encoding="utf-8")),
         )
         self.assertIn(
@@ -444,13 +481,27 @@ class MainTests(unittest.TestCase):
         # Line feeds on every platform, so a rerun on another machine changes only the seconds.
         self.assertNotIn(b"\r", table.read_bytes())
 
+    @unittest.skipIf(sys.platform == "win32", "a symbolic link needs a privilege on Windows")
+    def test_a_link_at_a_folder_on_the_way_to_the_table_is_refused_and_nothing_is_written_through_it(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root, elsewhere = Path(directory.name) / "checkout", Path(directory.name) / "elsewhere"
+        (root / "tests").mkdir(parents=True)
+        elsewhere.mkdir()
+        (root / "tests" / "validation").symlink_to(elsewhere, target_is_directory=True)
+        stub = Stub({"gh run view 38 --json": SUCCESS, "gh run view 38 --log": LOG})
+        with self.assertRaisesRegex(OSError, "validation is a link, which a write of a tracked file never goes"):
+            run_record(["38"], stub, root)
+        self.assertEqual([], list(elsewhere.iterdir()))
+
     @unittest.skipIf(sys.platform == "win32", "a symbolic link to a file needs a privilege on Windows")
     def test_a_link_to_nothing_in_the_tables_place_is_replaced_and_never_followed(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         folder = Path(directory.name)
         nowhere = folder / "nowhere.json"
-        (folder / "job_seconds.json").symlink_to(nowhere)
+        (folder / record_job_seconds.TABLE_PATH).parent.mkdir(parents=True)
+        (folder / record_job_seconds.TABLE_PATH).symlink_to(nowhere)
         stub = Stub({"gh run view 38 --json": SUCCESS, "gh run view 38 --log": LOG})
         code, _, _, table = run_record(["38"], stub, folder)
         self.assertEqual(0, code)
@@ -470,7 +521,11 @@ class MainTests(unittest.TestCase):
         code, output, _, table = self.run_main(["30", "20", "10", "20"], stub)
         self.assertEqual(0, code)
         self.assertEqual(
-            {"runs": [10, 20, 30], "seconds": both({"tests/a.py": 14.0, "tests/b.py": 5.0})},
+            {
+                "runs": [10, 20, 30],
+                "seconds": both({"tests/a.py": 14.0, "tests/b.py": 5.0}),
+                "slowest_shards": NO_SHARDS,
+            },
             json.loads(table.read_text(encoding="utf-8")),
         )
         self.assertIn(
@@ -479,6 +534,20 @@ class MainTests(unittest.TestCase):
             output,
         )
         self.assertFalse(any(command[:3] == ["gh", "run", "list"] for command in stub.commands))
+
+    def test_the_slowest_shard_recorded_is_the_median_of_each_run_s_slowest_whatever_the_shard_count(self) -> None:
+        # The slowest shard is another shard from run to run, and the newest run deals the suite in more of them.
+        shards = {
+            1: {"tests/a.py [shard 1/2]": 50.0, "tests/a.py [shard 2/2]": 90.0},
+            2: {"tests/a.py [shard 1/2]": 70.0, "tests/a.py [shard 2/2]": 40.0},
+            3: {"tests/a.py [shard 1/3]": 30.0, "tests/a.py [shard 2/3]": 60.0, "tests/a.py [shard 3/3]": 20.0},
+        }
+        stub = runs_stub({run: log_of(seconds) for run, seconds in shards.items()})
+        code, _, _, table = self.run_main(["1", "2", "3"], stub)
+        self.assertEqual(0, code)
+        recorded = json.loads(table.read_text(encoding="utf-8"))
+        self.assertEqual(both({"tests/a.py": 70.0}), recorded["slowest_shards"])
+        self.assertEqual(both({"tests/a.py": 110.0}), recorded["seconds"])
 
     def test_a_job_some_runs_lack_takes_the_median_of_the_runs_that_have_it(self) -> None:
         stub = runs_stub(
@@ -506,7 +575,11 @@ class MainTests(unittest.TestCase):
         code, output, errors, table = self.run_main(["1", "2", "3", "4", "5"], stub)
         self.assertEqual((0, ""), (code, errors))
         self.assertEqual(
-            {"runs": [1, 2, 3, 4, 5], "seconds": both({"tests/a.py": 30.0, "tests/b.py": 5.0})},
+            {
+                "runs": [1, 2, 3, 4, 5],
+                "seconds": both({"tests/a.py": 30.0, "tests/b.py": 5.0}),
+                "slowest_shards": NO_SHARDS,
+            },
             json.loads(table.read_text(encoding="utf-8")),
         )
         self.assertIn("as the median of 5 runs (1, 2, 3, 4, 5)", output)
@@ -649,6 +722,15 @@ class MainTests(unittest.TestCase):
         self.assertEqual((2, False), (code, table.exists()))
         self.assertIn("run 7's log names no one set of Linux legs", errors)
 
+    def test_a_pull_requests_own_run_whose_macos_legs_skipped_is_refused(self) -> None:
+        # A pull request's own run skips the macOS legs, so its log has none of them, only the scope job that said so,
+        # which is no leg; the record is taken from main's push runs, where they run.
+        log = log_of({"tests/a.py": 1.0}, macos_legs=())
+        stub = runs_stub({7: f"Legs to run\tSay whether the macOS legs run\tmacos=false\n{log}"})
+        code, _, errors, table = self.run_main(["7"], stub)
+        self.assertEqual((2, False), (code, table.exists()))
+        self.assertIn("run 7's log names no one set of macOS legs", errors)
+
     def test_a_run_whose_log_gh_no_longer_holds_refuses_the_record_and_names_the_run(self) -> None:
         stub = runs_stub({1: LOG})
         stub.answers["gh run view 2 --json"] = SUCCESS
@@ -699,15 +781,15 @@ class MainTests(unittest.TestCase):
                 self.assertTrue(errors.startswith(f"ERROR: cannot read the validate runs: {message}"), errors)
 
     def test_the_table_it_writes_is_the_one_validation_reads(self) -> None:
-        table = record_job_seconds.TABLE.relative_to(record_job_seconds.REPOSITORY_ROOT)
-        self.assertEqual(Path("tests/validation/job_seconds.json"), table)
-        self.assertTrue(record_job_seconds.TABLE.is_file())
+        self.assertEqual(Path("tests/validation/job_seconds.json"), record_job_seconds.TABLE_PATH)
+        self.assertTrue((record_job_seconds.REPOSITORY_ROOT / record_job_seconds.TABLE_PATH).is_file())
 
     def test_the_release_procedure_refreshes_the_table_before_tagging(self) -> None:
         text = (record_job_seconds.REPOSITORY_ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
         before_tagging = markdown_section(text, "## Before tagging")
         assert before_tagging is not None
         self.assertIn("python -B tools/record_job_seconds.py", before_tagging)
+        self.assertIn("python -B tools/record_job_seconds.py --legs", before_tagging)
 
 
 @pytest.mark.parametrize(
@@ -782,3 +864,152 @@ def test_a_run_that_did_not_pass_or_is_another_workflow_is_refused_and_the_table
     assert "record from completed, successful Validation runs" in errors
     assert not table.exists()
     assert not any("--log" in command for command in stub.commands)
+
+
+def api_job(name: str, waited: int, ran: int, start: int = 0) -> dict[str, object]:
+    """One job as GitHub's jobs endpoint lists it: created `start` minutes into an hour, then started and completed
+    after `waited` and `ran` minutes more."""
+    created, started = start, start + waited
+    minutes = {"created_at": created, "started_at": started, "completed_at": started + ran}
+    return {"name": name, **{key: f"2026-12-25T10:{minute:02}:00Z" for key, minute in minutes.items()}}
+
+
+def legs_of(linux: tuple[int, int], windows: tuple[int, int], macos: tuple[int, int]) -> list[dict[str, object]]:
+    """A run's jobs: one Linux leg, two Windows legs, the second a minute shorter, and one macOS leg, each at its
+    platform's minutes waited and ran, beside the job that requires them."""
+    waited, ran = windows
+    return [
+        api_job("Linux shard 1/1, Python 3.12", *linux),
+        api_job("Windows shard 1/2, Python 3.12", waited, ran),
+        api_job("Windows shard 2/2, Python 3.12", waited, ran - 1),
+        api_job("macOS shard 1/1, Python 3.12", *macos),
+        api_job("Validation", 0, 1, start=58),
+    ]
+
+
+LISTING = "gh run list --workflow validate.yml --status success --json databaseId,attempt,headBranch"
+MAIN_LISTING = f"{LISTING} --branch main --event push --limit"
+PULL_LISTING = f"{LISTING} --event pull_request --limit"
+CLOSING = "Pull requests' own runs are left out: they start no macOS leg, and their legs wait for runners too."
+
+
+def listed(run: int, branch: str = "main", attempt: int = 1) -> dict[str, object]:
+    return {"databaseId": run, "attempt": attempt, "headBranch": branch}
+
+
+def legs_stub(
+    main: Sequence[dict[str, object]], pulls: Sequence[dict[str, object]], jobs: dict[int, list[dict[str, object]]]
+) -> Stub:
+    """gh's two listings, and each run's jobs on two pages, as `--slurp` gives them."""
+    answers: dict[str, str | int] = {MAIN_LISTING: json.dumps(main), PULL_LISTING: json.dumps(pulls)}
+    for run, listing in jobs.items():
+        command = f"gh api --paginate --slurp repos/{{owner}}/{{repo}}/actions/runs/{run}/jobs?per_page=100"
+        answers[command] = json.dumps([{"jobs": listing[:2]}, {"jobs": listing[2:]}])
+    return Stub(answers)
+
+
+def test_the_legs_report_gives_each_platform_s_wait_run_time_and_last_finishes_for_trains_and_main(
+    tmp_path: Path,
+) -> None:
+    train = "chore/merge-train-"
+    stub = legs_stub(
+        [listed(20)],
+        # A pull request's own run lies between the trains.
+        [listed(12, f"{train}3"), listed(99, "fix/one"), listed(11, f"{train}2"), listed(10, f"{train}1")],
+        {
+            20: legs_of((0, 10), (0, 20), (1, 19)),
+            # Its Windows legs end last at 22 minutes.
+            12: legs_of((0, 15), (2, 20), (0, 18)),
+            # Its macOS leg ends last at 32.
+            11: legs_of((1, 16), (0, 24), (12, 20)),
+            # A Windows and a macOS leg both end at 22, so each platform finished last.
+            10: legs_of((4, 17), (0, 22), (3, 19)),
+        },
+    )
+    code, output, errors, table = run_record(["--legs"], stub, tmp_path)
+    assert (code, errors) == (0, "")
+    assert output.splitlines() == [
+        "merge trains, 3 runs",
+        "  Linux: waited 1.0 minutes at the median, 4.0 at most; ran 16.0, 17.0 at most; finished last in 0",
+        "  Windows: waited 0.0 minutes at the median, 2.0 at most; ran 21.5, 24.0 at most; finished last in 2",
+        "  macOS: waited 3.0 minutes at the median, 12.0 at most; ran 19.0, 20.0 at most; finished last in 2",
+        "main, 1 run",
+        "  Linux: waited 0.0 minutes at the median, 0.0 at most; ran 10.0, 10.0 at most; finished last in 0",
+        "  Windows: waited 0.0 minutes at the median, 0.0 at most; ran 19.5, 20.0 at most; finished last in 1",
+        "  macOS: waited 1.0 minutes at the median, 1.0 at most; ran 19.0, 19.0 at most; finished last in 1",
+        CLOSING,
+    ]
+    assert not table.exists()
+
+
+def test_the_legs_report_names_each_run_it_leaves_out_and_reads_no_jobs_of_a_rerun(tmp_path: Path) -> None:
+    whole = legs_of((0, 10), (0, 20), (0, 15))
+    stub = legs_stub([listed(22), listed(21, attempt=2), listed(20)], [], {22: whole, 20: whole[:3]})
+    code, output, _, _ = run_record(["--legs"], stub, tmp_path)
+    assert code == 0
+    assert output.splitlines() == [
+        "merge trains, 0 runs",
+        "main, 1 run",
+        "  Linux: waited 0.0 minutes at the median, 0.0 at most; ran 10.0, 10.0 at most; finished last in 0",
+        "  Windows: waited 0.0 minutes at the median, 0.0 at most; ran 19.5, 20.0 at most; finished last in 1",
+        "  macOS: waited 0.0 minutes at the median, 0.0 at most; ran 15.0, 15.0 at most; finished last in 0",
+        "  left out run 21, which passed on attempt 2",
+        "  left out run 20, whose job list names no one set of macOS legs",
+        CLOSING,
+    ]
+
+
+def test_the_legs_report_reads_the_newest_ten_runs_of_each_kind_or_count(tmp_path: Path) -> None:
+    trains = [listed(run, f"chore/merge-train-{run}") for run in range(130, 100, -1)]
+    mains = [listed(run) for run in range(230, 200, -1)]
+    jobs = {run: legs_of((0, 1), (0, 2), (0, 3)) for run in (*range(101, 131), *range(201, 231))}
+    for arguments, count in (([], 10), (["--count", "2"], 2)):
+        stub = legs_stub(mains, trains, jobs)
+        code, output, _, _ = run_record(["--legs", *arguments], stub, tmp_path)
+        assert code == 0
+        assert [line for line in output.splitlines() if line.endswith(" runs")] == [
+            f"merge trains, {count} runs",
+            f"main, {count} runs",
+        ]
+        read = [int(command[-1].split("/runs/")[1].split("/")[0]) for command in stub.commands if command[1] == "api"]
+        assert read == [*range(130, 130 - count, -1), *range(230, 230 - count, -1)]
+        # Trains are found among the pull requests' newest runs, since GitHub lists no branch by its start.
+        listings = [" ".join(command) for command in stub.commands if command[1] == "run"]
+        assert listings == [f"{PULL_LISTING} 301", f"{MAIN_LISTING} {count + 1}"]
+
+
+def test_a_leg_github_says_started_before_it_was_created_waited_for_nothing(tmp_path: Path) -> None:
+    jobs = legs_of((0, 10), (0, 20), (0, 15))
+    jobs[0]["created_at"] = "2026-12-25T10:01:00Z"
+    _, output, _, _ = run_record(["--legs"], legs_stub([listed(20)], [], {20: jobs}), tmp_path)
+    assert "  Linux: waited 0.0 minutes at the median, 0.0 at most; ran 10.0" in output
+
+
+@pytest.mark.parametrize(
+    ("job", "reason"),
+    [
+        ({"created_at": None}, "created_at"),
+        ({"started_at": "2026-12-25"}, "started_at"),
+        ({"completed_at": "2026-12-25T10:61:00Z"}, "completed_at"),
+        ({"name": 3}, "name"),
+    ],
+)
+def test_a_job_of_another_shape_ends_the_legs_report_as_runs_it_could_not_read(
+    job: dict[str, object], reason: str, tmp_path: Path
+) -> None:
+    jobs = legs_of((0, 10), (0, 20), (0, 15))
+    jobs[0].update(job)
+    code, output, errors, _ = run_record(["--legs"], legs_stub([listed(20)], [], {20: jobs}), tmp_path)
+    assert (code, output) == (2, "")
+    assert errors.startswith("ERROR: cannot read the validate runs: ")
+    assert reason in errors
+
+
+def test_the_legs_report_takes_no_run_ids() -> None:
+    stub = Stub({})
+    errors = io.StringIO()
+    with contextlib.redirect_stderr(errors), pytest.raises(SystemExit) as raised:
+        record_job_seconds.main(["--legs", "7"], client=GitHubClient(runner=stub))
+    assert raised.value.code == 2
+    assert "--legs reads the newest runs, so it takes no run IDs" in errors.getvalue()
+    assert stub.commands == []

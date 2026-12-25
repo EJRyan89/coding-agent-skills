@@ -5,28 +5,31 @@ review_snapshot's UPFRONT_CHARACTERS, a `$` or a character of the reviewer guard
 lists every other path the snapshot can hold, with its blob id, in the snapshot's manifest. A reviewer whose prompt
 names these commands reads any other file, and searches the commit, through them. A snapshot that holds every file
 already has only the search, over the snapshot's own files, which serves a reviewer the runtime gives no Grep or Glob,
-as Claude Code does not give a subagent that lists Bash on macOS, Linux, and WSL:
+as Claude Code does not give a subagent that lists Bash on macOS, Linux, and WSL. Each runs by the Python command
+review-prs's grant names, PYTHON below:
 
-  python -B "<this script>" source-file --run "<run>" --role "<role>" --path='<path>'
+  <PYTHON> -B "<this script>" source-file --run "<run>" --role "<role>" -- '<path>'
       Writes the head file at <path> into the snapshot from the commit, by the blob id the manifest lists, and
       prints `SOURCE_FILE <absolute path>` to Read; `EXCLUDED <path> <reason>` when the snapshot leaves it out; or
       `FAILED <reason>`, as for a path the commit does not hold. Nothing here counts the fetch: the reviewer
       guard counts the Read of the file it prints, which is how the reviewer reaches the file's content.
-  python -B "<this script>" source-search --run "<run>" --role "<role>" --pattern='<pattern>'
+  <PYTHON> -B "<this script>" source-search --run "<run>" --role "<role>" -- '<pattern>'
       Prints `MATCH <path>:<line>: <text>` for each line of the commit's files that matches the extended regular
       expression, in the paths the snapshot can hold, then `MATCHES <n>`, or `MATCHES more than <n>` when it stopped.
       The reviewer guard counts the search as one search by the role when it allows the command, so this script
       writes no read log: it cannot tell which attempt at the role started it.
 
 The reviewer fills in <path> or <pattern> inside the single quotes, where neither Bash nor PowerShell expands
-anything, and writes each single quote of its own as review_guard's QUOTE_IN_VALUE, `'"'"'`, which both shells read
-as one quote: review_guard's `single_quoted` is that spelling, the one the guard allows. Claude Code still asks before a
-granted command in which a `$` stands before a letter, as in `'a$b'`, even inside single quotes, though a backtick,
+anything. The value is a word of its own, joined to nothing, after `--` since it may start with `-`: Claude Code reads
+braces around a comma or two dots, such as the interval `{0,4}`, as brace expansion in a word that joins a quoted
+string to anything, and refuses the command, quotes or not. No spelling of a single quote keeps such a word whole in
+both shells, so a value holds none: a pattern writes `.` in its place, as the prompt says. Claude Code still asks before
+a granted command in which a `$` stands before a letter, as in `'a$b'`, even inside single quotes, though a backtick,
 `$(`, `${`, and a double quote there run unasked, so the prompt tells a reviewer to write a dollar sign in a pattern
 as `[$]` and the guard denies a pattern that does not. A path holding one is asked about, so `prepare` writes every
 path holding a `$` into a lazy snapshot from the start, where the reviewer reads it without this command. The guard
-denies in every review a path holding one of its VALUE_BREAKS (a line break, NUL, or a PowerShell smart single quote),
-so `prepare` writes such a path up front too.
+denies in every review a path holding one of its VALUE_BREAKS (a line break, NUL, or a single quote, PowerShell's smart
+ones included), so `prepare` writes such a path up front too.
 
 The reviewer guard allows exactly these two commands for a reviewer's own run and role (see review_guard.py). The
 blob is read from the repository the run names in `run.json` as `source_repository`: the configured checkout, or the
@@ -41,18 +44,19 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
-import errno
-import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import argparse
+import errno
+import os
 
 import file_presence
 import json_writer
 from atomic_file import read_refusals, while_refused
-from console import run_main
 from executable_locator import PYTHON
 from flat_text import single_line
 from path_containment import resolved_path
@@ -63,8 +67,8 @@ from typed_fields import FieldError, FieldReader
 
 SCRIPT = Path(__file__).resolve()
 # Python named as review-prs's rendered grant names it, by the platform's command.
-FILE_COMMAND = PYTHON + ' -B "{script}" source-file --run "{run}" --role "{role}" --path=\'<path>\''
-SEARCH_COMMAND = PYTHON + ' -B "{script}" source-search --run "{run}" --role "{role}" --pattern=\'<pattern>\''
+FILE_COMMAND = PYTHON + ' -B "{script}" source-file --run "{run}" --role "{role}" -- \'<path>\''
+SEARCH_COMMAND = PYTHON + ' -B "{script}" source-search --run "{run}" --role "{role}" -- \'<pattern>\''
 
 
 class SourceError(ValueError):
@@ -186,8 +190,8 @@ def _parser() -> argparse.ArgumentParser:
     for command in (source_file, source_search):
         command.add_argument("--run", type=Path, required=True)
         command.add_argument("--role", required=True)
-    source_file.add_argument("--path", required=True)
-    source_search.add_argument("--pattern", required=True)
+    source_file.add_argument("path")
+    source_search.add_argument("pattern")
     return parser
 
 

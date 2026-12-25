@@ -129,6 +129,8 @@ NOT_HELD: dict[str, str] = {
     "review_snapshot._document_diffs": RUN,
     "review_specialists._give_condition_files": RUN,
     "review_specialists._write_shared": RUN,
+    "review_specialists._write_analyzers": RUN,
+    "review_specialists.write_entrypoint_analyzers": RUN,
     "review_specialists._write_role": RUN,
     "review_specialists.build_plan": RUN,
     "review_records.write_record_pair": (

@@ -376,6 +376,12 @@
       "read": []
     },
     {
+      "url": "https://code.claude.com/docs/en/errors",
+      "subject": "claude-code",
+      "governs": "a subagent whose tools list is empty: Claude Code starts it with no tools, as audit-ai-config's claude-agent line reports it",
+      "read": []
+    },
+    {
       "url": "https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md",
       "subject": "claude-code",
       "governs": "the changelog: each release's new and changed behavior",
@@ -945,6 +951,12 @@
         "v0.15.0",
         "v0.16.0"
       ]
+    },
+    {
+      "url": "https://docs.github.com/en/copilot/concepts/customizations/lsp-servers",
+      "subject": "copilot-cli",
+      "governs": "language servers: the project's .github/lsp.json, which Copilot CLI loads ahead of plugins and the user's own",
+      "read": []
     },
     {
       "url": "https://devguide.python.org/versions/",

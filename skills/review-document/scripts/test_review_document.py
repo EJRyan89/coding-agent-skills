@@ -37,6 +37,7 @@ from skill_roots import sibling_scripts
 sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 
 import console
+
 import file_presence
 import folder_walk
 import json_reader
@@ -76,6 +77,7 @@ from test_review_documents import (
     without_pdftotext,
     word_document,
 )
+from test_review_io import bytes_read, status_of_one_byte
 from tree_reader import TreeReader, TreeRefused
 
 # Leaves out a test whose permission refuses root nothing on Linux and macOS, where no mode stops root.
@@ -1062,6 +1064,23 @@ class LooseFileTests(DocumentTestCase):
             code, lines = run_main("build", str(over), "--output", str(self.output))
         self.assertEqual((1, [f"FAILED {over} is over the 16 MiB a review reads"]), (code, lines))
 
+    def test_a_document_over_the_limit_whose_status_understates_it_is_read_to_one_byte_past_it_and_refused(
+        self,
+    ) -> None:
+        # The bound is the read's own, so a document that grew after its status was taken is not read whole.
+        document = self.root / "grown.md"
+        document.write_bytes(b"a\n" * 2048)
+        with (
+            mock.patch.object(review_document, "MAX_CHANGED_FILE_BYTES", 2 * 1024 * 1024),
+            status_of_one_byte(document),
+        ):
+            document.write_bytes(b"a\n" * (2 * 1024 * 1024))
+            with bytes_read(document) as sizes:
+                code, lines = run_main("build", str(document), "--output", str(self.output))
+        self.assertEqual((1, [f"FAILED {document} is over the 2 MiB a review reads"]), (code, lines))
+        self.assertEqual([2 * 1024 * 1024 + 1], sizes)
+        self.assertFalse(self.output.exists())
+
     def test_a_document_that_cannot_be_opened_is_named_with_the_readers_words(self) -> None:
         # The reader names a file it could not read `<path> cannot be read: <reason>`, as `chmod 200` leaves one on
         # Linux and macOS; the open is refused here so the line holds on every platform.
@@ -1681,6 +1700,55 @@ class PullRequestTests(PipelineTestCase):
         self.assertNotIn("._x.docx", diffs[3], "the `._` document is never in its neighbour's review")
         self.assertIn("Retry forever.", diffs[4], "the Word document behind the header reaches its review")
 
+    def test_no_document_is_left_out_as_the_ds_store_finder_writes(self) -> None:
+        # A fixture walk leaves out a `.DS_Store` that is a regular file and opens with Finder's header. A document
+        # could hide behind that only if review-document wrote such a file into a fixture as one. It never does: a pull
+        # request's documents are kept by their suffix, which `.DS_Store` lacks, so `--document` cannot name one; and a
+        # loose file that opens with the header holds a NUL byte, so it is refused as not text before any fixture is
+        # written, while a `.DS_Store` without the header is text, reviewed in a fixture the walk keeps whole.
+        header = b"\x00\x00\x00\x01Bud1"
+        self.assertTrue(review_runtime.is_binary(header), "Finder's header reads as binary")
+        hidden = header + b"\n# Hidden\n\nRetry forever.\n"
+        files = [
+            changed("docs/doc.md", "added"),
+            changed("docs/.DS_Store", "added"),
+            changed("notes/.DS_Store", "added"),
+        ]
+        heads = {"docs/doc.md": QUEUE_PLAN, "docs/.DS_Store": hidden, "notes/.DS_Store": b"# Notes\n\nRetry forever.\n"}
+        lines = self.build_pull(StubGitHub([files], {MERGE_BASE: {}, HEAD: heads}))
+        added = "none the document is added in the pull request"
+        self.assertEqual(
+            [f"PULL octo-org/widgets#7 base {MERGE_BASE} head {HEAD}", *self.block(1, "docs/doc.md", added)], lines
+        )
+        self.output = self.root / "named"
+        code, lines = run_main(
+            "build",
+            "octo-org/widgets#7",
+            "--document",
+            "docs/.DS_Store",
+            "--output",
+            str(self.output),
+            github=StubGitHub([files], {MERGE_BASE: {}, HEAD: heads}).client(),
+        )
+        refused = "FAILED docs/.DS_Store is not a document octo-org/widgets#7 changes; name one of: docs/doc.md"
+        self.assertEqual((1, [refused]), (code, lines))
+
+        finder = self.root / "finder" / ".DS_Store"
+        finder.parent.mkdir()
+        finder.write_bytes(hidden)
+        code, lines = run_main("build", str(finder), "--output", str(self.root / "loose-finder"))
+        self.assertEqual(1, code)
+        self.assertTrue(lines[0].startswith(f"FAILED {finder} is not a text file, a Word document, or a PDF"), lines)
+        plain = self.root / "plain" / ".DS_Store"
+        plain.parent.mkdir()
+        plain.write_bytes(b"# Notes\n\nRetry forever.\n")
+        self.output = self.root / "loose-plain"
+        code, lines = run_main("build", str(plain), "--output", str(self.output))
+        self.assertEqual(0, code, lines)
+        (run,), _ = self.prepare_runs(self.output / "fixture")
+        diffs = [path.read_text(encoding="utf-8") for path in sorted((run / "work").glob("*.diff"))]
+        self.assertTrue(any(".DS_Store\n" in diff and "Retry forever." in diff for diff in diffs), diffs)
+
     def test_the_last_line_names_every_fixture_in_the_arguments_prepare_takes_as_printed(self) -> None:
         code, lines = run_main("build", "octo-org/widgets#7", "--output", str(self.output), github=self.stub().client())
         self.assertEqual(0, code, lines)
@@ -1728,6 +1796,9 @@ class PullRequestTests(PipelineTestCase):
             ("https://github.com/octo-org/widgets/pull/7/files", f"is not a pull request URL; name one as {form}"),
             ("https://example.com/octo-org/widgets/pull/7", f"is not a pull request URL; name one as {form}"),
             ("http://github.com/octo-org/widgets/pull/7", f"is not a pull request URL; name one as {form}"),
+            # Hosts of their own, which Unicode case folding reads as github.com's.
+            ("https://g\u0131thub.com/octo-org/widgets/pull/7", f"is not a pull request URL; name one as {form}"),
+            ("https://G\u0130THUB.com/octo-org/widgets/pull/7", f"is not a pull request URL; name one as {form}"),
         ):
             with self.subTest(reference):
                 code, lines = run_main("build", reference, "--output", str(self.output), github=stub.client())
@@ -3987,14 +4058,11 @@ class ResolveTests(unittest.TestCase):
             expected = [f"CANDIDATE {Path(relative)}" for relative in ("docs/design.md", "notes/design.md")]
             self.assertEqual((0, expected), run_main("resolve", "design.md"))
 
-    def test_the_bound_is_a_pinned_contract_value_and_the_module_and_skill_state_it(self) -> None:
-        # A pinned contract value: the bound step 1 of SKILL.md and the module docstring promise the user.
+    def test_the_bound_is_a_pinned_contract_value_and_the_module_states_it(self) -> None:
+        # A pinned contract value: the bound the module docstring promises the user.
         self.assertEqual(10000, review_document.RESOLVE_FOLDER_LIMIT)
         stated = f"{review_document.RESOLVE_FOLDER_LIMIT} folders"
         self.assertIn(stated, " ".join((review_document.__doc__ or "").split()))
-        self.assertIn(
-            stated, " ".join((SKILLS_ROOT / "review-document" / "SKILL.md").read_text(encoding="utf-8").split())
-        )
 
     def test_an_unexamined_hidden_entry_is_passed_over_unless_it_bears_the_name(self) -> None:
         self.write("docs/design.md", ".cache/x.md", "notes/.design.md")

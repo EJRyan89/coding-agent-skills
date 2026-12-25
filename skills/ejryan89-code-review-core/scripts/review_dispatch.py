@@ -17,7 +17,7 @@ import json_writer
 from atomic_file import read_refusals, replace_bytes, while_refused
 from path_containment import resolved_path
 from path_keys import path_key
-from review_config import ConfigurationError, load_config
+from review_config import load_config
 from review_guard import (
     UNGUARDED,
     claimed,
@@ -88,16 +88,20 @@ from review_runtime import (
 )
 from review_specialists import (
     GENERIC_INSTRUCTIONS_KEY,
+    PLAN_BYTES,
+    AnalyzerListingError,
     CitedFileError,
     CitedSource,
     SpecialistError,
     check,
+    entrypoint_analyzer_error,
     holds_source_read,
     load_materialized_manifest,
     parse_unified_diff,
     quoted_path,
     verify_generic_instructions,
 )
+from review_vocabularies import guard_runs
 from skill_roots import plugin_name
 from snapshot_manifest import configured_exclusions, snapshot_sources
 from text_lines import program_lines
@@ -188,7 +192,7 @@ def with_results(plan: dict[str, Any], results: Mapping[str, Path] | None) -> di
 
 def read_plan(run: Path, results: Mapping[str, Path] | None = None) -> dict[str, Any]:
     """A specialist run's plan, each role's result read from `results` where it names one."""
-    return with_results(read_json(run / "work" / "plan.json", maximum_bytes=64 * 1024 * 1024), results)
+    return with_results(read_json(run / "work" / "plan.json", maximum_bytes=PLAN_BYTES), results)
 
 
 def current_results(state: RunState) -> dict[str, Path]:
@@ -214,7 +218,7 @@ def cited_source(run: Path, state: RunState, request: Mapping[str, Any]) -> Cite
 
 def cited_failure(step: str, error: CitedFileError) -> PipelineError:
     """The failure of a step that could not read a cited file as the snapshot lists it, which no retry of a role can
-    fix: the step fails naming itself and the file."""
+    fix."""
     return PipelineError(f"{step} could not read the code a finding cites: {error}")
 
 
@@ -245,25 +249,38 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
             # A repository entrypoint reviewer may predate comment dispositions; if it gives any, it gives all.
             require_comment_dispositions=False,
         )
-    except (PersistenceError, RecordError, ConfigurationError) as exc:
+    except (PersistenceError, RecordError) as exc:
         return {role["id"]: str(exc)}
     if result["status"] != "complete":
         return {role["id"]: f"result status is {result['status']}"}
-    # As a specialist's finding must sit in its own files, an entrypoint's must sit in a file the diff changes. Its
-    # protocol takes no `cited`, which only a specialist whose manifest sets `cites` gives.
+    if result.get("ci_dispositions"):  # an empty list accounts for none, and the record leaves it out
+        reason = (
+            "The result gives ci_dispositions, but an entrypoint reviewer is given no check runs to account for; "
+            "leave ci_dispositions out"
+        )
+        return {role["id"]: reason}
+    # As a specialist's finding must sit in its own files, an entrypoint's must sit in a file the diff changes, and its
+    # analyzer coverage is held to the run's analyzer listing as a specialist's is. Its protocol takes no `cited`, which
+    # only a specialist whose manifest sets `cites` gives.
     changed = parse_unified_diff(read_diff(Path(request["diff_path"])))
-    for finding in result["findings"]:
+    for index, finding in enumerate(result["findings"]):
         if "cited" in finding:
             return {
-                role["id"]: f"Finding {finding['candidate_key']} gives cited, which the entrypoint protocol does not "
+                role["id"]: f"Finding {index} gives cited, which the entrypoint protocol does not "
                 "take; leave cited out and name the site in the finding's body"
             }
         if finding["path"] not in changed:
             return {
-                role["id"]: f"Finding {finding['candidate_key']} at {finding['path']}:{finding['line']} is not on a "
-                "file the pull request changes; take the path from a `diff --git` header in DIFF_FILE"
+                role["id"]: f"Finding {index} is not on a file the pull request changes; take its path from a "
+                "`diff --git` header in DIFF_FILE"
             }
-    return {}
+    try:
+        error = entrypoint_analyzer_error(run, result["findings"])
+    except AnalyzerListingError as exc:
+        raise PipelineError(
+            f"{step} could not read the run's analyzer listing: {exc}; prepare the review again"
+        ) from exc
+    return {} if error is None else {role["id"]: error}
 
 
 def _entrypoint_result(identity: str, path: Path) -> tuple[Any, str | None]:
@@ -524,12 +541,6 @@ def diff_reads(run: Path, state: RunState) -> dict[str, DiffRead | None]:
 
 # What a refused role's reviewer does instead of the agent: work the review inline, where the seal holds it.
 UNGUARDED_REMEDY = "prepare the review again with --inline"
-
-
-def guard_runs(runtime: str, dispatch: str) -> bool:
-    """Whether the reviewer guard holds a run's roles: only on Claude Code, to a role dispatched as a native subagent,
-    one by one or by a Workflow. An inline role, the Copilot CLI host, and a Codex subagent run no guard."""
-    return runtime == "claude-code" and dispatch == "subagents"
 
 
 def unguarded_roles(run: Path, state: RunState, roles: Sequence[str]) -> dict[str, str]:

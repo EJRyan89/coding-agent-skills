@@ -15,8 +15,8 @@ Each release is audited before its tag and after it, as "Before tagging" and "Af
 
 ## 1. Choose the audit
 
-- **release**, before tagging: every file changed since the last release, the highest `vX.Y.Z` tag `HEAD` holds; a nearer pre-release or other tag does not move it.
-- **twins**, before tagging: every commit typed `fix` merged since the last release, each with the lines it removed, the construct it corrected, and the lines `HEAD` still holds that contain one of them. Readers judge which are twins, sites that still do what the fix stopped doing, and group them by pattern.
+- **release**, before tagging: every file changed since the last release, the highest `vX.Y.Z` tag `HEAD` holds.
+- **twins**, before tagging: every fix merged since the last release, the ones merge trains landed included. Readers judge which are twins, sites that still do what the fix stopped doing, and group them by pattern.
 - **rotation**, after tagging: the one area the rotation record shows read whole least recently, with the issues the next milestone carries. It holds nothing and feeds the next milestone.
 - **guidance**, after tagging: the published guidance of each runtime the deployer supports, and of Python, page by page as `.claude/skills/audit-repository/references/guidance.json` lists them, against the files that state facts about that runtime, the provenance files of `audit-skill` and `audit-ai-config` among them. It holds nothing and feeds the next milestone.
 
@@ -35,16 +35,16 @@ Add `--since '<ref>'` to `release` or `twins` to start from another base. Keep t
 
 - `MILESTONE <severity> "<title>"`: the milestone a finding of that severity is filed into, or `none`.
 - `PROVENANCE "<sentence>"`: the sentence each filed issue's body opens with.
-- `CARRIED <number> "<title>"`: an open issue the next milestone carries; every rotation brief names them too.
+- `CARRIED <number> "<title>"`: an open issue the next milestone carries.
 - `BRIEFS "<directory>"`, then one `BRIEF <name> "<file>"` per reader, each its whole prompt; `READERS` counts an area's, or the twin sweep's.
-- `FIX <commit> <pull> "<title>"`: twins' fixes, oldest first, each followed by `CONSTRUCT <commit> <count>`, the removed lines searched for, and `HITS <commit> <count>`, the lines `HEAD` holds that contain one; `CONSTRUCT_CUT` and `HITS_CUT` say a brief lists fewer than there are. `FIXES 0` means no fix merged since the base: the sweep is done, with nothing to brief.
+- `FIX <commit> <pull> "<title>"`: twins' fixes, oldest first, a merge train's members at their reviewed heads, each followed by `CONSTRUCT <commit> <count>`, the removed lines searched for, and `HITS <commit> <count>`, the lines `HEAD` holds that contain one; `CONSTRUCT_CUT` and `HITS_CUT` say a brief lists fewer than there are. `FIXES 0` means no fix merged since the base: the sweep is done, with nothing to brief.
 - `MECHANISM <name> <what>`: twins' mechanisms, one of which each pattern proposes.
 - `SUBJECT <subject> <pages> <tag>`: guidance's runtimes and Python, each with its pages and the oldest of their last reads, or `never`.
 - `DRIFT <kind> <what>`, `QUESTION <name> <what>`, `TEMPLATE <field> <what>`, and `SECTION <name> <what>`: the kinds of drift the briefs ask the readers to look for, the questions a release or rotation brief asks of every file, the fields of a finding or a twin, and the sections of a reader's report: what a finding step 4 confirms holds, and the fields step 5 files it with.
 
-The rest are context, with nothing to do: `HEAD <commit>`, the commit the briefs describe; for `release` and `twins`, `BASE <ref> <commit>`, where the diff or the fixes start; for `release`, `CHANGED <count>`, the files changed since it, and `AREA <area> <count>` for each area; for `rotation`, `RECORD "<file>"`, the record read, `READ <area> <tag> <date>` or `UNREAD <area>` for each area, and `FILES <count>`, the files of the `NEXT` area that step 6 records; and for `guidance`, `GUIDANCE_RECORD "<file>"`, the record read.
+The rest are context, with nothing to do: `HEAD <commit>`, `BASE <ref> <commit>`, `CHANGED <count>`, `AREA <area> <count>`, `RECORD "<file>"`, `READ <area> <tag> <date>` or `UNREAD <area>`, `FILES <count>`, the files of the `NEXT` area that step 6 records; and `GUIDANCE_RECORD "<file>"`.
 
-A `FAILED` line is the last line and names its own reason, what stopped the run. A run that fails while writing the briefs prints no `BRIEFS` line and leaves its directory in place: the folder holding the file its `FAILED` line names. Once you have diagnosed the failure, remove that folder as step 6 says; a failure writing the marker, `.audit-repository-briefs.json`, leaves a folder `remove-briefs` refuses, so delete it yourself.
+A `FAILED` line is the last line and names its own reason, what stopped the run. When one names a merge train and its reason is that train's message, its title or its list, the script cannot read that form: report it, since the reader must be fixed. When it names a train for any other reason, clear what it names and run the sweep again. Either way, do not tag until a sweep finishes. A run that fails while writing the briefs prints no `BRIEFS` line and leaves its directory in place: the folder holding the file its `FAILED` line names. Once you have diagnosed the failure, remove that folder as step 6 says; a failure writing the marker, `.audit-repository-briefs.json`, leaves a folder `remove-briefs` refuses, so delete it yourself.
 
 ## 3. Start one reader per brief
 
@@ -67,7 +67,6 @@ python -B .claude/skills/audit-repository/scripts/audit_repository.py duplicates
 ## 5. File
 
 - File each confirmed finding as one issue written from the template its `template` field names in `.github/ISSUE_TEMPLATE/`, keeping the template's headings and quoting both sides. A bug's `## Introduced` section holds the finding's `introduced` field, confirmed as the template's comment asks, and the field's origin label goes on the issue: `hardening` when only a crafted input or an injected fault triggers it, otherwise `regression` when the introducing change is in the release under way or the last release tagged and `latent` when it is older, and no origin label when it is unknown. Open its body with the `PROVENANCE` sentence, end its first section with a `Question: <name>.` line when a `QUESTION` found it, then file it with `gh issue create --body-file '<file>' --milestone '<title>' --label '<template label>'`, adding `--label '<origin>'` for a bug with one, where the template label is the one the template's own `labels` names, which `--body-file` does not apply, and the title is the one its severity's `MILESTONE` line names. An enhancement that names one of this repository's checks as the one that missed a confirmed defect is an auditor gap, as "Outside review" in `docs/releasing.md` files it: add `--label auditor-gap`, since a release's notes count the gaps by that label. When that line says `none`, ask the user which milestone to create or use.
-- `gh issue create` is deliberately ungranted, so the user approves each filing at its prompt: an issue is public once it is filed, and the prompt is the last check that it is one the user agreed to.
 - A `trust-boundary` finding, or any finding that shows a way past a trust boundary, is a vulnerability, reported as `.github/SECURITY.md` says. Before `1.0.0`, file it as a public issue from the bug template like any other finding. From `1.0.0`, report it through a private security advisory, and never in a public issue, commit message, or pull request.
 - **Release audit:** a confirmed defect is fixed before the tag; the tag waits for its pull request. The release notes' scope section names each drift and polish finding as deferred.
 - **Twin sweep:** file each confirmed twin from the bug template, naming its fix's pull request and its pattern, as above; twins of one pattern may share an issue. The tag waits until none is unfiled, and a twin of severity defect is fixed before the tag as a release audit defect is. File each mechanism the user adopts as an enhancement issue naming its pattern's twins; its pull request adds or extends that pattern in `docs/lessons.md`.
@@ -88,7 +87,7 @@ After a guidance audit, record the tag the same way, in the same kind of pull re
 python -B .claude/skills/audit-repository/scripts/audit_repository.py guidance --record '<tag>'
 ```
 
-When each audit's findings are filed, delete its briefs directory, the one its `BRIEFS` line named. `REMOVED "<directory>"` confirms it; the script deletes nothing but a briefs directory holding the marker its run wrote there:
+When each audit's findings are filed, delete its briefs directory, the one its `BRIEFS` line named. `REMOVED "<directory>"` confirms it:
 
 ```bash
 python -B .claude/skills/audit-repository/scripts/audit_repository.py remove-briefs '<directory>'

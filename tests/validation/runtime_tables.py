@@ -3,8 +3,7 @@
 runtime_support.py's RUNTIMES is the catalogue of runtimes. A table keyed by runtime marks itself by annotating its
 module-level assignment with runtime_support's RuntimeTable, and this policy holds each marked table to the catalogue,
 so a runtime added there fails every table that has no entry for it. An absence that must stay is stated beside the
-code, as a module-level RUNTIME_ALLOWED = {"<table> <runtime>": reason}. A table no one marks is not read here; the
-literal policy reads where a runtime is spelled outside a marked table.
+code, as a module-level RUNTIME_ALLOWED = {"<table> <runtime>": reason}. A table no one marks is not read here.
 """
 
 from __future__ import annotations
@@ -130,8 +129,8 @@ def marked_tables(root: Path) -> list[str]:
 
 def unfound_tables(root: Path, expected: Iterable[str]) -> list[str]:
     """Each table of `expected`, as "<module> <table>", that the policy does not find marked under root: missing,
-    unmarked, or in a module that does not parse. The repository check expects the tables runtime_support.py marks, so
-    a regression in how the marker is recognised fails rather than passing on no tables."""
+    unmarked, or in a module that does not parse. The repository check expects every table the repository marks, so a
+    regression in how the marker is recognised fails rather than passing on no tables; a new table joins that list."""
     found = set(marked_tables(root))
     return [
         f"the runtime-table policy finds no marked table {table}; mark it with RuntimeTable, or correct how the "
@@ -149,7 +148,10 @@ def runtime_table_problems(root: Path, runtimes: Sequence[str]) -> list[str]:
 
     Limits: only a module-level annotated assignment is read, so a table built in a function or a class, or assigned
     without the annotation, is not; a table keyed by anything but a runtime, such as a pair of a runtime and a
-    capability, is not a runtime table, and neither is a set of runtimes.
+    capability, is not a runtime table, and neither is a set of runtimes. The marker is read only as an annotation,
+    alone or subscripted, under a name an import gives it, so a table whose annotation quotes it, wraps it, as
+    `Final[RuntimeTable[str]]`, or names it through an assignment is read as unmarked, forms no repository code
+    writes; ruff refuses the quoted one.
     """
     if not runtimes:
         return ["the runtime catalogue names no runtime, so no runtime table can be held to it"]

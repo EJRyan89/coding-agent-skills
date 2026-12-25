@@ -42,12 +42,14 @@ import cleanup_policy
 import csharp_layout
 import dashboard_pipeline
 import dotnet_format_targets
+import dotnet_process
 import flag_review_finding
 import frontmatter
 import github_activity_report
 import mcp_handshake
 import memory_audit
 import msbuild_conditions
+import msbuild_packages
 import msbuild_reader
 import registry_policy
 import repo_cleanup
@@ -56,7 +58,6 @@ import review_guard
 import review_input
 import review_insights
 import review_synthesis
-import run_dotnet_format
 import skill_inventory
 import update_pr_dashboard
 from github_client import CommandResult
@@ -350,6 +351,20 @@ def _codex_hooks(path: Path) -> object:
     return findings
 
 
+def _copilot_hook_file(path: Path) -> object:
+    findings = audit_ai_config._copilot_hook_file(path.parents[2], path)
+    _errors(findings)
+    return findings
+
+
+def _copilot_settings_hooks(path: Path) -> object:
+    findings = audit_ai_config._copilot_settings_hooks(path.parents[2])
+    _errors(findings)
+    if unchecked := [finding.message for finding in findings if finding.severity == "WARNING"]:
+        raise Refused("; ".join(unchecked))
+    return findings
+
+
 class _ServerOutput:
     """An MCP server's stdout as the session reads it, a line at a time, from the case's bytes; an exited server."""
 
@@ -383,7 +398,9 @@ def _deployed_skill_files(path: Path) -> object:
 
 
 # MSBuild's evaluation of a project with -getItem, as `dotnet msbuild` prints it.
-MSBUILD_ITEMS = json.dumps({"Items": {"PackageReference": [{"Identity": csharp_layout.PACKAGE, "Version": "4.0.0"}]}})
+MSBUILD_ITEMS = json.dumps(
+    {"Items": {"PackageReference": [{"Identity": msbuild_packages.PACKAGE, "Version": "4.0.0"}]}}
+)
 
 
 def _evaluated_reference(path: Path) -> object:
@@ -391,8 +408,8 @@ def _evaluated_reference(path: Path) -> object:
         output = path.read_bytes()
     except OSError as error:
         raise NotText(f"{type(error).__name__}: {error}") from error
-    services = run_dotnet_format.Services(run=lambda arguments, cwd, timeout: run_dotnet_format.Completed(0, output))
-    found = csharp_layout.evaluated_reference(path.parent, path.parent / "Example.csproj", services)
+    services = dotnet_process.Services(run=lambda arguments, cwd, timeout: dotnet_process.Completed(0, output))
+    found = msbuild_packages.evaluated_reference(path.parent, path.parent / "Example.csproj", services)
     if isinstance(found, str):
         raise Refused(found)
     return found
@@ -860,6 +877,24 @@ READERS = [
         accepts={"bom": UTF8_SIG},
     ),
     Reader(
+        "audit_ai_config._copilot_hook_file",
+        "json",
+        b'{"version": 1, "hooks": {"preToolUse": [{"type": "command", "bash": "./check.sh"}]}}',
+        _copilot_hook_file,
+        (Refused,),
+        filename=".github/hooks/guard.json",
+        accepts={"bom": UTF8_SIG},
+    ),
+    Reader(
+        "audit_ai_config._copilot_settings_hooks",
+        "json",
+        b'{"hooks": {"preToolUse": [{"type": "command", "bash": "./check.sh"}]}}',
+        _copilot_settings_hooks,
+        (Refused,),
+        filename=".github/copilot/settings.json",
+        accepts={"bom": UTF8_SIG},
+    ),
+    Reader(
         "mcp_handshake.Session.response",
         "json-lines",
         b'{"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2025-06-18"}}\n',
@@ -903,7 +938,7 @@ READERS = [
         accepts={"wrong_type:sources.example/source.skills.example": "a skill's entry is looked up by its name alone"},
     ),
     Reader(
-        "csharp_layout.evaluated_reference",
+        "msbuild_packages.evaluated_reference",
         "json",
         MSBUILD_ITEMS.encode(),
         _evaluated_reference,

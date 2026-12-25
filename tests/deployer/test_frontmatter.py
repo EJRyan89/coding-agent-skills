@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan8
 
 import frontmatter
 from frontmatter import FrontmatterError
+from text_lines import text_lines
 
 from deployer import render, source
 
@@ -21,6 +22,11 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
 def parse(block: str) -> frontmatter.Frontmatter:
     return frontmatter.parse(f"---\n{block}\n---\nBody.\n")
+
+
+def split_lines(lines: list[str]) -> tuple[list[str], int] | None:
+    """`frontmatter.split` of lines given as a list, as `document_lines` would split a document into them."""
+    return frontmatter.split(frontmatter.DocumentLines(lines))
 
 
 class HomeTests(unittest.TestCase):
@@ -488,27 +494,27 @@ class RefusalTests(unittest.TestCase):
 
 class DocumentTests(unittest.TestCase):
     def test_split_finds_the_body(self) -> None:
-        self.assertEqual((["name: a"], 3), frontmatter.split(["---", "name: a", "---", "Body."]))
-        self.assertIsNone(frontmatter.split(["Body only."]))
-        self.assertIsNone(frontmatter.split([]))
+        self.assertEqual((["name: a"], 3), split_lines(["---", "name: a", "---", "Body."]))
+        self.assertIsNone(split_lines(["Body only."]))
+        self.assertIsNone(split_lines([]))
         with self.assertRaisesRegex(FrontmatterError, "not closed"):
-            frontmatter.split(["---", "name: a"])
+            split_lines(["---", "name: a"])
 
     def test_the_delimiter_is_three_hyphens_and_yaml_whitespace_alone(self) -> None:
         # YAML ends a document marker at a space, a tab, or the line's end; str.rstrip also stripped a vertical tab, a
         # form feed, the file, group, and record separators, U+0085, U+2028, and U+2029, so each passed for one.
-        self.assertEqual((["name: a"], 3), frontmatter.split(["--- \t", "name: a", "---\t ", "Body."]))
-        self.assertEqual((["name: a"], 3), frontmatter.split(["---\r", "name: a", "---\r", "Body."]))
-        self.assertIsNone(frontmatter.split(["---x", "name: a", "---"]))
+        self.assertEqual((["name: a"], 3), split_lines(["--- \t", "name: a", "---\t ", "Body."]))
+        self.assertEqual((["name: a"], 3), split_lines(["---\r", "name: a", "---\r", "Body."]))
+        self.assertIsNone(split_lines(["---x", "name: a", "---"]))
         for separator in ("\x85", "\u2028", "\u2029"):
             with self.subTest(separator=f"U+{ord(separator):04X}"):
-                self.assertIsNone(frontmatter.split([f"---{separator}", "name: a", "---", "Body."]))
+                self.assertIsNone(split_lines([f"---{separator}", "name: a", "---", "Body."]))
                 self.assertEqual(
                     (["name: a", f"---{separator}", "more: b"], 5),
-                    frontmatter.split(["---", "name: a", f"---{separator}", "more: b", "---", "Body."]),
+                    split_lines(["---", "name: a", f"---{separator}", "more: b", "---", "Body."]),
                 )
                 with self.assertRaisesRegex(FrontmatterError, "not closed"):
-                    frontmatter.split(["---", "name: a", f"--- {separator}", "Body."])
+                    split_lines(["---", "name: a", f"--- {separator}", "Body."])
 
     def test_a_character_yaml_forbids_on_a_delimiter_line_is_refused(self) -> None:
         for character in ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x00"):
@@ -518,13 +524,78 @@ class DocumentTests(unittest.TestCase):
             ):
                 with self.subTest(character=f"U+{ord(character):04X}", line=number):
                     with self.assertRaises(FrontmatterError) as raised:
-                        frontmatter.split(lines)
+                        split_lines(lines)
                     self.assertEqual(
                         f"frontmatter delimiter on line {number} holds U+{ord(character):04X}, which YAML forbids",
                         str(raised.exception),
                     )
         with self.assertRaisesRegex(FrontmatterError, "line 1 holds U\\+000C"):
             frontmatter.parse("---\x0c\nname: a\n---\nBody.\n")
+
+    def test_a_document_s_text_keeps_every_line_break_as_written(self) -> None:
+        # Path.read_text's universal newlines would turn the lone CR into a line feed, so the refusal never fired.
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "With Spaces", "SKILL.md")
+            path.parent.mkdir()
+            for written, expected in (
+                (b"---\rname: a\r\n---\nBody.\r", "---\rname: a\r\n---\nBody.\r"),
+                (b"\xef\xbb\xbf---\nname: a\n---\n", "---\nname: a\n---\n"),
+            ):
+                with self.subTest(written=written):
+                    path.write_bytes(written)
+                    self.assertEqual(expected, frontmatter.document_text(path))
+            path.write_bytes(b"---\nname: a\r---\n")
+            with self.assertRaises(FrontmatterError) as raised:
+                frontmatter.document_lines(frontmatter.document_text(path))
+            self.assertIn("frontmatter line 2 ends with a carriage return alone", str(raised.exception))
+
+    def test_a_document_that_cannot_be_read_or_decoded_raises_as_path_read_text_does(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "SKILL.md")
+            path.write_bytes(b"---\nname: \xff\n---\n")
+            with self.assertRaises(UnicodeDecodeError):
+                frontmatter.document_text(path)
+            with self.assertRaises(FileNotFoundError):
+                frontmatter.document_text(Path(folder, "missing.md"))
+
+    def test_a_frontmatter_line_a_lone_carriage_return_ends_is_refused(self) -> None:
+        # YAML and Claude Code break a line at a lone CR, but Codex splits a SKILL.md's lines at LF and CRLF alone and
+        # finds no frontmatter in such a file, so it is refused rather than read as one runtime reads it.
+        lines = ["---", "name: a", "description: b", "---", "Body.", ""]
+        for number in range(1, 5):
+            ends = ["\n"] * (len(lines) - 1)
+            ends[number - 1] = "\r"
+            text = "".join(line + end for line, end in zip(lines, ends, strict=False)) + lines[-1]
+            expected = (
+                f"frontmatter line {number} ends with a carriage return alone, which Codex does not read as a line "
+                "break; end the line with LF or CRLF"
+            )
+            with tempfile.TemporaryDirectory() as temporary:
+                path = Path(temporary) / "With Spaces" / "SKILL.md"
+                path.parent.mkdir()
+                path.write_bytes(text.encode())
+                for name, reader in (
+                    ("parse", lambda text=text: frontmatter.parse(text)),
+                    ("read", lambda path=path: frontmatter.read(path)),
+                    ("document_lines", lambda text=text: frontmatter.document_lines(text)),
+                ):
+                    with self.subTest(line=number, reader=name):
+                        with self.assertRaises(frontmatter.LoneCarriageReturnError) as raised:
+                            reader()
+                        self.assertEqual((expected, number), (str(raised.exception), raised.exception.line))
+                        self.assertIsInstance(raised.exception, FrontmatterError)
+
+    def test_a_lone_carriage_return_outside_the_frontmatter_is_read_as_a_break(self) -> None:
+        # The body is Markdown, which CommonMark breaks at a lone CR as YAML does; a document with no frontmatter, or
+        # one never closed, has no frontmatter for any runtime.
+        for text, keys in (
+            ("---\nname: a\n---\nBody.\rMore.\r", ["name"]),
+            ("---\r\nname: a\r\n---\r\nBody.\r", ["name"]),
+            ("Body.\rMore.\r---\rname: a\r---\r", []),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(keys, frontmatter.parse(text).keys())
+                self.assertEqual(text_lines(text), frontmatter.document_lines(text))
 
     def test_a_line_breaks_only_where_yaml_breaks_one(self) -> None:
         # str.splitlines also breaks at U+0085, U+2028, and U+2029, which YAML 1.2 reads as text, so a key after one
@@ -587,11 +658,203 @@ class DocumentTests(unittest.TestCase):
             with self.assertRaisesRegex(FrontmatterError, "cannot be read"):
                 frontmatter.read(path)
             with (
-                mock.patch.object(Path, "read_text", side_effect=PermissionError(13, "Permission denied")),
+                mock.patch.object(Path, "read_bytes", side_effect=PermissionError(13, "Permission denied")),
                 self.assertRaises(FrontmatterError) as raised,
             ):
                 frontmatter.read(path)
             self.assertEqual(f"{path} cannot be read: Permission denied", str(raised.exception))
+
+
+class GrantTests(unittest.TestCase):
+    def test_allowed_tools_gives_the_same_grants_in_every_form_claude_code_reads(self) -> None:
+        # A list, a scalar whose entries commas, spaces, or a block scalar's lines separate, and a list item that
+        # holds two entries each give one grant per entry, its pattern whole up to the parenthesis that closes it.
+        expected = ["Read", 'Bash(bash "x.sh" *)', "Bash(echo $(date) *)", "Agent"]
+        for block in (
+            'allowed-tools: ["Read", "Bash(bash \\"x.sh\\" *)", "Bash(echo $(date) *)", "Agent"]',
+            'allowed-tools: Read, Bash(bash "x.sh" *), Bash(echo $(date) *), Agent',
+            'allowed-tools: Read Bash(bash "x.sh" *) Bash(echo $(date) *) Agent',
+            'allowed-tools: |\n  Read\n  Bash(bash "x.sh" *)\n  Bash(echo $(date) *)\n  Agent',
+            'allowed-tools:\n  - Read, Bash(bash "x.sh" *)\n  - Bash(echo $(date) *)\n  - Agent\n  - Read',
+        ):
+            with self.subTest(block=block):
+                value = parse(block).value(frontmatter.ALLOWED_TOOLS_KEY)
+                self.assertEqual(expected, frontmatter.allowed_grants(value))
+
+    def test_an_entry_s_name_pattern_and_wildcard_are_read_as_written(self) -> None:
+        self.assertEqual([], frontmatter.allowed_grants(None))
+        self.assertEqual(
+            [("Bash", "git log:*"), ("mcp__docs__search", None)],
+            frontmatter.allowed_entries("Bash(git log:*), mcp__docs__search"),
+        )
+        # A `*` outside a pattern names every tool.
+        self.assertEqual(["*", "Bash(a, b)"], frontmatter.allowed_grants('"*", Bash(a, b)'))
+
+    def test_a_pattern_whose_end_is_unclear_is_refused_by_every_reader_rather_than_taking_the_entries_after_it(
+        self,
+    ) -> None:
+        # Its text would hold the grants written after it, so a reader would report a skill that grants Agent as one
+        # that does not. No runtime's page says how it reads a quoted or an escaped parenthesis, so where one changes
+        # the end, neither reading is taken.
+        opened = "leaves the pattern of Bash open; close its parenthesis"
+        quoted = (
+            "a quoted or escaped parenthesis changes where the pattern of Bash ends; take it, or the quote, out of "
+            "the pattern"
+        )
+        for value, reason in (
+            ("Bash(a, b", opened),
+            ("Read, Bash(a (b), Agent", opened),
+            (["Agent", "Bash(x"], opened),
+            ('Read, Bash(grep "(" *), Agent', quoted),
+            ('Read, Bash(printf "(" *), Agent, Workflow', quoted),
+            ("Read, Bash(grep '(' *), Agent", quoted),
+            ('Bash(printf ")" *), Agent', quoted),
+            # Nothing is left open: the second grant's parenthesis closes the first's.
+            ('Bash(grep "(" *), Agent, Bash(grep ")" *)', quoted),
+            (r"Bash(grep \( *), Agent, Bash(grep \) *)", quoted),
+            (r"Bash(grep \"(\" *), Agent, Bash(grep \")\" *)", quoted),
+            (r'Bash(grep "\"(" *), Agent, Bash(grep ")\"" *)', quoted),
+            (['Bash(grep "(" *)', "Agent"], quoted),
+            # Two apostrophes in one text quote what stands between them, the first pattern's end included.
+            ("Bash(echo don't *), Agent, Bash(echo won't *)", quoted),
+        ):
+            for reader in (frontmatter.allowed_entries, frontmatter.allowed_grants, frontmatter.written_grants):
+                with self.subTest(value=value, reader=reader.__name__):
+                    with self.assertRaises(FrontmatterError) as raised:
+                        reader(value)
+                    self.assertEqual(reason, str(raised.exception))
+
+    def test_a_quote_that_changes_no_pattern_s_end_leaves_every_entry_read(self) -> None:
+        for expected in (
+            ['Bash(grep "(a)" *)', "Agent"],
+            ['Bash(echo "$(date)" *)', "Agent"],
+            [r"Bash(grep \(a\) *)", "Agent"],
+            # An apostrophe that nothing closes quotes nothing.
+            ["Bash(echo don't *)", "Agent"],
+            ["Bash(echo don't (x) *)", "Agent"],
+            ['Bash(echo 5" *)', "Agent"],
+        ):
+            for value in (expected, ", ".join(expected), " ".join(expected)):
+                with self.subTest(value=value):
+                    self.assertEqual(expected, frontmatter.allowed_grants(value))
+                    self.assertEqual(expected, frontmatter.written_grants(value))
+        # Each item of a list is read alone, so an apostrophe in one never pairs with another's.
+        apart = ["Bash(echo don't *)", "Agent", "Bash(echo won't *)"]
+        self.assertEqual(apart, frontmatter.allowed_grants(apart))
+
+    def test_a_grant_written_twice_is_one_grant_in_a_text_and_across_a_list(self) -> None:
+        for value in ("Read, Bash(x), Read, Bash(x)", ["Read", "Bash(x)", "Read"], ["Read Read", "Bash(x), Read"]):
+            with self.subTest(value=value):
+                self.assertEqual(["Read", "Bash(x)"], frontmatter.allowed_grants(value))
+                self.assertEqual(["Read", "Bash(x)"], frontmatter.written_grants(value))
+
+    def test_a_name_keeps_its_wildcard_in_every_form(self) -> None:
+        # Claude Code's sub-agents page grants every tool of one MCP server as `mcp__github__*`; cut at its `*`, the
+        # grant would read as one of every tool. A `*` elsewhere in a name is that name's too, and a bare one is not.
+        expected = ["Read", "mcp__github__*", "mcp__docs__get_*", "mcp__*__find", "*"]
+        for block in (
+            'allowed-tools: ["Read", "mcp__github__*", "mcp__docs__get_*", "mcp__*__find", "*"]',
+            "allowed-tools: Read, mcp__github__*, mcp__docs__get_*, mcp__*__find, *",
+            "allowed-tools: Read mcp__github__* mcp__docs__get_* mcp__*__find *",
+            "allowed-tools: |\n  Read\n  mcp__github__*\n  mcp__docs__get_*\n  mcp__*__find\n  *",
+        ):
+            with self.subTest(block=block):
+                value = parse(block).value(frontmatter.ALLOWED_TOOLS_KEY)
+                self.assertEqual(expected, frontmatter.allowed_grants(value))
+                assert value is not None
+                self.assertEqual(expected, frontmatter.written_grants(value))
+
+    def test_each_form_a_runtime_s_own_page_gives_is_read_as_written(self) -> None:
+        for page, block, expected in (
+            # Claude Code, code.claude.com/docs/en: skills, permissions, and sub-agents.
+            ("skills", "allowed-tools: Read Grep", ["Read", "Grep"]),
+            (
+                "skills",
+                'allowed-tools: Bash("${CLAUDE_SKILL_DIR}/scripts/render.sh" *)',
+                ['Bash("${CLAUDE_SKILL_DIR}/scripts/render.sh" *)'],
+            ),
+            ("permissions", "allowed-tools: mcp__puppeteer", ["mcp__puppeteer"]),
+            ("permissions", "allowed-tools: mcp__github__get_*", ["mcp__github__get_*"]),
+            ("sub-agents", "tools: Read, Grep, Glob, Bash", ["Read", "Grep", "Glob", "Bash"]),
+            ("sub-agents", "tools: Agent(worker, researcher), Read", ["Agent(worker, researcher)", "Read"]),
+            ("sub-agents", "tools: mcp__github__*", ["mcp__github__*"]),
+            # GitHub Copilot, docs.github.com: the custom agents reference, and adding a skill.
+            ("custom agents", 'tools: ["*"]', ["*"]),
+            ("custom agents", 'tools: ["read", "edit", "search"]', ["read", "edit", "search"]),
+            ("custom agents", "tools: some-mcp-server/some-tool", ["some-mcp-server/some-tool"]),
+            ("custom agents", "tools: ['read', 'github/*']", ["read", "github/*"]),
+            ("custom agents", "tools: ['read', 'github/get_issue']", ["read", "github/get_issue"]),
+            (
+                "custom agents",
+                "tools: read, playwright/*, github/get_issue",
+                ["read", "playwright/*", "github/get_issue"],
+            ),
+            ("custom agents", "tools: ['tool-a', 'custom-mcp/tool-1']", ["tool-a", "custom-mcp/tool-1"]),
+            ("skills on GitHub", "allowed-tools: shell", ["shell"]),
+            # The Agent Skills specification, agentskills.io, whose format Codex's skills page follows; Codex's own
+            # pages give neither key.
+            ("specification", "allowed-tools: Bash(git:*) Bash(jq:*) Read", ["Bash(git:*)", "Bash(jq:*)", "Read"]),
+        ):
+            with self.subTest(page=page, block=block):
+                value = parse(block).value(block.partition(":")[0])
+                assert value is not None
+                self.assertEqual(expected, frontmatter.allowed_grants(value))
+                self.assertEqual(expected, frontmatter.written_grants(value))
+
+    def test_a_wildcard_is_every_tool_only_as_a_whole_entry(self) -> None:
+        # Alone between separators or in a list item it is an entry; whatever else it touches, it is never one.
+        for value in ("*", ["*"], "Read, *", "* Read", "Read,*,Grep", '"*"'):
+            with self.subTest(value=value):
+                self.assertIn("*", frontmatter.allowed_grants(value))
+        for text, expected in (
+            ("github/*", ["github/*"]),
+            ("1st-server/*", ["1st-server/*"]),
+            ("io.github.example/server/*", ["io.github.example/server/*"]),
+            ("docs.search:*", ["docs.search:*"]),
+            ("server@*", ["server@*"]),
+            ("server\u2014*", ["server\u2014*"]),
+            ("*/get_issue", ["*/get_issue"]),
+            ("**", ["**"]),
+            ("*(x)", ["*(x)"]),
+            ("Read;*", ["Read;*"]),
+            ("Read ;*", ["Read"]),
+            ("Read *;", ["Read"]),
+            ("Bash(x)*", ["Bash(x)"]),
+            ("(*)", []),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(expected, frontmatter.allowed_grants(text))
+
+    def test_a_written_grant_list_splits_where_allowed_tools_does_and_refuses_text_it_would_skip(self) -> None:
+        # A pattern's commas stay in it, and commas or spaces separate entries.
+        self.assertEqual(
+            ["Bash(git log --format=%h,%s *)", "PowerShell(git log --format=%h,%s *)", "Read"],
+            frontmatter.written_grants("Bash(git log --format=%h,%s *),PowerShell(git log --format=%h,%s *) Read"),
+        )
+        # A list's items are read the same way, each grant once.
+        self.assertEqual(
+            ["Agent(worker, researcher)", "Read", "Bash"],
+            frontmatter.written_grants(["Agent(worker, researcher), Read", "Bash", "Read"]),
+        )
+        # A value that names no tool has no grant, which each caller judges.
+        for empty in ("", " , ", [], [""]):
+            with self.subTest(empty=empty):
+                self.assertEqual([], frontmatter.written_grants(empty))
+        # What the lenient reader would skip or close is refused, naming what it found.
+        for text, reason in (
+            ('Read, "Bash(x)"', "holds text that is no entry: '\"'"),
+            ("Read, Bash(x", "leaves the pattern of Bash open"),
+            ("Bash(x)Read", "puts no comma or space between Bash\\(x\\) and Read"),
+            ("Read; Grep", "holds text that is no entry: ';'"),
+            ("Read, Grep;", "holds text that is no entry: ';'"),
+            ("; ;", "holds text that is no entry: '; ;'"),
+            ("Read ;*", "holds text that is no entry: ';\\*'"),
+            ("Bash(x)*", "holds text that is no entry: '\\*'"),
+            ("Read;Grep", "holds text that is no entry: 'Read;Grep'"),
+            (["Read", "Bash(x"], "leaves the pattern of Bash open"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(FrontmatterError, reason):
+                frontmatter.written_grants(text)
 
 
 class ContentErrorsTests(unittest.TestCase):
@@ -604,4 +867,13 @@ class ContentErrorsTests(unittest.TestCase):
 
 
 def test_the_readers_that_raise_the_family_are_named() -> None:
-    assert frontmatter.CONTENT_READERS == ("split", "parse", "read")
+    assert frontmatter.CONTENT_READERS == (
+        "document_lines",
+        "split",
+        "parse",
+        "read",
+        "split_entries",
+        "written_grants",
+        "allowed_entries",
+        "allowed_grants",
+    )

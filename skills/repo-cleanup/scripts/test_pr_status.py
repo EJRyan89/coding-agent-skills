@@ -616,14 +616,15 @@ class BranchTipListingTests(unittest.TestCase):
 
     def upstream_answers(self, answer: GitResult) -> Callable[[Sequence[str], float], GitResult]:
         """A git whose upstream listing names origin/topic, which resolves as `answer` says, and names no ref when
-        commit_of asks which ref it is after finding no commit, and whose local branch resolves to TIP."""
+        commit_of asks which ref it is after finding no commit, nor when ref_commit asks whether the ref is there, and
+        whose local branch resolves to TIP."""
 
         def answering(command: Sequence[str], timeout: float) -> GitResult:
             if "for-each-ref" in command:
                 return GitResult(0, "refs/remotes/origin/topic\0[ahead 1]\n", "")
             if "refs/remotes/origin/topic^{commit}" in command:
                 return answer
-            if "--symbolic-full-name" in command and "refs/remotes/origin/topic" in command:
+            if ("--symbolic-full-name" in command or "show-ref" in command) and "refs/remotes/origin/topic" in command:
                 return GitResult(1, "", "")
             return GitResult(0, f"{TIP}\n", "")
 
