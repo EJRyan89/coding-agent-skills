@@ -44,6 +44,7 @@ from validation_support import (
     REPOSITORY_SKILLS,
     UnreadablePython,
     import_aliases,
+    nothing_read,
     parse_python,
     parse_source,
     python_source,
@@ -159,8 +160,11 @@ def skill_grant_problems(
     own scripts run through ${CLAUDE_SKILL_DIR}; a repository skill's are the repository's tools and tests, which
     `own` tells from a command, as runs_repository_script does.
     """
+    skills = shipped_skill_files(root) if skill_files is None else skill_files
+    if not skills:
+        return [nothing_read("skill's SKILL.md", "skill grant")]
     problems: list[str] = []
-    for skill_md in shipped_skill_files(root) if skill_files is None else skill_files:
+    for skill_md in skills:
         name = skill_md.relative_to(root).as_posix()
         found = skill_inventory.tools(skill_md)
         for line in found:
@@ -223,8 +227,10 @@ def status_line_problems(root: Path, skill_files: list[Path] | None = None) -> l
         found = (relative_within(path, top) for top in tops)
         return next((relative.as_posix() for relative in found if relative is not None), text)
 
-    problems: list[str] = []
     files = [*shipped_skill_files(root), *repository_skill_files(root)] if skill_files is None else skill_files
+    if not files:
+        return [nothing_read("skill's SKILL.md", "status line")]
+    problems: list[str] = []
     for skill_md in files:
         for line in skill_inventory.status_lines(skill_md.parent):
             kind, _, detail = line.partition(" ")
@@ -642,6 +648,8 @@ def root_option_problems(root: Path, skill_files: list[Path]) -> list[str]:
     than one tool by name, as a subfolder's script, or a path no plain repository path is, as t*/x.py, */x.py,
     tools/./x.py, tools//x.py, or scripts/../tools/x.py, which Claude Code may match to a tool whose --root the *
     covers. A lone * is left to the grant check's NO_SCRIPT_ALLOWED."""
+    if not skill_files:
+        return [nothing_read("repository skill's SKILL.md", "--root grant")]
     problems: list[str] = []
     for name, entries in _skill_entries(root, skill_files, problems):
         for tool, pattern in entries:
@@ -861,6 +869,8 @@ def repository_tool_grant_problems(
 
     A stated limit: a granted `.sh` or `.ps1` script that starts such a tool is not read, since only a Python script
     can state RUNS_REPOSITORY_CODE; no skill holds a shell script that starts one."""
+    if not skill_files:
+        return [nothing_read("skill's SKILL.md", "repository tool grant")]
     problems: list[str] = []
     grants = list(_skill_entries(root, skill_files, problems))
     # Every skill's PowerShell grants are read in one pwsh start.
@@ -890,6 +900,8 @@ def description_problems(root: Path, skill_files: list[Path]) -> list[str]:
     from deployer.errors import DeployError
     from tools import skill_reference
 
+    if not skill_files:
+        return [nothing_read("skill's SKILL.md", "description")]
     problems: list[str] = []
     for skill_md in skill_files:
         name = skill_md.relative_to(root).as_posix()

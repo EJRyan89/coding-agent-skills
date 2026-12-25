@@ -10,9 +10,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar, override
 from unittest import mock
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
@@ -1058,7 +1061,7 @@ class ShellPresenceFixtures(unittest.TestCase):
 
     def test_no_script_to_read_is_a_failure_never_a_pass(self) -> None:
         self.assertEqual(
-            ["could not measure: no skill's Bash script was given, so no presence test was read"],
+            ["no skill's Bash script was read, so the shell presence policy could not judge anything"],
             self.problems({"skills/alpha/SKILL.md": "", "tools/run.sh": PRESENCE_REFUSED}),
         )
 
@@ -1311,7 +1314,7 @@ class ShellPortabilityFixtures(unittest.TestCase):
 
     def test_no_script_to_read_is_a_failure_never_a_pass(self) -> None:
         self.assertEqual(
-            ["could not measure: no shell script was given, so no Bash was read for macOS's Bash and tools"],
+            ["no shell script was read, so the macOS shell portability policy could not judge anything"],
             self.problems({"skills/alpha/SKILL.md": "", "tests/fixtures/run.sh": "make |& tee log\n"}),
         )
 
@@ -1470,3 +1473,38 @@ class ProgramEndingFixtures(unittest.TestCase):
                 self.assertRaises(AssertionError),
             ):
                 markdown_shell_check(root, files)
+
+
+# A policy whose own filter keeps nothing of its listing says it could judge nothing, rather than passing as a clean
+# listing does; the file each row lists is one its policy's filter leaves out, and None lists nothing.
+@pytest.mark.parametrize(
+    ("policy", "kept_out", "line"),
+    [
+        pytest.param(
+            shell_targets.unclosed_fence_problems,
+            "tests/fixtures/notes.md",
+            "no Markdown file outside tests/fixtures was read, so the unclosed fence policy could not judge anything",
+            id="unclosed fence",
+        ),
+        pytest.param(
+            shell_targets.unknown_fence_label_problems,
+            "tests/fixtures/notes.md",
+            "no Markdown file outside tests/fixtures was read, so the unknown fence label policy could not judge "
+            "anything",
+            id="unknown fence label",
+        ),
+        pytest.param(
+            shell_targets.shell_suppression_problems,
+            "tools/tool.py",
+            "no shell, PowerShell, or Markdown file or shell check configuration was read, so the shell suppression "
+            "policy could not judge anything",
+            id="shell suppression",
+        ),
+    ],
+)
+def test_a_policy_whose_filter_keeps_nothing_of_its_listing_says_so(
+    policy: Callable[[Path, list[Path]], list[str]], kept_out: str | None, line: str, tmp_path: Path
+) -> None:
+    if kept_out is not None:
+        write_fixture_tree(tmp_path, {kept_out: "x = 1\n"})
+    assert policy(tmp_path, [] if kept_out is None else [tmp_path / kept_out]) == [line]

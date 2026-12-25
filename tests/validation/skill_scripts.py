@@ -118,6 +118,7 @@ from validation_support import (
     module_imports,
     module_lookup,
     module_statements,
+    nothing_read,
     parse_python,
     parse_source,
     python_source,
@@ -4382,8 +4383,11 @@ def checker_command_problems(root: Path, files: list[Path]) -> list[str]:
     It holds an honest new caller, not code written to pass it: a name built at run time from pieces, such as
     "Invoke-Script" + "Analyzer", a `-c` script or a `-n` joined from strings, or `-m ruff` spread from a variable,
     is outside what it reads."""
+    checked = list(_checker_files(root, files))
+    if not checked:
+        return [nothing_read("Python module", "checker command")]
     problems: list[str] = []
-    for path, name in _checker_files(root, files):
+    for path, name in checked:
         try:
             reader = CommandReader(parse_python(path), REPOSITORY_RUNNERS)
         except UnreadablePython as error:

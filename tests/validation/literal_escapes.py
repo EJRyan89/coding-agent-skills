@@ -13,6 +13,7 @@ from python_checks import FORMAT_ROOTS, sanctioned_problems
 from validation_support import (
     REPOSITORY_ROOT,
     import_aliases,
+    nothing_read,
     python_source,
     python_trees,
     qualified_name,
@@ -173,6 +174,8 @@ def unread_python(root: Path, files: list[Path]) -> list[str]:
     repository's Python is all to be formatted, so a file outside FORMAT_ROOTS, or of a suffix the policy passes over,
     is reported."""
     names = [path.relative_to(root).as_posix() for path in files if path.suffix in FORMATTED_SUFFIXES]
+    if not names:
+        return [nothing_read("file of a suffix ruff formats", "literal scope")]
     read = [path.relative_to(root).as_posix() for path in escape_files(root, files)]
     return scope_problems("the literal policy", names, read, {})
 
@@ -183,7 +186,7 @@ def literal_escape_problems(root: Path, files: list[Path]) -> list[str]:
     found nothing."""
     read = escape_files(root, files)
     if not read:
-        return ["no Python file was read, so the literal policy could not judge anything"]
+        return [nothing_read("Python file", "literal")]
     problems: list[str] = []
     for path, name, tree in python_trees(read, root, problems):
         lines = [line.encode("utf-8") for line in python_source(path).split("\n")]
