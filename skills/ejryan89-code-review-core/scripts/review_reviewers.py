@@ -131,9 +131,10 @@ def _tool_grant(skill: str, text: str) -> tuple[list[str] | None, int]:
             return None, 1
         document = frontmatter.Frontmatter(found[0])
         value = document.value("tools") if "tools" in document else document.value("allowed-tools")
+        grants = None if value is None else frontmatter.allowed_grants(value)
     except frontmatter.FrontmatterError as exc:
         raise RuntimeContractError(f"The review skill {skill} has frontmatter that cannot be read: {exc}") from exc
-    return (None if value is None else frontmatter.allowed_grants(value)), found[1] + 1
+    return grants, found[1] + 1
 
 
 def frontmatter_value(source: str, text: str, key: str) -> str | None:

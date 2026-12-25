@@ -444,7 +444,11 @@ def _tool_option_problems(
         f"or an f-string, in a list grant_list joins or returned from a function of the module; see {GRANTS_DOC}"
         for source in unreadable
     ]
-    for line in skill_inventory.grant_findings(frontmatter.allowed_entries(grants), []):
+    try:
+        entries = frontmatter.allowed_entries(grants)
+    except frontmatter.FrontmatterError as error:
+        return [*problems, f"{where} passes {option} grants that cannot be read: {error}; see {GRANTS_DOC}"]
+    for line in skill_inventory.grant_findings(entries, []):
         kind, _, detail = line.partition(" ")
         problem = pattern_problem(where, kind, detail)
         if problem is not None:
@@ -465,7 +469,12 @@ def root_option_problems(root: Path, skill_files: list[Path]) -> list[str]:
             problems.append(f"{name}: its frontmatter cannot be read: {error}")
             continue
         document = frontmatter.Frontmatter(found[0] if found else [])
-        for tool, pattern in frontmatter.allowed_entries(document.value(frontmatter.ALLOWED_TOOLS_KEY)):
+        try:
+            entries = frontmatter.allowed_entries(document.value(frontmatter.ALLOWED_TOOLS_KEY))
+        except frontmatter.FrontmatterError as error:
+            problems.append(f"{name}: its allowed-tools cannot be read: {error}")
+            continue
+        for tool, pattern in entries:
             match = GRANTED_TOOL.match(pattern or "")
             if pattern is None or "*" not in pattern or match is None or not file_presence.is_present(root / match[1]):
                 continue

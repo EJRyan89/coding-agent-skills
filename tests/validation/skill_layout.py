@@ -224,7 +224,8 @@ def own_needs(root: Path, name: str) -> set[str]:
     under them, and one whose deploy-meta declares a network tool, required or optional, or one of whose Bash,
     PowerShell, or Python scripts runs a git subcommand that may reach a remote, needs network access. The scripts are
     listed with `file_presence.listed`, so an AppleDouble sidecar macOS writes beside one on a FAT, exFAT, or SMB volume
-    is never read as a script. Limit: a backticked name of a hooked agent inside a code block is read as naming it.
+    is never read as a script. Raises FrontmatterError, naming the SKILL.md, for one whose frontmatter or grants cannot
+    be read. Limit: a backticked name of a hooked agent inside a code block is read as naming it.
     """
     import runtime_support
 
@@ -233,8 +234,11 @@ def own_needs(root: Path, name: str) -> set[str]:
         return set()
     skill_md = skills[name] / "SKILL.md"
     text = skill_md.read_text(encoding="utf-8-sig")
-    document = frontmatter.read(skill_md)
-    granted = frontmatter.allowed_grants(document.value(frontmatter.ALLOWED_TOOLS_KEY))
+    try:
+        document = frontmatter.read(skill_md)
+        granted = frontmatter.allowed_grants(document.value(frontmatter.ALLOWED_TOOLS_KEY))
+    except frontmatter.FrontmatterError as exc:
+        raise frontmatter.FrontmatterError(f"cannot read {skill_md.relative_to(root).as_posix()}: {exc}") from exc
     starts_hooked = any(f"`{agent}`" in text for agent in hooked_agents(root))
     metadata = root / "deploy-meta" / f"{name}.json"
     declared = json_reader.loads(metadata.read_text(encoding="utf-8")) if file_presence.is_present(metadata) else {}
@@ -336,6 +340,9 @@ def runtime_support_problems(root: Path) -> list[str]:
         except UnreadScript as exc:
             script = exc.script.relative_to(root).as_posix()
             problems.append(f"{name}: cannot read {script}: {exc.reason}; see {METADATA_DOC}")
+            continue
+        except frontmatter.FrontmatterError as exc:
+            problems.append(f"{name}: {exc}; see {METADATA_DOC}")
             continue
         for runtime, support in declared.items():
             lacking = runtime_support.lacking(runtime, needs)

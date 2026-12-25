@@ -1136,6 +1136,27 @@ TEXT_SEPARATORS = ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u
 YAML_FORBIDDEN = ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e")
 
 
+def test_a_grant_whose_pattern_is_left_open_is_named_by_the_policies_that_read_grants(tmp_path: Path) -> None:
+    # The open pattern's text holds the grant after it, whose * would reach the tool's --root.
+    write_fixture_tree(
+        tmp_path,
+        {
+            "tools/open.py": 'import argparse\nparser = argparse.ArgumentParser()\nparser.add_argument("--root")\n',
+            ".claude/skills/star/SKILL.md": (
+                '---\nname: star\nallowed-tools: Bash(a "(" *), Bash(python tools/open.py *)\n---\n'
+            ),
+            "tools/start.py": "COMMAND = ['claude', '--allowedTools', 'Bash(a \"(\" *)']\n",
+        },
+    )
+    assert root_option_problems(tmp_path, repository_skill_files(tmp_path)) == [
+        ".claude/skills/star/SKILL.md: its allowed-tools cannot be read: leaves the pattern of Bash open"
+    ]
+    assert tool_grant_problems(tmp_path) == [
+        "tools/start.py:1 passes --allowedTools grants that cannot be read: leaves the pattern of Bash open; "
+        f"see {GRANTS_DOC}"
+    ]
+
+
 @pytest.mark.parametrize("separator", TEXT_SEPARATORS)
 def test_a_grant_is_read_from_the_frontmatter_lines_yaml_reads(separator: str, tmp_path: Path) -> None:
     parser = 'import argparse\nparser = argparse.ArgumentParser()\nparser.add_argument("--root")\n'

@@ -273,6 +273,8 @@ class InspectionTests(unittest.TestCase):
             ),
             ("---\ntools: Read\nSpawn reviewers.\n", "frontmatter is not closed"),
             ("---\ntools: *\n---\nReview it.\n", "tools: an alias is not supported"),
+            # The open pattern's text holds the Agent grant written after it.
+            ('---\ntools: Read, Bash(grep "(" *), Agent\n---\nReview it.\n', "leaves the pattern of Bash open"),
         ):
             with self.subTest(text=text), self.assertRaises(RuntimeContractError) as raised:
                 inspect(text)

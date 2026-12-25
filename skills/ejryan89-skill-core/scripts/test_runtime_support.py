@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import python_reader
 import runtime_support
+from frontmatter import FrontmatterError
 from git_client import GitClient
 from powershell_commands import UNREAD_WORD
 
@@ -115,6 +116,11 @@ def test_a_grant_that_starts_bash_by_its_bare_name_needs_git_bash(grant: str, ne
 def test_a_list_item_that_holds_two_grants_shows_the_needs_of_both() -> None:
     needs = runtime_support.frontmatter_needs(["Read, Bash(bash scripts/x.sh *), Agent"], False)
     assert needs == {"git-bash", "agent-delegation"}
+
+
+def test_a_grant_whose_pattern_is_left_open_is_refused_rather_than_hiding_the_needs_after_it() -> None:
+    with pytest.raises(FrontmatterError, match=r"^leaves the pattern of Bash open$"):
+        runtime_support.frontmatter_needs(['Read, Bash(printf "(" *), Agent, Workflow'], user_only=False)
 
 
 def test_only_claude_code_offers_git_bash_and_the_declaration_follows() -> None:

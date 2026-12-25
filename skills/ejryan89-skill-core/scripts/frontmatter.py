@@ -313,18 +313,18 @@ def read(path: Path) -> Frontmatter:
 
 @dataclass(frozen=True)
 class _ScannedEntry:
-    """One entry of an allowed-tools text, with where it starts and ends, and whether its pattern was left open."""
+    """One entry of an allowed-tools text, with where it starts and ends."""
 
     name: str
     pattern: str | None
     start: int
     end: int
-    open: bool
 
 
 def _scanned_entries(text: str) -> list[_ScannedEntry]:
     """The entries of one allowed-tools text, in order, each with its span: the one scan split_entries and
-    written_grants share, so the lenient and the strict reader split a text at the same places."""
+    written_grants share, so the lenient and the strict reader split a text at the same places. A pattern left open is
+    refused, since its text would hold the entries written after it."""
     entries: list[_ScannedEntry] = []
     position = 0
     while (name := ENTRY_NAME.search(text, position)) is not None:
@@ -332,24 +332,25 @@ def _scanned_entries(text: str) -> list[_ScannedEntry]:
         if not text.startswith("(", position):
             if name.group(0) == EVERY_TOOL and not _stands_alone(text, name.start(), position):
                 continue
-            entries.append(_ScannedEntry(name.group(0), None, name.start(), position, open=False))
+            entries.append(_ScannedEntry(name.group(0), None, name.start(), position))
             continue
         depth = 0
         for index in range(position, len(text)):
             depth += {"(": 1, ")": -1}.get(text[index], 0)
             if depth == 0:
-                entries.append(_ScannedEntry(name.group(0), text[position + 1 : index], name.start(), index + 1, False))
+                entries.append(_ScannedEntry(name.group(0), text[position + 1 : index], name.start(), index + 1))
                 position = index + 1
                 break
         else:
-            entries.append(_ScannedEntry(name.group(0), text[position + 1 :], name.start(), len(text), open=True))
-            position = len(text)
+            raise FrontmatterError(f"leaves the pattern of {name.group(0)} open")
     return entries
 
 
 def _stands_alone(text: str, start: int, end: int) -> bool:
     """Whether nothing but a separator, or the text's own end, touches either end of a span."""
-    return all(not beside or ENTRY_SEPARATOR.match(beside) for beside in (text[:start][-1:], text[end : end + 1]))
+    return all(
+        not beside or ENTRY_SEPARATOR.match(beside) for beside in (text[max(start - 1, 0) : start], text[end : end + 1])
+    )
 
 
 def split_entries(text: str) -> list[tuple[str, str | None]]:
@@ -358,7 +359,8 @@ def split_entries(text: str) -> list[tuple[str, str | None]]:
     A pattern ends at the parenthesis that closes its opening one, so `Bash(a), PowerShell(a)` is two entries and
     `Bash(echo $(date))` one. A `*` is an entry, which names every tool, only when it is all that stands between two
     separators; one that touches other text is part of that name, as in `github/*`. Between entries, separators,
-    quotes, and stray text are skipped; a pattern left open runs to the end of the text.
+    quotes, and stray text are skipped. A pattern left open raises FrontmatterError, naming its entry: every
+    parenthesis counts, one inside quotes too, so no grant written after it goes unread.
     """
     return [(entry.name, entry.pattern) for entry in _scanned_entries(text)]
 
@@ -395,8 +397,6 @@ def _strict_grants(text: str) -> list[str]:
             raise FrontmatterError(f"puts no comma or space between {first} and {second}")
         if not WRITTEN_NAME.fullmatch(entry.name):
             raise FrontmatterError(f"holds text that is no entry: {entry.name!r}")
-        if entry.open:
-            raise FrontmatterError(f"leaves the pattern of {entry.name} open")
     stray = text[entries[-1].end :].strip(", \t\n")
     if stray:
         raise FrontmatterError(f"holds text that is no entry: {stray!r}")

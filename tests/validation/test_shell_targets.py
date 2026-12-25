@@ -325,6 +325,21 @@ class ShellTargetsFixtures(unittest.TestCase):
                 interpreter_problems(root),
             )
 
+    def test_interpreter_policy_names_a_skill_whose_grants_leave_a_pattern_open_rather_than_skip_it(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {"skills/alpha/SKILL.md": '---\nname: alpha\nallowed-tools: Bash(a "(" *), Bash(python x.py)\n---\n'},
+            )
+            self.assertEqual(
+                [
+                    "skills/alpha/SKILL.md: its allowed-tools cannot be checked for Python named by hand: leaves the "
+                    "pattern of Bash open"
+                ],
+                interpreter_problems(root),
+            )
+
     def test_every_spelling_of_python_named_by_hand_is_reported(self) -> None:
         # Python is read by any name an interpreter answers to, in any case and with .exe: python, python3, python3.N,
         # and py, since a command written with one runs on some machines and not others.

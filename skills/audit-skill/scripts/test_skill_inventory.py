@@ -3480,6 +3480,14 @@ class AgentTests(SourceTreeTestCase):
                 else:
                     self.assertIn(f"AGENT_UNREADABLE {definition.as_posix()} tools {line}", lines)
 
+    def test_a_grant_whose_pattern_is_left_open_fails_tools_rather_than_hiding_the_grants_after_it(self) -> None:
+        skill = write(
+            self.root / "skills" / "alpha" / "SKILL.md",
+            '---\nname: alpha\nallowed-tools: Read, Bash(printf "(" *), Agent\n---\nBody.\n',
+        )
+        code, lines, _ = run("tools", str(skill))
+        self.assertEqual((1, [f"FAILED {skill.as_posix()}: leaves the pattern of Bash open"]), (code, lines))
+
     def test_an_empty_tools_list_grants_no_tool_and_the_rest_of_the_definition_is_reported(self) -> None:
         # Claude Code's errors page: "If you leave the `tools` list empty ... launches the subagent without tools."
         skill = self.skill("Start one fresh subagent of type `guarded` for each role.\n", {"agent_deps": ["guarded"]})

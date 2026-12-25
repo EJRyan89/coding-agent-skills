@@ -687,8 +687,26 @@ class GrantTests(unittest.TestCase):
             [("Bash", "git log:*"), ("mcp__docs__search", None)],
             frontmatter.allowed_entries("Bash(git log:*), mcp__docs__search"),
         )
-        # A `*` outside a pattern names every tool; a pattern left open runs to the end of the text, written closed.
-        self.assertEqual(["*", "Bash(a, b)"], frontmatter.allowed_grants('"*", Bash(a, b'))
+        # A `*` outside a pattern names every tool.
+        self.assertEqual(["*", "Bash(a, b)"], frontmatter.allowed_grants('"*", Bash(a, b)'))
+
+    def test_a_pattern_left_open_is_refused_by_every_reader_rather_than_taking_the_entries_after_it(self) -> None:
+        # Its text would hold the grants written after it, so a reader would report a skill that grants Agent as one
+        # that does not. A parenthesis counts inside quotes too, since no runtime's page says how it reads one there.
+        for value in (
+            'Read, Bash(grep "(" *), Agent',
+            'Read, Bash(printf "(" *), Agent, Workflow',
+            "Bash(a, b",
+            ["Agent", "Bash(x"],
+        ):
+            for reader in (frontmatter.allowed_entries, frontmatter.allowed_grants, frontmatter.written_grants):
+                with (
+                    self.subTest(value=value, reader=reader.__name__),
+                    self.assertRaisesRegex(FrontmatterError, "^leaves the pattern of Bash open$"),
+                ):
+                    reader(value)
+        # One a quoted parenthesis closes early leaves the grants after it read.
+        self.assertIn("Agent", frontmatter.allowed_grants('Bash(printf ")" *), Agent'))
 
     def test_a_name_keeps_its_wildcard_in_every_form(self) -> None:
         # Claude Code's sub-agents page grants every tool of one MCP server as `mcp__github__*`; cut at its `*`, the

@@ -938,6 +938,25 @@ class SkillLayoutFixtures(unittest.TestCase):
                 problem = f"cannot read skills/broken/scripts/{script}: {reason}; see {METADATA_DOC}"
                 self.assertEqual([f"deploy-meta/broken.json: {problem}"], runtime_support_problems(root))
 
+    def test_runtime_support_policy_names_a_skill_whose_grants_leave_a_pattern_open(self) -> None:
+        # The open pattern's text holds the Agent grant, so the need it shows would go unread.
+        full = {"claude-code": "full", "codex": "full", "copilot-cli": "full"}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(
+                root,
+                {
+                    "deploy-meta/broken.json": json.dumps({"runtime_support": full}),
+                    "skills/broken/SKILL.md": (
+                        '---\nname: broken\ndescription: d\nallowed-tools: Read, Bash(printf "(" *), Agent\n---\n'
+                    ),
+                },
+            )
+            problem = "cannot read skills/broken/SKILL.md: leaves the pattern of Bash open"
+            self.assertEqual(
+                [f"deploy-meta/broken.json: {problem}; see {METADATA_DOC}"], runtime_support_problems(root)
+            )
+
     def test_runtime_page_policy_holds_each_support_statement_to_the_metadata(self) -> None:
         partial = {"level": "partial", "needs": ["fail-closed-agent-hooks"], "reason": "No guard."}
         support = {"claude-code": "full", "codex": partial, "copilot-cli": partial}
