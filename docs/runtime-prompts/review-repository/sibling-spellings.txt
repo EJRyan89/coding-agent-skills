@@ -154,7 +154,7 @@ line, and `end_line`, its last, only when it names more than one. Number the lin
 SOURCE_ROOT holds the file, fetching it first when SOURCE_ROOT lacks it, never as a copy under
 TRUSTED_ROOT numbers them: a resource there is read at the base, whose lines are not the
 head's. A finding about its own added line cites that line. Code the snapshot leaves out, such
-as agent configuration (CLAUDE.md, a SKILL.md, or Markdown in an agent folder), a document it
+as agent configuration (CLAUDE.md, or a SKILL.md or other Markdown in an agent folder), a document it
 holds as extracted text, or a file excluded for its size or kind, cannot be cited: cite the
 finding's own added line and name the site in its body. A cited file the snapshot does not
 hold, or a line past its end, is refused.

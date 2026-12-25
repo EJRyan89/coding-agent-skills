@@ -10,7 +10,7 @@ The measurements already ran. Never run `skill_inventory.py`, `audit-skill`, or 
 
 ## What CONDITION_FILE holds
 
-Each skill starts with `SKILL <folder> added|changed`, `added` when this change adds its `SKILL.md`, followed by its measurement lines exactly as `audit-skill` prints them, each path the repository's, then the lines they are read with, and these lines of the suite's own:
+Each skill starts with `SKILL <folder> added|changed`, `added` when this change adds its `SKILL.md`, followed by its measurement lines exactly as `audit-skill` prints them, each path the repository's, then the lines they are read with, and these lines, each the suite's own but `OUTSIDE_UNREAD`, which `audit-skill` prints:
 
 - `UNAUDITED <folder> <part>: <reason>`: a part of the skill the suite did not measure, such as a `listing` whose file the snapshot leaves unread, a measurement a refusal ended, or the `time budget`. Report nothing about what it did not measure, and say in your `summary` what went unaudited and why. A path it names as `not fetched` is a file the repository keeps but did not give the review: never report it as missing, so never report its skill as lacking a trigger scenario.
 - `OMITTED <folder> <count> lines: <WORD>=<n>,...`, and `OMITTED <n> more skills`: lines or whole skills cut to fit the file. Say in your `summary` that the audit is partial and of which skills.

@@ -1,11 +1,7 @@
 """Closed runtime-host interface; native hosts delegate, Copilot CLI has a bounded driver.
 
-The Copilot CLI host runs detached from the command that starts it. Its run directory holds:
-
-    copilot-host.json            the current claim: attempt, token, generation, and the host's PID and start time
-    copilot-host-N.log           the detached host's own output
-    copilot-result-N.json        the result Copilot writes; the host renames it into place only while its claim holds
-    copilot-outcome-N.json       the host's verdict: dispatched, failed, or superseded, with the reason
+The Copilot CLI host runs detached from the command that starts it, and keeps its claim and each attempt's files in
+the run directory.
 """
 
 from __future__ import annotations

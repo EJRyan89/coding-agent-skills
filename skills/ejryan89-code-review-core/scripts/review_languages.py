@@ -89,7 +89,7 @@ class Language:
 @dataclass(frozen=True)
 class Guidance:
     """A language's guidance as prepare read it: the text a prompt embeds, which is the bytes read decoded as UTF-8
-    with a leading byte-order mark and the blank lines around it left out, the hash of those bytes, and their
+    with a leading byte-order mark left out, the hash of those bytes, and their
     number."""
 
     language: Language

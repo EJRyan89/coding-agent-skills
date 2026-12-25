@@ -892,8 +892,8 @@ def _validate_re_review_scope(value: Any) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class VerdictPolicy:
-    """When a review's open findings request changes: one open finding of a severity in `request_changes_for`, or
-    `should_fix_threshold` open SHOULD_FIX findings. `verdict_policy` reads one, its defaults filled."""
+    """When the findings a review's verdict counts request changes: one of a severity in `request_changes_for`, or
+    `should_fix_threshold` SHOULD_FIX findings. `verdict_policy` reads one, its defaults filled."""
 
     request_changes_for: frozenset[Severity]
     should_fix_threshold: int

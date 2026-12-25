@@ -4,7 +4,8 @@
            place of the template's bare one, to a new folder, and name the file the title goes in
     check  check the title file, the body file, and the branch against --base, a remote's branch such as
            origin/main, which it fetches first
-    open   check as `check` does, check that the branch's upstream holds HEAD, then open the pull request as a draft
+    open   check as `check` does, check that a remote's branch holds HEAD, its upstream or one of its name on any
+           remote, as `gh` finds the branch to open from, then open the pull request as a draft
            with the title read from its file, so no title is ever pasted into a shell command; the profile's *Pull
            requests* says when it is marked ready, which a check that waits for a ready pull request waits for
     type-checks
@@ -61,8 +62,9 @@ Every line is one fact:
     BEHIND <base> <sha>            the branch does not hold the base's tip: bring it up to date
     NO_COMMITS <base>              the branch has no commit the base does not hold
     UNCOMMITTED <count>            changed or untracked files the pull request would leave out
-    UNPUSHED no upstream           open: the branch has no upstream: push it
-    UNPUSHED <upstream>            open: the upstream does not hold HEAD: push it
+    UNPUSHED no upstream           open: no remote holds the branch, or HEAD is detached: push it
+    UNPUSHED <remote branch>       open: the upstream, or else the first remote's branch of its name, does not
+                                   hold HEAD: push it
     READY                          check: nothing to fix
     PULL_REQUEST <url>             open: the pull request opened, as a draft
     BASE <remote>/<branch> <sha>   type-checks: the base's tip after the fetch, which the changed files are read from

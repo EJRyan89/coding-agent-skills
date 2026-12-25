@@ -1,10 +1,11 @@
 """The one atomic replace of a file for the skills' scripts.
 
-A script that rewrites a plan, a record, or a state file replaces it here, so every script makes the same promise:
-a reader sees the old file or the new one, never part of either, and a write that fails, whatever ends it, an
-OSError, a KeyboardInterrupt, or a defect, leaves the old file in place and no copy beside it. The deployer does not
-replace through it: its writes are journaled, and every one goes through `deployer/fsops.py`, whose `write_atomic`
-refuses a read-only target with this module's `is_read_only` and `ReadOnlyTargetError`.
+A script that rewrites a plan, a record, or a state file replaces it here, so every script makes the same promise: a
+reader sees the old file or the new one, never part of either, and a write that fails, whatever ends it, an OSError, a
+KeyboardInterrupt, or a defect, leaves the old file in place and no copy beside it, but for one whose removal fails too,
+which `UnfinishedCopyError` reports. The deployer does not replace through it: its writes are journaled, and every one
+goes through `deployer/fsops.py`, whose `write_atomic` refuses a read-only target with this module's `is_read_only` and
+`ReadOnlyTargetError`.
 
 A read-only target is refused before a copy exists, on every platform. Windows refuses to replace a read-only file,
 where Linux replaces it as it would any other, so the one answer both can give is to refuse; a file counts as
@@ -12,15 +13,15 @@ read-only when its owner may not write it, the bit the Windows read-only attribu
 removed because it took a read-only `mode` is made writable first, so a replace refused part way leaves nothing.
 
 `create_bytes` makes a file that must not replace anything, such as a copy a script puts beside a user's files, with the
-same promise: a reader sees no file or the whole of it, and a write that fails leaves no copy beside it and nothing at
-the target, but for the empty reservation below. Its last step links the synced copy at the target, which every platform
-refuses where any entry is already there, where a rename would replace one on Linux and macOS. A file system with no
-hard links, such as FAT or exFAT, has no other step that keeps that promise on every platform: macOS refuses a rename
-that refuses an existing entry there too. So a caller whose readers may see an empty file asks for
-`allow_empty_reservation`, which reserves the target empty with an exclusive create and then replaces the reservation
-with the copy; any other caller gets the link's refusal. That reservation is the one thing a failure may leave at the
-target: an interrupt as it is made, a failed check of it, or a kill before the replace leaves it empty there, as
-`create_bytes` says.
+same promise: a reader sees no file or the whole of it, and a write that fails leaves nothing at the target, but for the
+empty reservation below, and no copy beside it, but for one whose removal fails too, which `UnfinishedCopyError`
+reports. Its last step links the synced copy at the target, which every platform refuses where any entry is already
+there, where a rename would replace one on Linux and macOS. A file system with no hard links, such as FAT or exFAT, has
+no other step that keeps that promise on every platform: macOS refuses a rename that refuses an existing entry there
+too. So a caller whose readers may see an empty file asks for `allow_empty_reservation`, which reserves the target empty
+with an exclusive create and then replaces the reservation with the copy; any other caller gets the link's refusal. That
+reservation is the one thing a failure may leave at the target: an interrupt as it is made, a failed check of it, or a
+kill before the replace leaves it empty there, as `create_bytes` says.
 
 `replace_tracked` is the one write of a file a checkout tracks by the repository's tools and scripts, such as a
 generated reference or a record. A link a branch commits at a folder on the way would put the file wherever it leads,
