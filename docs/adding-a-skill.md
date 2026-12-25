@@ -360,7 +360,7 @@ Reach for these substitutes instead:
 | `yq` | JSON instead of YAML; Python's standard library cannot read YAML |
 | `curl` or `wget` against the GitHub API | `gh api`, which handles authentication |
 | `xmllint` | `read_xml` from ejryan89-skill-core's `xml_reader.py`, which refuses a `DOCTYPE` or `ENTITY` declaration before parsing with Python's `xml.etree.ElementTree` |
-| `python` or `python3` in a Markdown example or a grant | `{{PYTHON}}` |
+| Python named by hand in a Markdown example or a grant, as `python`, `python3`, `python3.12`, `py`, or `python.exe`, in any case | `{{PYTHON}}` |
 
 If a skill truly needs another tool, add it to `SKILL_TOOLS` in `deployer/tools.py` and declare it, so that `check` reports it and deployment warns when it is missing.
 

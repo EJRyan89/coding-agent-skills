@@ -16,6 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+import file_presence
 import skill_roots
 
 from tools import checkout
@@ -128,7 +129,7 @@ def root_types(module: Path) -> list[str]:
 
 
 def test_every_tool_that_takes_root_parses_it_with_checkout_root_and_the_module_names_it() -> None:
-    rooted = {module.name: root_types(module) for module in sorted(TOOLS.glob("*.py"))}
+    rooted = {module.name: root_types(module) for module in file_presence.matching(TOOLS, "*.py")}
     rooted = {name: types for name, types in rooted.items() if types}
     assert {"new_skill.py", "plugin_release.py", "runtime_prompts.py", "skill_reference.py", "skill_shims.py"} <= set(
         rooted
