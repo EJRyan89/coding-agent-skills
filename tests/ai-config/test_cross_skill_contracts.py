@@ -1035,6 +1035,8 @@ class CrossSkillContractTests(unittest.TestCase):
         # wait-reviewers refuses an inline run, so review-document waits with it only for its subagents.
         document = (REPOSITORY_ROOT / "skills/review-document/SKILL.md").read_text(encoding="utf-8-sig")
         check = document.split("\n4. **Check**", 1)[1].split("\n5. **", 1)[0]
+        # One check may print a RETRY for several documents, whose subagents start together, as step 3's do.
+        self.assertIn("all of them in one turn as parallel calls", check)
         self.assertNotIn("(or, inline, `next-role` until `INLINE_DONE`), wait for it with `wait-reviewers`", check)
         pipeline = REPOSITORY_ROOT / "skills/ejryan89-code-review-core/scripts/review_dispatch.py"
         self.assertIn(
@@ -1050,15 +1052,17 @@ class CrossSkillContractTests(unittest.TestCase):
         _, body = frontmatter_and_body(skill)
         self.assertIn(
             "Never end the turn, reply, or schedule a wakeup (ScheduleWakeup, CronCreate, `/loop`) while a "
-            "prepared run is not finalized",
+            "prepared run is not finalized.",
             body,
         )
+        # The prohibition is stated once, for every mode; the steps say which command waits.
+        self.assertEqual(1, body.lower().count("never end the turn"))
         workflow = body.split("## With the Workflow tool", 1)[1]
         self.assertNotIn(
             "Wait for it to finish", workflow, "the Workflow tool returns at once; there is nothing to wait on"
         )
         minutes = re.findall(
-            r"Never end the turn to wait for it: run `wait-reviewers` with the run list and a "
+            r"no other input; do not pass `scriptPath`\. Run `wait-reviewers` with the run list and a "
             r"command timeout of at least (\d+) minutes, again each time it prints a "
             r"`RUNNING <selector> <id> <seconds>s` line",
             workflow,
@@ -1104,7 +1108,7 @@ class CrossSkillContractTests(unittest.TestCase):
             r"Once the subagents are started, wait for them in this turn, never by ending it: run "
             r'`wait-reviewers --runs "<run list>" --timeout (\d+)`, which waits for every run that printed '
             r"`ROLE` lines, with a command timeout of at least (\d+) minutes, again each time it prints a "
-            r"`RUNNING <selector> <id> <seconds>s` line; never end the turn to wait for a subagent\.",
+            r"`RUNNING <selector> <id> <seconds>s` line\. ",
             review,
         )
         self.assertEqual(1, len(waits), "step 3 waits for the native subagents in repeated bounded calls")
@@ -1142,10 +1146,12 @@ class CrossSkillContractTests(unittest.TestCase):
         )
         self.assertIn(
             f'Then run `wait-reviewers --runs "<run list>" --timeout {timeout}` with a command timeout of at least '
-            f"{command_minutes} minutes, again each time it prints `RUNNING`; never end the turn to wait for a "
-            "subagent.",
+            f"{command_minutes} minutes, again each time it prints `RUNNING`.",
             document,
         )
+        # The prohibition is stated once, for the whole run.
+        self.assertEqual(1, document.lower().count("never end the turn"))
+        self.assertIn("Never end the turn or schedule a wakeup while a prepared run is not finalized", document)
         for text in (body, document):
             self.assertNotIn("has returned", text)
 
