@@ -105,9 +105,11 @@ CONFTEST = "conftest.py"
 # suite further, at the cost of one more process start and suite import each, about half a second on CI's Windows
 # runners, which at six tests a shard was more than many shards' tests took. A recorded test counts as its seconds,
 # and this stays below the least recorded test's seconds with room to grow, or recorded_shard_problems deals that test
-# beside others once its suite gains a test or two.
+# beside others once its suite gains a test or two. The cap is chosen from tests/tools/test_skill_evals.py, the suite
+# with the most seconds on CI's Windows runners: with its slowest test recorded below, no shard of the suite takes
+# longer than that test alone, about half of job_pool's COMMAND_TIMEOUT_SECONDS on the slowest runner measured.
 TESTS_PER_SHARD = 8
-MAXIMUM_SHARDS = 9
+MAXIMUM_SHARDS = 18
 # The seconds a test takes run alone, recorded for a test that costs many times a typical one, by suite and then by
 # the test's name within the suite as pytest names it, `Class::test`, never a test `parametrize` expands, which pytest
 # collects only as its cases; any other test counts as one. The suite gets shards for its total, and conftest.py deals
@@ -126,6 +128,12 @@ RECORDED_TEST_SECONDS: dict[str, dict[str, float]] = {
     "skills/repo-cleanup/scripts/test_repo_cleanup.py": {
         # Pushes nine branches to a local remote, deletes them there, and plans and applies a cleanup of each with git.
         "PlanApplyTests::test_gone_branches_are_deleted_only_when_their_pull_request_proves_them_stale": 13,
+    },
+    "tests/tools/test_skill_evals.py": {
+        # Deploys a home per model and runs every scenario of review-prs on each with a stub Claude, one at a time, so
+        # it grows with every scenario. Measured on an Apple silicon Mac, from pytest's --durations over the whole
+        # suite, where a typical test takes about a second.
+        "EvaluateTests::test_every_scenario_runs_on_every_model_and_the_result_is_recorded": 70,
     },
     "tests/validation/test_skill_scripts.py": {
         # Starts a Python per entry point, which imports the entry point and runs its __main__ block twice.
