@@ -1013,6 +1013,10 @@ class ToolsTests(TemporaryTestCase):
             "node --env-file e.env tools/a.js *": False,
             "node -C dev tools/a.js *": False,
             "node --conditions=dev tools/a.js *": False,
+            "node --env_file e.env tools/a.js *": False,
+            "node --env_file=a_b.env tools/a.js *": False,
+            "node --env_file=e.env -e tools/a.js *": True,
+            "node -C=dev tools/a.js *": True,
             "node --no-warnings tools/a.js *": True,
             "node -e tools/a.js *": True,
         }
@@ -1656,6 +1660,10 @@ class ScanTests(TemporaryTestCase):
             "node --experimental-loader ./hooks.mjs -e '1'",
             "node --test-reporter ./report.mjs -p '1'",
             "node --permission --allow-fs-read ./data.js -p '1'",
+            # Node reads an underscore in a long option's name as a dash.
+            "node --no-warnings --experimental_loader ./hooks.mjs -e '1'",
+            "node --test_reporter ./report.mjs --print '1'",
+            "node --allow_fs-read ./data.js --eval='1'",
             # An option no table holds, whose next word may be its value.
             "node --title x -e '1'",
             "node --title x --no-warnings --redirect-warnings out.txt -pe '1'",
@@ -1697,6 +1705,8 @@ class ScanTests(TemporaryTestCase):
             "node scripts/count.js -e",
             "node -r ./setup.js scripts/count.js -e",
             "node --env-file e.env serve -p 8080",
+            "node --env_file e.env serve -p 8080",
+            "node --env_file=a_b.env serve -p 8080",
             # An option no table holds: the script after it, by its suffix, after `=`, or past one value.
             "node --no-warnings scripts/count.js -p 8080",
             "node --title x scripts/count.js -e",

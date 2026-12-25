@@ -1970,6 +1970,12 @@ def python_group_words(letters: str) -> int | None:
     return 1
 
 
+def node_option_name(word: str) -> str:
+    """The name of the option `word` is to Node, which reads each underscore of a long option's name as a dash: a long
+    one's without the `=` and value after it, and a short one as it stands."""
+    return word.partition("=")[0].replace("_", "-") if word.startswith("--") else word
+
+
 def node_script_index(arguments: list[str]) -> int | None:
     """Where Node's script stands among its arguments: the first word that is no option, or the word after `--`, past
     each option of NODE_VALUE_OPTIONS and its value, as the next word or, for a long option, after `=`. None for any
@@ -1982,12 +1988,9 @@ def node_script_index(arguments: list[str]) -> int | None:
             return index + 1
         if not word.startswith("-"):
             return index
-        if word in NODE_VALUE_OPTIONS:
-            index += 2
-        elif word.startswith("--") and word.partition("=")[0] in NODE_VALUE_OPTIONS and "=" in word:
-            index += 1
-        else:
+        if node_option_name(word) not in NODE_VALUE_OPTIONS:
             return None
+        index += 1 if "=" in word else 2
     return None
 
 
@@ -3243,7 +3246,8 @@ def node_inline_code(words: list[str]) -> bool:
     rest = iter(words)
     may_be_value = False
     for word in rest:
-        if word == "-" or word.split("=", 1)[0] in NODE_INLINE_OPTIONS:
+        name = node_option_name(word)
+        if word == "-" or name in NODE_INLINE_OPTIONS:
             return True
         if word == "--":
             return False
@@ -3251,7 +3255,7 @@ def node_inline_code(words: list[str]) -> bool:
             if not may_be_value or SCRIPT_FILE.fullmatch(word):
                 return False
             may_be_value = False
-        elif word in NODE_VALUE_OPTIONS:
+        elif name in NODE_VALUE_OPTIONS and "=" not in word:
             next(rest, None)
             may_be_value = False
         elif not word.startswith("--") and ("e" in word or "p" in word):
