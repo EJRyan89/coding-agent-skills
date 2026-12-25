@@ -220,6 +220,22 @@ class SkillGrantsFixtures(unittest.TestCase):
                 f"    return [f'Bash({exact})', f'PowerShell({exact})']\n"
                 f"{start}    claude_grants.grant_list(grants('C:/home/')),\n]\n"
             ),
+            # The interpreter's constant is read through the module's imports: from ejryan89-skill-core's locator,
+            # under another name, or as an attribute of the module imported under another name.
+            **{
+                name: (
+                    f"from tools import claude_grants\n{source}\n"
+                    "def grants(folder):\n"
+                    '    """The grants, each script by its quoted path."""\n'
+                    f"    return [f'Bash({program}{exact[8:]})', f'PowerShell({program}{exact[8:]})']\n"
+                    f"{start}    claude_grants.grant_list(grants('C:/home/')),\n]\n"
+                )
+                for name, source, program in (
+                    ("locator", "from executable_locator import PYTHON", "{PYTHON}"),
+                    ("renamed", "from deployer.platform_support import PYTHON as interpreter", "{interpreter}"),
+                    ("attribute", "from deployer import platform_support as support", "{support.PYTHON}"),
+                )
+            },
             "one_shell": f"from deployer.platform_support import PYTHON\n{start}    f'Bash({exact})',\n]\n",
             # A program filled in from a name of the module's own, not the interpreter every skill grant names as
             # {{PYTHON}}, names no program the rules read a script after.
