@@ -1876,6 +1876,8 @@ class SkillScriptsFixtures(unittest.TestCase):
             "elsewhere.sh": 'echo x > "$HOME/tmp/x"\nmkdir ./tmp "$OUT"/tmp "${A}"/tmp',
             "literal.ps1": "[Environment]::GetEnvironmentVariable('HOME', 'User')\n$env:HOME\nGet-Item Env:PATH",
             "comment.ps1": "Write-Output 'x' # $env:TEMP /tmp",
+            # A name that starts outside ASCII is a literal name too.
+            "named.ps1": "$env:\u00d6DEME\n$env:\u0130PTAL",
             "relative.py": "open('tmp/x', 'w')",
             "environment.py": "import subprocess\nsubprocess.run(['echo'], env={'TMPDIR': '/tmp'})",
             "looped.py": "async def run(loop):\n    await loop.subprocess_exec(object, 'echo', 'hi')",
