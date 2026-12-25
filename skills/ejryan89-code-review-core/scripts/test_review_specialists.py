@@ -3173,6 +3173,69 @@ class DedupeTests(unittest.TestCase):
         contained = ("reviewer-b", "SUGGESTION", "Second", "the kept account")
         self.assertEqual(1, len(assembled_at_one_line((kept, first, contained))["findings"]))
 
+    def test_a_finding_whose_text_a_merged_finding_holds_joins_it_whoever_wrote_it(self) -> None:
+        # The repeat sorts before the finding it repeats, so it is met before the kept finding has that text.
+        repeated = "The CREATE fails on the older server."
+        kept = ("reviewer-a", "MUST_FIX", "STRING_AGG fails on SQL Server 2016", f"It is new in 2017. {'Why. ' * 9}")
+        absorbed = ("reviewer-b", "MUST_FIX", "Upgrade fails: STRING_AGG missing on SQL Server 2016", repeated)
+        for reviewer in ("reviewer-c", "reviewer-b", "reviewer-a"):
+            repeat = (reviewer, "MUST_FIX", "Deployment stops here", repeated)
+            for roles in itertools.permutations((kept, absorbed, repeat)):
+                with self.subTest(reviewer=reviewer, order=[role[2] for role in roles]):
+                    self.assertEqual(
+                        [
+                            (
+                                "MUST_FIX",
+                                kept[2],
+                                f"{kept[3].strip()}\n\nAlso reported by reviewer-b (MUST_FIX, reviewer-b): "
+                                f"{absorbed[2]}\n\n{repeated}\n\nAlso reported by {reviewer} (MUST_FIX, {reviewer}): "
+                                "Deployment stops here",
+                            )
+                        ],
+                        told(assembled_at_one_line(roles)),
+                    )
+
+    def test_a_finding_whose_text_only_another_site_s_merged_finding_holds_stays_apart(self) -> None:
+        def at(line: int, reviewer: str, title: str, body: str) -> dict[str, Any]:
+            return {**located(body, reviewer, line, title), "severity": "MUST_FIX"}
+
+        kept = at(134, "reviewer-a", "alpha bravo charlie delta", "The kept account, in full.")
+        absorbed = at(134, "reviewer-b", "alpha bravo charlie golf", "It stops.")
+        repeat = at(135, "reviewer-c", "Deployment", "It stops.")
+        self.assertEqual([[kept, absorbed], [repeat]], rs._issue_groups([repeat, absorbed, kept]))
+        # The more severe finding stays first when it is the other's text that holds its body, here as a title.
+        lead = at(134, "reviewer-d", "Upgrade", "It stops for ever.")
+        titled = {**at(134, "reviewer-c", "It stops for ever", "Another account, longer."), "severity": "SUGGESTION"}
+        self.assertEqual([[lead, titled]], rs._issue_groups([titled, lead]))
+        # A body with no letter or digit says nothing a merged finding could hold.
+        silent = at(134, "reviewer-c", "Deployment", "?!")
+        self.assertEqual([[kept, absorbed], [silent]], rs._issue_groups([silent, absorbed, kept]))
+
+    def test_an_account_the_merged_finding_already_holds_is_not_added_again(self) -> None:
+        kept = ("reviewer-a", "MUST_FIX", "alpha bravo charlie delta", "The kept account, in full.")
+        given = [(f"reviewer-{name}", "SHOULD_FIX", "alpha bravo charlie golf", "The other.") for name in "bc"]
+        for roles in itertools.permutations((kept, *given)):
+            with self.subTest(order=[role[0] for role in roles]):
+                (merged,) = assembled_at_one_line(roles)["findings"]
+                self.assertEqual(
+                    "The kept account, in full.\n\nAlso reported by reviewer-b (SHOULD_FIX, reviewer-b): "
+                    "alpha bravo charlie golf\n\nThe other.",
+                    merged["body"],
+                )
+                self.assertEqual(" + ".join(role[0] for role in roles), merged["source"])
+
+    def test_of_two_findings_that_differ_only_in_their_anchor_the_first_anchor_is_kept(self) -> None:
+        cited = {"path": "Sources/Q.cs", "line": 134}
+        for first, second in ((("a.cs", 9), ("b.cs", 3)), (("a.cs", 3), ("a.cs", 9))):
+            findings = [
+                {**located("One.", reviewer, line, "T"), "path": path, "severity": "MUST_FIX", "cited": cited}
+                for reviewer, (path, line) in (("reviewer-b", first), ("reviewer-a", second))
+            ]
+            for given in itertools.permutations(findings):
+                with self.subTest(first=first, given=[one["sources"] for one in given]):
+                    ((kept, _absorbed),) = rs._issue_groups(given)
+                    self.assertEqual(first, (kept["path"], kept["line"]))
+
     def test_a_merged_finding_names_its_reviewers_in_the_order_they_ran(self) -> None:
         findings = [
             (role, severity, "alpha bravo charlie", f"Account {role}.")

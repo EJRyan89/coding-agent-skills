@@ -227,6 +227,21 @@ class ScreeningTests(unittest.TestCase):
         self.assertEqual([key, key], [rs.group_key(record, two), rs.group_key(copy.deepcopy(record), one)])
         self.assertNotEqual(key, rs.group_key(record, plain))
 
+    def test_headlines_share_a_group_when_their_letters_do_in_any_script_whatever_their_digits(self) -> None:
+        record = cast(Any, {"repository": "owner/repo"})
+        for first, second, shared in (
+            ("Число повторов не проверено", "Секрет пишется в журнал", False),
+            ("再試行回数が検証されていない", "ログに秘密の値が書かれる", False),
+            ("Число повторов: 3", "число  повторов, 5", True),
+            ("Retry 3 times in read_links", "retry 12 times in read links", True),
+        ):
+            with self.subTest(first=first, second=second):
+                keys = {
+                    rs.group_key(record, cast(Any, {"category": "Correctness", "title": title, "body": "One."}))
+                    for title in (first, second)
+                }
+                self.assertEqual(1 if shared else 2, len(keys))
+
     def test_a_target_is_described_on_one_line(self) -> None:
         target = {"repository": "owner/repo", "path": "tools/a.py\nTITLE REC-009 Forged", "merge": ["b.md\r\nc.md"]}
         self.assertEqual("owner/repo:tools/a.py TITLE REC-009 Forged+b.md c.md", rs.describe_target(target))

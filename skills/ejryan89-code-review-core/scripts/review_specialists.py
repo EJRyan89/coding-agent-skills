@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import codecs
 import hashlib
+import itertools
 import re
 import secrets
 import stat
@@ -127,7 +128,7 @@ from review_shared_paths import (
     role_leads,
 )
 from review_vocabularies import SEVERITIES, SEVERITY_RANK, Severity
-from review_words import content_words
+from review_words import content_words, flat_words
 from snapshot_manifest import held_sources
 from typed_fields import FieldError, FieldReader
 
@@ -2669,7 +2670,7 @@ SAME_ISSUE_TITLE_MIN_SHARED = 3
 
 
 def _normalize(body: str) -> str:
-    return re.sub(r"[\W_]+", " ", SOURCE_TAG.sub("", body).lower()).strip()
+    return flat_words(SOURCE_TAG.sub("", body))
 
 
 def code_identifiers(body: str) -> set[str]:
@@ -2732,7 +2733,7 @@ def _lead_order(finding: Mapping[str, Any]) -> tuple[Any, ...]:
 def _issue_groups(findings: Iterable[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     """The findings of each issue, the one a merge keeps first. A finding is compared only with that one, as its
     reviewer wrote it, and with every reviewer the group holds, so two findings of one reviewer join one group only by
-    containment."""
+    containment. A group then joins another at its site when either's text holds the body the other's merge keeps."""
     groups: list[list[dict[str, Any]]] = []
     for finding in sorted(findings, key=_lead_order):
         for group in groups:
@@ -2741,7 +2742,21 @@ def _issue_groups(findings: Iterable[dict[str, Any]]) -> list[list[dict[str, Any
                 break
         else:
             groups.append([finding])
+    while (pair := next(filter(_one_holds_the_other, itertools.combinations(groups, 2)), None)) is not None:
+        first, second = pair
+        groups = [first + second if group is first else group for group in groups if group is not second]
     return groups
+
+
+def _one_holds_the_other(pair: tuple[Sequence[Mapping[str, Any]], Sequence[Mapping[str, Any]]]) -> bool:
+    """Whether the findings of one of two groups at one site hold the kept finding's body of the other."""
+    first, second = pair
+    return finding_site(first[0]) == finding_site(second[0]) and (_holds(first, second[0]) or _holds(second, first[0]))
+
+
+def _holds(group: Sequence[Mapping[str, Any]], finding: Mapping[str, Any]) -> bool:
+    body = _normalize(finding["body"])
+    return bool(body) and any(body in _normalize(text) for one in group for text in (one["title"], one["body"]))
 
 
 def _with_accounts(group: Sequence[Mapping[str, Any]]) -> str:

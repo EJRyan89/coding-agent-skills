@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
-from review_words import MIN_CONTENT_LETTERS, STOPWORDS, content_words
+from review_words import MIN_CONTENT_LETTERS, STOPWORDS, content_words, flat_words
 
 
 def test_a_content_word_holds_at_least_three_letters() -> None:
@@ -49,3 +49,19 @@ def test_the_function_words_left_out_are_review_insights_rule_comparison_s_own()
 )
 def test_words_are_ascii_runs_of_the_case_folded_text(text: str, words: set[str]) -> None:
     assert content_words(text) == words
+
+
+@pytest.mark.parametrize(
+    ("text", "digits", "flat"),
+    [
+        ("  Read_links: CA2000,\nre-tried 3 times! ", True, "read links ca2000 re tried 3 times"),
+        ("  Read_links: CA2000,\nre-tried 3 times! ", False, "read links ca re tried times"),
+        ("Число повторов: 3", True, "число повторов 3"),
+        ("Число повторов: 3", False, "число повторов"),
+        ("?! _", True, ""),
+    ],
+)
+def test_flat_words_keeps_the_letters_of_any_script_and_the_digits_when_asked(
+    text: str, digits: bool, flat: str
+) -> None:
+    assert flat_words(text, digits=digits) == flat

@@ -1,6 +1,8 @@
-"""The words a comparison of review text reads, and the function words it leaves out."""
+"""The words a comparison of review text reads, the function words it leaves out, and the text flattened to words."""
 
 from __future__ import annotations
+
+import re
 
 from review_shared_paths import WORD
 
@@ -19,3 +21,9 @@ def content_words(text: str) -> set[str]:
     characters that is not one of `STOPWORDS`."""
     words = (match.group(0).lstrip("_") for match in WORD.finditer(text.casefold()))
     return {word for word in words if len(word) >= MIN_CONTENT_LETTERS and word not in STOPWORDS}
+
+
+def flat_words(text: str, *, digits: bool = True) -> str:
+    """The letters of `text`, in any script, and its digits unless `digits` is false, in lower case, each run of
+    anything else one space; empty for a text that has none."""
+    return re.sub(r"[\W_]+" if digits else r"[\W\d_]+", " ", text.lower()).strip()
