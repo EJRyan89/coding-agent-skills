@@ -1130,7 +1130,7 @@ class RepositoryModules:
 # The autouse fixtures the root conftest.py isolates git with, against the scope each declares: a test's own home, and
 # the homes a class's and a module's fixtures run in.
 ISOLATION_FIXTURES = {"isolated_git_module": "module", "isolated_git_class": "class", "git_home": "function"}
-# The configuration pytest runs every suite with, as pyproject.toml's [tool.pytest.ini_options] holds it: no cache
+# The configuration pytest runs every suite with, as pyproject.toml's native [tool.pytest] table holds it: no cache
 # written into the checkout, output not captured, every strictness option pytest has on (misspelled markers and
 # options and duplicate parametrization ids refused), and nothing selected, deselected, or skipped.
 PYTEST_CONFIGURATION = {
@@ -1274,8 +1274,7 @@ def pytest_configuration_problems(root: Path) -> list[str]:
     so it is pinned here rather than read.
     """
     problems = [
-        f"{name} is a pytest configuration file beside pyproject.toml; keep the configuration in "
-        "[tool.pytest.ini_options] alone"
+        f"{name} is a pytest configuration file beside pyproject.toml; keep the configuration in [tool.pytest] alone"
         for name in PYTEST_CONFIGURATION_FILES
         if name != "pyproject.toml" and file_presence.is_present(root / name, other_is_absent=True)
     ]
@@ -1296,8 +1295,8 @@ def pytest_configuration_problems(root: Path) -> list[str]:
     ]
     configuration = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     table = configuration.get("tool", {}).get("pytest", {})
-    if table != {"ini_options": PYTEST_CONFIGURATION}:
-        problems.append(f"pyproject.toml: [tool.pytest] must be ini_options = {PYTEST_CONFIGURATION!r}, not {table!r}")
+    if table != PYTEST_CONFIGURATION:
+        problems.append(f"pyproject.toml: [tool.pytest] must be {PYTEST_CONFIGURATION!r}, not {table!r}")
     return problems
 
 
