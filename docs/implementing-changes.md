@@ -51,10 +51,13 @@ a worktree is retired.
 ## Validation
 
 Validation is continuous integration's job: the `Validation` check runs `python -B tests/run_validation.py`, split
-across its Windows legs, its Linux legs, and its macOS legs, in full on every push and on every pull request that is not
-documentation-only. A documentation-only pull request runs the subset the runner selects (the policy checks, the suites
-that name a changed file, and, when a changed file is Markdown, the Markdown fence checks), and a pull request merges
-only when the check passes on every platform. The `Pull request title and body` check, which
+across its Windows legs and its Linux legs, and on a merge train, a push to `main`, the weekly schedule, and a dispatch
+its macOS legs too, in full on every push and on every pull request that is not documentation-only. A
+documentation-only pull request runs the subset the runner selects (the policy checks, the suites that name a changed
+file, and, when a changed file is Markdown, the Markdown fence checks), and a pull request merges only when the check
+passes on each platform its run covers. A pull request's own run skips the macOS legs, so its macOS coverage comes from
+its merge train's run: a break on macOS alone fails the train, and is found by bisecting the train's members, never on
+`main`. The `Pull request title and body` check, which
 `.github/workflows/pull-request-text.yml` runs on each event that changes the title or the body and on each push, is
 required beside it: it runs the checks step 4 below names, on the text its own event carries, and the legs leave
 those checks out with `--no-pr-checks`, so an edit of the text never reruns them. An edit that changes the pull
