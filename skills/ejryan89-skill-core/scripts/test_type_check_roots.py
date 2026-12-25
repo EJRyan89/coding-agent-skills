@@ -14,9 +14,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import type_check_roots
 from type_check_roots import (
+    MYPY_PATH_REFUSAL,
+    MypyPathRefused,
     every_job_reasons,
     file_type_check_jobs,
     imported_folders,
+    mypy_path_folders,
     repository_skill_directories,
     shared_job_name,
     skill_directories,
@@ -201,6 +204,32 @@ class EveryJobTests(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertIsNone(self.folders(text))
+
+    def test_the_mypy_path_folders_are_each_entry_from_the_folder_holding_the_file(self) -> None:
+        # The one reader of [tool.mypy] mypy_path, which imported_folders and suite_discovery both take it from.
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "settings.toml"
+            path.write_text(
+                '[tool.mypy]\nmypy_path = ["$MYPY_CONFIG_FILE_DIR/skills/core/scripts", "$MYPY_CONFIG_FILE_DIR/t"]\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(["skills/core/scripts", "t"], mypy_path_folders(path))
+            for text in ("", "[tool.ruff]\n", "[tool.mypy]\nstrict = true\n"):
+                with self.subTest(unset=text):
+                    path.write_text(text, encoding="utf-8")
+                    self.assertIsNone(mypy_path_folders(path))
+            # A mypy_path that is set but holds no list of such paths is refused, as the type-check runs refuse it.
+            for text in (
+                '[tool.mypy]\nmypy_path = "x"\n',
+                '[tool.mypy]\nmypy_path = ["skills/core/scripts"]\n',
+                'tool = "x"\n',
+                '[tool]\nmypy = "x"\n',
+            ):
+                with self.subTest(refused=text):
+                    path.write_text(text, encoding="utf-8")
+                    with self.assertRaises(MypyPathRefused) as refused:
+                        mypy_path_folders(path)
+                    self.assertEqual(MYPY_PATH_REFUSAL, str(refused.exception))
 
     def test_a_checker_file_or_a_module_other_roots_import_reaches_every_job(self) -> None:
         imported = ["deployer", "tools", "skills/core/scripts"]

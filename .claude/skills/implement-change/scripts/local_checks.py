@@ -105,7 +105,7 @@ from removed_statements import Statement, added_lines, search_terms, stated_at, 
 from suite_names import is_suite_name
 from type_check_roots import (
     JOB_PREFIX,
-    MYPY_PATH_PREFIX,
+    MYPY_PATH_REFUSAL,
     PLATFORM_VARIABLE,
     every_job_reasons,
     file_type_check_jobs,
@@ -194,9 +194,7 @@ def pre_push_check(title_file: Path | None, body_file: Path | None) -> Check:
 def windows_check(top: Path, changed: Sequence[str]) -> Check | None:
     """The type-check jobs the changed files reach, as `pull_request.py type-checks` names them, run as on Windows, or
     None when no changed file is one a type check reads."""
-    imported = configured_paths(
-        top, imported_folders, f"[tool.mypy] mypy_path is not a list of paths starting {MYPY_PATH_PREFIX}"
-    )
+    imported = configured_paths(top, imported_folders, MYPY_PATH_REFUSAL)
     if every_job_reasons(changed, imported):
         jobs = [JOB_PREFIX]
     else:
