@@ -1063,6 +1063,48 @@ class SearchTests(LazySnapshotFixture):
         self.assertEqual(expected, search_source(None, whole, "-?helper", repository=REPOSITORY, commit=self.head))
 
 
+class SearchLocaleTests(LazySnapshotFixture):
+    """A search finds the same lines whatever locale the environment sets, on both routes."""
+
+    EXTRA: ClassVar[dict[str, bytes]] = {
+        "src/latin.txt": b"it\x92s a.dll end\n",
+        "src/quote.txt": "it\u2019s a.dll end\n".encode(),
+        "src/word.txt": "caf x\ncaf\u00e9 x\n".encode(),
+    }
+    LATIN: ClassVar[tuple[str, str]] = ("src/latin.txt", "1")
+    QUOTE: ClassVar[tuple[str, str]] = ("src/quote.txt", "1")
+    BARE: ClassVar[tuple[str, str]] = ("src/word.txt", "1")
+    ACCENTED: ClassVar[tuple[str, str]] = ("src/word.txt", "2")
+
+    def test_a_search_finds_the_same_lines_under_every_locale(self) -> None:
+        whole = self.root / "whole"
+        materialize_source_snapshot(self.checkout, REPOSITORY, self.head, whole, changed_paths=["src/changed.py"])
+        for pattern, expected in (
+            # A line holding a byte that is not UTF-8 is matched past that byte.
+            ("a[.]dll", [self.LATIN, self.QUOTE]),
+            ("end$", [self.LATIN, self.QUOTE]),
+            # A . is one byte, which the prompt states, with the form that finds a character of up to four.
+            ("it.s a", [self.LATIN]),
+            ("it(.{1,4})s a", [self.LATIN, self.QUOTE]),
+            ("it(.{1,4})+s a", [self.LATIN, self.QUOTE]),
+            ("^caf(.{1,4})? x", [self.BARE, self.ACCENTED]),
+            # So is an operator after a character, an interval as much as ?, *, or +.
+            ("^caf\u00e9{0,1} x", [self.ACCENTED]),
+            ("^caf(.{1,4}){0,1} x", [self.BARE, self.ACCENTED]),
+            # Text outside ASCII written as itself is found as it is.
+            ("it\u2019s a", [self.QUOTE]),
+            ("^caf(\u00e9|e) x", [self.ACCENTED]),
+        ):
+            for name in ("C", "C.UTF-8", "en_US.UTF-8"):
+                for checkout, root in ((self.checkout, self.source), (None, whole)):
+                    with (
+                        self.subTest(pattern=pattern, locale=name, lazy=checkout is not None),
+                        mock.patch.dict(os.environ, {"LC_ALL": name}),
+                    ):
+                        found = search_source(checkout, root, pattern, repository=REPOSITORY, commit=self.head)
+                        self.assertEqual((expected, False), ([match[:2] for match in found[0]], found[1]))
+
+
 class ScriptedStream:
     """A git grep that prints `lines`, writes `errors` on stderr, and exits with `status`."""
 
@@ -1106,7 +1148,7 @@ class SearchErrorTests(LazySnapshotFixture):
                 clients.append(isolated)
 
             @contextlib.contextmanager
-            def stream(self, arguments: Sequence[str], *, directory: Path, pattern: str) -> Any:
+            def stream(self, arguments: Sequence[str], *, directory: Path, pattern: str, match_bytes: bool) -> Any:
                 yield stream
 
         with mock.patch.object(review_runtime, "GitClient", Client):
@@ -1186,7 +1228,14 @@ class SearchRecordTests(LazySnapshotFixture):
             def __init__(self, *, isolated: bool = False) -> None:
                 pass
 
-            def stream(self, arguments: Sequence[str], *, directory: Path, pattern: str | None = None) -> Any:
+            def stream(
+                self,
+                arguments: Sequence[str],
+                *,
+                directory: Path,
+                pattern: str | None = None,
+                match_bytes: bool = False,
+            ) -> Any:
                 # The grep is scripted; the cat-file that tests a fetchable file's blob is git's own.
                 if pattern is None:
                     return real().stream(arguments, directory=directory)

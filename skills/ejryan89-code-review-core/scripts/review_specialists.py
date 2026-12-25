@@ -1046,9 +1046,10 @@ SOURCE_RULE = """
   {search}
   Put the path or pattern between the single quotes as it is, on one line. In a pattern, write
   . in place of each single quote, or of the whole bracket expression or escape that holds it.
-  Claude Code asks before running a command in which a $ stands before a letter, even in
-  single quotes, so write a dollar sign in a pattern as [$], with no backslash, or last in a
-  longer bracket expression."""
+  The search matches bytes, so write (.{{1,4}}) for a character outside ASCII that a . or bracket
+  expression would match, or that ?, *, + or {{ follows. Claude Code asks before running a command
+  in which a $ stands before a letter, even in single quotes, so write a dollar sign in a
+  pattern as [$], with no backslash, or last in a longer bracket expression."""
 
 # The rule a role its reviewer manifest holds to a source read (`reads_source`) is given, and no other role: check and
 # finalize refuse such a role's result when its attempt read no file of the source snapshot, where the guard counts
@@ -1797,10 +1798,11 @@ def _source_rule(source_commands: SourceCommands | None) -> str:
   <pattern>, rather than Grep or Glob over SOURCE_ROOT, which a runtime may not give you:
   {search}
   Put the pattern between the single quotes as it is, on one line, but write . in place of
-  each single quote, or of the whole bracket expression or escape that holds it. Claude Code
-  asks before running a command in which a $ stands before a letter, even in single quotes,
-  so write a dollar sign in a pattern as [$], with no backslash, or last in a longer bracket
-  expression."""
+  each single quote, or of the whole bracket expression or escape that holds it. The search
+  matches bytes, so write (.{{1,4}}) for a character outside ASCII that a . or bracket expression
+  would match, or that ?, *, + or {{ follows. Claude Code asks before running a command in which a
+  $ stands before a letter, even in single quotes, so write a dollar sign in a pattern as [$],
+  with no backslash, or last in a longer bracket expression."""
 
 
 def self_check_rule(command: str | None, source_commands: SourceCommands | None) -> str:

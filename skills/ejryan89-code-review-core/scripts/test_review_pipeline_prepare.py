@@ -864,9 +864,10 @@ def source_contract(run: str, role: str) -> str:
         f'  {PYTHON} -B "{script}" source-search --run "{run}" --role "{role}" -- \'<pattern>\'\n'
         "  Put the path or pattern between the single quotes as it is, on one line. In a pattern, write\n"
         "  . in place of each single quote, or of the whole bracket expression or escape that holds it.\n"
-        "  Claude Code asks before running a command in which a $ stands before a letter, even in\n"
-        "  single quotes, so write a dollar sign in a pattern as [$], with no backslash, or last in a\n"
-        "  longer bracket expression.\n"
+        "  The search matches bytes, so write (.{1,4}) for a character outside ASCII that a . or bracket\n"
+        "  expression would match, or that ?, *, + or { follows. Claude Code asks before running a command\n"
+        "  in which a $ stands before a letter, even in single quotes, so write a dollar sign in a\n"
+        "  pattern as [$], with no backslash, or last in a longer bracket expression.\n"
     )
 
 
@@ -878,10 +879,11 @@ def search_contract(run: str, role: str) -> str:
         "  <pattern>, rather than Grep or Glob over SOURCE_ROOT, which a runtime may not give you:\n"
         f'  {PYTHON} -B "{script}" source-search --run "{run}" --role "{role}" -- \'<pattern>\'\n'
         "  Put the pattern between the single quotes as it is, on one line, but write . in place of\n"
-        "  each single quote, or of the whole bracket expression or escape that holds it. Claude Code\n"
-        "  asks before running a command in which a $ stands before a letter, even in single quotes,\n"
-        "  so write a dollar sign in a pattern as [$], with no backslash, or last in a longer bracket\n"
-        "  expression.\n"
+        "  each single quote, or of the whole bracket expression or escape that holds it. The search\n"
+        "  matches bytes, so write (.{1,4}) for a character outside ASCII that a . or bracket expression\n"
+        "  would match, or that ?, *, + or { follows. Claude Code asks before running a command in which a\n"
+        "  $ stands before a letter, even in single quotes, so write a dollar sign in a pattern as [$],\n"
+        "  with no backslash, or last in a longer bracket expression.\n"
     )
 
 
