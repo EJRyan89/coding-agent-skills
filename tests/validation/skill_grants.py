@@ -16,7 +16,6 @@ from pathlib import Path, PurePosixPath
 
 import file_presence
 import frontmatter
-from exit_tables import runs_the_runner
 from module_closure import imported_names
 from skill_layout import embedded_program_problems, output_placeholder_problems
 from skill_roots import sibling_scripts
@@ -24,6 +23,7 @@ from skill_scripts import (
     RESULTS_DOC,
     command_reader,
     import_folders,
+    main_blocks,
     powershell_program_names,
     prime,
     shell_program_names,
@@ -596,13 +596,16 @@ def may_start_a_process(module: Path) -> bool:
 
 
 def repository_tool_problems(root: Path, marked: Mapping[str, str] = REPOSITORY_CODE_TOOLS) -> list[str]:
-    """Report each skill's entry point that starts a program and runs with a module naming a tool `marked` holds, and
-    does not declare RUNS_REPOSITORY_CODE.
+    """Report each skill's entry point, a script with a `__main__` block, that starts a program and runs with a module
+    naming a tool `marked` holds, and does not declare RUNS_REPOSITORY_CODE.
 
     Such a tool runs code the target repository names wherever it starts, so an entry point that may start it is one
     no grant may cover, which the declaration lets the grant policy hold. The start and the name are read across the
     modules the entry point runs with, since a skill builds a command in one module and starts it through another.
     A program the command reader cannot read is client_command_problems' to refuse, in every skill's scripts.
+
+    A stated limit: what a script under tools/ that a repository skill grants starts is not read, since run_with
+    follows no import from the tools or deployer packages; no module under tools/ names such a tool.
     """
     declaration = skill_inventory.REPOSITORY_CODE_DECLARATION
     problems: list[str] = []
@@ -613,7 +616,7 @@ def repository_tool_problems(root: Path, marked: Mapping[str, str] = REPOSITORY_
         ]
     )
     for script, name, tree in python_trees(scripts, root, problems):
-        if not runs_the_runner(tree) or skill_inventory.runs_repository_code(script):
+        if not main_blocks(tree) or skill_inventory.runs_repository_code(script):
             continue
         modules = run_with(root, script)
         if not any(may_start_a_process(module) for module in modules):

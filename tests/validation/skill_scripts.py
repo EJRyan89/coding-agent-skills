@@ -1550,7 +1550,15 @@ class CommandReader:
 
     def _read_named_programs(self) -> set[str]:
         tested = _only_tested(self.tree)
-        found = {name for call in self.calls for _, name in self.started(call)}
+        found: set[str] = set()
+        for call in self.calls:
+            found |= {name for _, name in self.started(call)}
+            # started names no program a shell's string gives by its path.
+            for argument in self._command_arguments(call) if self._runs_a_shell(call) else []:
+                sources = [] if isinstance(argument, Unreadable) else self.program_literals(argument)
+                for source in sources:
+                    if isinstance(source, ast.Constant):
+                        found |= shell_program_names(str(source.value))
         for node in ast.walk(self.tree):
             if isinstance(node, ast.List | ast.Tuple) and node.elts:
                 texts = [_text_constant(item).value if isinstance(item, ast.Constant) else None for item in node.elts]

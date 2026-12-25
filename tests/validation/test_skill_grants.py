@@ -35,6 +35,7 @@ from skill_grants import (
     repository_tool_grant_problems,
     repository_tool_problems,
     root_option_problems,
+    run_with,
     skill_grant_problems,
     status_line_problems,
     suite_profile_word_problems,
@@ -1184,6 +1185,17 @@ def test_an_entry_point_that_names_a_marked_tool_and_starts_a_program_through_an
         pytest.param('COMMAND = ["env", "CI=1", "dotnet", "msbuild"]\n', id="wrapper"),
         pytest.param('COMMAND = ["bash", "-c", "/usr/share/dotnet/dotnet msbuild"]\n', id="path in a shell's script"),
         pytest.param('import subprocess\nsubprocess.run("dotnet msbuild", shell=True)\n', id="shell"),
+        pytest.param(
+            'import subprocess\nsubprocess.run("cd src && /usr/share/dotnet/dotnet msbuild", shell=True)\n',
+            id="path in a shell string",
+        ),
+        pytest.param('import os\nos.system("/usr/share/dotnet/dotnet msbuild")\n', id="path os.system starts"),
+        pytest.param('import shutil\nwhile shutil.which("dotnet"):\n    break\n', id="lookup a while tests"),
+        pytest.param('import shutil\nFOUND = 1 if shutil.which("dotnet") else 0\n', id="lookup a ternary tests"),
+        pytest.param(
+            'import shutil\nready = False\nif ready or shutil.which("dotnet"):\n    print("ready")\n',
+            id="lookup tested beside another condition",
+        ),
     ],
 )
 @pytest.mark.parametrize("folder", ["skills/a/scripts", ".claude/skills/a/scripts"])
@@ -1254,6 +1266,24 @@ def test_a_powershell_grant_is_read_as_powershell_reads_its_command(tmp_path: Pa
         f"skills/a/SKILL.md grants {grant}, which starts dotnet, whose start runs code the target repository names"
         f" ({MARKED['dotnet']}); leave the command to prompt; see {GRANTS_DOC}"
     ]
+
+
+@pytest.mark.parametrize(
+    "skill",
+    [
+        pytest.param("Text.\n", id="no frontmatter"),
+        pytest.param(
+            '---\nname: a\nallowed-tools: ["Bash", "PowerShell"]\n---\n\nText.\n',
+            id="a bare shell grant, which skill_grant_problems refuses as unscoped",
+        ),
+    ],
+)
+def test_a_skill_that_names_no_command_adds_no_problem_to_the_rest(tmp_path: Path, skill: str) -> None:
+    granted = '---\nname: b\nallowed-tools: ["Bash(dotnet build)"]\n---\n\nText.\n'
+    write_fixture_tree(tmp_path, {"skills/a/SKILL.md": skill, "skills/b/SKILL.md": granted})
+    skills = [tmp_path / "skills/a/SKILL.md", tmp_path / "skills/b/SKILL.md"]
+    (problem,) = repository_tool_grant_problems(tmp_path, skills, MARKED)
+    assert problem.startswith("skills/b/SKILL.md grants Bash(dotnet build), which starts dotnet, "), problem
 
 
 def test_a_skill_whose_frontmatter_cannot_be_read_is_reported_with_the_grants_of_the_rest(tmp_path: Path) -> None:
@@ -1350,6 +1380,31 @@ def test_the_modules_an_entry_point_runs_with_include_skill_core_and_its_skill_d
         json.dumps({"skill_deps": ["ejryan89-skill-core"]}), encoding="utf-8"
     )
     assert repository_tool_problems(tmp_path, MARKED) == []
+
+
+def test_an_entry_point_is_any_script_with_a_main_block(tmp_path: Path) -> None:
+    source = f'{STARTER}\n\nif __name__ == "__main__":\n    run(["dotnet", "build"])\n'
+    (problem,) = tool_problems(tmp_path, {"skills/a/scripts/check.py": source})
+    assert problem.startswith("skills/a/scripts/check.py: starts a program, and skills/a/scripts/check.py names dotnet")
+
+
+def test_the_modules_a_script_runs_with_are_followed_through_imports_folders_and_cycles(tmp_path: Path) -> None:
+    core = "skills/ejryan89-skill-core/scripts"
+    files = {
+        "skills/a/scripts/check.py": "import middle\n",
+        # Reached only through middle, which it imports back.
+        "skills/a/scripts/middle.py": "import last\nimport shared\n",
+        "skills/a/scripts/last.py": "import middle\n",
+        # The script's own folder comes before ejryan89-skill-core's.
+        "skills/a/scripts/shared.py": "",
+        f"{core}/shared.py": "import never\n",
+        f"{core}/never.py": "",
+    }
+    write_fixture_tree(tmp_path, files)
+    found = [
+        path.relative_to(tmp_path).as_posix() for path in run_with(tmp_path, tmp_path / "skills/a/scripts/check.py")
+    ]
+    assert found == [f"skills/a/scripts/{name}.py" for name in ("check", "middle", "last", "shared")]
 
 
 @pytest.mark.parametrize("declared", ["", DECLARED], ids=["undeclared", "declared"])
