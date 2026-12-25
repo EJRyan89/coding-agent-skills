@@ -264,6 +264,34 @@ class CrossSkillContractTests(unittest.TestCase):
                 run = closure(condition.entry.removesuffix(".py"), scripts=scripts)
                 self.assertEqual(sorted(f"{module}.py" for module in run), sorted(condition.hashed))
 
+    def test_a_suite_condition_s_record_names_every_core_module_its_scripts_load(self) -> None:
+        # The record names the modules of both cores a suite condition's scripts import, which the pipeline derives
+        # by reading their imports; loading the scripts in a process of their own shows independently that the
+        # reading missed none of the modules they run with.
+        cores = {sibling_scripts(core).resolve(): core for core in ("ejryan89-code-review-core", "ejryan89-skill-core")}
+        for name, condition in review_runtime.SUITE_CONDITIONS.items():
+            owner = sibling_scripts(condition.owner)
+            modules = [script.removesuffix(".py") for script in condition.hashed]
+            program = (
+                "import importlib, json, sys\n"
+                f"sys.path.insert(0, {str(owner)!r})\n"
+                f"for module in {modules!r}:\n"
+                "    importlib.import_module(module)\n"
+                "print(json.dumps({name: getattr(module, '__file__', None) for name, module in sys.modules.items()}))\n"
+            )
+            run = subprocess.run(
+                [sys.executable, "-B", "-c", program], capture_output=True, encoding="utf-8", check=True
+            )
+            loaded = {
+                f"suite:{cores[folder]}/scripts/{module}.py"
+                for module, location in json.loads(run.stdout).items()
+                if location is not None and (folder := Path(location).resolve().parent) in cores
+            }
+            with self.subTest(condition=name):
+                self.assertIn("suite:ejryan89-skill-core/scripts/runtime_support.py", loaded)
+                self.assertIn("suite:ejryan89-code-review-core/scripts/review_vocabularies.py", loaded)
+                self.assertLessEqual(loaded, set(review_runtime.suite_condition_files(f"suite:{name}")))
+
     def test_runtime_compatibility_keeps_skill_tool_mapping(self) -> None:
         contract = (REPOSITORY_ROOT / "skills/runtime-compatibility.md").read_text(encoding="utf-8-sig")
         self.assertIn("For `Skill`, use native skill invocation.", contract)
