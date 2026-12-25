@@ -289,7 +289,7 @@ def pattern_problem(name: str, kind: str, detail: str) -> str | None:
         )
     if kind == "NO_SCRIPT_ALLOWED":
         return (
-            f"{name} grants {detail}, whose text before its * names no script or git or gh subcommand, so it "
+            f"{name} grants {detail}, whose text before its * runs no script and names no git or gh subcommand, so it "
             f"pre-approves any code the * supplies; grant each script by name; see {GRANTS_DOC}"
         )
     return None
@@ -373,6 +373,25 @@ def _joined_grants(argument: ast.expr, functions: dict[str, ast.FunctionDef]) ->
     return [], [ast.unparse(argument)]
 
 
+# The constants a tools/ module names Python by, as its imports resolve them, which run the interpreter every shipped
+# skill's grant names by the {{PYTHON}} token; and a grant whose program an f-string fills in, read as the hole's name.
+PYTHON_CONSTANTS = frozenset({"deployer.platform_support.PYTHON", "executable_locator.PYTHON"})
+PROGRAM_HOLE = re.compile(r"\A(?:Bash|PowerShell)\(\{([A-Za-z_][\w.]*)\}")
+
+
+def _as_skill_grant(grant: str, aliases: dict[str, str]) -> str:
+    """The grant as a skill writes it: a program filled in from one of PYTHON_CONSTANTS, through the module's imports,
+    read as the {{PYTHON}} token, so the grant rules read the script after it as the one Python runs. A program filled
+    in from any other value names no interpreter the rules know, so they read it as running no script."""
+    hole = PROGRAM_HOLE.match(grant)
+    if hole is None:
+        return grant
+    first, dot, rest = hole.group(1).partition(".")
+    if f"{aliases.get(first, first)}{dot}{rest}" not in PYTHON_CONSTANTS:
+        return grant
+    return f"{grant[: hole.start(1) - 1]}{{{{PYTHON}}}}{grant[hole.end(1) + 1 :]}"
+
+
 def tool_grant_problems(root: Path) -> list[str]:
     """Report each grant a tools/ module passes to a Claude Code session with --allowedTools that the skill grant
     rules refuse, each value after the option this policy cannot read as grants, and each of TOOL_OPTIONS given other
@@ -385,7 +404,8 @@ def tool_grant_problems(root: Path) -> list[str]:
     refused. A grant option's value is one whole grant, a string or an f-string, or a call of GRANT_LIST, through the
     module's imports, on a list or a tuple of such strings or on a call of a function the module defines, each string
     of which, but its docstring, is one; a value an f-string fills in is read as its name, so the module fills in no
-    text that holds a *. Not read, a stated limit no module here writes: a command built by appending or extending,
+    text that holds a *, and a program filled in from one of PYTHON_CONSTANTS as the {{PYTHON}} token
+    (_as_skill_grant). Not read, a stated limit no module here writes: a command built by appending or extending,
     as `command.append("--allowedTools")`, since the option and its value are then no list or tuple's items.
     """
     problems: list[str] = []
@@ -444,9 +464,10 @@ def _tool_option_problems(
         f"or an f-string, in a list grant_list joins or returned from a function of the module; see {GRANTS_DOC}"
         for source in unreadable
     ]
-    for line in skill_inventory.grant_findings(skill_inventory.allowed_entries(grants), []):
+    written = {_as_skill_grant(grant, aliases): grant for grant in grants}
+    for line in skill_inventory.grant_findings(skill_inventory.allowed_entries(list(written)), []):
         kind, _, detail = line.partition(" ")
-        problem = pattern_problem(where, kind, detail)
+        problem = pattern_problem(where, kind, written.get(detail, detail))
         if problem is not None:
             problems.append(problem)
     return problems
