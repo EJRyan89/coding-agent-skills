@@ -1,6 +1,6 @@
 """Each concept read in one helper is read only through it: the place lookups, closing references, a
-checkout's status, a pull request's files, a repository path read from a snapshot, an owner/name pattern, a review's
-identity, and a Markdown escape.
+checkout's status, a checkout's changes against a commit, a pull request's files, a repository path read from a
+snapshot, an owner/name pattern, a review's identity, and a Markdown escape.
 
 Outside review passes kept finding one concept implemented twice, with one copy fixed and the other left behind. The
 duplication policy catches a copied definition, not a concept implemented again with other code, so this policy holds
@@ -86,6 +86,29 @@ stated limits, each one a fixture in tests/validation/test_one_helper.py shows:
 - A Bash or PowerShell script, a workflow, and a Markdown fence are not read; no Bash or PowerShell script in the
   repository but the suites runs `git status` without `--no-optional-locks`, and the suites' own, as the update
   fixture's self-tests of its setup helper, read throwaway repositories.
+
+Working-tree diff reads. ejryan89-skill-core's working_tree_changes.py is the one reader of what a checkout changed
+against a commit: its `changed_since` reads `git diff` with `diff.autoRefreshIndex` off, its `NO_REFRESH`, since a
+`diff` that compares the working tree otherwise refreshes the checkout's index and writes it back under its lock, which
+`--no-optional-locks` does not stop, and hashes what that read cannot settle. In every non-test module ruff formats but
+the helper, it fails a call given git arguments, read as the status rule reads them, and a list or a tuple display no
+call is given, as one bound to a name or looped over before a call takes it, that holds an option after its subcommand
+and names a revision, whose subcommand is `diff` and that compare the working tree: no `--cached`, `--staged`, or
+`--no-index` before `--`, and at most one revision there, a word that does not start with `-`, each element that spells
+no string counting as one and a formatted string whose literal text holds `..` as two, unless git's own options before
+`diff` hold `NO_REFRESH`'s pair, spelled out or as a leading `*NO_REFRESH`, as a caller that reads a patch, which
+compares content itself, gives it. A module states why a scope runs such a diff itself in a module-level
+WORKING_TREE_DIFF_ALLOWED = {scope: reason}; an entry that sanctions nothing, or one with no reason, fails. Its stated
+limits, each one a fixture in tests/validation/test_one_helper.py shows:
+- Arguments joined with `+` or given by keyword are not read, and neither is a list or a run that holds a starred
+  element other than a leading `*NO_REFRESH`, whose revisions cannot be counted.
+- A display no call is given that names no revision, as an options-only prefix a later call completes with a starred
+  element, is not read, so a prefix completed with no revision is not either.
+- A run of strings given one at a time with no option after `diff`, as `git("diff")`, is not read, since a word given
+  alone, as `entry.get("diff")`, is spelled alike.
+- A value that names two revisions without `..` in its literal text, as a name bound to `"a...b"`, counts as one, so a
+  diff of two commits given that way is refused; no repository code writes one.
+- A Bash or PowerShell script, a workflow, and a Markdown fence are not read.
 
 Pull request files. ejryan89-code-review-core's review_github.py is the one reader of GitHub's files endpoint of a pull
 request: its GitHubClient.list_pull_files reads the pull request's count of changed files and its head before the
@@ -213,6 +236,7 @@ import file_presence
 import git_client
 import git_worktrees
 import github_remote
+import working_tree_changes
 from kinds_table import LOOKUP_METHODS
 from python_checks import formatted_modules, sanctioned_problems
 from validation_support import (
@@ -788,6 +812,153 @@ def status_problems(root: Path, files: Iterable[Path] | None = None) -> list[str
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# Working-tree diff reads
+
+DIFF_HELPER = "skills/ejryan89-skill-core/scripts/working_tree_changes.py"
+DIFF = "diff"
+# git's own options that turn off the index refresh, read from the helper's own constant, and the name it is bound to.
+NO_REFRESH = list(working_tree_changes.NO_REFRESH)
+NO_REFRESH_NAME = "NO_REFRESH"
+# Options after which a diff compares no working tree.
+NOT_WORKING_TREE = frozenset({"--cached", "--staged", "--no-index"})
+# A formatted string whose literal text names a range: two revisions.
+RANGE = "<range>"
+# The module-level allowance by which a module states why a scope runs a working-tree diff itself.
+DIFF_ALLOWANCE = "WORKING_TREE_DIFF_ALLOWED"
+READ_CHANGES = (
+    f"list a checkout's changes through {DIFF_HELPER}'s changed_since, or put its NO_REFRESH before a diff whose "
+    f"patch compares content, so the read never writes the checkout's index, or state why in {DIFF_ALLOWANCE}; "
+    f"see {POLICY}"
+)
+
+
+def _diff_word(element: ast.expr, strings: Mapping[str, ast.Constant]) -> str:
+    """What an element of a diff's arguments reads as: the string it spells, RANGE for a formatted string whose
+    literal text holds `..`, or VALUE."""
+    if isinstance(element, ast.JoinedStr):
+        literal = "".join(
+            part.value for part in element.values if isinstance(part, ast.Constant) and isinstance(part.value, str)
+        )
+        return RANGE if ".." in literal else VALUE
+    text = _spelled(element, strings)
+    return VALUE if text is None else text
+
+
+def _leads_with_no_refresh(element: ast.expr, first: bool) -> bool:
+    """Whether a starred element is the `*NO_REFRESH` that opens an argument list or a run."""
+    return (
+        first
+        and isinstance(element, ast.Starred)
+        and isinstance(element.value, ast.Name)
+        and element.value.id == NO_REFRESH_NAME
+    )
+
+
+def diff_list(node: ast.expr, strings: Mapping[str, ast.Constant]) -> list[str] | None:
+    """The words a list or a tuple display gives git, a leading `*NO_REFRESH` read as its pair; None for anything
+    else, and for one that holds any other starred element."""
+    if not isinstance(node, ast.List | ast.Tuple):
+        return None
+    words: list[str] = []
+    for index, element in enumerate(node.elts):
+        if _leads_with_no_refresh(element, index == 0):
+            words += NO_REFRESH
+        elif isinstance(element, ast.Starred):
+            return None
+        else:
+            words.append(_diff_word(element, strings))
+    return words
+
+
+def diff_run(call: ast.Call, strings: Mapping[str, ast.Constant]) -> list[str] | None:
+    """The words a call gives git one at a time: its positional arguments from the first that spells a string, or a
+    leading `*NO_REFRESH`, to its last; None when a starred element other than that one follows."""
+    words: list[str] = []
+    for argument in call.args:
+        if _leads_with_no_refresh(argument, not words):
+            words += NO_REFRESH
+        elif isinstance(argument, ast.Starred):
+            if words:
+                return None
+        elif words or _spelled(argument, strings) is not None:
+            words.append(_diff_word(argument, strings))
+    return words
+
+
+def compares_working_tree(words: list[str], *, alone_is_a_field: bool, needs_revision: bool = False) -> bool:
+    """Whether git arguments run a `diff` against the working tree that does not turn the index refresh off. With
+    `alone_is_a_field`, a `diff` with no option after it is not read; with `needs_revision`, neither is one that names
+    no revision, an options-only prefix a later call completes."""
+    index = git_client.subcommand_index(words)
+    if index is None or words[index] != DIFF:
+        return False
+    if any(words[at : at + 2] == NO_REFRESH for at in range(index)):
+        return False
+    after = words[index + 1 :]
+    if alone_is_a_field and not any(word.startswith("-") for word in after):
+        return False
+    before_paths = after[: after.index("--")] if "--" in after else after
+    if any(word in NOT_WORKING_TREE for word in before_paths):
+        return False
+    revisions = sum(2 if word == RANGE else 1 for word in before_paths if not word.startswith("-"))
+    return (1 if needs_revision else 0) <= revisions <= 1
+
+
+def runs_working_tree_diff(call: ast.Call, strings: Mapping[str, ast.Constant]) -> ast.expr | None:
+    """The argument at which a call gives git a working-tree diff that may refresh the index, or None."""
+    for argument in call.args:
+        listed = diff_list(argument, strings)
+        if listed is not None and compares_working_tree(listed, alone_is_a_field=False):
+            return argument
+    run = diff_run(call, strings)
+    if run is not None and compares_working_tree(run, alone_is_a_field=True):
+        return call
+    return None
+
+
+def module_diff_problems(name: str, tree: ast.Module) -> list[str]:
+    """Each call in a module that runs a working-tree diff itself, as its line and its refusal, that the module's
+    WORKING_TREE_DIFF_ALLOWED does not sanction, and each entry of it that sanctions nothing."""
+    strings = _module_strings(tree)
+    given = {id(argument) for node in ast.walk(tree) if isinstance(node, ast.Call) for argument in node.args}
+    found: list[tuple[int, str, str]] = []
+    for node, scope in scoped_nodes(tree.body):
+        at = runs_working_tree_diff(node, strings) if isinstance(node, ast.Call) else None
+        if (
+            at is None
+            and isinstance(node, ast.expr)
+            and id(node) not in given
+            and _built_working_tree_diff(node, strings)
+        ):
+            at = node
+        if at is not None:
+            found.append((at.lineno, scope, f"{scope} runs a working-tree git {DIFF} itself; {READ_CHANGES}"))
+    return sanctioned_problems(name, tree, DIFF_ALLOWANCE, found)
+
+
+def _built_working_tree_diff(node: ast.expr, strings: Mapping[str, ast.Constant]) -> bool:
+    """Whether a list or a tuple display given to no call, as one bound to a name or looped over before a call takes
+    it, spells a working-tree diff with an option after `diff` and a revision, as an argument list does."""
+    words = diff_list(node, strings)
+    return words is not None and compares_working_tree(words, alone_is_a_field=True, needs_revision=True)
+
+
+def diff_modules(root: Path, files: Iterable[Path]) -> list[Path]:
+    """The modules the working-tree diff rule reads: every non-test module ruff formats but the helper."""
+    return [root / name for name in formatted_modules(root, list(files)) if name != DIFF_HELPER]
+
+
+def diff_problems(root: Path, files: Iterable[Path] | None = None) -> list[str]:
+    """Report each place a module other than the helper runs a working-tree diff that may write the index, which it
+    does not sanction, and each sanction that holds nothing."""
+    listed = repository_files(root) if files is None else list(files)
+    problems: list[str] = []
+    for _, name, tree in python_trees(diff_modules(root, listed), root, problems):
+        problems += module_diff_problems(name, tree)
+    return problems
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # Pull request file listings
 
 PULL_FILES_HELPER = "skills/ejryan89-code-review-core/scripts/review_github.py"
@@ -1286,6 +1457,17 @@ class OneHelperPolicies(unittest.TestCase):
         modules = formatted_modules(REPOSITORY_ROOT, listed)
         read = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in status_modules(REPOSITORY_ROOT, listed)]
         self.assertEqual([], scope_problems("the status rule", modules, read, {STATUS_HELPER: "the one helper itself"}))
+
+    def test_a_checkout_s_changes_against_a_commit_are_read_only_through_their_one_helper(self) -> None:
+        self.assertEqual([], diff_problems(REPOSITORY_ROOT))
+
+    def test_the_working_tree_diff_rule_reads_every_module_its_rule_speaks_of(self) -> None:
+        listed = repository_files(REPOSITORY_ROOT)
+        modules = formatted_modules(REPOSITORY_ROOT, listed)
+        read = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in diff_modules(REPOSITORY_ROOT, listed)]
+        self.assertEqual(
+            [], scope_problems("the working-tree diff rule", modules, read, {DIFF_HELPER: "the one helper itself"})
+        )
 
     def test_a_pull_request_s_files_are_read_only_through_their_one_helper(self) -> None:
         self.assertEqual([], pull_files_problems(REPOSITORY_ROOT))

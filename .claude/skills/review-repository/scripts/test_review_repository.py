@@ -261,6 +261,9 @@ TRUST_BOUNDARY_SCRIPTS = (
     f"{SKILL_CORE}/unified_diff.py",
     f"{SKILL_CORE}/versions.py",
     f"{SKILL_CORE}/whole_number.py",
+    # The one listing of a checkout's changes against a commit, which the runtime canary reads to choose the skills
+    # it deploys: a read that writes no index and judges each path it opens through the tree reader.
+    f"{SKILL_CORE}/working_tree_changes.py",
     f"{SKILL_CORE}/xml_reader.py",
 )
 # A group of alternatives in a route's pattern, which holds no group of its own.

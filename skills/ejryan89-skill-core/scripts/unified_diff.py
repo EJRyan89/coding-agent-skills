@@ -55,8 +55,8 @@ def read_files(text: str, root: Path) -> tuple[list[FileDiff], list[str]]:
     content.
 
     Raises DiffPathError for a path git's quoting cannot undo, and for a file no line places: one whose `diff --git`
-    line gives no path and no header line names one, as a line cut off part way, or a copy no line names the target
-    of; so a file is read or refused, never passed over."""
+    line gives no path and no header line names one, as a line cut off part way, or a copy or a rename no line
+    names the target of; so a file is read or refused, never passed over."""
     files: list[FileDiff] = []
     refused: list[str] = []
     # Split on each `diff --git` line, kept as the text after `diff --git `, so a block alternates with its line; the
@@ -98,6 +98,8 @@ def _file_paths(named: str | None, header: list[str]) -> tuple[str | None, str |
         if new is None:
             raise DiffPathError(f"Diff block without a resolvable path: a copy naming no target, diff --git {named!r}")
         return None, new, old
+    if new is None and any(line.startswith("rename from ") for line in header):
+        raise DiffPathError(f"Diff block without a resolvable path: a rename naming no target, diff --git {named!r}")
     if old is None and new is None:
         if named is None:
             return None

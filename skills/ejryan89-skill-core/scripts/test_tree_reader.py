@@ -217,6 +217,19 @@ class FileLinkTests(TreeReaderCase):
         self.assertFalse(self.reader.present(dangling))
         self.assertEqual([], reached(touched, [link], self.outside))
 
+    def test_a_link_s_own_text_is_read_without_following_it_and_one_below_a_link_leading_out_is_refused(self) -> None:
+        # A checkout's listing hashes a link from its text, which names a place outside as readily as one inside.
+        link = self.root / "Linked.csproj"
+        link.symlink_to(self.outside / "Out.csproj")
+        out = self.link(self.outside / "sub", "Out")
+        touched: list[tuple[str, bool]] = []
+        with recording(touched):
+            self.assertEqual(str(self.outside / "Out.csproj"), self.reader.link_text(link))
+            with self.assertRaises(TreeRefused) as caught:
+                self.reader.link_text(out / "Deep.csproj")
+        self.assertEqual(self.outside_reason(out, self.outside / "sub"), caught.exception.reason)
+        self.assertEqual([], reached(touched, [link, out], self.outside))
+
     def test_a_dot_dot_after_a_link_to_the_trees_own_folder_climbs_out_and_is_refused(self) -> None:
         # `Here` leads to the tree's top, so `Here/../outside` is outside once Linux and macOS follow it, though its
         # text reads as inside.
@@ -235,14 +248,14 @@ class UnreadableReparsePointTests(TreeReaderCase):
         # execution alias or a WSL link; a real folder link whose readlink raises it stands in on every platform.
         alias = self.link(self.root / "Lib", "Alias")
         reason = f"{alias.as_posix()} is a link whose target cannot be read: not a symbolic link"
-        real_readlink = Path.readlink
+        real_readlink = os.readlink
 
-        def readlink(path: Path) -> Path:
-            if path == alias:
+        def readlink(path: Any, *rest: Any, **options: Any) -> Any:
+            if Path(path) == alias:
                 raise ValueError("not a symbolic link")
-            return real_readlink(path)
+            return real_readlink(path, *rest, **options)
 
-        with mock.patch.object(Path, "readlink", readlink):
+        with mock.patch.object(os, "readlink", side_effect=readlink):
             self.assertEqual(reason, self.reader.refusal(alias / "Lib.csproj"))
             self.assertFalse(self.reader.leads_out(alias / "Lib.csproj"))
             with self.assertRaises(TreeRefused) as raised:

@@ -238,7 +238,7 @@ class Services(targets.Services):
             if command[3] == "fetch":
                 return GitResult(128, "", "")
             result = git_client.subprocess_runner(command, timeout)
-            if command[3] == "ls-files" and "--others" in command:
+            if git_client.subcommand(command[3:]) == "ls-files" and "--others" in command:
                 return GitResult(result.returncode, result.stdout + "".join(f"{name}\0" for name in untracked), "")
             return result
 
@@ -303,6 +303,22 @@ class ResolveTests(unittest.TestCase):
 
     def values(self, lines: list[list[str]], kind: str) -> list[list[str]]:
         return [fields[1:] for fields in lines if fields[0] == kind]
+
+    def test_a_touched_unchanged_file_is_no_change_and_the_listing_leaves_the_index_as_it_was(self) -> None:
+        # changed: the listing ran a working-tree git diff, which refreshes each entry whose stat data moved and
+        # writes the index back under its lock, so a commit made in the checkout during the listing failed on it.
+        repo = self.repository
+        kept = repo.write("App/Kept.cs")
+        repo.commit("kept")
+        repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        moved = kept.stat().st_mtime + 7
+        os.utime(kept, (moved, moved))
+        index = repo.root / ".git" / "index"
+        before = index.read_bytes()
+        printed: list[str] = []
+        self.assertEqual([], targets.changed_files(Services(), repo.root, "origin/main", printed.append))
+        self.assertEqual(before, index.read_bytes(), "the listing wrote the index")
+        self.assertEqual([], printed)
 
     def test_collects_committed_uncommitted_and_untracked_files_and_skips_aspnet_projects(self) -> None:
         repo = self.repository
@@ -741,11 +757,13 @@ class ResolveTests(unittest.TestCase):
     def test_a_failed_git_command_fails_with_the_reason_git_gave(self) -> None:
         self.repository.write("Code.cs")
         self.repository.commit("code")
-        command = "git ls-files -z --others --exclude-standard -- *.cs failed"
-        # git's stderr on one line, or the exit code when git printed none: never the command alone.
+        # changed on purpose: the uncommitted and untracked legs are one listing that writes no index, whose failure
+        # names what it was listing, then git's reason, where it named the git command of the leg that failed.
+        command = "listing the C# files changed in the working tree failed"
+        # git's stderr on one line, or the command and its exit code when git printed none: never the command alone.
         for stderr, reason in (
             ("fatal: index file corrupt\nfatal: unable to read\n", "fatal: index file corrupt fatal: unable to read"),
-            ("", "exit code 128"),
+            ("", "git ls-files failed with exit code 128"),
         ):
             with self.subTest(stderr=stderr):
                 services = Services()
@@ -757,7 +775,7 @@ class ResolveTests(unittest.TestCase):
                     real: Callable[[Sequence[str], float], GitResult] = real,
                     stderr: str = stderr,
                 ) -> GitResult:
-                    if arguments[3] == "ls-files":
+                    if git_client.subcommand(arguments[3:]) == "ls-files":
                         return GitResult(128, "", stderr)
                     return real(arguments, timeout)
 
@@ -772,8 +790,8 @@ class ResolveTests(unittest.TestCase):
         stalled = {"fetch"}
 
         def run(command: Sequence[str], timeout: float) -> GitResult:
-            if command[3] in stalled:
-                raise GitError(f"git {command[3]} did not finish within {timeout:g} seconds", kind="timeout")
+            if (name := git_client.subcommand(command[3:])) in stalled:
+                raise GitError(f"git {name} did not finish within {timeout:g} seconds", kind="timeout")
             return real(command, timeout)
 
         services.git = GitClient(run)
@@ -782,7 +800,28 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(["REPO_ROOT", "FETCH_FAILED", "BASE"], [fields[0] for fields in lines[:3]])
         self.assertEqual([["origin/main"]], self.values(lines, "BASE"))
         stalled.add("ls-files")
-        self.assertEqual("git ls-files did not finish within 300 seconds", self.failed(services=services))
+        # changed on purpose: as a failed listing's reason, a stalled one names what it was listing first.
+        self.assertEqual(
+            "listing the C# files changed in the working tree failed: git ls-files did not finish within 300 seconds",
+            self.failed(services=services),
+        )
+
+    def test_a_committed_listing_cut_short_in_its_last_name_fails_rather_than_naming_what_it_was_cut_to(self) -> None:
+        self.repository.write("Code.cs")
+        self.repository.commit("code")
+        services = Services()
+        real = services.git.runner
+
+        def run(command: Sequence[str], timeout: float) -> GitResult:
+            # Only the committed leg, from the merge base, is cut short in its last name.
+            if "--name-only" in command:
+                return GitResult(0, "Code.cs\0Cu", "")
+            return real(command, timeout)
+
+        services.git = GitClient(run)
+        reason = self.failed(services=services)
+        self.assertTrue(reason.startswith("git diff printed a listing this cannot read:"), reason)
+        self.assertIn("Cu", reason)
 
     def test_a_failed_fetch_is_reported_on_one_line_and_the_last_fetched_refs_serve(self) -> None:
         services = Services()
