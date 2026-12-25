@@ -98,7 +98,7 @@ A `GATE evaluate-skill <name> trigger` line is owed whenever it appears: the ski
 Not every changed skill owes an audit, which judges what an agent reads and runs:
 
 - `GATE audit-skill <name>`: the change touches the skill's Markdown, references, grants, or metadata, or an agent it starts. Run it.
-- `GATE audit-skill <name> if-output`: the change touches only its scripts. Run it when a line they print, or a prompt they write for a subagent, changed.
+- `GATE audit-skill <name> if-output`: the change touches only its scripts. Run it when a line they print, or a prompt they write for a subagent, changed. A line changed when its first word, its fields, or what it tells the agent to do did; another value in the same field is no change.
 - For a changed skill whose audit you do not run, one with no line included, say why in one line of the pull request body.
 
 From the worktree, run `audit-skill <name>` for each audit owed, and check its `Scope`: `locate` reports `SCOPE source` for `skills/<name>` here and `SCOPE project-claude` for `.claude/skills/<name>`, never the deployed copy.
