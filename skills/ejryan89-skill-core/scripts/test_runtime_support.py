@@ -85,6 +85,8 @@ def test_the_needs_follow_from_grants_start_hooks_tools_and_git() -> None:
         ("Task(Explore)", {"agent-delegation", "fail-closed-agent-hooks"}),
         ("Workflow(release)", {"workflow"}),
         ("TaskCreate", set()),
+        # Claude Code's permissions page: an allow rule that is only `*` "is skipped", so it grants no tool.
+        ("*", set()),
         ("Bash(Agent)", set()),
     ],
 )

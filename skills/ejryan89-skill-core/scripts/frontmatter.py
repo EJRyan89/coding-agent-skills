@@ -133,10 +133,19 @@ class LoneCarriageReturnError(FrontmatterError):
         self.line = line
 
 
-# What `document_lines`, `split`, `parse`, `read`, and a `Frontmatter`'s readers raise on bad content.
+# What the functions CONTENT_READERS names, and a `Frontmatter`'s readers, raise on bad content.
 CONTENT_ERRORS: tuple[type[Exception], ...] = (FrontmatterError,)
 # The functions that raise CONTENT_ERRORS on content.
-CONTENT_READERS = ("document_lines", "split", "parse", "read")
+CONTENT_READERS = (
+    "document_lines",
+    "split",
+    "parse",
+    "read",
+    "split_entries",
+    "written_grants",
+    "allowed_entries",
+    "allowed_grants",
+)
 
 
 def document_text(path: Path) -> str:
@@ -395,10 +404,8 @@ def written_grants(value: str | list[str]) -> list[str]:
     it raises FrontmatterError, naming what it found, for any text between entries other than commas and whitespace,
     two entries with no comma or space between them, and a pattern left open, so no text it cannot read is skipped or
     taken for a grant. A value that names no tool gives no grant."""
-    grants: list[str] = []
-    for text in value if isinstance(value, list) else [value]:
-        grants += [grant for grant in _strict_grants(text) if grant not in grants]
-    return grants
+    texts = value if isinstance(value, list) else [value]
+    return list(dict.fromkeys(grant for text in texts for grant in _strict_grants(text)))
 
 
 def _strict_grants(text: str) -> list[str]:
@@ -432,10 +439,8 @@ def allowed_entries(value: Value) -> list[tuple[str, str | None]]:
     reader of a grant list, so no reader splits a scalar its own way or takes it for one grant."""
     if value is None:
         return []
-    entries: list[tuple[str, str | None]] = []
-    for text in value if isinstance(value, list) else [value]:
-        entries += [entry for entry in split_entries(text) if entry not in entries]
-    return entries
+    texts = value if isinstance(value, list) else [value]
+    return list(dict.fromkeys(entry for text in texts for entry in split_entries(text)))
 
 
 def entry_text(name: str, pattern: str | None) -> str:

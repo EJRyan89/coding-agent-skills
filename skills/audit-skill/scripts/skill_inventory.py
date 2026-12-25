@@ -6764,7 +6764,7 @@ def main(arguments: list[str] | None = None) -> int:
             output = findings(given_path(args.report), given_path(args.directory))
         else:
             output = scan([given_path(path) for path in args.paths])
-    except InputError as exc:
+    except (InputError, frontmatter.FrontmatterError) as exc:
         print(single_line(f"FAILED {exc}"))
         return 1
     except TreeRefused as exc:

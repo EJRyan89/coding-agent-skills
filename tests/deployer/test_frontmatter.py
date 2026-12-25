@@ -742,6 +742,12 @@ class GrantTests(unittest.TestCase):
         apart = ["Bash(echo don't *)", "Agent", "Bash(echo won't *)"]
         self.assertEqual(apart, frontmatter.allowed_grants(apart))
 
+    def test_a_grant_written_twice_is_one_grant_in_a_text_and_across_a_list(self) -> None:
+        for value in ("Read, Bash(x), Read, Bash(x)", ["Read", "Bash(x)", "Read"], ["Read Read", "Bash(x), Read"]):
+            with self.subTest(value=value):
+                self.assertEqual(["Read", "Bash(x)"], frontmatter.allowed_grants(value))
+                self.assertEqual(["Read", "Bash(x)"], frontmatter.written_grants(value))
+
     def test_a_name_keeps_its_wildcard_in_every_form(self) -> None:
         # Claude Code's sub-agents page grants every tool of one MCP server as `mcp__github__*`; cut at its `*`, the
         # grant would read as one of every tool. A `*` elsewhere in a name is that name's too, and a bare one is not.
@@ -861,4 +867,13 @@ class ContentErrorsTests(unittest.TestCase):
 
 
 def test_the_readers_that_raise_the_family_are_named() -> None:
-    assert frontmatter.CONTENT_READERS == ("document_lines", "split", "parse", "read")
+    assert frontmatter.CONTENT_READERS == (
+        "document_lines",
+        "split",
+        "parse",
+        "read",
+        "split_entries",
+        "written_grants",
+        "allowed_entries",
+        "allowed_grants",
+    )
