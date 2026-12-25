@@ -1,0 +1,74 @@
+# Guidance audit: Claude Code
+
+Audit this repository read-only against the published guidance below: do not edit, commit, deploy, or open issues. Report what you find.
+
+Read each page below live, as it is today, and never from memory, and cite its address in each finding. Then read the files of this repository listed after the pages as they are at <head-commit>, and answer the questions for each page. A page that cannot be fetched goes under Coverage, never under Findings.
+
+## Pages
+
+- https://example.com/skills: how skills are found and loaded. Last read at v1.1.0.
+- https://example.com/sub-agents: how subagents are defined and started. Last read at no release yet.
+
+## Changelog
+
+Start from the latest run of the `runtime-changelogs.yml` workflow. Its step summary lists the entries of https://example.com/changelog for each release after 1.2.0, the release this changelog was last read through, that mention a flag, environment variable, path, or frontmatter key this repository's code uses; each such release it could not read, as UNREAD, for you to read in the changelog yourself; and each page of the record that moved or is gone. Answer questions 2 to 5 for each entry it lists, as for a page.
+
+When the audit is recorded, the maintainer moves this changelog's read_through to the latest release whose entries you read, so name that release under Coverage, with each listed entry you did not judge.
+
+## What this repository states about Claude Code
+
+Each path and ref in this brief is a JSON string in code formatting: unquote it before you use it, and quote it again for the shell.
+
+- `"skills/ejryan89-skill-core/scripts/runtime_support.py"`: the runtime's capabilities and the comment that gives their reasons.
+- `"deploy-meta/"`: each skill's runtime_support declaration for the runtime.
+- `"docs/code-review-operations-contract.md"`: the Threat model rows that name the runtime.
+- `"README.md"`: the supported-runtimes table.
+- `"skills/audit-skill/references/provenance.json"`: each check whose source is one of these pages.
+- `"skills/audit-ai-config/references/provenance.json"`: each check whose source is one of these pages.
+- `"agents/code-review-reviewer.md"`: the subagent's frontmatter: its description, tools, model, and hooks.
+- `"skills/review-insights/SKILL.md"`: Synthesize, on how the synthesis subagent is started.
+- `".claude/settings.json"`: the attribution it declares.
+- `"tools/skill_evals.py"`: how a scenario's runs are started, repeated, and judged by script.
+- `"docs/skill-evaluations.md"`: Skill evaluations: the scenarios, the runs, and what is recorded.
+- `".claude/skills/evaluate-skill/SKILL.md"`: when a run is owed and how it is cited.
+- `"skills/ejryan89-code-review-core/scripts/review_specialists.py"`: the reviewer prompt it writes.
+- `"docs/runtime-prompts/"`: each prompt a skill's script writes for a subagent.
+- `"docs/adding-a-skill.md"`: Description and Granting tools.
+- `"deployer/render.py"`: `MAX_DESCRIPTION`, the description limit.
+- `".claude-plugin/marketplace.json"`: each plugin's entry and the archives it pins.
+- `"tools/plugin_build.py"`: how a plugin's manifest, skills, agents, and hooks file are assembled.
+- `"docs/design.md"`: the reviewer guard's row of the Trust model and the Decisions row on the plugin route.
+
+## Questions for each page
+
+1. What does the page say now about what it governs? Fetch the live page and quote it; never answer from memory.
+2. What do the files of this repository listed above state about the same thing? Quote each statement with its line.
+3. Do they agree? A disagreement is a finding that names the file and line to change.
+4. Does each provenance entry that cites the page still hold? A passage the page no longer supports is a finding that names the check to change.
+5. Does the page give guidance this repository could follow and does not, for what the page governs?
+6. Has the page moved or gone? Give the address it moved to, which the guidance record takes when the audit is recorded.
+
+## Kinds of finding
+
+- **stale-fact**: a fact a file of this repository states about the runtime that the page no longer supports.
+- **stale-check**: a provenance passage the page no longer supports, naming the check it governs.
+- **unused-guidance**: guidance the page gives that this repository could follow and does not.
+- **moved-page**: a page that redirects or is gone, with the address it moved to.
+
+## Report
+
+Report these sections in this order, where Coverage lists each page: read, or why it could not be:
+
+- **Findings**: each finding confirmed against both sides, as the TEMPLATE fields.
+- **Unconfirmed**: each suspicion not confirmed against both sides, and why.
+- **Coverage**: each file: read whole, skimmed, or not read.
+
+Give each finding these fields, its location being the page's address and the repository's path:line:
+
+- **location**: path:line of each side, with forward slashes.
+- **kind**: one kind of drift.
+- **evidence**: both sides quoted: what one says and what the other does.
+- **introduced**: for a bug, the commit and pull request that wrote the line, from git log -S or -G or git blame, the first release tag holding it, and whether that pull request was a fix; for drift against an outside page, the upstream change that made it stale; or predates <tag> or unknown, naming what was searched; then a bug's origin label: hardening when only a crafted input or an injected fault triggers it, otherwise regression when that change is in the release under way or the last release tagged and latent when older, predates <tag> included, and no label for unknown; none for another template.
+- **severity**: defect (a user can hit it), drift (a statement and the code part ways), or polish.
+- **title**: a one-line issue title.
+- **template**: bug, documentation, or enhancement; a trust-boundary finding is a bug before 1.0.0 and an advisory from it.

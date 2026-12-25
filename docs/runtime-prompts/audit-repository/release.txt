@@ -1,0 +1,67 @@
+# Release audit: the deployer
+
+Audit one area of this repository read-only: do not edit, commit, deploy, or open issues. Report what you find.
+
+The release under audit is every commit from `"v1.1.0"` (<base-commit>) to <head-commit>. The files below are this area's changes in it. Read each one whole with its diff (`git diff <base-commit> <head-commit> -- <file>`), beside the contracts, documents, tests, and upgrade notes that describe it; `git log --oneline <base-commit>..<head-commit> -- <file>` names the pull requests that changed it. A deleted file (D) is read through its diff and whatever still refers to it.
+
+Ask whether the release keeps what it says: each change does what its issue and its upgrade note say, no contract or document contradicts the code it describes, every changed behavior has its test, and every grant a changed skill declares is used.
+
+## Changed files
+
+Each path and ref in this brief is a JSON string in code formatting: unquote it before you use it, and quote it again for the shell.
+
+- M `"deployer/pipeline.py"`
+- A `"deployer/plan.py"`
+
+## Read beside them
+
+- `"CLAUDE.md"`
+- `".github/SECURITY.md"`
+- `"docs/installation.md"`
+- `"docs/recovery.md"`
+- `"docs/releasing.md"`
+- `"docs/upgrade-notes.md"`
+- `"tests/deployer/"`
+
+## Kinds of drift
+
+- **contract**: a statement a contract or document makes that the code does not keep.
+- **documents**: two documents that disagree.
+- **untested-claim**: a claim no test holds.
+- **grant**: a grant a skill declares and never uses, or a command it runs without one.
+- **dead-code**: dead or duplicated code.
+- **untested-change**: a changed behavior with no regression test.
+- **error-path**: an error path that swallows a failure or misreports it.
+- **trust-boundary**: anything an author controls that the threat model in .github/SECURITY.md does not cover.
+
+## Questions to ask of every file
+
+- **absence**: what each guard, gate, count, or measurement reports when its evidence was never produced, and whether its output tells "nothing found" from "nothing looked at".
+- **universal-claim**: for each "every", "each", "the one", "never", or "always" a docstring, contract, or design row makes, the instance that breaks it.
+- **malformed-input**: for each reader of a file or record it did not just write: a wrong type at the top level and at field level, a key indexed but never validated, nesting past the recursion limit, an integer past the digit limit, invalid UTF-8, and a directory in the file's place.
+- **sibling**: for each fix that touched these files since their last audit, the fixed construct's twin elsewhere.
+- **successive-runs**: for each record a run writes that a later run reads (the deployment manifest's pin, owned items, and each skill's skill_deps; the journal; code-review records and run files; repo-cleanup's plans, seals, and sweep record; a reporting skill's history file), follow it through two runs: after run N, who owns each field, the user or the tool, and does run N+1 read it as the documents promise, including when run N was given the value in another form (a short name, another case, an equivalent path)? A test that asserts the state after one run without the next run's behavior is a finding, as the pin recorded as refs/tags/<tag> after one update, which the next release's update moved without --unpin, was (#1689).
+- **installed-copy**: for each deployer refusal, flag, status line, or path the installed update-coding-agent-skills reads: how does the previous release's installed copy, which runs this deployer from the fast-forwarded clone, behave with it, and does each way out the documents name work for that first update? A route only the new copy can take is a finding, and the upgrade note must name the way past it, as the installed copy whose advice to rerun with --unpin repeated its stop over a user's pin showed; tests/deployer/test_installed_update.py, which runs the latest release's installed update against a clone of the current tree, holds the answer.
+
+## Before you report a finding
+
+Confirm it against both sides: open the line that makes the statement and the line that breaks it, and quote both. Run the code or its test when reading cannot settle it. A suspicion you cannot confirm goes under Unconfirmed, never under Findings.
+
+## Report
+
+Report these sections in this order:
+
+- **Findings**: each finding confirmed against both sides, as the TEMPLATE fields.
+- **Unconfirmed**: each suspicion not confirmed against both sides, and why.
+- **Coverage**: each file: read whole, skimmed, or not read.
+
+Give each finding these fields:
+
+- **location**: path:line of each side, with forward slashes.
+- **kind**: one kind of drift.
+- **evidence**: both sides quoted: what one says and what the other does.
+- **introduced**: for a bug, the commit and pull request that wrote the line, from git log -S or -G or git blame, the first release tag holding it, and whether that pull request was a fix; for drift against an outside page, the upstream change that made it stale; or predates <tag> or unknown, naming what was searched; then a bug's origin label: hardening when only a crafted input or an injected fault triggers it, otherwise regression when that change is in the release under way or the last release tagged and latent when older, predates <tag> included, and no label for unknown; none for another template.
+- **severity**: defect (a user can hit it), drift (a statement and the code part ways), or polish.
+- **title**: a one-line issue title.
+- **template**: bug, documentation, or enhancement; a trust-boundary finding is a bug before 1.0.0 and an advisory from it.
+- **question**: the question that found it, by its name, or none.
