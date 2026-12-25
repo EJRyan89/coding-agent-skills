@@ -68,6 +68,15 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(2, raised.exception.line)
         self.assertTrue(str(raised.exception).endswith(" at line 2"), str(raised.exception))
 
+    def test_an_older_grammar_refuses_a_newer_construct_with_its_line_and_reads_what_it_has(self) -> None:
+        source = "x = 1\ntype Alias = int\n"
+        self.assertIsInstance(parse(source, "m.py").body[1], ast.TypeAlias)
+        with self.assertRaises(PythonRefused) as raised:
+            parse(source, "m.py", feature_version=(3, 8))
+        self.assertEqual(2, raised.exception.line)
+        self.assertTrue(str(raised.exception).endswith(" at line 2"), str(raised.exception))
+        self.assertIsInstance(parse("if (y := 1):\n    pass\n", "m.py", feature_version=(3, 8)).body[0], ast.If)
+
     def test_source_nested_past_the_parser_is_refused_not_raised_as_memory_or_recursion(self) -> None:
         with self.assertRaises(PythonRefused) as raised:
             parse(TOO_DEEP, "m.py")

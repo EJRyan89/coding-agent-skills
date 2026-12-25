@@ -3,7 +3,6 @@ from __future__ import annotations
 import ast
 import contextlib
 import dataclasses
-import importlib.util
 import io
 import json
 import os
@@ -25,14 +24,16 @@ sys.path.insert(0, str(sibling_scripts("ejryan89-code-review-core")))
 # The formatter skill, which must find and run the dotnet and dotnet-format check reports.
 sys.path.insert(0, str(sibling_scripts("dotnet-format")))
 
+import python_floor
+
 import bounded_process
+import dotnet_process
 import executable_locator
 import git_client
 import github_client
 import review_documents
 import review_hosts
 import review_runtime
-import run_dotnet_format
 from harness import (
     DEPLOY_COMMAND,
     REPOSITORY_ROOT,
@@ -1756,17 +1757,12 @@ class VersionTests(unittest.TestCase):
                 if runtime == "copilot-cli":
                     self.assertEqual(expected, review_hosts.parse_copilot_version(output))
 
-    def test_minimum_python_is_3_12_0_in_both_places(self) -> None:
+    def test_minimum_python_is_3_12_0_and_the_deployer_reads_ejryan89_skill_core_s(self) -> None:
         # A pinned contract value: 3.12.0 is the first 3.12 release, whose tarfile has the extraction filters --at
-        # extracts with and whose typing has override.
-        specification = importlib.util.spec_from_file_location("deploy_entry", REPOSITORY_ROOT / "deploy.py")
-        if specification is None or specification.loader is None:
-            self.fail("deploy.py loads as a module")
-        entry = importlib.util.module_from_spec(specification)
-        sys.modules[specification.name] = entry
-        specification.loader.exec_module(entry)
-        self.assertEqual((3, 12, 0), entry.MINIMUM_PYTHON)
-        self.assertEqual((3, 12, 0), tools.MINIMUM_PYTHON)
+        # extracts with and whose typing has override. deploy.py checks it through console, and the deployer reads
+        # the one declaration, so no copy can drift from it.
+        self.assertEqual((3, 12, 0), python_floor.MINIMUM_PYTHON)
+        self.assertIs(python_floor.MINIMUM_PYTHON, tools.MINIMUM_PYTHON)
         for version, shown in (((3, 10, 9), "3.10.9"), ((3, 11, 4), "3.11.4"), ((3, 11, 18), "3.11.18")):
             captured = io.StringIO()
             with (
@@ -1774,23 +1770,24 @@ class VersionTests(unittest.TestCase):
                 contextlib.redirect_stderr(captured),
                 self.assertRaises(SystemExit) as raised,
             ):
-                entry.require_supported_python(version)
+                python_floor.require(version)
             self.assertEqual(1, raised.exception.code)
             self.assertEqual(
                 f"\nERROR: Python 3.12.0 or newer is required; this is Python {shown}.\n"
                 'See "Installing the tools" in docs/installation.md.\n\n',
                 captured.getvalue(),
             )
-        entry.require_supported_python((3, 12, 0))
-        entry.require_supported_python(sys.version_info)
+        python_floor.require((3, 12, 0))
+        python_floor.require()
 
     def test_deploy_py_and_its_console_setup_parse_as_python_3_7(self) -> None:
-        # deploy.py imports ejryan89-skill-core's console module, and the module imports flat_text, before its version
-        # check, so an older Python reaches the check only while these files keep to a grammar it reads.
+        # deploy.py imports ejryan89-skill-core's console module, which imports python_floor first, so an older Python
+        # reaches the check only while these files keep to a grammar it reads; tests/validation/entry_point_floor.py
+        # holds every entry point to 3.8's, and deploy.py keeps to 3.7's as it did before.
         for path in (
             REPOSITORY_ROOT / "deploy.py",
             REPOSITORY_ROOT / "skills" / "ejryan89-skill-core" / "scripts" / "console.py",
-            REPOSITORY_ROOT / "skills" / "ejryan89-skill-core" / "scripts" / "flat_text.py",
+            REPOSITORY_ROOT / "skills" / "ejryan89-skill-core" / "scripts" / "python_floor.py",
         ):
             with self.subTest(path=path.name):
                 ast.parse(path.read_text(encoding="utf-8"), feature_version=(3, 7))
@@ -1985,9 +1982,9 @@ class SkillToolLocatorTests(LocatorFixture):
         if name == "gh":
             return self.started(github_client, lambda: github_client.subprocess_runner(["gh", "--version"]))
         if name in ("dotnet", "dotnet-format"):
-            found = run_dotnet_format.Services().which(name)
+            found = dotnet_process.Services().which(name)
             started = self.started(
-                run_dotnet_format, lambda: run_dotnet_format.subprocess_runner([name, "--version"], Path.cwd(), 60)
+                dotnet_process, lambda: dotnet_process.subprocess_runner([name, "--version"], Path.cwd(), 60)
             )
             self.assertEqual(found, started)
             return found
@@ -2017,9 +2014,9 @@ class SkillToolLocatorTests(LocatorFixture):
                     (self.path_folder / f"{name}{suffix}").write_text("@echo off\r\n", encoding="utf-8")
                     self.assertIsNone(catalogue[name].locate(), "a host with only a shell script lacks the tool")
                     if name in ("dotnet", "dotnet-format"):
-                        self.assertIsNone(run_dotnet_format.Services().which(name))
+                        self.assertIsNone(dotnet_process.Services().which(name))
                         with self.assertRaises(FileNotFoundError):
-                            run_dotnet_format.subprocess_runner([name, "--version"], Path.cwd(), 60)
+                            dotnet_process.subprocess_runner([name, "--version"], Path.cwd(), 60)
                     else:
                         with self.assertRaises((git_client.GitError, github_client.GitHubError)) as missing:
                             self.skill_program(name)

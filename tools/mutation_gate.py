@@ -247,6 +247,12 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import ast
 import bisect
@@ -263,7 +269,6 @@ import os
 import queue
 import re
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -272,12 +277,10 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, TypeVar, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests" / "validation"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
 import json_reader
@@ -286,7 +289,6 @@ import private_folder
 import python_reader
 import whole_number
 from bounded_process import run_bounded
-from console import run_main
 from dealing import deal
 from duplication import SANCTION_SUFFIX
 from flat_text import flat_text
@@ -2830,7 +2832,8 @@ def read_selection(path: Path) -> Selected:
 def read_leg_name(value: str, where: str) -> str:
     """A leg's name as a key of a record's object at `where`."""
     if value not in LEGS:
-        raise READ.fail(f"{where}.{value}", f"a leg, one of {', '.join(f'"{leg}"' for leg in LEGS)}", f'"{value}"')
+        legs = ", ".join(f'"{leg}"' for leg in LEGS)
+        raise READ.fail(f"{where}.{value}", f"a leg, one of {legs}", f'"{value}"')
     return value
 
 
@@ -4337,7 +4340,8 @@ def main(argv: Sequence[str] | None = None, environment: Mapping[str, str] = os.
     if result.finished:
         return 0
     # A workflow command, which puts the summary's first line on the run's annotations.
-    print(f"::error title=Mutation gate unfinished::{result.text.split('\n', 1)[0]}", flush=True)
+    summary = result.text.split("\n", 1)[0]
+    print(f"::error title=Mutation gate unfinished::{summary}", flush=True)
     return 1
 
 

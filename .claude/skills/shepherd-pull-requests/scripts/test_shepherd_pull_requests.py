@@ -8,6 +8,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -313,6 +314,7 @@ def pull(
     branch: str | None = None,
     base: str = "main",
     text: str = "SUCCESS",
+    renamed: Sequence[str] = (),
 ) -> dict[str, Any]:
     return {
         "number": number,
@@ -322,8 +324,9 @@ def pull(
         "isDraft": draft,
         "mergeStateStatus": merge,
         "autoMergeRequest": {"mergeMethod": "SQUASH"} if armed else None,
-        # gh's listing holds a pull request's first 100 files; changedFiles counts them all.
-        "files": [{"path": path} for path in files[:100]],
+        # gh's listing holds a pull request's first 100 files, each by the path its change leaves, and the kind of
+        # its change; changedFiles counts them all.
+        "files": [{"path": path, "changeType": "RENAMED" if path in renamed else "MODIFIED"} for path in files[:100]],
         "changedFiles": len(files),
         "statusCheckRollup": rollup(state, run, text),
         "body": "",
@@ -489,12 +492,12 @@ class StubGh:
             if match is None or len(arguments) != 4:
                 raise AssertionError(f"unexpected gh api call: {command}")
             listed = self.pages[int(match.group(1))]
-            if not isinstance(listed, list) or not all(isinstance(path, str) for path in listed):
+            # A page's file is its path, or GitHub's entry for it whole, as for a renamed file.
+            if not isinstance(listed, list) or not all(isinstance(path, (str, dict)) for path in listed):
                 return CommandResult(0, json.dumps(listed), "")
-            files = list(listed)
-            slurped = [
-                [{"filename": path} for path in files[start : start + 100]] for start in range(0, len(files), 100)
-            ]
+            entries: list[str | dict[str, Any]] = [*listed]
+            files = [{"filename": path, "status": "modified"} if isinstance(path, str) else path for path in entries]
+            slurped = [files[start : start + 100] for start in range(0, len(files), 100)]
             return CommandResult(0, json.dumps(slurped), "")
         if verb.startswith((f"api repos/{REPOSITORY}/compare/", f"api repos/{REPOSITORY}/git/trees/")):
             return self.commits(arguments[1:])
@@ -864,11 +867,45 @@ class HubTest(FixtureTestCase):
             [
                 "FAILED origin has more than one URL, https://github.com/owner/repo and "
                 "https://github.com/other/repo, so which repository it names cannot be told; "
-                "keep one with git remote set-url origin <url>"
+                "keep one with git config --replace-all remote.origin.url <url>"
             ],
             lines,
         )
         self.assertEqual([], gh.calls)
+
+    def test_the_command_a_refused_origin_names_leaves_one_url_and_the_tick_goes_on(self) -> None:
+        # The command is run as printed, with the URL to keep in place of `<url>`.
+        kept = "https://github.com/owner/repo"
+        for second in ("https://github.com/other/repo", kept, f"{kept}-fork"):
+            with self.subTest(second=second):
+                git("config", "--add", "remote.origin.url", second, directory=self.hub)
+                failed = self.line(self.tick(StubGh())[1], "FAILED")
+                program, *arguments = shlex.split(failed.partition("; keep one with ")[2])
+                self.assertEqual(("git", "<url>"), (program, arguments.pop()))
+                git(*arguments, kept, directory=self.hub)
+                self.assertEqual(kept, git("config", "--get-all", "remote.origin.url", directory=self.hub))
+                status, lines = self.tick(StubGh())
+                self.assertEqual(0, status, lines)
+
+    def test_an_origin_url_holding_credentials_is_named_with_them_redacted(self) -> None:
+        # Each FAILED line reaches the agent's transcript, so a token in a URL's userinfo is never printed.
+        git("config", "--add", "remote.origin.url", "https://user:SECRETTOK@github.com/other/repo", directory=self.hub)
+        status, lines = self.tick(StubGh([pull(12)]))
+        self.assertEqual(1, status)
+        self.assertEqual(
+            [
+                "FAILED origin has more than one URL, https://github.com/owner/repo and "
+                "https://<credentials>@github.com/other/repo, so which repository it names cannot be told; "
+                "keep one with git config --replace-all remote.origin.url <url>"
+            ],
+            lines,
+        )
+
+    def test_an_origin_on_another_host_holding_a_token_is_named_with_it_redacted(self) -> None:
+        git("remote", "set-url", "origin", "https://SECRETTOK@gitlab.example/o/r", directory=self.hub)
+        status, lines = self.tick(StubGh())
+        self.assertEqual(1, status)
+        self.assertEqual(["FAILED origin names no GitHub repository: https://<credentials>@gitlab.example/o/r"], lines)
 
     def test_a_hub_with_no_origin_main_or_on_a_detached_head_is_named(self) -> None:
         git("update-ref", "-d", "refs/remotes/origin/main", directory=self.hub)
@@ -938,6 +975,20 @@ class HubTest(FixtureTestCase):
         )
         status, lines = self.tick(StubGh())
         self.assertEqual((0, []), (status, self.differing(lines)))
+
+    def test_a_changed_setting_keyed_by_a_url_holding_a_token_is_named_with_it_redacted(self) -> None:
+        self.tick(StubGh())
+        git("config", "url.https://SECRETTOK@example.invalid/.insteadOf", "gh:", directory=self.hub)
+        status, lines = self.tick(StubGh())
+        self.assertEqual(1, status)
+        self.assertEqual(
+            [
+                f'HUB_DIFFERS "{self.hub.as_posix()}" its git configuration changed since the previous tick: '
+                "url.https://<credentials>@example.invalid/.insteadof added"
+            ],
+            self.differing(lines),
+        )
+        self.assertNotIn("SECRETTOK", "\n".join(lines))
 
     def test_a_dry_run_from_a_worktree_names_a_change_and_leaves_the_record_for_the_hub_s_tick(self) -> None:
         worktree = self.root / "hub-worktree"
@@ -1721,6 +1772,42 @@ class UpdateTest(FixtureTestCase):
         self.assertEqual([], gh.writes())
         self.assertTrue(self.line(lines, "PR #10 ").endswith(" held"))
 
+    def test_a_pull_request_renaming_a_file_out_of_a_holding_path_holds_the_updates(self) -> None:
+        # gh's listing names a renamed file by the path it leaves alone, so the earlier path is read from GitHub's
+        # files endpoint, which names both.
+        for held, moved in (
+            ("tests/validation/job_selection.py", "tools/job_selection.py"),
+            ("tests/run_validation.py", "tools/run_validation.py"),
+        ):
+            with self.subTest(held=held):
+                renamed = {"filename": moved, "previous_filename": held, "status": "renamed"}
+                gh = StubGh(
+                    [pull(10, merge="BEHIND"), pull(11, files=("docs/a.md", moved), renamed=(moved,))],
+                    pages={11: ["docs/a.md", renamed]},
+                )
+                _, lines = self.tick(gh)
+                self.assertEqual(f"HOLD #11 changes {held}", self.line(lines, "HOLD "))
+                self.assertEqual([], gh.writes())
+                self.assertTrue(self.line(lines, "PR #10 ").endswith(" held"))
+
+    def test_a_copy_or_a_rename_outside_the_holding_paths_holds_nothing(self) -> None:
+        for case, entry in (
+            ("a rename", {"filename": "docs/b.md", "previous_filename": "docs/a.md", "status": "renamed"}),
+            (
+                "a copy of a policy",
+                {"filename": "tools/x.py", "previous_filename": "tests/validation/x.py", "status": "copied"},
+            ),
+        ):
+            with self.subTest(case=case):
+                # The listing names a rename, so the tick reads the pages, which judge the entry.
+                gh = StubGh(
+                    [pull(10, merge="BEHIND"), pull(11, files=(entry["filename"],), renamed=(entry["filename"],))],
+                    pages={11: [entry]},
+                )
+                _, lines = self.tick(gh)
+                self.assertEqual([], [line for line in lines if line.startswith("HOLD ")])
+                self.assertFalse(self.line(lines, "PR #10 ").endswith(" held"), lines)
+
     def test_a_pull_request_whose_pages_still_list_fewer_files_than_it_changes_ends_the_tick(self) -> None:
         files = [f"docs/page-{index}.md" for index in range(150)]
         gh = StubGh([pull(10, merge="BEHIND"), pull(11, files=files)], pages={11: files[:149]})
@@ -1762,6 +1849,36 @@ class UpdateTest(FixtureTestCase):
                 "GitHub returned a pull request file without its filename",
             ),
             "an empty filename": ([[{"filename": ""}]], {}, "GitHub returned a pull request file without its filename"),
+            "a file without its status": (
+                [[{"filename": "tools/x.py"}]],
+                {},
+                "GitHub returned a pull request file without its status",
+            ),
+            "a status that is not text": (
+                [[{"filename": "tools/x.py", "status": ["renamed"]}]],
+                {},
+                "GitHub returned a pull request file whose status is not text",
+            ),
+            "a status GitHub does not name": (
+                [[{"filename": "tools/x.py", "status": "moved"}]],
+                {},
+                "GitHub returned a pull request file whose status GitHub does not name",
+            ),
+            "a renamed file without its earlier path": (
+                [[{"filename": "tools/x.py", "status": "renamed"}]],
+                {},
+                "GitHub returned a renamed pull request file without its previous_filename",
+            ),
+            "an earlier path that is not text": (
+                [[{"filename": "tools/x.py", "status": "renamed", "previous_filename": 5}]],
+                {},
+                "GitHub returned a renamed pull request file without its previous_filename",
+            ),
+            "an empty earlier path": (
+                [[{"filename": "tools/x.py", "status": "renamed", "previous_filename": ""}]],
+                {},
+                "GitHub returned a renamed pull request file without its previous_filename",
+            ),
             "head without its sha": (files, {11: {"head": {}}}, "GitHub returned a pull request without its head"),
             "an empty head sha": (files, {11: ""}, "GitHub returned a pull request without its head"),
             "a head that is not an object": (
@@ -1804,9 +1921,15 @@ class UpdateTest(FixtureTestCase):
                 self.assertEqual(1, status)
 
     def test_a_listing_that_holds_every_file_reads_no_page(self) -> None:
-        gh = StubGh([pull(11, files=[f"docs/page-{index}.md" for index in range(100)])])
-        self.tick(gh)
-        self.assertEqual([], [call for call in gh.calls if call[1] == "api"])
+        # Every kind of change gh's listing names but a rename leaves the file at the one path the listing names.
+        for change in ("ADDED", "CHANGED", "COPIED", "DELETED", "MODIFIED"):
+            with self.subTest(change=change):
+                listed = pull(11, files=[f"docs/page-{index}.md" for index in range(100)])
+                for entry in listed["files"]:
+                    entry["changeType"] = change
+                gh = StubGh([listed])
+                self.tick(gh)
+                self.assertEqual([], [call for call in gh.calls if call[1] == "api"])
 
 
 class TextCheckTest(FixtureTestCase):
@@ -1975,6 +2098,16 @@ class ShapeTest(unittest.TestCase):
             "headRefOid": (7, "a pull request whose headRefOid is not text"),
             "files": ("docs/a.md", "a pull request's files that is not a list of objects"),
             "files ": ([{"additions": 1}], "a pull request file without its path"),
+            "files  ": ([{"path": "docs/a.md"}], "a pull request file without its changeType"),
+            "files   ": ([{"path": "docs/a.md", "changeType": None}], "a pull request file without its changeType"),
+            "files    ": (
+                [{"path": "docs/a.md", "changeType": ["RENAMED"]}],
+                "a pull request file whose changeType is not text",
+            ),
+            "files     ": (
+                [{"path": "docs/a.md", "changeType": "MOVED"}],
+                "a pull request file whose changeType GitHub does not name",
+            ),
             "isDraft": ("true", "a pull request whose isDraft is not a boolean"),
             "isCrossRepository": (1, "a pull request whose isCrossRepository is not a boolean"),
             "autoMergeRequest": ("SQUASH", "a pull request whose autoMergeRequest is not an object"),

@@ -191,7 +191,8 @@ it: ejryan89-skill-core's `hub_state.py`, which the `shepherd-pull-requests` tic
   holds beyond the hub. An untracked `._<name>` that is a regular file, opens with the AppleDouble header, and
   stands beside a `<name>` is the sidecar macOS writes on a FAT, exFAT, or SMB volume, and the check does not name
   it. A tracked one, and an untracked one without the header, without a `<name>` beside it, in a wholly untracked
-  folder, or whose folder or checkout top cannot be read, it still names. The shepherd's tick prints each as a `HUB_DIFFERS` line, but behind, which its `HUB` line
+  folder, or whose folder or checkout top cannot be read, it still names. Nor does it name an untracked `.DS_Store`
+  that opens with Finder's header, the store Finder writes into each folder it opens; any other `.DS_Store` it names. The shepherd's tick prints each as a `HUB_DIFFERS` line, but behind, which its `HUB` line
   covers, and `repo-cleanup`'s report each as a `MAIN_DIFFERS` line, from the hub or from a worktree alike.
 - **What every worktree shares.** The hub's git configuration, the hooks in its git directory's `hooks/`, and its
   `info/exclude` and `info/attributes` reach every worktree. The tick keeps a record of them in the hub's git

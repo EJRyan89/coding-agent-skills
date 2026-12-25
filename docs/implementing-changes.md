@@ -87,9 +87,10 @@ Locally, while the change takes shape, run what it directly touches:
    lists. That covers ejryan89-skill-core's `scripts/` and a `tools/` module whose suite reaches a name the module
    stops exporting. The strict runs are the ones continuous integration fails, so run that line rather than `mypy` on
    a file or the roots together.
-4. Once the title and the body are written, the checks that read them, and only those. Given without `-k`,
-   `--changed`, `--full`, or `--shard`, `--pr-title` and `--pr-body` limit the run to the pull-request checks, the policy classes
-   `PULL_REQUEST_POLICIES` in `tests/run_validation.py` collects, start no suite, and say so:
+4. Once the title and the body are written, the checks that read them, and only those. Given with none of the options
+   that select jobs or a leg, which `pull_request_only` in `tests/run_validation.py` names, `--pr-title` and `--pr-body`
+   limit the run to the pull-request checks, the policy classes `PULL_REQUEST_POLICIES` in `tests/run_validation.py`
+   collects, start no suite, and say so:
 
 ```powershell
 python -B tests/run_validation.py --pr-title '<title file>' --pr-body '<body file>'
@@ -105,8 +106,10 @@ a call of `os.mkfifo`, fails on macOS and Linux too, and prints `READY` only whe
 than `PRE_PUSH_WIDE_SHARE` in `tests/validation/job_selection.py` of the recorded seconds of every job; such a selection
 comes close to a full run, which no session runs locally. For a wide change it runs the policy checks, the static checks
 of each kind of file changed, and the suites that read or run a changed file (a changed suite, one that imports a
-changed module itself or names a changed file, and the suites `CHANGE_REACHES` adds for it, such as the fault corpus
-for a Python file, but for the near-full runs `PRE_PUSH_LEFT_OUT` names, the deployer's suites and every Python suite),
+changed module itself or names a changed file, one in the changed module's own skill `scripts/` that imports it through
+other modules of that folder, and the suites `CHANGE_REACHES` adds for it, such as the fault corpus for a Python file,
+but for the near-full runs `PRE_PUSH_LEFT_OUT` names, the deployer's suites and every Python suite; a suite that reaches
+a changed module only through another skill's modules is left to continuous integration),
 on at most `PRE_PUSH_WORKERS` workers, names each, and leaves the rest to continuous integration. When it cannot tell
 the files changed since the base, it refuses with exit 2 and names the base to fetch, rather than run every suite. The
 mutation gate's reach leaves out the whole-tree suites (`WHOLE_TREE_SUITES` in `tests/validation/job_selection.py`)
@@ -345,7 +348,7 @@ pull request body (the Versioning section of [releasing.md](releasing.md) holds 
   manifest format;
 - a skill directory name under `skills/`, or a shipped skill's arguments, status lines, or exit codes, named as the
   `Contract:` field in [upgrade-notes.md](upgrade-notes.md) says;
-- a tool floor in `deployer/tools.py`: `MINIMUM_PYTHON`, or a tool's `minimum`.
+- a tool floor in `deployer/tools.py`: `MINIMUM_PYTHON`, which it imports from ejryan89-skill-core's `python_floor.py`, or a tool's `minimum`.
 - a provider-specific PDF tool floor in `skills/ejryan89-skill-core/scripts/pdf_tool.py`, referenced by the catalogue's
   `provider_minimum`, so a change to one changes the pdftotext floor in `deployer/tools.py` too, and the entry names
   both.

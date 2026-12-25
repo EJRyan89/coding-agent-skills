@@ -34,17 +34,20 @@ adds and removes.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import ast
 import difflib
 import re
-import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from skill_roots import sibling_scripts
 
@@ -58,7 +61,7 @@ import frontmatter
 import json_reader
 import json_writer
 import python_reader
-from console import run_main
+import remote_url
 from text_lines import text_lines
 
 from tools.checkout import checkout_root
@@ -353,6 +356,74 @@ def claude_imports_output(text: str) -> list[str]:
     return claude_imports_lines(audit_ai_config.read_claude_imports(text)) or ["no imports"]
 
 
+# remote_url.redacted: each scheme a remote is reached by, and the scp-like form, with each userinfo, raw characters
+# inside a password included, before each kind of host and tail; then the paths and authority-less URLs it leaves as
+# they are, or loses text of.
+URL_SCHEMES = (
+    "https://",
+    "https:///",
+    "http://",
+    "ssh://",
+    "git+ssh://",
+    "ftps://",
+    "file://",
+    "persistent-https::https://",
+)
+URL_USERINFO = {
+    "no userinfo": "",
+    "a user": "user@",
+    "a token alone": "TOKEN@",
+    "a user and a token": "user:TOKEN@",
+    "a raw @ in the token": "user:TO@KEN@",
+    "a raw / in the token": "user:TO/KEN@",
+    "a raw ? in the token": "user:TO?KEN@",
+    "a raw # in the token": "user:TO#KEN@",
+    "a line break in the token": "user:TO\nKEN@",
+}
+URL_TAILS = (
+    "host/o/r",
+    "host:22/o/r.git",
+    "host",
+    "host/o/r?t=TOKEN",
+    "host/o/r#TOKEN",
+    "host/o/r?a=TOKEN#TOKEN",
+    "host/o/r?a=x@y&t=TOKEN",
+)
+URL_PATHS = (
+    "/srv/a@b/repo",
+    "/srv/repo?x#y",
+    "file:///srv/repo",
+    "file:///srv/a@b/repo",
+    "C:\\a@b\\repo",
+    "./a@b/repo",
+    "../repo",
+)
+
+
+def remote_url_grid() -> dict[str, str]:
+    forms = {
+        f"{scheme} with {name} before {tail}": f"{scheme}{userinfo}{tail}"
+        for scheme in URL_SCHEMES
+        for name, userinfo in URL_USERINFO.items()
+        for tail in URL_TAILS
+    }
+    forms.update(
+        {
+            f"scp-like with {name} before {tail}": f"{userinfo}{tail}"
+            for name, userinfo in URL_USERINFO.items()
+            for tail in ("host:o/r.git", "host:o/r?TOKEN")
+        }
+    )
+    forms.update({f"the path {as_json(path)}": path for path in URL_PATHS})
+    return forms
+
+
+def remote_url_output(text: str) -> list[str]:
+    """The URL as redacted prints it, and whether any part of the planted token survives."""
+    shown = remote_url.redacted(text)
+    return [as_json(shown)] + (["the token stays"] if "TOKEN" in shown or "KEN" in shown else [])
+
+
 AUDIT_AI_CONFIG_SCRIPTS = "skills/audit-ai-config/scripts/"
 SKILL_CORE_SCRIPTS = "skills/ejryan89-skill-core/scripts/"
 RECORDED: tuple[Recorded, ...] = (
@@ -388,6 +459,7 @@ RECORDED: tuple[Recorded, ...] = (
         python_output,
         (f"{SKILL_CORE_SCRIPTS}python_reader.py", f"{SKILL_CORE_SCRIPTS}nesting_depth.py"),
     ),
+    Recorded("remote_url.redacted", remote_url_grid, remote_url_output, (f"{SKILL_CORE_SCRIPTS}remote_url.py",)),
 )
 
 

@@ -6,9 +6,10 @@ Usage:
 
 review-prs' skill-audit reviewer judges what audit-skill measured by audit-skill's own rules. The reviewer guard lets a
 reviewer read only its run and ejryan89-code-review-core's references folder, so core ships a copy of the rules, under
-references/skill-audit/, that its skill-audit profile points at. audit-skill's files are the source, each opening with
-a banner that names this tool, and the copies hold the same bytes, banner and all, so no transform stands between
-them. This is the one writer of those copies: validation compares each with its source and fails while one differs.
+references/skill-audit/, that its skill-audit profile points at. audit-skill's files are the source and the copies hold
+the same bytes, so no transform stands between them. Neither holds a note about the copy, since each audit or
+skill-audit reviewer that reads the file would read the note too: a STALE line names the source to edit instead. This
+is the one writer of those copies: validation compares each with its source and fails while one differs.
 
 --root DIR works on another checkout of this repository, as the regression suite does. It refuses, as a usage error,
 a directory that does not hold source.json and .claude/skills, or that lies in a skills directory the deployer owns.
@@ -24,15 +25,17 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
 import sys
 from pathlib import Path, PurePosixPath
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import argparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import atomic_file
-from console import run_main
 from file_presence import is_present
 
 from tools.checkout import ROOT_HELP, checkout_root
@@ -73,7 +76,7 @@ def problems(root: Path) -> list[str]:
         elif not is_present(_at(root, copy)):
             found.append(f"{copy} is missing; run {WRITE_COMMAND}")
         elif _at(root, copy).read_bytes() != _at(root, source).read_bytes():
-            found.append(f"{copy} differs from {source}; run {WRITE_COMMAND}")
+            found.append(f"{copy} differs from {source}; edit {source}, not the copy, then run {WRITE_COMMAND}")
     return found
 
 

@@ -145,6 +145,13 @@ class DifferenceTests(HubTestCase):
         (self.hub / "._README.md").write_bytes(SIDECAR_BYTES)
         self.assertEqual([], self.found())
 
+    def test_an_untracked_ds_store_finder_wrote_is_no_change_and_any_other_stays_named(self) -> None:
+        # Finder's header, written out rather than taken from ds_store, as Finder writes one into each folder it opens.
+        (self.hub / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1" + b"\x00" * 16)
+        self.assertEqual([], self.found())
+        (self.hub / ".DS_Store").write_bytes(b"my own notes, long enough to hold a header\n")
+        self.assertEqual([Difference("changed", "it has 1 uncommitted or untracked path: .DS_Store")], self.found())
+
     def test_each_dot_underscore_file_that_is_no_untracked_sidecar_stays_named(self) -> None:
         # Only an untracked ._<name> holding the header beside <name> is left out: one with no <name> beside it, one
         # without the header, and a tracked one, modified, are each still a change to the hub.
@@ -420,6 +427,35 @@ class ConfigurationTests(ConfigurationCase):
             self.tick(),
         )
 
+    def test_a_setting_keyed_by_a_url_is_named_with_the_url_s_credentials_redacted(self) -> None:
+        # git config url."https://<token>@github.com/".insteadOf is a common way to give git a token.
+        instead = "url.https://SECRETTOK@github.com/.insteadOf"
+        shown = "url.https://<credentials>@github.com/.insteadof"
+        said = "its git configuration changed since the previous tick: "
+        self.tick()
+        self.configure(instead, "https://github.com/")
+        self.assertEqual([Difference("configured", f"{said}{shown} added")], self.tick())
+        self.configure(instead, "gh:")
+        self.assertEqual([Difference("configured", f"{said}{shown} changed")], self.tick())
+        self.configure("--unset", instead)
+        self.assertEqual([Difference("configured", f"{said}{shown} removed")], self.tick())
+
+    def test_two_settings_that_differ_only_in_a_url_s_credentials_are_told_apart(self) -> None:
+        self.configure("url.https://SECRETTOK1@github.com/.insteadOf", "https://github.com/")
+        self.tick()
+        self.configure("--unset", "url.https://SECRETTOK1@github.com/.insteadOf")
+        self.configure("url.https://SECRETTOK2@github.com/.insteadOf", "https://github.com/")
+        shown = "url.https://<credentials>@github.com/.insteadof"
+        self.assertEqual(
+            [
+                Difference(
+                    "configured",
+                    f"its git configuration changed since the previous tick: {shown} removed, {shown} added",
+                )
+            ],
+            self.tick(),
+        )
+
     def test_a_value_added_to_a_setting_that_holds_several_changes_it(self) -> None:
         self.configure("--add", "remote.origin.fetch", "+refs/notes/*:refs/notes/*")
         self.tick()
@@ -557,6 +593,23 @@ class ConfigurationTests(ConfigurationCase):
             ],
             found,
         )
+
+    def test_a_record_refused_at_a_setting_keyed_by_a_url_is_named_with_its_credentials_redacted(self) -> None:
+        key = "url.https://SECRETTOK@github.com/.insteadof"
+        shown = "url.https://<credentials>@github.com/.insteadof"
+        digest = "0" * 64
+        cases = {
+            f'{{"version": 2, "settings": {{"{key}": "0"}}, "files": {{}}}}': f"record.settings[{shown}]",
+            f'{{"version": 2, "settings": {{"{key}": "{digest}", "{key}": "{digest}"}}, "files": {{}}}}': (
+                f"the JSON repeats the key '{shown}' in one object"
+            ),
+        }
+        for content, named in cases.items():
+            with self.subTest(named=named):
+                self.record.write_text(content, encoding="utf-8")
+                (found,) = self.tick()
+                self.assertIn(named, found.text)
+                self.assertNotIn("SECRETTOK", found.text)
 
     def test_a_record_is_read_only_as_the_tick_writes_it(self) -> None:
         digest = "0" * 64

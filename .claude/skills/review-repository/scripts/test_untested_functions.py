@@ -1130,6 +1130,12 @@ class PresenceReadTests(unittest.TestCase):
         # Python ends a line at a lone CR, so the call after `#` is a comment's text, never a call a test makes.
         self.assertNotIn("f", self.module._code_text("tests/test_x.py", "import x\r# f()\n").split())
 
+    def test_a_powershell_function_named_outside_ascii_is_read_by_its_whole_name(self) -> None:
+        # A dotless i folds to an ASCII letter when case is ignored, and \u00d6 does not.
+        for name in ("\u0131ptal", "\u00d6deme", "Get-\u00d6deme"):
+            with self.subTest(name=name):
+                self.assertEqual([(0, name)], self.module.powershell_headers(f"function {name} {{\n}}\n"))
+
     def test_a_lone_cr_ends_a_powershell_comment_and_no_bash_one(self) -> None:
         # PowerShell ends a line at a lone CR, so the call after it is code; Bash reads the CR as part of the comment.
         self.assertIn("Invoke-Thing", self.module._code_text("tests/test_x.ps1", "# note\rInvoke-Thing\n").split())

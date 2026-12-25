@@ -213,10 +213,33 @@ def hash_counting_ds_store(path: Path) -> str:
     `.DS_Store` Finder wrote among them, but what read_tree leaves out besides.
 
     It serves the transition `docs/design.md` records for Finder's `.DS_Store`: a deployment from a source whose skill
-    folder held one shipped it and recorded a hash counting it, so only this hash can tell that copy unchanged. The
-    plan computes it only for a copy that holds one, and accepts it only as an exact match of the recorded hash.
+    folder held one shipped it and recorded a hash counting it, so only this hash can tell that copy unchanged.
     """
     return tree_hash(_read(path, counting_ds_store=True)[0])
+
+
+def journaled_digests(path: Path, journaled: str | None) -> dict[str, str]:
+    """file_digests of `path`, with each `.DS_Store` Finder wrote among them when only the hash counting those files
+    is `journaled`, the hash an interrupted run's journal holds for the copy.
+
+    It is the transition `docs/design.md` records for recovery: a run from before the hash left the file out journaled
+    a hash counting it, and an exact match of that hash proves every file these digests name byte for byte what the run
+    journaled, the `.DS_Store` files included. What they do not name of left_out's, such as a `.pyc`, is not proven.
+    """
+    digests = file_digests(path)
+    if journaled is None or hash_of_digests(digests) == journaled or not holds_ds_store(path):
+        return digests
+    counting = {name: file_hash(content) for name, content in _read(path, counting_ds_store=True)[0].items()}
+    return counting if hash_of_digests(counting) == journaled else digests
+
+
+def matches_recorded(path: Path, existing: str, recorded: str) -> bool:
+    """Whether the installed copy at `path`, whose hash_path is `existing`, is unchanged since the deployment that
+    recorded `recorded` for it, in the manifest or in its run's journal, with the transition `docs/design.md` records
+    for Finder's `.DS_Store` applied."""
+    if existing == recorded:
+        return True
+    return holds_ds_store(path) and hash_counting_ds_store(path) == recorded
 
 
 def _read(

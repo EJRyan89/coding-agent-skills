@@ -23,9 +23,10 @@ SEVERITY_SECTIONS: tuple[tuple[Severity, str], ...] = (
     ("SUGGESTION", "SUGGESTIONS"),
 )
 
-# What a review concludes: changes requested by its open findings no flag sets aside, else incomplete when changed
-# source could not be reviewed in full, else approved with flagged when the findings flags set aside would have
-# requested changes, else approved. Approved with flagged is never a plain approval: it says findings were set aside.
+# What a review concludes: changes requested by the findings its verdict counts that no flag sets aside, else incomplete
+# when changed source could not be reviewed in full, else approved with flagged when the findings flags set aside would
+# have requested changes, else approved. Approved with flagged is never a plain approval: it says findings were set
+# aside.
 Verdict = Literal["APPROVED", "APPROVED_WITH_FLAGGED", "CHANGES_REQUESTED", "INCOMPLETE"]
 VERDICTS: tuple[Verdict, ...] = get_args(Verdict)
 # The flag-review-finding categories that say a finding is wrong, so a flag of one, tied to the finding through the

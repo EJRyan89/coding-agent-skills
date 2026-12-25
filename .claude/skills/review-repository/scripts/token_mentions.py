@@ -63,15 +63,17 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
-import os
-import re
 import sys
-import unicodedata
-from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import argparse
+import os
+import re
+import unicodedata
+from dataclasses import dataclass
 
 from conditions import (
     DIFF_VARIABLE,
@@ -84,7 +86,6 @@ from conditions import (
     unread_lines,
     unset_variables_line,
 )
-from console import run_main
 from diff_paths import HUNK_HEADER
 from flat_text import invisible
 from json_writer import dumps

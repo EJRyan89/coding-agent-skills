@@ -54,19 +54,20 @@ Exit status:
 
 from __future__ import annotations
 
-import argparse
-import re
 import sys
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
+import argparse
+import re
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
 
 import file_presence
 import frontmatter
 import json_reader
-from console import run_main
 from file_presence import NotAFile, is_directory, is_present, matching
 from flat_text import document_line, flat_text, single_line
 from git_client import GitClient, GitError, output_line
@@ -149,6 +150,7 @@ READER_OUTPUT_SOURCES = (
     "skills/ejryan89-skill-core/scripts/nesting_depth.py",
     "skills/ejryan89-skill-core/scripts/python_names.py",
     "skills/ejryan89-skill-core/scripts/python_reader.py",
+    "skills/ejryan89-skill-core/scripts/remote_url.py",
     "skills/ejryan89-skill-core/scripts/text_lines.py",
     "tests/fixtures/reader-outputs/",
     "tools/reader_outputs.py",

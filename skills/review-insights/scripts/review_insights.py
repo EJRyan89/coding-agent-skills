@@ -57,20 +57,22 @@ acceptance shows without anyone flagging.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import hashlib
 import os
 import re
-import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
 from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 from skill_roots import sibling_scripts
 
@@ -83,7 +85,6 @@ import review_signals
 import review_synthesis as synthesis_stage
 import whole_number
 from atomic_file import is_read_only, refusal_reason_when_replaced, refuse_uncreatable
-from console import run_main
 from flat_text import flat_text, single_line
 from git_client import GitClient, GitError
 from markdown_literal import markdown_line

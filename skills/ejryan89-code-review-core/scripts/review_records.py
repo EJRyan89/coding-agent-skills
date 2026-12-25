@@ -20,8 +20,10 @@ from flat_text import flat_text
 from markdown_literal import markdown_line as _text
 from markdown_literal import markdown_literal as _literal
 from markdown_literal import navigation_url as _navigation_url
+from name_lists import listed_names
 from review_config import (
     REVIEWER_EFFORTS,
+    ConfigurationError,
     VerdictPolicy,
     is_unreviewed_suffix,
     read_source_root,
@@ -143,9 +145,14 @@ READ_COUNTS_LEGEND = (
 # fetching the head, materializing the snapshot, and writing the request and every role's prompt.
 SNAPSHOT_SOURCES = ("checkout", "checkout-lazy", "tarball")
 SNAPSHOT_FIELDS = frozenset({"source", "files", "bytes", "seconds"})
-# How many head paths the snapshot left out, by the reason its manifest records, and, when GitHub's diff endpoint
-# refused the change over one of its limits, where the diff came from instead; each absent from older records.
-OPTIONAL_SNAPSHOT_FIELDS = frozenset({"excluded", "diff"})
+# How many head paths the snapshot left out, by the reason its manifest records, when GitHub's diff endpoint refused
+# the change over one of its limits, where the diff came from instead, and, in a repository holding the suite's own
+# copies of what a suite condition measured with, which copy measured and which of the snapshot's copies differ; each
+# absent from older records.
+OPTIONAL_SNAPSHOT_FIELDS = frozenset({"excluded", "diff", "measured_with"})
+# The copy of audit-skill and the core modules it imports a suite condition measured with, and the fields that say so.
+MEASURED_COPIES = ("deployed",)
+MEASURED_WITH_FIELDS = frozenset({"copy", "differs"})
 EXCLUSION_REASON = re.compile(r"[a-z][a-z-]{0,39}")
 # Where prepare takes a diff GitHub's diff endpoint refuses, in words: git in the configured checkout, else GitHub's
 # files API.
@@ -418,6 +425,14 @@ class DiffFallback(TypedDict):
     limit: str
 
 
+class MeasuredWith(TypedDict):
+    """The copy a suite condition measured with, one of MEASURED_COPIES, and the source path of each copy the
+    snapshot holds of what it measured with that differs from it, sorted."""
+
+    copy: str
+    differs: list[str]
+
+
 class Snapshot(TypedDict):
     source: str
     files: int
@@ -425,6 +440,7 @@ class Snapshot(TypedDict):
     seconds: dict[str, float]
     excluded: NotRequired[dict[str, int]]
     diff: NotRequired[DiffFallback]
+    measured_with: NotRequired[MeasuredWith]
 
 
 class Patch(TypedDict):
@@ -742,6 +758,9 @@ def validate_adapter_result(
     except that a repository reviewer that predates comment dispositions (require_comment_dispositions=False)
     may omit them all; when it gives any, they must cover every comment exactly once. A finding's `repeats`
     names another finding's candidate key or a prior finding ID (whose severity `prior_severities` gives).
+
+    Every refusal names a finding by its index and quotes no text the result holds, since the pull request under
+    review can steer what its reviewer writes and the refusal reaches the orchestrating session.
     """
     prior_ids = list(prior_ids)
     result = _validate_result_envelope(value)
@@ -761,7 +780,7 @@ def validate_adapter_result(
 def _validate_result_envelope(value: object) -> dict[str, Any]:
     """An object of known fields, in the protocol version this module reads."""
     result = RESULT.json_object(value, "adapter-result", optional=ADAPTER_RESULT_FIELDS)
-    if READ.integer(result.get("protocol_version"), "adapter-result.protocol_version") != ADAPTER_PROTOCOL_VERSION:
+    if RESULT.integer(result.get("protocol_version"), "adapter-result.protocol_version") != ADAPTER_PROTOCOL_VERSION:
         raise RecordError("Unsupported adapter protocol version")
     return result
 
@@ -770,24 +789,28 @@ def _validate_result_request(
     value: dict[str, Any], expected_repository: str, expected_number: int, expected_head_sha: str
 ) -> None:
     """The result answers the request: the same repository, pull request, and head."""
-    repository = READ.string(value.get("repository"), "adapter-result.repository")
-    if validate_repository_identity(repository) != expected_repository.lower():
+    repository = RESULT.string(value.get("repository"), "adapter-result.repository")
+    try:
+        identity = validate_repository_identity(repository)
+    except ConfigurationError as exc:  # whose text quotes the name
+        raise RecordError("Adapter result repository is not an owner/name identity") from exc
+    if identity != expected_repository.lower():
         raise RecordError("Adapter result repository does not match request")
-    if READ.integer(value.get("pull_number"), "adapter-result.pull_number", minimum=1) != expected_number:
+    if RESULT.integer(value.get("pull_number"), "adapter-result.pull_number", minimum=1) != expected_number:
         raise RecordError("Adapter result pull number does not match request")
-    if READ.hex_digest(value.get("head_sha"), "adapter-result.head_sha", 40, 64) != expected_head_sha:
+    if RESULT.hex_digest(value.get("head_sha"), "adapter-result.head_sha", 40, 64) != expected_head_sha:
         raise RecordError("Adapter result head SHA does not match request")
 
 
 def _validate_result_metadata(value: dict[str, Any]) -> None:
-    READ.string(value.get("summary"), "adapter-result.summary")
-    READ.string(value.get("reviewer"), "adapter-result.reviewer")
-    READ.one_of(value.get("status"), "adapter-result.status", ("complete", "partial", "failed"))
+    RESULT.string(value.get("summary"), "adapter-result.summary")
+    RESULT.string(value.get("reviewer"), "adapter-result.reviewer")
+    RESULT.one_of(value.get("status"), "adapter-result.status", ("complete", "partial", "failed"))
 
 
 def _validate_result_findings(value: object) -> list[dict[str, Any]]:
     """The findings, each checked in order; the first fault found is the one raised."""
-    findings = READ.array(value, "adapter-result.findings")
+    findings = RESULT.array(value, "adapter-result.findings")
     seen_keys: set[str] = set()
     for index, finding in enumerate(findings):
         _validate_result_finding(finding, f"adapter-result.findings[{index}]", seen_keys)
@@ -797,22 +820,22 @@ def _validate_result_findings(value: object) -> list[dict[str, Any]]:
 def _validate_result_finding(finding: object, path: str, seen_keys: set[str]) -> None:
     """One finding, at `path`, whose candidate key must not be in `seen_keys`; the key is added to it."""
     finding = RESULT.json_object(finding, path, required=FINDING_FIELDS, optional=OPTIONAL_FINDING_FIELDS)
-    key = READ.string(finding["candidate_key"], f"{path}.candidate_key")
+    key = RESULT.string(finding["candidate_key"], f"{path}.candidate_key")
     if key in seen_keys:
         raise RecordError("Adapter candidate keys must be unique non-empty strings")
     seen_keys.add(key)
     if "title" in finding:
-        read_title(READ, finding["title"], f"{path}.title")
+        read_title(RESULT, finding["title"], f"{path}.title")
     if "analyzer" in finding:
         read_analyzer(RESULT, finding["analyzer"], f"{path}.analyzer")
     if "cited" in finding:
         read_cited(RESULT, finding["cited"], f"{path}.cited")
-    READ.one_of(finding["severity"], f"{path}.severity", SEVERITIES)
+    RESULT.one_of(finding["severity"], f"{path}.severity", SEVERITIES)
     for field in ("category", "path", "body", "evidence", "source"):
-        _read_finding_text(finding, field, path)
+        _read_finding_text(finding, field, path, RESULT)
     if not safe_repository_path(finding["path"]):
-        raise RecordError(f"Finding {key}.path must be a safe repository-relative path")
-    READ.integer(finding["line"], f"{path}.line", minimum=1)
+        raise RecordError(f"{path}.path must be a safe repository-relative path")
+    RESULT.integer(finding["line"], f"{path}.line", minimum=1)
 
 
 def _validate_result_dispositions(
@@ -851,15 +874,16 @@ def _validate_result_repeats(
     for index, finding in enumerate(findings):
         if "repeats" not in finding:
             continue
-        key = finding["candidate_key"]
-        target = READ.string(finding["repeats"], f"adapter-result.findings[{index}].repeats")
+        target = RESULT.string(finding["repeats"], f"adapter-result.findings[{index}].repeats")
         linked = keys.get(target)
         # A finding that names its own key is refused for repeating itself, ahead of the key being ambiguous.
         if linked is not None and linked is not finding and target in prior_ids:
-            raise RecordError(f"Finding {key}.repeats is ambiguous: {target} is a candidate key and a prior finding ID")
+            raise RecordError(
+                f"Finding {index}.repeats is ambiguous: it names both a candidate key and a prior finding ID"
+            )
         if linked is None and target not in prior_ids:
-            raise RecordError(f"Finding {key} repeats an unknown finding: {target}")
-        validate_repeat(key, finding, linked, judged, prior_severities)
+            raise RecordError(f"Finding {index} repeats an unknown finding")
+        validate_repeat(index, finding, linked, judged, prior_severities)
 
 
 def validate_repeat(
@@ -930,7 +954,7 @@ def _record_finding(identifier: str, finding: AdapterFinding, identifiers: dict[
     if "repeats" in finding:
         target = finding["repeats"]
         prior = LEDGER_ID.fullmatch(target)
-        unknown = RecordError(f"Finding {finding['candidate_key']} repeats an unknown finding: {target}")
+        unknown = RecordError(f"Finding {identifier} repeats an unknown finding")
         if target in identifiers:
             recorded["repeats"] = {"version": version, "id": identifiers[target]}
         elif prior is not None:
@@ -1583,6 +1607,17 @@ def describe_snapshot(snapshot: Snapshot) -> str:
     return f"{snapshot['source']}: {snapshot['files']:,} files, {_size(snapshot['bytes'])}{left_out}; {seconds}"
 
 
+def describe_measured_with(measured: MeasuredWith) -> str:
+    """Which copy of audit-skill and the core modules it imports a suite condition measured with, and whether the
+    snapshot's own copies match it, naming each that differs; a match is said, never left to silence."""
+    if not measured["differs"]:
+        return f"the {measured['copy']} audit-skill and the core modules it imports, which match the snapshot's copies"
+    return (
+        f"the {measured['copy']} audit-skill and the core modules it imports; the snapshot's copies differ: "
+        + listed_names(measured["differs"])
+    )
+
+
 def describe_reviewer_source(adapter: Adapter) -> str:
     """Where the reviewer that ran came from, in one line, from a record's adapter that names its source."""
     commit = code_span(str(adapter["source_commit"])[:12])
@@ -1604,13 +1639,13 @@ def _duration(seconds: int | None) -> str:
     return f"{minutes}m {remainder:02d}s" if minutes else f"{remainder}s"
 
 
-def _read_finding_text(finding: dict[str, Any], field: str, path: str) -> None:
+def _read_finding_text(finding: dict[str, Any], field: str, path: str, reader: FieldReader = READ) -> None:
     """One text field of a finding, in the order the fields are checked: its `path` a repository path, a blank one
     included, and every other field a non-blank string."""
     if field == "path":
-        READ.repository_path(finding[field], f"{path}.{field}")
+        reader.repository_path(finding[field], f"{path}.{field}")
     else:
-        READ.string(finding[field], f"{path}.{field}")
+        reader.string(finding[field], f"{path}.{field}")
 
 
 def _read_path_set(value: object, path: str) -> list[str]:
@@ -1752,7 +1787,8 @@ def _validate_read_counts(reviewer: dict[str, Any], path: str) -> None:
 
 def _validate_snapshot(value: object) -> None:
     """The source snapshot's origin, file count, byte total, exclusions by reason, the seconds of each phase of
-    prepare, and where the diff came from when GitHub's diff endpoint refused it."""
+    prepare, where the diff came from when GitHub's diff endpoint refused it, and which copy a suite condition
+    measured with."""
     path = "record.review.snapshot"
     snapshot = READ.json_object(value, path, required=SNAPSHOT_FIELDS, optional=OPTIONAL_SNAPSHOT_FIELDS)
     excluded = READ.json_object(snapshot.get("excluded", {}), f"{path}.excluded")
@@ -1767,6 +1803,12 @@ def _validate_snapshot(value: object) -> None:
         READ.one_of(diff["source"], f"{path}.diff.source", tuple(DIFF_SOURCES))
         if not DIFF_LIMIT.fullmatch(READ.string(diff["limit"], f"{path}.diff.limit")):
             raise RecordError("Review snapshot diff limit must be a count and what it counts, as in 300 files")
+    if "measured_with" in snapshot:
+        measured = READ.json_object(snapshot["measured_with"], f"{path}.measured_with", required=MEASURED_WITH_FIELDS)
+        READ.one_of(measured["copy"], f"{path}.measured_with.copy", MEASURED_COPIES)
+        differs = READ.array(measured["differs"], f"{path}.measured_with.differs", READ.repository_path)
+        if differs != sorted(set(differs)):
+            raise RecordError(f"{path}.measured_with.differs must name each path once, in order")
     READ.integer(snapshot["files"], f"{path}.files", minimum=0)
     READ.integer(snapshot["bytes"], f"{path}.bytes", minimum=0)
     seconds = READ.json_object(snapshot["seconds"], f"{path}.seconds", required=SNAPSHOT_PHASES)
@@ -2144,14 +2186,14 @@ def _validate_ci_dispositions(
         if checks is not None and check not in checks:
             raise RecordError(f"Review {where}.check names {check}, which is no failing run the record lists")
         if (check, reviewer) in seen:
-            raise RecordError(f"Review {where} accounts for {check} by {reviewer} twice")
+            raise RecordError(f"Review {where} accounts for a check its reviewer already accounted for")
         seen.add((check, reviewer))
         disposition = reader.one_of(item["disposition"], f"{where}.disposition", CI_DISPOSITIONS)
         if disposition == "reported":
             if "rationale" in item or reader.string(item.get("finding"), f"{where}.finding") not in findings:
-                raise RecordError(f"Review {where} reports {check} as a finding it does not name")
+                raise RecordError(f"Review {where} reports its check as a finding it does not name")
         elif "finding" in item:
-            raise RecordError(f"Review {where} calls {check} unrelated, so it names no finding")
+            raise RecordError(f"Review {where} calls its check unrelated, so it names no finding")
         else:
             reader.string(item.get("rationale"), f"{where}.rationale")
 
@@ -2949,6 +2991,11 @@ def render_markdown(
             ),
             *([f"| **Runtime** | {review['runtime']} |"] if "runtime" in review else []),
             *([f"| **Snapshot** | {describe_snapshot(review['snapshot'])} |"] if "snapshot" in review else []),
+            *(
+                [f"| **Skill audit measured with** | {_cell(describe_measured_with(measured))} |"]
+                if "snapshot" in review and (measured := review["snapshot"].get("measured_with")) is not None
+                else []
+            ),
             f"| **Adapter** | {_code_cell(adapter['name'])} ({adapter['scope']}) |",
             *([f"| **Reviewer source** | {_cell(describe_reviewer_source(adapter))} |"] if "source" in adapter else []),
             f"| **Reviewer** | {_text(adapter['reviewer'])} ({adapter['status']}) |",

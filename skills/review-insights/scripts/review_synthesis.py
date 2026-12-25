@@ -81,6 +81,7 @@ from review_records import (
     valid_analyzer,
 )
 from review_vocabularies import SEVERITIES, SEVERITY_RANK
+from review_words import flat_words
 
 # A review by the repository, lowercase, the pull request, and the review version; a finding by those and its ID
 # there; and an analyzed finding with its record and the key of its ledger entry, the first review to raise it.
@@ -274,8 +275,7 @@ def headline(finding: Finding) -> str:
 
 
 def group_key(record: ReviewRecord, finding: Finding) -> tuple[str, str, str]:
-    normalized = re.sub(r"[^a-z]+", " ", headline(finding).lower()).strip()
-    return record["repository"].lower(), finding["category"], normalized
+    return record["repository"].lower(), finding["category"], flat_words(headline(finding), digits=False)
 
 
 @dataclass

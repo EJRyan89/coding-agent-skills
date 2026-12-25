@@ -9,7 +9,7 @@ What the audit engine checks and why. Each check maps to a function in `scripts/
 - Checks: 1. Inventory, 2. Authority Classification, 3. Vocabulary and Scope Integrity, 4. Parity, 5. Orphans,
   6. MCP Configuration, 7. Instruction Layering, 8. Skills, Agents, and Roles, 9. Behavioral Constraints,
   10. Ownership, 11. User-Authored Collisions, 12. Claude Code Project Configuration, 13. Codex Project
-  Configuration, 14. Applicable Limitations
+  Configuration, 14. Copilot CLI Hooks, 15. Applicable Limitations
 
 ## Read-Only Safety Model
 
@@ -20,7 +20,7 @@ The engine never writes, modifies, or deletes files. It does not run generators,
 1. Inventory runs for every repository.
 2. Authority classification runs for every repository. It names whether the retired `ai_config.py` generator scheme governs the repository, and so selects the scheme's own checks; it gates no other check.
 3. When the inventory found nothing, no `inventory` finding of any severity, no check after classification runs: the scope is `not-applicable` and the result `RESULT INCONCLUSIVE` (exit code `1`), never a `COMPLIANT` over nothing.
-4. Otherwise every agent-support check runs on any repository, whatever its layout: MCP configuration (check 6), instruction layering (check 7), skills, agents, and roles (check 8) but for `provenance` and `runtime-role`, Claude Code's and Codex's project configuration (checks 12 and 13), and the applicable limitations (check 14).
+4. Otherwise every agent-support check runs on any repository, whatever its layout: MCP configuration (check 6), instruction layering (check 7), skills, agents, and roles (check 8) but for `provenance` and `runtime-role`, Claude Code's and Codex's project configuration (checks 12 and 13), Copilot CLI's hooks (check 14), and the applicable limitations (check 15).
 5. A **conforming** repository also receives the scheme's own checks: vocabulary and the generator scope (check 3), parity (check 4), orphans (check 5), `provenance` and `runtime-role` (check 8), behavioral constraints (check 9), ownership (check 10), user-authored collisions (check 11), and the limitation that a generated Copilot projection is provenance-checked only. Any other classification reads no manifest, and takes its scope from its files (check 3).
 
 The result: any `ERROR` is `RESULT ERRORS`, since the checks that found it ran. Without one, `RESULT INCONCLUSIVE` when the scope is `not-applicable`, when a repository that is not conforming has `no-declared-scope`, so no instruction-layering check ran for any runtime or surface, though the checks of the files it holds did, or when the authority is **alternative**, whose generated files the audit cannot check; otherwise `RESULT COMPLIANT`.
@@ -86,17 +86,10 @@ Parsed statically, never started:
 - `.vscode/mcp.json` needs a `servers` object, and a missing one is an `ERROR` (`mcpServers` is the usual mistake); each server needs `command` or `url`. A missing `mcpServers` in the other two files, or an entry that is not an object, is a `WARNING`.
 - One reader reads each JSON file for the audit and for the handshake, so both report the same problems for it.
 - `.codex/config.toml` must parse; an HTTP server there must not carry `env` or `env_vars`.
-- Each manifest server's transport must support each of its targets (the transport matrix below).
+- Each manifest server's transport must support each of its targets ("Transport compatibility" in `generated-layout.md`).
 - A `tools` allowlist other than `["*"]` on a server in the shared `.mcp.json` is an `ERROR` when `copilot_local` is targeted, because the shared file cannot enforce it.
 - The same server name in several files with different `command`, `args`, `url`, `cwd`, or `env` is a `WARNING`.
 - Targeting `copilot_repository` always produces a manual-verification `WARNING`, plus a `readOnlyHint` warning when code review is targeted.
-
-| Transport | `claude` | `codex` | `copilot_local` | `vscode` | `copilot_repository` |
-|---|---|---|---|---|---|
-| `stdio` | Yes | Yes | Yes | Yes | Yes |
-| `local` | No | No | Yes | No | Yes |
-| `http` | Yes | Yes | Yes | Yes | Yes |
-| `sse` | Yes | No | Yes | Yes | Yes |
 
 **Why**: MCP misconfiguration is silent; a runtime just does not see the server.
 
@@ -126,7 +119,7 @@ A skill or agent is also judged by the rules of every other runtime that reads i
 - Skills in `.claude/skills` and `.agents/skills` meet the Agent Skills field requirements (`agent-skill`, `ERROR`): a `name` of at most 64 characters without an XML tag or the reserved words `anthropic` and `claude`, and a description of at most 1,024 characters without an XML tag. The reserved words bind the name only, as Anthropic's pages give them; Copilot's `.github/skills` keep Copilot's rules alone.
 - A skill in `.claude/skills` whose body reads `$ARGUMENTS` without an `argument-hint`, which Claude Code shows during autocomplete, is a `claude-skill` `WARNING`.
 - A skill in `.agents/skills`, where Codex reads it (`codex-skill`): a `name` that differs from its folder is an `ERROR`, since Codex's skills page builds on the Agent Skills specification, which requires the match, while Claude Code's skills page lets a `.claude/skills` name differ from its folder, so it is no finding there. One that is user-only, by its own `disable-model-invocation: true` or that of the `.claude/skills` skill of the same name, is a `WARNING` unless its `agents/openai.yaml` sets `policy.allow_implicit_invocation: false`, since Codex reads only that file and otherwise invokes the skill on its own. Only the `policy` mapping's own key counts, written once as `false`, in a block or a one-line flow mapping of quoted scalars and plain ones of words, in a file that may open with directives and `---` and close with `...`; a key nested below another, commented out, repeated, or quoted, a second document, or a flow mapping holding a nested mapping, a list, a brace in a quoted value, or a plain value that starts with an indicator or holds `: ` reads as unset, Codex's default, so the `WARNING` stands. A policy file that cannot be read is an `ERROR`. A description that differs from the `.claude/skills` skill of the same name is a `WARNING`.
-- An agent in `.claude/agents` is a Claude Code subagent, read with the sub-agents page's fields (`claude-agent`), and a Copilot CLI custom agent too, since its command reference reads the folder after `.github/agents`: only its `.md` files count; a missing `name` or `description`, and a name over 256 characters, holding `:`, or starting with `-`, which Claude Code skips, are `ERROR` findings, the frontmatter problems above carry this check, and an `INFO` names what the agent may do: its tools, every tool when it names none, its model, and whether it has hooks of its own. Copilot's rules for `.github/agents` above, but for its file name and description, hold it too (`copilot-agent`): its `target`, switches, `tools`, and `modelPolicy`, and an agent whose `name` is a Copilot CLI built-in agent's, such as `explore`, is a `collision`.
+- An agent in `.claude/agents` is a Claude Code subagent, read with the sub-agents page's fields (`claude-agent`), and a Copilot CLI custom agent too, since its command reference reads the folder after `.github/agents`: only its `.md` files count; a missing `name` or `description`, and a name over 256 characters, holding `:`, or starting with `-`, which Claude Code skips, are `ERROR` findings, the frontmatter problems above carry this check, and an `INFO` names what the agent may do: its tools (every tool when the `tools` key is missing or has no value, and none when its list or text is empty), its model, and whether it has hooks of its own. Copilot's rules for `.github/agents` above, but for its file name and description, hold it too (`copilot-agent`): its `target`, switches, `tools`, and `modelPolicy`, and an agent whose `name` is a Copilot CLI built-in agent's, such as `explore`, is a `collision`.
 
 In a conforming repository, optional manifest `runtimeRoles` must map `copilot_cli` and `copilot_app` to `full_local_host`, `cloud_agent` to `deferred_remote_worker`, and `code_review` to `advisory_evidence_only`. Missing declarations are a `WARNING`; wrong ones are an `ERROR`. The audit stops at wiring and declared boundaries: it does not run a Copilot session, invoke MCP, or validate review results.
 
@@ -168,6 +161,17 @@ Codex's project files under `.codex`, each loaded once the project's `.codex` la
 
 **Why**: A committed hook, agent, or rule changes what Codex runs for everyone who trusts the repository.
 
-### 14. Applicable Limitations (`limitation`)
+### 14. Copilot CLI Hooks (`copilot-hook`)
+
+The hooks Copilot CLI reads from the repository, the `.json` files directly in `.github/hooks`, which the cloud agent reads too, and the `hooks` of `.github/copilot/settings.json`, read statically as GitHub's hooks reference describes them. Unlike Claude Code's and Codex's, the hooks sit directly under their event, with no matcher groups:
+
+- The page rejects, drops, or does not support each of these, an `ERROR`: a hook file that does not parse as a JSON object, or whose `version` is not 1; an event the page does not list, whose hooks never run; an event that is not a list, or a hook that is not an object; a `type` other than `command`, the default, `http`, or `prompt`; a `prompt` hook on an event other than `sessionStart`; a hook without the field its type requires (`bash`, `powershell`, `command`, or `exec`; `url`; or `prompt`), or with `exec` beside one of the other three; a `timeoutSec`, or its alias `timeout`, that is not a positive number of seconds; a `url` that is not `https`, but for an `http` one on this machine, which is an `ERROR` too on `preToolUse` and `permissionRequest` or with `allowedEnvVars`; a `matcher` that is not text; and, on an event that takes a matcher but under any name other than `PreToolUse` and `PermissionRequest`, a `*` or `**` matcher, which is no regular expression, so the hook is skipped, or an empty one, which matches no value.
+- The page leaves each of these open, or only some places run it, a `WARNING`: a hook file with no `version`; a PascalCase event name the page does not give, such as `SubagentStart`; Claude Code's form, a nested `hooks` list; a `matcher` on an event the page gives none; an `http` URL on this machine, which needs `COPILOT_HOOK_ALLOW_LOCALHOST=1`; and, in a hook file, a command with neither `bash` nor `command`, which the cloud agent does not run, and a `prompt` hook, which may not fire there.
+- In `settings.json`, where one malformed entry rejects the whole `hooks` field, a `WARNING` says so beside any `ERROR`. No `version` is asked of it, and one that does not parse as plain JSON is a `WARNING` that its hooks were not checked, since Copilot CLI's settings may hold comments.
+- `disableAllHooks: true` is an `INFO` naming what it skips: the file's own hooks, or, in `settings.json`, every hook in the repository but an administrator's policy hooks.
+
+**Why**: A hook Copilot CLI drops, or the cloud agent does not run, guards nothing and fails silently.
+
+### 15. Applicable Limitations (`limitation`)
 
 `INFO` findings for each documented limitation this repository hits: marker-only parity for TOML and YAML artifacts, a manifest without `copilot_sections`, provenance-only Copilot projections in a conforming repository, unanalyzed path-specific instructions, nested `.mcp.json` files, and `CLAUDE.md` imports in forms the audit does not read. They never change the exit code. See `known-limitations.md` for detail.

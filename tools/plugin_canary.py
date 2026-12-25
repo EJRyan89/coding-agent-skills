@@ -51,7 +51,9 @@ Each check is judged from the session's stream, never from what the model report
                                                       each line above from VALIDATED to UNGUARDED
   FAILED "<reason>"                                   the checkout is refused, before HOME, or the home cannot be
                                                       made a git repository of its own, a plugin cannot be built,
-                                                      or a file of the home cannot be written
+                                                      or a file of the home cannot be written, or run_main's line
+                                                      for an error the script does not classify ("Script
+                                                      results" in docs/adding-a-skill.md)
   REMOVED "<dir>" or HOME_KEPT "<dir>" "<reason>"     as tools/runtime_canary.py ends
 
 A check fails on a FAILED or *_FAILED line, an UNDISCOVERED line, a RUNTIME line that did not run, a main-session
@@ -67,24 +69,26 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import os
 import re
 import secrets
-import sys
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
 import json_reader
 import json_writer
 import skill_menu
-from console import run_main
 from seconds_option import positive_seconds
 from skill_roots import sibling_scripts
 from text_lines import program_lines

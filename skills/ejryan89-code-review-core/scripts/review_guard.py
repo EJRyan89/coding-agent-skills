@@ -59,8 +59,8 @@ deny decision for any call outside it:
 
 Parallel reviewers share one session, so the hook tells them apart by the `agent_id` Claude Code puts in the hook event
 of a subagent's tool call, and keeps each agent's claim in a file of its own in the folder `claims_location` names,
-which no reviewer can write: a folder named with the user's id that `private_folder.ensure` finds, before every read
-and write of a claim, to be one only the user owns and can write, so no other local account can remove a claim or plant
+which no reviewer can write: a folder `private_folder.ensure` finds, before every read and write of a claim, to be
+the user's own as that module judges one on each platform, so no other local account can remove a claim or plant
 one. A call is denied
 while it is not. A retry is a fresh agent that claims the same role through the retry's own prompt, which names a
 result file of its own. A claim records the attempt it was made at, the role's entry in `run.json`'s `attempts`, read
@@ -121,6 +121,9 @@ It reads only the claim, through `_load_claim`, and never makes one or prunes an
 of OTHER_CHANGES_FILE, which a reviewer reads only in the part it needs, count nothing. What it counts is what Claude
 Code returned to the reviewer, not what stayed in its context, which compaction may later clear.
 
+Started by a Python older than the floor, the agent's hook commands answer as for a guard that cannot load: a call is
+denied, and `post` and `stop` print nothing on stdout and exit 0.
+
 Other tools pass. Anything the hook cannot evaluate is denied, a call without an agent ID included: a reviewer
 reading the wrong code, or writing another role's result, produces a plausible but wrong review, which is worse
 than a failed one that check reports and retries.
@@ -141,18 +144,25 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PureWindowsPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+
+try:
+    from console import read_utf8_input, run_main
+except SystemExit as refusal:
+    raise RuntimeError("the Python floor refused this interpreter") from refusal
+
 import contextlib
 import enum
 import os
 import re
-import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
-from pathlib import Path, PureWindowsPath
 from typing import Any, BinaryIO
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 # This skill's own scripts, where snapshot_manifest reads the snapshot's manifest: the agent's hook runs this file
 # through runpy in isolated mode, which puts no folder of the script's on sys.path. Appended, so none of them shadows
 # a library.
@@ -166,7 +176,6 @@ import hook_decision
 import json_reader
 import json_writer
 import private_folder
-from console import read_utf8_input, run_main
 from double_quotes import QUOTE_BREAKS
 from executable_locator import PYTHON, RelativeEnvironmentPath, absolute_home
 from flat_text import reason_line
@@ -369,6 +378,12 @@ ANOTHER_REVIEWER = (
     "file, read it again"
 )
 
+
+# Why the console import above makes the floor's refusal an exception.
+FLOOR_ALLOWED = {
+    "SystemExit": "the reviewer agent's hook commands deny the call, or end quietly after it, through sys.excepthook, "
+    "which Python calls for an exception and never for the SystemExit the floor refuses with",
+}
 
 # The presence reads and removals here that read a path they cannot stat, list, or remove as nothing there,
 # each with why that is the answer it should give.

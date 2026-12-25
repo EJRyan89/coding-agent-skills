@@ -20,11 +20,13 @@ import markdown_sections
 import text_lines
 from forms_considered import (
     FormsFault,
+    TitleFault,
     forms_fault,
     forms_section,
     is_fix_title,
     is_placeholder,
     placeholder_forms,
+    title_fault,
 )
 from test_hidden_comments import SCALING, SMALL_BODIES, WALKS_PER_LINE
 from test_steps_in_proportion import assert_steps_in_proportion, derived_bound
@@ -244,6 +246,28 @@ def test_a_fix_title_is_read_as_a_fix(title: str) -> None:
 )
 def test_any_other_title_is_not_a_fix(title: str) -> None:
     assert not is_fix_title(title)
+
+
+@pytest.mark.parametrize(
+    ("title", "fault"),
+    [
+        *(
+            (f"{kind}: read a path", None)
+            for kind in ("feat", "fix", "docs", "test", "refactor", "chore", "ci", "build")
+        ),
+        ("fix(review-insights, repo-cleanup): read a path", None),
+        (" fix: read a path ", None),
+        ("read a path", TitleFault.FORM),
+        ("fix:read a path", TitleFault.FORM),
+        ("fix(): read a path", TitleFault.FORM),
+        ("Fix: read a path", TitleFault.TYPE),
+        ("fixes!: read a path", TitleFault.TYPE),
+        ("fix!: read a path", TitleFault.BREAKING),
+        ("fix(deployer)!: read a path", TitleFault.BREAKING),
+    ],
+)
+def test_each_title_is_judged_against_the_typed_form(title: str, fault: TitleFault | None) -> None:
+    assert title_fault(title) is fault
 
 
 # Each issue's body, with the section GitHub renders for it, by `gh api markdown`.

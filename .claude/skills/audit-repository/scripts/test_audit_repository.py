@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from types import MappingProxyType
@@ -2097,6 +2097,12 @@ class RepositoryGuidanceTests(unittest.TestCase):
                 self.assertEqual([], [name for name in spans if name not in defined])
                 self.assertEqual([], identifier.findall(re.sub(r"`[^`]+`", "", where)))
 
+    def test_the_python_brief_names_the_module_that_declares_the_floor_not_one_that_imports_it(self) -> None:
+        # The reason stands beside the declaration, so a module that imports the name holds no answer.
+        named = [path for path, where in audit.PYTHON_FACTS if "Python floor" in where]
+        self.assertEqual(1, len(named), named)
+        self.assertRegex((REPOSITORY / named[0]).read_text(encoding="utf-8"), r"(?m)^MINIMUM_PYTHON = \(")
+
     def test_each_adapted_runtime_brief_names_its_support_document_and_the_files_its_audit_corrected(self) -> None:
         corrected = [
             "CLAUDE.md",
@@ -2548,6 +2554,436 @@ class TwinTests(Fixture):
                 self.assertEqual((1, [failed]), (code, lines))
 
 
+# The repository a fixture train's entries name, and the remote that names it: not origin, so nothing takes the name
+# for granted.
+TRAIN_REPOSITORY = "example/project"
+TRAIN_REMOTE = "hub"
+TRAIN_CONSTRUCT = "limit = compute_the_limit(values)"
+# A line main gained after the train's fix branched: a diff from the train's parent to the fix's head removes it.
+MAIN_LINE = "main_changed = this_line_after_the_branch"
+
+
+def train_body(*entries: str) -> str:
+    """A train's body as one is written, wrapped where GitHub wraps a squash message, with the `## Changes` entries."""
+    listed = "\n".join(entries)
+    return (
+        "Closes #4\n\nMerge train 3 lands the 2 reviewed pull requests below\ntogether.\n\n"
+        f"## Changes\n\n{listed}\n\n## Forms considered\n\nNone\n"
+    )
+
+
+def member_entry(pull: int, head: str, title: str, repository: str = TRAIN_REPOSITORY) -> str:
+    return f"- {repository}#{pull} at `{head[:8]}`: {title}"
+
+
+def build_train_fixture(root: Path) -> None:
+    """The twin fixture, then a train that lands a fix, whose head refs/pull/21/head holds, and a feature, whose head
+    refs/pull/22/head holds, each branched before main changed another line. TRAIN_REMOTE names the repository."""
+    TWIN_FIXTURE.copy(root)
+    git(root, "remote", "add", TRAIN_REMOTE, f"https://github.com/{TRAIN_REPOSITORY}.git")
+    write(
+        root,
+        {
+            "tools/limit.py": f"{TRAIN_CONSTRUCT}\n",
+            "tools/limit twin.py": f"{TRAIN_CONSTRUCT}\n",
+            "tools/main.py": "main_changed = 1\n",
+        },
+    )
+    commit(root, "feat: add the limits")
+    git(root, "checkout", "--quiet", "-b", "member-fix")
+    write(root, {"tools/limit.py": "limit = the_limit(values)\n"})
+    commit(root, "wip: the limit")
+    git(root, "update-ref", "refs/pull/21/head", "HEAD")
+    git(root, "checkout", "--quiet", "-b", "member-feature", "main")
+    write(root, {"tools/feature.py": "feature = True\n"})
+    commit(root, "wip: the feature")
+    git(root, "update-ref", "refs/pull/22/head", "HEAD")
+    git(root, "checkout", "--quiet", "main")
+    write(root, {"tools/main.py": f"{MAIN_LINE}\n"})
+    commit(root, "chore: change main")
+    git(root, "merge", "--quiet", "--squash", "member-fix")
+    git(root, "commit", "--quiet", "-m", "squashed, message below")
+    git(root, "merge", "--quiet", "--squash", "member-feature")
+    git(root, "commit", "--quiet", "--amend", "-m", train_message(root))
+    git(root, "branch", "--quiet", "-D", "member-fix", "member-feature")
+
+
+def train_message(root: Path) -> str:
+    fix, feature = (git(root, "rev-parse", f"refs/pull/{number}/head") for number in (21, 22))
+    # The fix's title wraps before its text, as a scope this long wraps it.
+    entries = (
+        f"- {TRAIN_REPOSITORY}#21 at `{fix[:8]}`:\nfix(tools): read the limit through\n- not around - its reader",
+        member_entry(22, feature, "feat: add the feature"),
+    )
+    return f"{TRAIN_TITLE}\n\n{train_body(*entries)}"
+
+
+TRAIN_TITLE = "chore: merge train 3: land #21 and #22 (#30)"
+TRAIN_FIXTURE = FixtureTemplate("audited repo", build_train_fixture)
+MEMBER_TITLE = "fix(tools): read the limit through - not around - its reader"
+
+
+class TrainTests(Fixture):
+    """The twin fixture's two fixes, then a merge train that lands a fix and a feature."""
+
+    template = TRAIN_FIXTURE
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.member = git(self.root, "rev-parse", "refs/pull/21/head")
+        self.train = git(self.root, "rev-parse", "HEAD")
+
+    def amend(self, message: str) -> None:
+        """Give the train another message, and take its new name."""
+        git(self.root, "commit", "--quiet", "--amend", "-m", message)
+        self.train = git(self.root, "rev-parse", "HEAD")
+
+    def assert_refused(self, reason: str, lines: tuple[int, list[str]]) -> None:
+        # One FAILED line and nothing else: no fix is listed and no brief written while a train went unread.
+        self.assertEqual((1, [f"FAILED merge train {self.train[:7]}: {reason}"]), lines)
+
+    def fresh_clone(self) -> Path:
+        """A clone holding main and no member's head, with TRAIN_REMOTE naming the repository and `pulls`, which
+        `fetching` has git ask in its place, holding the pull requests' refs."""
+        clone = self.temporary / "fresh clone"
+        git(self.temporary, "clone", "--quiet", "--no-local", "--single-branch", str(self.root), str(clone))
+        git(clone, "remote", "rename", "origin", "pulls")
+        git(clone, "remote", "add", TRAIN_REMOTE, f"git@github.com:{TRAIN_REPOSITORY}.git")
+        self.assertEqual("", git(clone, "rev-parse", f"--disambiguate={self.member[:8]}"))
+        return clone
+
+    @contextlib.contextmanager
+    def fetching(self) -> Iterator[list[list[str]]]:
+        """Runs git with `pulls` in TRAIN_REMOTE's place for each command that reads it over the network, and yields
+        those commands as the script gave them."""
+        real_run = GitClient.run
+        asked: list[list[str]] = []
+
+        def run(client: GitClient, arguments: Sequence[str], **options: Any) -> GitResult:
+            if arguments[0] in {"fetch", "ls-remote"}:
+                self.assertIn(TRAIN_REMOTE, arguments)
+                asked.append(list(arguments))
+                arguments = ["pulls" if argument == TRAIN_REMOTE else argument for argument in arguments]
+            return real_run(client, arguments, **options)
+
+        with mock.patch.object(GitClient, "run", run):
+            yield asked
+
+    def test_a_train_s_fix_is_listed_with_its_own_diff_after_the_fixes_before_it(self) -> None:
+        code, lines = self.run_main("twins")
+        self.assertEqual(0, code, lines)
+        first, second = (git(self.root, "rev-parse", f"HEAD~{steps}") for steps in (4, 3))
+        self.assertEqual(
+            [
+                f'FIX {first} 12 "fix(tools): read the raw line through the one parser (#12)"',
+                f'FIX {second} none "fix: set x again"',
+                f'FIX {self.member} 21 "{MEMBER_TITLE} (#21)"',
+            ],
+            [line for line in lines if line.startswith("FIX ")],
+        )
+        self.assertIn("FIXES 3", lines)
+        self.assertIn(f"CONSTRUCT {self.member} 1", lines)
+        self.assertIn(f"HITS {self.member} 1", lines)
+        brief = self.briefs(lines)["twins"]
+        section = brief.split(f"### {self.member[:7]} (#21)", 1)[1].split("\n## ", 1)[0]
+        base = git(self.root, "rev-parse", "HEAD~2")
+        self.assertIn(f"Read it whole with `git diff {base} {self.member}`.", section)
+        self.assertIn(f"- `{json.dumps(TRAIN_CONSTRUCT)}`", section)
+        self.assertIn('- `"tools/limit twin.py:1"`', section)
+        self.assertNotIn(MAIN_LINE, brief)
+        self.assertNotIn("add the feature", brief)
+        self.assertIn(f"Read it whole with `git show {second}`.", brief)
+
+    def test_only_a_sweep_with_a_train_s_fix_says_what_such_a_fix_s_commit_is(self) -> None:
+        note = "A fix read with `git diff` landed in a merge train"
+        _, lines = self.run_main("twins")
+        self.assertIn(note, self.briefs(lines)["twins"])
+        git(self.root, "reset", "--quiet", "--hard", "HEAD~1")
+        _, lines = self.run_main("twins")
+        self.assertNotIn(note, self.briefs(lines)["twins"])
+
+    def test_a_head_the_clone_lacks_is_fetched_and_no_ref_is_written(self) -> None:
+        clone = self.fresh_clone()
+        # Each setting has a plain fetch write: a tracking ref by the refspec, every tag, and a commit graph. A fetch
+        # may also make the remote's HEAD ref where there is none.
+        git(clone, "config", "--add", "remote.pulls.fetch", "+refs/pull/*/head:refs/remotes/pulls/pull/*")
+        git(clone, "config", "remote.pulls.tagOpt", "--tags")
+        git(clone, "config", "fetch.writeCommitGraph", "true")
+        git(clone, "symbolic-ref", "--delete", "refs/remotes/pulls/HEAD")
+        git(self.root, "tag", "v9.0.0", "refs/pull/21/head")
+        before = git(clone, "for-each-ref"), sorted(path.name for path in (clone / ".git").iterdir())
+        with self.fetching() as asked:
+            code, lines = self.run_main("twins", repository=clone)
+        self.assertEqual(0, code, lines)
+        self.assertIn(f'FIX {self.member} 21 "{MEMBER_TITLE} (#21)"', lines)
+        # The feature's head is asked for by nothing, so one pull request is fetched, once.
+        fetch = [
+            *("fetch", "--quiet", "--no-write-fetch-head", "--no-tags", "--refmap=", "--no-write-commit-graph"),
+            *("--no-recurse-submodules", "--no-auto-maintenance", TRAIN_REMOTE, "refs/pull/21/head"),
+        ]
+        self.assertEqual([["ls-remote", TRAIN_REMOTE, "refs/pull/21/head"], fetch], asked)
+        after = git(clone, "for-each-ref"), sorted(path.name for path in (clone / ".git").iterdir())
+        self.assertEqual(before, after)
+        self.assertFalse((clone / ".git" / "objects" / "info" / "commit-graphs").exists())
+
+    def test_a_head_the_pull_request_moved_past_is_found_in_its_history(self) -> None:
+        git(self.root, "checkout", "--quiet", "--detach", self.member)
+        write(self.root, {"README.md": "pushed after the train took its head\n"})
+        self.commit("wip: a later push")
+        git(self.root, "update-ref", "refs/pull/21/head", "HEAD")
+        git(self.root, "checkout", "--quiet", "main")
+        with self.fetching():
+            code, lines = self.run_main("twins", repository=self.fresh_clone())
+        self.assertEqual(0, code, lines)
+        self.assertIn(f'FIX {self.member} 21 "{MEMBER_TITLE} (#21)"', lines)
+
+    def test_a_head_its_pull_request_does_not_hold_is_refused(self) -> None:
+        git(self.root, "update-ref", "refs/pull/21/head", "refs/pull/22/head")
+        clone = self.fresh_clone()
+        with self.fetching():
+            self.assert_refused(
+                f"#21's head {self.member[:8]} names 0 commits in the history of refs/pull/21/head",
+                self.run_main("twins", repository=clone),
+            )
+
+    def test_a_pull_request_the_remote_does_not_hold_is_refused(self) -> None:
+        clone = self.fresh_clone()
+        git(self.root, "update-ref", "-d", "refs/pull/21/head")
+        with self.fetching():
+            self.assert_refused(
+                f"#21's head {self.member[:8]} names 0 commits here, and {TRAIN_REMOTE} holds no refs/pull/21/head",
+                self.run_main("twins", repository=clone),
+            )
+
+    def test_a_ref_that_only_ends_in_the_pull_request_s_is_not_its_head(self) -> None:
+        clone = self.fresh_clone()
+        # ls-remote lists every ref whose last parts are the ones it is given.
+        git(self.root, "update-ref", "refs/x/refs/pull/21/head", self.member)
+        git(self.root, "update-ref", "-d", "refs/pull/21/head")
+        with self.fetching() as asked:
+            self.assert_refused(
+                f"#21's head {self.member[:8]} names 0 commits here, and {TRAIN_REMOTE} holds no refs/pull/21/head",
+                self.run_main("twins", repository=clone),
+            )
+        self.assertEqual(["ls-remote"], [arguments[0] for arguments in asked])
+
+    def test_a_remote_names_its_repository_in_any_case(self) -> None:
+        git(self.root, "remote", "set-url", TRAIN_REMOTE, f"https://github.com/{TRAIN_REPOSITORY.title()}.git")
+        self.assertNotEqual(TRAIN_REPOSITORY, TRAIN_REPOSITORY.title())
+        code, lines = self.run_main("twins")
+        self.assertEqual(0, code, lines)
+        self.assertIn(f'FIX {self.member} 21 "{MEMBER_TITLE} (#21)"', lines)
+
+    def test_a_merge_base_git_cannot_find_ends_the_run_with_git_s_reason(self) -> None:
+        real_run = GitClient.run
+
+        def run(client: GitClient, arguments: Sequence[str], **options: Any) -> GitResult:
+            if arguments[0] == "merge-base":
+                return GitResult(128, "", "fatal: a commit is unreadable\n")
+            return real_run(client, arguments, **options)
+
+        with mock.patch.object(GitClient, "run", run):
+            code, lines = self.run_main("twins")
+        self.assertEqual((1, 1), (code, len(lines)), lines)
+        self.assertTrue(lines[0].startswith(f"FAILED merge train {self.train[:7]}: git merge-base: "), lines)
+        self.assertIn("a commit is unreadable", lines[0])
+
+    def test_an_abbreviation_several_commits_share_is_read_in_its_pull_request_s_history(self) -> None:
+        # Two commits share eight digits too rarely to build, so git's answer is given here.
+        other = self.member[:8] + "f" * 32
+        real_run = GitClient.run
+
+        def answered(history: list[str]) -> Callable[..., GitResult]:
+            def run(client: GitClient, arguments: Sequence[str], **options: Any) -> GitResult:
+                if arguments[0] == "rev-parse" and arguments[1].startswith("--disambiguate="):
+                    return GitResult(0, f"{self.member}\n{other}\n", "")
+                if arguments[:2] == ["cat-file", "-t"]:
+                    return GitResult(0, "commit\n", "")
+                if arguments[0] == "ls-remote":
+                    return GitResult(0, f"{self.member}\trefs/pull/21/head\n", "")
+                if arguments[0] == "fetch":
+                    return GitResult(0, "", "")
+                if arguments[0] == "rev-list":
+                    return GitResult(0, "".join(f"{commit}\n" for commit in history), "")
+                return real_run(client, arguments, **options)
+
+            return run
+
+        with mock.patch.object(GitClient, "run", answered([self.member, self.train])):
+            code, lines = self.run_main("twins")
+        self.assertEqual(0, code, lines)
+        self.assertIn(f'FIX {self.member} 21 "{MEMBER_TITLE} (#21)"', lines)
+        with mock.patch.object(GitClient, "run", answered([self.member, other])):
+            self.assert_refused(
+                f"#21's head {self.member[:8]} names 2 commits in the history of refs/pull/21/head",
+                self.run_main("twins"),
+            )
+
+    def test_an_abbreviation_only_one_commit_has_is_read_past_another_object(self) -> None:
+        real_run = GitClient.run
+        blob = git(self.root, "rev-parse", "HEAD:README.md")
+
+        def run(client: GitClient, arguments: Sequence[str], **options: Any) -> GitResult:
+            if arguments[0] == "rev-parse" and arguments[1].startswith("--disambiguate="):
+                return GitResult(0, f"{blob}\n{self.member}\n", "")
+            return real_run(client, arguments, **options)
+
+        with mock.patch.object(GitClient, "run", run):
+            code, lines = self.run_main("twins")
+        self.assertEqual(0, code, lines)
+        self.assertIn(f"CONSTRUCT {self.member} 1", lines)
+
+    def test_a_member_with_no_history_in_common_with_main_is_refused(self) -> None:
+        git(self.root, "checkout", "--quiet", "--orphan", "alone")
+        self.commit("wip: a history of its own")
+        alone = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "checkout", "--quiet", "main")
+        self.amend(git(self.root, "log", "-1", "--format=%B").replace(self.member[:8], alone[:8]))
+        self.assert_refused(f"#21's head {alone[:8]} shares no commit with main", self.run_main("twins"))
+
+    def test_a_train_that_lands_another_repository_s_pull_request_is_refused(self) -> None:
+        message = git(self.root, "log", "-1", "--format=%B")
+        self.amend(message.replace(f"{TRAIN_REPOSITORY}#22", "example/other#22"))
+        self.assert_refused("no remote here names example/other, which its #22 is from", self.run_main("twins"))
+        self.amend(message)
+        git(self.root, "remote", "remove", TRAIN_REMOTE)
+        self.assert_refused(f"no remote here names {TRAIN_REPOSITORY}, which its #21 is from", self.run_main("twins"))
+
+    def test_a_train_whose_title_or_list_cannot_be_read_ends_the_run_with_no_brief(self) -> None:
+        message = git(self.root, "log", "-1", "--format=%B")
+        self.amend(message.replace("merge train 3: land #21 and #22", "merge train 3 lands #21 and #22"))
+        code, lines = self.run_main("twins")
+        self.assertEqual((1, 1), (code, len(lines)), lines)
+        self.assertTrue(lines[0].startswith(f"FAILED merge train {self.train[:7]}: its title is not "), lines)
+        self.amend(message.replace("land #21 and #22", "land #21, #22 and #23"))
+        self.assert_refused("its title lands #21, #22, #23, and its ## Changes list #21, #22", self.run_main("twins"))
+
+
+HEAD = "0123abcd"
+
+
+@pytest.mark.parametrize(
+    ("entry", "title"),
+    [
+        pytest.param(f"- a/b#7 at `{HEAD}`: fix: one", "fix: one", id="one line"),
+        pytest.param(f"- a/b#7 at `{HEAD}`: fix: read a - b\n- c, wrapped", "fix: read a - b - c, wrapped", id="dash"),
+        pytest.param(f"- a/b#7 at `{HEAD}`:\nfix(x): wraps whole", "fix(x): wraps whole", id="whole title wrapped"),
+        pytest.param(f"- a/b#7 at `{HEAD}`: fix: see\n#12 and\nx", "fix: see #12 and x", id="a number wrapped"),
+    ],
+)
+def test_an_entry_s_wrapped_lines_are_one_title(entry: str, title: str) -> None:
+    title_of_train = "chore: merge train 1: land #7 and #8 (#9)"
+    after = f"- a/b#8 at `{HEAD}`: docs: another"
+    assert audit.train_members(title_of_train, train_body(entry, after)) == [
+        audit.Member("a/b", 7, HEAD, title),
+        audit.Member("a/b", 8, HEAD, "docs: another"),
+    ]
+
+
+def test_a_train_of_one_and_of_many_are_read_in_the_list_s_order() -> None:
+    one = audit.train_members("chore: merge train 12: land #7 (#9)", train_body(f"- a/b#7 at `{HEAD}`: fix: one"))
+    assert [member.pull for member in one] == [7]
+    entries = [f"- a/b#{number} at `{HEAD}`: ci: x" for number in (9, 7, 8, 6)]
+    many = audit.train_members("chore: merge train 2: land #6, #7, #8 and #9 (#10)", train_body(*entries))
+    assert [member.pull for member in many] == [9, 7, 8, 6]
+
+
+GOOD_TITLE = "chore: merge train 1: land #7 (#9)"
+GOOD_ENTRY = f"- a/b#7 at `{HEAD}`: fix: one"
+
+
+@pytest.mark.parametrize(
+    ("title", "body", "reason"),
+    [
+        pytest.param(GOOD_TITLE, "Nothing listed.\n", "its body has no ## Changes section", id="no section"),
+        pytest.param(GOOD_TITLE, train_body(), "its title lands #7, and its ## Changes list none", id="empty section"),
+        pytest.param(
+            GOOD_TITLE,
+            train_body(GOOD_ENTRY, GOOD_ENTRY),
+            "its title lands #7, and its ## Changes list #7, #7",
+            id="a member listed twice",
+        ),
+        pytest.param(
+            GOOD_TITLE,
+            train_body(f"- a/b#8 at `{HEAD}`: fix: one"),
+            "its title lands #7, and its ## Changes list #8",
+            id="another member",
+        ),
+        pytest.param(
+            GOOD_TITLE,
+            train_body("These landed:", GOOD_ENTRY),
+            "its ## Changes hold a line of no entry: These landed:",
+            id="prose before the entries",
+        ),
+        pytest.param(
+            GOOD_TITLE,
+            train_body(GOOD_ENTRY, "", "That is all."),
+            "its ## Changes hold a line of no entry: That is all.",
+            id="prose after a blank line",
+        ),
+        pytest.param(
+            GOOD_TITLE,
+            train_body(f"* a/b#7 at `{HEAD}`: fix: one"),
+            f"its ## Changes hold a line of no entry: * a/b#7 at `{HEAD}`: fix: one",
+            id="another bullet",
+        ),
+        pytest.param(
+            GOOD_TITLE,
+            train_body("- a/b#7 at `0123abc`, fix: one"),
+            "its ## Changes hold an entry this cannot read: - a/b#7 at `0123abc`, fix: one",
+            id="no colon",
+        ),
+        pytest.param(
+            GOOD_TITLE,
+            train_body("- a/b#7 at `main`: fix: one"),
+            "its ## Changes hold an entry this cannot read: - a/b#7 at `main`: fix: one",
+            id="a head that is no hexadecimal name",
+        ),
+        pytest.param(
+            GOOD_TITLE,
+            train_body(f"- a/b#7 at `{HEAD}`:"),
+            f"its ## Changes hold an entry this cannot read: - a/b#7 at `{HEAD}`:",
+            id="no title",
+        ),
+        *(
+            pytest.param(
+                GOOD_TITLE,
+                train_body(f"- a/b#7 at `{HEAD}`: {title}"),
+                f"#7's title is not a type, an optional scope, a colon, and a space, with no !: {title}",
+                id=title,
+            )
+            for title in ("fix!: one", "Fix: one", "fixes: one", "one")
+        ),
+        *(
+            pytest.param(
+                title,
+                train_body(GOOD_ENTRY),
+                "its title is not chore: merge train <n>: land #<a>, #<b> and #<c> (#<m>): " + title,
+                id=title,
+            )
+            for title in (
+                "chore: merge train 1: land #7",
+                "chore: merge train: land #7 (#9)",
+                "chore: merge train 1: land 7 (#9)",
+                "chore: merge train 1: land #7 and #8, #9 (#10)",
+                "chore: merge train 1: land #7 (#9) again",
+            )
+        ),
+    ],
+)
+def test_a_train_s_message_of_another_shape_is_refused(title: str, body: str, reason: str) -> None:
+    with pytest.raises(audit.AuditError) as raised:
+        audit.train_members(title, body)
+    assert str(raised.value) == reason
+
+
+def test_a_train_s_title_with_a_number_past_the_readers_limit_is_refused() -> None:
+    title = f"chore: merge train 1: land #{'7' * 5000} (#9)"
+    with pytest.raises(audit.AuditError, match=r"^its title names a pull request number this cannot read: chore: "):
+        audit.train_members(title, train_body(GOOD_ENTRY))
+
+
 # A twin brief's whole text, written here rather than read from the script: part 1 of 2, a fix with a hit and more,
 # one with nothing to search, and one with more removed lines than a brief lists and no hit. A backtick in a title is
 # written as JSON_BACKTICK, its JSON escape.
@@ -2753,11 +3189,11 @@ def test_a_diff_listing_the_audit_cannot_read_is_refused(stdout: str) -> None:
 
 def test_each_fix_git_log_lists_is_read_with_its_title() -> None:
     first, second, third = "a" * 40, "b" * 40, "c" * 64
-    stdout = f"{first}\0fix: one\0{second}\0feat: two\0{third}\0fix(scope): three\0"
+    stdout = f"{first}\0fix: one\0A body.\n\0{second}\0feat: two\0\0{third}\0fix(scope): three\0\0"
     with mock.patch.object(GitClient, "run", answering_git(stdout)):
         assert audit.merged_fixes(GitClient(), Path(), "base", "head") == [
-            (first, "fix: one"),
-            (third, "fix(scope): three"),
+            audit.Merged(first, "fix: one", None),
+            audit.Merged(third, "fix(scope): three", None),
         ]
     with mock.patch.object(GitClient, "run", answering_git("")):
         assert audit.merged_fixes(GitClient(), Path(), "base", "head") == []
@@ -2766,10 +3202,11 @@ def test_each_fix_git_log_lists_is_read_with_its_title() -> None:
 @pytest.mark.parametrize(
     "stdout",
     [
-        pytest.param(f"{'a' * 40}\0fix: one\0{'b' * 40}", id="an odd trailing field"),
-        pytest.param(f"{'a' * 40}\0fix: one", id="a last field with no terminator"),
-        pytest.param("fix: one\0" + "a" * 40 + "\0", id="a title where the commit stands"),
-        pytest.param("a" * 41 + "\0fix: one\0", id="a commit one character longer than an object name"),
+        pytest.param(f"{'a' * 40}\0fix: one\0\0{'b' * 40}\0", id="a commit with no title and body"),
+        pytest.param(f"{'a' * 40}\0fix: one\0", id="a commit with no body"),
+        pytest.param(f"{'a' * 40}\0fix: one\0A body.", id="a last field with no terminator"),
+        pytest.param("fix: one\0" + "a" * 40 + "\0\0", id="a title where the commit stands"),
+        pytest.param("a" * 41 + "\0fix: one\0\0", id="a commit one character longer than an object name"),
     ],
 )
 def test_a_log_listing_the_audit_cannot_read_is_refused(stdout: str) -> None:
@@ -3130,6 +3567,7 @@ class FixtureTemplateTests(AuditTestCase):
             (FIXTURE, build_fixture),
             (GUIDANCE_FIXTURE, build_guidance_fixture),
             (TWIN_FIXTURE, build_twin_fixture),
+            (TRAIN_FIXTURE, build_train_fixture),
         ):
             with self.subTest(build=build.__name__):
                 fresh, copied = (Path(tempfile.mkdtemp(prefix="audit-repository-template-")).resolve() for _ in "ab")
@@ -3171,8 +3609,8 @@ def test_the_filing_step_labels_each_bug_by_origin_as_the_bug_template_asks() ->
 
 
 def test_the_failed_line_is_said_to_name_its_own_reason_without_a_list_of_reasons() -> None:
-    # Every FAILED reason leads to the same step, diagnose and then remove the folder, so a list of them in SKILL.md
-    # only restates what the line already says, and goes stale as the script gains a reason.
+    # The line says what failed, so a list of its reasons in SKILL.md only restates it, and goes stale as the script
+    # gains one. SKILL.md says only which step each kind of reason leads to.
     skill = (REPOSITORY / ".claude" / "skills" / "audit-repository" / "SKILL.md").read_text(encoding="utf-8")
     [paragraph] = [line for line in skill.splitlines() if line.startswith("A `FAILED` line is the last line")]
     assert "names its own reason" in paragraph

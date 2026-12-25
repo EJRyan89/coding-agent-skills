@@ -21,6 +21,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
+import dotnet_process
 import run_dotnet_format as formatter
 from bounded_process import run_bounded
 from flat_text import flat_text
@@ -91,10 +92,10 @@ def stop_recorded_process(pid_file: Path) -> None:
 
 class FakeRunner:
     def __init__(self, returncode: int, output: str, timed_out: bool = False) -> None:
-        self.result = formatter.Completed(returncode, output.encode("utf-8"), timed_out)
+        self.result = dotnet_process.Completed(returncode, output.encode("utf-8"), timed_out)
         self.calls: list[tuple[list[str], Path, float]] = []
 
-    def __call__(self, arguments: Sequence[str], cwd: Path, timeout: float) -> formatter.Completed:
+    def __call__(self, arguments: Sequence[str], cwd: Path, timeout: float) -> dotnet_process.Completed:
         self.calls.append((list(arguments), cwd, timeout))
         return self.result
 
@@ -102,11 +103,11 @@ class FakeRunner:
 class ScriptedRunner:
     """Answers each call with the next of the results given."""
 
-    def __init__(self, *results: formatter.Completed) -> None:
+    def __init__(self, *results: dotnet_process.Completed) -> None:
         self.results = list(results)
         self.calls: list[tuple[list[str], Path, float]] = []
 
-    def __call__(self, arguments: Sequence[str], cwd: Path, timeout: float) -> formatter.Completed:
+    def __call__(self, arguments: Sequence[str], cwd: Path, timeout: float) -> dotnet_process.Completed:
         self.calls.append((list(arguments), cwd, timeout))
         return self.results[len(self.calls) - 1]
 
@@ -254,7 +255,7 @@ class ParseTests(unittest.TestCase):
 class SubprocessRunnerTests(unittest.TestCase):
     def test_merges_standard_error_into_the_output_and_keeps_the_exit_code(self) -> None:
         script = "import sys; print('out', flush=True); print('err', file=sys.stderr, flush=True); sys.exit(3)"
-        result = formatter.subprocess_runner([sys.executable, "-c", script], Path.cwd(), 60)
+        result = dotnet_process.subprocess_runner([sys.executable, "-c", script], Path.cwd(), 60)
         self.assertEqual(3, result.returncode)
         self.assertFalse(result.timed_out)
         self.assertEqual(["out", "err"], result.output.decode().split())
@@ -267,7 +268,7 @@ class SubprocessRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "a repository"
             root.mkdir()
-            result = formatter.subprocess_runner([sys.executable, "-c", script], root, 60)
+            result = dotnet_process.subprocess_runner([sys.executable, "-c", script], root, 60)
             directory, stdin, prompts = json.loads(result.output)
             self.assertEqual(root.resolve(), Path(directory).resolve())
         self.assertEqual((0, "", ["0", "never", "1"]), (result.returncode, stdin, prompts))
@@ -278,7 +279,7 @@ class SubprocessRunnerTests(unittest.TestCase):
         limit refused it, and which records the waits that show the limit refused it. The formatter passes no tree, so
         these tests hold the limit, never the kill: test_bounded_process holds the kill without a tree."""
         tree = SignalledTree(signal)
-        self.enterContext(mock.patch.object(formatter, "run_bounded", functools.partial(run_bounded, tree=tree)))
+        self.enterContext(mock.patch.object(dotnet_process, "run_bounded", functools.partial(run_bounded, tree=tree)))
         return tree
 
     def test_a_run_past_the_timeout_is_stopped_and_marked(self) -> None:
@@ -286,7 +287,7 @@ class SubprocessRunnerTests(unittest.TestCase):
             signal = Path(temporary) / "printed"
             script = f"import time; print('partial', flush=True); open({str(signal)!r}, 'w').close(); time.sleep(600)"
             tree = self.signalled(signal)
-            result = formatter.subprocess_runner([sys.executable, "-c", script], Path.cwd(), 2)
+            result = dotnet_process.subprocess_runner([sys.executable, "-c", script], Path.cwd(), 2)
         self.assertEqual((-1, True), (result.returncode, result.timed_out))
         tree.assert_ran_out(self, 2)
         self.assertIn(b"partial", result.output)
@@ -307,7 +308,7 @@ class SubprocessRunnerTests(unittest.TestCase):
             )
             self.addCleanup(stop_recorded_process, holder_pid)
             tree = self.signalled(signal)
-            result = formatter.subprocess_runner([sys.executable, "-c", script], Path.cwd(), 2)
+            result = dotnet_process.subprocess_runner([sys.executable, "-c", script], Path.cwd(), 2)
             self.assertFalse(outlived.exists(), "the run waited for the child holding its output")
         self.assertEqual((-1, True), (result.returncode, result.timed_out))
         tree.assert_ran_out(self, 2)
@@ -355,13 +356,13 @@ class LocatedFormatterTests(unittest.TestCase):
     def started(self, arguments: list[str]) -> str:
         """The program subprocess_runner starts for these arguments."""
         finished = mock.Mock(returncode=0)
-        with mock.patch.object(formatter, "run_bounded", return_value=finished) as run:
-            formatter.subprocess_runner(arguments, Path.cwd(), 60)
+        with mock.patch.object(dotnet_process, "run_bounded", return_value=finished) as run:
+            dotnet_process.subprocess_runner(arguments, Path.cwd(), 60)
         self.assertEqual(arguments[1:], run.call_args.args[0][1:])
         return str(run.call_args.args[0][0])
 
     def test_each_formatter_only_in_wingets_links_folder_is_found_and_run_from_there(self) -> None:
-        services = formatter.Services()
+        services = dotnet_process.Services()
         for name, arguments in (
             ("dotnet-format", formatter.command(TOOL, "check", "App.sln", ["a b.cs"], "warn")),
             ("dotnet", formatter.command(SDK, "check", "App.slnx", ["a b.cs"], "warn")),
@@ -376,7 +377,7 @@ class LocatedFormatterTests(unittest.TestCase):
     def test_a_formatter_on_path_comes_before_the_links_folder(self) -> None:
         install(self.links, "dotnet-format")
         on_path = install(self.path_folder, "dotnet-format")
-        self.assertEqual(str(on_path), formatter.Services().which("dotnet-format"))
+        self.assertEqual(str(on_path), dotnet_process.Services().which("dotnet-format"))
         self.assertEqual(str(on_path), self.started(["dotnet-format", "App.sln"]))
 
     def test_a_missing_formatter_is_refused_before_anything_runs(self) -> None:
@@ -384,8 +385,8 @@ class LocatedFormatterTests(unittest.TestCase):
         file_list.write_text("a.cs\0", encoding="utf-8")
         arguments = ["check", "--repo-root", str(Path.cwd()), "--solution", "App.sln", "--include-file", str(file_list)]
         output = io.StringIO()
-        with mock.patch.object(formatter, "run_bounded") as run, contextlib.redirect_stdout(output):
-            status = formatter.main(arguments, formatter.Services())
+        with mock.patch.object(dotnet_process, "run_bounded") as run, contextlib.redirect_stdout(output):
+            status = formatter.main(arguments, dotnet_process.Services())
         run.assert_not_called()
         self.assertEqual((1, f"FAILED {INSTALL_HINT}\n"), (status, output.getvalue()))
 
@@ -403,15 +404,15 @@ class MainTests(unittest.TestCase):
     def run_formatter(
         self,
         mode: str,
-        runner: formatter.Runner | formatter.Services,
+        runner: dotnet_process.Runner | dotnet_process.Services,
         installed: bool = True,
         *extra: str,
         solution: str = "App.sln",
     ) -> tuple[int, list[list[str]], str]:
-        if isinstance(runner, formatter.Services):
+        if isinstance(runner, dotnet_process.Services):
             services = runner
         else:
-            services = formatter.Services(run=runner, which=lambda name: "dotnet-format" if installed else None)
+            services = dotnet_process.Services(run=runner, which=lambda name: "dotnet-format" if installed else None)
         output, errors = io.StringIO(), io.StringIO()
         arguments = [
             mode,
@@ -667,9 +668,9 @@ class MainTests(unittest.TestCase):
                 self.assertEqual("LOG", lines[-2][0])
                 self.assertEqual(runner.result.output, Path(lines[-2][1]).read_bytes())
 
-    def sdk_services(self, runner: formatter.Runner, installed: bool = True) -> formatter.Services:
+    def sdk_services(self, runner: dotnet_process.Runner, installed: bool = True) -> dotnet_process.Services:
         """Only the .NET SDK's dotnet is installed, or nothing is."""
-        return formatter.Services(run=runner, which=lambda name: name if installed and name == "dotnet" else None)
+        return dotnet_process.Services(run=runner, which=lambda name: name if installed and name == "dotnet" else None)
 
     def test_an_slnx_check_runs_the_sdks_dotnet_format_and_exit_2_means_findings(self) -> None:
         log = sample_log(self.root)
@@ -724,7 +725,7 @@ class MainTests(unittest.TestCase):
 
     def test_an_slnx_without_dotnet_fails_without_running(self) -> None:
         runner = FakeRunner(0, "")
-        services = formatter.Services(run=runner, which=lambda name: name if name == "dotnet-format" else None)
+        services = dotnet_process.Services(run=runner, which=lambda name: name if name == "dotnet-format" else None)
         lines = self.assert_failed(
             self.run_formatter("check", services, True, "--solution", "App.slnx"),
             SDK_INSTALL_HINT,
@@ -746,9 +747,9 @@ class MainTests(unittest.TestCase):
         first = f"{self.root / files[0]}(1,1): error WHITESPACE: Fix whitespace formatting.\n"
         last = f"{self.root / files[-1]}(2,3): warning IDE0005: Using directive is unnecessary.\n"
         runner = ScriptedRunner(
-            formatter.Completed(2, first.encode()),
-            formatter.Completed(0, b"clean\n"),
-            formatter.Completed(2, last.encode()),
+            dotnet_process.Completed(2, first.encode()),
+            dotnet_process.Completed(0, b"clean\n"),
+            dotnet_process.Completed(2, last.encode()),
         )
         status, lines, errors = self.run_formatter("check", runner)
 
@@ -776,25 +777,27 @@ class MainTests(unittest.TestCase):
     def test_batches_share_one_time_limit(self) -> None:
         self.many_files()
         clock = iter((100.0, 300.0, 520.0, 600.0))
-        runner = ScriptedRunner(*[formatter.Completed(0, b"")] * 3)
-        services = formatter.Services(run=runner, which=lambda name: name, clock=lambda: next(clock))
+        runner = ScriptedRunner(*[dotnet_process.Completed(0, b"")] * 3)
+        services = dotnet_process.Services(run=runner, which=lambda name: name, clock=lambda: next(clock))
         status, _, _ = self.run_formatter("fix", services)
         self.assertEqual(0, status)
         self.assertEqual([570.0, 370.0, 150.0], [timeout for _, _, timeout in runner.calls])
 
     def test_a_batch_that_fails_stops_the_rest_and_keeps_the_log_so_far(self) -> None:
         cases = (
-            (formatter.Completed(3, b"crash\n"), "dotnet-format exited with code 3; see the log"),
+            (dotnet_process.Completed(3, b"crash\n"), "dotnet-format exited with code 3; see the log"),
             (
-                formatter.Completed(-1, b"crash\n", timed_out=True),
+                dotnet_process.Completed(-1, b"crash\n", timed_out=True),
                 "dotnet-format did not finish within 570 seconds; see the log",
             ),
-            (formatter.Completed(2, b"crash\n"), "dotnet-format reported changes it did not itemize; see the log"),
+            (dotnet_process.Completed(2, b"crash\n"), "dotnet-format reported changes it did not itemize; see the log"),
         )
         self.many_files()
         for second, reason in cases:
             with self.subTest(reason=reason):
-                runner = ScriptedRunner(formatter.Completed(0, b"first\n"), second, formatter.Completed(0, b""))
+                runner = ScriptedRunner(
+                    dotnet_process.Completed(0, b"first\n"), second, dotnet_process.Completed(0, b"")
+                )
                 lines = self.assert_failed(self.run_formatter("check", runner), reason)
                 self.assertEqual(2, len(runner.calls))
                 self.assertEqual(b"first\ncrash\n", Path(lines[-2][1]).read_bytes())
@@ -816,7 +819,8 @@ class MainTests(unittest.TestCase):
         for timed_out in (False, True):
             with self.subTest(timed_out=timed_out):
                 runner = ScriptedRunner(
-                    formatter.Completed(0, found.encode()), formatter.Completed(1, crashed.encode(), timed_out)
+                    dotnet_process.Completed(0, found.encode()),
+                    dotnet_process.Completed(1, crashed.encode(), timed_out),
                 )
                 reason = (
                     "dotnet-format did not finish within 570 seconds; see the log"
@@ -859,7 +863,7 @@ class MainTests(unittest.TestCase):
     def test_a_sln_of_sdk_style_projects_runs_the_sdks_dotnet_format_and_any_other_the_global_tool(self) -> None:
         # The global tool cannot load the analyzers current SDKs give an SDK-style project, so only a solution with a
         # project in the older format, which the SDK's command can fail on, keeps it.
-        both = formatter.Services(run=FakeRunner(0, ""), which=lambda name: name)
+        both = dotnet_process.Services(run=FakeRunner(0, ""), which=lambda name: name)
         cases = (
             ("dotnet", [("src\\App\\App.csproj", SDK_PROJECT)]),
             ("dotnet", [("src\\App\\App.csproj", SDK_PROJECT), ("native\\Native.vcxproj", LEGACY_PROJECT)]),
@@ -888,14 +892,14 @@ class MainTests(unittest.TestCase):
                     self.assertEqual("--verify-no-changes", arguments[arguments.index("--include") - 1])
         self.write_solution(("src\\App\\App.csproj", SDK_PROJECT))
         runner = FakeRunner(0, "")
-        services = formatter.Services(run=runner, which=lambda name: name if name == "dotnet-format" else None)
+        services = dotnet_process.Services(run=runner, which=lambda name: name if name == "dotnet-format" else None)
         self.assert_failed(self.run_formatter("check", services), SDK_INSTALL_HINT)
         self.assertEqual([], runner.calls)
 
     def test_a_relative_repository_root_chooses_as_an_absolute_one_does(self) -> None:
         self.write_solution(("src\\App\\App.csproj", SDK_PROJECT))
         runner = FakeRunner(0, "")
-        services = formatter.Services(run=runner, which=lambda name: name)
+        services = dotnet_process.Services(run=runner, which=lambda name: name)
         arguments = ["check", "--repo-root", ".", "--solution", "App.sln", "--include-file", str(self.file_list)]
         with contextlib.chdir(self.root), contextlib.redirect_stdout(io.StringIO()) as output:
             status = formatter.main(arguments, services)
@@ -947,7 +951,9 @@ class MainTests(unittest.TestCase):
 
         self.write_solution(("src\\App\\App.csproj", SDK_PROJECT), ("src\\Web\\Web.csproj", WEB_PROJECT))
         runner = FakeRunner(0, "")
-        self.assertEqual(0, self.run_formatter("check", formatter.Services(run=runner, which=lambda name: name))[0])
+        self.assertEqual(
+            0, self.run_formatter("check", dotnet_process.Services(run=runner, which=lambda name: name))[0]
+        )
         ((arguments, _, _),) = runner.calls
         self.assertEqual("dotnet", arguments[0])
         self.assertEqual(self.files, arguments[arguments.index("--include") + 1 :])
@@ -965,8 +971,8 @@ class MainTests(unittest.TestCase):
     def test_no_batch_starts_once_the_time_limit_is_spent(self) -> None:
         self.many_files()
         clock = iter((0.0, 570.0))
-        runner = ScriptedRunner(formatter.Completed(0, b"first\n"))
-        services = formatter.Services(run=runner, which=lambda name: name, clock=lambda: next(clock))
+        runner = ScriptedRunner(dotnet_process.Completed(0, b"first\n"))
+        services = dotnet_process.Services(run=runner, which=lambda name: name, clock=lambda: next(clock))
         lines = self.assert_failed(
             self.run_formatter("check", services), "dotnet-format did not finish within 570 seconds; see the log"
         )
@@ -1008,7 +1014,7 @@ class MainTests(unittest.TestCase):
         self.assertEqual([], runner.calls)
 
     def test_operating_system_errors_fail(self) -> None:
-        def launch_fails(arguments: Sequence[str], cwd: Path, timeout: float) -> formatter.Completed:
+        def launch_fails(arguments: Sequence[str], cwd: Path, timeout: float) -> dotnet_process.Completed:
             raise FileNotFoundError(2, "The system cannot find the file specified")
 
         status, lines, errors = self.run_formatter("check", launch_fails)
@@ -1116,7 +1122,7 @@ def test_usage_errors_exit_2_with_usage_on_stderr(arguments: list[str]) -> None:
         contextlib.redirect_stderr(errors),
         pytest.raises(SystemExit) as raised,
     ):
-        formatter.main(arguments, formatter.Services(run=runner, which=lambda name: name))
+        formatter.main(arguments, dotnet_process.Services(run=runner, which=lambda name: name))
     assert raised.value.code == 2
     assert output.getvalue() == ""
     assert "usage:" in errors.getvalue()
@@ -1149,7 +1155,7 @@ class OneLineFactTests(unittest.TestCase):
         self.root = Path(directory.name).resolve()
 
     def run_formatter(self, mode: str, file_list: Path, runner: FakeRunner) -> tuple[int, list[str]]:
-        services = formatter.Services(run=runner, which=lambda name: "dotnet-format")
+        services = dotnet_process.Services(run=runner, which=lambda name: "dotnet-format")
         output, errors = io.StringIO(), io.StringIO()
         arguments = [mode, "--repo-root", str(self.root), "--solution", "App.sln", "--include-file", str(file_list)]
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):

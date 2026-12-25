@@ -726,6 +726,8 @@ class PythonChecksFixtures(unittest.TestCase):
                         f"def both():  {marker}: c901 plr0915 - lower case still counts",
                         f"import sys  {marker}: F401 - imported for its effect",
                         f'TEXT = "{marker}: C901 - in a string"',
+                        # A long s names no code, so the codes end before it.
+                        f"def odd():  {marker}: \u017f1 C901 - no code",
                         "",
                     ]
                 ),
@@ -2103,6 +2105,39 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
     "a git listing given -z": _form(
         git_separator_problems, "def f(run):\n    return run(['git', 'ls-files', '-z'])\n", refused=False
     ),
+    # git runs its dashed program, git-<name>, as `git <name>`.
+    "a git listing by its dashed program": _form(
+        git_separator_problems, "def f(run):\n    return run(['git-ls-files'])\n"
+    ),
+    # git reads a dashed word after its name as a command of that name, which no git installs, never as a listing.
+    "a dashed word after git": _form(
+        git_separator_problems, "def f(run):\n    return run(['git', 'git-ls-files'])\n", refused=False
+    ),
+    "a git listing by its dashed program given -z": _form(
+        git_separator_problems, "def f(run):\n    return run(['git-ls-files', '-z'])\n", refused=False
+    ),
+    # "a `log` or `show` given a format where the last of `--no-show-signature` and `--show-signature` the same
+    # reading finds is not the first", the dashed program read as the subcommand git runs it as.
+    "a git log format by its dashed program": _form(
+        git_separator_problems, "def f(run):\n    return run(['git-log', '-z', '--format=%H%x00%s'])\n"
+    ),
+    "a git log format by its dashed program given --no-show-signature": _form(
+        git_separator_problems,
+        "def f(run):\n    return run(['git-log', '-z', '--no-show-signature', '--format=%H%x00%s'])\n",
+        refused=False,
+    ),
+    # "a path to either or a name ending `.exe`, as `/usr/bin/git` or `git-ls-files.exe`, is not read"
+    **{
+        f"a git listing {words}, a stated limit": _form(
+            git_separator_problems, f"def f(run):\n    return run({words})\n", refused=False
+        )
+        for words in (
+            "['/usr/bin/git', 'ls-files']",
+            "['git.exe', 'ls-files']",
+            "['/usr/lib/git-core/git-ls-files']",
+            "['git-ls-files.exe']",
+        )
+    },
     # "`GitClient.names` adds `-z`, and a call of it is not read."
     "a listing through GitClient.names": _form(
         git_separator_problems,
@@ -2180,6 +2215,23 @@ DOCUMENTED_FORMS: dict[str, tuple[Any, ...]] = {
     "a trim of a call starting with a literal git": _form(
         git_separator_problems, "def f(run):\n    return run(['git', 'update-ref', 'x']).strip()\n"
     ),
+    "a trim of a call starting with a dashed git program": _form(
+        git_separator_problems, "def f(run):\n    return run(['git-update-ref', 'x']).strip()\n"
+    ),
+    # "a call whose first argument is a path to git or to a dashed program, or `git.exe`, is git's only when its
+    # function's name says git, while one that opens with `git-` names git whatever follows, as `git-update-ref.exe`".
+    **{
+        f"a trim of {call}, {'refused' if refused else 'a stated limit'}": _form(
+            git_separator_problems, f"def f(run, git_run):\n    return {call}.strip()\n", refused=refused
+        )
+        for call, refused in (
+            ("run(['/usr/bin/git', 'update-ref', 'x'])", False),
+            ("run(['git.exe', 'update-ref', 'x'])", False),
+            ("run(['/usr/lib/git-core/git-update-ref', 'x'])", False),
+            ("run(['git-update-ref.exe', 'x'])", True),
+            ("git_run(['/usr/bin/git', 'update-ref', 'x'])", True),
+        )
+    },
     "a trim of a git-named call whose subcommand is a name its caller gives": _form(
         git_separator_problems,
         "def f(git_in, checkout, runner, command):\n    return git_in(checkout, runner, command).stdout.strip()\n",
@@ -6189,6 +6241,9 @@ def test_git_separator_policy_reads_every_name_listing_its_catalogue_names(call:
         pytest.param('client.output(["ls-files", "--others", "--exclude-standard", "-z"])', True, id="--others"),
         pytest.param('client.output(["ls-files", "-z", "--oth"])', True, id="--others abbreviated"),
         pytest.param('subprocess.run(["git", "ls-files", "-oz"])', True, id="-o in a bundle"),
+        pytest.param('subprocess.run(["git-ls-files", "-oz"])', True, id="the dashed program"),
+        pytest.param('subprocess.run(["/usr/lib/git-core/git-ls-files", "-oz"])', False, id="a path, a stated limit"),
+        pytest.param('subprocess.run(["git-ls-files.exe", "-oz"])', False, id="a dashed .exe, a stated limit"),
         pytest.param('git.output(["status", "--porcelain", "-z"])', True, id="status --porcelain"),
         pytest.param('git.output(["status", "--porcelain=v2", "-z"])', True, id="status --porcelain=v2"),
         pytest.param('git.output(["status", "-sz"])', True, id="status -sz"),
@@ -7670,6 +7725,28 @@ PRESENCE_STAT_CALLS = {
     "open": "open(p, 'rb').read()",
     "io.open": "io.open(p, 'rb').read()",
     "os.open": "os.open(p, os.O_RDONLY)",
+    # tree_reader.TreeReader's tests, each the file_presence test it wraps, on any receiver.
+    "a reader's present": "reader.present(p)",
+    "a reader's folder": "reader.folder(p)",
+    "a reader's there": "reader.there(p)",
+    "a reader's occupied": "reader.occupied(p)",
+    "file_presence.listed": "file_presence.listed(p)",
+    # tree_reader.TreeReader's reads, each of which stats, lists, or reads the path, on any receiver.
+    "a reader's status": "reader.status(p)",
+    "a reader's read_only": "reader.read_only(p)",
+    "a reader's contents": "reader.contents(p)",
+    "a reader's text": "reader.text(p)",
+    "a reader's listing": "reader.listing(p)",
+    # tree_reader.TreeReader's methods that judge the path, which raise TreeRefused, an OSError, for one it refuses.
+    "a reader's is_link": "reader.is_link(p)",
+    "a reader's opens_as": "reader.opens_as(p, 'a')",
+    "a reader's judged": "reader.judged(p)",
+    "a reader's climb": "list(reader.climb(p))",
+    # atomic_file's present_when_replaced, file_presence.is_present of a path another process replaces.
+    "atomic_file.present_when_replaced": "atomic_file.present_when_replaced(p)",
+    "an imported present_when_replaced": "present_when_replaced(p)",
+    # Its search, read only on a receiver the module binds to a TreeReader, since a pattern's search shares the name.
+    "a TreeReader's search": "TreeReader(p).search(p, fail)",
 }
 PRESENCE_HANDLERS = {
     "OSError": "except OSError:",
@@ -7683,14 +7760,63 @@ PRESENCE_HANDLERS = {
     "os.error": "except os.error:",
     "a name the module binds to a tuple with OSError": "except ERRORS:",
 }
+_READER_IMPORT = "from tree_reader import TreeReader\n\n\n"
+# Each way a module binds a name to a TreeReader: (its imports, the function's parameters after `p, keep`, the
+# statements before the try, and the receiver called).
+READER_RECEIVERS = {
+    "a TreeReader made in place": (_READER_IMPORT, "", "", "TreeReader(p)"),
+    "a TreeReader the module reaches by its module": ("import tree_reader\n\n\n", "", "", "tree_reader.TreeReader(p)"),
+    "a name assigned a TreeReader": (_READER_IMPORT, "", "    reader = TreeReader(p)\n", "reader"),
+    "a name annotated as a TreeReader": (_READER_IMPORT, "", "    reader: TreeReader = make(p)\n", "reader"),
+    "a parameter annotated as a TreeReader": (_READER_IMPORT, ", reader: TreeReader", "", "reader"),
+    "a parameter annotated as a quoted TreeReader": (_READER_IMPORT, ', reader: "TreeReader"', "", "reader"),
+    "a parameter annotated as a TreeReader or None": (_READER_IMPORT, ", reader: TreeReader | None", "", "reader"),
+    "a parameter annotated through its module": (
+        "import tree_reader\n\n\n",
+        ", reader: tree_reader.TreeReader",
+        "",
+        "reader",
+    ),
+    "a parameter annotated as a TreeReader imported under another name": (
+        "from tree_reader import TreeReader as Reader\n\n\n",
+        ", reader: Reader",
+        "",
+        "reader",
+    ),
+}
+# Each way a class binds an attribute of its instances to a TreeReader.
+READER_ATTRIBUTES = {
+    "an attribute a class annotates as a TreeReader": "    reader: TreeReader\n",
+    "an attribute an instance is assigned a TreeReader": (
+        "    def __init__(self, tree):\n        self.reader = TreeReader(tree)\n"
+    ),
+}
 PRESENCE_HANDLED = {
     **{
         f"{handler} around {call}": (
-            "import io\nimport os\nimport file_presence\n\nERRORS = (ValueError, OSError)\n\n\ndef f(p, fail):\n"
+            "import atomic_file\nimport io\nimport os\nimport file_presence\n"
+            "from atomic_file import present_when_replaced\nfrom tree_reader import TreeReader\n\n"
+            "ERRORS = (ValueError, OSError)\n\n\ndef f(p, fail):\n"
             f"    try:\n        x = {expression}\n    {clause}\n        return []\n    return x\n"
         )
         for call, expression in PRESENCE_STAT_CALLS.items()
         for handler, clause in PRESENCE_HANDLERS.items()
+    },
+    # A reader's search, on each receiver the module binds to a TreeReader.
+    **{
+        f"an OSError handler around search on {receiver}": (
+            f"{header}def f(p, keep{parameters}):\n{before}    try:\n        x = {called}.search(p, keep)\n"
+            "    except OSError:\n        return []\n    return x\n"
+        )
+        for receiver, (header, parameters, before, called) in READER_RECEIVERS.items()
+    },
+    **{
+        f"an OSError handler around search on {receiver}": (
+            f"from tree_reader import TreeReader\n\n\nclass Finder:\n{binding}\n"
+            "    def find(self, p, keep):\n        try:\n            x = self.reader.search(p, keep)\n"
+            "        except OSError:\n            return []\n        return x\n"
+        )
+        for receiver, binding in READER_ATTRIBUTES.items()
     },
     # An opener named by its own name rather than as a method, as `from codecs import open as copen` binds it.
     **{
@@ -8425,10 +8551,15 @@ PRESENCE_ABSENT_OTHERS = {
     "an imported is_directory": "is_directory(p, other_is_absent=True)",
     "other_is_absent given a name": "file_presence.is_present(p, other_is_absent=flag)",
     "other_is_absent given through an unpacking": "file_presence.is_present(p, **{'other_is_absent': flag})",
+    "a reader's present": "reader.present(p, other_is_absent=True)",
+    "a reader's folder": "self.reader.folder(p, other_is_absent=True)",
+    "atomic_file.present_when_replaced": "atomic_file.present_when_replaced(p, other_is_absent=True)",
+    "an imported present_when_replaced": "present_when_replaced(p, other_is_absent=True)",
 }
 # The imports and names each refusal shape is read with.
 PRESENCE_REFUSAL_HEADER = (
-    "import builtins\nimport os\nimport file_presence\nfrom file_presence import is_directory\n\nflag = True\n\n\n"
+    "import atomic_file\nimport builtins\nimport os\nimport file_presence\n"
+    "from atomic_file import present_when_replaced\nfrom file_presence import is_directory\n\nflag = True\n\n\n"
 )
 PRESENCE_REFUSED = {
     **{
@@ -8568,6 +8699,77 @@ PRESENCE_PASSED = {
         "import file_presence\n\n\ndef f(p, report):\n    report(file_presence.is_present(p, other_is_absent=True))\n"
     ),
     # A refusal whose test also needs something at the path names another kind there, never nothing.
+    "a refusal after a reader's occupied rules out nothing there": (
+        "def f(reader, p):\n    if reader.occupied(p) and not reader.folder(p, other_is_absent=True):\n"
+        "        raise OSError(f'{p} is not a folder')\n    return 1\n"
+    ),
+    "a refusal after a reader's there rules out nothing there": (
+        "def f(reader, p):\n    if reader.there(p) and not reader.present(p, other_is_absent=True):\n"
+        "        raise OSError(f'{p} is not a file')\n    return 1\n"
+    ),
+    # A handler around a reader's read that lets the error through, or reports the path, reads no path as nothing there.
+    "an OSError handler that re-raises around a reader's text": (
+        "def f(reader, p):\n    try:\n        return reader.text(p)\n    except OSError:\n        raise\n"
+    ),
+    "an OSError handler that reports the path around a reader's listing": (
+        "def f(reader, p):\n    try:\n        return reader.listing(p)\n    except OSError as error:\n"
+        "        raise ValueError(f'{p} cannot be listed: {error}') from error\n"
+    ),
+    # A handler around a reader's judging method, or its search, that lets the error through reads no path as
+    # nothing there.
+    **{
+        f"an OSError handler that re-raises around a reader's {method}": (
+            f"{_READER_IMPORT}def f(reader: TreeReader, p, keep):\n    try:\n        return {called}\n"
+            "    except OSError:\n        raise\n"
+        )
+        for method, called in (
+            ("is_link", "reader.is_link(p)"),
+            ("opens_as", "reader.opens_as(p, 'a')"),
+            ("judged", "reader.judged(p)"),
+            ("climb", "list(reader.climb(p))"),
+            ("search", "reader.search(p, keep)"),
+        )
+    },
+    "an OSError handler that reports the path around a reader's search": (
+        f"{_READER_IMPORT}def f(reader: TreeReader, p, keep):\n    try:\n        return reader.search(p, keep)\n"
+        "    except OSError as error:\n        raise ValueError(f'{p} cannot be searched: {error}') from error\n"
+    ),
+    # A search on a receiver the module binds to no TreeReader is a pattern's, or one the policy does not read.
+    **{
+        f"a broad handler around {receiver}'s search": (
+            f"import re\n\nPATTERN = re.compile('a')\n\n\ndef f(text, reader):\n    try:\n"
+            f"        return {called}.search(text)\n    except Exception:\n        return None\n"
+        )
+        for receiver, called in (
+            ("a compiled pattern", "PATTERN"),
+            ("a pattern compiled in place", "re.compile('a')"),
+            ("re", "re"),
+            ("a name bound to no TreeReader", "reader"),
+        )
+    },
+    # A handler around present_when_replaced that lets the error through, or reports the path, reads no path as nothing
+    # there, and a refusal on its False without other_is_absent names nothing of another kind as missing.
+    "an OSError handler that re-raises around present_when_replaced": (
+        "import atomic_file\n\n\ndef f(p):\n    try:\n        return atomic_file.present_when_replaced(p)\n"
+        "    except OSError:\n        raise\n"
+    ),
+    "an OSError handler that reports the path around present_when_replaced": (
+        "from atomic_file import present_when_replaced\n\n\ndef f(p):\n    try:\n"
+        "        return present_when_replaced(p)\n    except OSError as error:\n"
+        "        raise ValueError(f'{p} cannot be examined: {error}') from error\n"
+    ),
+    "a refusal on present_when_replaced, its other kinds not absent": (
+        "import atomic_file\n\n\ndef f(p):\n    if not atomic_file.present_when_replaced(p):\n"
+        "        raise OSError(p)\n    return 1\n"
+    ),
+    # A reader's missing_reason and require name each cause, as file_presence.refusal_reason and require do.
+    "an OSError handler around a reader's missing_reason": (
+        "def f(reader, p):\n    try:\n        return reader.missing_reason(p)\n    except OSError:\n"
+        "        return None\n"
+    ),
+    "a refusal on a reader's present, its other kinds not absent": (
+        "def f(reader, p):\n    if not reader.present(p):\n        raise OSError(p)\n    return 1\n"
+    ),
     "a refusal after is_occupied rules out nothing there": (
         "import file_presence\n\n\ndef f(p):\n"
         "    if file_presence.is_occupied(p) and not file_presence.is_directory(p, other_is_absent=True):\n"
@@ -9086,9 +9288,15 @@ PRESENCE_PASSED = {
 }
 
 
-def test_presence_policy_names_the_test_a_refusal_turns_on_and_the_helper_that_names_each_cause() -> None:
+@pytest.mark.parametrize(
+    "test",
+    ["file_presence.is_present", "atomic_file.present_when_replaced"],
+    ids=["file_presence.is_present", "present_when_replaced, as the file_presence test it wraps"],
+)
+def test_presence_policy_names_the_test_a_refusal_turns_on_and_the_helper_that_names_each_cause(test: str) -> None:
+    module = test.partition(".")[0]
     source = (
-        "import file_presence\n\n\ndef f(p):\n    if not file_presence.is_present(p, other_is_absent=True):\n"
+        f"import {module}\n\n\ndef f(p):\n    if not {test}(p, other_is_absent=True):\n"
         "        raise OSError(p)\n    return 1\n"
     )
     with tempfile.TemporaryDirectory() as temporary:

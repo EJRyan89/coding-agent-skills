@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import fnmatch
+import io
 import json
 import os
 import re
@@ -58,13 +59,15 @@ from job_selection import (
     pre_push_jobs,
     pre_push_wide_reason,
     reached_suite_patterns,
+    shard_time_problems,
     shared_suffixes,
+    slowest_shards,
     stale_job_seconds_problems,
     suites_naming,
 )
 from suite_discovery import regression_suites
 from suite_names import is_suite_name
-from validation_support import REPOSITORY_ROOT, relative, repository_files
+from validation_support import REPOSITORY_ROOT, relative, repository_files, write_fixture_tree
 
 from deployer import platform_support
 from tools import release_notes
@@ -356,7 +359,8 @@ class JobSecondsFixtures(unittest.TestCase):
     def test_the_table_reads_each_platform_s_seconds_by_job_name(self) -> None:
         path = self.write_table(
             '{"runs": [7, 9], "seconds": {"Linux": {"tests/test_a.py": 1.5}, '
-            '"Windows": {"static lint check": 2.5, "tests/test_a.py": 12}, "macOS": {"tests/test_a.py": 3}}}\n'
+            '"Windows": {"static lint check": 2.5, "tests/test_a.py": 12}, "macOS": {"tests/test_a.py": 3}}, '
+            '"slowest_shards": {"Linux": {}, "Windows": {"tests/test_a.py": 7}, "macOS": {}}}\n'
         )
         self.assertEqual(
             {
@@ -366,6 +370,7 @@ class JobSecondsFixtures(unittest.TestCase):
             },
             job_seconds(path),
         )
+        self.assertEqual({"Linux": {}, "Windows": {"tests/test_a.py": 7.0}, "macOS": {}}, slowest_shards(path))
         self.assertTrue(JOB_SECONDS.is_file())
         recorded = job_seconds(JOB_SECONDS)
         # Pinned against the literals, not the platforms the reader takes from platform_support.
@@ -380,9 +385,139 @@ class JobSecondsFixtures(unittest.TestCase):
             job_seconds(path)
 
     def test_a_table_of_one_platform_s_seconds_by_job_name_is_refused_with_the_step_that_rewrites_it(self) -> None:
-        path = self.write_table('{"runs": [7], "seconds": {"tests/test_a.py": 1}}\n')
+        path = self.write_table('{"runs": [7], "seconds": {"tests/test_a.py": 1}, "slowest_shards": {}}\n')
         with self.assertRaisesRegex(ValueError, r"by job name alone; rerun tools/record_job_seconds\.py"):
             job_seconds(path)
+
+    def test_a_table_with_no_slowest_shards_is_refused_with_the_step_that_rewrites_it(self) -> None:
+        path = self.write_table('{"runs": [7], "seconds": {"Linux": {}, "Windows": {}, "macOS": {}}}\n')
+        with self.assertRaisesRegex(ValueError, r'no "slowest_shards"; rerun tools/record_job_seconds\.py'):
+            job_seconds(path)
+
+    def test_a_suite_whose_slowest_process_nears_the_time_limit_is_refused_on_that_platform(self) -> None:
+        # Pinned against literals: 720 seconds is 60% of the 20 minutes a job's program may run.
+        shards = {
+            "tests/test_capped.py": 18,
+            "tests/test_near.py": 9,
+            "tests/test_far.py": 9,
+            "tests/test_whole.sh": 1,
+            "tests/test_brief.sh": 1,
+        }
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        write_fixture_tree(
+            root,
+            {
+                "tests/test_capped.py": "".join(f"def test_{number}(): ...\n" for number in range(200)),
+                "tests/test_near.py": "".join(f"def test_{number}(): ...\n" for number in range(72)),
+                "tests/test_whole.sh": "true\n",
+            },
+        )
+        seconds = {
+            "Windows": {
+                "tests/test_capped.py": 9000.0,
+                "tests/test_near.py": 3000.0,
+                "tests/test_far.py": 3000.0,
+                "tests/test_whole.sh": 720.1,
+                "tests/test_brief.sh": 720.0,
+            },
+            "Linux": {
+                "tests/test_capped.py": 900.0,
+                "tests/test_near.py": 900.0,
+                "tests/test_far.py": 900.0,
+                "tests/test_whole.sh": 5.0,
+                "tests/test_brief.sh": 5.0,
+            },
+        }
+        slowest = {
+            "Windows": {"tests/test_capped.py": 800.0, "tests/test_near.py": 720.1, "tests/test_far.py": 720.0},
+            "Linux": {"tests/test_capped.py": 100.0, "tests/test_near.py": 100.0, "tests/test_far.py": 100.0},
+        }
+        past = "seconds on Windows, past 720 of the 1200 a job may run, so a slow runner can end it"
+        then = "Then remove this entry, which the next record measures again"
+        self.assertEqual(
+            (
+                [
+                    f"job_seconds.json records tests/test_capped.py's slowest shard at 800.0 {past}. Split its slowest "
+                    f"test, raise MAXIMUM_SHARDS, or move part of it to a suite of its own. {then}",
+                    f"job_seconds.json records tests/test_near.py's slowest shard at 720.1 {past}. Split its slowest "
+                    f"test, or record its seconds in RECORDED_TEST_SECONDS, which gives it a shard of its own. {then}",
+                    f"job_seconds.json records tests/test_whole.sh at 720.1 {past}. Move part of it to a suite of its "
+                    f"own, since no shard count splits a shell suite or a single test. {then}",
+                ],
+                [],
+            ),
+            shard_time_problems(shards, seconds, slowest, root),
+        )
+
+    def test_a_suite_s_recorded_tests_decide_the_step_its_refusal_names(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_fixture_tree(root, {"tests/test_a.py": "def test_one(): ...\ndef test_two(): ...\n"})
+            for recorded, count, step in (
+                ({}, 1, "or record its seconds in RECORDED_TEST_SECONDS"),
+                ({"tests/test_a.py": {"test_one": 800.0}}, 2, "since each of its tests already runs on a shard"),
+            ):
+                table = {"Windows": {"tests/test_a.py": 800.0}}
+                with self.subTest(count=count):
+                    problems, _ = shard_time_problems({"tests/test_a.py": count}, table, table, root, recorded)
+                    self.assertEqual([True], [step in problem for problem in problems])
+
+    def test_a_suite_with_no_measured_process_is_named_as_skipped_and_never_refused_by_its_total(self) -> None:
+        # A suite's seconds are its shards' total, which says nothing of one shard's: a suite dealt in shards since the
+        # record, or whose entry a fix removed, waits for the next record, as does a new suite.
+        shards = {"tests/test_new.py": 1, "tests/test_split.py": 9, "tests/test_kept.py": 2, "tests/test_whole.py": 1}
+        seconds = {
+            "Linux": {"tests/test_split.py": 5000.0, "tests/test_kept.py": 90.0, "tests/test_whole.py": 9.0},
+            "Windows": {"tests/test_split.py": 5000.0, "tests/test_kept.py": 90.0},
+        }
+        slowest = {"Linux": {"tests/test_kept.py": 50.0}, "Windows": {"tests/test_kept.py": 50.0}}
+        self.assertEqual(
+            (
+                [],
+                [
+                    "tests/test_new.py on Linux, Windows",
+                    "tests/test_split.py on Linux, Windows",
+                    "tests/test_whole.py on Windows",
+                ],
+            ),
+            shard_time_problems(shards, seconds, slowest),
+        )
+
+    def test_a_suite_dealt_whole_since_the_record_is_held_to_its_total_and_never_to_an_old_shard(self) -> None:
+        # One process now runs what the shards ran between them.
+        for total, shard, refused in ((1500.0, 100.0, True), (90.0, 800.0, False)):
+            with self.subTest(total=total), tempfile.TemporaryDirectory() as temporary:
+                write_fixture_tree(Path(temporary), {"tests/test_a.py": "def test_one(): ...\n"})
+                problems, skipped = shard_time_problems(
+                    {"tests/test_a.py": 1},
+                    {"Windows": {"tests/test_a.py": total}},
+                    {"Windows": {"tests/test_a.py": shard}},
+                    Path(temporary),
+                )
+                self.assertEqual((refused, []), (bool(problems), skipped))
+                if refused:
+                    self.assertIn("records tests/test_a.py at 1500.0 seconds on Windows", problems[0])
+
+    def test_the_policy_prints_each_suite_it_skipped_and_none_when_it_judged_them_all(self) -> None:
+        for skipped, expected in (
+            ([], ""),
+            (
+                ["tests/test_a.py on Linux", "tests/test_b.py on Linux, Windows"],
+                "VALIDATION NOTE: no recorded slowest shard, so not held to the time limit: tests/test_a.py on Linux; "
+                "tests/test_b.py on Linux, Windows\n",
+            ),
+        ):
+            output = io.StringIO()
+            policy = job_selection.JobSelectionPolicies("test_no_suite_s_slowest_shard_nears_the_time_limit")
+            with (
+                self.subTest(skipped=skipped),
+                mock.patch.object(job_selection, "shard_time_problems", return_value=([], skipped)),
+                contextlib.redirect_stdout(output),
+            ):
+                policy.test_no_suite_s_slowest_shard_nears_the_time_limit()
+                self.assertEqual(expected, output.getvalue())
 
     def test_an_entry_for_a_job_that_no_longer_runs_is_stale_on_either_platform(self) -> None:
         names = {"tests/test_kept.py", "static lint check", "tests/test_new.py"}
@@ -427,45 +562,63 @@ class JobSecondsFixtures(unittest.TestCase):
         self.assertEqual(4, len(stale_job_seconds_problems(seconds, {"tests/test_kept.py"})))
 
 
+def table_text(runs: str = "[7]", windows: str = "{}", slowest: str = "{}") -> str:
+    """A table well formed but for what a case puts in place of its runs, its Windows seconds, or its Windows slowest
+    shards."""
+    return (
+        f'{{"runs": {runs}, "seconds": {{"Linux": {{}}, "Windows": {windows}, "macOS": {{}}}}, '
+        f'"slowest_shards": {{"Linux": {{}}, "Windows": {slowest}, "macOS": {{}}}}}}'
+    )
+
+
+NOT_JSON = "cannot be read as JSON: "
+OBJECT_OF = 'must be an object of "runs", "seconds", and "slowest_shards"'
+NO_SLOWEST = 'records no "slowest_shards"; rerun tools/record_job_seconds.py'
+RUNS = "they are a list of distinct run IDs, at least one"
+ABOVE_ZERO = "a job's seconds are a finite number above zero"
+
+
 @pytest.mark.parametrize(
-    "text",
+    ("text", "reason"),
     [
-        "not json",
-        "[]",
-        '{"runs": [7]}',
-        '{"runs": [7], "seconds": []}',
-        '{"runs": [7], "seconds": {"Linux": {}, "Windows": {"tests/test_a.py": "12"}}}',
-        '{"runs": [7], "seconds": {"Linux": {"tests/test_a.py": 0}, "Windows": {}}}',
-        '{"runs": [7], "seconds": {"Linux": {}, "Windows": {"tests/test_a.py": true}}}',
-        '{"runs": [7], "seconds": {"Linux": {}, "Windows": {}}, "extra": 1}',
-        '{"runs": [7], "seconds": {"Windows": {"tests/test_a.py": 1}}}',
-        '{"runs": [7], "seconds": {"Linux": {}, "Windows": {}, "Darwin": {}}}',
-        '{"runs": [7], "seconds": {"Linux": {}, "Windows": []}}',
-        '{"runs": [7], "seconds": {"linux": {}, "windows": {}}}',
-        '{"seconds": {"tests/test_a.py": 1}}',
-        '{"runs": [], "seconds": {"tests/test_a.py": 1}}',
-        '{"runs": 7, "seconds": {"tests/test_a.py": 1}}',
-        '{"runs": [7, 7], "seconds": {"tests/test_a.py": 1}}',
-        '{"runs": ["7"], "seconds": {"tests/test_a.py": 1}}',
-        '{"runs": [true], "seconds": {"tests/test_a.py": 1}}',
-        '{"runs": [0], "seconds": {"tests/test_a.py": 1}}',
-        '{"runs": [[7]], "seconds": {"tests/test_a.py": 1}}',
-        '{"runs": [7, {"id": 9}], "seconds": {"tests/test_a.py": 1}}',
+        ("not json", NOT_JSON),
+        ("[]", OBJECT_OF),
+        ('{"runs": [7]}', OBJECT_OF),
+        ('{"seconds": {}, "slowest_shards": {}}', OBJECT_OF),
+        ('{"runs": [7], "seconds": [], "slowest_shards": {}}', OBJECT_OF),
+        ('{"runs": [7], "seconds": {}, "slowest_shards": []}', OBJECT_OF),
+        ('{"runs": [7], "seconds": {}, "slowest_shards": {}, "extra": 1}', OBJECT_OF),
+        ('{"runs": [7], "seconds": {}}', NO_SLOWEST),
         *(
-            f'{{"runs": [7], "seconds": {{"Linux": {{}}, "Windows": {{"tests/test_a.py": {value}}}}}}}'
-            for value in ("NaN", "Infinity", "-Infinity", "1e999")
+            (table_text(runs), RUNS)
+            for runs in ("[]", "7", "[7, 7]", '["7"]', "[true]", "[0]", "[[7]]", '[7, {"id": 9}]')
         ),
-        '{"runs": [NaN], "seconds": {"Linux": {}, "Windows": {}}}',
-        '{"runs": [7], "seconds": {"Linux": {}, "Windows": {"tests/test_a.py": -1, "tests/test_a.py": 1}}}',
-        '{"runs": [' + "9" * 5000 + '], "seconds": {"Linux": {}, "Windows": {}}}',
-        "[" * 100_000 + "]" * 100_000,
+        *((table_text(f"[{run}]"), NOT_JSON) for run in ("NaN", "9" * 5000)),
+        (table_text(windows="[]"), "records seconds by job name alone"),
+        (table_text(slowest="[]"), "records slowest shards by job name alone"),
+        (
+            table_text().replace("macOS", "Darwin"),
+            "records seconds for ['Darwin', 'Linux', 'Windows']; it records each",
+        ),
+        (table_text().replace('"macOS": {}}, ', '"macOS": {}, "Darwin": {}}, '), "records seconds for ['Darwin', "),
+        (table_text().replace(', "macOS": {}}}', "}}"), "records slowest shards for ['Linux', 'Windows']; it records"),
+        *(
+            (table_text(**{key: f'{{"tests/test_a.py": {value}}}'}), ABOVE_ZERO)
+            for key in ("windows", "slowest")
+            for value in ('"12"', "0", "-1", "true", "null")
+        ),
+        *(
+            (table_text(windows=f'{{"tests/test_a.py": {value}}}'), NOT_JSON)
+            for value in ("NaN", "Infinity", "-Infinity", "1e999", '1, "tests/test_a.py": 1')
+        ),
+        ("[" * 100_000 + "]" * 100_000, NOT_JSON),
     ],
-    ids=lambda text: text if len(text) <= 100 else f"{text[:20]}...({len(text)} characters)",
+    ids=lambda text: text if len(text) <= 170 else f"{text[:20]}...({len(text)} characters)",
 )
-def test_a_malformed_table_is_refused(tmp_path: Path, text: str) -> None:
+def test_a_malformed_table_is_refused_for_its_own_fault(tmp_path: Path, text: str, reason: str) -> None:
     path = tmp_path / "job_seconds.json"
     path.write_text(text, encoding="utf-8")
-    with pytest.raises(ValueError, match=r"job_seconds.json"):
+    with pytest.raises(ValueError, match=rf"\Ajob_seconds\.json .*{re.escape(reason)}"):
         job_seconds(path)
 
 
@@ -869,6 +1022,33 @@ class ChangedSelectionFixtures(unittest.TestCase):
         self.assertEqual([], self.direct(["deployer/plan.py"]))
         self.assertEqual([], self.direct(["conftest.py"]))
 
+    def test_a_wide_pre_push_run_keeps_a_suite_reaching_a_change_through_its_own_skill_s_modules_alone(self) -> None:
+        # test_tool.py runs helper.py through tool.py, a module of the same skill, so it runs the change. test_b.py
+        # reaches it only through skill a's tool.py, and test_c.py imports skill b's own tool.py, which shares the name
+        # but imports skill b's helper; neither runs the change through its own skill's modules. test_bridge.py, in
+        # skill a, and tests/tools/test_bridge.py reach it only through tools/bridge.py, a module outside any skill.
+        tree = {
+            "tools/bridge.py": "import helper\n",
+            "skills/a/scripts/test_bridge.py": "import bridge\n",
+            "tests/tools/test_bridge.py": "import bridge\n",
+            "skills/a/scripts/helper.py": "VALUE = 1\n",
+            "skills/a/scripts/tool.py": "import helper\n",
+            "skills/a/scripts/test_tool.py": "import tool\n",
+            "skills/a/scripts/test_other.py": "import os\n",
+            "skills/b/scripts/test_b.py": "import tool\n",
+            "skills/b/scripts/tool.py": "import support\n",
+            "skills/b/scripts/support.py": "VALUE = 2\n",
+            "skills/b/scripts/test_c.py": "import tool\n",
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repository with spaces"
+            for name, text in tree.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text, encoding="utf-8")
+            suites = [root / name for name in sorted(tree) if "/test_" in name]
+            found = pre_push_direct_suites(root, ["skills/a/scripts/helper.py"], suites, list(tree))
+            self.assertEqual(["skills/a/scripts/test_tool.py"], [suite.relative_to(root).as_posix() for suite in found])
+
     def test_a_change_in_a_folder_most_suites_reach_or_over_the_share_is_wide(self) -> None:
         def jobs(*names: str) -> list[Job]:
             return [fixture_job(name, 1) for name in names]
@@ -921,6 +1101,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "deployer/tools.py",
             "deploy.py",
             "skills/ejryan89-skill-core/scripts/pdf_tool.py",
+            "skills/ejryan89-skill-core/scripts/python_floor.py",
             "tests/validation/toolchain.py",
             "conftest.py",
             "pyproject.toml",
@@ -949,6 +1130,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
             "tests/validation/test_toolchain.py",
             "tests/validation/test_upgrade_notes.py",
             "tests/malformed_input/test_faults.py",
+            "tests/validation/test_entry_point_floor.py",
             ".claude/skills/review-repository/scripts/test_review_repository.py",
             "tests/ai-config/test_cross_skill_contracts.py",
             "tests/malformed_input/test_malformed_input.py",
@@ -1042,6 +1224,8 @@ class ChangedSelectionFixtures(unittest.TestCase):
             if fnmatch.fnmatchcase(relative(suite), "tests/malformed_input/test_faults*.py")
         }
         self.assertIn("tests/malformed_input/test_faults_missing.py", faults)
+        # The floor suite starts every entry point as a program too, under an older Python's version.
+        faults.add("tests/validation/test_entry_point_floor.py")
         files = [path.relative_to(REPOSITORY_ROOT).as_posix() for path in repository_files(REPOSITORY_ROOT)]
         suites = regression_suites()
         for paths in (
@@ -1083,6 +1267,7 @@ class ChangedSelectionFixtures(unittest.TestCase):
             (["skills/ejryan89-skill-core/SKILL.md"], {rendering}),
             (["deployer/plan.py", "deploy-meta/dotnet-dependencies.json"], {rendering, bundles}),
             (["skills/ejryan89-skill-core/scripts/pdf_tool.py"], floors),
+            (["skills/ejryan89-skill-core/scripts/python_floor.py"], floors),
             (["tests/validation/toolchain.py"], floors),
             (["requirements/requirements-dev.in"], floors),
         ):
@@ -1115,6 +1300,18 @@ class ChangedSelectionFixtures(unittest.TestCase):
             with self.subTest(path=path):
                 direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], suites, files)
                 self.assertIn(CROSS_SKILL_SUITE, {relative(suite) for suite in direct})
+
+    def test_a_wide_pre_push_run_keeps_the_runtime_suite_for_a_snapshot_manifest_change_it_runs_through_its_skill(
+        self,
+    ) -> None:
+        # test_review_runtime_validation.py imports review_runtime, which imports snapshot_manifest, in the same skill.
+        path = "skills/ejryan89-code-review-core/scripts/snapshot_manifest.py"
+        files = [relative(file) for file in repository_files(REPOSITORY_ROOT)]
+        direct = pre_push_direct_suites(REPOSITORY_ROOT, [path], regression_suites(), files)
+        self.assertIn(
+            "skills/ejryan89-code-review-core/scripts/test_review_runtime_validation.py",
+            {relative(suite) for suite in direct},
+        )
 
     def test_every_validation_program_the_cross_skill_suite_reads_reaches_it(self) -> None:
         # The row is held to the suite's own globs, tests/*.py and tests/validation/*.py, from which its walk of what

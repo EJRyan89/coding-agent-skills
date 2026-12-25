@@ -38,6 +38,12 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import dataclasses
 import fnmatch
@@ -46,16 +52,12 @@ import json
 import os
 import shutil
 import stat
-import sys
 import tempfile
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from typing import Any, TypeVar
 
 import cleanup_policy
 import file_presence
@@ -67,7 +69,6 @@ import pr_status
 import private_folder
 from atomic_file import replace_bytes, replace_text
 from cleanup_policy import Policy, Regenerable
-from console import run_main
 from double_quotes import QUOTE_BREAKS
 from flat_text import flat_text, prints_as_is, single_line
 from git_client import GitClient, GitResult
@@ -79,8 +80,12 @@ from link_probe import is_link_or_junction, is_plain_directory, is_plain_file
 from name_lists import COUNT_START, listed_name, quoted
 from path_containment import refused_in, relative_within, within
 from path_keys import name_key, path_key
+from remote_url import several_urls
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader, describe
+
+# Type variables, since an entry point compiles on the oldest grammar it refuses, which has no type parameters.
+T = TypeVar("T")
 
 PLAN_SCHEMA_VERSION = 1
 # Where each plan's and sweep record's seal lives: the SHA-256 of its bytes as this script last saved them, in a file
@@ -402,7 +407,7 @@ def ahead_behind(services: Services, root: str | Path, local: str, upstream: str
     return int(ahead), int(behind)
 
 
-def read_worktree[T](
+def read_worktree(  # noqa: UP047 - an entry point compiles as the oldest grammar it refuses
     services: Services, directory: str | Path, subcommand: str, reader: Callable[..., T], *options: str
 ) -> T:
     """What ejryan89-skill-core's `reader` reads of the checkout at `directory` through `git <subcommand>`, a git that
@@ -455,10 +460,7 @@ def name_with_owner(services: Services, root: str | Path) -> str | None:
         return None
     urls = values.removesuffix("\0").split("\0")
     if len(urls) > 1:
-        raise CleanupError(
-            f"origin has more than one URL, {' and '.join(urls)}, so which repository it names cannot be told; "
-            "keep one with git remote set-url origin <url>"
-        )
+        raise CleanupError(several_urls("origin", urls))
     configured = urls[0]
     repository = github_repository(configured)
     if repository:
@@ -1712,7 +1714,7 @@ def apply(plan_path: str, services: Services) -> bool:
     return run_and_report(plan_path, plan, lambda: apply_plan(plan, services), APPLY_STOP)
 
 
-def run_and_report[T](plan_path: str, plan: dict[str, Any], action: Callable[[], T], marker: str) -> T:
+def run_and_report(plan_path: str, plan: dict[str, Any], action: Callable[[], T], marker: str) -> T:  # noqa: UP047 - an entry point compiles as the oldest grammar it refuses
     """Run `action` on the plan, then save the plan and print its summary, also when the action failed partway.
 
     Every branch deleted and worktree removed before a failure is then in the summary, printed ahead of the failure.

@@ -229,7 +229,7 @@ or removed fails validation until its pattern follows it.
   `skills/dotnet-dependencies/scripts/test_dependency_graph.py::PresenceReadTests::test_an_output_that_is_a_symbolic_link_loop_is_refused_naming_it_on_every_python_version`,
   `skills/ejryan89-code-review-core/scripts/test_review_runtime.py::CommittedReadTests::test_a_failed_cat_file_is_named_with_the_reason_git_gave_and_a_wrong_answer_apart_from_it`,
   `skills/ejryan89-code-review-core/scripts/test_review_runtime.py::BatchFailureTests::test_a_batch_that_answers_and_then_fails_is_named_by_its_stderr_on_one_line_or_its_exit_code`,
-  `skills/dotnet-format/scripts/test_csharp_layout.py::ConfigTests::test_a_failed_evaluation_is_named_by_msbuild_s_error_lines_on_one_bounded_line_or_its_exit_code`,
+  `skills/dotnet-format/scripts/test_msbuild_packages.py::PackageTests::test_a_failed_evaluation_is_named_by_msbuild_s_error_lines_on_one_bounded_line_or_its_exit_code`,
   `tests/tools/test_mutation_gate.py::CoverageReachFixtures::test_a_suite_failed_unmutated_is_named_by_the_end_of_pytest_s_output_or_its_exit_code`,
   `skills/audit-skill/scripts/test_skill_inventory.py::SubagentSettingTests::test_a_doc_that_is_not_utf8_text_fails_tools_whether_the_skill_or_a_dependency_holds_it`,
   `tests/tools/test_worktrees.py::NewWorktreeTests::test_a_check_ignore_that_fails_is_named_by_git_s_reason_never_as_an_unignored_folder`,
@@ -283,10 +283,12 @@ or removed fails validation until its pattern follows it.
   reaches the user. The step is one its reader can take from where the refusal reaches them.
 - **Why:** A refusal that names only what is wrong leaves its reader to guess the fix, a step inside the
   `ERROR:` line reads as part of the failure, and a step the refusal's own context rules out sends its reader to a fix
-  that changes nothing.
+  that changes nothing. A command a refusal prints is run as printed, so it works in the state refused, and it holds a
+  setting's name only when Bash and PowerShell both read every character of the name as written: no one quoting serves
+  both shells, so any other name is given in words, flattened, with no command.
 - **Use:** `deployer.errors:see_recovery`, `deployer.errors:DEBUG_HINT`, `deployer.source:COMPLETE_CHECKOUT`,
   `deployer.source:SOURCE_JSON_REMEDY`, `deployer.errors:SourceRefusal`, `deployer.source_ref:exported_refusals`,
-  `file_lock:refusal_step`
+  `file_lock:refusal_step`, `remote_url:setting_step`, `remote_url:several_urls`
 - **Guard:** `tests/validation/refusal_steps.py::RefusalStepPolicies::test_every_deployer_refusal_ends_with_a_step`,
   `tests/validation/refusal_steps.py::RefusalStepPolicies::test_no_deployer_suite_checks_a_refusal_and_its_step_apart`,
   `tests/deployer/test_remedies.py::RefusalStepTests`,
@@ -449,7 +451,8 @@ or removed fails validation until its pattern follows it.
   the owner moves on.
 - **Use:** `tests.validation.duplication:_shared_facts`, the registry of facts each read from its owner; where a fact
   is a behavior, the owner's function, such as `frontmatter:Frontmatter.user_only`, `frontmatter:user_only_value` for
-  another reader's values, `agent_skills:NAME_PATTERN`, the one Agent Skills name grammar the deployer, audit-ai-config,
+  another reader's values, `frontmatter:allowed_entries`, the one reader of a grant list, as a list or a scalar,
+  `agent_skills:NAME_PATTERN`, the one Agent Skills name grammar the deployer, audit-ai-config,
   and the evaluation runner read, `typed_text:read_typed`, the read of a title or body file without its byte-order mark, and
   `deployer.journal:finish_backup`, the one rule a committed run's finalization and its recovery settle a backup by,
   and `review_config:REPOSITORY`, the one rule of a repository identity the mute and pull-key patterns are built
@@ -458,6 +461,7 @@ or removed fails validation until its pattern follows it.
   file.
   A module more than one part of the repository needs moves to skill-core.
 - **Guard:** `tests/deployer/test_backup_settlement.py::SettlementTests`, which runs each backup through both paths,
+  `tests/deployer/test_frontmatter.py::GrantTests::test_allowed_tools_gives_the_same_grants_in_every_form_claude_code_reads`,
   `skills/ejryan89-code-review-core/scripts/test_review_config.py::ConfigurationTests::test_a_repository_identity_holds_githubs_name_rule_and_every_reader_built_on_it_agrees`,
   `tests/validation/duplication.py::DuplicationPolicies::test_repository_owners_hold_every_shared_fact`,
   `tests/validation/duplication.py::DuplicationPolicies::test_repository_copies_only_what_it_sanctions`,
@@ -611,6 +615,8 @@ or removed fails validation until its pattern follows it.
   `tests/validation/test_shell_targets.py::ShellTargetsFixtures::test_a_bash_token_is_quoted_where_bash_keeps_its_rendered_value_whole`,
   which renders each template form with a spaced value and runs it in Bash, so a token is quoted only where Bash keeps
   the value whole,
+  `tests/validation/test_shell_targets.py::ShellPresenceFixtures::test_a_presence_test_however_its_program_is_reached_is_refused`,
+  which reads a presence test's program past each wrapper, path, and assignment Bash runs it through,
   `tests/validation/test_suite_discovery.py::test_each_bash_form_the_policy_refuses_fails_under_pipefail_in_bash`,
   which runs each form the pipe-race policy refuses in Bash under pipefail, where each exits 141,
   `tests/tools/test_bash_syntax.py::test_each_command_keeps_the_line_its_first_word_stands_on_as_bash_traces_it`,
@@ -659,7 +665,9 @@ or removed fails validation until its pattern follows it.
   `tests/validation/language_readers.py::LanguageReaderPolicies::test_no_pattern_spells_a_language_s_structure_outside_its_owner`,
   which refuses a pattern that spells a Bash function header, a comment test, a brace-depth count, an ATX heading, a
   single-backtick code span, a console fence's prompt, or a prose path outside the module that owns its reading,
-  unless the module's sanction states why
+  unless the module's sanction states why, and
+  `tests/validation/folded_ranges.py::FoldedRangePolicies::test_a_range_of_ascii_letters_that_ignores_case_is_read_in_ascii`,
+  which refuses a range of ASCII letters that also takes a letter folding to one
 - **Search for:** `str.splitlines()` of a file an author writes, which breaks at characters YAML, CommonMark, and .NET
   read as text, rather than `text_lines`; `.replace("\r\n", "\n").split("\n")` or a `split("\n")` of a parameter
   holding such a file, which misses a lone CR, a line end to each of them, and which the policy does not trace to a
@@ -980,9 +988,14 @@ or removed fails validation until its pattern follows it.
   agreeing, so the run answers from a decision the first read made on a state that is gone.
 - **Use:** `deployer.journal:dry_run_baseline`, which takes the manifest's digest from
   `deployer.pipeline:_reject_other_checkout`'s read, the dry run's first, the one that decides which checkout owns the
-  source, and `deployer.journal:refuse_a_deployment_meanwhile`, which compares the manifest there at the end with it.
+  source, and lists the run folders before any check judges one, and
+  `deployer.journal:refuse_a_deployment_meanwhile`, which compares what is there with it at the end and before the
+  dry run refuses what it read.
 - **Guard:** `tests/deployer/test_dry_run_race.py::DryRunOwnershipRaceTests`, a takeover from a second checkout, and a
-  rewrite of the manifest, each committed right after the ownership read, each refusing the dry run.
+  rewrite of the manifest, each committed right after the ownership read, each refusing the dry run; and
+  `tests/deployer/test_dry_run_race.py::DryRunBaselineRaceTests`, a deployment committed or interrupted after each of
+  the dry run's first reads, none meeting a plan; and `tests/deployer/test_dry_run_race.py::DryRunRefusedPlanRaceTests`,
+  a deployment running or killed as the dry run meets what it refuses, none meeting that refusal's advice.
 - **Search for:** a digest, a listing, or a stamp a run without the lock compares at its end, taken from a read other
   than its first of that state; a second `manifest.load(` in the dry run whose result the re-check compares; a
   baseline taken after a check that already decided from the same state.
@@ -1371,6 +1384,23 @@ or removed fails validation until its pattern follows it.
   no `timeout=` while the failed call had one, or run for a failure whose class it cannot change, such as a timeout.
 - **Examples:** #2031, #2087, #2092, #2132, #2184, #2462, #2853
 
+### Work that grows toward a fixed limit is measured against it
+
+- **Rule:** Work that grows with the repository and runs under a fixed limit has its largest unit recorded and refused
+  while it still fits, and no one unit takes on every item a folder gains.
+- **Why:** The limit is met on the slowest machine first, so the failure lands on whichever change runs next, whatever
+  it touches, and reads as that change's fault or as chance.
+- **Use:** `tests.validation.job_selection:shard_time_problems`
+- **Guard:** `tests/validation/job_selection.py::JobSelectionPolicies::test_no_suite_s_slowest_shard_nears_the_time_limit`,
+  `tests/validation/suite_discovery.py::SuiteDiscoveryPolicies::test_each_recorded_test_runs_on_a_shard_of_its_own`
+- **Search for:** a `MAXIMUM_` or `MAX_` constant that caps how far work is split, checked for what watches each part's
+  size once the cap is reached; a `for` loop over every scenario, fixture, or tracked file inside one test, where
+  `pytest.mark.parametrize` would let the suite's shards share its cases; one run of every scenario on every model where
+  one scenario of each kind proves the same thing; a `setUp` that loads every item of a folder to pick a few, which each
+  test of its class then repeats; a total, such as a suite's summed seconds, read where the limit holds
+  the largest part.
+- **Examples:** #4625
+
 ### A test's time-out is injected, never raced
 
 - **Rule:** A test that expects a step to run out of time makes it run out, by a stub that raises the time-out or a
@@ -1424,6 +1454,7 @@ or removed fails validation until its pattern follows it.
   `tests/validation/python_checks.py::PythonChecksPolicies::test_every_process_starts_without_git_repository_variables`,
   `tests/tools/test_mutation_gate.py::test_a_mutant_on_a_continuation_line_runs_against_the_suite_that_executed_its_statement`,
   `.claude/skills/audit-repository/scripts/test_audit_repository.py::ReleaseTests::test_every_brief_carries_the_kinds_of_drift_and_the_report_template`,
+  `.claude/skills/audit-repository/scripts/test_audit_repository.py::TrainTests::test_a_train_s_fix_is_listed_with_its_own_diff_after_the_fixes_before_it`,
   `.claude/skills/review-repository/scripts/test_review_repository.py::ManifestTests::test_every_file_the_design_trust_model_names_reaches_the_trust_boundary_reviewer`,
   `skills/ejryan89-skill-core/scripts/test_runtime_support.py::test_a_python_git_call_names_its_subcommand`,
   `skills/ejryan89-skill-core/scripts/test_exit_calls.py::ExitCallTests::test_a_call_python_refuses_for_its_arguments_exits_1_and_any_other_reads_its_code_argument`,
@@ -1443,10 +1474,11 @@ or removed fails validation until its pattern follows it.
   is held to, which compares a list with itself; a second reader of a fact another module already reads, such as a
   module's own reader of relative imports, parser bindings, or exit calls beside the shared one, which drift apart;
   a `continue-on-error`, or another way to go on after an error, checked at a job but not at its steps; a reader of
-  an exit call's code that takes a keyword the call refuses.
+  an exit call's code that takes a keyword the call refuses; a reader of `main`'s history that takes each commit for
+  one pull request by its squash title, where a merge train's commit lands several.
 - **Examples:** #1366, #1598, #1678, #1722, #2260, #2352, #1884, which adds the check that holds a policy's scope
-  to its rule, #2315, whose resolver spellings the indirection policies refuse at the source, #2388, #2730, and
-  #2699
+  to its rule, #2315, whose resolver spellings the indirection policies refuse at the source, #2388, #2730, #2699, and
+  #4516
 
 ### A check pins the form it accepts when the forms it refuses are open
 
@@ -1724,7 +1756,9 @@ or removed fails validation until its pattern follows it.
 - **Use:** `apple_double:is_sidecar`, the one test of a sidecar given its folder's listing, and
   `folder_walk:is_sidecar_entry`, which applies it to a listed entry that is a regular file by its own metadata, so no
   link, pipe, or device is opened to decide; and `ds_store:is_ds_store`, the one test of the file Finder writes there,
-  by its name and its header, which the deployer's tree hash and agents listing apply to a regular file. A checkout's
+  by its name and its header, which the deployer's tree hash and agents listing apply to a regular file, and
+  `folder_walk:is_ds_store_entry` applies to a listed entry that is a regular file by its own metadata, so
+  `folder_walk:walk_files`, `file_presence:listed`, and `file_presence:matching` leave it out. A checkout's
   untracked files, which git lists sidecars among, are read through `git_worktrees:changes` or
   `git_worktrees:untracked_files`, or validation's `tests.validation.validation_support:untracked_paths`, each of which drops what
   `file_presence:untracked_sidecars` finds; a tracked file, a sidecar committed by mistake included, stays a change.
@@ -1733,6 +1767,10 @@ or removed fails validation until its pattern follows it.
   `skills/ejryan89-skill-core/scripts/test_file_presence.py::SidecarTests`,
   `skills/ejryan89-skill-core/scripts/test_tree_reader.py::SidecarListingTests`,
   `skills/ejryan89-skill-core/scripts/test_ds_store.py::DsStoreTests`,
+  `skills/ejryan89-skill-core/scripts/test_folder_walk.py::FinderStoreTests`,
+  `skills/ejryan89-skill-core/scripts/test_file_presence.py::SidecarTests::test_a_ds_store_finder_wrote_is_neither_listed_nor_matched_and_any_other_is`,
+  `skills/audit-ai-config/scripts/test_audit_ai_config.py::FinderStoreTests`,
+  `skills/audit-skill/scripts/test_skill_inventory.py::test_the_inventory_leaves_out_a_ds_store_finder_wrote_and_counts_any_other`,
   `tests/deployer/test_agents.py::AgentDeploymentTests::test_a_ds_store_finder_wrote_in_the_source_or_a_deployed_folder_is_neither_read_nor_deployed`,
   `tests/validation/python_checks.py::PythonChecksPolicies::test_every_untracked_listing_leaves_out_the_sidecars_macos_writes`, and
   `skills/ejryan89-code-review-core/scripts/test_review_canary.py::FixtureChangeTests::test_an_apple_double_sidecar_beside_its_file_or_folder_is_left_out_and_any_other_dot_underscore_file_kept`
@@ -1742,7 +1780,7 @@ or removed fails validation until its pattern follows it.
   the same walks, or a refusal of each name a folder may not hold, with no `is_ds_store` beside them; and a git
   `ls-files --others` or names-listing `status` read as a checkout's changes outside `git_worktrees` and
   `validation_support`.
-- **Examples:** #3109, #3111, #3131, #3176, #4260
+- **Examples:** #3109, #3111, #3131, #3176, #4260, #4353
 
 ### A grant is earned by a step that names its tool
 
