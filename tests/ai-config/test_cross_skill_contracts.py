@@ -1682,7 +1682,14 @@ class SkillAuditConditionTests(SuiteConditionFixture):
             intro,
         )
         profile = (references / "skill-audit-reviewer.md").read_text(encoding="utf-8")
-        for words in ("judgment.md", "delegation-and-model.md", "beside this file", "Anchor each finding on"):
+        for words in (
+            "judgment.md",
+            "delegation-and-model.md",
+            "beside this file",
+            "Anchor each finding on",
+            "judge each added paragraph",
+            "neither missing nor present",
+        ):
             with self.subTest(words=words):
                 self.assertNotIn(words, profile)
 
