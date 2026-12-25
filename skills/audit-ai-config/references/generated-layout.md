@@ -4,7 +4,7 @@ The layout a repository's own generator, `ai_config.py` at `.github/scripts/ai_c
 
 ## Declared scope
 
-The generator declares its scope as literal assignments, which the scope check reads statically, and records the same values in `.github/ai-config-manifest.json`:
+The generator declares its scope as literal assignments and records the same values in `.github/ai-config-manifest.json`:
 
 | Generator constant | Manifest key | Values |
 |---|---|---|
