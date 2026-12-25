@@ -200,19 +200,26 @@ def search_pattern(name: str) -> str:
 
 
 def gather(
-    blocks: Mapping[str, str], *, new_files: Collection[str], reviewed: Collection[str] | None, search: Search
+    blocks: Mapping[str, str],
+    *,
+    new_files: Collection[str],
+    reviewed: Collection[str] | None,
+    search: Search,
+    held: Mapping[str, str] | None = None,
 ) -> SharedPathLeads:
     """The leads of a change, from each modified file's diff block in `blocks`, in diff order: a file in `new_files`,
     which the change adds, has none, and on an incremental re-review only the files in `reviewed` give them. Each
     candidate's function is searched for, as `source-search` searches the head, until MAX_CHECKED_PER_RUN searches; a
-    lead is one another file names, past the hunk's own file and the files the change adds. A candidate not
+    lead is one another file names, past the hunk's own file and the files the change adds. A search may name a file by
+    its repository path or, for one in `held`, by the path `held` gives, where the snapshot holds it. A candidate not
     searched, at the limit or because its search failed, is listed by path under `unchecked`."""
+    held = held or {}
     leads: list[SharedPathLead] = []
     unchecked: list[str] = []
     checked = 0
-    outside = {*new_files}
+    added = {*new_files, *(held[path] for path in new_files if path in held)}
     for path, block in blocks.items():
-        if path in outside or (reviewed is not None and path not in reviewed):
+        if path in new_files or (reviewed is not None and path not in reviewed):
             continue
         for hunk in hunks(path, block):
             if checked >= MAX_CHECKED_PER_RUN:
@@ -224,7 +231,8 @@ def gather(
             except SearchError:
                 unchecked.append(path)
                 continue
-            callers = [(found, line) for found, line, _ in matches if found != path and found not in outside]
+            own = {path, held.get(path, path)}
+            callers = [(found, line) for found, line, _ in matches if found not in own and found not in added]
             if not callers:
                 continue
             leads.append(

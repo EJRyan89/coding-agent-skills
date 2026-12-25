@@ -194,6 +194,7 @@ from review_runtime import (
     PULL_REQUEST_BODY_FILE,
     RUNTIME_CAPABILITIES,
     SNAPSHOT_FETCHABLE,
+    SNAPSHOT_HELD,
     PrepareGitRunner,
     RuntimeContractError,
     build_adapter_request,
@@ -456,6 +457,7 @@ def _shared_path_leads(
     reviewed: set[str] | None,
     gaps: Collection[str],
     source: Path,
+    held: Mapping[str, str],
     checkout: Path | None,
     repository: str,
     head: str,
@@ -472,7 +474,7 @@ def _shared_path_leads(
 
     blocks = {path: entry["block"] for path, entry in parsed.items() if path not in gaps}
     added = {path for path, block in blocks.items() if adds_file(block)}
-    return gather_shared_paths(blocks, new_files=added, reviewed=reviewed, search=search)
+    return gather_shared_paths(blocks, new_files=added, reviewed=reviewed, search=search, held=held)
 
 
 def _binary_facts(
@@ -1133,6 +1135,7 @@ def _prepare_run(
                 reviewed=review_files,
                 gaps=gaps,
                 source=source,
+                held=manifest.get(SNAPSHOT_HELD, {}),
                 checkout=repository_path if lazy else None,
                 repository=repository,
                 head=head,

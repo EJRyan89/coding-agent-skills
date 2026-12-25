@@ -71,6 +71,14 @@ DIFF_WITH_BINARY = (
     "index 0000000..1234567\n"
     "Binary files /dev/null and b/native/Foo.dll differ\n"
 )
+# A binary's diff block when its content does not change, which has no line saying it is binary: git's for a rename and
+# for a mode change, and the one GitHub's files API gives for any rename.
+UNCHANGED_BINARY = {
+    "rename": "diff --git a/lib/a.dll b/native/Foo.dll\nsimilarity index 100%\nrename from lib/a.dll\n"
+    "rename to native/Foo.dll\n",
+    "mode": "diff --git a/native/Foo.dll b/native/Foo.dll\nold mode 100644\nnew mode 100755\n",
+    "files API rename": "diff --git a/lib/a.dll b/native/Foo.dll\nrename from lib/a.dll\nrename to native/Foo.dll\n",
+}
 # gh's answer to the diff of a pull request over the diff endpoint's file limit.
 OVER_LIMIT = (
     "gh: Sorry, the diff exceeded the maximum number of files (300). Consider using 'List pull requests files' API "
@@ -792,15 +800,24 @@ class PostTests(PostFixture):
         self.assert_refused(
             github,
             self.review(github, "--findings-file", str(path), "A001", "A002"),
-            "A001 is on native/Foo.dll:1, a binary file, which a review comment cannot be placed on: "
-            "post it by hand as a comment on the file",
+            "A001 is on native/Foo.dll:1, a file whose diff shows no line, such as a binary, which a review comment "
+            "cannot be placed on: post it by hand as a comment on the file",
             "A002 is on src/lock.py:12",
             f"a line {REPOSITORY}#{PULL} does not add or change at {HEAD}",
         )
         github = FakeGitHub(diff=DIFF_WITH_BINARY)
         refused = self.review(github, "--findings-file", str(self.findings_file([dll])), "A001")
-        self.assert_refused(github, refused, "a binary file")
+        self.assert_refused(github, refused, "a file whose diff shows no line")
         self.assertNotIn("does not add or change", refused[1][0])
+
+    def test_a_finding_on_a_binary_only_renamed_or_given_another_mode_names_the_remedy_too(self) -> None:
+        path = self.findings_file([self.audit_finding("A001", "native/Foo.dll", 1, "Moved.")])
+        for change, block in UNCHANGED_BINARY.items():
+            with self.subTest(change=change):
+                github = FakeGitHub(diff=DIFF + block)
+                refused = self.review(github, "--findings-file", str(path), "A001")
+                self.assert_refused(github, refused, "post it by hand as a comment on the file")
+                self.assertNotIn("does not add or change", refused[1][0])
 
     def test_a_pull_request_that_is_not_open_is_refused(self) -> None:
         github = FakeGitHub(state="closed", merged_at="2026-01-01T00:00:00Z")
