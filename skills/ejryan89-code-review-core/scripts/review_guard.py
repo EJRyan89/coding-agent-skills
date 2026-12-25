@@ -122,7 +122,7 @@ of OTHER_CHANGES_FILE, which a reviewer reads only in the part it needs, count n
 Code returned to the reviewer, not what stayed in its context, which compaction may later clear.
 
 Started by a Python older than the floor, the agent's hook commands answer as for a guard that cannot load: a call is
-denied, and `post` and `stop` print nothing and exit 0.
+denied, and `post` and `stop` print nothing on stdout and exit 0.
 
 Other tools pass. Anything the hook cannot evaluate is denied, a call without an agent ID included: a reviewer
 reading the wrong code, or writing another role's result, produces a plausible but wrong review, which is worse

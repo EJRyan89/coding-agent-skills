@@ -2,7 +2,9 @@
 
 ejryan89-skill-core's python_floor module declares the floor and refuses an older interpreter when it is imported,
 naming the floor and the interpreter's version, and console imports it first, so an entry point refuses it at its
-`from console import run_main`. An entry point is what tests/validation/exit_tables.py reads as one. The policy holds:
+`from console import run_main`. An entry point is what tests/validation/exit_tables.py reads as one, a module whose
+`__main__` block calls run_main; skill_scripts.py's console_setup_problems refuses a program that never calls it, so
+none goes unread here. The policy holds:
 
 - each entry point's module-level statements before its `from console import run_main` to its docstring, `from
   __future__ import ...`, `import sys`, `from pathlib import ...` of pathlib's classes, and one statement that puts
@@ -19,7 +21,7 @@ naming the floor and the interpreter's version, and console imports it first, so
   before it runs its first line, so a newer construct anywhere in one fails on an older Python before the check. The
   parse accepts an f-string only Python 3.12 parses, so its tokens are read for one: inside a replacement field, a
   backslash outside a format's literal text, the f-string's own quote, a comment, a line break when the f-string is
-  single-quoted, or a field inside a format's field;
+  single-quoted, anything between a conversion's letter and the `:` or `}` after it, or a field inside a format's field;
 - the repository to at least one entry point, so a scan that finds none is never read as every one passing;
 - console.py's first statement after its docstring and `__future__` to `import python_floor`, so none of its other
   imports runs first; console's later imports, flat_text among them, therefore never run on an older Python, and only
@@ -77,11 +79,12 @@ PATHLIB_NAMES = frozenset({"Path", "PurePath", "PurePosixPath", "PureWindowsPath
 
 @dataclass
 class _Field:
-    """A replacement field being read: where its text begins, the brackets open in it, and where its expression ends
-    once its format begins."""
+    """A replacement field being read: where its text begins, the brackets open in it, where its conversion begins once
+    its `!` is read, and where its format begins once its `:` is."""
 
     start: tuple[int, int]
     brackets: int = 0
+    conversion_at: tuple[int, int] | None = None
     format_at: tuple[int, int] | None = None
 
 
@@ -129,6 +132,8 @@ def _read_operator(string: _FString, token: tokenize.TokenInfo, lines: list[str]
         return _field_problems(string.quote, current, token.start, lines)
     if token.string == ":" and not current.brackets:
         current.format_at = token.start
+    elif token.string == "!":
+        current.conversion_at = token.end
     elif token.string in "([{":
         current.brackets += 1
     elif token.string in ")]}":
@@ -139,10 +144,13 @@ def _read_operator(string: _FString, token: tokenize.TokenInfo, lines: list[str]
 def _field_problems(quote: str, read: _Field, end: tuple[int, int], lines: list[str]) -> list[tuple[int, str]]:
     """What a replacement field that ends at `end` holds that no Python before 3.12 parses, at the field's line."""
     whole = _text(lines, read.start, end)
+    ends = read.format_at or end
+    conversion = _text(lines, read.conversion_at, ends) if read.conversion_at else ""
     problems = {
         "reuses its own quote inside a replacement field": quote in whole,
         "breaks its line inside a replacement field though it is single-quoted": len(quote) == 1 and "\n" in whole,
-        "holds a backslash inside a replacement field": "\\" in _text(lines, read.start, read.format_at or end),
+        "holds a backslash inside a replacement field": "\\" in _text(lines, read.start, ends),
+        "holds something between a conversion and what ends it": len(conversion) > 1,
     }
     return [(read.start[0], what) for what, holds in problems.items() if holds]
 

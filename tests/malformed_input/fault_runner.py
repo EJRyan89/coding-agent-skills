@@ -40,6 +40,12 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+# Why the __main__ block below calls main itself rather than through ejryan89-skill-core's run_main.
+MAIN_ALLOWED = {
+    "__main__": "it stands in for the interpreter that starts an entry point, so it sets no stream and imports nothing "
+    "of ejryan89-skill-core before the run, either of which could hide a fault in the entry point's own start",
+}
+
 # The exit this runner gives a run its hook stopped, which no entry point's exit table names.
 STOPPED = 97
 GIT_FAILURE = b"fatal: bad config line 1 in file .git/config\n"

@@ -200,6 +200,7 @@ class EntryPointFloorFixtures(unittest.TestCase):
         backslash = "holds a backslash inside a replacement field"
         quote = "reuses its own quote inside a replacement field"
         line_break = "breaks its line inside a replacement field though it is single-quoted"
+        conversion = "holds something between a conversion and what ends it"
         forms = {
             "a backslash in a string": ("f\"{x.replace('\\\\', y)}\"", backslash),
             "a backslash in a raw f-string": ("rf\"{x.replace('\\n', y)}\"", backslash),
@@ -212,7 +213,9 @@ class EntryPointFloorFixtures(unittest.TestCase):
             "its own triple quote": ('f"""{x["""a"""]}"""', quote),
             "a comment": ('f"""{x  # why\n}"""', "holds a comment inside a replacement field"),
             "a line break": ('f"{\nx}"', line_break),
-            "a line break past a conversion": ('f"{x!r\n}"', line_break),
+            "a space past a conversion": ('f"{x!r }"', conversion),
+            "a space between a conversion and a format": ('f"{x!r :>3}"', conversion),
+            "a line break past a triple-quoted conversion": ('f"""{x!r\n}"""', conversion),
             "a format in a format": ('f"{x:{y:{z}}}"', "nests a replacement field three deep"),
         }
         name = "skills/alpha/scripts/alpha.py"
@@ -242,6 +245,7 @@ class EntryPointFloorFixtures(unittest.TestCase):
             'f"\\n{x}\\\\"',
             'f"{x:\\t>3}"',
             'f"{x!r:>{y}}{{{z}}}"',
+            'f"{x = !r}{x !s:>3}"',
             'f"""{f\'{x["a"]}\'}"""',
             'f"{ {1: x}[1] }"',
             'f"a\\\n{x}"',
@@ -249,6 +253,15 @@ class EntryPointFloorFixtures(unittest.TestCase):
         )
         body = "".join(f"\n\ndef pick_{index}(x, y, z):\n    return {form}\n" for index, form in enumerate(forms))
         self.assertEqual([], self.problems({"skills/alpha/scripts/alpha.py": good_script(body)}))
+
+    def test_a_union_in_the_floor_module_s_return_or_variable_annotation_passes(self) -> None:
+        annotated = "\n\ndef newest() -> int | None:\n    return None\n\n\nX: int | None = None\n"
+        self.assertEqual(
+            [],
+            self.problems(
+                {"skills/alpha/scripts/alpha.py": good_script(), FLOOR.as_posix(): f"{GOOD_FLOOR}{annotated}"}
+            ),
+        )
 
     def test_no_entry_point_fails(self) -> None:
         self.assertEqual(
