@@ -1167,7 +1167,7 @@ TREE_READ_ALLOWED = {
     "identity": (
         "keys a path as the file system compares it, its links followed: a skill folder or file locate finds, or a "
         "path the skill's Markdown names, compared as opened_path resolves it",
-        ("available_lines", "linked_files", "locate", "outside_lines"),
+        ("available_lines", "commanded_suites", "linked_files", "locate", "outside_lines"),
     ),
     "is_main_name": (
         "asks a folder whether a name it lists is its SKILL.md: agent_skills.is_skill_file reads the folder's own "
@@ -1249,7 +1249,7 @@ TREE_READ_ALLOWED = {
     ),
     "repository_root": (
         "the nearest folder above the skill folder with a .git entry, from which its commands run repository tools",
-        ("status_lines",),
+        ("commanded_suites", "status_lines"),
     ),
     "outside_scripts": (
         "lists the scripts beside one a command runs from the repository root or another skill, or "
