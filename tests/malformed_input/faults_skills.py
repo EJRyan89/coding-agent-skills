@@ -1341,7 +1341,7 @@ DRIVERS: list[Driver] = [
     Driver(
         SOURCE,
         "source-file",
-        ("source-file", "--run", RUN, "--role", ROLE, "--path=b.py"),
+        ("source-file", "--run", RUN, "--role", ROLE, "--", "b.py"),
         prepare=SUBAGENT_RUN,
         inputs=(RUN_STATE, REQUEST),
         git=True,
@@ -1350,7 +1350,7 @@ DRIVERS: list[Driver] = [
     Driver(
         SOURCE,
         "source-search",
-        ("source-search", "--run", RUN, "--role", ROLE, "--pattern=def"),
+        ("source-search", "--run", RUN, "--role", ROLE, "--", "def"),
         prepare=SUBAGENT_RUN,
         inputs=(RUN_STATE, REQUEST),
         git=True,
