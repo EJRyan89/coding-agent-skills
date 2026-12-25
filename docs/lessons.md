@@ -2014,6 +2014,25 @@ or removed fails validation until its pattern follows it.
   a `bin/` path, and no macOS term.
 - **Examples:** #4275
 
+### A read of a checkout never writes its index
+
+- **Rule:** A read of what a checkout holds or has changed takes no lock on its index: its status through
+  ejryan89-skill-core's `git_worktrees.changes`, and its changes against a commit through
+  `working_tree_changes.changed_since`, or, for a patch, which compares content itself, a `diff` given `NO_REFRESH`
+  first.
+- **Why:** git refreshes each index entry whose stat data no longer matches its file and writes the index back under
+  `index.lock`, and `--no-optional-locks` stops that for `status` but not for `diff`, so a commit made in the same
+  checkout during the read fails on the lock. Turning the refresh off alone lists a file touched but unchanged as
+  modified, so a listing hashes what that read cannot settle.
+- **Use:** `git_worktrees:changes`, `working_tree_changes:changed_since`, `working_tree_changes:NO_REFRESH`
+- **Guard:**
+  `tests/validation/one_helper.py::OneHelperPolicies::test_a_checkout_s_status_is_read_only_through_its_one_helper`,
+  `tests/validation/one_helper.py::OneHelperPolicies::test_a_checkout_s_changes_against_a_commit_are_read_only_through_their_one_helper`
+- **Search for:** `"status"` or `"diff"` given to git outside those helpers, a `diff` naming at most one revision and
+  no `--cached`, `--staged`, or `--no-index`; `git describe --dirty`, which writes the index whatever the options;
+  a `git diff` or `git status` in a Bash or PowerShell script outside the suites.
+- **Examples:** #3256, #3260
+
 ## Prompt patterns
 
 These patterns are about the prompts that do the work: a skill's steps and description, a reviewer's instructions,
