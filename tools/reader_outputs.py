@@ -34,17 +34,20 @@ adds and removes.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import ast
 import difflib
 import re
-import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 from skill_roots import sibling_scripts
 
@@ -59,7 +62,6 @@ import json_reader
 import json_writer
 import python_reader
 import remote_url
-from console import run_main
 from text_lines import text_lines
 
 from tools.checkout import checkout_root

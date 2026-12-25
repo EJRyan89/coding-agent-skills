@@ -1,6 +1,7 @@
 """Fixture tests for the console-setup policy in tests/validation/skill_scripts.py: each standard-stream reach,
 console device, and lookup by name a wrapper or a reconfigure may take, refused over a standard stream and passed over
-any other file. They sit apart from test_skill_scripts.py so that suite's recorded tests keep a shard of their own.
+any other file, and the modules whose __main__ block is held to run_main. They sit apart from test_skill_scripts.py so
+that suite's recorded tests keep a shard of their own.
 """
 
 from __future__ import annotations
@@ -290,3 +291,38 @@ def test_console_setup_policy_passes_another_method_looked_up_by_name(tmp_path: 
     write_fixture_tree(tmp_path, {"tools/plain.py": imports + use + "\n"})
     mark_skills(tmp_path)
     assert console_setup_problems(tmp_path) == []
+
+
+def test_console_setup_policy_holds_every_program_outside_suites_and_fixtures_to_the_runner(tmp_path: Path) -> None:
+    # A module the floor and exit-table policies would not read as an entry point, since it calls no run_main.
+    main = 'if __name__ == "__main__":\n'
+    program = f"import sys\n\n\n{main}    sys.exit(main())\n"
+    reason = 'MAIN_ALLOWED = {"__main__": "it stands in for the interpreter"}\n'
+    files = {
+        "tests/probe.py": program,
+        "tests/run_validation.py": f"from console import run_main\n\n{main}    run_main(main)\n",
+        "tests/validation/bare.py": "import sys\n\nsys.exit(main())\n",
+        "tests/tools/sanctioned.py": f"{reason}{program}",
+        "tests/tools/no_reason.py": f'MAIN_ALLOWED = {{"__main__": ""}}\n{program}',
+        "tests/tools/other_key.py": f'MAIN_ALLOWED = {{"main": "why"}}\n{program}',
+        "tests/tools/unused.py": f"from console import run_main\n\n{reason}{main}    run_main(main)\n",
+        "tests/tools/test_probe.py": program,
+        "tests/fixtures/source/program.py": program,
+        "skills/ejryan89-skill-core/scripts/program.py": program,
+        # The one module that sets the streams, which the stream rule leaves out.
+        "skills/ejryan89-skill-core/scripts/console.py": 'sys.stdout.reconfigure(encoding="utf-8")\n',
+    }
+    write_fixture_tree(tmp_path, files)
+    mark_skills(tmp_path)
+    doc = '"Script results" in docs/adding-a-skill.md'
+    late = f"does not call ejryan89-skill-core's run_main() first in its __main__ block; see {doc}"
+    assert sorted(console_setup_problems(tmp_path)) == [
+        f"skills/ejryan89-skill-core/scripts/program.py:4 {late}",
+        f"tests/probe.py:4 {late}",
+        f"tests/tools/no_reason.py:5 {late}",
+        f"tests/tools/other_key.py:5 {late}",
+        "tests/tools/unused.py: MAIN_ALLOWED sanctions nothing: every __main__ block starts with "
+        "run_main(), so delete it",
+        'tests/validation/bare.py:3 runs main outside an `if __name__ == "__main__":` block, so importing '
+        f"it runs it; run ejryan89-skill-core's run_main(main) first in that block instead; see {doc}",
+    ]

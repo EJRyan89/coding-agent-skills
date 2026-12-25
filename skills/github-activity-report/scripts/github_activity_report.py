@@ -17,26 +17,27 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import csv
 import io
 import re
-import sys
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Generic, TypeVar
 from urllib.parse import quote
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import file_presence
 import whole_number
 from atomic_file import replace_text
-from console import run_main
 from flat_text import flat_text, single_line
 from github_client import (
     Clock,
@@ -56,6 +57,9 @@ from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader, describe
 
 T = TypeVar("T")
+# A search's first page, a type variable since an entry point compiles on the oldest grammar it refuses, which has no
+# type parameters.
+Page = TypeVar("Page")
 PRINT_ALLOWED = {
     "write_report": "writes the Markdown report the skill shows the user as it is, over many lines",
 }
@@ -300,7 +304,7 @@ class RangedSearch:
 
 
 @dataclass(frozen=True)
-class _Searcher[Page]:
+class _Searcher(Generic[Page]):  # noqa: UP046 - an entry point compiles as the oldest grammar it refuses
     """How one kind of search reads a query's first page and its count, fetches every result given that page and
     reports whether the cap truncated them, and drops results that repeat across parts."""
 
@@ -309,7 +313,7 @@ class _Searcher[Page]:
     distinct: Callable[[list[Any]], list[Any]]
 
 
-def _search_range[Page](
+def _search_range(  # noqa: UP047 - an entry point compiles as the oldest grammar it refuses
     searcher: _Searcher[Page], search: RangedSearch, start: date, end: date
 ) -> tuple[list[Any], list[str]]:
     """Search start..end, halving the range until each part fits under the cap, and slicing a single day still over it
@@ -333,7 +337,7 @@ def _search_range[Page](
     return items, [str(start)] if capped else []
 
 
-def _slices[Page](
+def _slices(  # noqa: UP047 - an entry point compiles as the oldest grammar it refuses
     searcher: _Searcher[Page], search: RangedSearch, query: str, span: tuple[date, date], bounds: tuple[date, date]
 ) -> tuple[list[Any], bool]:
     """The results of `query`, a single day over the cap, in the two halves of `span`, a range of more than one day of

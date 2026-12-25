@@ -283,10 +283,12 @@ or removed fails validation until its pattern follows it.
   reaches the user. The step is one its reader can take from where the refusal reaches them.
 - **Why:** A refusal that names only what is wrong leaves its reader to guess the fix, a step inside the
   `ERROR:` line reads as part of the failure, and a step the refusal's own context rules out sends its reader to a fix
-  that changes nothing.
+  that changes nothing. A command a refusal prints is run as printed, so it works in the state refused, and it holds a
+  setting's name only when Bash and PowerShell both read every character of the name as written: no one quoting serves
+  both shells, so any other name is given in words, flattened, with no command.
 - **Use:** `deployer.errors:see_recovery`, `deployer.errors:DEBUG_HINT`, `deployer.source:COMPLETE_CHECKOUT`,
   `deployer.source:SOURCE_JSON_REMEDY`, `deployer.errors:SourceRefusal`, `deployer.source_ref:exported_refusals`,
-  `file_lock:refusal_step`
+  `file_lock:refusal_step`, `remote_url:setting_step`, `remote_url:several_urls`
 - **Guard:** `tests/validation/refusal_steps.py::RefusalStepPolicies::test_every_deployer_refusal_ends_with_a_step`,
   `tests/validation/refusal_steps.py::RefusalStepPolicies::test_no_deployer_suite_checks_a_refusal_and_its_step_apart`,
   `tests/deployer/test_remedies.py::RefusalStepTests`,
@@ -449,7 +451,8 @@ or removed fails validation until its pattern follows it.
   the owner moves on.
 - **Use:** `tests.validation.duplication:_shared_facts`, the registry of facts each read from its owner; where a fact
   is a behavior, the owner's function, such as `frontmatter:Frontmatter.user_only`, `frontmatter:user_only_value` for
-  another reader's values, `agent_skills:NAME_PATTERN`, the one Agent Skills name grammar the deployer, audit-ai-config,
+  another reader's values, `frontmatter:allowed_entries`, the one reader of a grant list, as a list or a scalar,
+  `agent_skills:NAME_PATTERN`, the one Agent Skills name grammar the deployer, audit-ai-config,
   and the evaluation runner read, `typed_text:read_typed`, the read of a title or body file without its byte-order mark, and
   `deployer.journal:finish_backup`, the one rule a committed run's finalization and its recovery settle a backup by,
   and `review_config:REPOSITORY`, the one rule of a repository identity the mute and pull-key patterns are built
@@ -458,6 +461,7 @@ or removed fails validation until its pattern follows it.
   file.
   A module more than one part of the repository needs moves to skill-core.
 - **Guard:** `tests/deployer/test_backup_settlement.py::SettlementTests`, which runs each backup through both paths,
+  `tests/deployer/test_frontmatter.py::GrantTests::test_allowed_tools_gives_the_same_grants_in_every_form_claude_code_reads`,
   `skills/ejryan89-code-review-core/scripts/test_review_config.py::ConfigurationTests::test_a_repository_identity_holds_githubs_name_rule_and_every_reader_built_on_it_agrees`,
   `tests/validation/duplication.py::DuplicationPolicies::test_repository_owners_hold_every_shared_fact`,
   `tests/validation/duplication.py::DuplicationPolicies::test_repository_copies_only_what_it_sanctions`,
@@ -1773,7 +1777,9 @@ or removed fails validation until its pattern follows it.
 - **Use:** `apple_double:is_sidecar`, the one test of a sidecar given its folder's listing, and
   `folder_walk:is_sidecar_entry`, which applies it to a listed entry that is a regular file by its own metadata, so no
   link, pipe, or device is opened to decide; and `ds_store:is_ds_store`, the one test of the file Finder writes there,
-  by its name and its header, which the deployer's tree hash and agents listing apply to a regular file. A checkout's
+  by its name and its header, which the deployer's tree hash and agents listing apply to a regular file, and
+  `folder_walk:is_ds_store_entry` applies to a listed entry that is a regular file by its own metadata, so
+  `folder_walk:walk_files`, `file_presence:listed`, and `file_presence:matching` leave it out. A checkout's
   untracked files, which git lists sidecars among, are read through `git_worktrees:changes` or
   `git_worktrees:untracked_files`, or validation's `tests.validation.validation_support:untracked_paths`, each of which drops what
   `file_presence:untracked_sidecars` finds; a tracked file, a sidecar committed by mistake included, stays a change.
@@ -1782,6 +1788,10 @@ or removed fails validation until its pattern follows it.
   `skills/ejryan89-skill-core/scripts/test_file_presence.py::SidecarTests`,
   `skills/ejryan89-skill-core/scripts/test_tree_reader.py::SidecarListingTests`,
   `skills/ejryan89-skill-core/scripts/test_ds_store.py::DsStoreTests`,
+  `skills/ejryan89-skill-core/scripts/test_folder_walk.py::FinderStoreTests`,
+  `skills/ejryan89-skill-core/scripts/test_file_presence.py::SidecarTests::test_a_ds_store_finder_wrote_is_neither_listed_nor_matched_and_any_other_is`,
+  `skills/audit-ai-config/scripts/test_audit_ai_config.py::FinderStoreTests`,
+  `skills/audit-skill/scripts/test_skill_inventory.py::test_the_inventory_leaves_out_a_ds_store_finder_wrote_and_counts_any_other`,
   `tests/deployer/test_agents.py::AgentDeploymentTests::test_a_ds_store_finder_wrote_in_the_source_or_a_deployed_folder_is_neither_read_nor_deployed`,
   `tests/validation/python_checks.py::PythonChecksPolicies::test_every_untracked_listing_leaves_out_the_sidecars_macos_writes`, and
   `skills/ejryan89-code-review-core/scripts/test_review_canary.py::FixtureChangeTests::test_an_apple_double_sidecar_beside_its_file_or_folder_is_left_out_and_any_other_dot_underscore_file_kept`
@@ -1791,7 +1801,7 @@ or removed fails validation until its pattern follows it.
   the same walks, or a refusal of each name a folder may not hold, with no `is_ds_store` beside them; and a git
   `ls-files --others` or names-listing `status` read as a checkout's changes outside `git_worktrees` and
   `validation_support`.
-- **Examples:** #3109, #3111, #3131, #3176, #4260
+- **Examples:** #3109, #3111, #3131, #3176, #4260, #4353
 
 ### A grant is earned by a step that names its tool
 

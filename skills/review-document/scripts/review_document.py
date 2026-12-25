@@ -121,6 +121,12 @@ the policy does not see, is stated in the comment above that table.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import INTERRUPTED_EXIT, INTERRUPTED_LINE, failed_line, run_main
+
 import argparse
 import contextlib
 import dataclasses
@@ -130,14 +136,10 @@ import os
 import re
 import shutil
 import stat
-import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
 from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 from skill_roots import sibling_scripts
 
@@ -148,7 +150,6 @@ import json_reader
 import json_writer
 import private_folder
 from atomic_file import TRACKED_FILE_MODE, create_bytes
-from console import INTERRUPTED_EXIT, INTERRUPTED_LINE, failed_line, run_main
 from dotnet_solution import FileTooLarge
 from double_quotes import QUOTE_BREAKS
 from flat_text import flat_text, prints_as_is, single_line

@@ -39,6 +39,10 @@ ProcessProbe = Callable[[int], platform_support.ProcessStatus]
 LOCK = "The deployment lock"
 # The presence reads here that read a path they cannot stat as nothing there, each with why that is the answer.
 PRESENCE_ALLOWED = {
+    "_reserved_only": (
+        "False names the aside as any record left aside is named, so a folder whose listing fails is reported, never "
+        "passed by as the empty folder fsops.move reserves a name with"
+    ),
     "_abandoned_while_initializing": "None hands the record to _holder_info, which reads its metadata again and "
     "refuses a stat or read that fails, naming the path",
     "_moved_record": "None reads as a record other than the one judged stale, which is moved back and refused, so a "

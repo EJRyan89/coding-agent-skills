@@ -5522,6 +5522,40 @@ class CitedPipelineTests(PipelineFixture):
             out,
         )
 
+    def entrypoint_accounts(self, accounts: list[dict[str, Any]]) -> dict[str, Any]:
+        """A prepared entrypoint run whose reviewer wrote a complete result giving `accounts` as ci_dispositions."""
+        self.configure(self.repository_reviewer("review/entrypoint.json"))
+        ready = self.prepare()
+        self.entrypoint_result(ready, self.head)
+        path = Path(ready["result_path"])
+        result = {**json.loads(path.read_text(encoding="utf-8")), "ci_dispositions": accounts}
+        path.write_text(json.dumps(result), encoding="utf-8")
+        return ready
+
+    def test_an_entrypoint_result_accounting_for_a_check_run_is_its_role_s_retry(self) -> None:
+        # The entrypoint is given no check runs, so a record of its account names no failing run and finalize would
+        # refuse it, once its reviewer has ended and no retry is left to give.
+        ready = self.entrypoint_accounts(
+            [{"check": "K1", "reviewer": "fixture-review", "disposition": "unrelated", "rationale": "Not this change."}]
+        )
+        reason = (
+            "The result gives ci_dispositions, but an entrypoint reviewer is given no check runs to account for; "
+            "leave ci_dispositions out"
+        )
+        self.assertEqual(reason, review_dispatch.validate_result(ready["run"], "fixture-review"))
+        code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual(1, code, out)
+        [line] = [line for line in out.splitlines() if line.startswith("RETRY ")]
+        self.assertTrue(line.endswith(f".prompt.md {reason}"), line)
+
+    def test_an_entrypoint_result_with_an_empty_list_of_check_accounts_is_recorded(self) -> None:
+        ready = self.entrypoint_accounts([])
+        self.assertIsNone(review_dispatch.validate_result(ready["run"], "fixture-review"))
+        code, out, _ = self.run_main("check", "--run", str(ready["run"]))
+        self.assertEqual(0, code, out)
+        code, out, _ = self.run_main("finalize", "--run", str(ready["run"]))
+        self.assertEqual(0, code, out)
+
 
 class SourceReadHoldTests(PipelineFixture):
     """On Claude Code, a role whose reviewer manifest sets `reads_source` counts only when the attempt check judges

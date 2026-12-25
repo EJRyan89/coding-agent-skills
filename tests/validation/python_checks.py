@@ -997,6 +997,10 @@ def resolve_problems(root: Path, files: list[Path]) -> list[str]:
 # predicate is a method of that name on any receiver, or a path module's function or os.access through the module's
 # imports.
 #
+# tree_reader.TreeReader's present, folder, there, and occupied, on any receiver, and atomic_file's
+# present_when_replaced, through the module's imports, are read as the file_presence tests they wrap, is_present,
+# is_directory, is_there, is_occupied, and is_present, in each rule below.
+#
 # file_presence's is_present and is_directory given other_is_absent=True, or given it through a `**` that may hold it,
 # read something of another kind as nothing there, which a reader that passes over other kinds asks for, and a refusal
 # on their False names that kind as missing, where file_presence.refusal_reason and require name each cause. So the
@@ -1087,6 +1091,20 @@ OTHER_IS_ABSENT_TESTS = frozenset({"file_presence.is_present", "file_presence.is
 # The file_presence tests that find something at a path when true, so a refusal that also needs one to be true
 # reaches no path with nothing there.
 THERE_TESTS = frozenset({"file_presence.is_occupied", "file_presence.is_there"})
+# tree_reader.TreeReader's presence tests, each read as the file_presence test it wraps on a judged path, on any
+# receiver: a reader is handed from module to module, so neither the receiver's name nor the module's imports say what
+# it is, and another object's method of one of these names is read as a presence test, which fails closed.
+# missing_reason and require name each cause, as file_presence.refusal_reason and require do, so neither is one.
+READER_PRESENCE_TESTS = {
+    "present": "file_presence.is_present",
+    "folder": "file_presence.is_directory",
+    "there": "file_presence.is_there",
+    "occupied": "file_presence.is_occupied",
+}
+# atomic_file's present_when_replaced is file_presence.is_present, other_is_absent included, of a path another process
+# replaces, which waits out only a name the replace hides for a moment and raises as is_present raises, so it is read as
+# that test in each rule below.
+WRAPPED_PRESENCE_TESTS = {"atomic_file.present_when_replaced": "file_presence.is_present"}
 PRESENCE_HOMES = frozenset({"skills/ejryan89-skill-core/scripts/file_presence.py", LINK_PROBE})
 PRESENCE_ALLOWANCE = "PRESENCE_ALLOWED"
 # The listings that match nothing in a folder they cannot list: a path's glob and rglob, and the glob module's.
@@ -1122,6 +1140,16 @@ COMPREHENSIONS = (ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp)
 Comprehension = ast.GeneratorExp | ast.ListComp | ast.SetComp | ast.DictComp
 # The nodes whose bodies are a scope of their own, where a branch's guards stop.
 SCOPE_NODES = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+
+
+def presence_test_name(function: ast.expr, aliases: dict[str, str]) -> str:
+    """The name the presence policy reads a called function by: a TreeReader presence test's method, on any receiver,
+    and a function of WRAPPED_PRESENCE_TESTS through the module's imports, as the file_presence test it wraps, and any
+    other function by its qualified name."""
+    if isinstance(function, ast.Attribute) and function.attr in READER_PRESENCE_TESTS:
+        return READER_PRESENCE_TESTS[function.attr]
+    named = qualified_name(function, aliases)
+    return WRAPPED_PRESENCE_TESTS.get(named, named)
 
 
 def _presence_predicate(node: ast.expr, aliases: dict[str, str]) -> str | None:
@@ -1292,7 +1320,7 @@ class _PresenceReader:
         """The file_presence test a call is when it is given other_is_absent as anything but False, or None."""
         if not isinstance(node, ast.Call):
             return None
-        named = qualified_name(node.func, self.aliases)
+        named = presence_test_name(node.func, self.aliases)
         if named in OTHER_IS_ABSENT_TESTS and _flag_given(call_argument(node, None, "other_is_absent")):
             return f"{named}(other_is_absent=True)"
         return None
@@ -1434,7 +1462,7 @@ class _PresenceReader:
         if (
             truth
             and isinstance(test, ast.Call)
-            and qualified_name(test.func, self.aliases) in THERE_TESTS
+            and presence_test_name(test.func, self.aliases) in THERE_TESTS
             and (path := call_argument(test, 0, "path")) is not None
         ):
             return {ast.dump(path)}
@@ -2070,9 +2098,13 @@ def _raising_ifs(tree: ast.Module, parents: dict[int, ast.AST]) -> frozenset[int
 
 
 # The calls that stat, list, or read a path, whose OSError a handler may read as nothing there: a path's stat, lstat,
-# listings, and reads, os's, call_tables' plain file openers, and file_presence's own readers, besides the presence
+# listings, and reads, os's, call_tables' plain file openers, file_presence's own readers, and tree_reader.TreeReader's
+# reads and the methods that judge a path, which raise TreeRefused, an OSError, for one it refuses, on any receiver as
+# its presence tests are, and its search on a receiver the module binds to a TreeReader, besides the presence
 # predicates. A read fails for a path it cannot stat as a stat does, so a handler that answers its failure with nothing
-# reads that path as empty.
+# reads that path as empty. A stated limit: a call is read only where the try or the suppress makes it, so a method
+# handed on uncalled, as `map(reader.text, ps)`, or looked up by name, as `getattr(reader, "text")(p)`, is not read; no
+# repository code writes either around a handler.
 STATTING_METHODS = frozenset(
     {"stat", "lstat", "iterdir", "scandir", "listdir", "glob", "rglob", "read_text", "read_bytes", "open"}
 )
@@ -2092,7 +2124,14 @@ STATTING_FUNCTIONS = frozenset(
     }
     | PLAIN_FILE_OPENERS
 )
-FILE_PRESENCE_READERS = frozenset({"is_present", "is_directory", "is_there", "is_occupied", "matching"})
+FILE_PRESENCE_READERS = frozenset({"is_present", "is_directory", "is_there", "is_occupied", "matching", "listed"})
+READER_READS = frozenset(
+    {"status", "read_only", "contents", "text", "listing", "is_link", "opens_as", "judged", "climb"}
+)
+# TreeReader's search, which raises TreeRefused, an OSError, for a top it refuses, is read only on a receiver the module
+# binds to a TreeReader, as `_TreeReaders` reads one, since a compiled pattern's search shares its name.
+READER_SEARCH = "search"
+TREE_READER_CLASS = "tree_reader.TreeReader"
 # The exceptions whose handler takes a failed stat or listing, beyond "not found": OSError, its aliases and the
 # subclass a denied stat raises, and the classes above it.
 SWALLOWING_ERRORS = frozenset(
@@ -2100,7 +2139,75 @@ SWALLOWING_ERRORS = frozenset(
 )
 
 
-def _stats_or_lists(body: Sequence[ast.AST], aliases: dict[str, str]) -> str | None:
+@dataclass(frozen=True)
+class _TreeReaders:
+    """What a module binds to a tree_reader.TreeReader, through its imports: each name assigned a call of one, annotated
+    as one, or a parameter annotated as one, and each attribute name an instance is assigned one or a class annotates
+    as one. A stated limit: a receiver bound otherwise, as a function's result or an element of a container, is not
+    read, so a search on it is passed by; no repository code calls search on one."""
+
+    aliases: dict[str, str] = field(default_factory=dict)
+    names: frozenset[str] = frozenset()
+    attributes: frozenset[str] = frozenset()
+
+    @classmethod
+    def of(cls, tree: ast.Module, aliases: dict[str, str]) -> _TreeReaders:
+        made = cls(aliases)
+        names: set[str] = set()
+        attributes: set[str] = set()
+        for node in ast.walk(tree):
+            targets: list[ast.expr] = []
+            if isinstance(node, ast.Assign) and made.constructed(node.value):
+                targets = node.targets
+            elif isinstance(node, ast.AnnAssign) and (made.annotated(node.annotation) or made.constructed(node.value)):
+                targets = [node.target]
+            elif isinstance(node, ast.arg) and node.annotation is not None and made.annotated(node.annotation):
+                names.add(node.arg)
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    names.add(target.id)
+                elif isinstance(target, ast.Attribute):
+                    attributes.add(target.attr)
+        # A name a class body annotates or assigns so, such as a dataclass field, is an attribute of its instances.
+        attributes |= {
+            statement.target.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ClassDef)
+            for statement in node.body
+            if isinstance(statement, ast.AnnAssign)
+            and isinstance(statement.target, ast.Name)
+            and (made.annotated(statement.annotation) or made.constructed(statement.value))
+        }
+        return cls(aliases, frozenset(names), frozenset(attributes))
+
+    def constructed(self, node: ast.expr | None) -> bool:
+        """Whether an expression is a call of TreeReader."""
+        return isinstance(node, ast.Call) and qualified_name(node.func, self.aliases) == TREE_READER_CLASS
+
+    def annotated(self, annotation: ast.expr) -> bool:
+        """Whether an annotation names TreeReader, alone, in a union, or in a subscript, by name or in quotes."""
+        for part in ast.walk(annotation):
+            if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                try:
+                    quoted = python_reader.parse_expression(part.value.strip()).body
+                except python_reader.CONTENT_ERRORS:
+                    continue
+                if self.annotated(quoted):
+                    return True
+            elif isinstance(part, ast.Name | ast.Attribute) and qualified_name(part, self.aliases) == TREE_READER_CLASS:
+                return True
+        return False
+
+    def holds(self, node: ast.expr) -> bool:
+        """Whether a receiver is a TreeReader: one made in place, or a name or an attribute bound to one."""
+        if isinstance(node, ast.Name):
+            return node.id in self.names
+        if isinstance(node, ast.Attribute):
+            return node.attr in self.attributes
+        return self.constructed(node)
+
+
+def _stats_or_lists(body: Sequence[ast.AST], aliases: dict[str, str], readers: _TreeReaders) -> str | None:
     """The first call in a block, or in the expressions given, outside a function it defines, that stats, lists, or
     reads a path, by its name, or None."""
     pending: list[ast.AST] = list(body)
@@ -2109,9 +2216,11 @@ def _stats_or_lists(body: Sequence[ast.AST], aliases: dict[str, str]) -> str | N
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
             continue
         if isinstance(node, ast.Call):
-            named = qualified_name(node.func, aliases)
+            named = presence_test_name(node.func, aliases)
             method = node.func.attr if isinstance(node.func, ast.Attribute) else ""
-            if method in STATTING_METHODS | PRESENCE_PREDICATES:
+            if method in STATTING_METHODS | PRESENCE_PREDICATES | READER_READS:
+                return method
+            if isinstance(node.func, ast.Attribute) and method == READER_SEARCH and readers.holds(node.func.value):
                 return method
             if named in STATTING_FUNCTIONS | PRESENCE_FUNCTIONS:
                 return named
@@ -2195,7 +2304,8 @@ def _returned_names(tree: ast.Module) -> dict[int, frozenset[str]]:
 class _Handlers:
     """What a module's handlers are read with: its imports, the global names it declares, the module's names bound
     only to a tuple, the tries whose handler that only logs answers nothing, the names each function returns, the
-    names each try's function reads, each node's parent, and the module's top-level bindings of each name."""
+    names each try's function reads, each node's parent, the module's top-level bindings of each name, and what it binds
+    to a TreeReader."""
 
     aliases: dict[str, str]
     declared: frozenset[str]
@@ -2205,6 +2315,7 @@ class _Handlers:
     read: Mapping[int, frozenset[str]]
     parents: Mapping[int, ast.AST] = field(default_factory=dict)
     module_values: Mapping[str, list[ast.expr | None]] = field(default_factory=dict)
+    readers: _TreeReaders = field(default_factory=_TreeReaders)
 
     def suppress(
         self,
@@ -2269,7 +2380,7 @@ def _handled_answer(
     passes or logs where the try goes on to an empty return or its function's end, one that binds an empty value to a
     name its function returns, or a contextlib.suppress of it."""
     aliases = handlers.aliases
-    if isinstance(node, (ast.Try, ast.TryStar)) and (call := _stats_or_lists(node.body, aliases)):
+    if isinstance(node, (ast.Try, ast.TryStar)) and (call := _stats_or_lists(node.body, aliases, handlers.readers)):
         empty_names = _empty_before(node, bindings)
         for handler in node.handlers:
             if not _swallows(handler.type, aliases, handlers.tuples):
@@ -2291,7 +2402,7 @@ def _handled_answer(
             # does, as well as its body's.
             later = [later.context_expr for later in node.items[index + 1 :]]
             if handlers.suppress(item.context_expr, [bindings, *enclosing]) and (
-                call := _stats_or_lists([*later, *node.body], aliases)
+                call := _stats_or_lists([*later, *node.body], aliases, handlers.readers)
             ):
                 return (
                     f"suppresses {call}'s OSError, which reads a path it cannot stat, list, or read as nothing there; "
@@ -2303,7 +2414,7 @@ def _handled_answer(
         (entered := _stack_entry(node, aliases)) is not None
         and handlers.suppress(entered[1], [bindings, *enclosing])
         and (rest := _rest_of_holding_with(node, _stack_spellings(entered[0], bindings), handlers.parents)) is not None
-        and (call := _stats_or_lists(rest, aliases))
+        and (call := _stats_or_lists(rest, aliases, handlers.readers))
     ):
         return (
             f"suppresses {call}'s OSError through an ExitStack, which reads a path it cannot stat, list, or read as "
@@ -2504,6 +2615,7 @@ def _presence_answers(tree: ast.Module, aliases: dict[str, str]) -> Iterator[tup
         _read_names(tree),
         parents,
         _presence_module_values(tree, parents, bindings),
+        _TreeReaders.of(tree, aliases),
     )
     readers: dict[str, _PresenceReader] = {}
     classes = {scope for node, scope in scoped_nodes(tree.body) if isinstance(node, ast.ClassDef)}
@@ -5245,9 +5357,10 @@ def git_separator_problems(root: Path, files: list[Path]) -> list[str]:
 
 # A checkout's untracked files are read through git_worktrees' changes or untracked_files, or validation_support's
 # untracked_paths in validation, each of which leaves out the AppleDouble sidecars macOS writes beside each file on a
-# FAT, exFAT, or SMB volume, which no ignore rule names, as ejryan89-skill-core's file_presence.untracked_sidecars finds
-# them. So no other module runs an `ls-files` holding --others or -o, alone or in a bundle of short flags, or a
-# `status` that lists names (--porcelain, --porcelain=<version>, --short, or -s, alone or in a bundle such as -sz)
+# FAT, exFAT, or SMB volume, and the .DS_Store Finder writes into each folder it opens, which no ignore rule names, as
+# ejryan89-skill-core's file_presence.untracked_sidecars finds them. So no other module runs an `ls-files` holding
+# --others or -o, alone or in a bundle of short flags, or a `status` that lists names (--porcelain,
+# --porcelain=<version>, --short, or -s, alone or in a bundle such as -sz)
 # with untracked files shown: the last of -u<mode>, --untracked-files=<mode>, and a bundle ending -u<mode> leaves them
 # shown unless its mode is no. A call is read as the separator policy reads one, its sequence of literal words from
 # the git subcommand on. A function that itself calls file_presence.untracked_sidecars, as a reader that runs git
@@ -8693,7 +8806,17 @@ class PythonChecksPolicies(unittest.TestCase):
             self.assertTrue(any(selected.startswith(prefix) for prefix in lint["select"]), selected)
         # A finding is fixed, or suppressed on its line with the reason beside it; no rule or file is exempt but S101
         # in the regression suites, which pytest runs and never under -O, and which no deployment ships.
-        self.assertEqual(["mccabe", "per-file-ignores", "pylint", "select"], sorted(lint))
+        self.assertEqual(["isort", "mccabe", "per-file-ignores", "pylint", "select"], sorted(lint))
+        # The one isort setting: a section above the standard library for ejryan89-skill-core's console and
+        # python_floor, so an entry point imports console, which checks the Python floor, before anything else;
+        # tests/validation/entry_point_floor.py holds the order.
+        self.assertEqual(
+            {
+                "section-order": ["future", "floor", "standard-library", "third-party", "first-party", "local-folder"],
+                "sections": {"floor": ["console", "python_floor"]},
+            },
+            lint["isort"],
+        )
         self.assertEqual(
             {
                 "tests/**/*.py": ["S101"],

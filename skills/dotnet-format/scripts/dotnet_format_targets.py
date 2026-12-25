@@ -68,24 +68,25 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import errno
 import fnmatch
 import os
 import re
-import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ejryan89-skill-core" / "scripts"))
 
 import json_reader
 import msbuild_xml
 import private_folder
-from console import run_main
 from dotnet_solution import (
     SEARCH_SKIPPED_FOLDERS,
     is_solution,
@@ -140,6 +141,15 @@ TREE_READ_ALLOWED = {
         "a folder the user names, the repository's top git gives, the folder the skill was invoked from, or a "
         "--repo-root, is resolved before any tree is bound, since it chooses the tree",
         ("csharp_layout:main", "msbuild_packages:main", "repository_root", "resolve", "run_dotnet_format:display_path"),
+    ),
+}
+
+
+# The reads here whose failure reads as no answer, each with why that is the answer.
+PRESENCE_ALLOWED = {
+    "is_sdk_style": (
+        "False only chooses the formatter: a solution with a project file it cannot read gets the dotnet-format "
+        "global tool, which opens that file itself, so a read that fails is never passed by"
     ),
 }
 

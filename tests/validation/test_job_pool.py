@@ -513,6 +513,27 @@ class NoteFixtures(unittest.TestCase):
         self.assertIn("of the 1200 seconds a job may run", result.notes["slow suite [shard 1/2]"][0])
         self.assertEqual(["failing suite"], [failure.job.label for failure in result.failures])
 
+    def test_a_retried_job_s_attempts_are_timed_apart(self) -> None:
+        # A fake clock, on the time module job_pool reads, read at the job's start, at its first attempt's ending, and
+        # at its end. The job is noted by its longest attempt, never by their sum, and its line, which the recorder
+        # reads, gives the last attempt's seconds, as its RETRY line gives the first's.
+        for readings, noted in (
+            ([0.0, 500.0, 1000.0], []),
+            ([0.0, 100.0, 900.0], ["took 800 of the 1200 seconds a job may run, past 720: a slower runner can end it"]),
+            ([0.0, 800.0, 900.0], ["took 800 of the 1200 seconds a job may run, past 720: a slower runner can end it"]),
+        ):
+            with self.subTest(readings=readings):
+                clock = iter(readings)
+                run = mock.Mock(side_effect=[Terminated(STATUS, ["bash.exe"]), None])
+                with (
+                    contextlib.redirect_stdout(io.StringIO()) as printed,
+                    mock.patch.object(time, "perf_counter", side_effect=lambda clock=clock: next(clock)),
+                ):
+                    result = run_jobs([Job("suite", "suite", 1, run)], verbose=True, workers=1)
+                self.assertEqual({"suite": noted} if noted else {}, result.notes)
+                self.assertIn(f"RETRY {readings[1]:6.1f}s suite: ", printed.getvalue())
+                self.assertIn(f"\nok {readings[2] - readings[1]:6.1f}s suite (retried", printed.getvalue())
+
     def test_a_retried_job_keeps_only_its_last_attempt_s_notes_and_prints_each_once(self) -> None:
         # The first attempt passes one program with a note, then a program is ended before any output, so the job
         # starts once more and passes both: the note is its retry's, once.

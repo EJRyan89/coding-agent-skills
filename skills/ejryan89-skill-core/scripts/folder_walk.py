@@ -32,6 +32,11 @@ with the reason, so each caller decides what a folder it could not search costs 
   read to judge. Such a file is left out unreported: the rule is the statement. The look at its metadata and the open
   are two steps, as `followed_inside`'s look and a later read are, so a file replaced by a link or a pipe between them
   is opened through it: a stated limit, since a no-follow, non-blocking open is a flag only POSIX defines.
+- Finder's store: a wanted entry that `ds_store.is_ds_store` takes for the `.DS_Store` macOS Finder writes into each
+  folder it opens, on any volume, a file named exactly `.DS_Store` that opens with Finder's header, is not given
+  either, for the same reason and under the same rules: only a regular file by its own metadata, never a link, is
+  opened, any other `.DS_Store`, one whose header cannot be read included, is given, and such a file is left out
+  unreported.
 - Failures: a folder that cannot be listed is reported as `UNLISTABLE`, and an entry that cannot be examined as
   `UNEXAMINED`, each by path with the reason and the error, and the walk goes on; an error never ends it.
 - Bounds: none by depth, and none by count unless the caller gives `limit`, the most folders the walk lists, `top`
@@ -50,6 +55,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 import apple_double
+import ds_store
 from link_probe import is_link_or_junction, link_text
 from path_containment import within, without_extended_prefix
 from path_keys import opens_as
@@ -323,6 +329,19 @@ def is_sidecar_entry(entry: os.DirEntry[str], names: Collection[str]) -> bool:
     return apple_double.is_sidecar(Path(entry.path), names)
 
 
+def is_ds_store_entry(entry: os.DirEntry[str]) -> bool:
+    """Whether a listed entry is the `.DS_Store` Finder wrote, which the walk does not give: a regular file by its own
+    metadata, not a link or another reparse point as `link_probe` judges one, that `ds_store.is_ds_store` takes for
+    Finder's. Only an entry named exactly `.DS_Store` is examined, and only such a file is opened, so a header is never
+    read through a link, a device, or a pipe."""
+    if entry.name != ds_store.NAME:
+        return False
+    own = entry.stat(follow_symlinks=False)
+    if not stat.S_ISREG(own.st_mode) or is_link_or_junction(entry.path, own):
+        return False
+    return ds_store.is_ds_store(Path(entry.path))
+
+
 def search_folder(
     walk: Walk,
     folder: Path,
@@ -331,7 +350,8 @@ def search_folder(
     excluded: Callable[[Path], bool],
     tree: Path | None = None,
 ) -> list[tuple[Path, bool]]:
-    """Add the wanted files directly in `folder` to `walk`, but AppleDouble sidecars (`is_sidecar_entry`), and give
+    """Add the wanted files directly in `folder` to `walk`, but AppleDouble sidecars (`is_sidecar_entry`) and Finder's
+    store (`is_ds_store_entry`), and give
     its subfolders to search, in name order, each with whether it is a link, but those `excluded` skips or prunes; a
     folder that cannot be listed or is a nested checkout is reported and gives none. With `tree`, a link entry leading
     outside it is never followed (`leaves`)."""
@@ -360,7 +380,7 @@ def search_folder(
             elif entry.is_dir(follow_symlinks=False):
                 if not excluded(path):
                     subfolders.append((path, False))
-            elif wanted(entry.name) and not is_sidecar_entry(entry, names):
+            elif wanted(entry.name) and not is_sidecar_entry(entry, names) and not is_ds_store_entry(entry):
                 walk.files.append(path)
         except OSError as error:
             walk.not_entered.append(

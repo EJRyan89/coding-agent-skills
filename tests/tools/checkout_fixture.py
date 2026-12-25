@@ -25,8 +25,8 @@ def another_remote(branch: str, remote: str) -> str:
 # The step each refusal of tools/checkout_trust.py ends with, after its cause.
 PULL_REQUEST_STEP = "check out a branch of your own, one that follows origin or nothing, and run it from there"
 DETACHED_STEP = (
-    "if the commit is your own, run git switch -c <branch> to put it on a branch of your own, or push it to a branch"
-    " of origin"
+    "if the commit is your own, finish what git has under way there, such as a rebase, then run git switch -c <branch>"
+    " to put it on a branch of your own, or push it to a branch of origin"
 )
 NOT_A_BRANCH_STEP = "check out a branch with git switch <branch>, then run it again"
 UPSTREAM_STEP = "if the branch is your own, run git branch --unset-upstream"

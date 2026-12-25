@@ -81,17 +81,19 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import re
-import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
-from pathlib import Path
 from typing import override
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import git_worktrees
 import private_folder
@@ -107,7 +109,6 @@ from closing_references import (
     template_comment_spans,
     title_holds_closing_reference,
 )
-from console import run_main
 from file_presence import NotADirectory, is_directory, is_present
 from flat_text import flat_text, prints_as_is, single_line
 from forms_considered import forms_fault, forms_section, is_fix_title
@@ -116,7 +117,7 @@ from github_client import GitHubClient, GitHubError, subprocess_runner
 from github_remote import github_repository
 from hidden_comments import hidden_spans
 from markdown_sections import LINE_END, LIST_MARKER, MARKDOWN_SPACE, code_block_lines, document_headings
-from remote_url import redacted
+from remote_url import several_urls
 from text_lines import line_index, line_starts, output_lines, text_lines
 from type_check_roots import (
     JOB_PREFIX,
@@ -376,12 +377,7 @@ def base_repository(git: GitClient, repository: Path, base: Base) -> str | None:
     values = quiet_output(git, repository, ["config", "-z", "--get-all", f"remote.{base.remote}.url"])
     urls = [] if values is None else values.removesuffix("\0").split("\0")
     if len(urls) > 1:
-        # Each URL is redacted, then flattened, since the line reaches the agent's transcript.
-        named = " and ".join(flat_text(redacted(url)) for url in urls)
-        raise PullRequestError(
-            f"{base.remote} has more than one URL, {named}, so which repository "
-            f"it names cannot be told; keep one with git remote set-url {base.remote} <url>"
-        )
+        raise PullRequestError(several_urls(base.remote, urls))
     fetched = github_repository(git_output(git, repository, ["remote", "get-url", base.remote]))
     if fetched is not None:
         return fetched
@@ -428,8 +424,9 @@ def changed_files(git: GitClient, top: Path, commit: str) -> list[str]:
     """Each file changed since the merge base with `commit`, committed, uncommitted, or untracked, as a path from `top`
     with `/` between its parts, read NUL-separated so a name git would quote is read as itself. A rename counts as
     the deletion and the addition, so a module moved out of a root still reaches that root's jobs. An untracked
-    AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume is no change, as `changed_since` reads them. A
-    PullRequestError when a listing is cut short, its last name with no NUL after it."""
+    AppleDouble sidecar macOS writes on a FAT, exFAT, or SMB volume, or `.DS_Store` Finder writes, is no change, as
+    `changed_since` reads them. A PullRequestError when a listing is cut short, its last name with no NUL after
+    it."""
     committed = git_output(git, top, ["diff", "-z", "--name-only", "--no-renames", f"{commit}...HEAD"])
     try:
         names = {name for name in nul_fields(committed, "git diff") if name}

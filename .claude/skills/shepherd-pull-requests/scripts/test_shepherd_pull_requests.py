@@ -8,6 +8,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -866,11 +867,25 @@ class HubTest(FixtureTestCase):
             [
                 "FAILED origin has more than one URL, https://github.com/owner/repo and "
                 "https://github.com/other/repo, so which repository it names cannot be told; "
-                "keep one with git remote set-url origin <url>"
+                "keep one with git config --replace-all remote.origin.url <url>"
             ],
             lines,
         )
         self.assertEqual([], gh.calls)
+
+    def test_the_command_a_refused_origin_names_leaves_one_url_and_the_tick_goes_on(self) -> None:
+        # The command is run as printed, with the URL to keep in place of `<url>`.
+        kept = "https://github.com/owner/repo"
+        for second in ("https://github.com/other/repo", kept, f"{kept}-fork"):
+            with self.subTest(second=second):
+                git("config", "--add", "remote.origin.url", second, directory=self.hub)
+                failed = self.line(self.tick(StubGh())[1], "FAILED")
+                program, *arguments = shlex.split(failed.partition("; keep one with ")[2])
+                self.assertEqual(("git", "<url>"), (program, arguments.pop()))
+                git(*arguments, kept, directory=self.hub)
+                self.assertEqual(kept, git("config", "--get-all", "remote.origin.url", directory=self.hub))
+                status, lines = self.tick(StubGh())
+                self.assertEqual(0, status, lines)
 
     def test_an_origin_url_holding_credentials_is_named_with_them_redacted(self) -> None:
         # Each FAILED line reaches the agent's transcript, so a token in a URL's userinfo is never printed.
@@ -881,7 +896,7 @@ class HubTest(FixtureTestCase):
             [
                 "FAILED origin has more than one URL, https://github.com/owner/repo and "
                 "https://<credentials>@github.com/other/repo, so which repository it names cannot be told; "
-                "keep one with git remote set-url origin <url>"
+                "keep one with git config --replace-all remote.origin.url <url>"
             ],
             lines,
         )

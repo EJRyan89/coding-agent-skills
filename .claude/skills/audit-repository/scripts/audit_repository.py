@@ -100,20 +100,22 @@ Exit status:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
+from console import run_main
+
 import argparse
 import ast
 import contextlib
 import re
-import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from functools import partial
-from pathlib import Path
 from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "ejryan89-skill-core" / "scripts"))
 
 import atomic_file
 import calendar_date
@@ -126,7 +128,6 @@ import python_reader
 import versions
 import whole_number
 from atomic_file import UnfinishedCopyError
-from console import run_main
 from flat_text import flat_text, reason_line, single_line
 from forms_considered import title_fault
 from git_client import OBJECT_NAME, GitClient, GitError, command_name, output_line, output_lines
@@ -479,7 +480,7 @@ RUNTIME_FACTS = {
 PYTHON_FACTS = (
     ("pyproject.toml", "the Python version and the ruff, mypy, and pytest settings"),
     ("requirements/requirements-dev.txt", "the development dependencies and how they are pinned"),
-    ("deployer/tools.py", "the Python floor and its reason"),
+    ("skills/ejryan89-skill-core/scripts/python_floor.py", "the Python floor, `MINIMUM_PYTHON`, and its reason"),
     (".github/CONTRIBUTING.md", "Python checks"),
     ("docs/dependency-updates.md", "how the pins are kept current"),
     ("conftest.py", "how the suites isolate git and their homes"),
