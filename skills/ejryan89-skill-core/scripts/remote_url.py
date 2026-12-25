@@ -17,8 +17,10 @@ path: everything before the last `@` becomes `<credentials>`, since a user name 
 is an absolute path, beginning with `/`, which git reads as a path and never as a user and a host; its `?` and `#` are
 its path's own.
 
-Stated limits: a secret no form marks as a credential, as a token in a URL's path, is not known for one and is printed.
-Otherwise the redaction errs only by removing too much. Text before an `@` that is not userinfo, as in
+It redacts the userinfo, the query, and the fragment, and prints the path as given, because the path names the
+repository and nothing in it marks a credential.
+
+Stated limit: the redaction may remove text that is no credential. Text before an `@` that is not userinfo, as in
 `https://host/o/r@v`, `C:\\a@b\\repo`, or a relative path holding an `@`, is printed as `<credentials>`, and a `?` or
 `#` in a URL's path, which a URL writes only percent-encoded, starts what is printed as its query or fragment.
 """
