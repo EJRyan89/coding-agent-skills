@@ -15,7 +15,7 @@ Every repository-specific fact comes from the repository's implementation profil
 
 ## 1. Worktree
 
-Settle the change's title type from the request first; *Pull requests* lists the types. Then follow *Worktree* for the place the session started. From the main checkout, create the task's working tree with its command and move the session into it with the runtime's worktree transition. From a worktree the runtime already made for the session, stay in it, create no second tree, and start its branch from the current base as *Worktree* says. If intake or the bug class later changes the type, rename the branch as *Worktree* says before its first push.
+Settle the change's title type from the request first; *Pull requests* lists the types. Then follow *Worktree* for the place the session started. From the main checkout, create the task's working tree with its command and move the session into it with the runtime's worktree transition. From a worktree the runtime already made for the session, stay in it and start its branch from the current base as *Worktree* says. If intake or the bug class later changes the type, rename the branch as *Worktree* says before its first push.
 
 ## 2. Intake
 
@@ -46,7 +46,7 @@ Then start the redo from the code as it stood before the fix: `git revert -n '<c
 
 ## 4. Size gate and lessons
 
-Apply *Size gate*. A change that passes is implemented on the current model without a plan. Otherwise plan. A change that adds a mechanism, as *Size gate* defines one, writes the design it asks for before any code, plan or no plan: ask the user, or the session governing the work, for its one review, and write no code until the review is back and its findings are settled. Record the design in the pull request's body or the issue, as *Size gate* says.
+Apply *Size gate*. A change that passes is implemented on the current model without a plan. Otherwise plan. A change that adds a mechanism, as *Size gate* defines one, writes the design it asks for, plan or no plan: ask the user, or the session governing the work, for its one review, and write no code until the review is back and its findings are settled. Record the design in the pull request's body or the issue, as *Size gate* says.
 
 When the change resolves an issue, write its brief, giving with `--path` each file the change will touch that the issue does not name in a code span:
 
@@ -84,13 +84,7 @@ Choose the model by this rubric:
 
 ## 6. Approval and handoff
 
-The user approves the plan and the model together, then chooses how to continue. State the trade-off once: staying in this session and switching the model keeps the context; a new session started from the handoff prompt costs less and starts clean. Give the user the command for their runtime from the table below.
-
-| Runtime | Planning mode | Switch model |
-|---|---|---|
-| Claude Code | `/plan`, or start with `--permission-mode plan` | `/model`, or start with `--model <name>` |
-| Codex CLI | `/plan` | `/model`, or start with `--model <name>` |
-| Copilot CLI | `/plan` | `/model`, or start with `--model <name>` |
+The user approves the plan and the model together, then chooses how to continue. State the trade-off once: staying in this session and switching the model keeps the context; a new session started from the handoff prompt costs less and starts clean. Give the user the commands, the same in Claude Code, Codex CLI, and Copilot CLI: `/plan` for the planning mode, which Claude Code also starts in with `--permission-mode plan`, and `/model`, or a start with `--model <name>`, to switch the model.
 
 ## 7. Implement
 
@@ -115,11 +109,11 @@ Before every push, the first included, run the checks continuous integration mos
 python -B .claude/skills/implement-change/scripts/local_checks.py --base "<base>"
 ```
 
-It prints `BASE <base> <commit>`, then a `STATEMENT <file>:<line> <kind> <text> <changed file>` line for each line of the repository's text that may still state a path, identifier, option, printed word, or exit code the change renamed or removed. Judge each one before the push: delete a stale line no caller needs, update one a caller needs, and leave history or another thing of the same name. An `UNSWEPT <path> <why>` line before them names a changed path the sweep could not read statements from, or a file whose stale lines no `STATEMENT` can name because its path does not print as it is: search for those statements by hand. Then it prints, for each run, a `RUN <name> <command>` line, the runner's own output, and `PASSED <name>`, or `NOT_PASSED <name> <status>` with the exit status or `timeout`: `pre-push`, the runner's `--pre-push` selection; and `windows-types`, the type checks `type-checks` above names, run as on Windows. `SKIPPED windows-types` means no changed file is one a type check reads. It ends with `READY` when every run passed, or `NOT_READY <count>`: fix what the failing run's output names, and run it again until it prints `READY`. To rerun one run alone, run its `RUN` command as printed from the top of the repository, in Bash. A first and only line `FAILED the interpreter <path> has no <tools>, ...` means the `python` that started it lacks pytest, ruff, or mypy, so nothing ran: start it again with the development environment's interpreter, as the line says.
+It prints `BASE <base> <commit>`, then a `STATEMENT <file>:<line> <kind> <text> <changed file>` line for each line of the repository's text that may still state a path, identifier, option, printed word, or exit code the change renamed or removed. Judge each one before the push by step 3's rule for a stale sentence, and leave history or another thing of the same name. An `UNSWEPT <path> <why>` line before them names a changed path the sweep could not read statements from, or a file whose stale lines no `STATEMENT` can name because its path does not print as it is: search for those statements by hand. Then it prints, for each run, a `RUN <name> <command>` line, the runner's own output, and `PASSED <name>`, or `NOT_PASSED <name> <status>` with the exit status or `timeout`: `pre-push`, the runner's `--pre-push` selection; and `windows-types`, the type checks `type-checks` above names, run as on Windows. `SKIPPED windows-types` means no changed file is one a type check reads. It ends with `READY` when every run passed, or `NOT_READY <count>`: fix what the failing run's output names, and run it again until it prints `READY`. To rerun one run alone, run its `RUN` command as printed from the top of the repository, in Bash. A first and only line `FAILED the interpreter <path> has no <tools>, ...` means the `python` that started it lacks pytest, ruff, or mypy, so nothing ran: start it again with the development environment's interpreter, as the line says.
 
 ## 8. Pull request
 
-`.claude/skills/implement-change/scripts/pull_request.py` opens the pull request with the title read from its file. Take these in order:
+Take these in order:
 
 1. Draft the body, with one `--closes` for each issue the change resolves and none when it resolves none:
 
@@ -142,5 +136,5 @@ It prints `BASE <base> <commit>`, then a `STATEMENT <file>:<line> <kind> <text> 
    python -B .claude/skills/implement-change/scripts/pull_request.py open --title-file "<title file>" --body-file "<body file>" --base "<base>"
    ```
 
-When a continuous integration leg fails, reproduce that leg as *Validation* says, fix it, run `local_checks.py` again, and push. While the pull request is open, bring it current and handle a rejected push as *Pull requests* says. Do not merge.
+When a continuous integration leg fails, reproduce that leg as *Validation* says, fix it, and push. While the pull request is open, bring it current and handle a rejected push as *Pull requests* says. Do not merge.
 
