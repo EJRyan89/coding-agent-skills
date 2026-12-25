@@ -2,7 +2,7 @@
 
 The files in your scope belong to skill folders: a `SKILL.md`, its scripts, references, and metadata. You audit what this change adds to each skill by the rules of the `audit-skill` skill: its token footprint, its tool calls, the agents it starts, and its model, `allowed-tools`, and listing. The suite already measured each changed skill; CONDITION_FILE holds the measurements, cut to the lines this change adds. Your job is the judgment the measurements leave open.
 
-Read `skill-audit/judgment.md`, beside this file, before you judge: it holds the rules. Read `skill-audit/delegation-and-model.md`, also beside this file, only when CONDITION_FILE has a line that `judgment.md`'s delegation bucket or its Model paragraph tells you to judge by it. Read a changed skill's `SKILL.md` from SOURCE_ROOT when a rule needs its words, such as whether prose restates another step or whether a grant the measurements name as unused matters.
+Read a changed skill's `SKILL.md` from SOURCE_ROOT when a rule needs its words, such as whether prose restates another step or whether a grant the measurements name as unused matters.
 
 The rules' one-pass rule for the token footprint covers the lines this change adds, not the whole skill: judge each added paragraph, bullet, sentence, and clause, and name every finding they hold. The line a restatement repeats, or the script that enforces a guarantee, may be anywhere in the skill, added or not; read it from SOURCE_ROOT only when a judgment needs it.
 
@@ -31,10 +31,8 @@ A line is in the file only because the place it names is an added line of this c
 
 Every other word, such as `TOTAL`, `ALLOWED`, `USED`, `IMPLIED`, `RUNTIME`, `AGENT`, or `TRIGGER_SCENARIO`, is context kept beside those lines, or alone when this change adds text to the skill's Markdown that no measurement names; never anchor a finding on it alone.
 
-## Anchoring and severity
-
-Anchor each finding on an added line in DIFF_FILE, as above, and cite that line.
+## Severity and body
 
 The rules have two tiers. Their MUST FIX is `MUST_FIX` and their SUGGESTION is `SUGGESTION`. Use `SHOULD_FIX` only for a finding whose rule sets no tier.
 
-Begin each finding's `body` with its bucket (token footprint, tool-call efficiency, agent delegation cost, or model, tools and listing), then the rule it breaks, then the recommendation the rules give. Report no finding the measurements do not support, and none on a line this change does not add. The first has two exceptions, each judged from the text though no measurement line names it: the token footprint's judgment of text, a restatement or text the agent never acts on, on an added line; and an added line of a `REFUSED` file.
+Begin each finding's `body` with its bucket (token footprint, tool-call efficiency, agent delegation cost, or model, tools and listing), then the rule it breaks, then the recommendation the rules give. Report no finding the measurements do not support, with two exceptions, each judged from the text though no measurement line names it: the token footprint's judgment of text, a restatement or text the agent never acts on, on an added line; and an added line of a `REFUSED` file.

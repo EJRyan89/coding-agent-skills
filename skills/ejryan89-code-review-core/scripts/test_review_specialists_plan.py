@@ -1930,17 +1930,13 @@ class WorkDirectoryStatTests(unittest.TestCase):
 
 
 class RepeatRuleTests(unittest.TestCase):
-    """No script tells two defects of one category in the same code apart, so every reviewer's instructions say that
+    """No script tells two defects of one category in the same code apart, so every reviewer's prompt says that
     only the same defect, with the same cause, is a repeat: a link between two would close the second with the first."""
 
-    def test_every_reviewer_instruction_says_another_defect_in_the_same_code_is_no_repeat(self) -> None:
-        generic = (Path(__file__).resolve().parents[1] / "references" / "generic-reviewer.md").read_text(
-            encoding="utf-8"
-        )
+    def test_every_reviewer_s_output_contract_says_another_defect_in_the_same_code_is_no_repeat(self) -> None:
         for name, text in (
             ("specialist contract", rs.OUTPUT),
             ("entrypoint contract", rs.ENTRYPOINT_OUTPUT),
-            ("generic reviewer", generic),
         ):
             with self.subTest(name):
                 flat = " ".join(text.split())
