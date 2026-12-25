@@ -83,17 +83,6 @@ class AuditRulesTestCase(unittest.TestCase):
             [references + relative for relative in review_runtime.SUITE_PROFILE_FILES["skill-audit"]],
         )
 
-    def test_the_copies_skill_states_each_copy_and_its_source_so_an_audit_judges_it_at_the_source(self) -> None:
-        # judgment.md judges a file at its source only when the skill's own text states the copy, so an audit of
-        # ejryan89-code-review-core raises nothing on the copied rules.
-        text = (audit_rules.REPOSITORY_ROOT / "skills" / "ejryan89-code-review-core" / "SKILL.md").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("`${CLAUDE_SKILL_DIR}/references/skill-audit/` holds a byte-for-byte copy of audit-skill's", text)
-        for source in audit_rules.COPIES:
-            with self.subTest(source=source):
-                self.assertIn(f" {Path(source).name}", text)
-
     def test_write_copies_each_rule_file_byte_for_byte_and_check_then_passes(self) -> None:
         self.assertEqual((0, f"WROTE {JUDGMENT_COPY}\nWROTE {DELEGATION_COPY}\n"), self.run_main("--write"))
         self.assertEqual(RULES, self.read(JUDGMENT_COPY))

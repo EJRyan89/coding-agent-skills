@@ -53,7 +53,7 @@ is read through ejryan89-skill-core's tree_reader, a reader bound to that folder
 its links before touching it: a file or folder the folder holds through a link that leads out of it is passed over
 unread, never followed, a script a command runs through one included; a path it refuses otherwise ends the command with
 FAILED <path> cannot be examined: <reason>. A Markdown file it loads that is larger than the reader's bound ends it with
-FAILED cannot read <path>: <reason>, and a helper or data file so large is sized from its status and counts 0. A folder
+FAILED cannot read <path>: <reason>, and a script or data file so large is sized from its status and counts 0. A folder
 or file the user names through a `..` is resolved before a reader is bound to it, and named so. The reads the audit
 makes outside the folder by design are each stated in TREE_READ_ALLOWED with why. A linked path that leads out of the
 folder, through `..` at its start or later or through a link, to a folder or a file, that leads out of it, is an outside
@@ -116,13 +116,12 @@ only where a path is resolved, so a link a stat or an open follows elsewhere is 
 holds none.
 
 Categories: inventory prints FILE main|helper|doc|data <bytes> <tokens> <path> for each file and one TOTAL line per
-category. A script whose name is a regression suite's, by ejryan89-skill-core's suite_names, is a test: it runs neither
-with the skill nor once deployed, so TOTAL test counts it and no FILE line names it, and TOTAL helper counts only the
-scripts the skill runs. TOTAL all counts every file.
+category. A script whose name is a regression suite's, by ejryan89-skill-core's suite_names, is a test unless a command
+of the skill's Markdown names it: TOTAL test counts it and no FILE line names it. TOTAL all counts every file.
 
 Token estimate: ceil(prose_chars / 4 + code_chars / 3), in characters of the UTF-8 text. Every
-character of a helper script or data file is code. In Markdown, lines inside fenced code blocks,
-including the fence lines, are code and the rest is prose. A helper script or data file that is not UTF-8 text
+character of a script or data file is code. In Markdown, lines inside fenced code blocks,
+including the fence lines, are code and the rest is prose. A script or data file that is not UTF-8 text
 counts 0, since it is measured rather than loaded. A Markdown file the skill loads, its own or one it reads from
 outside its folder, that is not UTF-8 text, or one outside its folder that cannot be examined or is larger than the
 reader's bound, prints UNREADABLE <path> <reason> instead of a cost, the path relative to the skill folder, and
@@ -2323,13 +2322,34 @@ def git_toplevel(directory: Path, git: GitClient | None = None) -> Path | None:
 
 
 def category(relative: Path, directory: Path) -> str:
-    """What a file of the skill folder `directory` is, by its path relative to the folder."""
+    """What a file of the skill folder `directory` is, by its path relative to the folder: a script with a suite's name
+    is a test here, and `inventory` counts one that a command names (`commanded_suites`) as a helper."""
     if len(relative.parts) == 1 and is_main_name(directory / relative):
         return "main"
     suffix = relative.suffix.casefold()
     if suffix in HELPER_SUFFIXES:
         return "test" if is_suite_name(relative.name) else "helper"
     return "doc" if suffix == ".md" else "data"
+
+
+def commanded_suites(folder: Path, markdown: list[tuple[Path, list[str]]], suites: list[Path]) -> set[Path]:
+    """The files among `suites`, scripts of the skill folder with a suite's name, that a command of the Markdown names,
+    so that the skill runs them. A name a review's confinement refuses is no file of `suites`."""
+    if not suites:
+        return set()
+    held = {identity(path): path for path in suites}
+    names = {path.name.casefold() for path in suites}
+    found: set[Path] = set()
+    for _, _, _, _, _, script in command_script_names(folder, repository_root(folder), markdown):
+        if script.name.casefold() not in names:
+            continue
+        try:
+            path = held.get(identity(script))
+        except Withheld:
+            continue
+        if path is not None:
+            found.add(path)
+    return found
 
 
 def estimate_tokens(text: str | None, kind: str) -> int:
@@ -2557,17 +2577,25 @@ def inventory(directory: Path) -> list[str]:
     texts: dict[str, tuple[str, str]] = {}
     unreadable: list[str] = []
     has_main = False
-    for path in files:
+    kinds = {path: category(path.relative_to(directory), directory) for path in files}
+    read = {path: measured(reader, path, kind) for path, kind in kinds.items()}
+    markdown = [
+        (path, text_lines(text))
+        for path, (_, text) in read.items()
+        if text is not None and kinds[path] in ("main", "doc")
+    ]
+    suites = [path for path, kind in kinds.items() if kind == "test"]
+    kinds.update(dict.fromkeys(commanded_suites(directory, markdown, suites), "helper"))
+    for path, (size, text) in read.items():
         relative = path.relative_to(directory)
-        kind = category(relative, directory)
+        kind = kinds[path]
         has_main = has_main or kind == "main"
-        size, text = measured(reader, path, kind)
         if text is None and kind in ("main", "doc"):
             # The runtime still loads it, so it has no measured cost: no FILE line, and nothing in TOTAL.
             unreadable.append(f"UNREADABLE {posix(relative)} {NOT_UTF8}")
             continue
         tokens = estimate_tokens(text, kind)
-        if kind != "test":  # a suite runs neither with the skill nor deployed: its TOTAL line counts it
+        if kind != "test":
             lines.append(f"FILE {kind} {size} {tokens} {posix(relative)}")
         for index, value in enumerate((1, size, tokens)):
             totals[kind][index] += value

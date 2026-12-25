@@ -2,8 +2,6 @@
 
 The rules an audit applies to the lines `skill_inventory.py` prints, by the report bucket each fills, and what each line means.
 
-A file the skill's own text states is a byte-for-byte copy of another skill's file is judged at that source: its lines, and the lines measured from them, draw no finding in the copy's skill.
-
 ## Token footprint
 
 Judge content, not size: a long body whose every section earns its space passes, and a short one full of duplicated prose does not. Judge every paragraph, bullet, sentence, and clause of the text in scope in one pass, and name every finding it holds in this run, each at its own line: a run that names some and leaves the rest makes each rerun find a new MUST FIX in text an earlier run passed, so the author never reaches a clean audit. List the findings only; do not narrate the pass.

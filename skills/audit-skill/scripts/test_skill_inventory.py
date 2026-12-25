@@ -460,6 +460,32 @@ class InventoryTests(TemporaryTestCase):
         self.assertIn("TOTAL test 2 12 5", lines)
         self.assertIn("TOTAL all 4 34 11", lines)
 
+    def test_a_suite_named_script_a_command_of_the_skill_names_is_a_helper(self) -> None:
+        # Its name is a suite's, but the skill runs it, so it is counted and compared as any helper; the suite beside
+        # it, which only prose names, stays a test.
+        code = "import sys\nprint(1)\nprint(2)\n"
+        for place, command in (
+            ("SKILL.md", 'python3 "${CLAUDE_SKILL_DIR}/scripts/load_test.py"'),
+            ("notes.md", 'python3 "${CLAUDE_SKILL_DIR}/scripts/../scripts/load_test.py" --fast'),
+        ):
+            with self.subTest(place=place):
+                write(self.root / "scripts" / "load_test.py", code)
+                write(self.root / "scripts" / "test_load.py", code)
+                write(self.root / "SKILL.md", "---\nname: x\n---\nscripts/test_load.py holds the tests.\n")
+                write(self.root / "notes.md", f"# Notes\n\n```python\n{code}```\n")
+                with (self.root / place).open("a", encoding="utf-8", newline="\n") as file:
+                    file.write(f"\n```bash\n{command}\n```\n")
+                lines = self.inventory()
+                self.assertEqual(
+                    ["FILE helper 29 10 scripts/load_test.py"], [line for line in lines if "FILE helper" in line]
+                )
+                self.assertIn("TOTAL helper 1 29 10", lines)
+                self.assertIn("TOTAL test 1 29 10", lines)
+                self.assertEqual(
+                    ["INLINED_HELPER notes.md:3 scripts/load_test.py"],
+                    [line for line in lines if line.startswith("INLINED_HELPER")],
+                )
+
     def structure_flags(self) -> list[str]:
         return [line for line in self.inventory() if line.startswith(("BODY_", "DOC_", "NESTED_"))]
 
