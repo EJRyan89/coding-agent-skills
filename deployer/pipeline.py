@@ -476,13 +476,14 @@ def _dry_run(
         # Every read of the manifest waits out another process's replace, since the dry run holds no lock.
         lock.check_holder(paths, probe)
         owner_read = _reject_other_checkout(paths, src.source_id, options.take_over_source, dry_run=True)
+        # Before any check that judges the run folders, so one a deployment leaves after that check reads as a change.
+        baseline = journal.dry_run_baseline(paths, owner_read)
         journal.check_manifest_beside_runs(paths, replaced=True)
         pending = journal.pending_runs(paths, replaced=True)
         # A deployment that took the lock while the preview read would have its own journal judged as interrupted.
         lock.check_holder(paths, probe)
         if report.stop_for_pending_recovery(pending):
             return 0
-        baseline = journal.dry_run_baseline(paths, owner_read)
         return _deploy(paths, options, src, values, stdin, None, pin, baseline=baseline)
     except (DeployError, OSError, json_writer.JsonWriteRefused, KeyboardInterrupt) as exc:
         return fail(exc, debug, "finish the dry run")

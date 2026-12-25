@@ -31,7 +31,9 @@ same way to be absolute or lie outside the root fails as `FAILED the solution <s
 anything reads it. FILE paths are relative to the repository root when they are inside it. A changed file whose name
 starts with `@` or `-` is passed to the formatter as `./<name>`, since either formatter would read the bare name as a
 response file or an option. Files too many for one command line, which Windows limits to 32,767 characters, are
-formatted in several runs within the one time limit, and the log holds every run's output in order.
+formatted in several runs within the one time limit, and the log holds every run's output in order. Either formatter
+runs what the repository names, the SDK its global.json picks, MSBuild's tasks and imports, and the analyzers its
+packages bring, so the skill grants this script to no runtime.
 
 `fix` judges every file it would pass before the formatter writes any, as the layout fixer does through
 dotnet_format_targets' `write_refusal`: a file that is a symbolic link or junction, lies below one inside the root, or
@@ -62,14 +64,12 @@ import os
 import re
 import subprocess
 import tempfile
-import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import private_folder
-from bounded_process import run_bounded
 from dotnet_format_targets import (
     SDK_FORMATTER,
     SDK_SOLUTION,
@@ -84,11 +84,17 @@ from dotnet_format_targets import (
 from dotnet_format_targets import (
     Failed as TargetsFailed,
 )
-from executable_locator import find_program, located_command
+from dotnet_process import Completed, Services
 from flat_text import fact_line, flat_text
 from path_containment import relative_within
 from seconds_option import positive_seconds
 
+# The formatter this starts loads the solution through MSBuild and runs its analyzers, and the .NET host picks the SDK
+# by the repository's global.json, so the skill leaves this script ungranted.
+RUNS_REPOSITORY_CODE = (
+    "starts dotnet format or the dotnet-format global tool, whose .NET host, MSBuild, and analyzers read and run what"
+    " the target repository's global.json, project files, and packages name"
+)
 # dotnet-format's MSBuildIssueFormatter: "<file>(<line>,<column>): <severity> <id>: <message> [<project>]".
 ISSUE = re.compile(
     r"^\s*(?P<path>.+?)\((?P<line>\d+),(?P<column>\d+)\): (?P<severity>error|warning|info|hidden) "
@@ -108,50 +114,6 @@ ANALYZER_LOAD_REASON = (
 )
 # Windows' CreateProcess takes a command line of at most 32,767 characters.
 COMMAND_LINE_LIMIT = 32_000
-
-
-@dataclass(frozen=True)
-class Completed:
-    returncode: int
-    output: bytes
-    timed_out: bool = False
-
-
-Runner = Callable[[Sequence[str], Path, float], Completed]
-
-
-# The functions that start a command whose program tests/run_validation.py cannot read here, with the reason.
-COMMANDS_ALLOWED = {
-    "subprocess_runner": "the default runner of Services, which runs the dotnet or dotnet-format command command()"
-    " builds, and the dotnet msbuild command csharp_layout.evaluated_reference builds; the policy reads the programs"
-    " there",
-}
-
-
-def subprocess_runner(arguments: Sequence[str], cwd: Path, timeout: float) -> Completed:
-    """Run the formatter with no stdin and every prompt off, and return its exit code and output.
-
-    Its stdout and stderr go together, in the order written, to a file rather than a pipe, so a build host it leaves
-    running cannot hold the time limit, and what it wrote is kept when it does not finish. The program runs at the
-    path ejryan89-skill-core's locator finds, the one `deploy.py check` reports and `Services.which` found.
-    """
-    with tempfile.TemporaryFile() as output:
-        try:
-            result = run_bounded(located_command(arguments), timeout, stdout=output, stderr=output, cwd=cwd)
-        except subprocess.TimeoutExpired:
-            output.seek(0)
-            return Completed(-1, output.read(), timed_out=True)
-        output.seek(0)
-        return Completed(result.returncode, output.read())
-
-
-@dataclass
-class Services:
-    """External effects, replaceable in tests."""
-
-    run: Runner = subprocess_runner
-    which: Callable[[str], str | None] = field(default=find_program)
-    clock: Callable[[], float] = field(default=time.monotonic)
 
 
 class Failed(Exception):

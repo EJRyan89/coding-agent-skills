@@ -80,6 +80,7 @@ from link_probe import is_link_or_junction, is_plain_directory, is_plain_file
 from name_lists import COUNT_START, listed_name, quoted
 from path_containment import refused_in, relative_within, within
 from path_keys import name_key, path_key
+from remote_url import redacted
 from skill_roots import skills_directory_holding
 from typed_fields import FieldError, FieldReader, describe
 
@@ -459,8 +460,10 @@ def name_with_owner(services: Services, root: str | Path) -> str | None:
         return None
     urls = values.removesuffix("\0").split("\0")
     if len(urls) > 1:
+        # Each URL is redacted, then flattened, since the line reaches the agent's transcript.
+        named = " and ".join(flat_text(redacted(url)) for url in urls)
         raise CleanupError(
-            f"origin has more than one URL, {' and '.join(urls)}, so which repository it names cannot be told; "
+            f"origin has more than one URL, {named}, so which repository it names cannot be told; "
             "keep one with git remote set-url origin <url>"
         )
     configured = urls[0]

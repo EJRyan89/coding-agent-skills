@@ -1503,8 +1503,8 @@ class DryRunBaseline:
 
 
 def dry_run_baseline(paths: Paths, owner_read: manifest.Manifest) -> DryRunBaseline:
-    """The manifest the dry run first read, `owner_read`, by its digest, and the run folders it found, taken once its
-    lock checks and its preview of pending runs have passed."""
+    """The manifest the dry run first read, `owner_read`, by its digest, and the run folders there now. Take it before
+    the dry run judges any run folder, or refuse_a_deployment_meanwhile misses one added since that judgment."""
     return DryRunBaseline(owner_read.digest, run_folder_names(paths))
 
 

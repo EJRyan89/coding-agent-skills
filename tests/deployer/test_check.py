@@ -27,13 +27,13 @@ sys.path.insert(0, str(sibling_scripts("dotnet-format")))
 import python_floor
 
 import bounded_process
+import dotnet_process
 import executable_locator
 import git_client
 import github_client
 import review_documents
 import review_hosts
 import review_runtime
-import run_dotnet_format
 from harness import (
     DEPLOY_COMMAND,
     REPOSITORY_ROOT,
@@ -1982,9 +1982,9 @@ class SkillToolLocatorTests(LocatorFixture):
         if name == "gh":
             return self.started(github_client, lambda: github_client.subprocess_runner(["gh", "--version"]))
         if name in ("dotnet", "dotnet-format"):
-            found = run_dotnet_format.Services().which(name)
+            found = dotnet_process.Services().which(name)
             started = self.started(
-                run_dotnet_format, lambda: run_dotnet_format.subprocess_runner([name, "--version"], Path.cwd(), 60)
+                dotnet_process, lambda: dotnet_process.subprocess_runner([name, "--version"], Path.cwd(), 60)
             )
             self.assertEqual(found, started)
             return found
@@ -2014,9 +2014,9 @@ class SkillToolLocatorTests(LocatorFixture):
                     (self.path_folder / f"{name}{suffix}").write_text("@echo off\r\n", encoding="utf-8")
                     self.assertIsNone(catalogue[name].locate(), "a host with only a shell script lacks the tool")
                     if name in ("dotnet", "dotnet-format"):
-                        self.assertIsNone(run_dotnet_format.Services().which(name))
+                        self.assertIsNone(dotnet_process.Services().which(name))
                         with self.assertRaises(FileNotFoundError):
-                            run_dotnet_format.subprocess_runner([name, "--version"], Path.cwd(), 60)
+                            dotnet_process.subprocess_runner([name, "--version"], Path.cwd(), 60)
                     else:
                         with self.assertRaises((git_client.GitError, github_client.GitHubError)) as missing:
                             self.skill_program(name)

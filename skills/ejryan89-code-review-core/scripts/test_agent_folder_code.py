@@ -174,6 +174,29 @@ class AgentFolderCodeTests(AdversarialFixture):
                 self.assertEqual((0, [f"MATCH {shown}:1: total = 1", "MATCHES 1"]), (code, out.getvalue().splitlines()))
                 shutil.rmtree(ready["run"])
 
+    def test_a_changed_or_added_held_file_s_own_lines_are_no_callers_of_its_function_on_either_route(self) -> None:
+        changed, added, caller = ".claude/scripts/tool.py", ".claude/scripts/new.py", ".claude/scripts/caller.py"
+        body = "def tally(items):\n" + "".join(f"    step_{number} = {number}\n" for number in range(8))
+        gated = body.replace("    step_6 = 6\n", "    step_6 = 6\n    if not items:\n        return 0\n")
+        base = {**BASE, **files({changed: body.encode()})}
+        head = {**BASE, **files({changed: gated.encode(), added: b"tally([])\n"})}
+        called = files({caller: b"tally([1])\n"})
+        for checkout in (True, False):
+            for calls in (False, True):
+                with self.subTest(checkout=checkout, calls=calls):
+                    extra = called if calls else {}
+                    _, commit = self.pull_request({**head, **extra}, base={**base, **extra})
+                    self.services.fetch_tarball = self.github_archive(commit)
+                    self.configure(checkout=checkout)
+                    ready = self.prepare()
+                    leads = self.request(ready).get("shared_path_leads", {"leads": []})["leads"]
+                    shown = caller if checkout else "source-snapshot-text/dot-claude/scripts/caller.py"
+                    expected = [("tally", 1, [{"path": shown, "line": 1}])] if calls else []
+                    self.assertEqual(
+                        expected, [(lead["function"], lead["callers"], lead["caller_locations"]) for lead in leads]
+                    )
+                    shutil.rmtree(ready["run"])
+
     def test_a_held_code_file_meets_the_limits_any_file_does(self) -> None:
         big, binary = ".claude/scripts/big.py", ".claude/scripts/data.py"
         unchanged = ".claude/scripts/same.py"

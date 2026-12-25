@@ -394,7 +394,9 @@ class SuiteDiscoveryFixtures(unittest.TestCase):
     def test_a_recorded_test_shares_a_shard_once_the_suite_outgrows_the_shard_cap(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for name, tests in (("tests/test_fits.py", 17), ("tests/test_outgrown.py", 200)):
+            # Enough tests that the other shards each carry more than the recorded test's seconds.
+            outgrown = 14 * MAXIMUM_SHARDS
+            for name, tests in (("tests/test_fits.py", 17), ("tests/test_outgrown.py", outgrown)):
                 body = "".join(f"    def test_{number}(self): pass\n" for number in range(tests))
                 # A helper is not a test, so it neither adds to the suite's cost nor joins a shard.
                 write_fixture_tree(

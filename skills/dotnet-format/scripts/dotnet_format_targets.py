@@ -135,12 +135,12 @@ TREE_READ_ALLOWED = {
     "read_file_list": (
         "the FILE_LIST is the skill's own file, which resolve wrote under the private temporary directory and the "
         "caller names; it is no file of the repository",
-        ("csharp_layout:main", "run_dotnet_format:run"),
+        ("csharp_layout:main", "msbuild_packages:main", "run_dotnet_format:run"),
     ),
     "given_folder": (
         "a folder the user names, the repository's top git gives, the folder the skill was invoked from, or a "
         "--repo-root, is resolved before any tree is bound, since it chooses the tree",
-        ("csharp_layout:main", "repository_root", "resolve", "run_dotnet_format:display_path"),
+        ("csharp_layout:main", "msbuild_packages:main", "repository_root", "resolve", "run_dotnet_format:display_path"),
     ),
 }
 
@@ -469,9 +469,10 @@ def changed_files(services: Services, root: Path, base: str, emit: Callable[[str
     opened; its name is judged before anything looks for it, so a deleted file so named is refused too, and a STOP ends
     the run when every changed file is so named or deleted. Raises Failed for one it cannot examine, a link leading
     outside the repository included, or that is something other than a file, which it cannot tell from a deleted one."""
-    names = set(
-        git_paths(services, root, "diff", "-z", "--name-only", "--diff-filter=AMR", f"{base}...HEAD", "--", "*.cs")
-    )
+    # Every status but a deletion counts: a type change, a copy, and a letter git adds later included. A renamed or
+    # copied file is named by its new path.
+    committed = ("diff", "-z", "--name-only", "--diff-filter=d", f"{base}...HEAD", "--", "*.cs")
+    names = set(git_paths(services, root, *committed))
     try:
         names |= {change.path for change in changed_since(services.git, root, "HEAD", "*.cs")}
     except GitError as exc:

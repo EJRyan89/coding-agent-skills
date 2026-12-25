@@ -27,7 +27,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "ejryan89-skill-core" / "scripts"))
 
+from flat_text import flat_text
 from git_client import GitClient, GitError, output_line, output_lines
+from remote_url import redacted
 
 # The upstreams of a branch that is the user's own: none, a local branch, or this repository's origin.
 OWN_REMOTES = frozenset({"", ".", "origin"})
@@ -132,16 +134,17 @@ def foreign_checkout(git: GitClient, directory: Path) -> str | None:
         return f"its branch {name} follows {pull_request}, a pull request's ref; {PULL_REQUEST_STEP}"
     for key, values in settings.items():
         if len(values) > 1:
+            listed = ", ".join(flat_text(redacted(value)) if key == "remote" else value for value in values)
             return (
-                f"its branch {name} sets branch.{name}.{key} more than once: {', '.join(values)}; keep one value: run"
+                f"its branch {name} sets branch.{name}.{key} more than once: {listed}; keep one value: run"
                 f" git config --unset-all branch.{name}.{key}, then set the one you mean"
             )
     remote = next(iter(settings["remote"]), "")
     merge = next(iter(settings["merge"]), None)
     if remote not in OWN_REMOTES:
         return (
-            f"its branch {name} follows {remote}, a remote other than origin, as gh pr checkout sets for a fork's pull"
-            f" request; {OWN_FORK_STEP}"
+            f"its branch {name} follows {flat_text(redacted(remote))}, a remote other than origin, as gh pr checkout"
+            f" sets for a fork's pull request; {OWN_FORK_STEP}"
         )
     if merge is not None and not merge.startswith(BRANCH_PREFIX):
         return f"its branch {name} follows {merge or 'an empty name'}, not a branch; {UPSTREAM_STEP}"

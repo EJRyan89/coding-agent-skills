@@ -2510,6 +2510,24 @@ def test_the_subcommand_is_found_after_git_options(arguments: list[str]) -> None
     assert sleeper.waits == [2.0]
 
 
+@pytest.mark.parametrize(
+    ("program", "subcommand"),
+    [
+        ("git-fetch", "fetch"),
+        ("git-cat-file", "cat-file"),
+        ("git-lfs", "lfs"),
+        ("git", None),
+        ("git-", None),
+        ("gitk", None),
+        ("github", None),
+        ("legit-fetch", None),
+    ],
+)
+def test_a_dashed_program_names_the_subcommand_git_runs_it_as(program: str, subcommand: str | None) -> None:
+    # git runs `git-<name>`, the program it installs for each of its commands, as `git <name>`.
+    assert git_client.dashed_subcommand(program) == subcommand
+
+
 def test_a_git_error_names_one_of_the_classes_its_documentation_gives() -> None:
     assert get_args(git_client.GitErrorKind) == ("git", "prerequisite", "execution", "timeout", "not_repository")
 
