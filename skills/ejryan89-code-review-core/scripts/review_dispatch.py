@@ -218,7 +218,7 @@ def cited_source(run: Path, state: RunState, request: Mapping[str, Any]) -> Cite
 
 def cited_failure(step: str, error: CitedFileError) -> PipelineError:
     """The failure of a step that could not read a cited file as the snapshot lists it, which no retry of a role can
-    fix: the step fails naming itself and the file."""
+    fix."""
     return PipelineError(f"{step} could not read the code a finding cites: {error}")
 
 
@@ -253,6 +253,12 @@ def role_errors(run: Path, state: RunState, results: Mapping[str, Path] | None =
         return {role["id"]: str(exc)}
     if result["status"] != "complete":
         return {role["id"]: f"result status is {result['status']}"}
+    if result.get("ci_dispositions"):  # an empty list accounts for none, and the record leaves it out
+        reason = (
+            "The result gives ci_dispositions, but an entrypoint reviewer is given no check runs to account for; "
+            "leave ci_dispositions out"
+        )
+        return {role["id"]: reason}
     # As a specialist's finding must sit in its own files, an entrypoint's must sit in a file the diff changes, and its
     # analyzer coverage is held to the run's analyzer listing as a specialist's is. Its protocol takes no `cited`, which
     # only a specialist whose manifest sets `cites` gives.
